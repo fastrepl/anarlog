@@ -28,6 +28,39 @@ pub struct SpeakerAssignment {
     pub scope: SpeakerScope,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SplitSourceWord {
+    pub id: String,
+    pub text: String,
+    pub start_ms: i64,
+    pub end_ms: i64,
+    pub channel: i32,
+}
+
+impl From<&Word> for SplitSourceWord {
+    fn from(word: &Word) -> Self {
+        Self {
+            id: word.id.clone(),
+            text: word.text.clone(),
+            start_ms: word.start_ms,
+            end_ms: word.end_ms,
+            channel: word.channel,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SplitExpectedSource {
+    /// Snapshot of the target segment's words in rendered chronological order when the split
+    /// preview was opened.
+    pub words: Vec<SplitSourceWord>,
+    /// Text of an in-flight `edit_segment_text` already queued ahead of this split by the same
+    /// editor, if any.
+    pub pending_save_text: Option<String>,
+    /// Rendered speaker key of the target segment when the split preview was opened.
+    pub segment_key: Option<anlg_transcript::SegmentKey>,
+}
+
 #[derive(Clone)]
 pub struct SpeakerSplit {
     pub transcript_id: Arc<str>,
@@ -35,6 +68,7 @@ pub struct SpeakerSplit {
     pub text: String,
     pub range: std::ops::Range<usize>,
     pub human_id: String,
+    pub expected_source: SplitExpectedSource,
 }
 
 #[derive(Clone)]
@@ -136,17 +170,27 @@ impl TranscriptStore {
         })
     }
 
-    /// Shipping's `updateTranscriptSegmentText`: one edited segment's text back onto its
-    /// words, token by token, the last word taking the rest.
+    /// Shipping's `updateTranscriptSegmentText`: aligns an edited segment's text back onto its
+    /// words in rendered chronological order, preserving multi-token cue boundaries.
+    /// Returns the committed `content_revision` and updated word snapshots.
     pub fn edit_segment_text(
         &self,
         id: Arc<str>,
         word_ids: Vec<String>,
         text: String,
-    ) -> Result<Reply<()>> {
-        self.mutate(id, move |snapshot| {
-            segment_text(&mut snapshot.words, &word_ids, &text);
-            Ok(())
+    ) -> Result<Reply<(i64, Vec<SplitSourceWord>)>> {
+        self.0.submit(move |services| async move {
+            for _ in 0..5 {
+                let mut snapshot = load(&services, id.clone()).await?;
+                let updated = segment_text(&mut snapshot.words, &word_ids, &text);
+                let committed_revision = snapshot.revision + 1;
+                match save(&services, snapshot).await {
+                    Err(ServiceError::Conflict) => continue,
+                    Ok(()) => return Ok((committed_revision, updated)),
+                    Err(error) => return Err(error),
+                }
+            }
+            Err(ServiceError::Conflict)
         })
     }
 
@@ -490,6 +534,7 @@ impl TranscriptStore {
                     &split.text,
                     split.range.clone(),
                     &split.human_id,
+                    Some(&split.expected_source),
                 )?;
                 let mut statements = Vec::new();
                 if let Some(name) = &new_name {
@@ -580,24 +625,36 @@ impl TranscriptStore {
     }
 }
 
-fn segment_text(words: &mut [Word], word_ids: &[String], text: &str) {
-    let tokens: Vec<&str> = text.split_whitespace().collect();
-    let selected: Vec<usize> = words
+fn segment_text(words: &mut [Word], word_ids: &[String], text: &str) -> Vec<SplitSourceWord> {
+    let selected_ids: std::collections::HashSet<&str> =
+        word_ids.iter().map(String::as_str).collect();
+    let mut selected: Vec<usize> = words
         .iter()
         .enumerate()
-        .filter(|(_, word)| word_ids.contains(&word.id))
+        .filter(|(_, word)| selected_ids.contains(word.id.as_str()))
         .map(|(index, _)| index)
         .collect();
-    for (position, index) in selected.iter().enumerate() {
-        let next = if position + 1 == selected.len() {
-            tokens.get(position..).unwrap_or_default().join(" ")
-        } else {
-            tokens.get(position).copied().unwrap_or_default().to_owned()
-        };
-        if words[*index].text != next {
-            words[*index].text = next;
-        }
+    if selected.is_empty() {
+        return Vec::new();
     }
+    // Mirror `normalize_words`'s stable sort by `start_ms` so cue alignment matches rendered order.
+    selected.sort_by_key(|&index| words[index].start_ms);
+    let tokens = token_spans(text);
+    let spans = if tokens.is_empty() {
+        vec![None; selected.len()]
+    } else {
+        let selected_words: Vec<&Word> = selected.iter().map(|&index| &words[index]).collect();
+        align_words_to_text_spans(&selected_words, text, &tokens)
+    };
+    let mut updated = Vec::with_capacity(selected.len());
+    for (index, span) in selected.into_iter().zip(spans) {
+        let next = span.map_or_else(String::new, |span| normalize_whitespace(&text[span]));
+        if words[index].text != next {
+            words[index].text = next;
+        }
+        updated.push(SplitSourceWord::from(&words[index]));
+    }
+    updated
 }
 
 fn normalize_whitespace(text: &str) -> String {
@@ -865,12 +922,81 @@ fn align_words_to_text_spans(
     spans
 }
 
+fn words_match_source(selected: &[&Word], expected: &[SplitSourceWord]) -> bool {
+    selected.len() == expected.len()
+        && selected.iter().zip(expected).all(|(actual, expected)| {
+            actual.id == expected.id
+                && actual.start_ms == expected.start_ms
+                && actual.end_ms == expected.end_ms
+                && actual.channel == expected.channel
+                && normalize_whitespace(&actual.text) == normalize_whitespace(&expected.text)
+        })
+}
+
+fn validate_split_source(
+    snapshot: &Transcript,
+    selected_words: &[&Word],
+    expected: &SplitExpectedSource,
+) -> Result<()> {
+    if expected.words.is_empty() {
+        return Err(ServiceError::Conflict);
+    }
+    let matches_words = if words_match_source(selected_words, &expected.words) {
+        true
+    } else if let Some(pending_text) = &expected.pending_save_text {
+        let mut projected: Vec<Word> = expected
+            .words
+            .iter()
+            .map(|word| Word {
+                id: word.id.clone(),
+                text: word.text.clone(),
+                start_ms: word.start_ms,
+                end_ms: word.end_ms,
+                channel: word.channel,
+                extra: Default::default(),
+            })
+            .collect();
+        let ids: Vec<String> = expected.words.iter().map(|word| word.id.clone()).collect();
+        let projected_sources = segment_text(&mut projected, &ids, pending_text);
+        words_match_source(selected_words, &projected_sources)
+    } else {
+        false
+    };
+    if !matches_words {
+        return Err(ServiceError::Conflict);
+    }
+    if let Some(expected_key) = &expected.segment_key {
+        let rendered = anlg_transcript::render_transcript_segments(RenderTranscriptRequest {
+            transcripts: vec![snapshot.render_input()?],
+            speaker_context: None,
+            preview: None,
+            participant_human_ids: Vec::new(),
+            self_human_id: None,
+            humans: Vec::new(),
+        });
+        let intact = rendered.iter().any(|segment| {
+            &segment.key == expected_key
+                && segment.words.len() == expected.words.len()
+                && segment
+                    .words
+                    .iter()
+                    .zip(&expected.words)
+                    .all(|(word, expected)| word.id.as_deref() == Some(expected.id.as_str()))
+        });
+        if !intact {
+            return Err(ServiceError::Conflict);
+        }
+    }
+    Ok(())
+}
+
 fn split_segment_speaker(
     snapshot: &mut Transcript,
     word_ids: &[String],
     text: &str,
     range: std::ops::Range<usize>,
     human_id: &str,
+    expected_source: Option<&SplitExpectedSource>,
 ) -> Result<()> {
     if range.start > range.end
         || range.end > text.len()
@@ -904,6 +1030,9 @@ fn split_segment_speaker(
         .iter()
         .map(|&index| &snapshot.words[index])
         .collect();
+    if let Some(expected) = expected_source {
+        validate_split_source(snapshot, &selected_words, expected)?;
+    }
     let word_spans = align_words_to_text_spans(&selected_words, text, &tokens);
 
     let mut replacements: std::collections::HashMap<String, Vec<Word>> =
@@ -930,24 +1059,23 @@ fn split_segment_speaker(
         let before = normalize_whitespace(&text[word_start..sel_start]);
         let target = normalize_whitespace(&text[sel_start..sel_end]);
         let after = normalize_whitespace(&text[sel_end..word_end]);
-        // Bound interpolated split starts against the next word's `start_ms` so overlapping
-        // captions keep their source order under `normalize_words`.
-        let split_ceiling = next_start_by_index[word_index]
-            .map_or(word.end_ms, |next| word.end_ms.min(next).max(word.start_ms));
+        // Interpolate across the original word interval, then clamp each resulting boundary to
+        // `split_ceiling` so overlapping captions keep their source order under `normalize_words`
+        // without shifting earlier split points prematurely.
+        let split_ceiling = next_start_by_index[word_index].map_or_else(
+            || word.end_ms.max(word.start_ms),
+            |next| word.end_ms.min(next).max(word.start_ms),
+        );
+        let split_at = |offset: usize| {
+            interpolate_ms(word.start_ms, word.end_ms, word_start, word_end, offset)
+                .min(split_ceiling)
+        };
 
         let pieces: Vec<(bool, i64, i64, String)> =
             match (!before.is_empty(), !target.is_empty(), !after.is_empty()) {
                 (true, true, true) => {
-                    let t1 = interpolate_ms(
-                        word.start_ms,
-                        split_ceiling,
-                        word_start,
-                        word_end,
-                        sel_start,
-                    );
-                    let t2 =
-                        interpolate_ms(word.start_ms, split_ceiling, word_start, word_end, sel_end)
-                            .max(t1);
+                    let t1 = split_at(sel_start);
+                    let t2 = split_at(sel_end).max(t1);
                     vec![
                         (false, word.start_ms, t1, before),
                         (true, t1, t2, target),
@@ -955,21 +1083,14 @@ fn split_segment_speaker(
                     ]
                 }
                 (true, true, false) => {
-                    let t = interpolate_ms(
-                        word.start_ms,
-                        split_ceiling,
-                        word_start,
-                        word_end,
-                        sel_start,
-                    );
+                    let t = split_at(sel_start);
                     vec![
                         (false, word.start_ms, t, before),
                         (true, t, word.end_ms, target),
                     ]
                 }
                 (false, true, true) => {
-                    let t =
-                        interpolate_ms(word.start_ms, split_ceiling, word_start, word_end, sel_end);
+                    let t = split_at(sel_end);
                     vec![
                         (true, word.start_ms, t, target),
                         (false, t, word.end_ms, after),
@@ -1462,28 +1583,49 @@ mod tests {
     use super::*;
 
     #[test]
-    fn edited_segment_text_maps_tokens_onto_words_in_order() {
-        let word = |id: &str, text: &str| Word {
+    fn edited_segment_text_maps_tokens_onto_words_in_chronological_cue_order() {
+        let word = |id: &str, text: &str, start_ms: i64, end_ms: i64| Word {
             id: id.into(),
             text: text.into(),
-            start_ms: 0,
-            end_ms: 0,
+            start_ms,
+            end_ms,
             channel: 0,
             extra: Default::default(),
         };
         let mut words = vec![
-            word("a", "Hello"),
-            word("b", " there"),
-            word("c", " friend"),
-            word("x", "kept"),
+            word("a", "Hello", 0, 0),
+            word("b", " there", 0, 0),
+            word("c", " friend", 0, 0),
+            word("x", "kept", 0, 0),
         ];
         let ids = ["a", "b", "c"].map(String::from);
         segment_text(&mut words, &ids, "Hi there  my good friend");
         let texts: Vec<&str> = words.iter().map(|word| word.text.as_str()).collect();
-        assert_eq!(texts, ["Hi", "there", "my good friend", "kept"]);
+        assert_eq!(texts, ["Hi", "there my good", "friend", "kept"]);
         segment_text(&mut words, &ids, "Bye");
         let texts: Vec<&str> = words.iter().map(|word| word.text.as_str()).collect();
         assert_eq!(texts, ["Bye", "", "", "kept"]);
+
+        // Out-of-order multi-token cues align in rendered chronological order without shifting
+        // unchanged tokens across cue intervals.
+        let mut cues = vec![
+            word("c1", "Good morning", 1500, 2500),
+            word("c0", "Hello there", 0, 1000),
+        ];
+        segment_text(
+            &mut cues,
+            &["c0".into(), "c1".into()],
+            "Hi there Good morning",
+        );
+        assert_eq!(
+            cues.iter()
+                .map(|w| (w.id.as_str(), w.text.as_str(), w.start_ms, w.end_ms))
+                .collect::<Vec<_>>(),
+            [
+                ("c1", "Good morning", 1500, 2500),
+                ("c0", "Hi there", 0, 1000),
+            ]
+        );
     }
 
     #[test]
@@ -2159,6 +2301,7 @@ mod tests {
             "Hello world again  ",
             15..19,
             "bob",
+            None,
         )
         .unwrap();
         assert_eq!(transcript.words.len(), 5);
@@ -2229,6 +2372,7 @@ mod tests {
             "Alpha beta gamma",
             6..10,
             "bob",
+            None,
         )
         .unwrap();
         assert_eq!(single_word.words.len(), 3);
@@ -2289,6 +2433,7 @@ mod tests {
             "Hello there Good morning",
             12..24,
             "bob",
+            None,
         )
         .unwrap();
         let timings: Vec<(&str, &str, i64, i64)> = cues
@@ -2323,6 +2468,7 @@ mod tests {
             "Alpha beta gamma",
             11..16,
             "bob",
+            None,
         )
         .unwrap();
         assert_eq!(
@@ -2351,6 +2497,7 @@ mod tests {
             "Alpha beta gamma",
             6..10,
             "bob",
+            None,
         )
         .unwrap();
         assert_eq!(
@@ -2382,6 +2529,7 @@ mod tests {
             edited_text,
             split_at..edited_text.len(),
             "bob",
+            None,
         )
         .unwrap();
         assert_eq!(
@@ -2421,7 +2569,39 @@ mod tests {
             })
         };
 
-        // 2-way split inside an overlapping cue ("Hello" 0..2000, "world" 1000..3000) at Hell|o.
+        // 1. Overlapping cue where the split point already precedes the next cue interpolates
+        // across the original word interval (0..2000 -> 800 ms, not 600 ms).
+        let mut early_split = Transcript {
+            id: "t-overlap-early".into(),
+            started_at: 0,
+            revision: 0,
+            sequence: 0,
+            words: vec![
+                word("w0", "Hello", 0, 2000),
+                word("w1", "world", 1500, 3000),
+            ],
+            hints: Vec::new(),
+        };
+        split_segment_speaker(
+            &mut early_split,
+            &["w0".into(), "w1".into()],
+            "Hello world",
+            2..11,
+            "bob",
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            early_split
+                .words
+                .iter()
+                .map(|w| (w.text.as_str(), w.start_ms, w.end_ms))
+                .collect::<Vec<_>>(),
+            [("He", 0, 800), ("llo", 800, 2000), ("world", 1500, 3000)]
+        );
+
+        // 2. 2-way split inside an overlapping cue ("Hello" 0..2000, "world" 1000..3000) at Hell|o
+        // clamps the interpolated boundary (1600 ms) to the next cue's start (1000 ms).
         let mut overlap = Transcript {
             id: "t-overlap".into(),
             started_at: 0,
@@ -2439,13 +2619,17 @@ mod tests {
             "Hello world",
             4..11,
             "bob",
+            None,
         )
         .unwrap();
         assert!(overlap.words.iter().all(|w| w.validate().is_ok()));
-        assert!(
-            overlap.words[1].start_ms <= overlap.words[2].start_ms,
-            "trailing fragment start_ms must not exceed the next cue's start_ms: {:?}",
-            overlap.words
+        assert_eq!(
+            overlap
+                .words
+                .iter()
+                .map(|w| (w.text.as_str(), w.start_ms, w.end_ms))
+                .collect::<Vec<_>>(),
+            [("Hell", 0, 1000), ("o", 1000, 2000), ("world", 1000, 3000)]
         );
         let rendered = render(&overlap);
         let summary: Vec<(&str, &str)> = rendered
@@ -2454,7 +2638,8 @@ mod tests {
             .collect();
         assert_eq!(summary, [("Speaker 1", "Hell"), ("Bob", "o world")]);
 
-        // 3-way split inside an overlapping cue ("Hello" 0..2000, "world" 1000..3000) on "ll".
+        // 3. 3-way split inside an overlapping cue ("Hello" 0..2000, "world" 1000..3000) on "ll"
+        // keeps t1 at 800 ms and clamps t2 to 1000 ms.
         let mut three_way = Transcript {
             id: "t-overlap-3".into(),
             started_at: 0,
@@ -2472,9 +2657,23 @@ mod tests {
             "Hello world",
             2..4,
             "bob",
+            None,
         )
         .unwrap();
         assert!(three_way.words.iter().all(|w| w.validate().is_ok()));
+        assert_eq!(
+            three_way
+                .words
+                .iter()
+                .map(|w| (w.text.as_str(), w.start_ms, w.end_ms))
+                .collect::<Vec<_>>(),
+            [
+                ("He", 0, 800),
+                ("ll", 800, 1000),
+                ("o", 1000, 2000),
+                ("world", 1000, 3000),
+            ]
+        );
         let rendered = render(&three_way);
         let summary: Vec<(&str, &str)> = rendered
             .iter()
@@ -2483,6 +2682,119 @@ mod tests {
         assert_eq!(
             summary,
             [("Speaker 1", "He"), ("Bob", "ll"), ("Speaker 1", "o world"),]
+        );
+    }
+
+    #[test]
+    fn split_segment_speaker_rejects_changed_source_words_and_preserves_local_edits_when_unchanged()
+    {
+        let word = |id: &str, text: &str, start_ms: i64, end_ms: i64| Word {
+            id: id.into(),
+            text: text.into(),
+            start_ms,
+            end_ms,
+            channel: 0,
+            extra: Default::default(),
+        };
+        let initial_words = vec![word("w0", "Hello", 0, 100), word("w1", " world", 100, 200)];
+        let expected_source = SplitExpectedSource {
+            words: initial_words.iter().map(SplitSourceWord::from).collect(),
+            pending_save_text: None,
+            segment_key: Some(anlg_transcript::SegmentKey {
+                channel: anlg_transcript::ChannelProfile::DirectMic,
+                speaker_index: None,
+                speaker_human_id: None,
+            }),
+        };
+
+        // 1. Concurrent mid-word split changed `w1` to `wor` + `ld`: stale preview must be rejected.
+        let mut stale_mid = Transcript {
+            id: "t".into(),
+            started_at: 0,
+            revision: 1,
+            sequence: 0,
+            words: vec![
+                word("w0", "Hello", 0, 100),
+                word("w1", "wor", 100, 160),
+                word("w2", "ld", 160, 200),
+            ],
+            hints: Vec::new(),
+        };
+        let err = split_segment_speaker(
+            &mut stale_mid,
+            &["w0".into(), "w1".into()],
+            "Hello world",
+            7..11,
+            "alice",
+            Some(&expected_source),
+        )
+        .unwrap_err();
+        assert!(matches!(err, ServiceError::Conflict));
+        assert_eq!(
+            stale_mid
+                .words
+                .iter()
+                .map(|w| w.text.as_str())
+                .collect::<Vec<_>>(),
+            ["Hello", "wor", "ld"]
+        );
+
+        // 2. Concurrent between-words split reassigned `w1` without changing word text: must reject.
+        let mut stale_speaker = Transcript {
+            id: "t".into(),
+            started_at: 0,
+            revision: 1,
+            sequence: 0,
+            words: initial_words.clone(),
+            hints: vec![json!({
+                "id": "w1:user_speaker_assignment:segment",
+                "word_id": "w1",
+                "type": "user_speaker_assignment",
+                "value": json!({
+                    "human_id": "bob",
+                    "scope": "segment",
+                    "word_ids": ["w1"],
+                    "extend_to_adjacent": false,
+                })
+                .to_string(),
+            })],
+        };
+        let err = split_segment_speaker(
+            &mut stale_speaker,
+            &["w0".into(), "w1".into()],
+            "Hello world",
+            7..11,
+            "alice",
+            Some(&expected_source),
+        )
+        .unwrap_err();
+        assert!(matches!(err, ServiceError::Conflict));
+
+        // 3. Unchanged source allows pending local edits to apply cleanly.
+        let mut unchanged = Transcript {
+            id: "t".into(),
+            started_at: 0,
+            revision: 0,
+            sequence: 0,
+            words: initial_words,
+            hints: Vec::new(),
+        };
+        split_segment_speaker(
+            &mut unchanged,
+            &["w0".into(), "w1".into()],
+            "Hi world",
+            4..8,
+            "alice",
+            Some(&expected_source),
+        )
+        .unwrap();
+        assert_eq!(
+            unchanged
+                .words
+                .iter()
+                .map(|w| w.text.as_str())
+                .collect::<Vec<_>>(),
+            ["Hi", "w", "orld"]
         );
     }
 }

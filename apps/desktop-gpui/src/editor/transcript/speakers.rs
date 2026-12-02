@@ -120,6 +120,7 @@ pub(super) struct SplitTarget {
     pub(super) text: String,
     pub(super) range: Range<usize>,
     pub(super) input: Entity<TextInput>,
+    pub(super) expected_source: crate::meeting::store::SplitExpectedSource,
 }
 
 pub(super) enum PickerKind {
@@ -135,6 +136,7 @@ pub(super) enum PickerKind {
 }
 
 pub(super) struct SpeakerPicker {
+    id: u64,
     pub(super) kind: PickerKind,
     search: Entity<TextInput>,
     people: Option<(Vec<Person>, Vec<Person>)>,
@@ -352,7 +354,10 @@ impl TranscriptView {
         // Set `self.picker` before focusing `search` so blurring the segment editor knows a split
         // preview owns that segment and skips a premature `commit`.
         let apply_all = matches!(kind, PickerKind::Segment { .. });
+        self.next_picker_id += 1;
+        let picker_id = self.next_picker_id;
         self.picker = Some(SpeakerPicker {
+            id: picker_id,
             kind,
             search: search.clone(),
             people: None,
@@ -403,7 +408,9 @@ impl TranscriptView {
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(people) => {
-                        if let Some(picker) = &mut this.picker {
+                        if let Some(picker) = &mut this.picker
+                            && picker.id == picker_id
+                        {
                             picker.people = Some(people);
                         }
                     }
@@ -429,6 +436,7 @@ impl TranscriptView {
         let Some(choice) = picker.selected.clone() else {
             return;
         };
+        let picker_id = picker.id;
         let (human_id, new_name) = match choice {
             Choice::Person(id) => (id, None),
             Choice::New(name) => (uuid::Uuid::new_v4().to_string(), Some(name)),
@@ -458,6 +466,7 @@ impl TranscriptView {
                         text: split.text.clone(),
                         range: split.range.clone(),
                         human_id,
+                        expected_source: split.expected_source,
                     },
                     new_name,
                 );
@@ -474,7 +483,7 @@ impl TranscriptView {
                                 if this
                                     .picker
                                     .as_ref()
-                                    .is_some_and(|picker| picker.is_split_for(&segment_id))
+                                    .is_some_and(|picker| picker.id == picker_id)
                                 {
                                     this.picker = None;
                                 }
@@ -508,8 +517,17 @@ impl TranscriptView {
                             }
                             Err(error) => {
                                 this.error = Some(format!("Speaker not assigned: {error}"));
-                                if let Some(picker) = &mut this.picker
-                                    && picker.is_split_for(&segment_id)
+                                if matches!(error, desktop_runtime::ServiceError::Conflict) {
+                                    if this
+                                        .picker
+                                        .as_ref()
+                                        .is_some_and(|picker| picker.id == picker_id)
+                                    {
+                                        this.picker = None;
+                                    }
+                                    this.sync_editors(cx);
+                                } else if let Some(picker) = &mut this.picker
+                                    && picker.id == picker_id
                                 {
                                     picker.assigning = false;
                                 }
@@ -574,14 +592,27 @@ impl TranscriptView {
                     let _ = this.update(cx, |this, cx| {
                         match result {
                             Ok(()) => {
-                                this.picker = None;
-                                if selection {
+                                if this
+                                    .picker
+                                    .as_ref()
+                                    .is_some_and(|picker| picker.id == picker_id)
+                                {
+                                    this.picker = None;
+                                }
+                                if selection
+                                    && this
+                                        .picker
+                                        .as_ref()
+                                        .is_none_or(|picker| !picker.is_selection())
+                                {
                                     this.clear_selection();
                                 }
                             }
                             Err(error) => {
                                 this.error = Some(format!("Speaker not assigned: {error}"));
-                                if let Some(picker) = &mut this.picker {
+                                if let Some(picker) = &mut this.picker
+                                    && picker.id == picker_id
+                                {
                                     picker.assigning = false;
                                 }
                             }
