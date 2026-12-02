@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
 import { ScrollView, Text, View } from "react-native";
 
+import { useAuth } from "@/auth/context";
 import { MarkdownView } from "@/components/markdown-view";
 import { RemoteAudioCard } from "@/components/remote-audio-card";
 import { Button } from "@/components/ui/button";
@@ -15,6 +16,8 @@ import {
   useSessionSummaryState,
 } from "@/data/summarize";
 import { transcribeSession, useTranscriptionState } from "@/data/transcribe";
+import { requestAiDataSharingConsent } from "@/settings/ai-consent";
+import { AiConsentRequiredError } from "@/settings/ai-consent-model";
 import { createStyleHook } from "@/settings/theme-provider";
 import { useProviderAccess } from "@/settings/use-provider-access";
 
@@ -39,6 +42,7 @@ export function NoteSummary({
 }) {
   const styles = useStyles();
   const router = useRouter();
+  const auth = useAuth();
   const canTranscribe = useProviderAccess("stt");
   const canSummarize = useProviderAccess("llm");
   const summaryState = useSessionSummaryState(sessionId);
@@ -55,10 +59,39 @@ export function NoteSummary({
     ),
   );
   const summaryPending = summaryState?.status === "pending";
-  const summaryError = summaryState?.error;
+  const summaryError =
+    summaryState?.error instanceof AiConsentRequiredError
+      ? null
+      : summaryState?.error;
   const summarySkipped = summaryError instanceof SummarySkippedError;
   const needsTranscription =
     Boolean(audio.data) && audio.data?.transcriptStatus !== "complete";
+
+  const handleTranscribe = async () => {
+    const allowed = await requestAiDataSharingConsent({
+      accountId: auth.session?.user.id ?? null,
+      kinds: ["stt", "llm"],
+      entryPoint: "transcription",
+      hasPro: auth.billing.isPro,
+      bypass: auth.bypass,
+    });
+    if (!allowed) return;
+    void transcribeSession(sessionId);
+  };
+
+  const handleSummarize = async () => {
+    const allowed = await requestAiDataSharingConsent({
+      accountId: auth.session?.user.id ?? null,
+      kinds: ["llm"],
+      entryPoint: "summary",
+      hasPro: auth.billing.isPro,
+      bypass: auth.bypass,
+    });
+    if (!allowed) return;
+    void summarizeSession(sessionId, {
+      beforeGenerate: onBeforeGenerate,
+    }).catch((error) => notifySummarySkipped(sessionId, error));
+  };
 
   if (!visible) return null;
   return (
@@ -101,7 +134,7 @@ export function NoteSummary({
               size="small"
               onPress={() =>
                 canTranscribe
-                  ? void transcribeSession(sessionId)
+                  ? void handleTranscribe()
                   : router.push("/settings/transcription-provider")
               }
             />
@@ -132,9 +165,7 @@ export function NoteSummary({
             size="small"
             onPress={() =>
               canSummarize
-                ? void summarizeSession(sessionId, {
-                    beforeGenerate: onBeforeGenerate,
-                  }).catch((error) => notifySummarySkipped(sessionId, error))
+                ? void handleSummarize()
                 : router.push("/settings/summary-provider")
             }
           />

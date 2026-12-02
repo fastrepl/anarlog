@@ -24,8 +24,15 @@ const fixture = (globalThis.transcriptionRetryFixture = {
   summaries: [],
   requestError: null,
   responseBody: null,
+  storage: new Map(),
 });
 const mocks = {
+  "@react-native-async-storage/async-storage": `const f = globalThis.transcriptionRetryFixture;
+    export default {
+      getItem: async (key) => f.storage.get(key) ?? null,
+      setItem: async (key, value) => { f.storage.set(key, value); },
+      removeItem: async (key) => { f.storage.delete(key); },
+    };`,
   "./summarize": `export function generateSummaryAfterTranscription(sessionId) { globalThis.transcriptionRetryFixture.summaries.push(sessionId); }`,
   "expo-file-system": `export const Paths = {document: '/synthetic'}; export const FileMode = {ReadOnly: 'r', ReadWrite: 'rw'};
     export class File {
@@ -146,6 +153,15 @@ const { retryPendingTranscriptions, transcribeSession } =
   await import("./transcribe.ts");
 const { beginMobileCapture, endMobileCapture } =
   await import("../audio/capture-lifecycle.ts");
+const { grantAiDataSharingConsent, revokeAiDataSharingConsent } =
+  await import("../settings/privacy-store.ts");
+
+await grantAiDataSharingConsent([
+  "stt:anarlog",
+  "stt:dashscope",
+  "stt:openai",
+  "stt:deepgram",
+]);
 
 test("live-only recordings stop automatic retries but can be recovered manually with another provider", async () => {
   await transcribeSession(fixture.sessionId);
@@ -634,4 +650,38 @@ test("retryPendingTranscriptions checks continuation slice size instead of combi
     "oversized-slice": "processing",
     "oversized-full": "processing",
   });
+});
+
+test("batch transcription and pending retries block uploads without AI consent and resume once consent is granted", async () => {
+  await revokeAiDataSharingConsent();
+  fixture.db = null;
+  fixture.files.clear();
+  fixture.sessionId = "consent-gated-recording";
+  fixture.pending = true;
+  fixture.provider = {
+    provider: "openai",
+    model: "whisper-1",
+    apiKey: "synthetic-key",
+  };
+  fixture.responseBody = JSON.stringify({ text: "Transcribed after consent" });
+  const requestsBefore = fixture.requests;
+  const failuresBefore = fixture.failures.length;
+
+  await transcribeSession(fixture.sessionId);
+  await retryPendingTranscriptions();
+  assert.equal(fixture.requests, requestsBefore);
+  assert.equal(fixture.failures.length, failuresBefore);
+  assert.equal(fixture.pending, true);
+
+  // Granting consent for a different provider still blocks OpenAI.
+  await grantAiDataSharingConsent(["stt:deepgram"]);
+  await retryPendingTranscriptions();
+  assert.equal(fixture.requests, requestsBefore);
+  assert.equal(fixture.pending, true);
+
+  // Granting consent for OpenAI allows the pending recording to transcribe cleanly.
+  await grantAiDataSharingConsent(["stt:openai"]);
+  await retryPendingTranscriptions();
+  assert.equal(fixture.requests, requestsBefore + 1);
+  assert.equal(fixture.pending, false);
 });

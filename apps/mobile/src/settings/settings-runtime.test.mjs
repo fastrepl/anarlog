@@ -160,6 +160,15 @@ const {
   saveSubscriptionCredential,
   resolveSubscriptionCredential,
 } = await import("./subscription-access.ts");
+const { AiConsentRequiredError } = await import("./ai-consent-model.ts");
+const { grantAiDataSharingConsent, revokeAiDataSharingConsent } =
+  await import("./privacy-store.ts");
+
+const TEST_LLM_CONSENTS = [
+  ...providersFor("llm").map(({ id }) => `llm:${id}`),
+  "llm:custom:gateway.example",
+  "llm:custom:custom.test",
+];
 
 function signedInWith(claims) {
   fixture.session = {
@@ -168,7 +177,7 @@ function signedInWith(claims) {
   };
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   queryClient.clear();
   Platform.OS = "ios";
   fixture.nativeRequest = null;
@@ -203,6 +212,8 @@ beforeEach(() => {
     Response.json({
       choices: [{ message: { content: "## Decisions\nShip the mobile app." } }],
     });
+  await revokeAiDataSharingConsent();
+  await grantAiDataSharingConsent(TEST_LLM_CONSENTS);
 });
 
 test("rejected provider keys never replace working credentials or settings", async () => {
@@ -1154,6 +1165,7 @@ test("corrupt privacy JSON does not enable app lock", async () => {
     analytics: true,
     errorReports: true,
     appLock: false,
+    aiConsentedRecipients: [],
     corrupt: true,
   });
   assert.equal(preferencesFromStoredValue(null).corrupt, false);
@@ -2796,5 +2808,57 @@ test("Vertex AI, Cloudflare Workers AI, and remote STT model discovery support l
       { id: "meta-llama/Llama-3.3-70B", type: "chat" },
     ]),
     ["distil-whisper/distil-large-v3", "openai/whisper-large-v3"],
+  );
+});
+
+test("summaries block manual, automatic, and title requests without AI consent or after switching providers", async () => {
+  createNote();
+  signedInWith({
+    subscription_status: "active",
+    entitlements: ["hyprnote_pro"],
+  });
+  await revokeAiDataSharingConsent();
+
+  await assert.rejects(summarizeSession("note-1"), AiConsentRequiredError);
+  await assert.rejects(
+    summarizeSession("note-1", { automatic: true }),
+    AiConsentRequiredError,
+  );
+  assert.equal(fixture.requests.length, 0);
+
+  // Granting STT-only consent still blocks LLM summarization.
+  await grantAiDataSharingConsent(["stt:anarlog"]);
+  await assert.rejects(summarizeSession("note-1"), AiConsentRequiredError);
+  assert.equal(fixture.requests.length, 0);
+
+  // Switching to a BYOK provider not yet consented also blocks until approved.
+  await grantAiDataSharingConsent(["llm:anarlog"]);
+  await saveProviderConfig(
+    "account-a",
+    "llm",
+    {
+      ...defaultProviderConfig("llm", "anthropic"),
+      model: "claude-sonnet-4-5",
+    },
+    "synthetic-key",
+  );
+  await assert.rejects(summarizeSession("note-1"), AiConsentRequiredError);
+  assert.equal(fixture.requests.length, 0);
+
+  // Granting Anthropic consent allows summarization to proceed cleanly, and revoking mid-run blocks title generation.
+  await grantAiDataSharingConsent(["llm:anthropic"]);
+  fixture.db.exec("UPDATE sessions SET title = '' WHERE id = 'note-1'");
+  fixture.respond = async () => {
+    await revokeAiDataSharingConsent(["llm:anthropic"]);
+    return Response.json({
+      content: [{ type: "text", text: "## Decisions\nApproved." }],
+    });
+  };
+  await summarizeSession("note-1");
+  assert.equal(fixture.requests.length, 1);
+  assert.equal(
+    fixture.db.prepare("SELECT title FROM sessions WHERE id = 'note-1'").get()
+      .title,
+    "",
   );
 });

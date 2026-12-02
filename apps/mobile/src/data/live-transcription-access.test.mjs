@@ -14,8 +14,15 @@ const fixture = (globalThis.liveAccessFixture = {
   native: [],
   transactions: [],
   apiKey: "synthetic-key",
+  storage: new Map(),
 });
 const mocks = {
+  "@react-native-async-storage/async-storage": `const f = globalThis.liveAccessFixture;
+    export default {
+      getItem: async (key) => f.storage.get(key) ?? null,
+      setItem: async (key, value) => { f.storage.set(key, value); },
+      removeItem: async (key) => { f.storage.delete(key); },
+    };`,
   "@anlg/mobile-bridge": `export async function startProviderLiveTranscription(json, listener, options) {
     const f = globalThis.liveAccessFixture;
     const native = {request: JSON.parse(json), listener, signal: options.signal, sent: [], cancelled: false,
@@ -63,6 +70,8 @@ registerHooks({
 
 const { SessionLiveTranscription, markSessionAudioTranscribed } =
   await import("./live-transcription.ts");
+const { grantAiDataSharingConsent, revokeAiDataSharingConsent } =
+  await import("../settings/privacy-store.ts");
 
 function session(claims) {
   return {
@@ -76,7 +85,7 @@ function emitAuth(next) {
 }
 const settle = () => new Promise(setImmediate);
 
-beforeEach(() => {
+beforeEach(async () => {
   fixture.db = null;
   fixture.session = null;
   fixture.listeners.clear();
@@ -91,6 +100,8 @@ beforeEach(() => {
   fixture.finalizeFailed = false;
   fixture.finalize = null;
   fixture.connectWait = null;
+  await revokeAiDataSharingConsent();
+  await grantAiDataSharingConsent(["stt:anarlog", "stt:assemblyai"]);
   globalThis.WebSocket = class {
     static OPEN = 1;
     readyState = 0;
@@ -673,4 +684,64 @@ test("resumed hosted live stream recognizes from_finalize Results and falls back
   closedSocket.close();
   assert.equal(await closeStop, false);
   assert.equal(closedLive.hasWords, false);
+});
+
+test("live transcription refuses hosted and BYOK connections without AI consent and closes mid-stream on revocation", async () => {
+  await revokeAiDataSharingConsent();
+  fixture.session = session({
+    subscription_status: "active",
+    entitlements: ["hyprnote_pro"],
+  });
+
+  const hostedUpdates = [];
+  const hosted = new SessionLiveTranscription(
+    "note-no-consent",
+    16000,
+    1,
+    (u) => hostedUpdates.push(u),
+  );
+  await settle();
+  hosted.sendAudio(new ArrayBuffer(16));
+  assert.equal(hostedUpdates.at(-1).status, "fallback");
+  assert.equal(fixture.sockets.length, 0);
+  assert.equal(fixture.failures.length, 0);
+  assert.equal(await hosted.stop(), false);
+
+  providerSession();
+  const byokUpdates = [];
+  const byok = new SessionLiveTranscription(
+    "note-byok-no-consent",
+    16000,
+    1,
+    (u) => byokUpdates.push(u),
+  );
+  await settle();
+  assert.equal(byokUpdates.at(-1).status, "fallback");
+  assert.equal(fixture.native.length, 0);
+  assert.equal(fixture.failures.length, 0);
+  assert.equal(await byok.stop(), false);
+
+  // Mid-stream revocation closes an active hosted socket immediately.
+  fixture.provider = null;
+  fixture.session = session({
+    subscription_status: "active",
+    entitlements: ["hyprnote_pro"],
+  });
+  await grantAiDataSharingConsent(["stt:anarlog"]);
+  const activeUpdates = [];
+  const active = new SessionLiveTranscription("note-revoke", 16000, 1, (u) =>
+    activeUpdates.push(u),
+  );
+  await settle();
+  const socket = fixture.sockets[0];
+  socket.open();
+  active.sendAudio(new ArrayBuffer(16));
+  assert.equal(socket.sent.length, 1);
+
+  await revokeAiDataSharingConsent();
+  active.sendAudio(new ArrayBuffer(16));
+  assert.equal(socket.readyState, 3);
+  assert.equal(socket.sent.length, 1);
+  assert.equal(activeUpdates.at(-1).status, "fallback");
+  assert.equal(await active.stop(), false);
 });

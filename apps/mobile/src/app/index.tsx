@@ -43,6 +43,7 @@ import {
   dismissActionButtonCard,
   useActionButtonSetup,
 } from "@/quick-actions/action-button-setup";
+import { requestAiDataSharingConsent } from "@/settings/ai-consent";
 import { createStyleHook, useColors } from "@/settings/theme-provider";
 import { syncMobileNow } from "@/sync/mobile-sync";
 
@@ -141,6 +142,16 @@ export default function HomeScreen() {
     if (busyRef.current) return;
     busyRef.current = true;
     try {
+      if (listen) {
+        const allowed = await requestAiDataSharingConsent({
+          accountId: auth.session?.user.id ?? null,
+          kinds: ["stt", "llm"],
+          entryPoint: "recording",
+          hasPro: auth.billing.isPro,
+          bypass: auth.bypass,
+        });
+        if (!allowed) return;
+      }
       const sessionId = await createSession({
         entryPoint,
         ownerUserId: auth.session?.user.id,

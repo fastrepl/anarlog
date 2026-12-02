@@ -9,11 +9,17 @@ import { captureAnalytics } from "@/lib/analytics";
 import { env } from "@/lib/env";
 import { captureOperationalError } from "@/lib/error-reporting";
 import { id, nowIso } from "@/lib/ids";
+import { hasAiRecipientConsent } from "@/settings/ai-consent-model";
 import { readPreferences } from "@/settings/preferences";
 import {
   applyTranscriptionPreferences,
   type Preferences,
 } from "@/settings/preferences-model";
+import {
+  checkAiDataSharingConsent,
+  getPrivacyPreferences,
+  subscribePrivacyPreferences,
+} from "@/settings/privacy-store";
 import { readProviderConfig, readProviderKey } from "@/settings/providers";
 import { supportsLiveTranscription } from "@/settings/transcription-mode";
 
@@ -154,6 +160,7 @@ export class SessionLiveTranscription {
   private trialEnd: number | null = null;
   private trialTimer: ReturnType<typeof setTimeout> | null = null;
   private unsubscribeAuth: (() => void) | null = null;
+  private unsubscribePrivacy: (() => void) | null = null;
   private finalizeResolve:
     | ((outcome: "acknowledged" | "closed" | "timeout") => void)
     | null = null;
@@ -192,9 +199,36 @@ export class SessionLiveTranscription {
       );
       this.provider = provider.provider;
       this.model = provider.model;
+      const { consented, recipient } = await checkAiDataSharingConsent(
+        "stt",
+        provider,
+      );
+      if (!consented) {
+        this.fallBack();
+        return;
+      }
       const preferences = await readPreferences();
       const accountId = auth?.data.session?.user.id ?? null;
       if (this.stopping || this.status === "fallback") return;
+      this.unsubscribePrivacy = subscribePrivacyPreferences(() => {
+        if (
+          !hasAiRecipientConsent(
+            getPrivacyPreferences().aiConsentedRecipients,
+            recipient.key,
+          )
+        ) {
+          this.fallBack();
+        }
+      });
+      if (
+        !hasAiRecipientConsent(
+          getPrivacyPreferences().aiConsentedRecipients,
+          recipient.key,
+        )
+      ) {
+        this.fallBack();
+        return;
+      }
       const subscription = supabase?.auth.onAuthStateChange(
         (_event, session) => {
           if ((session?.user.id ?? null) !== accountId) this.fallBack();
@@ -210,7 +244,24 @@ export class SessionLiveTranscription {
         this.fallBack();
         return;
       }
-      if (this.stopping || this.connectAbort.signal.aborted) return;
+      if (
+        this.stopping ||
+        this.connectAbort.signal.aborted ||
+        !hasAiRecipientConsent(
+          getPrivacyPreferences().aiConsentedRecipients,
+          recipient.key,
+        )
+      ) {
+        if (
+          !hasAiRecipientConsent(
+            getPrivacyPreferences().aiConsentedRecipients,
+            recipient.key,
+          )
+        ) {
+          this.fallBack();
+        }
+        return;
+      }
       if (provider.provider !== "anarlog") {
         if (
           Platform.OS === "web" ||
@@ -224,7 +275,13 @@ export class SessionLiveTranscription {
           "stt",
           provider.provider,
         );
-        if (!apiKey) {
+        if (
+          !apiKey ||
+          !hasAiRecipientConsent(
+            getPrivacyPreferences().aiConsentedRecipients,
+            recipient.key,
+          )
+        ) {
           this.fallBack();
           return;
         }
@@ -652,6 +709,8 @@ export class SessionLiveTranscription {
     this.trialTimer = null;
     this.unsubscribeAuth?.();
     this.unsubscribeAuth = null;
+    this.unsubscribePrivacy?.();
+    this.unsubscribePrivacy = null;
   }
 }
 

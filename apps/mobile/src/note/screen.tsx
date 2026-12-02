@@ -2,11 +2,13 @@ import SegmentedControl from "@expo/ui/community/segmented-control";
 import { Ionicons } from "@expo/vector-icons";
 import * as Linking from "expo-linking";
 import { useRouter } from "expo-router";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Alert, Keyboard, Share, Text, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { endMobileCapture } from "@/audio/capture-lifecycle";
 import { useSessionRecorder } from "@/audio/use-session-recorder";
+import { useAuth } from "@/auth/context";
 import { FolderPickerSheet } from "@/components/folder-picker-sheet";
 import { ListeningSheet } from "@/components/listening-sheet";
 import { NoteActionsSheet } from "@/components/note-actions-sheet";
@@ -29,6 +31,7 @@ import { confirmDestructive } from "@/lib/confirm";
 import { captureOperationalError } from "@/lib/error-reporting";
 import { useKeyboardVisible } from "@/lib/use-keyboard-visible";
 import { useMountEffect } from "@/lib/use-mount-effect";
+import { requestAiDataSharingConsent } from "@/settings/ai-consent";
 import { createStyleHook, useColors } from "@/settings/theme-provider";
 
 import { BodyEditor } from "./body-editor";
@@ -48,6 +51,7 @@ export function NoteScreen({
   const styles = useStyles();
   const Colors = useColors();
   const router = useRouter();
+  const auth = useAuth();
   const { data, isLoading } = useSessionDetail(id);
   const noteAttachments = useNoteAttachments(id);
   const transcriptState = useSessionHasTranscript(id);
@@ -62,15 +66,18 @@ export function NoteScreen({
     onRestored: handleRestored,
   } = useNoteDraft(id, data);
   const [selection, setSelection] = useState<SessionViewSelection | null>(null);
-  const [listening, setListening] = useState(autoListen);
+  const [listening, setListening] = useState(false);
   const [editorFocused, setEditorFocused] = useState(false);
   const [sheet, setSheet] = useState<"actions" | "folders" | "versions" | null>(
     null,
   );
+  const mountedRef = useRef(true);
+  const listeningRequestRef = useRef(false);
+  const startedRecordingRef = useRef(false);
   const closeSheet = (name: typeof sheet) =>
     setSheet((current) => (current === name ? null : current));
   const keyboardVisible = useKeyboardVisible();
-  const recorder = useSessionRecorder(id, listening);
+  const recorder = useSessionRecorder(id, false);
   const hasRecordingHistory =
     Boolean(audio.data) || transcriptState.data === true;
   const active = listening && recorder.phase !== "saved";
@@ -96,8 +103,40 @@ export function NoteScreen({
     !hasRecordingHistory &&
     noteAttachments.length === 0;
 
+  const startListeningWithConsent = async (): Promise<boolean> => {
+    if (listeningRequestRef.current) return false;
+    listeningRequestRef.current = true;
+    try {
+      const allowed = await requestAiDataSharingConsent({
+        accountId: auth.session?.user.id ?? null,
+        kinds: ["stt", "llm"],
+        entryPoint: "recording",
+        hasPro: auth.billing.isPro,
+        bypass: auth.bypass,
+      });
+      if (!allowed || !mountedRef.current) return false;
+      startedRecordingRef.current = true;
+      setListening(true);
+      void recorder.start();
+      return true;
+    } finally {
+      listeningRequestRef.current = false;
+    }
+  };
+
   useMountEffect(() => {
     captureAnalytics("note_opened", { entry_point: "mobile_note" });
+    if (autoListen) {
+      void startListeningWithConsent().then((started) => {
+        if (!started) endMobileCapture(id);
+      });
+    }
+    return () => {
+      mountedRef.current = false;
+      if (autoListen && !startedRecordingRef.current) {
+        endMobileCapture(id);
+      }
+    };
   });
 
   const handleBack = async () => {
@@ -215,8 +254,7 @@ export function NoteScreen({
       !transcriptState.isLoading &&
       !transcriptState.error
     ) {
-      setListening(true);
-      void recorder.start();
+      void startListeningWithConsent();
     }
   };
 

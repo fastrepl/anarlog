@@ -14,7 +14,9 @@ import { captureOperationalError } from "@/lib/error-reporting";
 import { nowIso } from "@/lib/ids";
 import { queryClient } from "@/lib/query-client";
 import { showToast } from "@/lib/toast";
+import { AiConsentRequiredError } from "@/settings/ai-consent-model";
 import { readPreferences } from "@/settings/preferences";
+import { assertAiDataSharingConsent } from "@/settings/privacy-store";
 import { resolveProvider } from "@/settings/providers";
 import { isSubscriptionProvider } from "@/settings/providers-model";
 
@@ -143,6 +145,7 @@ async function runSummary(
     source: string,
     task: "enhance" | "title",
   ) {
+    await assertAiDataSharingConsent("llm", provider);
     const request = summaryRequest(provider, system, source, env.apiUrl, task);
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 120_000);
@@ -292,7 +295,11 @@ export function summarizeSession(
     },
     retry: false,
     onError: (error) => {
-      if (error instanceof SummarySkippedError) return;
+      if (
+        error instanceof SummarySkippedError ||
+        error instanceof AiConsentRequiredError
+      )
+        return;
       captureOperationalError(error, { operation: "session_summary" });
     },
   });
@@ -305,9 +312,10 @@ export function summarizeSession(
 
 export function generateSummaryAfterTranscription(sessionId: string): void {
   // Summary failures are visible in the note; they must never fail audio persistence.
-  void summarizeSession(sessionId, { automatic: true }).catch((error) =>
-    notifySummarySkipped(sessionId, error),
-  );
+  void summarizeSession(sessionId, { automatic: true }).catch((error) => {
+    if (error instanceof AiConsentRequiredError) return;
+    notifySummarySkipped(sessionId, error);
+  });
 }
 
 export function summaryRecoveryOptions(sessionId: string, enabled = true) {
@@ -334,7 +342,14 @@ export function summaryRecoveryOptions(sessionId: string, enabled = true) {
           sessionId,
         ],
       );
-      if (jobs.length) await summarizeSession(sessionId, { automatic: true });
+      if (jobs.length) {
+        await summarizeSession(sessionId, { automatic: true }).catch(
+          (error) => {
+            if (error instanceof AiConsentRequiredError) return;
+            throw error;
+          },
+        );
+      }
       return null;
     },
     retry: false,

@@ -12,11 +12,13 @@ import { captureAnalytics } from "@/lib/analytics";
 import { env } from "@/lib/env";
 import { captureOperationalError } from "@/lib/error-reporting";
 import { id, nowIso } from "@/lib/ids";
+import { AiConsentRequiredError } from "@/settings/ai-consent-model";
 import { readPreferences } from "@/settings/preferences";
 import {
   applyTranscriptionPreferences,
   type Preferences,
 } from "@/settings/preferences-model";
+import { assertAiDataSharingConsent } from "@/settings/privacy-store";
 import { resolveProvider } from "@/settings/providers";
 import {
   normalizeTranscriptionResponse,
@@ -658,6 +660,7 @@ async function runTranscription(
     }
 
     const selected = await resolveProvider("stt");
+    await assertAiDataSharingConsent("stt", selected);
     const model = batchTranscriptionModel(selected.provider, selected.model);
     if (!model)
       throw transcriptionFailure(
@@ -819,7 +822,10 @@ export function transcribeSession(
         clearStateSilently(sessionId);
       })
       .catch((error: unknown) => {
-        if (error instanceof ProRequiredError) {
+        if (
+          error instanceof ProRequiredError ||
+          error instanceof AiConsentRequiredError
+        ) {
           setState(sessionId, "idle");
           return;
         }
