@@ -447,7 +447,10 @@ fn is_local_stt_provider(kind: ProviderKind, provider: &str) -> bool {
 #[derive(Clone, Copy)]
 enum Saved {
     Choice,
-    Card(&'static str),
+    Card {
+        provider: &'static str,
+        wrote_secret: bool,
+    },
     Effort,
 }
 
@@ -491,6 +494,7 @@ pub struct ProviderView {
     dirty_choice: bool,
     dirty_card: bool,
     fetched_models: std::collections::HashMap<(ProviderKind, String), FetchedModels>,
+    secret_revisions: std::collections::HashMap<(ProviderKind, String), u64>,
     generation: u64,
     operation: Option<Operation>,
     status: String,
@@ -584,6 +588,7 @@ impl ProviderView {
             dirty_choice: false,
             dirty_card: false,
             fetched_models: std::collections::HashMap::new(),
+            secret_revisions: std::collections::HashMap::new(),
             generation: 0,
             operation: None,
             status: String::new(),
@@ -797,6 +802,7 @@ impl ProviderView {
         // is a new choice to queue, not a no-op.
         if provider == current && self.operation.is_none() {
             self.restore(cx);
+            self.ensure_models(provider.to_owned(), false, cx);
             cx.notify();
             return;
         }
@@ -913,7 +919,16 @@ impl ProviderView {
                     .map(str::to_owned)
             });
         let cloud_paid = super::account::is_paid(cx);
-        let signature = format!("{base_url}|{key_marker}|{cloud_paid}");
+        let secret_rev = self
+            .secret_revisions
+            .get(&(kind, provider.clone()))
+            .copied()
+            .unwrap_or(0);
+        let signature = if secret_rev == 0 {
+            format!("{base_url}|{key_marker}|{cloud_paid}")
+        } else {
+            format!("{base_url}|{key_marker}|{cloud_paid}|{secret_rev}")
+        };
         if let Some(existing) = self.fetched_models.get(&(kind, provider.clone()))
             && !force
             && existing.signature == signature
@@ -1170,6 +1185,7 @@ impl ProviderView {
             cx.notify();
             return;
         }
+        let wrote_secret = !secret.is_empty();
         let kind = self.kind;
         let secret_reader = self.services.secret.clone();
         let writer = self.services.secret_write.clone();
@@ -1205,7 +1221,10 @@ impl ProviderView {
         });
         self.finish(
             reply,
-            Saved::Card(provider),
+            Saved::Card {
+                provider,
+                wrote_secret,
+            },
             "Provider saved. API keys are stored in the system keyring.",
             cx,
         );
@@ -1234,7 +1253,7 @@ impl ProviderView {
                         if this.generation == generation {
                             match part {
                                 Saved::Choice => this.dirty_choice = false,
-                                Saved::Card(_) => {
+                                Saved::Card { .. } => {
                                     this.dirty_card = false;
                                     this.secret
                                         .update(cx, |input, cx| input.set_text(String::new(), cx));
@@ -1242,7 +1261,18 @@ impl ProviderView {
                                 Saved::Effort => {}
                             }
                         }
-                        if let Saved::Card(provider) = part {
+                        if let Saved::Card {
+                            provider,
+                            wrote_secret,
+                        } = part
+                        {
+                            if wrote_secret {
+                                let rev = this
+                                    .secret_revisions
+                                    .entry((this.kind, provider.to_owned()))
+                                    .or_insert(0);
+                                *rev = rev.wrapping_add(1);
+                            }
                             crate::telemetry::track(
                                 "ai_provider_configured",
                                 &[
@@ -1585,7 +1615,7 @@ impl ProviderView {
                             selected.as_ref().map(|(id, _)| id.as_str()) == Some(model.as_str());
                         let click_model = model.clone();
                         controls::menu_item(
-                            SharedString::from(format!("model-{model}")),
+                            SharedString::from(format!("model-option-{model}")),
                             label,
                             disabled_reason,
                             is_selected,
@@ -3036,6 +3066,187 @@ mod tests {
                 }]
             );
         });
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn custom_llm_discovers_live_models_and_falls_back_to_manual_model_id(cx: &mut TestAppContext) {
+        let wait_custom_discovery = |fixture: &Fixture, cx: &mut TestAppContext| {
+            for _ in 0..400 {
+                cx.run_until_parked();
+                if fixture.view.read_with(cx, |view, _| {
+                    view.fetched_models
+                        .get(&(ProviderKind::Llm, "custom".into()))
+                        .is_some_and(|slot| !slot.loading && slot.loaded)
+                }) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            panic!("custom LLM model discovery did not finish");
+        };
+
+        let (keyless_server, keyed_server, fallback_server) = futures::executor::block_on(async {
+            let keyless = wiremock::MockServer::start().await;
+            wiremock::Mock::given(wiremock::matchers::method("GET"))
+                .and(wiremock::matchers::path("/v1/models"))
+                .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(
+                    serde_json::json!({
+                        "models": [{ "id": "local/llama-3.3" }]
+                    }),
+                ))
+                .mount(&keyless)
+                .await;
+
+            let keyed = wiremock::MockServer::start().await;
+            wiremock::Mock::given(wiremock::matchers::method("GET"))
+                .and(wiremock::matchers::path("/openai/v1/models"))
+                .and(wiremock::matchers::header("authorization", "Bearer gw-key"))
+                .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(
+                    serde_json::json!({
+                        "data": [
+                            { "id": "anthropic/claude-sonnet-4" },
+                            { "id": "openai/gpt-5" }
+                        ]
+                    }),
+                ))
+                .mount(&keyed)
+                .await;
+
+            let fallback = wiremock::MockServer::start().await;
+            wiremock::Mock::given(wiremock::matchers::method("GET"))
+                .and(wiremock::matchers::path("/no-models/models"))
+                .respond_with(wiremock::ResponseTemplate::new(404))
+                .mount(&fallback)
+                .await;
+            wiremock::Mock::given(wiremock::matchers::method("GET"))
+                .and(wiremock::matchers::path("/bad-json/models"))
+                .respond_with(wiremock::ResponseTemplate::new(200).set_body_string("{not-json"))
+                .mount(&fallback)
+                .await;
+
+            (keyless, keyed, fallback)
+        });
+
+        let fixture = fixture(cx);
+        fixture.view.update(cx, |view, cx| {
+            view.select_kind(ProviderKind::Llm, cx);
+            view.expanded = Some("custom");
+            view.base.update(cx, |input, cx| {
+                input.set_text(format!("{}/v1/", keyless_server.uri()), cx);
+            });
+            view.save_provider(cx);
+        });
+        fixture.settle(cx);
+
+        // 1. Keyless localhost custom gateway discovers live models automatically.
+        fixture.pick("custom", cx);
+        wait_custom_discovery(&fixture, cx);
+        let keyless_ids: Vec<String> = fixture.view.read_with(cx, |view, cx| {
+            view.models("custom", cx)
+                .into_iter()
+                .map(|(id, ..)| id)
+                .collect()
+        });
+        assert_eq!(keyless_ids, vec!["local/llama-3.3"]);
+
+        // 2. Pointing custom at an authenticated gateway without its key falls back cleanly,
+        //    and saving the keyring key afterward (even while another provider is active)
+        //    invalidates the cache so switching back discovers the live gateway models.
+        fixture.view.update(cx, |view, cx| {
+            view.expanded = Some("custom");
+            view.base.update(cx, |input, cx| {
+                input.set_text(format!("{}/openai/v1/", keyed_server.uri()), cx);
+            });
+            view.save_provider(cx);
+        });
+        fixture.settle(cx);
+        wait_custom_discovery(&fixture, cx);
+        assert!(
+            fixture
+                .view
+                .read_with(cx, |view, cx| view.models("custom", cx).is_empty())
+        );
+
+        fixture.pick("google_vertex_ai", cx);
+        fixture.view.update(cx, |view, cx| {
+            view.expanded = Some("custom");
+            view.secret
+                .update(cx, |input, cx| input.set_text("gw-key".into(), cx));
+            view.save_provider(cx);
+        });
+        fixture.settle(cx);
+
+        fixture.pick("custom", cx);
+        wait_custom_discovery(&fixture, cx);
+        let keyed_ids: Vec<String> = fixture.view.read_with(cx, |view, cx| {
+            view.models("custom", cx)
+                .into_iter()
+                .map(|(id, ..)| id)
+                .collect()
+        });
+        assert_eq!(keyed_ids, vec!["anthropic/claude-sonnet-4", "openai/gpt-5"]);
+
+        // Picking a discovered model and overriding with a manual model ID both save cleanly.
+        fixture.view.update(cx, |view, cx| {
+            view.manual_model = false;
+            view.saved_from_catalog
+                .insert((ProviderKind::Llm, "custom".into()), true);
+            view.model.update(cx, |input, cx| {
+                input.set_text("anthropic/claude-sonnet-4".into(), cx)
+            });
+            view.save_choice(cx);
+        });
+        fixture.settle(cx);
+        assert_eq!(fixture.setting("current_llm_provider").unwrap(), "custom");
+        assert_eq!(
+            fixture.setting("current_llm_model").unwrap(),
+            "anthropic/claude-sonnet-4"
+        );
+
+        fixture.view.update(cx, |view, cx| {
+            view.manual_model = true;
+            view.model.update(cx, |input, cx| {
+                input.set_text("magpie/unlisted-route".into(), cx)
+            });
+            view.save_choice(cx);
+        });
+        fixture.settle(cx);
+        assert_eq!(
+            fixture.setting("current_llm_model").unwrap(),
+            "magpie/unlisted-route"
+        );
+
+        // 3. When `/models` returns 404 or malformed JSON, models clear and manual entry works.
+        for (suffix, manual_model) in [
+            ("/no-models", "manual-after-404"),
+            ("/bad-json", "manual-after-malformed"),
+        ] {
+            fixture.view.update(cx, |view, cx| {
+                view.expanded = Some("custom");
+                view.base.update(cx, |input, cx| {
+                    input.set_text(format!("{}{suffix}", fallback_server.uri()), cx);
+                });
+                view.save_provider(cx);
+            });
+            fixture.settle(cx);
+            wait_custom_discovery(&fixture, cx);
+            assert!(
+                fixture
+                    .view
+                    .read_with(cx, |view, cx| view.models("custom", cx).is_empty()),
+                "expected empty model list for {suffix}"
+            );
+            fixture.view.update(cx, |view, cx| {
+                view.manual_model = true;
+                view.model
+                    .update(cx, |input, cx| input.set_text(manual_model.into(), cx));
+                view.save_choice(cx);
+            });
+            fixture.settle(cx);
+            assert_eq!(fixture.setting("current_llm_model").unwrap(), manual_model);
+        }
+
         fixture.shutdown();
     }
 }

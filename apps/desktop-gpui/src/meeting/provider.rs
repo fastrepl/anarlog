@@ -89,13 +89,14 @@ impl ProviderAdapter for HttpProvider {
         request: Request,
     ) -> BoxFuture<'static, Result<BoxStream<'static, Result<ProviderEvent>>>> {
         let protocol = self.protocol;
-        let base = self.connection.base_url.trim_end_matches('/');
+        let base = self.connection.base_url.trim().trim_end_matches('/');
         let model = &self.connection.model;
         let tools = tool_definitions();
         let subscription = super::subscription::parse(&self.connection.api_key);
         let key = subscription
             .as_ref()
-            .map_or(self.connection.api_key.as_str(), |s| &s.access);
+            .map_or(self.connection.api_key.as_str(), |s| &s.access)
+            .trim();
         let systems = request
             .messages
             .iter()
@@ -112,7 +113,8 @@ impl ProviderAdapter for HttpProvider {
             .join("\n\n");
         let (url, mut body) = match protocol {
             Protocol::OpenAi => (
-                format!("{base}/chat/completions"),
+                openai_compat_endpoint(&self.connection.base_url, "chat/completions")
+                    .unwrap_or_else(|| format!("{base}/chat/completions")),
                 json!({
                     "model": model, "stream": true, "messages": openai_messages(&request.messages),
                 }),
@@ -883,6 +885,46 @@ fn tool_definitions() -> Vec<Value> {
     ]
 }
 
+fn strip_suffix_ci<'a>(value: &'a str, suffix: &str) -> &'a str {
+    if value.len() >= suffix.len()
+        && value.is_char_boundary(value.len() - suffix.len())
+        && value[value.len() - suffix.len()..].eq_ignore_ascii_case(suffix)
+    {
+        &value[..value.len() - suffix.len()]
+    } else {
+        value
+    }
+}
+
+/// Joins an OpenAI-compatible path suffix (`"models"`, `"chat/completions"`) onto a
+/// gateway base URL, preserving custom path prefixes and query parameters while
+/// avoiding double slashes or duplicated `/chat/completions`.
+pub(crate) fn openai_compat_endpoint(base_url: &str, endpoint: &str) -> Option<String> {
+    let trimmed = base_url.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let mut url = reqwest::Url::parse(trimmed).ok()?;
+    if url.cannot_be_a_base() {
+        return None;
+    }
+    url.set_fragment(None);
+    let base_path = strip_suffix_ci(url.path().trim_end_matches('/'), "/chat/completions")
+        .trim_end_matches('/');
+    let suffix = endpoint.trim_matches('/');
+    let joined = if suffix.is_empty() {
+        if base_path.is_empty() {
+            "/".to_owned()
+        } else {
+            base_path.to_owned()
+        }
+    } else {
+        format!("{base_path}/{suffix}")
+    };
+    url.set_path(&joined);
+    Some(url.into())
+}
+
 pub fn default_base(provider: &str) -> Option<String> {
     Some(
         match provider {
@@ -1060,5 +1102,119 @@ mod tests {
             }
         }
         assert_eq!(text, "ok");
+    }
+
+    #[tokio::test]
+    async fn custom_gateway_normalizes_base_url_paths_and_omits_empty_auth_header() {
+        use wiremock::matchers::{header, method, path, query_param};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        for (base, endpoint, expected) in [
+            (
+                "http://127.0.0.1:8080/v1",
+                "models",
+                "http://127.0.0.1:8080/v1/models",
+            ),
+            (
+                "http://127.0.0.1:8080/v1///",
+                "chat/completions",
+                "http://127.0.0.1:8080/v1/chat/completions",
+            ),
+            (
+                "https://gateway.example.com/openai/v1/",
+                "models",
+                "https://gateway.example.com/openai/v1/models",
+            ),
+            (
+                "https://gateway.example.com/openai/v1/",
+                "chat/completions",
+                "https://gateway.example.com/openai/v1/chat/completions",
+            ),
+            (
+                "http://127.0.0.1:8080/",
+                "models",
+                "http://127.0.0.1:8080/models",
+            ),
+            (
+                "https://gateway.example.com/openai/v1/chat/completions/",
+                "models",
+                "https://gateway.example.com/openai/v1/models",
+            ),
+            (
+                "https://gateway.example.com/openai/v1/chat/completions",
+                "chat/completions",
+                "https://gateway.example.com/openai/v1/chat/completions",
+            ),
+            (
+                "https://gateway.example.com/openai/v1/?api-version=2024-06-01#frag",
+                "chat/completions",
+                "https://gateway.example.com/openai/v1/chat/completions?api-version=2024-06-01",
+            ),
+        ] {
+            assert_eq!(
+                openai_compat_endpoint(base, endpoint).as_deref(),
+                Some(expected),
+                "base={base} endpoint={endpoint}"
+            );
+        }
+
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/openai/v1/chat/completions"))
+            .and(query_param("api-version", "2024-06-01"))
+            .and(header("user-agent", ANARLOG_USER_AGENT))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "text/event-stream")
+                    .set_body_string(concat!(
+                        "data: {\"choices\":[{\"delta\":{\"content\":\"prefixed\"}}]}\n\n",
+                        "data: [DONE]\n\n"
+                    )),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let provider = HttpProvider::new(Connection {
+            provider: "custom".into(),
+            model: "anthropic/claude-sonnet-4".into(),
+            base_url: format!("{}/openai/v1///?api-version=2024-06-01", server.uri()),
+            api_key: "   ".into(),
+            self_human_id: None,
+            device_fingerprint: String::new(),
+        })
+        .unwrap();
+
+        let mut stream = provider
+            .stream(Request {
+                session: desktop_runtime::SessionId("s1".into()),
+                messages: vec![Message {
+                    id: "m1".into(),
+                    role: Role::User,
+                    parts: vec![Part::Text { text: "hi".into() }],
+                }],
+                tools_allowed: false,
+                structured: None,
+                cancellation: CancellationToken::new(),
+            })
+            .await
+            .unwrap();
+
+        let mut text = String::new();
+        while let Some(event) = stream.next().await {
+            if let ProviderEvent::Text(chunk) = event.unwrap() {
+                text.push_str(&chunk);
+            }
+        }
+        assert_eq!(text, "prefixed");
+
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(requests.len(), 1);
+        assert!(
+            !requests[0]
+                .headers
+                .contains_key(reqwest::header::AUTHORIZATION),
+            "keyless custom gateway chat requests must omit Authorization header"
+        );
     }
 }
