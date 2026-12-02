@@ -49,7 +49,7 @@ impl StoredTemplate {
     }
 }
 
-fn decode_sections(raw: &str) -> std::result::Result<Vec<Section>, Arc<str>> {
+pub(crate) fn decode_sections(raw: &str) -> std::result::Result<Vec<Section>, Arc<str>> {
     let value = super::mutations::decode_json_text(raw)
         .map_err(|error| Arc::<str>::from(error.to_string()))?;
     let rows = value

@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use anlg_template_app::{
     ContextBlock, EnhanceSystem, EnhanceTemplate, EnhanceUser, Participant, Segment, Session,
-    SessionContext, Template, Transcript,
+    SessionContext, Template, TemplateSection, Transcript,
 };
 use desktop_runtime::{
     CancellationToken, DocumentId, DocumentSnapshot, Result, RuntimeHandle, ServiceError, SessionId,
@@ -132,9 +132,25 @@ fn session_series_id<'a>(row: &'a Value, event: &'a Value) -> &'a str {
     .unwrap_or_default()
 }
 
-/// Resolves the template ID and row for a summary: an explicit choice wins; otherwise walks
-/// `[summary, memo, series, default]`, skipping deleted templates so stale rules fall back
-/// cleanly to the next valid template or Auto.
+fn decode_enhance_template(row: &Value) -> Result<EnhanceTemplate> {
+    let sections = crate::workspace::templates::decode_sections(string(row, "sections_json")?)
+        .map_err(failure)?
+        .into_iter()
+        .map(|section| TemplateSection {
+            title: section.title.to_string(),
+            description: (!section.description.is_empty()).then(|| section.description.to_string()),
+        })
+        .collect();
+    Ok(EnhanceTemplate {
+        title: string(row, "title")?.into(),
+        description: row["description"].as_str().map(str::to_owned),
+        sections,
+    })
+}
+
+/// Resolves the template ID and decoded template for a summary: an explicit choice wins; otherwise
+/// walks `[summary, memo, series, default]`, skipping deleted or unusable templates so stale rules
+/// fall back cleanly to the next valid template or Auto.
 async fn resolve_template(
     executor: &anlg_db_execute::DbExecutor,
     explicit: Option<Option<String>>,
@@ -142,7 +158,7 @@ async fn resolve_template(
     memo: &str,
     series: &str,
     default: &str,
-) -> Result<(String, Option<Value>)> {
+) -> Result<(String, Option<EnhanceTemplate>)> {
     let lookup = |id: String| async move {
         let row = executor
             .execute(
@@ -161,13 +177,22 @@ async fn resolve_template(
             return Ok((String::new(), None));
         }
         return match lookup(id.clone()).await? {
-            Some(row) => Ok((id, Some(row))),
+            Some(row) => Ok((id, Some(decode_enhance_template(&row)?))),
             None => Ok((String::new(), None)),
         };
     }
     for candidate in template_candidates(summary, memo, series, default) {
         if let Some(row) = lookup(candidate.to_owned()).await? {
-            return Ok((candidate.to_owned(), Some(row)));
+            match decode_enhance_template(&row) {
+                Ok(template) => return Ok((candidate.to_owned(), Some(template))),
+                Err(error) => {
+                    tracing::warn!(
+                        template_id = candidate,
+                        %error,
+                        "skipping unusable implicit summary template candidate"
+                    );
+                }
+            }
         }
     }
     Ok((String::new(), None))
@@ -344,7 +369,7 @@ async fn snapshot(
         }
         let memo_template = docs.iter().find(|document| document["kind"] == "note").and_then(|document| document["template_id"].as_str()).unwrap_or_default();
         let chosen_template = chosen.and_then(|document| document["template_id"].as_str()).unwrap_or_default();
-        let (template_id, template_row) = match &explicit {
+        let (template_id, template) = match &explicit {
             Some(explicit) => {
                 resolve_template(
                     &services.executor,
@@ -381,12 +406,12 @@ async fn snapshot(
                 }
             },
         };
-        let template = template_row.as_ref().map(|row| Ok::<_, ServiceError>(EnhanceTemplate {
-            title: string(row, "title")?.into(),
-            description: row["description"].as_str().map(str::to_owned),
-            sections: serde_json::from_str(string(row, "sections_json")?).map_err(failure)?,
-        })).transpose()?;
-        let summary_title = template_row.as_ref().and_then(|row| row["title"].as_str()).map(str::trim).filter(|title| !title.is_empty()).unwrap_or("Summary").to_owned();
+        let summary_title = template
+            .as_ref()
+            .map(|template| template.title.trim())
+            .filter(|title| !title.is_empty())
+            .unwrap_or("Summary")
+            .to_owned();
         let kind = if template_id.is_empty() { "summary" } else { "template_output" };
         let mut memo = String::new();
         for document in &docs {
@@ -720,6 +745,70 @@ mod tests {
         assert_eq!(auto_row["kind"], "summary");
         assert_eq!(auto_row["template_id"], "");
         assert_eq!(auto_row["title"], "Summary");
+
+        // Legacy JSON-string sections decode cleanly, and unusable implicit candidates fall
+        // through to the next valid template instead of failing generation.
+        let legacy_sections =
+            json!(json!([{"title": "Agenda", "description": "Topics"}]).to_string()).to_string();
+        sql(
+            "INSERT INTO templates (id,title,description,sections_json) VALUES
+             ('tpl-legacy','Legacy Series','',?),
+             ('tpl-corrupt','Broken Series','','not-valid-json')",
+            vec![json!(legacy_sections)],
+        )
+        .await;
+        sql(
+            "UPDATE app_settings SET value_json = '\"tpl-global\"' WHERE id = 'selected_template_id'",
+            vec![],
+        )
+        .await;
+        sql(
+            "INSERT OR REPLACE INTO app_settings (id,value_json) VALUES
+             ('recurring_series_templates', ?)",
+            vec![json!(
+                json!([
+                    {"series_id": "legacy-sync", "template_id": "tpl-legacy"},
+                    {"series_id": "corrupt-sync", "template_id": "tpl-corrupt"},
+                ])
+                .to_string()
+            )],
+        )
+        .await;
+        sql(
+            "INSERT INTO sessions (id,title,series_id,event_json) VALUES
+             ('s-legacy','Legacy Weekly','legacy-sync','{}'),
+             ('s-corrupt','Broken Weekly','corrupt-sync','{}')",
+            vec![],
+        )
+        .await;
+
+        let (_, legacy_ctx) =
+            load_summary(&runtime, SessionId("s-legacy".into()), None, None, false)
+                .await
+                .unwrap()
+                .expect("legacy series template context");
+        let legacy_tpl = legacy_ctx.user.template.expect("legacy template");
+        assert_eq!(legacy_tpl.title, "Legacy Series");
+        assert_eq!(legacy_tpl.sections.len(), 1);
+        assert_eq!(legacy_tpl.sections[0].title, "Agenda");
+        assert_eq!(
+            legacy_tpl.sections[0].description.as_deref(),
+            Some("Topics")
+        );
+
+        let (_, corrupt_fallback_ctx) =
+            load_summary(&runtime, SessionId("s-corrupt".into()), None, None, false)
+                .await
+                .unwrap()
+                .expect("corrupt implicit template falls back to global default");
+        assert_eq!(
+            corrupt_fallback_ctx
+                .user
+                .template
+                .as_ref()
+                .map(|template| template.title.as_str()),
+            Some("Global")
+        );
 
         runtime.shutdown().await.unwrap();
     }
