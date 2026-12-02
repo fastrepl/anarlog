@@ -1063,7 +1063,9 @@ async fn transcript_exports_name_own_mic_from_self_contact_and_fall_back_to_you_
     assert_eq!(speakers, ["You", "Speaker 1"]);
     assert!(md.contains("You: My update."), "{md}");
 
-    // Canonical JSON preserves `self_human_id` and the self contact row.
+    // Canonical JSON preserves `self_human_id` and the self contact row, and importing into a
+    // destination profile with a different "This is me" contact preserves the original mic speaker
+    // on both rendering and re-export without overwriting the destination's global setting.
     ops::submit(&runtime, Write::SetSelfHuman(Some("h-me".into())))
         .unwrap()
         .receive()
@@ -1079,6 +1081,88 @@ async fn transcript_exports_name_own_mic_from_self_contact_and_fall_back_to_you_
             .iter()
             .any(|human| human["id"] == "h-me" && human["name"] == "Jane Doe")
     );
+
+    let dest_dir = tempfile::tempdir().unwrap();
+    let dest_runtime = self::runtime(dest_dir.path()).await;
+    dest_runtime
+        .submit(|services| async move {
+            services
+                .executor
+                .execute(
+                    "INSERT INTO humans (id, name) VALUES ('h-bob', 'Bob Smith')".into(),
+                    vec![],
+                )
+                .await
+                .map_err(super::failure)?;
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    ops::submit(&dest_runtime, Write::SetSelfHuman(Some("h-bob".into())))
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+
+    let imported_ids = data::import_files(
+        &dest_runtime,
+        vec![root.path().join("named.json")],
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(imported_ids, vec![desktop_runtime::SessionId("s".into())]);
+
+    // Destination profile's global "This is me" remains Bob.
+    let dest_global_self = dest_runtime
+        .submit(
+            |services| async move { crate::meeting::speaker::load_self_identity(&services).await },
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert_eq!(dest_global_self.human_id.as_deref(), Some("h-bob"));
+
+    // Re-exporting and rendering the imported meeting preserve Jane (not Bob).
+    let reexported_snap = data::snapshot(&dest_runtime, desktop_runtime::SessionId("s".into()))
+        .await
+        .unwrap();
+    assert_eq!(reexported_snap.self_human_id.as_deref(), Some("h-me"));
+    let reexported_md_path = dest_dir.path().join("reexported.md");
+    export::export(
+        &reexported_snap,
+        &ExportOptions {
+            format: Format::Markdown,
+            transcript: true,
+            ..Default::default()
+        },
+        &reexported_md_path,
+    )
+    .unwrap();
+    let reexported_md = fs::read_to_string(&reexported_md_path).unwrap();
+    assert!(
+        reexported_md.contains("Jane Doe") && !reexported_md.contains("Bob Smith"),
+        "{reexported_md}"
+    );
+    let loaded = crate::meeting::store::TranscriptStore(dest_runtime.clone())
+        .load(
+            desktop_runtime::SessionId("s".into()),
+            CancellationToken::new(),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let loaded_speakers: Vec<&str> = loaded
+        .segments
+        .iter()
+        .map(|segment| segment.speaker_label.as_str())
+        .collect();
+    assert_eq!(loaded_speakers, ["Jane Doe", "Speaker 1"]);
+    dest_runtime.shutdown().await.unwrap();
 
     // Deleting the "This is me" contact clears the setting and keeps exports labeled "You".
     ops::submit(&runtime, Write::Delete(Kind::Human, "h-me".into()))

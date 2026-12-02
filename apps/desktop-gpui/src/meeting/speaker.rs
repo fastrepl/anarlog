@@ -73,8 +73,55 @@ pub fn parse_speaker_context(metadata_json: Option<&str>) -> Option<SpeakerConte
     (!context.is_empty()).then_some(context)
 }
 
+pub fn parse_session_self_human_id(metadata_json: Option<&str>) -> Option<String> {
+    let metadata = metadata_json.filter(|raw| !raw.trim().is_empty())?;
+    let value = serde_json::from_str::<Value>(metadata).ok()?;
+    value
+        .get(SELF_HUMAN_ID_SETTING_KEY)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+}
+
+pub fn with_session_self_human_id(
+    metadata_json: Option<&str>,
+    self_human_id: &str,
+) -> Result<String> {
+    let self_human_id = self_human_id.trim();
+    let mut object = match metadata_json.filter(|raw| !raw.trim().is_empty()) {
+        Some(raw) => serde_json::from_str::<Value>(raw)
+            .ok()
+            .and_then(|value| value.as_object().cloned())
+            .unwrap_or_default(),
+        None => serde_json::Map::new(),
+    };
+    if !self_human_id.is_empty() {
+        object.insert(SELF_HUMAN_ID_SETTING_KEY.to_owned(), json!(self_human_id));
+    }
+    serde_json::to_string(&Value::Object(object)).map_err(failure)
+}
+
 pub fn is_imported_source(source: Option<&str>) -> bool {
     matches!(source, Some("import" | "subtitle_import"))
+}
+
+async fn load_human_identity(services: &Services, human_id: String) -> Result<SelfIdentity> {
+    let humans = services
+        .executor
+        .execute(
+            "SELECT name FROM humans WHERE id = ? AND deleted_at IS NULL LIMIT 1".into(),
+            vec![json!(human_id)],
+        )
+        .await
+        .map_err(failure)?;
+    let Some(human) = humans.first() else {
+        return Ok(SelfIdentity::default());
+    };
+    Ok(SelfIdentity::from_human(
+        Some(human_id),
+        human["name"].as_str(),
+    ))
 }
 
 pub async fn load_self_identity(services: &Services) -> Result<SelfIdentity> {
@@ -93,21 +140,36 @@ pub async fn load_self_identity(services: &Services) -> Result<SelfIdentity> {
     else {
         return Ok(SelfIdentity::default());
     };
-    let humans = services
+    load_human_identity(services, human_id).await
+}
+
+/// Resolves the microphone speaker identity for a specific session: if the session recorded a
+/// meeting-scoped `self_human_id` in `metadata_json` (for example from a canonical import),
+/// prefer that identity instead of substituting the local profile's global `"This is me"` setting.
+pub async fn load_session_self_identity(
+    services: &Services,
+    metadata_json: Option<&str>,
+) -> Result<SelfIdentity> {
+    if let Some(human_id) = parse_session_self_human_id(metadata_json) {
+        return load_human_identity(services, human_id).await;
+    }
+    load_self_identity(services).await
+}
+
+pub async fn load_session_self_identity_by_id(
+    services: &Services,
+    session_id: &str,
+) -> Result<SelfIdentity> {
+    let rows = services
         .executor
         .execute(
-            "SELECT name FROM humans WHERE id = ? AND deleted_at IS NULL LIMIT 1".into(),
-            vec![json!(human_id)],
+            "SELECT metadata_json FROM sessions WHERE id = ? AND deleted_at IS NULL LIMIT 1".into(),
+            vec![json!(session_id)],
         )
         .await
         .map_err(failure)?;
-    let Some(human) = humans.first() else {
-        return Ok(SelfIdentity::default());
-    };
-    Ok(SelfIdentity::from_human(
-        Some(human_id),
-        human["name"].as_str(),
-    ))
+    let metadata_json = rows.first().and_then(|row| row["metadata_json"].as_str());
+    load_session_self_identity(services, metadata_json).await
 }
 
 pub async fn load_session_speaker_context(

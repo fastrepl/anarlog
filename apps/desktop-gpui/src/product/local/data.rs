@@ -92,9 +92,12 @@ pub async fn snapshot(runtime: &RuntimeHandle, id: SessionId) -> Result<Canonica
             "SELECT * FROM transcripts WHERE session_id=? AND deleted_at IS NULL ORDER BY started_at_ms,id".into(), vec![json!(id)]
         ).await.map_err(failure)?;
         let participants = services.executor.execute("SELECT * FROM session_participants WHERE session_id=? AND deleted_at IS NULL ORDER BY created_at,id".into(),vec![json!(id)]).await.map_err(failure)?;
-        let self_human_id = crate::meeting::speaker::load_self_identity(&services)
-            .await?
-            .human_id;
+        let self_human_id = crate::meeting::speaker::load_session_self_identity(
+            &services,
+            session["metadata_json"].as_str(),
+        )
+        .await?
+        .human_id;
         let humans = services.executor.execute(
             "SELECT * FROM humans WHERE deleted_at IS NULL AND (
                 id IN (SELECT human_id FROM session_participants WHERE session_id=? AND deleted_at IS NULL)
@@ -202,9 +205,23 @@ pub async fn import_meetings(
                     .filter(|id| !id.is_empty())
                     .ok_or_else(|| failure("Missing session id"))?
                     .to_owned();
-                statements.push(
-                    insert_row(&services, "sessions", meeting.session, Some(&library)).await?,
-                );
+                let mut session_row = meeting.session;
+                if let Some(self_id) = meeting
+                    .self_human_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|id| !id.is_empty())
+                {
+                    let updated_metadata = crate::meeting::speaker::with_session_self_human_id(
+                        session_row["metadata_json"].as_str(),
+                        self_id,
+                    )?;
+                    if let Some(obj) = session_row.as_object_mut() {
+                        obj.insert("metadata_json".into(), json!(updated_metadata));
+                    }
+                }
+                statements
+                    .push(insert_row(&services, "sessions", session_row, Some(&library)).await?);
                 for doc in meeting.documents {
                     if doc["session_id"].as_str() != Some(&id) {
                         return Err(failure("Mismatched document session"));

@@ -166,12 +166,24 @@ impl TranscriptView {
                     SELECT 1 FROM app_settings a
                     WHERE a.id = 'self_human_id' AND instr(a.value_json, h.id) > 0
                   )
+                  OR EXISTS (
+                    SELECT 1 FROM sessions s
+                    WHERE s.id = ? AND s.deleted_at IS NULL
+                      AND json_valid(s.metadata_json)
+                      AND json_extract(s.metadata_json, '$.self_human_id') = h.id
+                  )
                 )) AS humans,
                (SELECT json_group_array(p.human_id) FROM session_participants p
                 WHERE p.session_id = ? AND p.deleted_at IS NULL AND p.human_id <> '' AND p.source <> 'excluded') AS participant_human_ids
              ORDER BY row_kind DESC, started_at_ms, created_at, id"
                 .into(),
-            vec![json!(session), json!(session), json!(session), json!(session)],
+            vec![
+                json!(session),
+                json!(session),
+                json!(session),
+                json!(session),
+                json!(session),
+            ],
         );
         let watch = cx.spawn(async move |this, cx| {
             let mut watch = match async { reply?.receive().await }.await {
@@ -581,10 +593,14 @@ fn segments(rows: &[Value]) -> Result<Rendered, String> {
             }
         }
         if row["row_kind"].as_str() == Some("context") {
-            speaker_context = speaker::parse_speaker_context(row["session_metadata_json"].as_str());
-            raw_self_human_id = row["self_human_setting"]
-                .as_str()
-                .and_then(speaker::parse_self_human_id);
+            let session_metadata = row["session_metadata_json"].as_str();
+            speaker_context = speaker::parse_speaker_context(session_metadata);
+            raw_self_human_id =
+                speaker::parse_session_self_human_id(session_metadata).or_else(|| {
+                    row["self_human_setting"]
+                        .as_str()
+                        .and_then(speaker::parse_self_human_id)
+                });
             for participant in parse(row, "participant_human_ids")? {
                 if let Some(id) = participant.as_str().filter(|id| !id.is_empty())
                     && !participant_human_ids.iter().any(|known| known == id)

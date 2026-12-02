@@ -65,7 +65,8 @@ impl TranscriptStore {
                 all_imported &= super::speaker::is_imported_source(row["source"].as_str());
                 transcripts.push(load(&services, id.into()).await?);
             }
-            let self_identity = super::speaker::load_self_identity(&services).await?;
+            let self_identity =
+                super::speaker::load_session_self_identity_by_id(&services, &session.0).await?;
             let speaker_context =
                 super::speaker::load_session_speaker_context(&services, &session.0).await?;
             let participant_rows = services.executor.execute(
@@ -194,8 +195,7 @@ impl TranscriptStore {
         self.0.submit(move |services| async move {
             for _ in 0..5 {
                 let mut snapshot = load(&services, assignment.transcript_id.clone()).await?;
-                let self_identity = super::speaker::load_self_identity(&services).await?;
-                let (speaker_context, default_direct_mic_self) =
+                let (speaker_context, self_identity, default_direct_mic_self) =
                     load_transcript_render_context(&services, &assignment.transcript_id).await?;
                 apply_assignment(
                     &mut snapshot,
@@ -342,7 +342,7 @@ impl TranscriptStore {
                     .all(|row| super::speaker::is_imported_source(row["source"].as_str()));
             let default_direct_mic_self = !all_imported;
             let self_identity = if has_unnumbered_all || previous_human.is_some() {
-                super::speaker::load_self_identity(&services).await?
+                super::speaker::load_session_self_identity_by_id(&services, &session.0).await?
             } else {
                 super::speaker::SelfIdentity::default()
             };
@@ -797,7 +797,11 @@ pub(crate) fn same_speaker_word_ids_in_transcript(
 async fn load_transcript_render_context(
     services: &Services,
     transcript_id: &str,
-) -> Result<(Option<anlg_transcript::SpeakerContext>, bool)> {
+) -> Result<(
+    Option<anlg_transcript::SpeakerContext>,
+    super::speaker::SelfIdentity,
+    bool,
+)> {
     let rows = services
         .executor
         .execute(
@@ -807,11 +811,14 @@ async fn load_transcript_render_context(
         .await
         .map_err(failure)?;
     let Some(row) = rows.first() else {
-        return Ok((None, true));
+        let self_identity = super::speaker::load_self_identity(services).await?;
+        return Ok((None, self_identity, true));
     };
-    let speaker_context = super::speaker::parse_speaker_context(row["metadata_json"].as_str());
+    let metadata_json = row["metadata_json"].as_str();
+    let speaker_context = super::speaker::parse_speaker_context(metadata_json);
+    let self_identity = super::speaker::load_session_self_identity(services, metadata_json).await?;
     let default_direct_mic_self = !super::speaker::is_imported_source(row["source"].as_str());
-    Ok((speaker_context, default_direct_mic_self))
+    Ok((speaker_context, self_identity, default_direct_mic_self))
 }
 
 fn apply_assignment(
