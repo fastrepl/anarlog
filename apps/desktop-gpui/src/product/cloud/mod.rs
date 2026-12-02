@@ -35,12 +35,14 @@ use desktop_runtime::{Result, RuntimeHandle, ServiceError, Services, SessionId};
 use futures::future::BoxFuture;
 use reqwest::{Method, Url};
 use serde_json::Value;
-use tokio::sync::{Mutex, RwLock};
+use tokio::sync::{Mutex, RwLock, watch};
 use zeroize::Zeroizing;
 
 use super::services::{Action, Mutation, Outcome, Panel, ProductServices, Request, Scope, Surface};
 use auth::{Auth, AuthLease, Identity, SecureAuthProvider, SecureStore, SessionStore};
 pub use transport::CloudConfig;
+#[cfg(test)]
+pub(crate) use transport::SESSION_EXPIRED;
 use transport::{Transport, failure};
 
 pub trait CloudHost: Send + Sync {
@@ -76,6 +78,33 @@ async fn stop_and_cleanup_for_shutdown(core: &Arc<Core>) -> Result<()> {
     persist
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct RefreshSignal {
+    pub sequence: u64,
+    pub run_immediately: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RefreshErrorKind {
+    SignedOut,
+    AuthExpired,
+    Transient,
+}
+
+pub(crate) fn classify_refresh_error(error: &ServiceError) -> RefreshErrorKind {
+    let ServiceError::Failed(message) = error else {
+        return RefreshErrorKind::Transient;
+    };
+    match message.as_ref() {
+        auth::SIGN_IN_TO_CONTINUE => RefreshErrorKind::SignedOut,
+        transport::SESSION_EXPIRED
+        | auth::SIGN_IN_TO_RENEW
+        | auth::SESSION_EXPIRED_LOCAL
+        | auth::STORED_SESSION_INVALID => RefreshErrorKind::AuthExpired,
+        _ => RefreshErrorKind::Transient,
+    }
+}
+
 struct Core {
     auth: Arc<Auth>,
     host: Arc<dyn CloudHost>,
@@ -86,6 +115,7 @@ struct Core {
     share_reconciliation: sharing::ShareReconciliationCoordinator,
     mutations: Mutex<()>,
     notice: Mutex<Option<String>>,
+    refresh_signal: watch::Sender<RefreshSignal>,
 }
 
 #[derive(Clone)]
@@ -122,6 +152,7 @@ impl CloudServices {
                 };
                 let sync = sync::Sync::default();
                 services.db.set_cloudsync_sync_hook(sync.hook());
+                let (refresh_signal, _) = watch::channel(RefreshSignal::default());
                 Ok(Arc::new(Core {
                     auth,
                     host,
@@ -132,6 +163,7 @@ impl CloudServices {
                     share_reconciliation: sharing::ShareReconciliationCoordinator::default(),
                     mutations: Mutex::new(()),
                     notice: Mutex::new(None),
+                    refresh_signal,
                 }))
             })?
             .receive()
@@ -273,6 +305,14 @@ impl CloudServices {
         })
     }
 
+    pub(crate) fn refresh_signals(&self) -> watch::Receiver<RefreshSignal> {
+        self.core.refresh_signal.subscribe()
+    }
+
+    pub(crate) fn notify_manual_refresh(&self, run_immediately: bool) {
+        self.core.notify_refresh_reset(run_immediately);
+    }
+
     /// Call every 60 seconds and after browser checkout/focus; the worker renews credentials.
     /// `force` renews the session now, so a finished checkout's plan reaches the access token.
     pub fn refresh(&self, force: bool) -> BoxFuture<'static, Result<()>> {
@@ -280,7 +320,8 @@ impl CloudServices {
         Box::pin(async move {
             let ticket = this.core.sync.begin_ticket();
             let runtime = this.runtime.clone();
-            runtime
+            let notify = this.core.clone();
+            let result = runtime
                 .service(move |services| async move {
                     let shutdown = services.shutdown_requested.clone();
                     let work = async move {
@@ -365,7 +406,11 @@ impl CloudServices {
                     }
                 })?
                 .receive()
-                .await
+                .await;
+            if force && result.is_ok() {
+                notify.notify_refresh_reset(false);
+            }
+            result
         })
     }
 
@@ -685,11 +730,18 @@ impl ProductServices for CloudServices {
 }
 
 impl Core {
+    pub(super) fn notify_refresh_reset(&self, run_immediately: bool) {
+        self.refresh_signal.send_modify(|signal| {
+            signal.sequence = signal.sequence.wrapping_add(1);
+            signal.run_immediately = run_immediately;
+        });
+    }
+
     async fn lease(&self, scope: &Scope) -> Result<AuthLease> {
         let account = scope
             .account_id
             .as_deref()
-            .ok_or_else(|| failure("Sign in to continue"))?;
+            .ok_or_else(|| failure(auth::SIGN_IN_TO_CONTINUE))?;
         self.auth.lease(account, false).await
     }
 
@@ -854,6 +906,7 @@ impl Core {
             Surface::Account => match action {
                 Action::RefreshAccount => {
                     self.auth.lease(account(&lease)?, true).await?;
+                    self.notify_refresh_reset(true);
                 }
                 _ => return Err(failure("Invalid account action")),
             },
@@ -874,6 +927,7 @@ impl Core {
                         ));
                     }
                     self.auth.lease(account(&lease)?, true).await?;
+                    self.notify_refresh_reset(true);
                 }
                 Action::Checkout | Action::BillingPortal => {
                     let path = if *action == Action::Checkout {
@@ -895,6 +949,7 @@ impl Core {
                 }
                 Action::RefreshAccount => {
                     self.auth.lease(account(&lease)?, true).await?;
+                    self.notify_refresh_reset(true);
                 }
                 _ => return Err(failure("Invalid billing action")),
             },
@@ -923,7 +978,7 @@ fn account(lease: &AuthLease) -> Result<&str> {
         .identity
         .account_id
         .as_deref()
-        .ok_or_else(|| failure("Sign in to continue"))
+        .ok_or_else(|| failure(auth::SIGN_IN_TO_CONTINUE))
 }
 
 fn optional_field<'a>(mutation: &'a Mutation, key: &str) -> Option<&'a str> {
