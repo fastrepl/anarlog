@@ -19,9 +19,13 @@ use serde_json::{Value, json};
 
 use super::{
     calendar_accounts::{CalendarSync, SyncStatus},
-    calendar_rules::{self, RuleChange, SeriesRules},
+    calendar_rules::{self, RuleChange, SeriesRules, TemplateRuleChange},
     folder_picker::{FolderPicker, FolderPickerEvent},
     mutations::{failure, statement, transaction},
+    series_template_picker::{
+        SeriesTemplatePicker, SeriesTemplatePickerEvent, resolve_series_template,
+    },
+    templates::{self, Library as TemplateLibrary},
 };
 use crate::ui::a11y::Accessible;
 use crate::ui::theme::{Theme, monospace_font, radius, theme};
@@ -271,6 +275,7 @@ pub struct CalendarPage {
     pub items: Arc<[CalendarItem]>,
     pub overflow: bool,
     pub rules: Arc<SeriesRules>,
+    pub templates: Arc<TemplateLibrary>,
 }
 
 fn field(row: &Value, key: &str) -> Arc<str> {
@@ -329,6 +334,11 @@ pub fn load_calendar(
             .execute(calendar_rules::QUERY.into(), vec![])
             .await
             .map_err(failure)?;
+        let templates = services
+            .executor
+            .execute(templates::LIBRARY_SQL.into(), vec![])
+            .await
+            .map_err(failure)?;
         let items = rows
             .iter()
             .take(MAX_ITEMS)
@@ -355,6 +365,7 @@ pub fn load_calendar(
             items,
             overflow: rows.len() > MAX_ITEMS,
             rules: Arc::new(SeriesRules::from_rows(&rules)),
+            templates: Arc::new(templates::decode_library(&templates)),
         })
     })
 }
@@ -473,14 +484,17 @@ pub struct CalendarView {
     sync: Entity<CalendarSync>,
     snap: Option<Task<()>>,
     folder_picker: Entity<FolderPicker>,
-    /// The event whose folder (or series rule, when `Panel::Folders { rule }`) is being picked.
+    template_picker: Entity<SeriesTemplatePicker>,
+    /// The event whose folder or recurring-series rule is being picked.
     picking: Option<CalendarItem>,
     filing: bool,
+    saving_template: bool,
     refreshing: Generation,
     showing_refresh: bool,
     message: String,
     pub(super) viewer: Option<Arc<str>>,
     _search: Subscription,
+    _template_picker: Subscription,
     _sync: Subscription,
     _locale: Subscription,
 }
@@ -498,11 +512,17 @@ enum Panel {
     },
     /// The series' auto-add folder and its actions.
     Manage,
+    /// The template picker for the series' default summary template.
+    Templates,
 }
 
 /// Requests the folders route ("See all folders").
 pub struct CalendarFolders;
 impl EventEmitter<CalendarFolders> for CalendarView {}
+
+/// Requests the templates route ("See all templates").
+pub struct CalendarTemplates;
+impl EventEmitter<CalendarTemplates> for CalendarView {}
 
 fn folder_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
@@ -514,6 +534,10 @@ impl CalendarView {
         let today = clock.today();
         let folder_picker = cx.new(|cx| FolderPicker::new(runtime.clone(), cx));
         let search = cx.subscribe(&folder_picker, |this, _, event, cx| this.picked(event, cx));
+        let template_picker = cx.new(|cx| SeriesTemplatePicker::new(runtime.clone(), cx));
+        let template_picker_sub = cx.subscribe(&template_picker, |this, _, event, cx| {
+            this.picked_template(event, cx)
+        });
         let sync_subscription = cx.observe(&sync, |_, _, cx| cx.notify());
         let locale_subscription =
             cx.observe_global::<crate::i18n::LocaleState>(|_, cx| cx.notify());
@@ -546,13 +570,16 @@ impl CalendarView {
             sync,
             snap: None,
             folder_picker,
+            template_picker,
             picking: None,
             filing: false,
+            saving_template: false,
             refreshing: Generation::default(),
             showing_refresh: false,
             message: String::new(),
             viewer: None,
             _search: search,
+            _template_picker: template_picker_sub,
             _sync: sync_subscription,
             _locale: locale_subscription,
         }
@@ -831,10 +858,90 @@ impl CalendarView {
             .unwrap_or_default()
     }
 
+    fn templates(&self) -> Arc<TemplateLibrary> {
+        self.page
+            .as_ref()
+            .map(|page| page.templates.clone())
+            .unwrap_or_default()
+    }
+
     /// The folder picker closed after a choice ("See all folders" included).
     fn close_picker(&mut self) {
         self.picker_closed = true;
         self.panel = Panel::Main;
+    }
+
+    fn open_templates(&mut self, item: &CalendarItem, window: &mut Window, cx: &mut Context<Self>) {
+        if self.saving_template || item.series.is_empty() {
+            return;
+        }
+        self.panel = Panel::Templates;
+        self.picking = Some(item.clone());
+        let current = self.rules().template(&item.series).cloned();
+        let cached = self.page.as_ref().map(|page| page.templates.clone());
+        self.template_picker
+            .update(cx, |picker, cx| picker.open(current, cached, window, cx));
+        cx.notify();
+    }
+
+    fn picked_template(&mut self, event: &SeriesTemplatePickerEvent, cx: &mut Context<Self>) {
+        let Some(item) = self.picking.clone() else {
+            return;
+        };
+        match event {
+            SeriesTemplatePickerEvent::Choose(chosen) => {
+                self.panel = Panel::Main;
+                let change = match chosen {
+                    Some(template_id) => TemplateRuleChange::Set(template_id.clone()),
+                    None => TemplateRuleChange::Clear,
+                };
+                self.change_template_rule(&item, change, cx);
+            }
+            SeriesTemplatePickerEvent::SeeAll => {
+                self.panel = Panel::Main;
+                self.popover = None;
+                cx.emit(CalendarTemplates);
+            }
+            SeriesTemplatePickerEvent::Dismiss => {
+                self.panel = Panel::Main;
+            }
+        }
+        cx.notify();
+    }
+
+    fn change_template_rule(
+        &mut self,
+        item: &CalendarItem,
+        change: TemplateRuleChange,
+        cx: &mut Context<Self>,
+    ) {
+        if item.series.is_empty() {
+            return;
+        }
+        self.saving_template = true;
+        let runtime = self.runtime.clone();
+        let series = item.series.clone();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = async {
+                calendar_rules::update_template(&runtime, series, change)?
+                    .receive()
+                    .await
+            }
+            .await;
+            let _ = this.update(cx, |this, cx| {
+                this.saving_template = false;
+                match result {
+                    // Rules are not part of the watched rows, so reload the page directly.
+                    Ok(()) => this.load(cx),
+                    Err(error) => {
+                        this.message = format!("Could not update default template: {error}")
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn open_folders(
@@ -1274,6 +1381,7 @@ impl CalendarView {
         // Shipping falls back to the details once the rule it manages is gone.
         let panel = match self.panel {
             Panel::Manage if rule.is_none() => Panel::Main,
+            Panel::Templates if item.series.is_empty() => Panel::Main,
             panel => panel,
         };
         let auto_add = panel == Panel::Main
@@ -1285,6 +1393,8 @@ impl CalendarView {
             && !rules.declined.contains(&item.series);
         let content = if let (Panel::Folders { .. }, false) = (panel, item.note) {
             self.folder_list(colors, cx)
+        } else if let (Panel::Templates, false) = (panel, item.note) {
+            self.template_list(colors, cx)
         } else if let (Some(rule), Panel::Manage, false) = (rule.as_ref(), panel, item.note) {
             self.manage_view(item, rule, colors, cx)
         } else if auto_add && !item.note {
@@ -1421,6 +1531,9 @@ impl CalendarView {
                     )
                 })
                 .child(self.folder_button(item, rule.is_some(), colors, cx))
+                .when(!item.series.is_empty(), |view| {
+                    view.child(self.template_button(item, colors, cx))
+                })
                 .child(
                     primary_button("calendar-open-note", "Open note", self.opening, colors)
                         .on_click(open),
@@ -1509,6 +1622,78 @@ impl CalendarView {
                 } else {
                     this.open_folders(&target, false, window, cx);
                 }
+            }))
+    }
+
+    fn template_button(
+        &self,
+        item: &CalendarItem,
+        colors: Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let rules = self.rules();
+        let templates = self.templates();
+        let active = resolve_series_template(&rules, &templates, &item.series);
+        let default_label = crate::i18n::t_resolved("Default template", cx);
+        let default_auto = crate::i18n::t_resolved("Default (Auto)", cx);
+        let (a11y_text, a11y_locale) = match active {
+            Some(template) => crate::i18n::tf_resolved(
+                "Default template: {title}",
+                &[("title", template.localized_display_title(cx))],
+                cx,
+            ),
+            None => crate::i18n::tf_resolved(
+                "Default template: {title}",
+                &[("title", default_auto.text)],
+                cx,
+            ),
+        };
+        let target = item.clone();
+        div()
+            .id("calendar-series-template")
+            .a11y_button(a11y_text)
+            .a11y_language(a11y_locale)
+            .w_full()
+            .min_h(px(32.))
+            .px_3()
+            .rounded(radius::FULL)
+            .flex()
+            .items_center()
+            .gap_2()
+            .bg(colors.secondary)
+            .text_color(colors.secondary_foreground)
+            .text_xs()
+            .font_weight(crate::ui::theme::MEDIUM)
+            .cursor_pointer()
+            .hover(move |style| style.bg(colors.secondary.opacity(0.8)))
+            .child(if self.saving_template {
+                spinner("calendar-saving-template", colors.secondary_foreground).into_any_element()
+            } else if let Some(template) = active {
+                template.icon.render(14.)
+            } else {
+                icon("editor/SparkleIcon.svg", 14., colors.secondary_foreground).into_any_element()
+            })
+            .child(div().flex_1().min_w_0().truncate().child(match active {
+                Some(template) => {
+                    SharedString::from(template.localized_display_title(cx).to_owned())
+                }
+                None => SharedString::new_static(default_label.text),
+            }))
+            .child(icon(
+                "workspace/RepeatIcon.svg",
+                12.,
+                colors.muted_foreground,
+            ))
+            .child(icon(
+                "ArrowDown01Icon.svg",
+                14.,
+                colors.secondary_foreground,
+            ))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if this.saving_template {
+                    return;
+                }
+                this.open_templates(&target, window, cx);
             }))
     }
 
@@ -1719,6 +1904,20 @@ impl CalendarView {
                     .py_1(),
             )
             .child(self.folder_picker.clone())
+    }
+
+    fn template_list(&self, colors: Theme, cx: &mut Context<Self>) -> gpui::Div {
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .p_2()
+            .child(
+                self.back_link("calendar-template-back", colors, cx)
+                    .px_2()
+                    .py_1(),
+            )
+            .child(self.template_picker.clone())
     }
 
     /// Choosing an item here swaps the list for its details, anchored at the same "+N more".
@@ -2649,6 +2848,183 @@ mod tests {
                 .all(|label| WEEKDAYS.contains(&label.as_str()))
         );
 
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[test]
+    fn recurring_event_popover_sets_changes_clears_and_falls_back_when_template_deleted() {
+        use gpui::Role;
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("calendar_series_template.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+
+        let sql = |query: &'static str, params: Vec<Value>| {
+            let runtime = runtime.clone();
+            futures::executor::block_on(
+                runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(query.into(), params)
+                            .await
+                            .map_err(failure)
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()
+        };
+
+        let today = Clock {
+            use_24_hour_time: false,
+            timezone: Some(chrono_tz::UTC),
+        }
+        .today();
+        let start = format!("{today}T10:00:00Z");
+        let end = format!("{today}T10:30:00Z");
+        let single_start = format!("{today}T11:00:00Z");
+        let single_end = format!("{today}T11:30:00Z");
+
+        sql(
+            "INSERT INTO templates (id,title,description,pinned,icon_json,sections_json) VALUES
+             ('tpl-standup','Standup','Daily sync',1,'','[]'),
+             ('tpl-retro','Retro','Sprint retro',0,'','[]')",
+            vec![],
+        );
+        sql(
+            "INSERT INTO events (id,tracking_id_event,calendar_id,title,started_at,ended_at,recurrence_series_id) VALUES
+             ('ev-rec','t-rec','cal','Weekly Sync',?,?,'weekly-sync'),
+             ('ev-one','t-one','cal','One-Off Chat',?,?,'')",
+            vec![json!(start), json!(end), json!(single_start), json!(single_end)],
+        );
+
+        let view_runtime = runtime.clone();
+        let window = crate::ui::a11y::TestA11yWindow::open(
+            gpui::size(px(900.), px(600.)),
+            |cx| cx.set_global(crate::i18n::LocaleState::new("en")),
+            move |_, cx| {
+                let sync = cx.new(|_| super::super::calendar_accounts::CalendarSync::new());
+                let mut view = CalendarView::new(view_runtime, sync, cx);
+                view.set_clock(
+                    Clock {
+                        use_24_hour_time: false,
+                        timezone: Some(chrono_tz::UTC),
+                    },
+                    cx,
+                );
+                view.load(cx);
+                view
+            },
+        );
+
+        let settle = |ready: &dyn Fn(&CalendarView) -> bool| {
+            for _ in 0..400 {
+                window.platform.dispatcher.run_until_parked();
+                if window.update_view(|view, _, _| ready(view)) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            panic!(
+                "calendar view did not settle: message={:?} page={:?} panel={:?} saving={} rules={:?}",
+                window.update_view(|view, _, _| view.message.clone()),
+                window.update_view(|view, _, _| view.page.is_some()),
+                window.update_view(|view, _, _| view.panel),
+                window.update_view(|view, _, _| view.saving_template),
+                window.update_view(|view, _, _| view.rules().templates.clone()),
+            );
+        };
+
+        settle(&|view| view.page.is_some());
+
+        // One-off events do not show the recurring-series default template control.
+        window.update_view(|view, window, cx| {
+            view.toggle_popover(Popover::Item(today, "ev-one".into()), window, cx);
+        });
+        let single_tree = window.draw_tree();
+        assert!(
+            single_tree
+                .try_find(Role::Button, "Default template: Default (Auto)")
+                .is_none()
+        );
+
+        // Recurring events show "Default template: Default (Auto)" initially.
+        window.update_view(|view, window, cx| {
+            view.dismiss_popover(cx);
+            view.dismissed = None;
+            view.toggle_popover(Popover::Item(today, "ev-rec".into()), window, cx);
+        });
+        let tree = window.draw_tree();
+        let template_btn = tree.find(Role::Button, "Default template: Default (Auto)");
+        window.press(template_btn.id);
+
+        // Pick "Standup" from the template picker.
+        let picker_tree = window.draw_tree();
+        let standup = picker_tree.find(Role::MenuItemCheckBox, "Standup");
+        window.press(standup.id);
+        settle(&|view| {
+            !view.saving_template
+                && view
+                    .rules()
+                    .template("weekly-sync")
+                    .is_some_and(|id| &**id == "tpl-standup")
+        });
+        let after_set = window.draw_tree();
+        let set_btn = after_set.find(Role::Button, "Default template: Standup");
+
+        // Change to "Retro".
+        window.press(set_btn.id);
+        let picker_tree = window.draw_tree();
+        let retro = picker_tree.find(Role::MenuItemCheckBox, "Retro");
+        window.press(retro.id);
+        settle(&|view| {
+            !view.saving_template
+                && view
+                    .rules()
+                    .template("weekly-sync")
+                    .is_some_and(|id| &**id == "tpl-retro")
+        });
+        let after_change = window.draw_tree();
+        let retro_btn = after_change.find(Role::Button, "Default template: Retro");
+
+        // Clear back to "Default (Auto)".
+        window.press(retro_btn.id);
+        let picker_tree = window.draw_tree();
+        let default_auto = picker_tree.find(Role::MenuItemCheckBox, "Default (Auto)");
+        window.press(default_auto.id);
+        settle(&|view| !view.saving_template && view.rules().template("weekly-sync").is_none());
+        let after_clear = window.draw_tree();
+        let cleared_btn = after_clear.find(Role::Button, "Default template: Default (Auto)");
+
+        // Set "Retro" again, then delete it out-of-band and verify graceful fallback to Default (Auto).
+        window.press(cleared_btn.id);
+        let picker_tree = window.draw_tree();
+        let retro = picker_tree.find(Role::MenuItemCheckBox, "Retro");
+        window.press(retro.id);
+        settle(&|view| {
+            !view.saving_template
+                && view
+                    .rules()
+                    .template("weekly-sync")
+                    .is_some_and(|id| &**id == "tpl-retro")
+        });
+        sql("DELETE FROM templates WHERE id = 'tpl-retro'", vec![]);
+        window.update_view(|view, _, cx| view.load(cx));
+        settle(&|view| {
+            view.templates()
+                .templates
+                .iter()
+                .all(|template| template.id.as_ref() != "tpl-retro")
+        });
+        let after_delete = window.draw_tree();
+        after_delete.find(Role::Button, "Default template: Default (Auto)");
+
+        // Suspend watches before shutdown so background tasks release the runtime cleanly.
+        window.update_view(|view, _, _| view.suspend());
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 }
