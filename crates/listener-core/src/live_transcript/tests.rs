@@ -1722,4 +1722,107 @@ fn elevenlabs_scribe_v3_live_saves_committed_words_at_stop_when_diarization_miss
             "provider={provider}"
         );
     }
+
+    // Case 12: A matched final whose retimed span overlaps a distinct unindexed pending commit
+    // preserves the distinct commit's words (promoting words behind the watermark and retaining
+    // words past it) instead of dropping the commit.
+    let matched_final_overlapping_distinct_unindexed_frames = [
+        r#"{"message_type":"session_started","session_id":"s16","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "text": "Other two.",
+            "words": [
+                {"text": "Other", "start": 0.3, "end": 0.5, "type": "word"},
+                {"text": "two.", "start": 0.75, "end": 0.9, "type": "word"}
+            ]
+        }"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "segment_index": 1,
+            "text": "Matched.",
+            "words": [{"text": "Matched.", "start": 1.0, "end": 1.2, "type": "word"}]
+        }"#,
+        r#"{
+            "message_type": "diarized_transcript",
+            "segment_index": 1,
+            "text": "Matched.",
+            "language_code": "en",
+            "words": [{"text": "Matched.", "start": 0.4, "end": 0.6, "type": "word", "speaker_id": "speaker_1"}]
+        }"#,
+    ];
+    for provider in ["elevenlabs", "anarlog"] {
+        let finalized = run_until_stop(
+            provider,
+            &matched_final_overlapping_distinct_unindexed_frames,
+        );
+        let summary: Vec<(&str, i64, i64, Option<i32>)> = finalized
+            .iter()
+            .map(|w| (w.text.as_str(), w.start_ms, w.end_ms, w.speaker_index))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                ("Other", 300, 500, None),
+                ("Matched.", 400, 600, Some(1)),
+                (" two.", 750, 900, None),
+            ],
+            "provider={provider}"
+        );
+    }
+
+    // Case 13: An earlier indexed pending commit extending past a backward-retimed later final
+    // must not advance the watermark past `final_end` and hide genuinely new speech in between.
+    let overlapping_earlier_indexed_does_not_hide_new_speech_frames = [
+        r#"{"message_type":"session_started","session_id":"s17","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "segment_index": 0,
+            "text": "Early late.",
+            "words": [
+                {"text": "Early", "start": 0.3, "end": 0.5, "type": "word"},
+                {"text": "late.", "start": 0.6, "end": 0.8, "type": "word"}
+            ]
+        }"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "segment_index": 1,
+            "text": "Retimed.",
+            "words": [{"text": "Retimed.", "start": 0.9, "end": 1.1, "type": "word"}]
+        }"#,
+        r#"{
+            "message_type": "diarized_transcript",
+            "segment_index": 1,
+            "text": "Retimed.",
+            "language_code": "en",
+            "words": [{"text": "Retimed.", "start": 0.1, "end": 0.4, "type": "word", "speaker_id": "speaker_1"}]
+        }"#,
+        r#"{
+            "message_type": "diarized_transcript",
+            "segment_index": 2,
+            "text": "Fresh.",
+            "language_code": "en",
+            "words": [{"text": "Fresh.", "start": 0.45, "end": 0.7, "type": "word", "speaker_id": "speaker_2"}]
+        }"#,
+    ];
+    for provider in ["elevenlabs", "anarlog"] {
+        let finalized = run_until_stop(
+            provider,
+            &overlapping_earlier_indexed_does_not_hide_new_speech_frames,
+        );
+        let mut summary: Vec<(&str, i64, i64, Option<i32>)> = finalized
+            .iter()
+            .map(|w| (w.text.as_str(), w.start_ms, w.end_ms, w.speaker_index))
+            .collect();
+        summary.sort_by_key(|&(_, start_ms, end_ms, _)| (start_ms, end_ms));
+        assert_eq!(
+            summary,
+            vec![
+                ("Retimed.", 100, 400, Some(1)),
+                ("Early", 300, 500, None),
+                ("Fresh.", 450, 700, Some(2)),
+                (" late.", 600, 800, None),
+            ],
+            "provider={provider}"
+        );
+    }
 }

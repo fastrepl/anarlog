@@ -103,6 +103,23 @@ impl ChannelState {
 
         let mut pre_committed = Vec::new();
         let mut remaining_committed = Vec::new();
+        let split_distinct_pending =
+            |pending: PendingCommit,
+             pre_committed: &mut Vec<RawWord>,
+             remaining_committed: &mut Vec<PendingCommit>| {
+                let (before_or_covered, after): (Vec<_>, Vec<_>) = pending
+                    .words
+                    .into_iter()
+                    .partition(|word| word.end_ms <= final_end);
+                pre_committed.extend(before_or_covered);
+                if !after.is_empty() {
+                    remaining_committed.push(PendingCommit {
+                        segment_index: pending.segment_index,
+                        commit_id: pending.commit_id,
+                        words: after,
+                    });
+                }
+            };
         for pending in std::mem::take(&mut self.pending_committed) {
             if pending_commit_id.is_some() && pending.commit_id == pending_commit_id {
                 // Exact pending-commit replacement: discard even if timestamps shifted.
@@ -116,17 +133,30 @@ impl ChannelState {
                     remaining_committed.push(pending);
                 }
                 (Some(final_idx), Some(pending_idx)) if pending_idx < final_idx => {
-                    if pending.start_ms() >= final_end && pending.end_ms() > final_start {
-                        remaining_committed.push(pending);
-                    } else {
-                        pre_committed.extend(pending.words);
-                    }
+                    split_distinct_pending(pending, &mut pre_committed, &mut remaining_committed);
+                }
+                _ if pending_commit_id.is_some() => {
+                    // Final already replaced its matched pending commit; preserve distinct commits
+                    // without advancing the watermark past `final_end`.
+                    split_distinct_pending(pending, &mut pre_committed, &mut remaining_committed);
                 }
                 _ => {
-                    if pending.end_ms() <= final_start {
-                        pre_committed.extend(pending.words);
-                    } else if pending.start_ms() >= final_end {
-                        remaining_committed.push(pending);
+                    let mut before = Vec::new();
+                    let mut after = Vec::new();
+                    for word in pending.words {
+                        if word.end_ms <= final_start {
+                            before.push(word);
+                        } else if word.start_ms >= final_end {
+                            after.push(word);
+                        }
+                    }
+                    pre_committed.extend(before);
+                    if !after.is_empty() {
+                        remaining_committed.push(PendingCommit {
+                            segment_index: pending.segment_index,
+                            commit_id: pending.commit_id,
+                            words: after,
+                        });
                     }
                 }
             }
@@ -144,12 +174,7 @@ impl ChannelState {
             .into_iter()
             .filter(|w| w.start_ms > final_end)
             .collect();
-        let pre_committed_end = pre_committed
-            .iter()
-            .map(|word| word.end_ms)
-            .max()
-            .unwrap_or(0);
-        self.watermark = self.watermark.max(final_end).max(pre_committed_end);
+        self.watermark = self.watermark.max(final_end);
 
         let mut to_finalize: Vec<RawWord> = pre_final;
         to_finalize.extend(pre_committed);

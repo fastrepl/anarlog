@@ -208,10 +208,8 @@ impl ElevenLabsAdapter {
         let retain_after_final = |pending: &mut VecDeque<PendingSegmentEntry>,
                                   resolved_index: Option<u64>,
                                   matched_commit_id: Option<u64>| {
-            let lies_after_final = |entry_span: Option<(i64, i64)>| match (span_ms, entry_span) {
-                (Some((final_start, final_end)), Some((pending_start, pending_end))) => {
-                    pending_start >= final_end && pending_end > final_start
-                }
+            let extends_past_final = |entry_span: Option<(i64, i64)>| match (span_ms, entry_span) {
+                (Some((_, final_end)), Some((_, pending_end))) => pending_end > final_end,
                 _ => false,
             };
             pending.retain(|entry| {
@@ -221,8 +219,7 @@ impl ElevenLabsAdapter {
                 match (resolved_index, entry.provider_index) {
                     (Some(final_idx), Some(pending_idx)) if pending_idx == final_idx => false,
                     (Some(final_idx), Some(pending_idx)) if pending_idx > final_idx => true,
-                    (Some(_), Some(_)) => lies_after_final(entry.span_ms),
-                    _ => lies_after_final(entry.span_ms),
+                    _ => extends_past_final(entry.span_ms),
                 }
             });
         };
