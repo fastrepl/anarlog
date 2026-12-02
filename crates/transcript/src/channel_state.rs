@@ -8,6 +8,7 @@ const MAX_PARTIAL_WINDOW_MS: i64 = 2 * 60 * 1000;
 struct PendingCommit {
     segment_index: Option<u64>,
     commit_id: Option<u64>,
+    resolved_until_ms: i64,
     words: Vec<RawWord>,
 }
 
@@ -91,20 +92,23 @@ impl ChannelState {
         segment_index: Option<u64>,
         pending_commit_id: Option<u64>,
     ) -> Vec<FinalizedWord> {
-        let has_exact_pending_match = self.pending_committed.iter().any(|pending| {
-            (pending_commit_id.is_some() && pending.commit_id == pending_commit_id)
-                || matches!(
-                    (segment_index, pending.segment_index),
-                    (Some(final_idx), Some(pending_idx)) if pending_idx == final_idx
-                )
-        });
+        let matched_resolved_until = self
+            .pending_committed
+            .iter()
+            .filter(|pending| {
+                (pending_commit_id.is_some() && pending.commit_id == pending_commit_id)
+                    || matches!(
+                        (segment_index, pending.segment_index),
+                        (Some(final_idx), Some(pending_idx)) if pending_idx == final_idx
+                    )
+            })
+            .map(|pending| pending.resolved_until_ms)
+            .max();
+        let has_exact_pending_match = matched_resolved_until.is_some();
         // An exact replacement final supersedes an un-emitted pending commit, so it must not be
-        // clipped by an unrelated earlier final's watermark (still respecting `resume_boundary`).
-        let dedup_watermark = if has_exact_pending_match {
-            0
-        } else {
-            self.watermark
-        };
+        // clipped by an unrelated earlier final's watermark, while still excluding any prefix of
+        // that commit already resolved by an earlier overlapping final (and `resume_boundary`).
+        let dedup_watermark = matched_resolved_until.unwrap_or(self.watermark);
         let new_words = dedup(words, dedup_watermark, self.resume_boundary);
         if new_words.is_empty() {
             return vec![];
@@ -144,18 +148,29 @@ impl ChannelState {
                 _ => {
                     let mut before = Vec::new();
                     let mut after = Vec::new();
+                    let mut trimmed_until = pending.resolved_until_ms;
+                    let mut trimmed = false;
                     for word in pending.words {
                         if word.end_ms <= final_start {
+                            trimmed_until = trimmed_until.max(word.end_ms);
+                            trimmed = true;
                             before.push(word);
                         } else if word.start_ms >= final_end {
                             after.push(word);
+                        } else {
+                            trimmed_until = trimmed_until.max(word.end_ms);
+                            trimmed = true;
                         }
+                    }
+                    if trimmed {
+                        trimmed_until = trimmed_until.max(final_end);
                     }
                     pre_committed.extend(before);
                     if !after.is_empty() {
                         remaining_committed.push(PendingCommit {
                             segment_index: pending.segment_index,
                             commit_id: pending.commit_id,
+                            resolved_until_ms: trimmed_until,
                             words: after,
                         });
                     }
@@ -230,6 +245,7 @@ impl ChannelState {
         self.pending_committed.push(PendingCommit {
             segment_index,
             commit_id,
+            resolved_until_ms: 0,
             words,
         });
         self.pending_committed

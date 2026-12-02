@@ -1894,7 +1894,8 @@ fn elevenlabs_scribe_v3_live_saves_committed_words_at_stop_when_diarization_miss
     }
 
     // Case 15: An unmatched unindexed final spanning across two unindexed pending commits
-    // resolves overlap at word granularity, preserving uncovered words on both sides through stop.
+    // resolves overlap at word granularity, preserving uncovered words on both sides through stop,
+    // and a delayed diarized follow-up for the trimmed commit labels only its unresolved suffix.
     let unmatched_unindexed_overlapping_two_commits_frames = [
         r#"{"message_type":"session_started","session_id":"s19","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
         r#"{
@@ -1920,6 +1921,21 @@ fn elevenlabs_scribe_v3_live_saves_committed_words_at_stop_when_diarization_miss
             "words": [{"text": "Spoken.", "start": 0.45, "end": 1.0, "type": "word", "speaker_id": "speaker_1"}]
         }"#,
     ];
+    let unmatched_unindexed_with_late_diarized_followup_frames = [
+        unmatched_unindexed_overlapping_two_commits_frames[0],
+        unmatched_unindexed_overlapping_two_commits_frames[1],
+        unmatched_unindexed_overlapping_two_commits_frames[2],
+        unmatched_unindexed_overlapping_two_commits_frames[3],
+        r#"{
+            "message_type": "diarized_transcript",
+            "text": "Mid after.",
+            "language_code": "en",
+            "words": [
+                {"text": "Mid", "start": 0.8, "end": 0.95, "type": "word", "speaker_id": "speaker_2"},
+                {"text": "after.", "start": 1.1, "end": 1.2, "type": "word", "speaker_id": "speaker_2"}
+            ]
+        }"#,
+    ];
     for provider in ["elevenlabs", "anarlog"] {
         let finalized = run_until_stop(
             provider,
@@ -1936,7 +1952,25 @@ fn elevenlabs_scribe_v3_live_saves_committed_words_at_stop_when_diarization_miss
                 ("Spoken.", 450, 1000, Some(1)),
                 (" after.", 1100, 1200, None),
             ],
-            "provider={provider}"
+            "stop-only provider={provider}"
+        );
+
+        let finalized_with_followup = run_until_stop(
+            provider,
+            &unmatched_unindexed_with_late_diarized_followup_frames,
+        );
+        let followup_summary: Vec<(&str, i64, i64, Option<i32>)> = finalized_with_followup
+            .iter()
+            .map(|w| (w.text.as_str(), w.start_ms, w.end_ms, w.speaker_index))
+            .collect();
+        assert_eq!(
+            followup_summary,
+            vec![
+                ("Before", 100, 350, None),
+                ("Spoken.", 450, 1000, Some(1)),
+                (" after.", 1100, 1200, Some(2)),
+            ],
+            "late-followup provider={provider}"
         );
     }
 
@@ -1988,5 +2022,92 @@ fn elevenlabs_scribe_v3_live_saves_committed_words_at_stop_when_diarization_miss
                 "case={label} provider={provider}"
             );
         }
+    }
+
+    // Case 17: A unique shared-word match replaces its commit even when its revised end slightly
+    // overlaps an unrelated neighboring commit with no shared words.
+    let shared_word_with_unrelated_neighbor_overlap_frames = [
+        r#"{"message_type":"session_started","session_id":"s22","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "segment_index": 0,
+            "text": "Call Four",
+            "words": [
+                {"text": "Call", "start": 0.3, "end": 0.45, "type": "word"},
+                {"text": "Four", "start": 0.46, "end": 0.6, "type": "word"}
+            ]
+        }"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "segment_index": 1,
+            "text": "Tomorrow",
+            "words": [{"text": "Tomorrow", "start": 0.6, "end": 0.85, "type": "word"}]
+        }"#,
+        r#"{
+            "message_type": "diarized_transcript",
+            "text": "Call Ford",
+            "language_code": "en",
+            "words": [
+                {"text": "Call", "start": 0.3, "end": 0.46, "type": "word", "speaker_id": "speaker_0"},
+                {"text": "Ford", "start": 0.47, "end": 0.62, "type": "word", "speaker_id": "speaker_0"}
+            ]
+        }"#,
+    ];
+    for provider in ["elevenlabs", "anarlog"] {
+        let finalized = run_until_stop(
+            provider,
+            &shared_word_with_unrelated_neighbor_overlap_frames,
+        );
+        let summary: Vec<(&str, i64, i64, Option<i32>)> = finalized
+            .iter()
+            .map(|w| (w.text.as_str(), w.start_ms, w.end_ms, w.speaker_index))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                ("Call", 300, 460, Some(0)),
+                (" Ford", 470, 620, Some(0)),
+                ("Tomorrow", 600, 850, None),
+            ],
+            "provider={provider}"
+        );
+    }
+
+    // Case 18: A different-text mixed-index final with a nonidentical span must not whole-commit
+    // replace an indexed commit and erase uncovered leading speech ("Wait" at 300-400 ms).
+    let nonidentical_different_text_mixed_index_frames = [
+        r#"{"message_type":"session_started","session_id":"s23","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "segment_index": 0,
+            "text": "Wait please",
+            "words": [
+                {"text": "Wait", "start": 0.3, "end": 0.4, "type": "word"},
+                {"text": "please", "start": 0.5, "end": 1.0, "type": "word"}
+            ]
+        }"#,
+        r#"{
+            "message_type": "diarized_transcript",
+            "text": "Different.",
+            "language_code": "en",
+            "words": [{"text": "Different.", "start": 0.42, "end": 1.0, "type": "word", "speaker_id": "speaker_1"}]
+        }"#,
+    ];
+    for provider in ["elevenlabs", "anarlog"] {
+        let finalized = run_until_stop(provider, &nonidentical_different_text_mixed_index_frames);
+        let mut summary: Vec<(&str, i64, i64, Option<i32>)> = finalized
+            .iter()
+            .map(|w| (w.text.as_str(), w.start_ms, w.end_ms, w.speaker_index))
+            .collect();
+        summary.sort_by_key(|&(_, start_ms, end_ms, _)| (start_ms, end_ms));
+        assert_eq!(
+            summary,
+            vec![
+                ("Wait", 300, 400, None),
+                ("Different.", 420, 1000, Some(1)),
+                (" please", 500, 1000, None),
+            ],
+            "provider={provider}"
+        );
     }
 }

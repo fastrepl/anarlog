@@ -48,8 +48,9 @@ impl PendingSegmentTracker {
     ) -> Option<usize> {
         let incoming = span_ms?;
         let mut total_overlaps = 0usize;
-        let mut overlap_matches = Vec::new();
         let mut text_and_overlap = Vec::new();
+        let mut shared_word_and_overlap = Vec::new();
+        let mut time_only_matches = Vec::new();
 
         for (pos, entry) in self.pending.iter().enumerate() {
             if unindexed_only && entry.provider_index.is_some() {
@@ -63,27 +64,30 @@ impl PendingSegmentTracker {
             }
             total_overlaps += 1;
             let text_match = !normalized.is_empty() && entry.normalized_text == normalized;
-            let allow_overlap_fallback = if entry.survived_other_indexed_final {
-                text_match
-            } else if unindexed_only || entry.provider_index.is_some() {
-                text_match
-                    || normalized_words_overlap(&entry.normalized_text, normalized)
-                    || spans_strongly_aligned(pending, incoming)
-            } else {
-                true
-            };
             if text_match {
                 text_and_overlap.push(pos);
             }
-            if allow_overlap_fallback {
-                overlap_matches.push(pos);
+            if entry.survived_other_indexed_final {
+                continue;
+            }
+            if normalized_words_overlap(&entry.normalized_text, normalized) {
+                shared_word_and_overlap.push(pos);
+            }
+            if pending == incoming {
+                time_only_matches.push(pos);
             }
         }
 
         if text_and_overlap.len() == 1 {
             Some(text_and_overlap[0])
-        } else if text_and_overlap.is_empty() && total_overlaps == 1 && overlap_matches.len() == 1 {
-            Some(overlap_matches[0])
+        } else if text_and_overlap.is_empty() && shared_word_and_overlap.len() == 1 {
+            Some(shared_word_and_overlap[0])
+        } else if text_and_overlap.is_empty()
+            && shared_word_and_overlap.is_empty()
+            && total_overlaps == 1
+            && time_only_matches.len() == 1
+        {
+            Some(time_only_matches[0])
         } else {
             None
         }
@@ -95,15 +99,6 @@ fn normalized_words_overlap(a: &str, b: &str) -> bool {
         && !b.is_empty()
         && a.split_whitespace()
             .any(|token| b.split_whitespace().any(|other| other == token))
-}
-
-fn spans_strongly_aligned(a: (i64, i64), b: (i64, i64)) -> bool {
-    if a == b {
-        return true;
-    }
-    let intersection = a.1.min(b.1).saturating_sub(a.0.max(b.0));
-    let union = a.1.max(b.1).saturating_sub(a.0.min(b.0));
-    intersection > 0 && union > 0 && i128::from(intersection) * 5 >= i128::from(union) * 4
 }
 
 fn normalize_segment_text(text: &str) -> String {
