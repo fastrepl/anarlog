@@ -95,27 +95,35 @@ pub async fn snapshot(runtime: &RuntimeHandle, id: SessionId) -> Result<Canonica
         let has_local_transcript = transcripts.is_empty()
             || transcripts.iter().any(|transcript| {
                 !crate::meeting::speaker::is_imported_source(transcript["source"].as_str())
-                    && crate::meeting::speaker::parse_metadata_self_human_id(
+                    && crate::meeting::speaker::parse_metadata_self_override(
                         transcript["metadata_json"].as_str(),
-                    )
-                    .is_none()
+                    ) == crate::meeting::speaker::TranscriptSelfOverride::Inherit
             });
         let self_human_id = if has_local_transcript {
             crate::meeting::speaker::load_self_identity(&services)
                 .await?
                 .human_id
         } else {
-            let mut transcript_self_ids = transcripts.iter().filter_map(|transcript| {
-                (!crate::meeting::speaker::is_imported_source(transcript["source"].as_str()))
-                    .then(|| {
-                        crate::meeting::speaker::parse_metadata_self_human_id(
-                            transcript["metadata_json"].as_str(),
+            let mut transcript_self_overrides = transcripts
+                .iter()
+                .filter(|transcript| {
+                    !crate::meeting::speaker::is_imported_source(transcript["source"].as_str())
+                })
+                .map(|transcript| {
+                    crate::meeting::speaker::parse_metadata_self_override(
+                        transcript["metadata_json"].as_str(),
+                    )
+                });
+            match transcript_self_overrides.next() {
+                Some(crate::meeting::speaker::TranscriptSelfOverride::Human(first))
+                    if transcript_self_overrides.all(|other| {
+                        matches!(
+                            other,
+                            crate::meeting::speaker::TranscriptSelfOverride::Human(ref id)
+                                if id == &first
                         )
-                    })
-                    .flatten()
-            });
-            match transcript_self_ids.next() {
-                Some(first) if transcript_self_ids.all(|other| other == first) => {
+                    }) =>
+                {
                     crate::meeting::speaker::load_human_identity(&services, first)
                         .await?
                         .human_id
@@ -281,19 +289,15 @@ pub async fn import_meetings(
                     if transcript["session_id"].as_str() != Some(&id) {
                         return Err(failure("Mismatched transcript session"));
                     }
-                    if let Some(self_id) = imported_self_id.as_deref()
-                        && !crate::meeting::speaker::is_imported_source(
-                            transcript["source"].as_str(),
-                        )
-                        && crate::meeting::speaker::parse_metadata_self_human_id(
+                    if !crate::meeting::speaker::is_imported_source(transcript["source"].as_str())
+                        && crate::meeting::speaker::parse_metadata_self_override(
                             transcript["metadata_json"].as_str(),
-                        )
-                        .is_none()
+                        ) == crate::meeting::speaker::TranscriptSelfOverride::Inherit
                     {
                         let updated_metadata =
                             crate::meeting::speaker::with_metadata_self_human_id(
                                 transcript["metadata_json"].as_str(),
-                                self_id,
+                                imported_self_id.as_deref(),
                             )?;
                         if let Some(obj) = transcript.as_object_mut() {
                             obj.insert("metadata_json".into(), json!(updated_metadata));

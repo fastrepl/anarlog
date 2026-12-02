@@ -63,7 +63,7 @@ impl TranscriptStore {
             for row in rows {
                 let id = string(&row, "id")?;
                 entries_meta.push((
-                    super::speaker::parse_metadata_self_human_id(row["metadata_json"].as_str()),
+                    super::speaker::parse_metadata_self_override(row["metadata_json"].as_str()),
                     !super::speaker::is_imported_source(row["source"].as_str()),
                 ));
                 transcripts.push(load(&services, id.into()).await?);
@@ -359,7 +359,7 @@ impl TranscriptStore {
             for row in rows {
                 let id: Arc<str> = string(&row, "id")?.into();
                 transcript_meta.push((
-                    super::speaker::parse_metadata_self_human_id(row["metadata_json"].as_str()),
+                    super::speaker::parse_metadata_self_override(row["metadata_json"].as_str()),
                     !super::speaker::is_imported_source(row["source"].as_str()),
                 ));
                 snapshots.push(load(&services, id).await?);
@@ -370,7 +370,7 @@ impl TranscriptStore {
                 let mut hint_human_ids: std::collections::BTreeSet<String> =
                     std::collections::BTreeSet::new();
                 for (snapshot, (transcript_self_id, _)) in snapshots.iter().zip(&transcript_meta) {
-                    if let Some(id) = transcript_self_id {
+                    if let super::speaker::TranscriptSelfOverride::Human(id) = transcript_self_id {
                         hint_human_ids.insert(id.clone());
                     }
                     for hint in &snapshot.hints {

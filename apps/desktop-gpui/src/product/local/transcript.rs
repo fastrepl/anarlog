@@ -156,7 +156,7 @@ pub fn render(meeting: &CanonicalMeeting) -> Result<Vec<anlg_export_core::Transc
                 words,
                 assignments,
             },
-            self_human_id: crate::meeting::speaker::parse_metadata_self_human_id(
+            self_human_id: crate::meeting::speaker::parse_metadata_self_override(
                 transcript["metadata_json"].as_str(),
             ),
             default_direct_mic_self: !crate::meeting::speaker::is_imported_source(

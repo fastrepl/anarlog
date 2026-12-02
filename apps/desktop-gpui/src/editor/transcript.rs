@@ -626,7 +626,7 @@ fn segments(rows: &[Value]) -> Result<Rendered, String> {
             input: transcript
                 .render_input()
                 .map_err(|error| error.to_string())?,
-            self_human_id: speaker::parse_metadata_self_human_id(
+            self_human_id: speaker::parse_metadata_self_override(
                 row["transcript_metadata_json"].as_str(),
             ),
             default_direct_mic_self: !speaker::is_imported_source(row["source"].as_str()),

@@ -1574,3 +1574,238 @@ async fn merging_imported_mic_contact_preserves_attribution_in_transcript_and_ex
 
     bob_runtime.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn reimporting_resumed_unnamed_mic_keeps_it_anonymous_for_named_recipient() {
+    use crate::meeting::store::TranscriptStore;
+    use crate::workspace::contacts::ops::{self, Write};
+
+    // Jane exports a meeting where her mic is attributed to Jane Doe.
+    let jane_dir = tempfile::tempdir().unwrap();
+    let jane_runtime = runtime(jane_dir.path()).await;
+    jane_runtime
+        .submit(|services| async move {
+            for sql in [
+                "INSERT INTO sessions (id, title) VALUES ('s', 'Re-export Test')",
+                "INSERT INTO humans (id, name) VALUES ('h-jane', 'Jane Doe')",
+                r#"INSERT INTO transcripts (id, session_id, started_at_ms, ended_at_ms, words_json)
+                   VALUES ('t-jane', 's', 0, 1000, '[{"id":"w1","text":"Jane speaking.","start_ms":0,"end_ms":200,"channel":0}]')"#,
+            ] {
+                services
+                    .executor
+                    .execute(sql.into(), vec![])
+                    .await
+                    .map_err(super::failure)?;
+            }
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    ops::submit(&jane_runtime, Write::SetSelfHuman(Some("h-jane".into())))
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let jane_snap = data::snapshot(&jane_runtime, desktop_runtime::SessionId("s".into()))
+        .await
+        .unwrap();
+    let jane_export = jane_dir.path().join("jane.json");
+    export::export(
+        &jane_snap,
+        &ExportOptions {
+            format: Format::Canonical,
+            transcript: true,
+            ..Default::default()
+        },
+        &jane_export,
+    )
+    .unwrap();
+    jane_runtime.shutdown().await.unwrap();
+
+    // Bob (with no "This is me" contact configured) imports Jane's meeting, resumes recording,
+    // and exports the combined session.
+    let bob_dir = tempfile::tempdir().unwrap();
+    let bob_runtime = runtime(bob_dir.path()).await;
+    data::import_files(&bob_runtime, vec![jane_export], CancellationToken::new())
+        .await
+        .unwrap();
+    bob_runtime
+        .submit(|services| async move {
+            services
+                .executor
+                .execute(
+                    r#"INSERT INTO transcripts (id, session_id, started_at_ms, ended_at_ms, words_json)
+                       VALUES ('t-bob', 's', 5000, 6000, '[{"id":"w2","text":"Unnamed follow-up.","start_ms":0,"end_ms":200,"channel":0}]')"#
+                        .into(),
+                    vec![],
+                )
+                .await
+                .map_err(super::failure)?;
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let bob_snap = data::snapshot(&bob_runtime, desktop_runtime::SessionId("s".into()))
+        .await
+        .unwrap();
+    let bob_export = bob_dir.path().join("bob.json");
+    export::export(
+        &bob_snap,
+        &ExportOptions {
+            format: Format::Canonical,
+            transcript: true,
+            ..Default::default()
+        },
+        &bob_export,
+    )
+    .unwrap();
+    bob_runtime.shutdown().await.unwrap();
+
+    // Alice (with "This is me" = Alice) imports Bob's export. Bob's unnamed mic speech must stay
+    // "You" instead of inheriting Alice, while a new recording resumed by Alice uses "Alice".
+    let alice_dir = tempfile::tempdir().unwrap();
+    let alice_runtime = runtime(alice_dir.path()).await;
+    alice_runtime
+        .submit(|services| async move {
+            services
+                .executor
+                .execute(
+                    "INSERT INTO humans (id, name) VALUES ('h-alice', 'Alice Chen')".into(),
+                    vec![],
+                )
+                .await
+                .map_err(super::failure)?;
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    ops::submit(&alice_runtime, Write::SetSelfHuman(Some("h-alice".into())))
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    data::import_files(&alice_runtime, vec![bob_export], CancellationToken::new())
+        .await
+        .unwrap();
+
+    let imported = TranscriptStore(alice_runtime.clone())
+        .load(
+            desktop_runtime::SessionId("s".into()),
+            CancellationToken::new(),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let imported_speakers: Vec<&str> = imported
+        .segments
+        .iter()
+        .map(|segment| segment.speaker_label.as_str())
+        .collect();
+    assert_eq!(imported_speakers, ["Jane Doe", "You"]);
+
+    // Alice resumes recording and exports again; Markdown & canonical exports must keep Jane,
+    // anonymous "You", and Alice distinct.
+    alice_runtime
+        .submit(|services| async move {
+            services
+                .executor
+                .execute(
+                    r#"INSERT INTO transcripts (id, session_id, started_at_ms, ended_at_ms, words_json)
+                       VALUES ('t-alice', 's', 10000, 11000, '[{"id":"w3","text":"Alice closing.","start_ms":0,"end_ms":200,"channel":0}]')"#
+                        .into(),
+                    vec![],
+                )
+                .await
+                .map_err(super::failure)?;
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+
+    let alice_snap = data::snapshot(&alice_runtime, desktop_runtime::SessionId("s".into()))
+        .await
+        .unwrap();
+    let md_path = alice_dir.path().join("alice.md");
+    export::export(
+        &alice_snap,
+        &ExportOptions {
+            format: Format::Markdown,
+            transcript: true,
+            ..Default::default()
+        },
+        &md_path,
+    )
+    .unwrap();
+    let md = fs::read_to_string(&md_path).unwrap();
+    assert!(
+        md.contains("Jane Doe: Jane speaking.")
+            && md.contains("You: Unnamed follow-up.")
+            && md.contains("Alice Chen: Alice closing."),
+        "{md}"
+    );
+    let alice_export = alice_dir.path().join("alice.json");
+    export::export(
+        &alice_snap,
+        &ExportOptions {
+            format: Format::Canonical,
+            transcript: true,
+            ..Default::default()
+        },
+        &alice_export,
+    )
+    .unwrap();
+    alice_runtime.shutdown().await.unwrap();
+
+    // Carol importing Alice's export must also preserve Jane, unnamed "You", and Alice.
+    let carol_dir = tempfile::tempdir().unwrap();
+    let carol_runtime = runtime(carol_dir.path()).await;
+    carol_runtime
+        .submit(|services| async move {
+            services
+                .executor
+                .execute(
+                    "INSERT INTO humans (id, name) VALUES ('h-carol', 'Carol Ng')".into(),
+                    vec![],
+                )
+                .await
+                .map_err(super::failure)?;
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    ops::submit(&carol_runtime, Write::SetSelfHuman(Some("h-carol".into())))
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    data::import_files(&carol_runtime, vec![alice_export], CancellationToken::new())
+        .await
+        .unwrap();
+    let carol_loaded = TranscriptStore(carol_runtime.clone())
+        .load(
+            desktop_runtime::SessionId("s".into()),
+            CancellationToken::new(),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let carol_speakers: Vec<&str> = carol_loaded
+        .segments
+        .iter()
+        .map(|segment| segment.speaker_label.as_str())
+        .collect();
+    assert_eq!(carol_speakers, ["Jane Doe", "You", "Alice Chen"]);
+    carol_runtime.shutdown().await.unwrap();
+}

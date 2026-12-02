@@ -73,22 +73,54 @@ pub fn parse_speaker_context(metadata_json: Option<&str>) -> Option<SpeakerConte
     (!context.is_empty()).then_some(context)
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum TranscriptSelfOverride {
+    /// Inherit the current profile/session `"This is me"` identity.
+    #[default]
+    Inherit,
+    /// Explicitly unnamed microphone speaker (`"You"`), overriding any local `"This is me"`.
+    Anonymous,
+    /// Explicit per-transcript microphone speaker contact id.
+    Human(String),
+}
+
+pub fn parse_metadata_self_override(metadata_json: Option<&str>) -> TranscriptSelfOverride {
+    let Some(metadata) = metadata_json.filter(|raw| !raw.trim().is_empty()) else {
+        return TranscriptSelfOverride::Inherit;
+    };
+    let Ok(Value::Object(object)) = serde_json::from_str::<Value>(metadata) else {
+        return TranscriptSelfOverride::Inherit;
+    };
+    match object.get(SELF_HUMAN_ID_SETTING_KEY) {
+        None => TranscriptSelfOverride::Inherit,
+        Some(Value::Null) => TranscriptSelfOverride::Anonymous,
+        Some(Value::String(id)) => {
+            let trimmed = id.trim();
+            if trimmed.is_empty() {
+                TranscriptSelfOverride::Anonymous
+            } else {
+                TranscriptSelfOverride::Human(trimmed.to_owned())
+            }
+        }
+        Some(_) => TranscriptSelfOverride::Inherit,
+    }
+}
+
 pub fn parse_metadata_self_human_id(metadata_json: Option<&str>) -> Option<String> {
-    let metadata = metadata_json.filter(|raw| !raw.trim().is_empty())?;
-    let value = serde_json::from_str::<Value>(metadata).ok()?;
-    value
-        .get(SELF_HUMAN_ID_SETTING_KEY)
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|id| !id.is_empty())
-        .map(str::to_owned)
+    match parse_metadata_self_override(metadata_json) {
+        TranscriptSelfOverride::Human(id) => Some(id),
+        TranscriptSelfOverride::Inherit | TranscriptSelfOverride::Anonymous => None,
+    }
 }
 
 pub fn with_metadata_self_human_id(
     metadata_json: Option<&str>,
-    self_human_id: &str,
+    self_human_id: Option<&str>,
 ) -> Result<String> {
-    let self_human_id = self_human_id.trim();
+    let self_human_id = self_human_id
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .unwrap_or("");
     let mut object = match metadata_json.filter(|raw| !raw.trim().is_empty()) {
         Some(raw) => serde_json::from_str::<Value>(raw)
             .ok()
@@ -96,9 +128,7 @@ pub fn with_metadata_self_human_id(
             .unwrap_or_default(),
         None => serde_json::Map::new(),
     };
-    if !self_human_id.is_empty() {
-        object.insert(SELF_HUMAN_ID_SETTING_KEY.to_owned(), json!(self_human_id));
-    }
+    object.insert(SELF_HUMAN_ID_SETTING_KEY.to_owned(), json!(self_human_id));
     serde_json::to_string(&Value::Object(object)).map_err(failure)
 }
 
@@ -188,10 +218,11 @@ pub async fn load_transcript_self_identity(
     services: &Services,
     metadata_json: Option<&str>,
 ) -> Result<SelfIdentity> {
-    if let Some(human_id) = parse_metadata_self_human_id(metadata_json) {
-        return load_human_identity(services, human_id).await;
+    match parse_metadata_self_override(metadata_json) {
+        TranscriptSelfOverride::Human(human_id) => load_human_identity(services, human_id).await,
+        TranscriptSelfOverride::Anonymous => Ok(SelfIdentity::default()),
+        TranscriptSelfOverride::Inherit => load_self_identity(services).await,
     }
-    load_self_identity(services).await
 }
 
 pub async fn load_session_speaker_context(
@@ -285,9 +316,10 @@ pub async fn remap_self_human_id_if_matches(
 #[derive(Clone, Debug)]
 pub struct RenderTranscriptEntry {
     pub input: RenderTranscriptInput,
-    /// Optional per-transcript microphone identity override (e.g., from a canonical import).
-    /// `None` resolves using the session/profile default `self_human_id`.
-    pub self_human_id: Option<String>,
+    /// Per-transcript microphone identity override (e.g., from a canonical import).
+    /// `Inherit` resolves using the session/profile default `self_human_id`; `Anonymous` keeps
+    /// the speaker unnamed (`"You"`) regardless of the local `"This is me"` setting.
+    pub self_human_id: TranscriptSelfOverride,
     /// Whether unassigned `DirectMic` turns in this transcript default to self when capture
     /// `speaker_context` has no intervals (`false` for external subtitle/text imports).
     pub default_direct_mic_self: bool,
@@ -444,14 +476,13 @@ pub fn render_session_transcript_segments(
         .map(str::to_owned);
     let effective_selves: Vec<Option<String>> = entries
         .iter()
-        .map(|entry| {
-            entry
-                .self_human_id
-                .as_deref()
-                .map(str::trim)
-                .filter(|id| !id.is_empty())
-                .map(str::to_owned)
-                .or_else(|| default_self.clone())
+        .map(|entry| match &entry.self_human_id {
+            TranscriptSelfOverride::Human(id) => {
+                let trimmed = id.trim();
+                (!trimmed.is_empty()).then(|| trimmed.to_owned())
+            }
+            TranscriptSelfOverride::Anonymous => None,
+            TranscriptSelfOverride::Inherit => default_self.clone(),
         })
         .collect();
 
@@ -531,13 +562,9 @@ pub fn render_session_transcript_segments(
         combined.extend(segments);
     }
 
-    combined.sort_by_key(|segment| {
-        segment
-            .words
-            .first()
-            .map(|word| word.start_ms)
-            .unwrap_or(segment.start_ms)
-    });
+    let all_transcripts: Vec<RenderTranscriptInput> =
+        entries.into_iter().map(|entry| entry.input).collect();
+    anlg_transcript::sort_rendered_transcript_segments(&all_transcripts, &mut combined);
     renumber_unknown_speakers(&mut combined);
     combined
 }
@@ -737,7 +764,16 @@ mod tests {
                         ],
                         assignments: vec![],
                     },
-                    self_human_id: Some("h-jane".into()),
+                    self_human_id: TranscriptSelfOverride::Human("h-jane".into()),
+                    default_direct_mic_self: true,
+                },
+                RenderTranscriptEntry {
+                    input: RenderTranscriptInput {
+                        started_at: Some(3_000),
+                        words: vec![word("w-anon", "Unnamed imported mic.", 0, 0)],
+                        assignments: vec![],
+                    },
+                    self_human_id: TranscriptSelfOverride::Anonymous,
                     default_direct_mic_self: true,
                 },
                 RenderTranscriptEntry {
@@ -749,7 +785,7 @@ mod tests {
                         ],
                         assignments: vec![],
                     },
-                    self_human_id: None,
+                    self_human_id: TranscriptSelfOverride::Inherit,
                     default_direct_mic_self: true,
                 },
             ]
@@ -776,15 +812,154 @@ mod tests {
         let named_starts: Vec<i64> = named.iter().map(|s| s.start_ms).collect();
         assert_eq!(
             named_labels,
-            ["Jane Doe", "Speaker 1", "Bob Smith", "Speaker 1"]
+            ["Jane Doe", "Speaker 1", "You", "Bob Smith", "Speaker 1"]
         );
-        assert_eq!(named_starts, [0, 200, 4_000, 4_200]);
+        assert_eq!(named_starts, [0, 200, 2_000, 4_000, 4_200]);
 
         let unnamed = render_session_transcript_segments(entries(), None, vec![], None, humans);
         let unnamed_labels: Vec<&str> = unnamed.iter().map(|s| s.speaker_label.as_str()).collect();
         assert_eq!(
             unnamed_labels,
-            ["Jane Doe", "Speaker 1", "You", "Speaker 1"]
+            ["Jane Doe", "Speaker 1", "You", "You", "Speaker 1"]
         );
+    }
+
+    #[test]
+    fn mixed_identity_session_preserves_synthetic_speech_order() {
+        let synthetic_word =
+            |id: &str, text: &str, start_ms: i64, channel: i32, chunk: Option<f64>| {
+                RenderTranscriptWordInput {
+                    id: id.into(),
+                    text: text.into(),
+                    start_ms,
+                    end_ms: start_ms + 200,
+                    channel,
+                    speaker_index: None,
+                    synthetic_timing: Some(anlg_transcript::SyntheticTiming {
+                        chunk_start_ms: chunk,
+                    }),
+                }
+            };
+
+        let chunked_imported = RenderTranscriptInput {
+            started_at: Some(1_000),
+            words: vec![
+                synthetic_word("r1", "Remote first.", 0, 1, Some(0.0)),
+                synthetic_word("m1", "Mic second.", 400, 0, Some(0.0)),
+                synthetic_word("r2", "Remote chunk 2.", 10_000, 1, Some(10_000.0)),
+                synthetic_word("m2", "Mic chunk 2.", 10_400, 0, Some(10_000.0)),
+            ],
+            assignments: vec![],
+        };
+        let resumed = RenderTranscriptInput {
+            started_at: Some(20_000),
+            words: vec![word("m3", "Resumed mic.", 0, 0)],
+            assignments: vec![],
+        };
+
+        let expected_order: Vec<Vec<Option<String>>> =
+            anlg_transcript::render_transcript_segments(RenderTranscriptRequest {
+                speaker_context: None,
+                preview: None,
+                transcripts: vec![chunked_imported.clone(), resumed.clone()],
+                participant_human_ids: vec![],
+                self_human_id: None,
+                humans: vec![],
+            })
+            .into_iter()
+            .map(|seg| seg.words.into_iter().map(|w| w.id).collect())
+            .collect();
+
+        let rendered = render_session_transcript_segments(
+            vec![
+                RenderTranscriptEntry {
+                    input: chunked_imported,
+                    self_human_id: TranscriptSelfOverride::Human("h-jane".into()),
+                    default_direct_mic_self: true,
+                },
+                RenderTranscriptEntry {
+                    input: resumed,
+                    self_human_id: TranscriptSelfOverride::Inherit,
+                    default_direct_mic_self: true,
+                },
+            ],
+            None,
+            vec![],
+            Some("h-bob".into()),
+            vec![
+                RenderTranscriptHuman {
+                    human_id: "h-jane".into(),
+                    name: "Jane Doe".into(),
+                },
+                RenderTranscriptHuman {
+                    human_id: "h-bob".into(),
+                    name: "Bob Smith".into(),
+                },
+            ],
+        );
+
+        let actual_order: Vec<Vec<Option<String>>> = rendered
+            .iter()
+            .map(|seg| seg.words.iter().map(|w| w.id.clone()).collect())
+            .collect();
+        assert_eq!(actual_order, expected_order);
+        let labels: Vec<&str> = rendered.iter().map(|s| s.speaker_label.as_str()).collect();
+        assert_eq!(
+            labels,
+            [
+                "Jane Doe",
+                "Speaker 1",
+                "Jane Doe",
+                "Speaker 1",
+                "Bob Smith"
+            ]
+        );
+
+        // Legacy synthetic (no chunk_start_ms) across mixed identities must also keep mic before
+        // remote in the legacy run instead of re-sorting by raw synthetic word timestamps.
+        let legacy_imported = RenderTranscriptInput {
+            started_at: Some(1_000),
+            words: vec![
+                synthetic_word("lr1", "Legacy remote.", 0, 1, None),
+                synthetic_word("lm1", "Legacy mic.", 400, 0, None),
+            ],
+            assignments: vec![],
+        };
+        let legacy_resumed = RenderTranscriptInput {
+            started_at: Some(5_000),
+            words: vec![word("lm2", "Resumed mic.", 0, 0)],
+            assignments: vec![],
+        };
+        let legacy_rendered = render_session_transcript_segments(
+            vec![
+                RenderTranscriptEntry {
+                    input: legacy_imported,
+                    self_human_id: TranscriptSelfOverride::Human("h-jane".into()),
+                    default_direct_mic_self: true,
+                },
+                RenderTranscriptEntry {
+                    input: legacy_resumed,
+                    self_human_id: TranscriptSelfOverride::Anonymous,
+                    default_direct_mic_self: true,
+                },
+            ],
+            None,
+            vec![],
+            Some("h-bob".into()),
+            vec![RenderTranscriptHuman {
+                human_id: "h-jane".into(),
+                name: "Jane Doe".into(),
+            }],
+        );
+        let legacy_word_ids: Vec<&str> = legacy_rendered
+            .iter()
+            .map(|seg| seg.words[0].id.as_deref().unwrap())
+            .collect();
+        assert_eq!(legacy_word_ids, ["lm1", "lr1", "lm2"]);
+        let legacy_labels: Vec<&str> = legacy_rendered
+            .iter()
+            .map(|seg| seg.speaker_label.as_str())
+            .collect();
+        assert_eq!(legacy_labels, ["Jane Doe", "Speaker 1", "You"]);
     }
 }
