@@ -768,6 +768,17 @@ impl Core {
         path: &str,
         body: Option<&Value>,
     ) -> Result<Value> {
+        let response = self.api_response(lease, method, path, body).await?;
+        Transport::checked(response)
+    }
+
+    async fn api_response(
+        &self,
+        lease: &AuthLease,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<transport::Response> {
         let url = self
             .auth
             .transport
@@ -796,7 +807,7 @@ impl Core {
             )
             .await?;
         lease.check()?;
-        Transport::checked(response)
+        Ok(response)
     }
 
     async fn perform<'a>(

@@ -150,8 +150,12 @@ impl Transport {
         }
         let body = if bytes.is_empty() {
             Value::Null
-        } else {
+        } else if status.is_success() {
             serde_json::from_slice(&bytes).map_err(|_| failure("Malformed cloud response"))?
+        } else {
+            serde_json::from_slice(&bytes).unwrap_or_else(|_| {
+                Value::String(String::from_utf8_lossy(&bytes).trim().to_owned())
+            })
         };
         Ok(Response { status, body })
     }
@@ -160,7 +164,13 @@ impl Transport {
         match response.status {
             status if status.is_success() => Ok(response.body),
             StatusCode::UNAUTHORIZED => Err(failure("Your session has expired. Sign in again")),
-            StatusCode::FORBIDDEN => Err(failure("This account does not have permission")),
+            StatusCode::FORBIDDEN => {
+                if is_subscription_required(&response.body) {
+                    Err(failure(crate::product::integrations::PRO_REQUIRED))
+                } else {
+                    Err(failure("This account does not have permission"))
+                }
+            }
             StatusCode::CONFLICT => Err(ServiceError::Conflict),
             StatusCode::TOO_MANY_REQUESTS => {
                 Err(failure("Too many requests. Please try again later"))
@@ -171,10 +181,9 @@ impl Transport {
         }
     }
 
-    /// `checked` for PostgREST calls whose rejections reach the user as written: shipping's
-    /// Supabase client surfaces the server's `message`, because the RPCs raise reasons a
-    /// manager needs (seat limit, permission). Sign-in, conflict and rate-limit responses keep
-    /// their own handling.
+    /// `checked` for PostgREST and API calls whose client-error rejections reach the user as
+    /// written (seat limits, permissions, or explicit API errors). Sign-in, Pro entitlement,
+    /// conflict and rate-limit responses keep their own handling.
     pub fn checked_reason(response: Response) -> Result<Value> {
         let rejected = response.status.is_client_error()
             && !matches!(
@@ -182,14 +191,26 @@ impl Transport {
                 StatusCode::UNAUTHORIZED | StatusCode::CONFLICT | StatusCode::TOO_MANY_REQUESTS
             );
         if rejected
-            && let Some(message) = response.body["message"]
-                .as_str()
-                .filter(|message| !message.is_empty())
+            && !is_subscription_required(&response.body)
+            && let Some(message) = error_message(&response.body)
         {
             return Err(failure(message));
         }
         Self::checked(response)
     }
+}
+
+pub(crate) fn is_subscription_required(body: &Value) -> bool {
+    body.as_str() == Some("subscription_required")
+        || body["error"]["code"].as_str() == Some("subscription_required")
+}
+
+fn error_message(body: &Value) -> Option<&str> {
+    body["error"]["message"]
+        .as_str()
+        .or_else(|| body["message"].as_str())
+        .map(str::trim)
+        .filter(|message| !message.is_empty())
 }
 
 pub(crate) fn failure(message: &str) -> ServiceError {
