@@ -176,6 +176,7 @@ impl TranscriptView {
                                 this.word_transcripts = words;
                                 this.latest_transcript = latest;
                                 this.hovered = None;
+                                this.sync_editors(cx);
                             }
                             Err(error) => this.error = Some(error),
                         }
@@ -296,6 +297,9 @@ impl TranscriptView {
         self.pending_seek = None;
         self.hovered = None;
         if !edit_mode {
+            if self.picker.as_ref().is_some_and(|picker| picker.is_split()) {
+                self.picker = None;
+            }
             let ids: Vec<String> = self.editors.keys().cloned().collect();
             for id in ids {
                 self.commit(&id, cx);
@@ -389,6 +393,13 @@ impl TranscriptView {
 
     /// Saves a segment's edited text when it changed (shipping's blur handler).
     fn commit(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self
+            .picker
+            .as_ref()
+            .is_some_and(|picker| picker.is_split_for(id))
+        {
+            return;
+        }
         let Some(editor) = self.editors.get_mut(id) else {
             return;
         };
@@ -432,6 +443,63 @@ impl TranscriptView {
             });
         })
         .detach();
+    }
+
+    fn begin_split(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(editor) = self.editors.get(id) else {
+            return;
+        };
+        if editor.word_ids.is_empty() {
+            return;
+        }
+        let (text, selection) = {
+            let input = editor.input.read(cx);
+            (input.buffer.text.clone(), input.buffer.selection())
+        };
+        let Some(range) = split_range(&text, selection) else {
+            return;
+        };
+        let target = speakers::SplitTarget {
+            segment_id: id.to_owned(),
+            transcript: editor.transcript.clone(),
+            word_ids: editor.word_ids.clone(),
+            text,
+            range,
+            input: editor.input.clone(),
+        };
+        self.open_split_picker(target, window, cx);
+    }
+
+    fn sync_editors(&mut self, cx: &mut Context<Self>) {
+        if self.editors.is_empty() {
+            return;
+        }
+        let segments: HashMap<&str, &RenderedTranscriptSegment> = self
+            .segments
+            .iter()
+            .map(|segment| (segment.id.as_str(), segment))
+            .collect();
+        let active_split = self
+            .picker
+            .as_ref()
+            .and_then(|picker| picker.split_segment_id())
+            .map(str::to_owned);
+        self.editors.retain(|id, editor| {
+            let keep_for_split = active_split.as_deref() == Some(id.as_str());
+            if let Some(segment) = segments.get(id.as_str()) {
+                let word_ids: Vec<String> = segment
+                    .words
+                    .iter()
+                    .filter_map(|word| word.id.clone())
+                    .collect();
+                if !word_ids.is_empty() {
+                    editor.word_ids = word_ids;
+                }
+                true
+            } else {
+                keep_for_split || editor.unsaved(cx)
+            }
+        });
     }
 
     /// Shipping's `seekAndPlay` for a clicked word.
@@ -590,6 +658,24 @@ fn segments(rows: &[Value]) -> Result<Rendered, String> {
 /// Shipping's `normalizeEditableTranscriptText`.
 fn normalize(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Resolves the target byte range in `text` to isolate into its own speaker block on `Enter` in
+/// write mode: a non-empty trimmed selection targets just that slice; a collapsed cursor (or
+/// whitespace-only selection) targets the remaining text after it.
+fn split_range(text: &str, selection: Range<usize>) -> Option<Range<usize>> {
+    let start = selection.start.min(text.len());
+    let end = selection.end.min(text.len()).max(start);
+    if !text.is_char_boundary(start) || !text.is_char_boundary(end) {
+        return None;
+    }
+    if start < end && !text[start..end].trim().is_empty() {
+        return Some(start..end);
+    }
+    if !text[end..].trim().is_empty() {
+        return Some(end..text.len());
+    }
+    None
 }
 
 /// One rendered segment: who spoke, and their words.
@@ -1179,7 +1265,7 @@ impl TranscriptView {
         if self
             .picker
             .as_ref()
-            .is_some_and(|picker| picker.segment.is_none())
+            .is_some_and(|picker| picker.is_selection())
         {
             self.picker = None;
         }
@@ -1305,7 +1391,7 @@ impl TranscriptView {
         let picker = self
             .picker
             .as_ref()
-            .filter(|picker| picker.segment.is_none())
+            .filter(|picker| picker.is_selection())
             .and_then(|_| self.speaker_picker(colors, cx));
         let icon =
             |path: &'static str, color: Hsla| svg().path(path).size(px(14.)).text_color(color);
@@ -1365,7 +1451,7 @@ impl TranscriptView {
                                     this.picker_toggle = this
                                         .picker
                                         .as_ref()
-                                        .is_some_and(|picker| picker.segment.is_none());
+                                        .is_some_and(|picker| picker.is_selection());
                                 }))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     if std::mem::take(&mut this.picker_toggle) {
@@ -1801,19 +1887,51 @@ impl Render for TranscriptView {
                         colors,
                         cx,
                     );
+                    let split = editing
+                        .then(|| {
+                            self.picker
+                                .as_ref()
+                                .filter(|picker| picker.is_split_for(&row.id))
+                                .and_then(|picker| picker.split_target())
+                                .cloned()
+                        })
+                        .flatten();
                     let body = div()
                         .mt(px(6.))
                         .text_sm()
                         .line_height(px(22.75))
                         .text_color(colors.foreground);
-                    let body = match editor {
-                        Some(input) => body
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    let body = if let Some(split) = split {
+                        body.child(self.split_preview(index, &split, colors, cx))
+                            .into_any_element()
+                    } else if let Some(input) = editor {
+                        let id = row.id.clone();
+                        let input_for_key = input.clone();
+                        body.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .capture_key_down(cx.listener(
+                                move |this, event: &KeyDownEvent, window, cx| {
+                                    let modifiers = event.keystroke.modifiers;
+                                    if event.keystroke.key == "enter"
+                                        && !modifiers.shift
+                                        && !modifiers.alt
+                                        && !modifiers.control
+                                        && !modifiers.platform
+                                        && !modifiers.function
+                                        && input_for_key.focus_handle(cx).is_focused(window)
+                                        && input_for_key.read(cx).buffer.marked.is_none()
+                                    {
+                                        cx.stop_propagation();
+                                        if !event.is_held {
+                                            this.begin_split(&id, window, cx);
+                                        }
+                                    }
+                                },
+                            ))
                             .child(input)
-                            .into_any_element(),
-                        None => body
-                            .child(self.words(index, row, audio, colors, &selection_render))
-                            .into_any_element(),
+                            .into_any_element()
+                    } else {
+                        body.child(self.words(index, row, audio, colors, &selection_render))
+                            .into_any_element()
                     };
                     let id = row.id.clone();
                     let spoken = format!("{}: {}", row.label, row.text);
@@ -1946,7 +2064,7 @@ impl TranscriptView {
         let open = self
             .picker
             .as_ref()
-            .is_some_and(|picker| picker.segment.as_deref() == Some(row.id.as_str()));
+            .is_some_and(|picker| picker.is_segment_header(&row.id));
         let targets = speakers::Target::for_row(row, &self.word_transcripts, live_transcript);
         div()
             .relative()
@@ -2018,6 +2136,54 @@ impl TranscriptView {
                         }))
                     }),
             )
+            .into_any_element()
+    }
+
+    /// Write-mode split preview: separates the text before, inside, and after the target split
+    /// range and anchors the speaker picker directly to the newly isolated block.
+    fn split_preview(
+        &self,
+        index: usize,
+        split: &speakers::SplitTarget,
+        colors: Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let before = normalize(&split.text[..split.range.start]);
+        let target = normalize(&split.text[split.range.clone()]);
+        let after = normalize(&split.text[split.range.end..]);
+        let has_before = !before.is_empty();
+        let picker = self.speaker_picker(colors, cx);
+        div()
+            .id(("transcript-split-preview", index))
+            .flex()
+            .flex_col()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .when(has_before, |view| view.child(div().child(before)))
+            .child(
+                div()
+                    .relative()
+                    .when(has_before, |block| block.mt_4())
+                    .child(
+                        div()
+                            .id(("transcript-split-target", index))
+                            .px_2()
+                            .py_1()
+                            .rounded(crate::ui::theme::radius::MD)
+                            .bg(colors.primary.opacity(0.08))
+                            .border_1()
+                            .border_color(colors.primary.opacity(0.25))
+                            .child(target),
+                    )
+                    .children(picker.map(|picker| {
+                        div().absolute().top_full().left_0().pt_1().child(
+                            gpui::deferred(gpui::anchored().snap_to_window().child(picker))
+                                .with_priority(1),
+                        )
+                    })),
+            )
+            .when(!after.is_empty(), |view| {
+                view.child(div().mt_4().child(after))
+            })
             .into_any_element()
     }
 
@@ -3409,6 +3575,371 @@ mod tests {
             cx.read_from_clipboard().and_then(|item| item.text()),
             Some("sentinel".into())
         );
+
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// Regression test: pressing Enter at the cursor in transcript write mode must open the
+    /// speaker picker and split a single-speaker segment (while ignoring Shift+Enter and active
+    /// IME composition, preserving unsaved edits on Escape, and keeping word timestamps intact).
+    #[gpui::test]
+    fn write_mode_enter_at_cursor_splits_single_speaker_segment_and_preserves_edits(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        sql(
+            &runtime,
+            "INSERT INTO sessions (id, title) VALUES ('s', 'Imported')",
+        );
+        sql(
+            &runtime,
+            "INSERT INTO humans (id, name) VALUES ('alice', 'Alice'), ('bob', 'Bob')",
+        );
+        sql(
+            &runtime,
+            r#"INSERT INTO transcripts (id, session_id, started_at_ms, ended_at_ms, words_json)
+            VALUES ('t', 's', 0, 2000, '[
+              {"id":"w1","text":"First","start_ms":100,"end_ms":300,"channel":0},
+              {"id":"w2","text":" line.","start_ms":300,"end_ms":900,"channel":0},
+              {"id":"w3","text":" Second","start_ms":1200,"end_ms":1400,"channel":0},
+              {"id":"w4","text":" line.","start_ms":1400,"end_ms":1800,"channel":0}
+            ]')"#,
+        );
+        let runtime_view = runtime.clone();
+        let (view, cx) = cx
+            .add_window_view(|_, cx| TranscriptView::new(runtime_view, SessionId("s".into()), cx));
+        settle(cx, &|cx| {
+            view.read_with(cx, |view, _| view.segments.len() == 1)
+        });
+        view.update(cx, |view, cx| view.set_edit_mode(true, cx));
+        settle(cx, &|cx| {
+            view.read_with(cx, |view, _| view.editors.len() == 1)
+        });
+        let id = view.read_with(cx, |view, _| view.editors.keys().next().unwrap().clone());
+        let input = view.read_with(cx, |view, _| view.editors[&id].input.clone());
+
+        // Focus editor and place cursor before "Second".
+        cx.update(|window, cx| {
+            input.update(cx, |input, cx| {
+                input.focus_handle(cx).focus(window, cx);
+                input.buffer.move_to(12, false);
+                cx.notify();
+            });
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        // Active IME composition must not open the speaker picker on Enter.
+        input.update(cx, |input, cx| {
+            input.buffer.marked = Some(12..12);
+            cx.notify();
+        });
+        cx.simulate_keystrokes("enter");
+        assert!(view.read_with(cx, |view, _| view.picker.is_none()));
+        input.update(cx, |input, cx| {
+            input.buffer.marked = None;
+            cx.notify();
+        });
+
+        // Shift+Enter inserts a newline instead of opening the speaker picker.
+        cx.simulate_keystrokes("shift-enter");
+        assert!(view.read_with(cx, |view, _| view.picker.is_none()));
+        assert!(input.read_with(cx, |input, _| input.buffer.text.contains('\n')));
+
+        // Edit text, position cursor at "Second", press Enter -> picker opens, Escape cancels
+        // without persisting or losing the edited text.
+        input.update(cx, |input, cx| {
+            input.set_text("Edited line. Second line.".into(), cx);
+            input.buffer.move_to(13, false);
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.simulate_keystrokes("enter");
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        view.read_with(cx, |view, _| {
+            let split = view
+                .picker
+                .as_ref()
+                .and_then(|picker| picker.split_target())
+                .expect("Enter at cursor should open split picker");
+            assert_eq!(split.text, "Edited line. Second line.");
+            assert_eq!(&split.text[split.range.clone()], "Second line.");
+            assert!(!view.picker.as_ref().unwrap().apply_all);
+        });
+        assert!(
+            stored_words(&runtime).contains("First"),
+            "opening split preview must not mutate DB before confirmation"
+        );
+
+        cx.simulate_keystrokes("escape");
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        view.read_with(cx, |view, _| assert!(view.picker.is_none()));
+        assert_eq!(
+            input.read_with(cx, |input, _| input.buffer.text.clone()),
+            "Edited line. Second line."
+        );
+        assert!(cx.update(|window, cx| input.focus_handle(cx).is_focused(window)));
+
+        // Re-open with Enter and confirm Bob -> splits into 2 speaker blocks with timestamps intact.
+        cx.simulate_keystrokes("enter");
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        view.update(cx, |view, cx| {
+            view.picker.as_mut().unwrap().selected = Some(speakers::Choice::Person("bob".into()));
+            view.confirm_speaker(cx);
+        });
+        settle(cx, &|cx| {
+            view.read_with(cx, |view, _| {
+                view.picker.is_none() && view.segments.len() == 2
+            })
+        });
+        view.read_with(cx, |view, _| {
+            let summary: Vec<(&str, &str, i64, i64)> = view
+                .segments
+                .iter()
+                .map(|seg| {
+                    (
+                        seg.speaker_label.as_str(),
+                        seg.text.as_str(),
+                        seg.start_ms,
+                        seg.end_ms,
+                    )
+                })
+                .collect();
+            assert_eq!(
+                summary,
+                [
+                    ("Speaker 1", "Edited line.", 100, 900),
+                    ("Bob", "Second line.", 1200, 1800),
+                ]
+            );
+            assert!(!view.editors.contains_key(&id));
+        });
+        let persisted: Vec<crate::meeting::model::Word> =
+            serde_json::from_str(&stored_words(&runtime)).unwrap();
+        let timings: Vec<(&str, i64, i64)> = persisted
+            .iter()
+            .map(|word| (word.text.as_str(), word.start_ms, word.end_ms))
+            .collect();
+        assert_eq!(
+            timings,
+            [
+                ("Edited", 100, 300),
+                ("line.", 300, 900),
+                ("Second", 1200, 1400),
+                ("line.", 1400, 1800),
+            ]
+        );
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// Regression test: pressing Enter on a non-empty text selection in write mode isolates the
+    /// selected text into its own speaker block (3 blocks for middle selection, 2 for start/end),
+    /// while edge cursors avoid empty segments or stray newlines.
+    #[gpui::test]
+    fn write_mode_enter_on_selection_splits_into_speaker_blocks_and_handles_edge_cursors(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        sql(
+            &runtime,
+            "INSERT INTO sessions (id, title) VALUES ('s', 'Split Selection')",
+        );
+        sql(
+            &runtime,
+            "INSERT INTO humans (id, name) VALUES ('alice', 'Alice'), ('bob', 'Bob')",
+        );
+        sql(
+            &runtime,
+            r#"INSERT INTO transcripts (id, session_id, started_at_ms, ended_at_ms, words_json)
+            VALUES ('t', 's', 0, 1000, '[
+              {"id":"w1","text":"Alpha","start_ms":0,"end_ms":100,"channel":0},
+              {"id":"w2","text":" beta","start_ms":100,"end_ms":200,"channel":0},
+              {"id":"w3","text":" gamma","start_ms":200,"end_ms":300,"channel":0},
+              {"id":"w4","text":" delta","start_ms":300,"end_ms":400,"channel":0},
+              {"id":"w5","text":" epsilon","start_ms":400,"end_ms":500,"channel":0}
+            ]')"#,
+        );
+        let runtime_view = runtime.clone();
+        let (view, cx) = cx
+            .add_window_view(|_, cx| TranscriptView::new(runtime_view, SessionId("s".into()), cx));
+        settle(cx, &|cx| {
+            view.read_with(cx, |view, _| view.segments.len() == 1)
+        });
+        view.update(cx, |view, cx| view.set_edit_mode(true, cx));
+        settle(cx, &|cx| {
+            view.read_with(cx, |view, _| view.editors.len() == 1)
+        });
+
+        let focus_editor_for = |cx: &mut gpui::VisualTestContext, needle: &str| {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let input = view.read_with(cx, |view, cx| {
+                view.editors
+                    .values()
+                    .find(|editor| editor.input.read(cx).buffer.text == needle)
+                    .map(|editor| editor.input.clone())
+                    .unwrap_or_else(|| panic!("editor for {needle:?} not found"))
+            });
+            cx.update(|window, cx| {
+                input.update(cx, |input, cx| {
+                    input.focus_handle(cx).focus(window, cx);
+                    cx.notify();
+                });
+            });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            input
+        };
+
+        // 1. Edge cursor at end of segment: Enter is a no-op with no newline or empty segment.
+        let input = focus_editor_for(cx, "Alpha beta gamma delta epsilon");
+        input.update(cx, |input, _| {
+            let end = input.buffer.text.len();
+            input.buffer.move_to(end, false);
+        });
+        cx.simulate_keystrokes("enter");
+        assert!(view.read_with(cx, |view, _| view.picker.is_none()));
+        assert_eq!(
+            input.read_with(cx, |input, _| input.buffer.text.clone()),
+            "Alpha beta gamma delta epsilon"
+        );
+
+        // 2. Middle selection ("beta gamma delta") -> 3 blocks, creating a new speaker "Carol".
+        let start = "Alpha ".len();
+        let end = "Alpha beta gamma delta".len();
+        input.update(cx, |input, _| {
+            input.buffer.move_to(start, false);
+            input.buffer.move_to(end, true);
+        });
+        cx.simulate_keystrokes("enter");
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        view.update(cx, |view, cx| {
+            view.picker.as_mut().unwrap().selected = Some(speakers::Choice::New("Carol".into()));
+            view.confirm_speaker(cx);
+        });
+        settle(cx, &|cx| {
+            view.read_with(cx, |view, _| {
+                view.picker.is_none() && view.segments.len() == 3
+            })
+        });
+        let summary = |cx: &mut gpui::VisualTestContext| {
+            view.read_with(cx, |view, _| {
+                view.segments
+                    .iter()
+                    .map(|seg| (seg.speaker_label.clone(), seg.text.clone()))
+                    .collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(
+            summary(cx),
+            [
+                ("Speaker 1".into(), "Alpha".into()),
+                ("Carol".into(), "beta gamma delta".into()),
+                ("Speaker 1".into(), "epsilon".into()),
+            ]
+        );
+
+        // 3. Leading selection ("beta" at start of Carol's block) -> splits into 2 blocks.
+        let carol_input = focus_editor_for(cx, "beta gamma delta");
+        carol_input.update(cx, |input, _| {
+            input.buffer.move_to(0, false);
+            input.buffer.move_to("beta".len(), true);
+        });
+        cx.simulate_keystrokes("enter");
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        view.update(cx, |view, cx| {
+            view.picker.as_mut().unwrap().selected = Some(speakers::Choice::Person("bob".into()));
+            view.confirm_speaker(cx);
+        });
+        settle(cx, &|cx| {
+            view.read_with(cx, |view, _| {
+                view.picker.is_none() && view.segments.len() == 4
+            })
+        });
+        assert_eq!(
+            summary(cx),
+            [
+                ("Speaker 1".into(), "Alpha".into()),
+                ("Bob".into(), "beta".into()),
+                ("Carol".into(), "gamma delta".into()),
+                ("Speaker 1".into(), "epsilon".into()),
+            ]
+        );
+
+        // 4. Trailing selection ("delta" at end of Carol's block) -> splits into 2 blocks.
+        let carol_tail_input = focus_editor_for(cx, "gamma delta");
+        carol_tail_input.update(cx, |input, _| {
+            let start = "gamma ".len();
+            let end = input.buffer.text.len();
+            input.buffer.move_to(start, false);
+            input.buffer.move_to(end, true);
+        });
+        cx.simulate_keystrokes("enter");
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        view.update(cx, |view, cx| {
+            view.picker.as_mut().unwrap().selected = Some(speakers::Choice::Person("alice".into()));
+            view.confirm_speaker(cx);
+        });
+        settle(cx, &|cx| {
+            view.read_with(cx, |view, _| {
+                view.picker.is_none() && view.segments.len() == 5
+            })
+        });
+        assert_eq!(
+            summary(cx),
+            [
+                ("Speaker 1".into(), "Alpha".into()),
+                ("Bob".into(), "beta".into()),
+                ("Carol".into(), "gamma".into()),
+                ("Alice".into(), "delta".into()),
+                ("Speaker 1".into(), "epsilon".into()),
+            ]
+        );
+
+        // 5. Edge cursor at start (offset 0) of "Alpha": reassigns the whole segment without
+        // creating any empty leading segment.
+        let alpha_input = focus_editor_for(cx, "Alpha");
+        alpha_input.update(cx, |input, _| input.buffer.move_to(0, false));
+        cx.simulate_keystrokes("enter");
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        view.update(cx, |view, cx| {
+            view.picker.as_mut().unwrap().selected = Some(speakers::Choice::Person("alice".into()));
+            view.confirm_speaker(cx);
+        });
+        settle(cx, &|cx| {
+            view.read_with(cx, |view, _| {
+                view.picker.is_none()
+                    && view
+                        .segments
+                        .first()
+                        .is_some_and(|seg| seg.speaker_label == "Alice")
+            })
+        });
+        assert_eq!(
+            summary(cx),
+            [
+                ("Alice".into(), "Alpha".into()),
+                ("Bob".into(), "beta".into()),
+                ("Carol".into(), "gamma".into()),
+                ("Alice".into(), "delta".into()),
+                ("Speaker 1".into(), "epsilon".into()),
+            ]
+        );
+        assert!(view.read_with(cx, |view, _| {
+            view.segments
+                .iter()
+                .all(|seg| !seg.text.trim().is_empty() && seg.start_ms <= seg.end_ms)
+        }));
 
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }

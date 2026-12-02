@@ -29,6 +29,15 @@ pub struct SpeakerAssignment {
 }
 
 #[derive(Clone)]
+pub struct SpeakerSplit {
+    pub transcript_id: Arc<str>,
+    pub word_ids: Vec<String>,
+    pub text: String,
+    pub range: std::ops::Range<usize>,
+    pub human_id: String,
+}
+
+#[derive(Clone)]
 pub enum SpeakerScope {
     All {
         channel: i32,
@@ -445,6 +454,76 @@ impl TranscriptStore {
         })
     }
 
+    /// Shipping's `splitTranscriptSpeaker`, extended to isolate an arbitrary target byte range
+    /// (collapsed cursor tail or selected slice) into its own speaker block while committing
+    /// pending text edits and preserving word timestamps and hints in one transaction.
+    pub fn split_speaker(
+        &self,
+        session: SessionId,
+        split: SpeakerSplit,
+        new_name: Option<String>,
+    ) -> Result<Reply<()>> {
+        self.0.submit(move |services| async move {
+            if let Some(name) = &new_name
+                && (name.trim().is_empty() || name.len() > 512)
+            {
+                return Err(failure("Enter a name up to 512 bytes."));
+            }
+            let belongs = services
+                .executor
+                .execute(
+                    "SELECT 1 FROM transcripts WHERE id = ? AND session_id = ? AND deleted_at IS NULL LIMIT 1"
+                        .into(),
+                    vec![json!(split.transcript_id), json!(session)],
+                )
+                .await
+                .map_err(failure)?;
+            if belongs.is_empty() {
+                return Err(ServiceError::Conflict);
+            }
+            for _ in 0..5 {
+                let mut snapshot = load(&services, split.transcript_id.clone()).await?;
+                split_segment_speaker(
+                    &mut snapshot,
+                    &split.word_ids,
+                    &split.text,
+                    split.range.clone(),
+                    &split.human_id,
+                )?;
+                let mut statements = Vec::new();
+                if let Some(name) = &new_name {
+                    statements.push(statement(
+                        "INSERT INTO humans (id, workspace_id, owner_user_id, name) SELECT ?, workspace_id, owner_user_id, ? FROM sessions WHERE id = ? AND deleted_at IS NULL AND (locked = 0 OR id IN (SELECT value FROM json_each(?)))",
+                        vec![
+                            json!(split.human_id),
+                            json!(name.trim()),
+                            json!(session),
+                            super::access::param(),
+                        ],
+                        Some(1),
+                    ));
+                }
+                statements.push(statement(
+                    "INSERT INTO session_participants (id, workspace_id, owner_user_id, session_id, human_id, display_name) SELECT ?, s.workspace_id, s.owner_user_id, s.id, h.id, h.name FROM sessions s JOIN humans h ON h.id = ? AND h.deleted_at IS NULL WHERE s.id = ? AND s.deleted_at IS NULL AND (s.locked = 0 OR s.id IN (SELECT value FROM json_each(?))) AND NOT EXISTS (SELECT 1 FROM session_participants p WHERE p.session_id = s.id AND p.human_id = h.id AND p.deleted_at IS NULL)",
+                    vec![
+                        json!(uuid::Uuid::new_v4().to_string()),
+                        json!(split.human_id),
+                        json!(session),
+                        super::access::param(),
+                    ],
+                    None,
+                ));
+                statements.extend(save_statements(&snapshot)?);
+                match services.executor.execute_transaction(statements).await {
+                    Ok(_) => return Ok(()),
+                    Err(anlg_db_execute::Error::UnexpectedRowsAffected { .. }) => continue,
+                    Err(error) => return Err(failure(error)),
+                }
+            }
+            Err(ServiceError::Conflict)
+        })
+    }
+
     /// Shipping's `mergeTranscriptSegments`: the words join the first selected segment's
     /// speaker, assigned to its person when it has one, otherwise renumbered to its provider
     /// speaker index.
@@ -517,6 +596,267 @@ fn segment_text(words: &mut [Word], word_ids: &[String], text: &str) {
             words[*index].text = next;
         }
     }
+}
+
+fn normalize_whitespace(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn token_spans(text: &str) -> Vec<std::ops::Range<usize>> {
+    let mut spans = Vec::new();
+    let mut start = None;
+    for (byte, ch) in text.char_indices() {
+        if ch.is_whitespace() {
+            if let Some(begin) = start.take() {
+                spans.push(begin..byte);
+            }
+        } else if start.is_none() {
+            start = Some(byte);
+        }
+    }
+    if let Some(begin) = start {
+        spans.push(begin..text.len());
+    }
+    spans
+}
+
+fn interpolate_ms(
+    start_ms: i64,
+    end_ms: i64,
+    span_start: usize,
+    span_end: usize,
+    offset: usize,
+) -> i64 {
+    if offset <= span_start || span_end <= span_start {
+        return start_ms;
+    }
+    if offset >= span_end {
+        return end_ms;
+    }
+    let duration = (end_ms - start_ms).max(0) as f64;
+    let ratio = (offset - span_start) as f64 / (span_end - span_start) as f64;
+    (start_ms + (duration * ratio).round() as i64).clamp(start_ms, end_ms.max(start_ms))
+}
+
+/// Propagates a split word's pre-existing `provider_speaker_index` and word-scoped (`"segment"`)
+/// speaker hints onto newly generated split word IDs so non-target sibling pieces keep their
+/// original speaker identity after `apply_assignment` reassigns only the target range.
+fn propagate_split_word_hints(hints: &mut Vec<Value>, cloned_from: &[(String, Vec<String>)]) {
+    if cloned_from.is_empty() {
+        return;
+    }
+    let clone_map: std::collections::HashMap<&str, &[String]> = cloned_from
+        .iter()
+        .map(|(original, added)| (original.as_str(), added.as_slice()))
+        .collect();
+    let mut extra_hints = Vec::new();
+    for hint in hints.iter_mut() {
+        match hint["type"].as_str() {
+            Some("provider_speaker_index") => {
+                if let Some(word_id) = hint["word_id"].as_str()
+                    && let Some(added) = clone_map.get(word_id)
+                {
+                    let value = hint["value"].clone();
+                    for new_id in *added {
+                        extra_hints.push(json!({
+                            "id": format!("{new_id}:provider_speaker_index"),
+                            "word_id": new_id,
+                            "type": "provider_speaker_index",
+                            "value": value.clone(),
+                        }));
+                    }
+                }
+            }
+            Some("automatic_speaker_assignment" | "user_speaker_assignment") => {
+                let Ok(mut existing) = super::model::hint_value(hint) else {
+                    continue;
+                };
+                if existing["scope"] != "segment" {
+                    continue;
+                }
+                let Some(ids) = existing["word_ids"].as_array() else {
+                    continue;
+                };
+                let mut updated = Vec::with_capacity(ids.len());
+                let mut seen: std::collections::HashSet<String> =
+                    std::collections::HashSet::with_capacity(ids.len());
+                let mut changed = false;
+                for id in ids.iter().filter_map(Value::as_str) {
+                    if seen.insert(id.to_owned()) {
+                        updated.push(id.to_owned());
+                    }
+                    if let Some(added) = clone_map.get(id) {
+                        for new_id in *added {
+                            if seen.insert(new_id.clone()) {
+                                updated.push(new_id.clone());
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+                if changed {
+                    existing["word_ids"] = json!(updated);
+                    hint["value"] = Value::String(existing.to_string());
+                }
+            }
+            _ => {}
+        }
+    }
+    hints.extend(extra_hints);
+}
+
+fn split_segment_speaker(
+    snapshot: &mut Transcript,
+    word_ids: &[String],
+    text: &str,
+    range: std::ops::Range<usize>,
+    human_id: &str,
+) -> Result<()> {
+    if range.start > range.end
+        || range.end > text.len()
+        || !text.is_char_boundary(range.start)
+        || !text.is_char_boundary(range.end)
+        || text[range.clone()].trim().is_empty()
+    {
+        return Err(ServiceError::Conflict);
+    }
+    let selected_ids: std::collections::HashSet<&str> =
+        word_ids.iter().map(String::as_str).collect();
+    let selected: Vec<usize> = snapshot
+        .words
+        .iter()
+        .enumerate()
+        .filter(|(_, word)| selected_ids.contains(word.id.as_str()))
+        .map(|(index, _)| index)
+        .collect();
+    let tokens = token_spans(text);
+    if selected.is_empty() || tokens.is_empty() {
+        return Err(ServiceError::Conflict);
+    }
+    let text_end = tokens.last().map_or(text.len(), |token| token.end);
+    let mut replacements: std::collections::HashMap<String, Vec<Word>> =
+        std::collections::HashMap::with_capacity(selected.len());
+    let mut cloned_from: Vec<(String, Vec<String>)> = Vec::new();
+    let mut target_word_ids: Vec<String> = Vec::new();
+
+    for (position, &word_index) in selected.iter().enumerate() {
+        let word = &snapshot.words[word_index];
+        let Some(token) = tokens.get(position) else {
+            replacements.insert(
+                word.id.clone(),
+                vec![Word {
+                    text: String::new(),
+                    ..word.clone()
+                }],
+            );
+            continue;
+        };
+        let word_start = token.start;
+        let word_end = if position + 1 == selected.len() {
+            text_end
+        } else {
+            token.end
+        };
+        let sel_start = range.start.clamp(word_start, word_end);
+        let sel_end = range.end.clamp(word_start, word_end);
+        let before = normalize_whitespace(&text[word_start..sel_start]);
+        let target = normalize_whitespace(&text[sel_start..sel_end]);
+        let after = normalize_whitespace(&text[sel_end..word_end]);
+
+        let pieces: Vec<(bool, i64, i64, String)> =
+            match (!before.is_empty(), !target.is_empty(), !after.is_empty()) {
+                (true, true, true) => {
+                    let t1 =
+                        interpolate_ms(word.start_ms, word.end_ms, word_start, word_end, sel_start);
+                    let t2 =
+                        interpolate_ms(word.start_ms, word.end_ms, word_start, word_end, sel_end)
+                            .max(t1);
+                    vec![
+                        (false, word.start_ms, t1, before),
+                        (true, t1, t2, target),
+                        (false, t2, word.end_ms, after),
+                    ]
+                }
+                (true, true, false) => {
+                    let t =
+                        interpolate_ms(word.start_ms, word.end_ms, word_start, word_end, sel_start);
+                    vec![
+                        (false, word.start_ms, t, before),
+                        (true, t, word.end_ms, target),
+                    ]
+                }
+                (false, true, true) => {
+                    let t =
+                        interpolate_ms(word.start_ms, word.end_ms, word_start, word_end, sel_end);
+                    vec![
+                        (true, word.start_ms, t, target),
+                        (false, t, word.end_ms, after),
+                    ]
+                }
+                (false, true, false) => vec![(true, word.start_ms, word.end_ms, target)],
+                _ => vec![(
+                    false,
+                    word.start_ms,
+                    word.end_ms,
+                    normalize_whitespace(&text[word_start..word_end]),
+                )],
+            };
+
+        let mut next_words = Vec::with_capacity(pieces.len());
+        let mut added_ids = Vec::new();
+        for (piece_index, (is_target, start_ms, end_ms, piece_text)) in
+            pieces.into_iter().enumerate()
+        {
+            let id = if piece_index == 0 {
+                word.id.clone()
+            } else {
+                let id = uuid::Uuid::new_v4().to_string();
+                added_ids.push(id.clone());
+                id
+            };
+            if is_target && !piece_text.is_empty() {
+                target_word_ids.push(id.clone());
+            }
+            next_words.push(Word {
+                id,
+                text: piece_text,
+                start_ms,
+                end_ms,
+                ..word.clone()
+            });
+        }
+        if !added_ids.is_empty() {
+            cloned_from.push((word.id.clone(), added_ids));
+        }
+        replacements.insert(word.id.clone(), next_words);
+    }
+
+    if target_word_ids.is_empty() {
+        return Err(ServiceError::Conflict);
+    }
+
+    let mut next_snapshot_words = Vec::with_capacity(snapshot.words.len() + cloned_from.len() * 2);
+    for word in std::mem::take(&mut snapshot.words) {
+        if let Some(replaced) = replacements.remove(&word.id) {
+            next_snapshot_words.extend(replaced);
+        } else {
+            next_snapshot_words.push(word);
+        }
+    }
+    snapshot.words = next_snapshot_words;
+    propagate_split_word_hints(&mut snapshot.hints, &cloned_from);
+
+    apply_assignment(
+        snapshot,
+        &SpeakerAssignment {
+            transcript_id: snapshot.id.clone(),
+            anchor: target_word_ids[0].clone(),
+            human_id: human_id.to_owned(),
+            scope: SpeakerScope::Segment {
+                word_ids: target_word_ids,
+            },
+        },
+    )
 }
 
 enum SegmentHintTrim {
@@ -1577,5 +1917,157 @@ mod tests {
         assert_ne!(label_for("r2_live").await, "Carol");
 
         runtime.shutdown().await.unwrap();
+    }
+
+    #[test]
+    fn split_segment_speaker_isolates_cursor_and_selection_ranges_preserving_timestamps_and_hints()
+    {
+        let word = |id: &str, text: &str, start_ms: i64, end_ms: i64| Word {
+            id: id.into(),
+            text: text.into(),
+            start_ms,
+            end_ms,
+            channel: 0,
+            extra: Default::default(),
+        };
+        let render = |transcript: &Transcript| {
+            anlg_transcript::render_transcript_segments(RenderTranscriptRequest {
+                transcripts: vec![transcript.render_input().unwrap()],
+                speaker_context: None,
+                preview: None,
+                participant_human_ids: Vec::new(),
+                self_human_id: None,
+                humans: vec![
+                    RenderTranscriptHuman {
+                        human_id: "alice".into(),
+                        name: "Alice".into(),
+                    },
+                    RenderTranscriptHuman {
+                        human_id: "bob".into(),
+                        name: "Bob".into(),
+                    },
+                ],
+            })
+        };
+
+        // 1. Mid-word cursor split ignores trailing whitespace and interpolates timestamps cleanly.
+        let mut transcript = Transcript {
+            id: "t".into(),
+            started_at: 0,
+            revision: 0,
+            sequence: 0,
+            words: vec![
+                word("w0", "Hello", 0, 100),
+                word("w1", "world", 100, 200),
+                word("w2", "again", 200, 300),
+                word("w3", "untouched", 400, 500),
+            ],
+            hints: Vec::new(),
+        };
+        split_segment_speaker(
+            &mut transcript,
+            &["w0".into(), "w1".into(), "w2".into()],
+            "Hello world again  ",
+            15..19,
+            "bob",
+        )
+        .unwrap();
+        assert_eq!(transcript.words.len(), 5);
+        assert_eq!(
+            (
+                transcript.words[2].id.as_str(),
+                transcript.words[2].text.as_str(),
+                transcript.words[2].start_ms,
+                transcript.words[2].end_ms,
+            ),
+            ("w2", "aga", 200, 260)
+        );
+        assert_eq!(
+            (
+                transcript.words[3].text.as_str(),
+                transcript.words[3].start_ms,
+                transcript.words[3].end_ms,
+            ),
+            ("in", 260, 300)
+        );
+        assert_eq!(transcript.words[4].id, "w3");
+        let segments = render(&transcript);
+        let summary: Vec<(&str, &str)> = segments
+            .iter()
+            .map(|seg| (seg.speaker_label.as_str(), seg.text.as_str()))
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                ("Speaker 1", "Hello world aga"),
+                ("Bob", "in"),
+                ("Speaker 1", "untouched"),
+            ]
+        );
+
+        // 2. Three-way selection split inside a single already-assigned word propagates both
+        // provider_speaker_index and the existing segment hint onto the trailing sibling.
+        let mut single_word = Transcript {
+            id: "t2".into(),
+            started_at: 0,
+            revision: 0,
+            sequence: 0,
+            words: vec![word("only", "Alpha beta gamma", 1000, 2600)],
+            hints: vec![
+                json!({
+                    "id": "only:provider_speaker_index",
+                    "word_id": "only",
+                    "type": "provider_speaker_index",
+                    "value": json!({"channel": 0, "speaker_index": 0}).to_string(),
+                }),
+                json!({
+                    "id": "only:user_speaker_assignment:segment",
+                    "word_id": "only",
+                    "type": "user_speaker_assignment",
+                    "value": json!({
+                        "human_id": "alice",
+                        "scope": "segment",
+                        "word_ids": ["only"],
+                        "extend_to_adjacent": false,
+                    })
+                    .to_string(),
+                }),
+            ],
+        };
+        split_segment_speaker(
+            &mut single_word,
+            &["only".into()],
+            "Alpha beta gamma",
+            6..10,
+            "bob",
+        )
+        .unwrap();
+        assert_eq!(single_word.words.len(), 3);
+        for pair in single_word.words.windows(2) {
+            assert!(pair[0].start_ms <= pair[0].end_ms);
+            assert!(pair[0].end_ms <= pair[1].start_ms);
+            assert!(pair[1].start_ms <= pair[1].end_ms);
+        }
+        assert_eq!(single_word.words[0].start_ms, 1000);
+        assert_eq!(single_word.words[2].end_ms, 2600);
+        let segments = render(&single_word);
+        let summary: Vec<(&str, Option<i32>, &str)> = segments
+            .iter()
+            .map(|seg| {
+                (
+                    seg.speaker_label.as_str(),
+                    seg.key.speaker_index,
+                    seg.text.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                ("Alice", Some(0), "Alpha"),
+                ("Bob", Some(0), "beta"),
+                ("Alice", Some(0), "gamma"),
+            ]
+        );
     }
 }
