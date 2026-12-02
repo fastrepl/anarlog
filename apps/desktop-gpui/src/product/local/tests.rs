@@ -3965,3 +3965,272 @@ async fn speaker_only_import_allows_later_participant_upgrade_unless_locally_edi
     assert_eq!(kept[0]["name"].as_str(), Some("Jane Local Edit"));
     edited_runtime.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn older_participant_import_preserves_newer_speaker_only_contact_details() {
+    use crate::workspace::contacts::ops::{self, Write};
+
+    let src_dir = tempfile::tempdir().unwrap();
+    let src_runtime = runtime(src_dir.path()).await;
+    src_runtime
+        .submit(|services| async move {
+            for sql in [
+                "INSERT INTO sessions (id, title) VALUES ('s-part-old', 'Earlier Participant'), ('s-solo-1', 'Newer Solo 1'), ('s-solo-2', 'Newer Solo 2'), ('s-part-new', 'Later Participant')",
+                "INSERT INTO humans (id, name, phone, updated_at) VALUES ('h-jane', 'Jane', '', '2026-12-01T00:00:00.000Z')",
+                r#"INSERT INTO transcripts (id, session_id, started_at_ms, ended_at_ms, words_json)
+                   VALUES ('t-part-old', 's-part-old', 0, 1000, '[{"id":"w1","text":"Old participant line.","start_ms":0,"end_ms":200,"channel":0}]')"#,
+                r#"INSERT INTO transcripts (id, session_id, started_at_ms, ended_at_ms, words_json)
+                   VALUES ('t-solo-1', 's-solo-1', 0, 1000, '[{"id":"w2","text":"Newer solo 1.","start_ms":0,"end_ms":200,"channel":0}]')"#,
+                r#"INSERT INTO transcripts (id, session_id, started_at_ms, ended_at_ms, words_json)
+                   VALUES ('t-solo-2', 's-solo-2', 0, 1000, '[{"id":"w3","text":"Newer solo 2.","start_ms":0,"end_ms":200,"channel":0}]')"#,
+                "INSERT INTO session_participants (id, session_id, human_id, display_name) VALUES ('p-old', 's-part-old', 'h-jane', 'Jane'), ('p-new', 's-part-new', 'h-jane', 'Jane Third')",
+            ] {
+                services
+                    .executor
+                    .execute(sql.into(), vec![])
+                    .await
+                    .map_err(super::failure)?;
+            }
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    ops::submit(&src_runtime, Write::SetSelfHuman(Some("h-jane".into())))
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let older_participant_snap = data::snapshot(
+        &src_runtime,
+        desktop_runtime::SessionId("s-part-old".into()),
+    )
+    .await
+    .unwrap();
+
+    // Jane adds her phone number before exporting solo recordings.
+    src_runtime
+        .submit(|services| async move {
+            services
+                .executor
+                .execute(
+                    "UPDATE humans SET name = 'Jane Doe', phone = '555-0100', updated_at = '2026-12-02T00:00:00.000Z' WHERE id = 'h-jane'"
+                        .into(),
+                    vec![],
+                )
+                .await
+                .map_err(super::failure)?;
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let newer_solo_1 = data::snapshot(&src_runtime, desktop_runtime::SessionId("s-solo-1".into()))
+        .await
+        .unwrap();
+    let newer_solo_2 = data::snapshot(&src_runtime, desktop_runtime::SessionId("s-solo-2".into()))
+        .await
+        .unwrap();
+
+    src_runtime
+        .submit(|services| async move {
+            services
+                .executor
+                .execute(
+                    "UPDATE humans SET name = 'Jane Third', phone = '555-0199', updated_at = '2026-12-03T00:00:00.000Z' WHERE id = 'h-jane'"
+                        .into(),
+                    vec![],
+                )
+                .await
+                .map_err(super::failure)?;
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let later_participant_snap = data::snapshot(
+        &src_runtime,
+        desktop_runtime::SessionId("s-part-new".into()),
+    )
+    .await
+    .unwrap();
+    src_runtime.shutdown().await.unwrap();
+
+    let read_jane = |rt: &RuntimeHandle| {
+        let rt = rt.clone();
+        async move {
+            let rows = rt
+                .submit(|services| async move {
+                    services
+                        .executor
+                        .execute(
+                            "SELECT name, phone, updated_at FROM humans WHERE id = 'h-jane'".into(),
+                            vec![],
+                        )
+                        .await
+                        .map_err(super::failure)
+                })
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+            (
+                rows[0]["name"].as_str().unwrap().to_owned(),
+                rows[0]["phone"].as_str().unwrap().to_owned(),
+                rows[0]["updated_at"].as_str().unwrap().to_owned(),
+            )
+        }
+    };
+
+    // 1) Cross-import reverse order: importing an older participant export after a newer
+    // speaker-only export must keep Jane's newer contact details and untrack the contact.
+    let cross_dir = tempfile::tempdir().unwrap();
+    let cross_runtime = runtime(cross_dir.path()).await;
+    data::import_meetings(
+        &cross_runtime,
+        vec![newer_solo_1.clone()],
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    data::import_meetings(
+        &cross_runtime,
+        vec![older_participant_snap.clone()],
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        read_jane(&cross_runtime).await,
+        (
+            "Jane Doe".into(),
+            "555-0100".into(),
+            "2026-12-02T00:00:00.000Z".into()
+        )
+    );
+    assert_eq!(
+        data::setting_value(&cross_runtime, "speaker_only_imported_humans".into())
+            .await
+            .unwrap(),
+        None
+    );
+    let later_err = data::import_meetings(
+        &cross_runtime,
+        vec![later_participant_snap],
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(later_err, ServiceError::Conflict), "{later_err:?}");
+    cross_runtime.shutdown().await.unwrap();
+
+    // 2) Batched tracked-existing upgrade path: DB already has tracked newer speaker-only row,
+    // and the follow-up batch carries another speaker-only note before the older participant note.
+    let tracked_batch_dir = tempfile::tempdir().unwrap();
+    let tracked_batch_runtime = runtime(tracked_batch_dir.path()).await;
+    data::import_meetings(
+        &tracked_batch_runtime,
+        vec![newer_solo_1.clone()],
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    data::import_meetings(
+        &tracked_batch_runtime,
+        vec![newer_solo_2, older_participant_snap.clone()],
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        read_jane(&tracked_batch_runtime).await,
+        (
+            "Jane Doe".into(),
+            "555-0100".into(),
+            "2026-12-02T00:00:00.000Z".into()
+        )
+    );
+    assert_eq!(
+        data::setting_value(
+            &tracked_batch_runtime,
+            "speaker_only_imported_humans".into()
+        )
+        .await
+        .unwrap(),
+        None
+    );
+    tracked_batch_runtime.shutdown().await.unwrap();
+
+    // 3) Batched fresh-insert path: importing newer solo then older participant in one batch
+    // must keep Jane's newer phone number.
+    let fresh_batch_dir = tempfile::tempdir().unwrap();
+    let fresh_batch_runtime = runtime(fresh_batch_dir.path()).await;
+    data::import_meetings(
+        &fresh_batch_runtime,
+        vec![newer_solo_1.clone(), older_participant_snap.clone()],
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        read_jane(&fresh_batch_runtime).await,
+        (
+            "Jane Doe".into(),
+            "555-0100".into(),
+            "2026-12-02T00:00:00.000Z".into()
+        )
+    );
+    assert_eq!(
+        data::setting_value(&fresh_batch_runtime, "speaker_only_imported_humans".into())
+            .await
+            .unwrap(),
+        None
+    );
+    fresh_batch_runtime.shutdown().await.unwrap();
+
+    // 4) Revision comparison parses RFC 3339 offsets instead of raw string order and rejects
+    // equal or missing timestamps when fields differ.
+    let tz_dir = tempfile::tempdir().unwrap();
+    let tz_runtime = runtime(tz_dir.path()).await;
+    data::import_meetings(&tz_runtime, vec![newer_solo_1], CancellationToken::new())
+        .await
+        .unwrap();
+
+    let mut equal_instant = older_participant_snap.clone();
+    equal_instant.humans[0]["updated_at"] = json!("2026-12-02T09:00:00+09:00");
+    let eq_err = data::import_meetings(&tz_runtime, vec![equal_instant], CancellationToken::new())
+        .await
+        .unwrap_err();
+    assert!(matches!(eq_err, ServiceError::Conflict), "{eq_err:?}");
+
+    let mut missing_ts = older_participant_snap.clone();
+    missing_ts.humans[0]["updated_at"] = json!("");
+    let missing_err =
+        data::import_meetings(&tz_runtime, vec![missing_ts], CancellationToken::new())
+            .await
+            .unwrap_err();
+    assert!(
+        matches!(missing_err, ServiceError::Conflict),
+        "{missing_err:?}"
+    );
+
+    // 2026-12-02T08:00:00+09:00 == 2026-12-01T23:00:00Z (older than 2026-12-02T00:00:00Z even
+    // though its string sorts after it).
+    let mut older_offset = older_participant_snap;
+    older_offset.humans[0]["updated_at"] = json!("2026-12-02T08:00:00+09:00");
+    data::import_meetings(&tz_runtime, vec![older_offset], CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(
+        read_jane(&tz_runtime).await,
+        (
+            "Jane Doe".into(),
+            "555-0100".into(),
+            "2026-12-02T00:00:00.000Z".into()
+        )
+    );
+    tz_runtime.shutdown().await.unwrap();
+}

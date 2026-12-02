@@ -243,7 +243,9 @@ pub async fn import_meetings(
             // Speaker-only references (not listed in `session_participants`) reuse an active
             // destination or batch contact by ID without overwriting it or raising a conflict when
             // the contact was edited between exports. Untouched speaker-only rows inserted by an
-            // earlier import remain tracked so a later participant import can upgrade them in place.
+            // earlier import remain tracked so a later participant import can upgrade them when
+            // strictly newer, keep them when the participant export is older, or conflict when the
+            // revision order is ambiguous.
             let mut humans: std::collections::BTreeMap<String, ImportedHuman> =
                 std::collections::BTreeMap::new();
             for meeting in meetings {
@@ -355,33 +357,34 @@ pub async fn import_meetings(
                                     return Err(ServiceError::Conflict);
                                 }
                             } else if entry.write == HumanWrite::Insert {
-                                entry.row = human;
+                                if matches!(
+                                    resolve_speaker_only_upgrade(&entry.row, &human)?,
+                                    SpeakerOnlyUpgrade::ReplaceWithIncoming
+                                ) {
+                                    entry.row = human;
+                                }
                                 entry.strict = true;
                             } else if entry.upgradeable_existing {
-                                if entry.row == human {
-                                    entry.strict = true;
-                                    entry.upgradeable_existing = false;
-                                } else {
-                                    if human.get("deleted_at").is_some_and(|v| !v.is_null()) {
-                                        return Err(ServiceError::Conflict);
-                                    }
+                                if matches!(
+                                    resolve_speaker_only_upgrade(&entry.row, &human)?,
+                                    SpeakerOnlyUpgrade::ReplaceWithIncoming
+                                ) {
                                     entry.row = human;
-                                    entry.strict = true;
                                     entry.write = HumanWrite::Update;
-                                    entry.upgradeable_existing = false;
                                 }
+                                entry.strict = true;
+                                entry.upgradeable_existing = false;
                             } else {
                                 if entry.row != human {
                                     return Err(ServiceError::Conflict);
                                 }
                                 entry.strict = true;
                             }
-                        } else if entry.write == HumanWrite::Insert && !entry.strict {
-                            let incoming_updated = human["updated_at"].as_str().unwrap_or_default();
-                            let prev_updated = entry.row["updated_at"].as_str().unwrap_or_default();
-                            if incoming_updated > prev_updated {
-                                entry.row = human;
-                            }
+                        } else if entry.write == HumanWrite::Insert
+                            && !entry.strict
+                            && is_newer_speaker_only_revision(&human, &entry.row)
+                        {
+                            entry.row = human;
                         }
                         continue;
                     }
@@ -409,15 +412,21 @@ pub async fn import_meetings(
                                     },
                                 );
                             } else if is_untouched_speaker_only {
-                                if human.get("deleted_at").is_some_and(|v| !v.is_null()) {
-                                    return Err(ServiceError::Conflict);
-                                }
+                                let (row, write) =
+                                    match resolve_speaker_only_upgrade(&existing, &human)? {
+                                        SpeakerOnlyUpgrade::ReplaceWithIncoming => {
+                                            (human, HumanWrite::Update)
+                                        }
+                                        SpeakerOnlyUpgrade::KeepCurrent => {
+                                            (existing, HumanWrite::Reuse)
+                                        }
+                                    };
                                 humans.insert(
                                     id,
                                     ImportedHuman {
-                                        row: human,
+                                        row,
                                         strict: true,
-                                        write: HumanWrite::Update,
+                                        write,
                                         upgradeable_existing: false,
                                     },
                                 );
@@ -516,11 +525,61 @@ enum HumanWrite {
     Update,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SpeakerOnlyUpgrade {
+    KeepCurrent,
+    ReplaceWithIncoming,
+}
+
 struct ImportedHuman {
     row: Value,
     strict: bool,
     write: HumanWrite,
     upgradeable_existing: bool,
+}
+
+fn parse_human_updated_at(row: &Value) -> Option<chrono::DateTime<chrono::Utc>> {
+    let raw = row.get("updated_at")?.as_str()?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    chrono::DateTime::parse_from_rfc3339(raw)
+        .map(|dt| dt.with_timezone(&chrono::Utc))
+        .ok()
+}
+
+fn compare_human_revision(incoming: &Value, current: &Value) -> Option<std::cmp::Ordering> {
+    Some(parse_human_updated_at(incoming)?.cmp(&parse_human_updated_at(current)?))
+}
+
+fn is_newer_speaker_only_revision(incoming: &Value, current: &Value) -> bool {
+    if incoming.get("deleted_at").is_some_and(|v| !v.is_null()) {
+        return false;
+    }
+    match (
+        parse_human_updated_at(incoming),
+        parse_human_updated_at(current),
+    ) {
+        (Some(incoming_ts), Some(current_ts)) => incoming_ts > current_ts,
+        (Some(_), None) => true,
+        _ => false,
+    }
+}
+
+fn resolve_speaker_only_upgrade(current: &Value, incoming: &Value) -> Result<SpeakerOnlyUpgrade> {
+    if current == incoming {
+        return Ok(SpeakerOnlyUpgrade::KeepCurrent);
+    }
+    if current.get("deleted_at").is_some_and(|v| !v.is_null())
+        || incoming.get("deleted_at").is_some_and(|v| !v.is_null())
+    {
+        return Err(ServiceError::Conflict);
+    }
+    match compare_human_revision(incoming, current) {
+        Some(std::cmp::Ordering::Greater) => Ok(SpeakerOnlyUpgrade::ReplaceWithIncoming),
+        Some(std::cmp::Ordering::Less) => Ok(SpeakerOnlyUpgrade::KeepCurrent),
+        Some(std::cmp::Ordering::Equal) | None => Err(ServiceError::Conflict),
+    }
 }
 
 async fn load_tracked_speaker_only_humans(
