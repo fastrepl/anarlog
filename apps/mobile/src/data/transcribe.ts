@@ -42,7 +42,10 @@ import {
 } from "./audio-catalog-model";
 import { requestProviderTranscription } from "./provider-transcription";
 import { generateSummaryAfterTranscription } from "./summarize";
-import { pendingSummaryStatement } from "./summary-job";
+import {
+  clearPendingSummaryStatement,
+  pendingSummaryStatement,
+} from "./summary-job";
 import { TranscriptionAdmission } from "./transcription-admission";
 import {
   assertBoundedTranscriptionResponse,
@@ -115,6 +118,8 @@ SELECT
   COALESCE(json_extract(attachment.metadata_json, '$.capture_started_at_ms'),
     (SELECT MIN(started_at_ms) FROM transcripts WHERE audio_attachment_id = attachment.id),
     CAST((julianday(attachment.created_at) - 2440587.5) * 86400000 AS INTEGER)) AS capture_started_at_ms,
+  COALESCE(json_extract(attachment.metadata_json, '$.skip_auto_transcription'), 0) AS skip_auto_transcription,
+  COALESCE(json_extract(attachment.metadata_json, '$.skip_auto_summary'), 0) AS skip_auto_summary,
   local_state.relative_path AS local_relative_path,
   (
     SELECT value_json
@@ -156,6 +161,7 @@ WHERE attachment.source_type = 'session_audio'
     )
   )
   AND COALESCE(json_extract(attachment.metadata_json, '$.transcript_status'), '') <> 'complete'
+  AND COALESCE(json_extract(attachment.metadata_json, '$.skip_auto_transcription'), 0) <> 1
 ORDER BY attachment.updated_at, attachment.id
 LIMIT 8
 `;
@@ -200,13 +206,28 @@ FROM sessions AS session
 WHERE session.id = ? AND session.deleted_at IS NULL
 `;
 
+const CLEAR_SKIP_AUTO_TRANSCRIPTION_SQL = `
+UPDATE session_attachments
+SET
+  metadata_json = json_remove(
+    CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END,
+    '$.skip_auto_transcription'
+  ),
+  updated_at = ?
+WHERE id = ? AND session_id = ? AND source_type = 'session_audio'
+  AND source_id = 'primary' AND deleted_at IS NULL
+`;
+
 const MARK_COMPLETE_SQL = `
 UPDATE session_attachments
 SET
-  metadata_json = json_set(
-    CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END,
-    '$.transcript_status',
-    'complete'
+  metadata_json = json_remove(
+    json_set(
+      CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END,
+      '$.transcript_status',
+      'complete'
+    ),
+    '$.skip_auto_transcription'
   ),
   updated_at = ?
 WHERE id = ? AND session_id = ? AND source_type = 'session_audio'
@@ -537,6 +558,7 @@ const CONTINUATION_SLICE_CHUNK_BYTES = 64 * 1024;
 
 export type TranscribeSessionOptions = {
   replaceAll?: boolean;
+  automatic?: boolean;
 };
 
 function sliceContinuationWav(
@@ -634,17 +656,26 @@ function sliceContinuationWav(
 async function runTranscription(
   sessionId: string,
   options?: TranscribeSessionOptions,
-): Promise<void> {
+): Promise<boolean> {
   const replaceAll = options?.replaceAll === true;
+  const automatic = options?.automatic === true;
   const rows = await execute<{
     content_type: string;
     size_bytes: number;
     local_relative_path: string;
     capture_started_at_ms: number | null;
+    skip_auto_transcription?: number | boolean | null;
+    skip_auto_summary?: number | boolean | null;
     continuation_json?: string | null;
   }>(PENDING_AUDIO_SQL, [sessionId, replaceAll ? 1 : 0]);
   const audio = rows[0];
-  if (!audio) return;
+  if (!audio) return false;
+  const skipAutoTranscription =
+    audio.skip_auto_transcription === 1 ||
+    audio.skip_auto_transcription === true;
+  const skipAutoSummary =
+    audio.skip_auto_summary === 1 || audio.skip_auto_summary === true;
+  if (automatic && skipAutoTranscription) return false;
 
   const file = new File(
     Paths.document,
@@ -690,7 +721,7 @@ async function runTranscription(
         ]).catch((error) => {
           throw withTranscriptionStage(error, "persist");
         });
-        return;
+        return true;
       }
       uploadFile = sliced.file;
       temporarySlice = sliced.file;
@@ -720,6 +751,28 @@ async function runTranscription(
       )
     ) {
       throw new AiConsentRequiredError(recipient);
+    }
+    if (!automatic && skipAutoTranscription) {
+      await executeTransaction([
+        {
+          sql: CLEAR_SKIP_AUTO_TRANSCRIPTION_SQL,
+          params: [
+            nowIso(),
+            `session-audio:${sessionId}`,
+            sessionId,
+          ] as unknown[],
+        },
+      ]).catch((error) => {
+        throw withTranscriptionStage(error, "persist");
+      });
+      if (
+        !hasAiRecipientConsent(
+          getPrivacyPreferences().aiConsentedRecipients,
+          recipient.key,
+        )
+      ) {
+        throw new AiConsentRequiredError(recipient);
+      }
     }
     const token = provider.provider === "anarlog" ? provider.apiKey : undefined;
 
@@ -788,7 +841,7 @@ async function runTranscription(
       ]).catch((error) => {
         throw withTranscriptionStage(error, "persist");
       });
-      return;
+      return true;
     }
     // Never mark complete on an empty result — transcript_status stays
     // 'processing' so the tap-to-retry affordance remains reachable.
@@ -827,6 +880,7 @@ async function runTranscription(
           params: [now, now, sessionId] as unknown[],
         },
       ];
+  const scheduleSummary = !skipAutoSummary;
   await executeTransaction([
     ...replaceStatements,
     {
@@ -849,11 +903,16 @@ async function runTranscription(
       params: [now, attachmentId, sessionId] as unknown[],
     },
     clearTranscriptionContinuationStatement(sessionId),
-    pendingSummaryStatement(sessionId),
+    scheduleSummary
+      ? pendingSummaryStatement(sessionId)
+      : clearPendingSummaryStatement(sessionId),
   ]).catch((error) => {
     throw withTranscriptionStage(error, "persist");
   });
-  generateSummaryAfterTranscription(sessionId);
+  if (scheduleSummary) {
+    generateSummaryAfterTranscription(sessionId);
+  }
+  return true;
 }
 
 export function transcribeSession(
@@ -866,7 +925,11 @@ export function transcribeSession(
 
   const admitted = transcriptionAdmission.schedule(() =>
     runTranscription(sessionId, options)
-      .then(() => {
+      .then((completed) => {
+        if (!completed) {
+          setState(sessionId, "idle");
+          return;
+        }
         captureAnalytics("transcription_completed", {
           mode: "batch",
           entry_point: "mobile_audio",
@@ -939,7 +1002,9 @@ export function retryPendingTranscriptions(): Promise<void> {
             (sessionId) =>
               !automaticRetryBlocked.has(sessionId) && !inflight.has(sessionId),
           )
-          .map((sessionId) => transcribeSession(sessionId)),
+          .map((sessionId) =>
+            transcribeSession(sessionId, { automatic: true }),
+          ),
       ),
     )
     .then(() => {})

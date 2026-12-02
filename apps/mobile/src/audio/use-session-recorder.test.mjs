@@ -28,6 +28,7 @@ const fixture = (globalThis.recorderResumeFixture = {
   liveActivityEnds: 0,
   failNextAppend: false,
   failNextCatalog: false,
+  preparedOptions: [],
   lastMachineState: null,
 });
 const mocks = {
@@ -61,8 +62,9 @@ const mocks = {
     }`,
   "@/audio/session-wav-writer": `export class SessionWavWriter {}`,
   "@/audio/prepare-session-recording": `export class RecordingResumeError extends Error {}
-    export async function prepareSessionRecording() {
+    export async function prepareSessionRecording(_id, options) {
       const f = globalThis.recorderResumeFixture;
+      f.preparedOptions.push(options);
       if (f.preparing) await f.preparing;
       const writer = {
         file: {name: 'audio-' + f.starts + '.wav', exists: true},
@@ -390,12 +392,33 @@ test("local-only recording saves audio without starting live transcription, batc
   assert.equal(fixture.batch.length, batchBefore);
   assert.equal(fixture.summaries.length, summariesBefore);
   assert.equal(fixture.markedComplete.length, markedBefore);
+  assert.equal(fixture.preparedOptions.at(-1)?.localOnly, true);
+  assert.equal(fixture.captureStarts.at(-1).capture.localOnly, true);
+  assert.equal(fixture.captureStarts.at(-1).capture.skipAutoSummary, true);
+  assert.equal(fixture.published.at(-1).skipAutoTranscription, true);
+  assert.equal(fixture.published.at(-1).skipAutoSummary, true);
   assert.equal(getMobileCaptureActive(), false);
 
-  // A subsequent AI-enabled recording on the same note resumes transcription normally.
+  // Recording without summaries persists skipAutoSummary and suppresses live automatic summary.
+  await recorder.start({ localOnly: false, skipAutoSummary: true });
+  fixture.send();
+  assert.equal(await recorder.stop(), "saved");
+  assert.equal(fixture.preparedOptions.at(-1)?.localOnly, false);
+  assert.equal(fixture.captureStarts.at(-1).capture.localOnly, undefined);
+  assert.equal(fixture.captureStarts.at(-1).capture.skipAutoSummary, true);
+  assert.equal(fixture.published.at(-1).skipAutoTranscription, undefined);
+  assert.equal(fixture.published.at(-1).skipAutoSummary, true);
+  assert.equal(fixture.liveCaptures.length, liveBefore + 1);
+  assert.deepEqual(fixture.markedComplete.at(-1), {
+    id: "local-only-note",
+    options: { scheduleSummary: false },
+  });
+  assert.equal(fixture.summaries.length, summariesBefore);
+
+  // A subsequent AI-enabled recording on the same note resumes transcription and summaries normally.
   await recorder.start({ localOnly: false });
   fixture.send();
   assert.equal(await recorder.stop(), "saved");
-  assert.equal(fixture.liveCaptures.length, liveBefore + 1);
+  assert.equal(fixture.liveCaptures.length, liveBefore + 2);
   assert.equal(fixture.summaries.length, summariesBefore + 1);
 });

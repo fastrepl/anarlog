@@ -764,3 +764,118 @@ test("revoking AI consent during preference load or mid-upload aborts batch tran
   assert.equal(fixture.requests, requestsBefore + 2);
   assert.equal(fixture.pending, false);
 });
+
+test("retryPendingTranscriptions skips local-only audio while manual transcription clears the opt-out only after STT consent and respects skip_auto_summary", async (t) => {
+  const { wavHeader } = await import("../audio/pcm-wav.ts");
+  const db = new DatabaseSync(":memory:");
+  t.after(() => {
+    fixture.db = null;
+    fixture.files.clear();
+    fixture.uploaded = [];
+    fixture.responseBody = null;
+    db.close();
+  });
+  for (const name of [
+    "20260710223922_canonical_data_model.sql",
+    "20260717140000_attachment_local_state.sql",
+  ]) {
+    db.exec(
+      readFileSync(
+        new URL(
+          `../../../../crates/db-app/migrations/${name}`,
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    );
+  }
+  const wav = new Uint8Array(44 + 3200);
+  wav.set(wavHeader(3200, 16000, 1), 0);
+  fixture.files.set("/synthetic/sessions/local-only/audio.wav", wav);
+  fixture.files.set("/synthetic/sessions/no-summary/audio.wav", wav);
+  fixture.db = db;
+  fixture.uploaded = [];
+  fixture.summaries = [];
+  fixture.provider = {
+    provider: "openai",
+    model: "whisper-1",
+    apiKey: "synthetic-key",
+  };
+  fixture.responseBody = JSON.stringify({ text: "Manual transcription" });
+
+  db.exec(`
+    INSERT INTO sessions (id) VALUES ('local-only'), ('no-summary');
+    INSERT INTO session_attachments (
+      id, session_id, filename, relative_path, content_type, size_bytes,
+      source_type, source_id, metadata_json
+    ) VALUES
+      ('session-audio:local-only', 'local-only', 'audio.wav', 'audio.wav', 'audio/wav', 3244, 'session_audio', 'primary', '{"transcript_status":"processing","capture_started_at_ms":1000,"skip_auto_transcription":true,"skip_auto_summary":true}'),
+      ('session-audio:no-summary', 'no-summary', 'audio.wav', 'audio.wav', 'audio/wav', 3244, 'session_audio', 'primary', '{"transcript_status":"processing","capture_started_at_ms":2000,"skip_auto_summary":true}');
+    INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability) VALUES
+      ('session-audio:local-only', 'local-only', 'audio.wav', 'present'),
+      ('session-audio:no-summary', 'no-summary', 'audio.wav', 'present');
+  `);
+
+  const metaOf = (sessionId) =>
+    JSON.parse(
+      db
+        .prepare(
+          "SELECT metadata_json FROM session_attachments WHERE session_id = ?",
+        )
+        .get(sessionId).metadata_json,
+    );
+
+  // Even with STT consent granted, scheduled retries skip local-only and transcribe no-summary without queuing an automatic summary.
+  await grantAiDataSharingConsent(["stt:openai"]);
+  await retryPendingTranscriptions();
+  assert.equal(fixture.uploaded.length, 1);
+  assert.equal(
+    fixture.uploaded[0].path,
+    "/synthetic/sessions/no-summary/audio.wav",
+  );
+  assert.equal(metaOf("local-only").transcript_status, "processing");
+  assert.equal(metaOf("local-only").skip_auto_transcription, true);
+  assert.equal(metaOf("no-summary").transcript_status, "complete");
+  assert.equal(metaOf("no-summary").skip_auto_summary, true);
+  assert.deepEqual(fixture.summaries, []);
+  assert.equal(
+    db
+      .prepare(
+        "SELECT value_json FROM app_settings WHERE id = 'mobile_auto_summary_pending:no-summary'",
+      )
+      .get(),
+    undefined,
+  );
+
+  // Automatic direct transcription also skips local-only recordings.
+  await transcribeSession("local-only", { automatic: true });
+  assert.equal(fixture.uploaded.length, 1);
+  assert.equal(metaOf("local-only").skip_auto_transcription, true);
+
+  // Manual transcription without STT consent keeps skip_auto_transcription persisted.
+  await revokeAiDataSharingConsent();
+  await transcribeSession("local-only");
+  assert.equal(fixture.uploaded.length, 1);
+  assert.equal(metaOf("local-only").skip_auto_transcription, true);
+
+  // Manual transcription with STT consent clears skip_auto_transcription and respects skip_auto_summary.
+  await grantAiDataSharingConsent(["stt:openai"]);
+  await transcribeSession("local-only");
+  assert.equal(fixture.uploaded.length, 2);
+  assert.equal(
+    fixture.uploaded[1].path,
+    "/synthetic/sessions/local-only/audio.wav",
+  );
+  assert.equal(metaOf("local-only").transcript_status, "complete");
+  assert.equal(metaOf("local-only").skip_auto_transcription, undefined);
+  assert.equal(metaOf("local-only").skip_auto_summary, true);
+  assert.deepEqual(fixture.summaries, []);
+  assert.equal(
+    db
+      .prepare(
+        "SELECT value_json FROM app_settings WHERE id = 'mobile_auto_summary_pending:local-only'",
+      )
+      .get(),
+    undefined,
+  );
+});

@@ -415,7 +415,11 @@ test("declining AI sharing allows local-only recording, keeps STT-only transcrip
     ["stt:anarlog", "llm:anarlog"],
   );
   await resolveAiConsentPrompt("local_only");
-  assert.deepEqual(await localPrompt, { start: true, localOnly: true });
+  assert.deepEqual(await localPrompt, {
+    start: true,
+    localOnly: true,
+    skipAutoSummary: true,
+  });
   assert.deepEqual(getPrivacyPreferences().aiConsentedRecipients, []);
 
   // Carrying local_only from Home to Note route starts local-only without re-prompting.
@@ -425,7 +429,11 @@ test("declining AI sharing allows local-only recording, keeps STT-only transcrip
     accountId: "account-a",
     hasPro: true,
   });
-  assert.deepEqual(carriedLocal, { start: true, localOnly: true });
+  assert.deepEqual(carriedLocal, {
+    start: true,
+    localOnly: true,
+    skipAutoSummary: true,
+  });
   assert.equal(getAiConsentPrompt(), null);
 
   // When STT is already approved and only LLM is unapproved:
@@ -467,6 +475,7 @@ test("declining AI sharing allows local-only recording, keeps STT-only transcrip
   assert.deepEqual(await withoutSummaryPrompt, {
     start: true,
     localOnly: false,
+    skipAutoSummary: true,
   });
   assert.deepEqual(getPrivacyPreferences().aiConsentedRecipients, [
     "stt:deepgram",
@@ -478,9 +487,21 @@ test("declining AI sharing allows local-only recording, keeps STT-only transcrip
       accountId: "account-a",
       hasPro: true,
     }),
-    { start: true, localOnly: false },
+    { start: true, localOnly: false, skipAutoSummary: true },
   );
   assert.equal(getAiConsentPrompt(), null);
+
+  // Full approval propagates skipAutoSummary: false.
+  await grantAiDataSharingConsent(["llm:anthropic"]);
+  assert.deepEqual(
+    await resolveRecordingStart({
+      mode: "prompt",
+      accountId: "account-a",
+      hasPro: true,
+    }),
+    { start: true, localOnly: false, skipAutoSummary: false },
+  );
+  await revokeAiDataSharingConsent(["llm:anthropic"]);
 
   // Dismissing the consent sheet releases a shortcut capture reservation.
   const startedCalls = [];

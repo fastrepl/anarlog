@@ -28,6 +28,7 @@ export function NoteSummary({
   sessionId,
   active,
   localOnly = false,
+  skipAutoSummary = false,
   visible,
   summary,
   hasTranscript,
@@ -37,6 +38,7 @@ export function NoteSummary({
   sessionId: string;
   active: boolean;
   localOnly?: boolean;
+  skipAutoSummary?: boolean;
   visible: boolean;
   summary: SessionDetail["summary"];
   hasTranscript: boolean;
@@ -127,7 +129,9 @@ export function NoteSummary({
           {active
             ? localOnly
               ? "Recording locally on this device. You can transcribe and summarize it later."
-              : "Your summary will be generated after the meeting."
+              : skipAutoSummary
+                ? "Recording without automatic summaries. You can generate a summary later."
+                : "Your summary will be generated after the meeting."
             : summaryPending
               ? "Generating summary…"
               : transcription === "running"

@@ -29,7 +29,10 @@ import {
   type LiveSpeakerHint,
   type LiveTranscriptWord,
 } from "./live-transcription-model";
-import { pendingSummaryStatement } from "./summary-job";
+import {
+  clearPendingSummaryStatement,
+  pendingSummaryStatement,
+} from "./summary-job";
 import { sharedMicrophoneContextStatement } from "./transcript-model";
 
 export type LiveTranscriptionStatus =
@@ -105,9 +108,12 @@ WHERE transcript_id = ?
 
 const MARK_AUDIO_COMPLETE_SQL = `
 UPDATE session_attachments
-SET metadata_json = json_set(
-  CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END,
-  '$.transcript_status', 'complete'
+SET metadata_json = json_remove(
+  json_set(
+    CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END,
+    '$.transcript_status', 'complete'
+  ),
+  '$.skip_auto_transcription'
 ), updated_at = ?
 WHERE id = ? AND session_id = ? AND source_type = 'session_audio'
   AND source_id = 'primary' AND deleted_at IS NULL
@@ -165,6 +171,7 @@ export class SessionLiveTranscription {
   private trialTimer: ReturnType<typeof setTimeout> | null = null;
   private unsubscribeAuth: (() => void) | null = null;
   private unsubscribePrivacy: (() => void) | null = null;
+  private recipientKey: string | null = null;
   private finalizeResolve:
     | ((outcome: "acknowledged" | "closed" | "timeout") => void)
     | null = null;
@@ -207,6 +214,7 @@ export class SessionLiveTranscription {
         "stt",
         provider,
       );
+      this.recipientKey = recipient.key;
       if (!consented) {
         this.fallBack();
         return;
@@ -320,8 +328,17 @@ export class SessionLiveTranscription {
           },
           { signal: this.connectAbort.signal },
         );
-        if (this.stopping || this.connectAbort.signal.aborted) {
+        const stillConsented = hasAiRecipientConsent(
+          getPrivacyPreferences().aiConsentedRecipients,
+          recipient.key,
+        );
+        if (
+          this.stopping ||
+          this.connectAbort.signal.aborted ||
+          !stillConsented
+        ) {
           native.cancel();
+          if (!stillConsented) this.fallBack();
           return;
         }
         this.native = native;
@@ -356,8 +373,21 @@ export class SessionLiveTranscription {
       );
       socket.binaryType = "arraybuffer";
       socket.onopen = () => {
-        if (!this.checkTrial() || this.stopping || this.status === "fallback") {
-          socket.close();
+        const stillConsented = hasAiRecipientConsent(
+          getPrivacyPreferences().aiConsentedRecipients,
+          recipient.key,
+        );
+        if (
+          !this.checkTrial() ||
+          this.stopping ||
+          this.status === "fallback" ||
+          !stillConsented
+        ) {
+          if (!stillConsented) {
+            this.fallBack();
+          } else {
+            socket.close();
+          }
           return;
         }
         this.setStatus("live");
@@ -385,6 +415,8 @@ export class SessionLiveTranscription {
             new Error("Live transcription socket closed unexpectedly"),
             "socket_closed",
           );
+        } else if (!this.stopping) {
+          this.clearPrivacySubscription();
         }
       };
       this.socket = socket;
@@ -566,8 +598,10 @@ export class SessionLiveTranscription {
     if (this.status === "fallback") return;
     this.setStatus("fallback");
     this.clearKeepAlive();
+    this.clearPrivacySubscription();
     this.queuedAudio = [];
     this.queuedAudioBytes = 0;
+    this.finalizeResolve?.("closed");
     this.socket?.close();
     this.connectAbort.abort();
     this.native?.cancel();
@@ -602,12 +636,25 @@ export class SessionLiveTranscription {
     const socket = this.socket;
     let finalized = false;
     try {
-      if (this.native) {
+      if (
+        this.recipientKey &&
+        !hasAiRecipientConsent(
+          getPrivacyPreferences().aiConsentedRecipients,
+          this.recipientKey,
+        )
+      ) {
+        this.fallBack();
+      }
+      if (this.native && this.status !== "fallback") {
         const native = this.native;
         const completed = await native.finish();
         native.cancel();
-        this.native = null;
-        if (!completed) {
+        if (this.native === native) {
+          this.native = null;
+        }
+        if (this.status !== "live") {
+          finalized = false;
+        } else if (!completed) {
           this.fail(
             new Error("Live transcription could not finish"),
             "finalize",
@@ -634,8 +681,10 @@ export class SessionLiveTranscription {
           clearTimeout(timer);
           this.finalizeResolve = null;
         }
-        if (socket.readyState === WebSocket.OPEN) {
+        if (this.status === "live" && socket.readyState === WebSocket.OPEN) {
           socket.send(JSON.stringify({ type: "CloseStream" }));
+          socket.close();
+        } else if (socket.readyState === WebSocket.OPEN) {
           socket.close();
         }
         // Only treat a wordless resumed stream as complete when the provider
@@ -650,6 +699,8 @@ export class SessionLiveTranscription {
       try {
         socket?.close();
       } catch {}
+    } finally {
+      this.clearPrivacySubscription();
     }
     await this.writeChain;
     if (this.inserted) {
@@ -714,6 +765,9 @@ export class SessionLiveTranscription {
     this.trialTimer = null;
     this.unsubscribeAuth?.();
     this.unsubscribeAuth = null;
+  }
+
+  private clearPrivacySubscription() {
     this.unsubscribePrivacy?.();
     this.unsubscribePrivacy = null;
   }
@@ -723,14 +777,15 @@ export async function markSessionAudioTranscribed(
   sessionId: string,
   options?: { scheduleSummary?: boolean },
 ): Promise<void> {
+  const scheduleSummary = options?.scheduleSummary ?? true;
   await executeTransaction([
     {
       sql: MARK_AUDIO_COMPLETE_SQL,
       params: [nowIso(), `session-audio:${sessionId}`, sessionId],
     },
     clearTranscriptionContinuationStatement(sessionId),
-    ...((options?.scheduleSummary ?? true)
-      ? [pendingSummaryStatement(sessionId)]
-      : []),
+    scheduleSummary
+      ? pendingSummaryStatement(sessionId)
+      : clearPendingSummaryStatement(sessionId),
   ]);
 }

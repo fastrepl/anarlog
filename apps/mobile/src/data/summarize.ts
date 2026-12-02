@@ -73,6 +73,16 @@ async function runSummary(
     [sessionId],
   );
   if (!session) throw new Error("This note no longer exists.");
+  if (automatic) {
+    const [audioPolicy] = await execute<{ skip_auto_summary: number }>(
+      `SELECT COALESCE(json_extract(metadata_json, '$.skip_auto_summary'), 0) AS skip_auto_summary
+       FROM session_attachments
+       WHERE session_id = ? AND source_type = 'session_audio' AND source_id = 'primary' AND deleted_at IS NULL
+       LIMIT 1`,
+      [sessionId],
+    );
+    if (audioPolicy?.skip_auto_summary === 1) return;
+  }
   const existing = await execute<{
     id: string;
     updated_at: string;
@@ -373,6 +383,7 @@ export function summaryRecoveryOptions(sessionId: string, enabled = true) {
            SELECT 1 FROM session_attachments WHERE session_id = ?
              AND source_type = 'session_audio' AND deleted_at IS NULL
              AND json_extract(metadata_json, '$.transcript_status') = 'complete'
+             AND COALESCE(json_extract(metadata_json, '$.skip_auto_summary'), 0) <> 1
          )`,
         [
           `${PENDING_SUMMARY_PREFIX}${sessionId}`,

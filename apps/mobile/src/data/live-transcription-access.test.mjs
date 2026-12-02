@@ -25,10 +25,26 @@ const mocks = {
     };`,
   "@anlg/mobile-bridge": `export async function startProviderLiveTranscription(json, listener, options) {
     const f = globalThis.liveAccessFixture;
+    let resolveFinish = null;
     const native = {request: JSON.parse(json), listener, signal: options.signal, sent: [], cancelled: false,
       sendAudio(data) { if (f.backpressure) throw new Error('queue full'); this.sent.push(data); },
-      async finish() { f.finalize?.(listener); return !f.finalizeFailed; },
-      cancel() { this.cancelled = true; },
+      async finish() {
+        if (f.finalizeWait) {
+          const completed = await new Promise((resolve) => {
+            resolveFinish = resolve;
+            f.finalizeWait.then((result) => resolve(result));
+          });
+          resolveFinish = null;
+          if (completed) f.finalize?.(listener);
+          return completed;
+        }
+        f.finalize?.(listener);
+        return !f.finalizeFailed;
+      },
+      cancel() {
+        this.cancelled = true;
+        resolveFinish?.(false);
+      },
     };
     f.native.push(native);
     if (f.connectWait) await f.connectWait;
@@ -99,6 +115,7 @@ beforeEach(async () => {
   fixture.backpressure = false;
   fixture.finalizeFailed = false;
   fixture.finalize = null;
+  fixture.finalizeWait = null;
   fixture.connectWait = null;
   await revokeAiDataSharingConsent();
   await grantAiDataSharingConsent(["stt:anarlog", "stt:assemblyai"]);
@@ -744,4 +761,75 @@ test("live transcription refuses hosted and BYOK connections without AI consent 
   assert.equal(socket.sent.length, 1);
   assert.equal(activeUpdates.at(-1).status, "fallback");
   assert.equal(await active.stop(), false);
+});
+
+test("revoking AI consent while Stop is finalizing immediately cancels native drain and closes hosted finalization without operational failure", async () => {
+  // 1. Native BYOK: revoking consent while native.finish() is draining queued audio immediately calls native.cancel().
+  providerSession();
+  await grantAiDataSharingConsent(["stt:assemblyai"]);
+  let releaseNativeFinish;
+  fixture.finalizeWait = new Promise((resolve) => {
+    releaseNativeFinish = resolve;
+  });
+  const nativeUpdates = [];
+  const nativeLive = new SessionLiveTranscription(
+    "note-revoke-stop-native",
+    16000,
+    1,
+    (update) => nativeUpdates.push(update),
+  );
+  await settle();
+  const native = fixture.native[0];
+  nativeLive.sendAudio(new ArrayBuffer(3200));
+  const nativeStop = nativeLive.stop();
+  await settle();
+  assert.equal(native.cancelled, false);
+
+  await revokeAiDataSharingConsent(["stt:assemblyai"]);
+  assert.equal(
+    native.cancelled,
+    true,
+    "native.cancel() must run immediately when consent is revoked during native.finish()",
+  );
+  assert.equal(nativeUpdates.at(-1).status, "fallback");
+  // Late messages arriving after revocation must be ignored.
+  native.listener.onMessage(transcript("Late words"));
+  assert.equal(await nativeStop, false);
+  assert.equal(fixture.transactions.length, 0);
+  assert.equal(fixture.failures.length, 0);
+  releaseNativeFinish?.(true);
+  fixture.finalizeWait = null;
+
+  // 2. Hosted WebSocket: revoking consent while awaiting Finalize closes the socket immediately without sending CloseStream.
+  fixture.provider = null;
+  fixture.session = session({
+    subscription_status: "active",
+    entitlements: ["hyprnote_pro"],
+  });
+  await grantAiDataSharingConsent(["stt:anarlog"]);
+  const hostedUpdates = [];
+  const hostedLive = new SessionLiveTranscription(
+    "note-revoke-stop-hosted",
+    16000,
+    1,
+    (update) => hostedUpdates.push(update),
+  );
+  await settle();
+  const socket = fixture.sockets.at(-1);
+  socket.open();
+  hostedLive.sendAudio(new ArrayBuffer(3200));
+  const hostedStop = hostedLive.stop();
+  await settle();
+  assert.ok(socket.sent.includes(JSON.stringify({ type: "Finalize" })));
+  assert.equal(socket.readyState, 1);
+
+  await revokeAiDataSharingConsent(["stt:anarlog"]);
+  assert.equal(socket.readyState, 3);
+  assert.equal(hostedUpdates.at(-1).status, "fallback");
+  assert.equal(await hostedStop, false);
+  assert.equal(
+    socket.sent.includes(JSON.stringify({ type: "CloseStream" })),
+    false,
+  );
+  assert.equal(fixture.failures.length, 0);
 });

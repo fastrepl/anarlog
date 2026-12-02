@@ -2954,3 +2954,44 @@ test("summaries block manual, automatic, and title requests without AI consent o
     /Approved\./,
   );
 });
+
+test("no-summary recording policy blocks automatic summary recovery after LLM consent while keeping manual summaries available", async () => {
+  createNote();
+  signedInWith({
+    subscription_status: "active",
+    entitlements: ["hyprnote_pro"],
+  });
+  insertTranscript(
+    Array.from({ length: 30 }, (_, index) => `decision-${index}`),
+  );
+  fixture.db
+    .prepare(
+      `INSERT INTO session_attachments (id, session_id, source_type, source_id, metadata_json)
+       VALUES ('session-audio:note-1', 'note-1', 'session_audio', 'primary', '{"transcript_status":"complete","skip_auto_summary":true}')`,
+    )
+    .run();
+
+  // pendingSummaryStatement refuses to queue an automatic summary job for a no-summary recording.
+  const job = pendingSummaryStatement("note-1");
+  fixture.db.prepare(job.sql).run(...job.params);
+  assert.equal(
+    fixture.db
+      .prepare("SELECT value_json FROM app_settings WHERE id = ?")
+      .get(`${PENDING_SUMMARY_PREFIX}note-1`),
+    undefined,
+  );
+
+  // Even if a stale pending job existed and LLM consent is granted, automatic recovery and automatic summary skip it.
+  fixture.db
+    .prepare("INSERT INTO app_settings (id, value_json) VALUES (?, ?)")
+    .run(`${PENDING_SUMMARY_PREFIX}note-1`, '{"generation":"stale"}');
+  await queryClient.fetchQuery(summaryRecoveryOptions("note-1"));
+  await summarizeSession("note-1", { automatic: true });
+  assert.equal(fixture.requests.length, 0);
+  assert.equal(summaryCount(), 0);
+
+  // Explicit manual summary still works once LLM consent is granted.
+  await summarizeSession("note-1");
+  assert.equal(fixture.requests.length, 1);
+  assert.equal(summaryCount(), 1);
+});

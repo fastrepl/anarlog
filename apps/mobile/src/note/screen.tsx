@@ -121,10 +121,10 @@ export function NoteScreen({
         hasPro: auth.billing.isPro,
         bypass: auth.bypass,
         isMounted: () => mountedRef.current,
-        onStart: ({ localOnly }) => {
+        onStart: ({ localOnly, skipAutoSummary }) => {
           startedRecordingRef.current = true;
           setListening(true);
-          void recorder.start({ localOnly });
+          void recorder.start({ localOnly, skipAutoSummary });
         },
       });
     } finally {
@@ -337,6 +337,7 @@ export function NoteScreen({
             sessionId={id}
             active={active}
             localOnly={recorder.liveStatus === "local_only"}
+            skipAutoSummary={recorder.skipAutoSummary}
             visible={current.type === "enhanced"}
             summary={data.summary}
             hasTranscript={transcriptState.data === true}

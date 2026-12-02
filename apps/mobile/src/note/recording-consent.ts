@@ -26,7 +26,7 @@ export function autoListenParamForDecision(
 }
 
 export type RecordingStartResolution =
-  | { start: true; localOnly: boolean }
+  | { start: true; localOnly: boolean; skipAutoSummary: boolean }
   | { start: false };
 
 export async function resolveRecordingStart({
@@ -41,7 +41,7 @@ export async function resolveRecordingStart({
   bypass?: boolean;
 }): Promise<RecordingStartResolution> {
   if (mode === "local") {
-    return { start: true, localOnly: true };
+    return { start: true, localOnly: true, skipAutoSummary: true };
   }
   const decision = await requestAiDataSharingConsent({
     accountId,
@@ -50,11 +50,18 @@ export async function resolveRecordingStart({
     hasPro,
     bypass,
   });
-  if (decision === "allowed" || decision === "without_summaries") {
-    return { start: true, localOnly: false };
+  if (decision === "allowed") {
+    return {
+      start: true,
+      localOnly: false,
+      skipAutoSummary: mode === "without_summaries",
+    };
+  }
+  if (decision === "without_summaries") {
+    return { start: true, localOnly: false, skipAutoSummary: true };
   }
   if (decision === "local_only") {
-    return { start: true, localOnly: true };
+    return { start: true, localOnly: true, skipAutoSummary: true };
   }
   return { start: false };
 }
@@ -76,7 +83,7 @@ export async function runRecordingConsentStart({
   hasPro?: boolean;
   bypass?: boolean;
   isMounted: () => boolean;
-  onStart: (options: { localOnly: boolean }) => void;
+  onStart: (options: { localOnly: boolean; skipAutoSummary: boolean }) => void;
 }): Promise<boolean> {
   let started = false;
   try {
@@ -87,7 +94,10 @@ export async function runRecordingConsentStart({
       bypass,
     });
     if (!outcome.start || !isMounted()) return false;
-    onStart({ localOnly: outcome.localOnly });
+    onStart({
+      localOnly: outcome.localOnly,
+      skipAutoSummary: outcome.skipAutoSummary,
+    });
     started = true;
     return true;
   } catch (error) {
