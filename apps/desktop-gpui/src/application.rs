@@ -752,6 +752,10 @@ impl ApplicationView {
                         };
                         let calendar = native.local.calendar.clone();
                         let runtime = self.runtime.clone();
+                        let is_calendar = matches!(
+                            callback.integration_id.as_str(),
+                            "google-calendar" | "outlook"
+                        );
                         let return_to = callback.return_to.clone();
                         let job = runtime.clone().service(move |services| async move {
                             calendar
@@ -762,6 +766,11 @@ impl ApplicationView {
                             let result = async { job?.receive().await }.await;
                             let _ = this.update(cx, |this, cx| match result {
                                 Ok(()) => {
+                                    if is_calendar {
+                                        this.workspace.update(cx, |view, cx| {
+                                            view.refresh_calendar_accounts(cx)
+                                        });
+                                    }
                                     if matches!(
                                         return_to.as_deref(),
                                         Some("calendar" | "settings-calendar")

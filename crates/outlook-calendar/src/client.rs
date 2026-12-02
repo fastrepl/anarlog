@@ -34,7 +34,7 @@ impl<C: HttpClient> OutlookCalendarClient<C> {
         let mut seen = HashSet::new();
         while let Some(link) = response.odata_next_link.take() {
             let path = next_page_path(&link, CollectionTarget::Calendars, &mut seen)?;
-            let bytes = self.http.get(path).await.map_err(Error::Http)?;
+            let bytes = self.http.get(&path).await.map_err(Error::Http)?;
             let page: ListCalendarsResponse = serde_json::from_slice(&bytes)?;
             response.value.extend(page.value);
             response.odata_next_link = page.odata_next_link;
@@ -102,7 +102,7 @@ impl<C: HttpClient> OutlookCalendarClient<C> {
         let mut seen = HashSet::new();
         while let Some(link) = response.odata_next_link.take() {
             let path = next_page_path(&link, target, &mut seen)?;
-            let bytes = self.http.get(path).await.map_err(Error::Http)?;
+            let bytes = self.http.get(&path).await.map_err(Error::Http)?;
             let page: ListEventsResponse = serde_json::from_slice(&bytes)?;
             response.value.extend(page.value);
             response.odata_next_link = page.odata_next_link;
@@ -125,84 +125,92 @@ impl<C: HttpClient> OutlookCalendarClient<C> {
     }
 }
 
-fn next_page_path<'a>(
-    link: &'a str,
+fn next_page_path(
+    link: &str,
     target: CollectionTarget<'_>,
     seen: &mut HashSet<String>,
-) -> Result<&'a str, Error> {
+) -> Result<String, Error> {
     // Keep Graph's opaque query intact, but never send the connection to another resource.
     let path = link
         .strip_prefix(GRAPH_V1_PREFIX)
-        .filter(|path| {
-            !path.contains('#')
-                && path.split_once('?').is_some_and(|(resource, query)| {
-                    !query.is_empty() && matches_collection_resource(resource, target)
-                })
+        .filter(|path| !path.contains('#'))
+        .and_then(|path| {
+            let (resource, query) = path.split_once('?')?;
+            if query.is_empty() {
+                return None;
+            }
+            let normalized_resource = normalize_collection_resource(resource, target)?;
+            Some(format!("{normalized_resource}?{query}"))
         })
         .ok_or(Error::InvalidNextLink)?;
     if seen.len() >= MAX_PAGES - 1 {
         return Err(Error::TooManyPages);
     }
-    if !seen.insert(path.to_string()) {
+    if !seen.insert(path.clone()) {
         return Err(Error::RepeatedNextLink);
     }
     Ok(path)
 }
 
-fn matches_collection_resource(resource: &str, target: CollectionTarget<'_>) -> bool {
-    let Some(stripped) = resource.strip_prefix('/') else {
-        return false;
-    };
-    if stripped.is_empty() || stripped.contains('\\') {
-        return false;
-    }
-    if stripped
-        .split('/')
-        .any(|segment| segment.is_empty() || is_dot_segment(segment))
-    {
-        return false;
+fn normalize_collection_resource(resource: &str, target: CollectionTarget<'_>) -> Option<String> {
+    let stripped = resource.strip_prefix('/')?;
+    if stripped.is_empty() || stripped.chars().any(|ch| ch == '\\' || ch.is_control()) {
+        return None;
     }
 
-    let Some(rest) = strip_user_prefix(stripped) else {
-        return false;
-    };
+    let (user_prefix, rest) = strip_user_prefix(stripped)?;
 
     match target {
-        CollectionTarget::Calendars => rest.eq_ignore_ascii_case("calendars"),
+        CollectionTarget::Calendars => rest
+            .eq_ignore_ascii_case("calendars")
+            .then(|| format!("/{user_prefix}/{rest}")),
         CollectionTarget::CalendarEvents {
             calendar_id,
             endpoint,
         } => {
-            let Some((cal_part, ep)) = rest.rsplit_once('/') else {
-                return false;
-            };
+            let (cal_part, ep) = rest.rsplit_once('/')?;
             if !ep.eq_ignore_ascii_case(endpoint) {
-                return false;
+                return None;
             }
             if let Some((prefix, raw_id)) = cal_part.split_once('/')
                 && prefix.eq_ignore_ascii_case("calendars")
-                && !raw_id.contains('/')
             {
-                return decode_segment(raw_id, false).is_some_and(|decoded| decoded == calendar_id);
+                if raw_id.is_empty() || raw_id.contains('/') || is_dot_segment(raw_id) {
+                    return None;
+                }
+                return decode_segment(raw_id, false)
+                    .is_some_and(|decoded| decoded == calendar_id)
+                    .then(|| format!("/{user_prefix}/{cal_part}/{ep}"));
             }
-            parse_odata_key(cal_part, "calendars").is_some_and(|raw_id| {
-                decode_segment(raw_id, true).is_some_and(|decoded| decoded == calendar_id)
-            })
+            let (open_prefix, raw_id, close_suffix) = split_odata_key(cal_part, "calendars")?;
+            if decode_segment(raw_id, true).as_deref() != Some(calendar_id) {
+                return None;
+            }
+            // Percent-encode raw slashes inside the validated OData key so downstream proxy
+            // URL construction never splits or drops adjacent slashes (`//`).
+            let safe_id = raw_id.replace('/', "%2F");
+            Some(format!(
+                "/{user_prefix}/{open_prefix}{safe_id}{close_suffix}/{ep}"
+            ))
         }
     }
 }
 
-fn strip_user_prefix(stripped: &str) -> Option<&str> {
+fn strip_user_prefix(stripped: &str) -> Option<(&str, &str)> {
     let (first, rest) = stripped.split_once('/')?;
     if first.eq_ignore_ascii_case("me") {
-        return Some(rest);
+        return Some((first, rest));
     }
     if first.eq_ignore_ascii_case("users") {
         let (uid, after_uid) = rest.split_once('/')?;
-        return is_valid_user_id(uid, false).then_some(after_uid);
+        if uid.is_empty() || is_dot_segment(uid) || !is_valid_user_id(uid, false) {
+            return None;
+        }
+        let prefix_len = first.len() + 1 + uid.len();
+        return Some((&stripped[..prefix_len], after_uid));
     }
-    if let Some(uid) = parse_odata_key(first, "users") {
-        return is_valid_user_id(uid, true).then_some(rest);
+    if let Some((_, uid, _)) = split_odata_key(first, "users") {
+        return is_valid_user_id(uid, true).then_some((first, rest));
     }
     None
 }
@@ -222,7 +230,7 @@ fn is_valid_user_id(raw: &str, odata_quoted: bool) -> bool {
     })
 }
 
-fn parse_odata_key<'a>(segment: &'a str, entity_set: &str) -> Option<&'a str> {
+fn split_odata_key<'a>(segment: &'a str, entity_set: &str) -> Option<(&'a str, &'a str, &'a str)> {
     let prefix_len = entity_set.len();
     let name = segment.get(..prefix_len)?;
     if !name.eq_ignore_ascii_case(entity_set) {
@@ -233,7 +241,9 @@ fn parse_odata_key<'a>(segment: &'a str, entity_set: &str) -> Option<&'a str> {
         .strip_prefix('(')?
         .strip_suffix(')')?;
     if let Some(quoted) = inner.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')) {
-        return Some(quoted);
+        let open_end = prefix_len + 2;
+        let close_start = segment.len() - 2;
+        return Some((&segment[..open_end], quoted, &segment[close_start..]));
     }
     let start = inner.get(..3)?;
     let mid = inner.get(3..)?;
@@ -241,7 +251,9 @@ fn parse_odata_key<'a>(segment: &'a str, entity_set: &str) -> Option<&'a str> {
     let quoted = mid.get(..split)?;
     let end = mid.get(split..)?;
     if start.eq_ignore_ascii_case("%27") && end.eq_ignore_ascii_case("%27") {
-        return Some(quoted);
+        let open_end = prefix_len + 4;
+        let close_start = segment.len() - 4;
+        return Some((&segment[..open_end], quoted, &segment[close_start..]));
     }
     None
 }

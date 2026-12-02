@@ -280,7 +280,7 @@ fn make_proxy_url(base: &url::Url, path: impl std::fmt::Display) -> Result<url::
     // path segments (such as base64 Graph IDs with `%2B`, `%2F`, `%3D`) are not double-encoded.
     let mut full_path = format!("{}/proxy", url.path().trim_end_matches('/'));
     for segment in path_part.split('/').filter(|s| !s.is_empty()) {
-        if segment.contains('\\') || is_dot_segment(segment) {
+        if segment.contains(['\\', '\t', '\n', '\r']) || is_dot_segment(segment) {
             return Err(crate::Error::InvalidUrl);
         }
         full_path.push('/');
@@ -361,6 +361,9 @@ mod tests {
             "/me/calendars/../messages",
             "/me/calendars/%2e%2e/messages",
             "/me/calendars/..\\messages",
+            "/%2e\t%2e/connections",
+            "/%2e\n%2e/connections",
+            "/%2e\r%2e/connections",
         ] {
             assert!(matches!(
                 make_proxy_url(&base, invalid),

@@ -245,6 +245,11 @@ impl WorkspaceView {
         self.automations
             .update(cx, |automations, cx| automations.refresh_connections(cx));
     }
+
+    pub fn refresh_calendar_accounts(&mut self, cx: &mut Context<Self>) {
+        self.calendar_sync
+            .update(cx, |sync, cx| sync.refresh_accounts(cx));
+    }
     pub fn new(
         context: LaneContext,
         ready: Reply<()>,

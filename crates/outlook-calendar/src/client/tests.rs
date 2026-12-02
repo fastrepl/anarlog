@@ -181,21 +181,45 @@ async fn lists_complete_snapshots_or_errors_without_returning_partial_pages() {
 
 #[tokio::test]
 async fn encodes_base64_calendar_ids_and_follows_graph_entra_next_link_variants() {
-    let calendar_id = "AAMkAGVm+123/456==";
-    let encoded_id = "AAMkAGVm%2B123%2F456%3D%3D";
+    let calendar_id = "AAMkAGVm+123//456==";
+    let encoded_id = "AAMkAGVm%2B123%2F%2F456%3D%3D";
+    let slash_encoded_id = "AAMkAGVm+123%2F%2F456==";
     let query = "startDateTime=2026-10-01T00%3A00%3A00%2B00%3A00&endDateTime=2026-11-01T00%3A00%3A00%2B00%3A00";
     let first_path = format!("/me/calendars/{encoded_id}/calendarView?{query}");
 
+    // Each pair is (raw `@odata.nextLink` suffix from Graph, normalized path sent to HttpClient).
     let next_variants = [
-        format!("/me/calendars/{encoded_id}/calendarView?$skip=10"),
-        format!("/me/calendars('{calendar_id}')/calendarView?$skip=20"),
-        format!("/me/calendars('{encoded_id}')/calendarView?$skip=30"),
-        format!("/me/calendars(%27{encoded_id}%27)/calendarView?$skip=40"),
-        format!(
-            "/users/48d31887-5fad-4d73-a9f5-3c356e68a038/calendars/{encoded_id}/calendarView?$skip=50"
+        (
+            format!("/me/calendars/{encoded_id}/calendarView?$skip=10"),
+            format!("/me/calendars/{encoded_id}/calendarView?$skip=10"),
         ),
-        format!(
-            "/users('48d31887-5fad-4d73-a9f5-3c356e68a038')/calendars('{encoded_id}')/calendarView?$skip=60"
+        (
+            format!("/me/calendars('{calendar_id}')/calendarView?$skip=20"),
+            format!("/me/calendars('{slash_encoded_id}')/calendarView?$skip=20"),
+        ),
+        (
+            format!("/me/calendars('{encoded_id}')/calendarView?$skip=30"),
+            format!("/me/calendars('{encoded_id}')/calendarView?$skip=30"),
+        ),
+        (
+            format!("/me/calendars(%27{encoded_id}%27)/calendarView?$skip=40"),
+            format!("/me/calendars(%27{encoded_id}%27)/calendarView?$skip=40"),
+        ),
+        (
+            format!(
+                "/users/48d31887-5fad-4d73-a9f5-3c356e68a038/calendars/{encoded_id}/calendarView?$skip=50"
+            ),
+            format!(
+                "/users/48d31887-5fad-4d73-a9f5-3c356e68a038/calendars/{encoded_id}/calendarView?$skip=50"
+            ),
+        ),
+        (
+            format!(
+                "/users('48d31887-5fad-4d73-a9f5-3c356e68a038')/calendars('{encoded_id}')/calendarView?$skip=60"
+            ),
+            format!(
+                "/users('48d31887-5fad-4d73-a9f5-3c356e68a038')/calendars('{encoded_id}')/calendarView?$skip=60"
+            ),
         ),
     ];
 
@@ -206,16 +230,16 @@ async fn encodes_base64_calendar_ids_and_follows_graph_entra_next_link_variants(
             &["ev-0"],
             Some(&format!(
                 "https://graph.microsoft.com/v1.0{}",
-                next_variants[0]
+                next_variants[0].0
             )),
         ),
     );
-    for (idx, path) in next_variants.iter().enumerate() {
+    for (idx, (_, request_path)) in next_variants.iter().enumerate() {
         let next = next_variants
             .get(idx + 1)
-            .map(|p| format!("https://graph.microsoft.com/v1.0{p}"));
+            .map(|(link_suffix, _)| format!("https://graph.microsoft.com/v1.0{link_suffix}"));
         let id = format!("ev-{}", idx + 1);
-        pages.insert(path.clone(), page(&[&id], next.as_deref()));
+        pages.insert(request_path.clone(), page(&[&id], next.as_deref()));
     }
 
     let client = OutlookCalendarClient::new(FixtureHttp { pages });
@@ -304,6 +328,12 @@ async fn rejects_next_links_targeting_other_calendars_resources_or_traversal() {
         "https://graph.microsoft.com/v1.0/users('')/calendars('AAMk%2B123%2F456%3D')/calendarView?$skip=10",
         "https://graph.microsoft.com/v1.0/me/calendars('AAMk%2B123%2F456%3D')/calendarView/?$skip=10",
         "https://graph.microsoft.com/v1.0/me/calendars('AAMk%2B123%2F456%3D')\\calendarView?$skip=10",
+        // Empty path segments outside quoted calendar keys
+        "https://graph.microsoft.com/v1.0//me/calendars('AAMk%2B123%2F456%3D')/calendarView?$skip=10",
+        "https://graph.microsoft.com/v1.0/me//calendars('AAMk%2B123%2F456%3D')/calendarView?$skip=10",
+        "https://graph.microsoft.com/v1.0/me/calendars('AAMk%2B123%2F456%3D')//calendarView?$skip=10",
+        "https://graph.microsoft.com/v1.0/users/user-1//calendars('AAMk%2B123%2F456%3D')/calendarView?$skip=10",
+        "https://graph.microsoft.com/v1.0/me/calendars//AAMk%2B123%2F456%3D/calendarView?$skip=10",
         // Non-ASCII boundary probe in OData key parser
         "https://graph.microsoft.com/v1.0/me/calendars(é)/calendarView?$skip=10",
     ] {

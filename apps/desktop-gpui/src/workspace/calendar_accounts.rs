@@ -262,21 +262,33 @@ impl CalendarAccounts for HostCalendarAccounts {
             let cancel = services.shutdown_requested;
             let mut accounts = Vec::new();
             if apple {
-                accounts.push((CalendarProviderType::Apple, "apple".to_owned()));
+                accounts.push((CalendarProviderType::Apple, "apple".to_owned(), None));
             }
             // Without a signed-in account only Apple Calendar syncs, as in shipping.
-            if cloud && let Ok(connections) = calendar.connections(cancel.clone()).await {
-                for entry in connections {
-                    accounts.extend(
-                        entry
-                            .connection_ids
-                            .into_iter()
-                            .map(|id| (entry.provider, id)),
-                    );
+            if cloud && let Ok(connections) = calendar.server_connections(cancel.clone()).await {
+                for provider in [CalendarProviderType::Google, CalendarProviderType::Outlook] {
+                    let active_ids: Vec<String> = connections
+                        .iter()
+                        .filter(|entry| entry.provider == provider)
+                        .map(|entry| entry.connection_id.clone())
+                        .collect();
+                    match calendar
+                        .retire_missing_connections(&runtime, provider, &active_ids)
+                        .await
+                    {
+                        Ok(()) => {}
+                        Err(ServiceError::Cancelled) => return Err(ServiceError::Cancelled),
+                        Err(_) => {}
+                    }
                 }
+                accounts.extend(
+                    connections
+                        .into_iter()
+                        .map(|entry| (entry.provider, entry.connection_id, entry.account_identity)),
+                );
             }
             calendar
-                .sync_accounts(&runtime, accounts, range, cancel)
+                .sync_accounts_with_identities(&runtime, accounts, range, cancel)
                 .await
         });
         Box::pin(async move { job?.receive().await })

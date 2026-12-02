@@ -560,6 +560,275 @@ async fn calendar_reconcile_distinguishes_total_failure_from_partial_sync() {
     runtime.shutdown().await.unwrap();
 }
 
+#[tokio::test]
+async fn calendar_reconcile_retires_replaced_connection_events_and_preserves_verified_mailbox_selection()
+ {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = runtime(root.path()).await;
+    let now = chrono::Utc::now();
+    let start_iso = (now + chrono::Duration::hours(1)).to_rfc3339();
+    let end_iso = (now + chrono::Duration::hours(2)).to_rfc3339();
+    runtime
+        .submit({
+            let start_iso = start_iso.clone();
+            let end_iso = end_iso.clone();
+            move |services| async move {
+                for (sql, params) in [
+                    (
+                        "INSERT INTO calendars (id, tracking_id_calendar, name, enabled, provider, source, color, connection_id) VALUES ('cal-old-primary', 'track-alice-primary', 'Calendar', 1, 'outlook', 'Alice Work', '#0078d4', 'outlook-old')",
+                        vec![],
+                    ),
+                    (
+                        "INSERT INTO calendars (id, tracking_id_calendar, name, enabled, provider, source, color, connection_id) VALUES ('cal-old-team', 'track-alice-team', 'Team', 0, 'outlook', 'Alice Work', '#0078d4', 'outlook-old')",
+                        vec![],
+                    ),
+                    (
+                        "INSERT INTO events (id, tracking_id_event, calendar_id, title, started_at, ended_at, provider) VALUES ('evt-stale', 'track-stale', 'cal-old-primary', 'Stale 10am Meeting', ?, ?, 'outlook')",
+                        vec![json!(start_iso), json!(end_iso)],
+                    ),
+                    (
+                        "INSERT INTO calendars (id, tracking_id_calendar, name, enabled, provider, source, color, connection_id) VALUES ('cal-other-primary', 'track-other-primary', 'Calendar', 1, 'outlook', 'Other Account', '#107c10', 'outlook-other')",
+                        vec![],
+                    ),
+                    (
+                        "INSERT INTO events (id, tracking_id_event, calendar_id, title, started_at, ended_at, provider) VALUES ('evt-other', 'track-other-evt', 'cal-other-primary', 'Keep Other Meeting', ?, ?, 'outlook')",
+                        vec![json!(start_iso), json!(end_iso)],
+                    ),
+                ] {
+                    services
+                        .executor
+                        .execute(sql.into(), params)
+                        .await
+                        .map_err(super::failure)?;
+                }
+                Ok(())
+            }
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let service = CalendarService::new(
+        format!("http://{}", listener.local_addr().unwrap()).into(),
+        Arc::new(FixtureAuth),
+    );
+    service.set_sync_issue(
+        CalendarProviderType::Outlook,
+        "outlook-old",
+        Some(CalendarSyncIssue::ReconnectRequired),
+    );
+
+    let server_start = start_iso.clone();
+    let server_end = end_iso.clone();
+    let server = thread::spawn(move || {
+        let replies = [
+            // Pass 1: `outlook-old` replaced by `outlook-new` (same mailbox), `outlook-other` kept.
+            (
+                "/nango/connections",
+                json!({"connections":[
+                    {"integration_id":"outlook","connection_id":"outlook-new","account_identity":"alice@work.com"},
+                    {"integration_id":"outlook","connection_id":"outlook-other","account_identity":"other@work.com"}
+                ]}),
+            ),
+            (
+                "/calendar/outlook/list-calendars",
+                json!({"value":[
+                    {"id":"track-alice-primary","name":"Calendar","isDefaultCalendar":true,"owner":{"name":"Alice Work","address":"alice@work.com"}},
+                    {"id":"track-alice-team","name":"Team","isDefaultCalendar":false,"owner":{"name":"Alice Work","address":"alice@work.com"}}
+                ]}),
+            ),
+            (
+                "/calendar/outlook/list-events",
+                json!({"value":[
+                    {"id":"track-fresh","subject":"Moved 11am Meeting","start":{"dateTime":server_start,"timeZone":"UTC"},"end":{"dateTime":server_end,"timeZone":"UTC"}}
+                ]}),
+            ),
+            (
+                "/calendar/outlook/list-calendars",
+                json!({"value":[
+                    {"id":"track-other-primary","name":"Calendar","isDefaultCalendar":true,"owner":{"name":"Other Account","address":"other@work.com"}}
+                ]}),
+            ),
+            (
+                "/calendar/outlook/list-events",
+                json!({"value":[
+                    {"id":"track-other-evt","subject":"Keep Other Meeting","start":{"dateTime":server_start,"timeZone":"UTC"},"end":{"dateTime":server_end,"timeZone":"UTC"}}
+                ]}),
+            ),
+            // Pass 2: `outlook-new` retired and replaced by a different mailbox `outlook-carol`
+            // (which even has Alice's calendar shared as non-default); selections must not copy.
+            (
+                "/nango/connections",
+                json!({"connections":[
+                    {"integration_id":"outlook","connection_id":"outlook-carol","account_identity":"carol@work.com"},
+                    {"integration_id":"outlook","connection_id":"outlook-other","account_identity":"other@work.com"}
+                ]}),
+            ),
+            (
+                "/calendar/outlook/list-calendars",
+                json!({"value":[
+                    {"id":"track-carol-primary","name":"Calendar","isDefaultCalendar":true,"owner":{"name":"Carol","address":"carol@work.com"}},
+                    {"id":"track-alice-primary","name":"Alice Shared","isDefaultCalendar":false,"owner":{"name":"Alice Work","address":"alice@work.com"}}
+                ]}),
+            ),
+            (
+                "/calendar/outlook/list-calendars",
+                json!({"value":[
+                    {"id":"track-other-primary","name":"Calendar","isDefaultCalendar":true,"owner":{"name":"Other Account","address":"other@work.com"}}
+                ]}),
+            ),
+            (
+                "/calendar/outlook/list-events",
+                json!({"value":[
+                    {"id":"track-other-evt","subject":"Keep Other Meeting","start":{"dateTime":server_start,"timeZone":"UTC"},"end":{"dateTime":server_end,"timeZone":"UTC"}}
+                ]}),
+            ),
+        ];
+        for (expected_path, response) in replies {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .unwrap();
+            let mut reader = BufReader::new(socket.try_clone().unwrap());
+            let mut first = String::new();
+            reader.read_line(&mut first).unwrap();
+            assert!(
+                first.contains(expected_path),
+                "expected {expected_path}, got {first}"
+            );
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line == "\r\n" || line.is_empty() {
+                    break;
+                }
+                if let Some((_, value)) = line
+                    .to_ascii_lowercase()
+                    .strip_prefix("content-length")
+                    .and_then(|line| line.split_once(':'))
+                {
+                    length = value.trim().parse::<usize>().unwrap();
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            let body = response.to_string();
+            write!(
+                socket,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        }
+    });
+
+    let callback = || desktop_runtime::deeplink::IntegrationCallback {
+        integration_id: "outlook".into(),
+        status: "success".into(),
+        return_to: Some("calendar".into()),
+        disconnected_connection_id: None,
+    };
+
+    // Pass 1: same-mailbox replacement retires `outlook-old`, preserves enabled calendars on
+    // `outlook-new`, syncs fresh events, and keeps `outlook-other` untouched.
+    service
+        .reconcile(&runtime, callback(), CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(
+        service.sync_issue(CalendarProviderType::Outlook, "outlook-old"),
+        None
+    );
+
+    let live_events = |rt: &RuntimeHandle| {
+        let rt = rt.clone();
+        async move {
+            let rows = rt
+                .submit(|services| async move {
+                    services
+                        .executor
+                        .execute(
+                            "SELECT title FROM events WHERE deleted_at IS NULL ORDER BY title"
+                                .into(),
+                            vec![],
+                        )
+                        .await
+                        .map_err(super::failure)
+                })
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+            rows.into_iter()
+                .map(|row| row["title"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        }
+    };
+    let live_calendars = |rt: &RuntimeHandle| {
+        let rt = rt.clone();
+        async move {
+            let rows = rt
+                .submit(|services| async move {
+                    services
+                        .executor
+                        .execute(
+                            "SELECT connection_id, tracking_id_calendar, enabled FROM calendars WHERE deleted_at IS NULL ORDER BY connection_id, tracking_id_calendar".into(),
+                            vec![],
+                        )
+                        .await
+                        .map_err(super::failure)
+                })
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+            rows.into_iter()
+                .map(|row| {
+                    (
+                        row["connection_id"].as_str().unwrap().to_owned(),
+                        row["tracking_id_calendar"].as_str().unwrap().to_owned(),
+                        row["enabled"].as_i64().unwrap() == 1,
+                    )
+                })
+                .collect::<Vec<_>>()
+        }
+    };
+
+    assert_eq!(
+        live_calendars(&runtime).await,
+        vec![
+            ("outlook-new".into(), "track-alice-primary".into(), true),
+            ("outlook-new".into(), "track-alice-team".into(), false),
+            ("outlook-other".into(), "track-other-primary".into(), true),
+        ]
+    );
+    assert_eq!(
+        live_events(&runtime).await,
+        vec!["Keep Other Meeting", "Moved 11am Meeting"]
+    );
+
+    // Pass 2: different-mailbox replacement retires `outlook-new` without copying its selections.
+    service
+        .reconcile(&runtime, callback(), CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(
+        live_calendars(&runtime).await,
+        vec![
+            ("outlook-carol".into(), "track-alice-primary".into(), false),
+            ("outlook-carol".into(), "track-carol-primary".into(), false),
+            ("outlook-other".into(), "track-other-primary".into(), true),
+        ]
+    );
+    assert_eq!(live_events(&runtime).await, vec!["Keep Other Meeting"]);
+
+    server.join().unwrap();
+    runtime.shutdown().await.unwrap();
+}
+
 async fn runtime(root: &std::path::Path) -> RuntimeHandle {
     let (runtime, ready) = RuntimeHandle::start(Profile {
         database: root.join("library.sqlite"),
