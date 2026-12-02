@@ -55,6 +55,13 @@ impl CloudServices {
 
     /// The account's integration connections with their status (shipping `useConnections`).
     pub fn integration_connections(&self) -> BoxFuture<'static, Result<Vec<serde_json::Value>>> {
+        let connections = self.integration_connections_with_account();
+        Box::pin(async move { Ok(connections.await?.1) })
+    }
+
+    pub fn integration_connections_with_account(
+        &self,
+    ) -> BoxFuture<'static, Result<(Arc<str>, Vec<serde_json::Value>)>> {
         let this = self.clone();
         Box::pin(async move {
             this.runtime
@@ -69,10 +76,13 @@ impl CloudServices {
                         .core
                         .api(&lease, Method::GET, "/nango/connections", None)
                         .await?;
-                    Ok(response["connections"]
-                        .as_array()
-                        .cloned()
-                        .unwrap_or_default())
+                    Ok((
+                        account,
+                        response["connections"]
+                            .as_array()
+                            .cloned()
+                            .unwrap_or_default(),
+                    ))
                 })?
                 .receive()
                 .await
@@ -302,7 +312,10 @@ impl CalendarAuth for CloudServices {
             if cancel.is_cancelled() {
                 return Err(ServiceError::Cancelled);
             }
-            Ok(AccessToken::new(lease.access_token()?.to_owned()))
+            Ok(AccessToken::with_account(
+                lease.access_token()?.to_owned(),
+                account.as_ref(),
+            ))
         })
     }
 

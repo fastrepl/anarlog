@@ -2,7 +2,7 @@ use std::{
     fs,
     io::{BufRead, BufReader, Read, Write},
     net::TcpListener,
-    sync::Arc,
+    sync::{Arc, Mutex},
     thread,
     time::Duration,
 };
@@ -13,7 +13,10 @@ use futures::future::BoxFuture;
 use serde_json::{Value, json};
 
 use super::{
-    calendar::{AccessToken, CalendarAuth, CalendarService, CalendarSyncIssue},
+    calendar::{
+        AccessToken, CalendarAuth, CalendarService, CalendarSyncIssue, ServerConnection,
+        ServerConnections,
+    },
     data,
     export::{self, ExportOptions, Format},
     storage::PreparedMove,
@@ -25,7 +28,12 @@ impl CalendarAuth for FixtureAuth {
         &self,
         _: CancellationToken,
     ) -> BoxFuture<'static, desktop_runtime::Result<AccessToken>> {
-        Box::pin(async { Ok(AccessToken::new("fixture-token".into())) })
+        Box::pin(async {
+            Ok(AccessToken::with_account(
+                "fixture-token".into(),
+                "fixture-account",
+            ))
+        })
     }
     fn connect(
         &self,
@@ -42,6 +50,98 @@ impl CalendarAuth for FixtureAuth {
     ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
         Box::pin(async { Ok(()) })
     }
+}
+
+#[derive(Clone)]
+struct SwitchableAuth {
+    account_id: Arc<Mutex<Option<String>>>,
+}
+
+impl SwitchableAuth {
+    fn new(account_id: Option<&str>) -> Self {
+        Self {
+            account_id: Arc::new(Mutex::new(account_id.map(str::to_owned))),
+        }
+    }
+
+    fn set_account(&self, account_id: Option<&str>) {
+        *self.account_id.lock().unwrap() = account_id.map(str::to_owned);
+    }
+}
+
+impl CalendarAuth for SwitchableAuth {
+    fn token(
+        &self,
+        _: CancellationToken,
+    ) -> BoxFuture<'static, desktop_runtime::Result<AccessToken>> {
+        let account_id = self.account_id.lock().unwrap().clone();
+        Box::pin(async move {
+            Ok(match account_id {
+                Some(account_id) => AccessToken::with_account("fixture-token".into(), account_id),
+                None => AccessToken::new("fixture-token".into()),
+            })
+        })
+    }
+    fn connect(
+        &self,
+        _: CalendarProviderType,
+        _: CancellationToken,
+    ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+        Box::pin(async { Ok(()) })
+    }
+    fn disconnect(
+        &self,
+        _: CalendarProviderType,
+        _: String,
+        _: CancellationToken,
+    ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+fn spawn_json_server(replies: Vec<(&'static str, Value)>) -> (Arc<str>, thread::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let api_base: Arc<str> = format!("http://{}", listener.local_addr().unwrap()).into();
+    let handle = thread::spawn(move || {
+        for (expected_path, response) in replies {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .unwrap();
+            let mut reader = BufReader::new(socket.try_clone().unwrap());
+            let mut first = String::new();
+            reader.read_line(&mut first).unwrap();
+            assert!(
+                first.contains(expected_path),
+                "expected {expected_path}, got {first}"
+            );
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line == "\r\n" || line.is_empty() {
+                    break;
+                }
+                if let Some((_, value)) = line
+                    .to_ascii_lowercase()
+                    .strip_prefix("content-length")
+                    .and_then(|line| line.split_once(':'))
+                {
+                    length = value.trim().parse::<usize>().unwrap();
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            let body = response.to_string();
+            write!(
+                socket,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        }
+    });
+    (api_base, handle)
 }
 
 #[tokio::test]
@@ -614,6 +714,27 @@ async fn calendar_reconcile_retires_replaced_connection_events_and_preserves_ver
         format!("http://{}", listener.local_addr().unwrap()).into(),
         Arc::new(FixtureAuth),
     );
+    service
+        .record_connection_owners(
+            &runtime,
+            &ServerConnections {
+                account_id: Some("fixture-account".into()),
+                connections: vec![
+                    ServerConnection {
+                        provider: CalendarProviderType::Outlook,
+                        connection_id: "outlook-old".into(),
+                        account_identity: Some("alice@work.com".into()),
+                    },
+                    ServerConnection {
+                        provider: CalendarProviderType::Outlook,
+                        connection_id: "outlook-other".into(),
+                        account_identity: Some("other@work.com".into()),
+                    },
+                ],
+            },
+        )
+        .await
+        .unwrap();
     service.set_sync_issue(
         CalendarProviderType::Outlook,
         "outlook-old",
@@ -824,6 +945,603 @@ async fn calendar_reconcile_retires_replaced_connection_events_and_preserves_ver
         ]
     );
     assert_eq!(live_events(&runtime).await, vec!["Keep Other Meeting"]);
+
+    server.join().unwrap();
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn calendar_retire_missing_connections_preserves_other_accounts_and_legacy_rows_on_account_switch()
+ {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = runtime(root.path()).await;
+    let now = chrono::Utc::now();
+    let start_iso = (now + chrono::Duration::hours(1)).to_rfc3339();
+    let end_iso = (now + chrono::Duration::hours(2)).to_rfc3339();
+    runtime
+        .submit({
+            let start_iso = start_iso.clone();
+            let end_iso = end_iso.clone();
+            move |services| async move {
+                for (sql, params) in [
+                    (
+                        "INSERT INTO calendars (id, tracking_id_calendar, name, enabled, provider, source, color, connection_id) VALUES ('cal-alice', 'track-alice', 'Alice Calendar', 1, 'outlook', 'Alice', '#0078d4', 'outlook-alice')",
+                        vec![],
+                    ),
+                    (
+                        "INSERT INTO events (id, tracking_id_event, calendar_id, title, started_at, ended_at, provider) VALUES ('evt-alice', 'track-evt-alice', 'cal-alice', 'Alice Standup', ?, ?, 'outlook')",
+                        vec![json!(start_iso), json!(end_iso)],
+                    ),
+                    (
+                        "INSERT INTO calendars (id, tracking_id_calendar, name, enabled, provider, source, color, connection_id) VALUES ('cal-legacy', 'track-legacy', 'Legacy Calendar', 1, 'outlook', 'Legacy', '#107c10', 'outlook-legacy')",
+                        vec![],
+                    ),
+                    (
+                        "INSERT INTO events (id, tracking_id_event, calendar_id, title, started_at, ended_at, provider) VALUES ('evt-legacy', 'track-evt-legacy', 'cal-legacy', 'Legacy Standup', ?, ?, 'outlook')",
+                        vec![json!(start_iso), json!(end_iso)],
+                    ),
+                    (
+                        "INSERT INTO calendars (id, tracking_id_calendar, name, enabled, provider, source, color, connection_id) VALUES ('cal-bob', 'track-bob', 'Bob Calendar', 1, 'outlook', 'Bob', '#d83b01', 'outlook-bob-stale')",
+                        vec![],
+                    ),
+                    (
+                        "INSERT INTO events (id, tracking_id_event, calendar_id, title, started_at, ended_at, provider) VALUES ('evt-bob', 'track-evt-bob', 'cal-bob', 'Bob Stale', ?, ?, 'outlook')",
+                        vec![json!(start_iso), json!(end_iso)],
+                    ),
+                ] {
+                    services
+                        .executor
+                        .execute(sql.into(), params)
+                        .await
+                        .map_err(super::failure)?;
+                }
+                Ok(())
+            }
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+
+    let (api_base, server) = spawn_json_server(vec![
+        // Account B has no integrations.
+        ("/nango/connections", json!({"connections":[]})),
+        // Account A later sees `outlook-legacy` active (associating ownership)...
+        (
+            "/nango/connections",
+            json!({"connections":[
+                {"integration_id":"outlook","connection_id":"outlook-alice","account_identity":"alice@work.com"},
+                {"integration_id":"outlook","connection_id":"outlook-legacy","account_identity":"legacy@work.com"}
+            ]}),
+        ),
+        // ...and then Account A removes `outlook-legacy`.
+        (
+            "/nango/connections",
+            json!({"connections":[
+                {"integration_id":"outlook","connection_id":"outlook-alice","account_identity":"alice@work.com"}
+            ]}),
+        ),
+    ]);
+
+    let auth = Arc::new(SwitchableAuth::new(Some("account-alice")));
+    let service = CalendarService::new(api_base, auth.clone());
+    service
+        .record_connection_owners(
+            &runtime,
+            &ServerConnections {
+                account_id: Some("account-alice".into()),
+                connections: vec![ServerConnection {
+                    provider: CalendarProviderType::Outlook,
+                    connection_id: "outlook-alice".into(),
+                    account_identity: Some("alice@work.com".into()),
+                }],
+            },
+        )
+        .await
+        .unwrap();
+    service
+        .record_connection_owners(
+            &runtime,
+            &ServerConnections {
+                account_id: Some("account-bob".into()),
+                connections: vec![ServerConnection {
+                    provider: CalendarProviderType::Outlook,
+                    connection_id: "outlook-bob-stale".into(),
+                    account_identity: Some("bob@work.com".into()),
+                }],
+            },
+        )
+        .await
+        .unwrap();
+
+    // Switch to account-bob with an empty connection list: Alice's calendars and the unowned
+    // legacy calendar stay untouched while Bob's own stale connection is retired.
+    auth.set_account(Some("account-bob"));
+    let bob_snapshot = service
+        .server_connections(CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(bob_snapshot.account_id.as_deref(), Some("account-bob"));
+    service
+        .retire_missing_connections(&runtime, CalendarProviderType::Outlook, &bob_snapshot)
+        .await
+        .unwrap();
+
+    let live_ids = |rt: &RuntimeHandle| {
+        let rt = rt.clone();
+        async move {
+            let calendars = rt
+                .submit(|services| async move {
+                    services
+                        .executor
+                        .execute(
+                            "SELECT id FROM calendars WHERE deleted_at IS NULL AND enabled = 1 ORDER BY id".into(),
+                            vec![],
+                        )
+                        .await
+                        .map_err(super::failure)
+                })
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+            let events = rt
+                .submit(|services| async move {
+                    services
+                        .executor
+                        .execute(
+                            "SELECT id FROM events WHERE deleted_at IS NULL ORDER BY id".into(),
+                            vec![],
+                        )
+                        .await
+                        .map_err(super::failure)
+                })
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+            (
+                calendars
+                    .into_iter()
+                    .map(|row| row["id"].as_str().unwrap().to_owned())
+                    .collect::<Vec<_>>(),
+                events
+                    .into_iter()
+                    .map(|row| row["id"].as_str().unwrap().to_owned())
+                    .collect::<Vec<_>>(),
+            )
+        }
+    };
+
+    assert_eq!(
+        live_ids(&runtime).await,
+        (
+            vec!["cal-alice".into(), "cal-legacy".into()],
+            vec!["evt-alice".into(), "evt-legacy".into()],
+        )
+    );
+
+    // Switch back to account-alice: once `outlook-legacy` is observed under Alice, a later
+    // removal from Alice's account cleanly retires it while keeping `outlook-alice`.
+    auth.set_account(Some("account-alice"));
+    let alice_with_legacy = service
+        .server_connections(CancellationToken::new())
+        .await
+        .unwrap();
+    service
+        .retire_missing_connections(&runtime, CalendarProviderType::Outlook, &alice_with_legacy)
+        .await
+        .unwrap();
+    assert_eq!(
+        live_ids(&runtime).await,
+        (
+            vec!["cal-alice".into(), "cal-legacy".into()],
+            vec!["evt-alice".into(), "evt-legacy".into()],
+        )
+    );
+
+    let alice_without_legacy = service
+        .server_connections(CancellationToken::new())
+        .await
+        .unwrap();
+    service
+        .retire_missing_connections(
+            &runtime,
+            CalendarProviderType::Outlook,
+            &alice_without_legacy,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        live_ids(&runtime).await,
+        (vec!["cal-alice".into()], vec!["evt-alice".into()])
+    );
+
+    server.join().unwrap();
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn calendar_reconnect_recovers_persisted_selections_after_restart_and_clears_on_explicit_disconnect()
+ {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = runtime(root.path()).await;
+    let now = chrono::Utc::now();
+    let start_iso = (now + chrono::Duration::hours(1)).to_rfc3339();
+    let end_iso = (now + chrono::Duration::hours(2)).to_rfc3339();
+    runtime
+        .submit({
+            let start_iso = start_iso.clone();
+            let end_iso = end_iso.clone();
+            move |services| async move {
+                for (sql, params) in [
+                    (
+                        "INSERT INTO calendars (id, tracking_id_calendar, name, enabled, provider, source, color, connection_id) VALUES ('cal-old-primary', 'track-alice-primary', 'Calendar', 1, 'outlook', 'Alice Work', '#0078d4', 'outlook-old')",
+                        vec![],
+                    ),
+                    (
+                        "INSERT INTO calendars (id, tracking_id_calendar, name, enabled, provider, source, color, connection_id) VALUES ('cal-old-team', 'track-alice-team', 'Team', 0, 'outlook', 'Alice Work', '#0078d4', 'outlook-old')",
+                        vec![],
+                    ),
+                    (
+                        "INSERT INTO events (id, tracking_id_event, calendar_id, title, started_at, ended_at, provider) VALUES ('evt-old', 'track-old-evt', 'cal-old-primary', 'Old Meeting', ?, ?, 'outlook')",
+                        vec![json!(start_iso), json!(end_iso)],
+                    ),
+                ] {
+                    services
+                        .executor
+                        .execute(sql.into(), params)
+                        .await
+                        .map_err(super::failure)?;
+                }
+                Ok(())
+            }
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+
+    let (api_base, server) = spawn_json_server(vec![
+        // Pass 1 (before restart): stale `outlook-old` disappears during browser sign-in.
+        ("/nango/connections", json!({"connections":[]})),
+        // Pass 2 (after restart): replacement `outlook-new` appears for the same mailbox.
+        (
+            "/nango/connections",
+            json!({"connections":[
+                {"integration_id":"outlook","connection_id":"outlook-new","account_identity":"alice@work.com"}
+            ]}),
+        ),
+        (
+            "/calendar/outlook/list-calendars",
+            json!({"value":[
+                {"id":"track-alice-primary","name":"Calendar","isDefaultCalendar":true,"owner":{"name":"Alice Work","address":"alice@work.com"}},
+                {"id":"track-alice-team","name":"Team","isDefaultCalendar":false,"owner":{"name":"Alice Work","address":"alice@work.com"}}
+            ]}),
+        ),
+        (
+            "/calendar/outlook/list-events",
+            json!({"value":[
+                {"id":"track-after-restart","subject":"After Restart Meeting","start":{"dateTime":start_iso,"timeZone":"UTC"},"end":{"dateTime":end_iso,"timeZone":"UTC"}}
+            ]}),
+        ),
+        // Pass 3: background sync retires `outlook-new` before explicit disconnect clears it,
+        // then a later fresh connect starts disabled.
+        ("/nango/connections", json!({"connections":[]})),
+        (
+            "/nango/connections",
+            json!({"connections":[
+                {"integration_id":"outlook","connection_id":"outlook-fresh","account_identity":"alice@work.com"}
+            ]}),
+        ),
+        (
+            "/calendar/outlook/list-calendars",
+            json!({"value":[
+                {"id":"track-alice-primary","name":"Calendar","isDefaultCalendar":true,"owner":{"name":"Alice Work","address":"alice@work.com"}}
+            ]}),
+        ),
+    ]);
+
+    let service_before_restart = CalendarService::new(api_base.clone(), Arc::new(FixtureAuth));
+    service_before_restart
+        .record_connection_owners(
+            &runtime,
+            &ServerConnections {
+                account_id: Some("fixture-account".into()),
+                connections: vec![ServerConnection {
+                    provider: CalendarProviderType::Outlook,
+                    connection_id: "outlook-old".into(),
+                    account_identity: Some("alice@work.com".into()),
+                }],
+            },
+        )
+        .await
+        .unwrap();
+
+    // Pass 1: retire `outlook-old` while user is still authorizing in the browser.
+    let missing_snapshot = service_before_restart
+        .server_connections(CancellationToken::new())
+        .await
+        .unwrap();
+    service_before_restart
+        .retire_missing_connections(&runtime, CalendarProviderType::Outlook, &missing_snapshot)
+        .await
+        .unwrap();
+    drop(service_before_restart);
+
+    let retired_setting_count = |rt: &RuntimeHandle| {
+        let rt = rt.clone();
+        async move {
+            let rows = rt
+                .submit(|services| async move {
+                    services
+                        .executor
+                        .execute(
+                            "SELECT id FROM app_settings WHERE substr(id, 1, length('calendar_retired_connection:')) = 'calendar_retired_connection:'".into(),
+                            vec![],
+                        )
+                        .await
+                        .map_err(super::failure)
+                })
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+            rows.len()
+        }
+    };
+    assert_eq!(retired_setting_count(&runtime).await, 1);
+
+    // Reconstruct the service (simulating an app quit/restart before browser auth finishes).
+    let service_after_restart = CalendarService::new(api_base.clone(), Arc::new(FixtureAuth));
+    let callback = || desktop_runtime::deeplink::IntegrationCallback {
+        integration_id: "outlook".into(),
+        status: "success".into(),
+        return_to: Some("calendar".into()),
+        disconnected_connection_id: None,
+    };
+    service_after_restart
+        .reconcile(&runtime, callback(), CancellationToken::new())
+        .await
+        .unwrap();
+
+    let live_calendars = |rt: &RuntimeHandle| {
+        let rt = rt.clone();
+        async move {
+            let rows = rt
+                .submit(|services| async move {
+                    services
+                        .executor
+                        .execute(
+                            "SELECT id, connection_id, tracking_id_calendar, enabled FROM calendars WHERE deleted_at IS NULL ORDER BY tracking_id_calendar".into(),
+                            vec![],
+                        )
+                        .await
+                        .map_err(super::failure)
+                })
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+            rows.into_iter()
+                .map(|row| {
+                    (
+                        row["id"].as_str().unwrap().to_owned(),
+                        row["connection_id"].as_str().unwrap().to_owned(),
+                        row["tracking_id_calendar"].as_str().unwrap().to_owned(),
+                        row["enabled"].as_i64().unwrap() == 1,
+                    )
+                })
+                .collect::<Vec<_>>()
+        }
+    };
+
+    assert_eq!(
+        live_calendars(&runtime).await,
+        vec![
+            (
+                "cal-old-primary".into(),
+                "outlook-new".into(),
+                "track-alice-primary".into(),
+                true,
+            ),
+            (
+                "cal-old-team".into(),
+                "outlook-new".into(),
+                "track-alice-team".into(),
+                false,
+            ),
+        ]
+    );
+    // Persisted recovery snapshot is consumed once the verified replacement commits.
+    assert_eq!(retired_setting_count(&runtime).await, 0);
+
+    // Pass 3: retirement followed by an explicit disconnect clears the persisted snapshot so a
+    // subsequent fresh connection starts disabled.
+    let gap_snapshot = service_after_restart
+        .server_connections(CancellationToken::new())
+        .await
+        .unwrap();
+    service_after_restart
+        .retire_missing_connections(&runtime, CalendarProviderType::Outlook, &gap_snapshot)
+        .await
+        .unwrap();
+    assert_eq!(retired_setting_count(&runtime).await, 1);
+
+    service_after_restart
+        .reconcile(
+            &runtime,
+            desktop_runtime::deeplink::IntegrationCallback {
+                integration_id: "outlook".into(),
+                status: "success".into(),
+                return_to: Some("calendar".into()),
+                disconnected_connection_id: Some("outlook-new".into()),
+            },
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(retired_setting_count(&runtime).await, 0);
+
+    let fresh_service = CalendarService::new(api_base, Arc::new(FixtureAuth));
+    fresh_service
+        .reconcile(&runtime, callback(), CancellationToken::new())
+        .await
+        .unwrap();
+    let fresh_calendars = live_calendars(&runtime).await;
+    assert_eq!(fresh_calendars.len(), 1);
+    assert_eq!(fresh_calendars[0].1, "outlook-fresh");
+    assert_eq!(fresh_calendars[0].2, "track-alice-primary");
+    assert!(!fresh_calendars[0].3);
+
+    server.join().unwrap();
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn calendar_filed_meeting_note_stays_linked_and_unfilable_after_same_mailbox_reconnect() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = runtime(root.path()).await;
+    let now = chrono::Utc::now();
+    let start_dt = now + chrono::Duration::hours(2);
+    let end_dt = now + chrono::Duration::hours(3);
+    let start_iso = start_dt.to_rfc3339();
+    let end_iso = end_dt.to_rfc3339();
+    let day = start_dt.date_naive();
+    runtime
+        .submit({
+            let start_iso = start_iso.clone();
+            let end_iso = end_iso.clone();
+            move |services| async move {
+                for (sql, params) in [
+                    ("INSERT INTO folders (id, path) VALUES ('folder-sales', 'Sales')", vec![]),
+                    (
+                        "INSERT INTO calendars (id, tracking_id_calendar, name, enabled, provider, source, color, connection_id) VALUES ('cal-old-primary', 'track-alice-primary', 'Calendar', 1, 'outlook', 'Alice Work', '#0078d4', 'outlook-old')",
+                        vec![],
+                    ),
+                    (
+                        "INSERT INTO events (id, tracking_id_event, calendar_id, title, started_at, ended_at, provider) VALUES ('evt-sales', 'track-sales-evt', 'cal-old-primary', 'Sales Sync', ?, ?, 'outlook')",
+                        vec![json!(start_iso), json!(end_iso)],
+                    ),
+                ] {
+                    services
+                        .executor
+                        .execute(sql.into(), params)
+                        .await
+                        .map_err(super::failure)?;
+                }
+                Ok(())
+            }
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+
+    // Open the meeting note and file it under "Sales".
+    let session_id = crate::workspace::calendar::open_event(&runtime, "evt-sales".into(), None)
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    crate::workspace::folder_picker::move_notes(
+        &runtime,
+        vec![session_id.clone()].into(),
+        "Sales".into(),
+        false,
+    )
+    .await
+    .unwrap();
+
+    let (api_base, server) = spawn_json_server(vec![
+        (
+            "/nango/connections",
+            json!({"connections":[
+                {"integration_id":"outlook","connection_id":"outlook-new","account_identity":"alice@work.com"}
+            ]}),
+        ),
+        (
+            "/calendar/outlook/list-calendars",
+            json!({"value":[
+                {"id":"track-alice-primary","name":"Calendar","isDefaultCalendar":true,"owner":{"name":"Alice Work","address":"alice@work.com"}}
+            ]}),
+        ),
+        (
+            "/calendar/outlook/list-events",
+            json!({"value":[
+                {"id":"track-sales-evt","subject":"Sales Sync","start":{"dateTime":start_iso,"timeZone":"UTC"},"end":{"dateTime":end_iso,"timeZone":"UTC"}}
+            ]}),
+        ),
+    ]);
+
+    let service = CalendarService::new(api_base, Arc::new(FixtureAuth));
+    service
+        .record_connection_owners(
+            &runtime,
+            &ServerConnections {
+                account_id: Some("fixture-account".into()),
+                connections: vec![ServerConnection {
+                    provider: CalendarProviderType::Outlook,
+                    connection_id: "outlook-old".into(),
+                    account_identity: Some("alice@work.com".into()),
+                }],
+            },
+        )
+        .await
+        .unwrap();
+    service
+        .reconcile(
+            &runtime,
+            desktop_runtime::deeplink::IntegrationCallback {
+                integration_id: "outlook".into(),
+                status: "success".into(),
+                return_to: Some("calendar".into()),
+                disconnected_connection_id: None,
+            },
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+
+    // Reconnect reused the local calendar and event IDs, so the calendar item stays linked to
+    // the filed note and can be unfiled cleanly.
+    let page =
+        crate::workspace::calendar::load_calendar(&runtime, day, day, CancellationToken::new())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+    let event_item = page
+        .items
+        .iter()
+        .find(|item| !item.note && &*item.tracking == "track-sales-evt")
+        .expect("reconnected meeting item");
+    assert_eq!(&*event_item.id, "evt-sales");
+    assert_eq!(event_item.session.as_ref(), Some(&session_id));
+    assert_eq!(&*event_item.folder, "Sales");
+
+    // Unfiling the note via its calendar item's linked session succeeds.
+    crate::workspace::folder_picker::move_notes(
+        &runtime,
+        vec![event_item.session.clone().unwrap()].into(),
+        "".into(),
+        false,
+    )
+    .await
+    .unwrap();
+    let after_unfile =
+        crate::workspace::calendar::load_calendar(&runtime, day, day, CancellationToken::new())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+    let unfiled_item = after_unfile
+        .items
+        .iter()
+        .find(|item| !item.note && &*item.tracking == "track-sales-evt")
+        .expect("unfiled meeting item");
+    assert_eq!(unfiled_item.session.as_ref(), Some(&session_id));
+    assert_eq!(&*unfiled_item.folder, "");
 
     server.join().unwrap();
     runtime.shutdown().await.unwrap();

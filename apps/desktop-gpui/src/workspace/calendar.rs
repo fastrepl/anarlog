@@ -284,8 +284,15 @@ const ITEM_QUERY: &str = "SELECT 0 AS note, e.id, substr(e.title,1,4096) AS titl
         e.ended_at AS end, e.is_all_day AS all_day, COALESCE(c.color,'') AS color,
         substr(e.location,1,4096) AS location, substr(e.meeting_link,1,4096) AS meeting_link,
         substr(e.description,1,16384) AS description,
-        (SELECT s.id FROM sessions s WHERE s.event_id = e.id AND s.deleted_at IS NULL ORDER BY s.created_at,s.id LIMIT 1) AS session_id,
-        COALESCE((SELECT s.folder_path FROM sessions s WHERE s.event_id = e.id AND s.deleted_at IS NULL ORDER BY s.created_at,s.id LIMIT 1),'') AS folder,
+        COALESCE(
+            (SELECT s.id FROM sessions s WHERE s.event_id = e.id AND s.deleted_at IS NULL ORDER BY s.created_at, s.id LIMIT 1),
+            (SELECT s.id FROM sessions s WHERE e.tracking_id_event <> '' AND s.external_event_id = e.tracking_id_event AND s.external_provider = e.provider AND s.deleted_at IS NULL ORDER BY s.created_at, s.id LIMIT 1)
+        ) AS session_id,
+        COALESCE(
+            (SELECT COALESCE(s.folder_path, '') FROM sessions s WHERE s.event_id = e.id AND s.deleted_at IS NULL ORDER BY s.created_at, s.id LIMIT 1),
+            (SELECT COALESCE(s.folder_path, '') FROM sessions s WHERE e.tracking_id_event <> '' AND s.external_event_id = e.tracking_id_event AND s.external_provider = e.provider AND s.deleted_at IS NULL ORDER BY s.created_at, s.id LIMIT 1),
+            ''
+        ) AS folder,
         e.recurrence_series_id AS series, e.tracking_id_event AS tracking
     FROM events e LEFT JOIN calendars c ON c.id = e.calendar_id AND c.deleted_at IS NULL
     WHERE e.deleted_at IS NULL AND e.started_at >= ?1 AND e.started_at < ?2
@@ -299,7 +306,8 @@ const ITEM_QUERY: &str = "SELECT 0 AS note, e.id, substr(e.title,1,4096) AS titl
     SELECT 1, s.id, substr(s.title,1,4096), s.created_at, '', 0, '', '', '', '', s.id, s.folder_path, '', ''
     FROM sessions s
     WHERE s.deleted_at IS NULL AND s.title <> '' AND s.event_json = ''
-        AND NOT EXISTS(SELECT 1 FROM events e WHERE e.id = s.event_id AND e.deleted_at IS NULL)
+        AND NOT EXISTS(SELECT 1 FROM events e WHERE e.deleted_at IS NULL
+            AND (e.id = s.event_id OR (e.tracking_id_event <> '' AND s.external_event_id = e.tracking_id_event AND s.external_provider = e.provider)))
         AND s.created_at >= ?1 AND s.created_at < ?2
     ORDER BY start, id LIMIT 1001";
 
@@ -2554,6 +2562,50 @@ mod tests {
             .unwrap();
         // Only a newly created note is filed.
         assert_eq!(&*folder("sync-1").await, "");
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn calendar_load_resolves_filed_note_by_external_event_identity() {
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: root.path().join("external_link.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        runtime
+            .submit(|services| async move {
+                for sql in [
+                    "INSERT INTO events(id,tracking_id_event,calendar_id,title,started_at,ended_at,provider) VALUES
+                        ('evt-recreated','ext-1','cal-new','Sales Sync','2026-11-16T09:00:00Z','2026-11-16T10:00:00Z','outlook')",
+                    "INSERT INTO sessions(id,title,event_id,external_event_id,external_provider,folder_path,event_json,created_at) VALUES
+                        ('sess-filed','Sales Sync','evt-old','ext-1','outlook','Sales','{\"tracking_id\":\"ext-1\"}','2026-11-16T09:00:00Z')",
+                ] {
+                    services
+                        .executor
+                        .execute(sql.into(), vec![])
+                        .await
+                        .map_err(failure)?;
+                }
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        let day = date("2026-11-16");
+        let page = load_calendar(&runtime, day, day, CancellationToken::new())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        let item = page
+            .items
+            .iter()
+            .find(|item| !item.note && &*item.id == "evt-recreated")
+            .expect("recreated calendar event");
+        assert_eq!(item.session, Some(SessionId("sess-filed".into())));
+        assert_eq!(&*item.folder, "Sales");
         runtime.shutdown().await.unwrap();
     }
 

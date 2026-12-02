@@ -325,18 +325,13 @@ impl LocalServices {
                     .server_connections(request.cancel.clone())
                     .await
                 {
-                    Ok(connections) => {
+                    Ok(snapshot) => {
                         for provider in
                             [CalendarProviderType::Google, CalendarProviderType::Outlook]
                         {
-                            let active_ids: Vec<String> = connections
-                                .iter()
-                                .filter(|entry| entry.provider == provider)
-                                .map(|entry| entry.connection_id.clone())
-                                .collect();
                             match self
                                 .calendar
-                                .retire_missing_connections(&self.runtime, provider, &active_ids)
+                                .retire_missing_connections(&self.runtime, provider, &snapshot)
                                 .await
                             {
                                 Ok(()) => {}
@@ -346,7 +341,7 @@ impl LocalServices {
                                 Err(_) => {}
                             }
                         }
-                        connections
+                        snapshot.connections
                     }
                     Err(ServiceError::Cancelled) => return Err(ServiceError::Cancelled),
                     Err(error) => {

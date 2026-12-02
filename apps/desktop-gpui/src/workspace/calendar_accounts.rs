@@ -24,7 +24,10 @@ use crate::{
     platform::permissions::{Permission, Status},
     product::{
         cloud::CloudServices,
-        local::{LocalServices, calendar::CalendarSyncIssue},
+        local::{
+            LocalServices,
+            calendar::{CalendarSyncIssue, ServerConnection, ServerConnections},
+        },
     },
 };
 
@@ -162,9 +165,32 @@ fn system_apple_access() -> AppleAccess {
 impl CalendarAccounts for HostCalendarAccounts {
     fn connections(&self) -> BoxFuture<'static, Result<Vec<Connection>>> {
         let cloud = self.cloud.clone();
+        let runtime = self.runtime.clone();
+        let calendar = self.local.calendar.clone();
         Box::pin(async move {
             let cloud = cloud.ok_or_else(|| failure("Cloud sign-in is not configured"))?;
-            Ok(connections(&cloud.integration_connections().await?))
+            let (account_id, entries) = cloud.integration_connections_with_account().await?;
+            let parsed = connections(&entries);
+            let snapshot = ServerConnections {
+                account_id: Some(account_id.to_string()),
+                connections: parsed
+                    .iter()
+                    .filter_map(|conn| {
+                        let provider = match conn.provider {
+                            Provider::Google => CalendarProviderType::Google,
+                            Provider::Outlook => CalendarProviderType::Outlook,
+                            Provider::Apple => return None,
+                        };
+                        Some(ServerConnection {
+                            provider,
+                            connection_id: conn.id.to_string(),
+                            account_identity: conn.account_identity.as_deref().map(str::to_owned),
+                        })
+                    })
+                    .collect(),
+            };
+            let _ = calendar.record_connection_owners(&runtime, &snapshot).await;
+            Ok(parsed)
         })
     }
 
@@ -258,39 +284,33 @@ impl CalendarAccounts for HostCalendarAccounts {
         let cloud = self.cloud.is_some();
         let apple = !self.apple_disconnected.load(Ordering::Acquire)
             && system_apple_access() == AppleAccess::Authorized;
-        let job = self.runtime.service(move |services| async move {
-            let cancel = services.shutdown_requested;
-            let mut accounts = Vec::new();
-            if apple {
-                accounts.push((CalendarProviderType::Apple, "apple".to_owned(), None));
-            }
-            // Without a signed-in account only Apple Calendar syncs, as in shipping.
-            if cloud && let Ok(connections) = calendar.server_connections(cancel.clone()).await {
-                for provider in [CalendarProviderType::Google, CalendarProviderType::Outlook] {
-                    let active_ids: Vec<String> = connections
-                        .iter()
-                        .filter(|entry| entry.provider == provider)
-                        .map(|entry| entry.connection_id.clone())
-                        .collect();
-                    match calendar
-                        .retire_missing_connections(&runtime, provider, &active_ids)
-                        .await
-                    {
-                        Ok(()) => {}
-                        Err(ServiceError::Cancelled) => return Err(ServiceError::Cancelled),
-                        Err(_) => {}
-                    }
+        let job =
+            self.runtime.service(move |services| async move {
+                let cancel = services.shutdown_requested;
+                let mut accounts = Vec::new();
+                if apple {
+                    accounts.push((CalendarProviderType::Apple, "apple".to_owned(), None));
                 }
-                accounts.extend(
-                    connections
-                        .into_iter()
-                        .map(|entry| (entry.provider, entry.connection_id, entry.account_identity)),
-                );
-            }
-            calendar
-                .sync_accounts_with_identities(&runtime, accounts, range, cancel)
-                .await
-        });
+                // Without a signed-in account only Apple Calendar syncs, as in shipping.
+                if cloud && let Ok(snapshot) = calendar.server_connections(cancel.clone()).await {
+                    for provider in [CalendarProviderType::Google, CalendarProviderType::Outlook] {
+                        match calendar
+                            .retire_missing_connections(&runtime, provider, &snapshot)
+                            .await
+                        {
+                            Ok(()) => {}
+                            Err(ServiceError::Cancelled) => return Err(ServiceError::Cancelled),
+                            Err(_) => {}
+                        }
+                    }
+                    accounts.extend(snapshot.connections.into_iter().map(|entry| {
+                        (entry.provider, entry.connection_id, entry.account_identity)
+                    }));
+                }
+                calendar
+                    .sync_accounts_with_identities(&runtime, accounts, range, cancel)
+                    .await
+            });
         Box::pin(async move { job?.receive().await })
     }
 
