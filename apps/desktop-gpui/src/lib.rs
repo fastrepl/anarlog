@@ -11,6 +11,7 @@ pub mod native_events;
 mod note_window;
 pub mod platform;
 pub mod product;
+pub mod recording_shortcut;
 pub mod runtime_bridge;
 pub mod shipping_store;
 mod shipping_webview;
