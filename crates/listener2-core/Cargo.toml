@@ -5,6 +5,7 @@ edition = "2024"
 
 [features]
 default = []
+directml = ["anlg-pyannote-local/directml", "anlg-embedding/directml"]
 specta = ["dep:specta"]
 
 [dependencies]

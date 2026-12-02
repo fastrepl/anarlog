@@ -92,15 +92,16 @@ pub(super) fn load_model(runtime: &RuntimeHandle) -> Result<desktop_runtime::Rep
         let settings = crate::meeting::config::preferences(&runtime_for_read).await?;
         let provider = settings.text("current_llm_provider");
         let hosted = matches!(provider.as_str(), "anarlog" | "hyprnote");
+        let base_url =
+            settings.provider(crate::meeting::config::ProviderKind::Llm, &provider)["base_url"]
+                .as_str()
+                .unwrap_or_default();
         Ok(ModelState {
             configured: settings.value("intelligence_disabled") != &Value::Bool(true)
                 && !provider.is_empty()
                 && !settings.text("current_llm_model").is_empty(),
             hosted,
-            local: matches!(
-                provider.as_str(),
-                "apple_foundation" | "lmstudio" | "ollama" | "unsloth"
-            ),
+            local: crate::meeting::provider::is_local_provider(&provider, base_url),
         })
     })
 }
