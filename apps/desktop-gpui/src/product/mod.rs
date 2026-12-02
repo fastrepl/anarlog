@@ -285,6 +285,29 @@ impl ProductPane {
         self.active.id
     }
 
+    pub fn cancel_shortcut_capture(&mut self, cx: &mut Context<Self>) {
+        if let Some(preferences) = &self.preferences {
+            preferences.update(cx, |view, cx| view.cancel_shortcut_capture(cx));
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn start_recording_shortcut_capture(&mut self, cx: &mut Context<Self>) {
+        if let Some(preferences) = &self.preferences {
+            preferences.update(cx, |view, cx| {
+                view.set_shortcut_capture(Some(preferences_view::ShortcutCapture::Recording), cx);
+                cx.notify();
+            });
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_capturing_shortcut(&self, cx: &gpui::App) -> bool {
+        self.preferences
+            .as_ref()
+            .is_some_and(|preferences| preferences.read(cx).shortcut_capture.is_some())
+    }
+
     fn show_surface(&mut self, surface: Option<Surface>, cx: &mut Context<Self>) {
         if let Some(previous) = self.service.take() {
             previous.update(cx, |view, cx| view.suspend(cx));
