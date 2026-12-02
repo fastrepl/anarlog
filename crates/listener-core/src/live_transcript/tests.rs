@@ -1369,4 +1369,85 @@ fn elevenlabs_scribe_v3_live_saves_committed_words_at_stop_when_diarization_miss
         );
         assert_eq!(speakers, vec![None, None, Some(1)], "provider={provider}");
     }
+
+    // Case 3: Same skipped-diarization sequence with `segment_index` omitted from both frames ->
+    // earlier unindexed commit is promoted instead of silently dropped.
+    let unindexed_skipped_diarization_frames = [
+        r#"{"message_type":"session_started","session_id":"s6","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "text": "First line.",
+            "words": [
+                {"text": "First", "start": 0.1, "end": 0.4, "type": "word"},
+                {"text": "line.", "start": 0.45, "end": 0.8, "type": "word"}
+            ]
+        }"#,
+        r#"{
+            "message_type": "diarized_transcript",
+            "text": "Second.",
+            "language_code": "en",
+            "words": [
+                {"text": "Second.", "start": 1.2, "end": 1.6, "type": "word", "speaker_id": "speaker_1"}
+            ]
+        }"#,
+    ];
+
+    for provider in ["elevenlabs", "anarlog"] {
+        let finalized = run_until_stop(provider, &unindexed_skipped_diarization_frames);
+        let texts: Vec<&str> = finalized.iter().map(|w| w.text.as_str()).collect();
+        let speakers: Vec<Option<i32>> = finalized.iter().map(|w| w.speaker_index).collect();
+        assert_eq!(
+            texts,
+            vec!["First", " line.", "Second."],
+            "provider={provider}"
+        );
+        assert_eq!(speakers, vec![None, None, Some(1)], "provider={provider}");
+    }
+
+    // Case 4: Indexed commit followed by a backward-revised diarized follow-up that omits
+    // `segment_index` replaces the first commit without duplicating it, while a genuinely
+    // distinct later pending commit still survives through stop.
+    let unindexed_backward_revision_with_later_commit_frames = [
+        r#"{"message_type":"session_started","session_id":"s7","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "segment_index": 0,
+            "text": "Hello.",
+            "words": [
+                {"text": "Hello.", "start": 0.5, "end": 0.9, "type": "word"}
+            ]
+        }"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "segment_index": 1,
+            "text": "Later.",
+            "words": [
+                {"text": "Later.", "start": 1.5, "end": 1.9, "type": "word"}
+            ]
+        }"#,
+        r#"{
+            "message_type": "diarized_transcript",
+            "text": "Hello.",
+            "language_code": "en",
+            "words": [
+                {"text": "Hello.", "start": 0.1, "end": 0.4, "type": "word", "speaker_id": "speaker_0"}
+            ]
+        }"#,
+    ];
+
+    for provider in ["elevenlabs", "anarlog"] {
+        let finalized = run_until_stop(
+            provider,
+            &unindexed_backward_revision_with_later_commit_frames,
+        );
+        let summary: Vec<(&str, i64, i64, Option<i32>)> = finalized
+            .iter()
+            .map(|w| (w.text.as_str(), w.start_ms, w.end_ms, w.speaker_index))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![("Hello.", 100, 400, Some(0)), ("Later.", 1500, 1900, None)],
+            "provider={provider}"
+        );
+    }
 }

@@ -1199,4 +1199,50 @@ mod tests {
             .collect();
         assert_eq!(remaining_texts, [" word-2"]);
     }
+
+    #[test]
+    fn unindexed_final_promotes_earlier_unindexed_pending_commit_and_keeps_later_one() {
+        let mut processor = TranscriptProcessor::new()
+            .with_partial_finalization(false)
+            .with_final_word_stitching(false);
+        let pending_extra = Some(HashMap::from([(
+            PENDING_COMMIT_EXTRA_KEY.to_string(),
+            serde_json::json!(true),
+        )]));
+
+        assert!(
+            processor
+                .process(&stream_response(1, false, pending_extra.clone()))
+                .is_some()
+        );
+        assert!(
+            processor
+                .process(&stream_response(5, false, pending_extra))
+                .is_some()
+        );
+
+        let final_delta = processor
+            .process(&stream_response(3, true, None))
+            .expect("final promotes earlier unindexed pending commit");
+        let emitted: Vec<&str> = final_delta
+            .new_words
+            .iter()
+            .map(|word| word.text.as_str())
+            .collect();
+        assert_eq!(emitted, [" word-1", " word-3"]);
+        let remaining_partials: Vec<&str> = final_delta
+            .partials
+            .iter()
+            .map(|word| word.text.as_str())
+            .collect();
+        assert_eq!(remaining_partials, [" word-5"]);
+
+        let flushed = processor.flush();
+        let flushed_texts: Vec<&str> = flushed
+            .new_words
+            .iter()
+            .map(|word| word.text.as_str())
+            .collect();
+        assert_eq!(flushed_texts, [" word-5"]);
+    }
 }

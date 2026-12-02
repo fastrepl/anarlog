@@ -118,7 +118,7 @@ impl RealtimeSttAdapter for ElevenLabsAdapter {
 
         match msg {
             ElevenLabsMessage::SessionStarted { config, .. } => {
-                self.clear_speaker_merges();
+                self.clear_session_state();
                 if let Some(diarize) = config
                     .as_ref()
                     .and_then(|c| c.get("diarize"))
@@ -188,6 +188,13 @@ impl RealtimeSttAdapter for ElevenLabsAdapter {
                         .is_some()
                 });
                 let is_final = !self.diarize_enabled() || has_speakers;
+                let span_ms = Self::word_span_ms(&words);
+                let correlation_text = Self::correlation_text(&text, &words);
+                let resolved_segment_index = if is_final {
+                    self.correlate_final_segment(segment_index, &correlation_text, span_ms)
+                } else {
+                    Some(self.track_pending_commit(segment_index, &correlation_text, span_ms))
+                };
                 self.build_response(
                     &text,
                     words,
@@ -196,7 +203,7 @@ impl RealtimeSttAdapter for ElevenLabsAdapter {
                     is_final,
                     false,
                     NonFinalKind::PendingCommit,
-                    segment_index,
+                    resolved_segment_index,
                 )
                 .into_iter()
                 .collect()
@@ -210,6 +217,10 @@ impl RealtimeSttAdapter for ElevenLabsAdapter {
                 if text.is_empty() && words.is_empty() {
                     return vec![];
                 }
+                let span_ms = Self::word_span_ms(&words);
+                let correlation_text = Self::correlation_text(&text, &words);
+                let resolved_segment_index =
+                    self.correlate_final_segment(segment_index, &correlation_text, span_ms);
                 self.build_response(
                     &text,
                     words,
@@ -218,7 +229,7 @@ impl RealtimeSttAdapter for ElevenLabsAdapter {
                     true,
                     false,
                     NonFinalKind::ProvisionalPreview,
-                    segment_index,
+                    resolved_segment_index,
                 )
                 .into_iter()
                 .collect()
@@ -365,6 +376,39 @@ impl ElevenLabsAdapter {
             return None;
         }
         Some((start, end))
+    }
+
+    fn correlation_text(text: &str, words: &[ElevenLabsWord]) -> String {
+        if !text.trim().is_empty() {
+            return text.to_string();
+        }
+        words
+            .iter()
+            .filter(|w| {
+                w.word_type.as_deref().is_none_or(|t| t == "word") && !w.text.trim().is_empty()
+            })
+            .map(|w| w.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    fn word_span_ms(words: &[ElevenLabsWord]) -> Option<(i64, i64)> {
+        let mut min_start: Option<i64> = None;
+        let mut max_end: Option<i64> = None;
+        for word in words {
+            if !word.word_type.as_deref().is_none_or(|t| t == "word") || word.text.trim().is_empty()
+            {
+                continue;
+            }
+            let Some((start, end)) = Self::valid_word_span(word) else {
+                continue;
+            };
+            let start_ms = (start * 1000.0).round() as i64;
+            let end_ms = (end * 1000.0).round() as i64;
+            min_start = Some(min_start.map_or(start_ms, |prev| prev.min(start_ms)));
+            max_end = Some(max_end.map_or(end_ms, |prev| prev.max(end_ms)));
+        }
+        min_start.zip(max_end)
     }
 
     #[allow(clippy::too_many_arguments)]

@@ -3,7 +3,7 @@ pub mod error;
 mod language;
 mod live;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
@@ -16,11 +16,49 @@ use serde::Deserialize;
 use super::LanguageSupport;
 
 const MAX_SPEAKER_MERGES: usize = 256;
+const MAX_PENDING_SEGMENTS: usize = 128;
+
+#[derive(Debug, Clone)]
+struct PendingSegmentEntry {
+    segment_index: u64,
+    span_ms: Option<(i64, i64)>,
+    normalized_text: String,
+}
+
+#[derive(Debug, Default)]
+struct PendingSegmentTracker {
+    next_segment_index: u64,
+    pending: VecDeque<PendingSegmentEntry>,
+}
+
+fn normalize_segment_text(text: &str) -> String {
+    let mut out = String::new();
+    let mut in_token = false;
+    for ch in text.chars() {
+        if ch.is_alphanumeric() {
+            if !in_token && !out.is_empty() {
+                out.push(' ');
+            }
+            for lower in ch.to_lowercase() {
+                out.push(lower);
+            }
+            in_token = true;
+        } else {
+            in_token = false;
+        }
+    }
+    out
+}
+
+fn spans_overlap(a: (i64, i64), b: (i64, i64)) -> bool {
+    a.0 <= b.1 && b.0 <= a.1
+}
 
 #[derive(Clone, Default)]
 pub struct ElevenLabsAdapter {
     diarize_enabled: Arc<AtomicBool>,
     speaker_merges: Arc<Mutex<HashMap<String, String>>>,
+    pending_segments: Arc<Mutex<PendingSegmentTracker>>,
 }
 
 impl ElevenLabsAdapter {
@@ -29,6 +67,7 @@ impl ElevenLabsAdapter {
         Self {
             diarize_enabled: Arc::new(AtomicBool::new(Self::supports_live_diarization(resolved))),
             speaker_merges: Arc::new(Mutex::new(HashMap::new())),
+            pending_segments: Arc::new(Mutex::new(PendingSegmentTracker::default())),
         }
     }
 
@@ -40,11 +79,116 @@ impl ElevenLabsAdapter {
         self.diarize_enabled.store(enabled, Ordering::Relaxed);
     }
 
-    pub(super) fn clear_speaker_merges(&self) {
+    pub(super) fn clear_session_state(&self) {
         self.speaker_merges
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clear();
+        let mut tracker = self
+            .pending_segments
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        tracker.next_segment_index = 0;
+        tracker.pending.clear();
+    }
+
+    pub(super) fn track_pending_commit(
+        &self,
+        segment_index: Option<u64>,
+        text: &str,
+        span_ms: Option<(i64, i64)>,
+    ) -> u64 {
+        let mut tracker = self
+            .pending_segments
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let resolved = match segment_index {
+            Some(idx) => {
+                tracker.next_segment_index = tracker.next_segment_index.max(idx.saturating_add(1));
+                idx
+            }
+            None => {
+                let idx = tracker.next_segment_index;
+                tracker.next_segment_index = idx.saturating_add(1);
+                idx
+            }
+        };
+        tracker
+            .pending
+            .retain(|entry| entry.segment_index != resolved);
+        if tracker.pending.len() >= MAX_PENDING_SEGMENTS {
+            tracker.pending.pop_front();
+        }
+        tracker.pending.push_back(PendingSegmentEntry {
+            segment_index: resolved,
+            span_ms,
+            normalized_text: normalize_segment_text(text),
+        });
+        resolved
+    }
+
+    pub(super) fn correlate_final_segment(
+        &self,
+        segment_index: Option<u64>,
+        text: &str,
+        span_ms: Option<(i64, i64)>,
+    ) -> Option<u64> {
+        let mut tracker = self
+            .pending_segments
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(idx) = segment_index {
+            tracker.next_segment_index = tracker.next_segment_index.max(idx.saturating_add(1));
+            tracker.pending.retain(|entry| entry.segment_index > idx);
+            return Some(idx);
+        }
+
+        if tracker.pending.is_empty() {
+            return None;
+        }
+
+        let normalized = normalize_segment_text(text);
+        let matched_pos = (!normalized.is_empty())
+            .then(|| {
+                tracker
+                    .pending
+                    .iter()
+                    .position(|entry| entry.normalized_text == normalized)
+            })
+            .flatten()
+            .or_else(|| {
+                let incoming = span_ms?;
+                tracker.pending.iter().position(|entry| {
+                    entry
+                        .span_ms
+                        .is_some_and(|pending| spans_overlap(pending, incoming))
+                })
+            })
+            .or_else(|| {
+                // A backward timing revision that moved wholly before the earliest pending
+                // commit can only correspond to that earliest pending commit, leaving any
+                // genuinely distinct later pending commits intact.
+                let (_, incoming_end) = span_ms?;
+                let front_start = tracker.pending.front()?.span_ms?.0;
+                (incoming_end <= front_start).then_some(0)
+            });
+
+        if let Some(pos) = matched_pos {
+            let resolved = tracker.pending[pos].segment_index;
+            tracker.pending.drain(..=pos);
+            Some(resolved)
+        } else {
+            if let Some((_, incoming_end)) = span_ms {
+                tracker.pending.retain(|entry| {
+                    entry
+                        .span_ms
+                        .is_some_and(|(pending_start, _)| pending_start > incoming_end)
+                });
+            } else {
+                tracker.pending.clear();
+            }
+            None
+        }
     }
 
     pub(super) fn record_speaker_merge(&self, from_speaker_id: &str, to_speaker_id: &str) {

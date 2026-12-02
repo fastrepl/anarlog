@@ -112,22 +112,10 @@ impl ChannelState {
                 (Some(_), Some(_)) => {
                     remaining_committed.push(pending);
                 }
-                (Some(_), None) => {
+                _ => {
                     if pending.end_ms() <= final_start {
                         pre_committed.extend(pending.words);
                     } else if pending.start_ms() > final_end {
-                        remaining_committed.push(pending);
-                    }
-                }
-                (None, Some(_)) => {
-                    if pending.end_ms() <= final_start {
-                        pre_committed.extend(pending.words);
-                    } else if pending.start_ms() > final_end {
-                        remaining_committed.push(pending);
-                    }
-                }
-                (None, None) => {
-                    if pending.start_ms() > final_end {
                         remaining_committed.push(pending);
                     }
                 }
