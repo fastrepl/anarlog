@@ -99,6 +99,7 @@ pub struct ApplicationView {
     floating_pinned_session: Option<SessionId>,
     automation: Entity<crate::meeting::automation::MeetingAutomation>,
     dictation: Option<Entity<crate::dictation::Dictation>>,
+    _recording_shortcut: Entity<crate::recording_shortcut::RecordingShortcut>,
     product: Option<Entity<ProductPane>>,
     pending_product: Option<PendingProduct>,
     startup_error: Option<String>,
@@ -210,6 +211,8 @@ impl ApplicationView {
                     this.main_window_active = active;
                     if active {
                         this.floating_pinned_session = None;
+                    } else if let Some(product) = &this.product {
+                        product.update(cx, |product, cx| product.cancel_shortcut_capture(cx));
                     }
                     this.sync_floating_bar(cx);
                 }
@@ -305,6 +308,8 @@ impl ApplicationView {
         subscriptions.push(lock::install(&runtime, window, cx));
         startup::install(&runtime, cx);
         subscriptions.push(cx.observe_global::<startup::StartupGate>(|_, cx| cx.notify()));
+        let recording_shortcut =
+            crate::recording_shortcut::RecordingShortcut::install(runtime.clone(), cx);
         let dictation = match crate::dictation::Dictation::install(runtime.clone(), cx) {
             Ok(dictation) => {
                 subscriptions.push(cx.subscribe(&dictation, |this, _, failed, cx| {
@@ -651,6 +656,7 @@ impl ApplicationView {
             floating_pinned_session: None,
             automation,
             dictation,
+            _recording_shortcut: recording_shortcut,
             product: None,
             pending_product: None,
             startup_error: None,
