@@ -9,7 +9,7 @@ use rodio::Player;
 
 use super::model::failure;
 
-pub const RATES: [f32; 7] = [0.5, 0.75, 1., 1.25, 1.5, 1.75, 2.];
+pub const RATES: [f32; 9] = [0.5, 0.75, 1., 1.25, 1.5, 1.75, 2., 2.5, 3.];
 const MAX_PEAKS: usize = 4096;
 
 pub(crate) struct Centered<S>(pub S);
@@ -327,4 +327,50 @@ pub fn decode_waveform(path: &std::path::Path) -> Result<(Arc<[[f32; 2]]>, Durat
         peaks.into(),
         Duration::from_secs_f64(frames as f64 / rate as f64),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn wait_for_revision(playback: &Playback, previous: u64) -> Snapshot {
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        loop {
+            let snapshot = playback.snapshot();
+            if snapshot.revision > previous {
+                return snapshot;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for playback revision past {previous}"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn playback_applies_all_supported_rates_through_3x_and_rejects_unsupported() {
+        let playback = Playback::spawn().unwrap();
+        assert_eq!(playback.snapshot().rate, 1.);
+
+        for rate in RATES {
+            let previous = playback.snapshot().revision;
+            playback.send(Command::Rate(rate)).unwrap();
+            let snapshot = wait_for_revision(&playback, previous);
+            assert_eq!(snapshot.rate, rate);
+            assert!(snapshot.error.is_none());
+        }
+
+        let previous = playback.snapshot().revision;
+        playback.send(Command::Rate(4.)).unwrap();
+        let snapshot = wait_for_revision(&playback, previous);
+        assert_eq!(snapshot.rate, 3.);
+        assert!(snapshot.error.is_some());
+
+        let (mixer, _source) =
+            rodio::mixer::mixer(NonZeroU16::MIN, NonZeroU32::new(16_000).unwrap());
+        let player = Player::connect_new(&mixer);
+        player.set_speed(3.);
+        assert_eq!(player.speed(), 3.);
+    }
 }

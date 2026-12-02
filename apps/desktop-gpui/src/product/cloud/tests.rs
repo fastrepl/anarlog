@@ -18,7 +18,7 @@ use super::{
     ChannelStore, CloudHost, CloudServices, ConflictDecision, SecretNames, ShareCommand,
     auth::{Auth, SecureStore, ShippingSession},
     sharing::validate_document,
-    transport::{CloudConfig, Transport},
+    transport::{CloudConfig, SESSION_EXPIRED, Transport},
 };
 use crate::product::{
     services::{Action, Mutation, ProductServices, RequestGate, Scope, Surface},
@@ -897,6 +897,194 @@ async fn transport_does_not_follow_redirects_with_credentials() {
         .unwrap();
     assert!(Transport::checked(response).is_err());
     assert!(second.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn transport_reports_http_status_instead_of_malformed_json_for_non_json_error_responses() {
+    let server = MockServer::start().await;
+    let transport = Transport::new(config(&server, "transport-errors")).unwrap();
+
+    let error_cases = [
+        (
+            "/err-401-text",
+            401u16,
+            "text/plain",
+            "Unauthorized",
+            SESSION_EXPIRED,
+        ),
+        (
+            "/err-502-html",
+            502,
+            "text/html",
+            "<html><title>502 Bad Gateway</title></html>",
+            "Cloud service returned HTTP 502 Bad Gateway",
+        ),
+        (
+            "/err-503-text",
+            503,
+            "text/plain",
+            "Service Unavailable",
+            "Cloud service returned HTTP 503 Service Unavailable",
+        ),
+        (
+            "/err-404-empty",
+            404,
+            "text/plain",
+            "",
+            "Cloud service returned HTTP 404 Not Found",
+        ),
+        (
+            "/err-403-text",
+            403,
+            "text/plain",
+            "Forbidden",
+            "This account does not have permission",
+        ),
+    ];
+
+    for (route, status, content_type, body, expected) in error_cases {
+        Mock::given(method("GET"))
+            .and(path(route))
+            .respond_with(ResponseTemplate::new(status).set_body_raw(body, content_type))
+            .mount(&server)
+            .await;
+
+        let url = format!("{}{route}", server.uri()).parse().unwrap();
+        let response = transport
+            .send(reqwest::Method::GET, url, None, None, &[])
+            .await
+            .unwrap_or_else(|err| panic!("route {route} should not fail JSON parsing: {err}"));
+        let err = Transport::checked(response).unwrap_err();
+        assert_eq!(err.to_string(), expected, "route {route}");
+        assert_ne!(
+            err.to_string(),
+            "Malformed cloud response",
+            "route {route} must not report malformed JSON"
+        );
+    }
+
+    // Empty 204 and empty 200 success responses resolve cleanly to Value::Null.
+    for (route, status) in [("/ok-204", 204u16), ("/ok-200-empty", 200)] {
+        Mock::given(method("GET"))
+            .and(path(route))
+            .respond_with(ResponseTemplate::new(status))
+            .mount(&server)
+            .await;
+        let url = format!("{}{route}", server.uri()).parse().unwrap();
+        let response = transport
+            .send(reqwest::Method::GET, url, None, None, &[])
+            .await
+            .unwrap();
+        assert_eq!(Transport::checked(response).unwrap(), Value::Null);
+    }
+
+    // A 200 OK response with non-JSON HTML still reports a malformed cloud response.
+    Mock::given(method("GET"))
+        .and(path("/ok-200-html"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_raw("<html>unexpected</html>", "text/html"),
+        )
+        .mount(&server)
+        .await;
+    let url = format!("{}/ok-200-html", server.uri()).parse().unwrap();
+    let err = transport
+        .send(reqwest::Method::GET, url, None, None, &[])
+        .await
+        .err()
+        .expect("200 HTML response must fail JSON parsing");
+    assert_eq!(err.to_string(), "Malformed cloud response");
+}
+
+#[tokio::test]
+async fn transport_preserves_json_error_reasons_and_auth_expiry_codes() {
+    let server = MockServer::start().await;
+    let transport = Transport::new(config(&server, "transport-json-errors")).unwrap();
+
+    let send_get = |route: &str| {
+        let transport = transport.clone();
+        let url: reqwest::Url = format!("{}{route}", server.uri()).parse().unwrap();
+        async move {
+            transport
+                .send(reqwest::Method::GET, url, None, None, &[])
+                .await
+                .unwrap()
+        }
+    };
+
+    Mock::given(method("GET"))
+        .and(path("/rpc-seat-limit"))
+        .respond_with(
+            ResponseTemplate::new(400)
+                .set_body_json(json!({"message": "Workspace seat limit reached"})),
+        )
+        .mount(&server)
+        .await;
+    assert_eq!(
+        Transport::checked_reason(send_get("/rpc-seat-limit").await)
+            .unwrap_err()
+            .to_string(),
+        "Workspace seat limit reached"
+    );
+    assert_eq!(
+        Transport::checked(send_get("/rpc-seat-limit").await)
+            .unwrap_err()
+            .to_string(),
+        "Cloud service returned HTTP 400 Bad Request"
+    );
+
+    Mock::given(method("GET"))
+        .and(path("/rpc-forbidden-reason"))
+        .respond_with(
+            ResponseTemplate::new(403).set_body_json(json!({"message": "Only admins can invite"})),
+        )
+        .mount(&server)
+        .await;
+    assert_eq!(
+        Transport::checked_reason(send_get("/rpc-forbidden-reason").await)
+            .unwrap_err()
+            .to_string(),
+        "Only admins can invite"
+    );
+    assert_eq!(
+        Transport::checked(send_get("/rpc-forbidden-reason").await)
+            .unwrap_err()
+            .to_string(),
+        "This account does not have permission"
+    );
+
+    for (route, status, body) in [
+        (
+            "/auth-invalid-grant",
+            400u16,
+            json!({"error": "invalid_grant", "error_description": "Invalid Refresh Token"}),
+        ),
+        (
+            "/auth-token-not-found",
+            400,
+            json!({"code": 400, "error_code": "refresh_token_not_found", "msg": "Not found"}),
+        ),
+        ("/auth-401-json", 401, json!({"message": "JWT expired"})),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(route))
+            .respond_with(ResponseTemplate::new(status).set_body_json(body))
+            .mount(&server)
+            .await;
+        assert_eq!(
+            Transport::checked(send_get(route).await)
+                .unwrap_err()
+                .to_string(),
+            SESSION_EXPIRED,
+            "checked {route}"
+        );
+        assert_eq!(
+            Transport::checked_reason(send_get(route).await)
+                .unwrap_err()
+                .to_string(),
+            SESSION_EXPIRED,
+            "checked_reason {route}"
+        );
+    }
 }
 
 #[tokio::test]

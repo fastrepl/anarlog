@@ -265,7 +265,9 @@ impl CloudServices {
         self.worker(move |this, _, lease| {
             Box::pin(async move {
                 let account = super::account(&lease)?.to_owned();
-                this.core.auth.lease(&account, true).await.map(|_| ())
+                this.core.auth.lease(&account, true).await?;
+                this.core.notify_refresh_reset(true);
+                Ok(())
             })
         })
     }
