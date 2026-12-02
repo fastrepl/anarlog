@@ -300,7 +300,7 @@ pub async fn fetch_models(
                 let Some(body) = get_json(&url, &headers).await else {
                     return Vec::new();
                 };
-                parse_openai_like_models(&body, None)
+                parse_openai_like_models(&body, Some(is_custom_chat_item))
             }
             _ => {
                 let (false, Some(key)) = (trimmed_base.is_empty(), trimmed_key) else {
@@ -911,6 +911,47 @@ fn is_mistral_chat_item(id: &str, item: &Value) -> bool {
         return flag;
     }
     !is_vertex_non_chat_id(id)
+}
+
+fn is_custom_chat_item(_id: &str, item: &Value) -> bool {
+    if item
+        .get("capabilities")
+        .and_then(|caps| caps.get("completion_chat"))
+        .and_then(Value::as_bool)
+        == Some(false)
+    {
+        return false;
+    }
+    for field in ["type", "mode"] {
+        if let Some(kind) = item
+            .get(field)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            && matches!(
+                kind.to_ascii_lowercase().as_str(),
+                "embedding"
+                    | "embeddings"
+                    | "audio"
+                    | "audio_transcription"
+                    | "audio_speech"
+                    | "transcription"
+                    | "stt"
+                    | "speech"
+                    | "tts"
+                    | "image"
+                    | "image_generation"
+                    | "moderation"
+                    | "rerank"
+                    | "reranking"
+                    | "video"
+                    | "video_generation"
+            )
+        {
+            return false;
+        }
+    }
+    true
 }
 
 fn is_together_chat_item(id: &str, item: &Value) -> bool {
@@ -2030,12 +2071,17 @@ mod tests {
             "keyless custom gateway requests must not send an Authorization header"
         );
 
-        // 3. Top-level array response (objects + strings) and `/chat/completions` base normalization.
+        // 3. Top-level array response (objects + strings), `/chat/completions` base normalization,
+        //    and filtering explicitly non-chat typed entries while keeping untyped aliases.
         let array_server = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path("/v1/models"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
                 { "id": "openai/gpt-4.1" },
+                { "id": "local/chat-model", "type": "chat" },
+                { "id": "nomic-embed", "type": "embedding" },
+                { "id": "whisper-gateway", "mode": "audio_transcription" },
+                { "id": "no-chat-cap", "capabilities": { "completion_chat": false } },
                 "magpie/fast-route"
             ])))
             .expect(1)
@@ -2056,6 +2102,10 @@ mod tests {
                 ModelEntry {
                     id: "openai/gpt-4.1".into(),
                     label: "openai/gpt-4.1".into(),
+                },
+                ModelEntry {
+                    id: "local/chat-model".into(),
+                    label: "local/chat-model".into(),
                 },
                 ModelEntry {
                     id: "magpie/fast-route".into(),

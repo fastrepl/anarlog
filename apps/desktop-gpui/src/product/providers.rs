@@ -459,6 +459,7 @@ enum Saved {
 #[derive(Clone, Default)]
 struct FetchedModels {
     signature: String,
+    request_id: u64,
     models: Vec<super::provider_models::ModelEntry>,
     loading: bool,
     loaded: bool,
@@ -494,6 +495,7 @@ pub struct ProviderView {
     dirty_choice: bool,
     dirty_card: bool,
     fetched_models: std::collections::HashMap<(ProviderKind, String), FetchedModels>,
+    discovery_seq: u64,
     secret_revisions: std::collections::HashMap<(ProviderKind, String), u64>,
     generation: u64,
     operation: Option<Operation>,
@@ -588,6 +590,7 @@ impl ProviderView {
             dirty_choice: false,
             dirty_card: false,
             fetched_models: std::collections::HashMap::new(),
+            discovery_seq: 0,
             secret_revisions: std::collections::HashMap::new(),
             generation: 0,
             operation: None,
@@ -857,12 +860,52 @@ impl ProviderView {
         cx.notify();
     }
 
+    fn discovery_signature(&self, provider: &str, cx: &gpui::App) -> String {
+        let base_url = if provider == "anarlog" {
+            self.services.api_url.clone()
+        } else {
+            self.stored_base(provider)
+        };
+        let key_marker = self
+            .snapshot
+            .as_ref()
+            .and_then(|snapshot| {
+                snapshot
+                    .values
+                    .get(&format!("ai_provider:{}:{provider}", self.kind.key()))
+            })
+            .cloned()
+            .unwrap_or_default();
+        let cloud_paid = super::account::is_paid(cx);
+        let secret_rev = self
+            .secret_revisions
+            .get(&(self.kind, provider.to_owned()))
+            .copied()
+            .unwrap_or(0);
+        if secret_rev == 0 {
+            format!("{base_url}|{key_marker}|{cloud_paid}")
+        } else {
+            format!("{base_url}|{key_marker}|{cloud_paid}|{secret_rev}")
+        }
+    }
+
+    fn has_fresh_models(&self, provider: &str, cx: &gpui::App) -> bool {
+        if !super::provider_models::supports_live_models(self.kind, provider) {
+            return true;
+        }
+        let signature = self.discovery_signature(provider, cx);
+        self.fetched_models
+            .get(&(self.kind, provider.to_owned()))
+            .is_some_and(|slot| slot.loaded && slot.signature == signature)
+    }
+
     /// The model `provider` starts with: its last model this session if still offered (or custom /
     /// restored without catalog provenance), else the first one offered, else its default
     /// (`getPreferredProviderModel` and `getDefaultSttModel`).
     fn next_model(&self, provider: &str, cx: &gpui::App) -> String {
         let models = self.models(provider, cx);
-        let allow_unlisted = models.is_empty()
+        let allow_unlisted = self.has_fresh_models(provider, cx)
+            && models.is_empty()
             && (self.kind == ProviderKind::Llm || matches!(provider, "custom" | "nvidia"));
         self.remembered
             .get(&(self.kind, provider.to_owned()))
@@ -918,17 +961,7 @@ impl ProviderView {
                     .filter(|key| !key.is_empty())
                     .map(str::to_owned)
             });
-        let cloud_paid = super::account::is_paid(cx);
-        let secret_rev = self
-            .secret_revisions
-            .get(&(kind, provider.clone()))
-            .copied()
-            .unwrap_or(0);
-        let signature = if secret_rev == 0 {
-            format!("{base_url}|{key_marker}|{cloud_paid}")
-        } else {
-            format!("{base_url}|{key_marker}|{cloud_paid}|{secret_rev}")
-        };
+        let signature = self.discovery_signature(&provider, cx);
         if let Some(existing) = self.fetched_models.get(&(kind, provider.clone()))
             && !force
             && existing.signature == signature
@@ -936,6 +969,8 @@ impl ProviderView {
         {
             return;
         }
+        self.discovery_seq = self.discovery_seq.wrapping_add(1);
+        let request_id = self.discovery_seq;
         let entry = self
             .fetched_models
             .entry((kind, provider.clone()))
@@ -945,6 +980,7 @@ impl ProviderView {
             entry.loaded = false;
         }
         entry.signature = signature.clone();
+        entry.request_id = request_id;
         entry.loading = true;
 
         let services = self.services.clone();
@@ -995,6 +1031,7 @@ impl ProviderView {
             let _ = this.update(cx, |this, cx| {
                 if let Some(slot) = this.fetched_models.get_mut(&(kind, provider.clone()))
                     && slot.signature == signature
+                    && slot.request_id == request_id
                 {
                     slot.loading = false;
                     slot.loaded = true;
@@ -1014,6 +1051,7 @@ impl ProviderView {
         provider: &str,
         cx: &gpui::App,
     ) -> Vec<(String, String, Option<SharedString>)> {
+        let signature = self.discovery_signature(provider, cx);
         match self.kind {
             ProviderKind::Stt => {
                 let mut entries =
@@ -1021,6 +1059,7 @@ impl ProviderView {
                 if let Some(fetched) = self
                     .fetched_models
                     .get(&(ProviderKind::Stt, provider.to_owned()))
+                    .filter(|slot| slot.signature == signature)
                 {
                     for candidate in &fetched.models {
                         if !entries.iter().any(|existing| existing.id == candidate.id) {
@@ -1057,7 +1096,7 @@ impl ProviderView {
                 let entries = self
                     .fetched_models
                     .get(&(ProviderKind::Llm, provider.to_owned()))
-                    .filter(|slot| !slot.models.is_empty())
+                    .filter(|slot| slot.signature == signature && !slot.models.is_empty())
                     .map(|slot| slot.models.clone())
                     .unwrap_or_else(|| {
                         super::provider_models::fallback_models(ProviderKind::Llm, provider)
@@ -2273,10 +2312,14 @@ mod tests {
 
         // 1. Catalog selection keeps provenance across tab switches and drops retired presets.
         fixture.view.update(cx, |view, cx| {
+            let signature = view.discovery_signature("lmstudio", cx);
+            view.discovery_seq = view.discovery_seq.wrapping_add(1);
+            let request_id = view.discovery_seq;
             view.fetched_models.insert(
                 (ProviderKind::Llm, "lmstudio".into()),
                 FetchedModels {
-                    signature: String::new(),
+                    signature,
+                    request_id,
                     models: vec![crate::product::provider_models::ModelEntry {
                         id: "old-preset".into(),
                         label: "old-preset".into(),
@@ -2302,11 +2345,15 @@ mod tests {
             .view
             .update(cx, |view, cx| view.select_kind(ProviderKind::Llm, cx));
         fixture.settle(cx);
-        fixture.view.update(cx, |view, _| {
+        fixture.view.update(cx, |view, cx| {
+            let signature = view.discovery_signature("lmstudio", cx);
+            view.discovery_seq = view.discovery_seq.wrapping_add(1);
+            let request_id = view.discovery_seq;
             view.fetched_models.insert(
                 (ProviderKind::Llm, "lmstudio".into()),
                 FetchedModels {
-                    signature: String::new(),
+                    signature,
+                    request_id,
                     models: vec![crate::product::provider_models::ModelEntry {
                         id: "new-preset".into(),
                         label: "new-preset".into(),
@@ -2343,10 +2390,14 @@ mod tests {
         }
         reopened.update(cx, |view, cx| {
             view.select_kind(ProviderKind::Llm, cx);
+            let signature = view.discovery_signature("lmstudio", cx);
+            view.discovery_seq = view.discovery_seq.wrapping_add(1);
+            let request_id = view.discovery_seq;
             view.fetched_models.insert(
                 (ProviderKind::Llm, "lmstudio".into()),
                 FetchedModels {
-                    signature: String::new(),
+                    signature,
+                    request_id,
                     models: vec![crate::product::provider_models::ModelEntry {
                         id: "new-preset".into(),
                         label: "new-preset".into(),
@@ -2880,6 +2931,7 @@ mod tests {
                 (ProviderKind::Llm, "openai".into()),
                 FetchedModels {
                     signature: format!("https://one.example/v1|{raw_one}|false"),
+                    request_id: 0,
                     models: vec![crate::product::provider_models::ModelEntry {
                         id: "stale-model".into(),
                         label: "stale-model".into(),
@@ -3112,6 +3164,19 @@ mod tests {
                 ))
                 .mount(&keyed)
                 .await;
+            wiremock::Mock::given(wiremock::matchers::method("GET"))
+                .and(wiremock::matchers::path("/openai/v1/models"))
+                .and(wiremock::matchers::header(
+                    "authorization",
+                    "Bearer gw-key-2",
+                ))
+                .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(
+                    serde_json::json!({
+                        "data": [{ "id": "tenant-b/chat" }]
+                    }),
+                ))
+                .mount(&keyed)
+                .await;
 
             let fallback = wiremock::MockServer::start().await;
             wiremock::Mock::given(wiremock::matchers::method("GET"))
@@ -3204,6 +3269,36 @@ mod tests {
             "anthropic/claude-sonnet-4"
         );
 
+        // Rekeying an inactive Custom gateway invalidates the old catalog so picking Custom again
+        // does not auto-save the previous key's catalog model before the new catalog loads.
+        fixture.pick("google_vertex_ai", cx);
+        fixture.view.update(cx, |view, cx| {
+            view.expanded = Some("custom");
+            view.secret
+                .update(cx, |input, cx| input.set_text("gw-key-2".into(), cx));
+            view.save_provider(cx);
+        });
+        fixture.settle(cx);
+        assert!(
+            fixture
+                .view
+                .read_with(cx, |view, cx| view.models("custom", cx).is_empty()),
+            "stale catalog from previous key must not be offered after rekeying"
+        );
+        fixture.pick("custom", cx);
+        assert_ne!(
+            fixture.setting("current_llm_model").unwrap(),
+            "anthropic/claude-sonnet-4"
+        );
+        wait_custom_discovery(&fixture, cx);
+        let rekeyed_ids: Vec<String> = fixture.view.read_with(cx, |view, cx| {
+            view.models("custom", cx)
+                .into_iter()
+                .map(|(id, ..)| id)
+                .collect()
+        });
+        assert_eq!(rekeyed_ids, vec!["tenant-b/chat"]);
+
         fixture.view.update(cx, |view, cx| {
             view.manual_model = true;
             view.model.update(cx, |input, cx| {
@@ -3216,6 +3311,23 @@ mod tests {
             fixture.setting("current_llm_model").unwrap(),
             "magpie/unlisted-route"
         );
+
+        // Switching away and rekeying preserves an explicitly entered manual custom model ID.
+        fixture.pick("google_vertex_ai", cx);
+        fixture.view.update(cx, |view, cx| {
+            view.expanded = Some("custom");
+            view.secret
+                .update(cx, |input, cx| input.set_text("gw-key".into(), cx));
+            view.save_provider(cx);
+        });
+        fixture.settle(cx);
+        fixture.pick("custom", cx);
+        fixture.settle(cx);
+        assert_eq!(
+            fixture.setting("current_llm_model").unwrap(),
+            "magpie/unlisted-route"
+        );
+        wait_custom_discovery(&fixture, cx);
 
         // 3. When `/models` returns 404 or malformed JSON, models clear and manual entry works.
         for (suffix, manual_model) in [
