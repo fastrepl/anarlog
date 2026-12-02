@@ -184,8 +184,10 @@ pub(crate) fn render_transcript_segments_ungrouped(
         self_human_id: None,
         human_name_by_id: humans
             .iter()
-            .cloned()
-            .map(|human| (human.human_id, human.name))
+            .filter_map(|human| {
+                let name = human.name.trim();
+                (!name.is_empty()).then(|| (human.human_id.clone(), name.to_owned()))
+            })
             .collect::<HashMap<_, _>>(),
     };
     let mut labeler = SpeakerLabeler::from_segments(&all_segments, Some(&ctx), None);
@@ -206,10 +208,22 @@ pub(crate) fn render_transcript_segments_ungrouped(
                 return None;
             }
 
+            let speaker_label = if let Some(id) = segment.key.speaker_human_id.as_deref() {
+                ctx.human_name_by_id.get(id).cloned().unwrap_or_else(|| {
+                    if self_human_id.as_deref() == Some(id) {
+                        "You".to_string()
+                    } else {
+                        id.to_owned()
+                    }
+                })
+            } else {
+                render_speaker_label(&segment.key, Some(&ctx), Some(&mut labeler))
+            };
+
             Some(RenderedTranscriptSegment {
                 provisional_speaker: None,
                 id: stable_segment_id(&segment.key, &words),
-                speaker_label: render_speaker_label(&segment.key, Some(&ctx), Some(&mut labeler)),
+                speaker_label,
                 start_ms: first.start_ms,
                 end_ms: last.end_ms,
                 text,
@@ -765,5 +779,41 @@ mod tests {
         assert_eq!(segments[0].start_ms, 0);
         assert_eq!(segments[1].text, "later");
         assert_eq!(segments[1].start_ms, 100);
+    }
+
+    #[test]
+    fn falls_back_to_you_when_assigned_or_isolated_self_has_blank_name() {
+        let context = crate::SpeakerContext {
+            intervals: vec![crate::SpeakerContextInterval {
+                start_ms: 0,
+                end_ms: 500,
+                active_call: true,
+                calendar_call: false,
+                mic_isolated: Some(true),
+                shared_microphone: false,
+                title: String::new(),
+                self_names: vec![],
+                participants: vec![],
+            }],
+            meetings: vec![],
+        };
+        let segments = render_transcript_segments(RenderTranscriptRequest {
+            speaker_context: Some(context),
+            preview: None,
+            transcripts: vec![RenderTranscriptInput {
+                started_at: Some(0),
+                words: vec![word("w1", " hello", 10, 100, 0)],
+                assignments: vec![],
+            }],
+            participant_human_ids: vec![],
+            self_human_id: Some("self-id".to_string()),
+            humans: vec![RenderTranscriptHuman {
+                human_id: "self-id".to_string(),
+                name: "   ".to_string(),
+            }],
+        });
+
+        assert_eq!(segments.len(), 1);
+        assert_eq!(segments[0].speaker_label, "You");
     }
 }

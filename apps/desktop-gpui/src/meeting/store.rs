@@ -18,6 +18,7 @@ pub struct TranscriptStore(pub RuntimeHandle);
 pub struct SessionTranscript {
     pub segments: Vec<Arc<RenderedTranscriptSegment>>,
     pub transcripts: Vec<Transcript>,
+    pub self_identity: super::speaker::SelfIdentity,
 }
 
 #[derive(Clone)]
@@ -54,29 +55,53 @@ impl TranscriptStore {
     ) -> Result<Reply<SessionTranscript>> {
         self.0.read(cancel, move |services| async move {
             let rows = services.executor.execute(
-                "SELECT id FROM transcripts WHERE session_id = ? AND deleted_at IS NULL AND EXISTS (SELECT 1 FROM sessions WHERE id = transcripts.session_id AND deleted_at IS NULL AND (locked = 0 OR id IN (SELECT value FROM json_each(?)))) ORDER BY started_at_ms, created_at, id".into(),
+                "SELECT id, source FROM transcripts WHERE session_id = ? AND deleted_at IS NULL AND EXISTS (SELECT 1 FROM sessions WHERE id = transcripts.session_id AND deleted_at IS NULL AND (locked = 0 OR id IN (SELECT value FROM json_each(?)))) ORDER BY started_at_ms, created_at, id".into(),
                 vec![json!(session), super::access::param()],
             ).await.map_err(failure)?;
             let mut transcripts = Vec::new();
+            let mut all_imported = !rows.is_empty();
             for row in rows {
                 let id = string(&row, "id")?;
+                all_imported &= super::speaker::is_imported_source(row["source"].as_str());
                 transcripts.push(load(&services, id.into()).await?);
             }
+            let self_identity = super::speaker::load_self_identity(&services).await?;
+            let speaker_context =
+                super::speaker::load_session_speaker_context(&services, &session.0).await?;
+            let participant_rows = services.executor.execute(
+                "SELECT DISTINCT human_id FROM session_participants WHERE session_id = ? AND deleted_at IS NULL AND human_id <> '' AND source <> 'excluded'".into(),
+                vec![json!(session)],
+            ).await.map_err(failure)?;
+            let participant_human_ids = participant_rows
+                .into_iter()
+                .filter_map(|row| row["human_id"].as_str().map(str::to_owned))
+                .collect();
             let humans = services.executor.execute(
                 "SELECT DISTINCT h.id AS human_id, h.name FROM humans h WHERE h.deleted_at IS NULL AND (EXISTS (SELECT 1 FROM session_participants p WHERE p.session_id = ? AND p.human_id = h.id AND p.deleted_at IS NULL) OR EXISTS (SELECT 1 FROM transcripts t, json_each(t.speaker_hints_json) j WHERE t.session_id = ? AND t.deleted_at IS NULL AND json_valid(j.value) AND json_valid(json_extract(j.value, '$.value')) AND json_extract(json_extract(j.value, '$.value'), '$.human_id') = h.id))".into(),
                 vec![json!(session), json!(session)],
             ).await.map_err(failure)?;
-            let humans = humans.into_iter().map(|row| serde_json::from_value::<RenderTranscriptHuman>(row).map_err(failure)).collect::<Result<Vec<_>>>()?;
+            let mut humans = humans.into_iter().map(|row| serde_json::from_value::<RenderTranscriptHuman>(row).map_err(failure)).collect::<Result<Vec<_>>>()?;
+            if let Some(self_human) = self_identity.render_human()
+                && !humans.iter().any(|human| human.human_id == self_human.human_id)
+            {
+                humans.push(self_human);
+            }
             let inputs = transcripts.iter().map(Transcript::render_input).collect::<Result<Vec<_>>>()?;
-            let segments = anlg_transcript::render_transcript_segments(RenderTranscriptRequest {
-                speaker_context: None,
-                preview: None,
-                transcripts: inputs,
-                participant_human_ids: Vec::new(),
-                self_human_id: None,
-                humans,
-            }).into_iter().map(Arc::new).collect();
-            Ok(SessionTranscript { segments, transcripts })
+            let segments = super::speaker::render_transcript_segments(
+                RenderTranscriptRequest {
+                    speaker_context,
+                    preview: None,
+                    transcripts: inputs,
+                    participant_human_ids,
+                    self_human_id: self_identity.human_id.clone(),
+                    humans,
+                },
+                !all_imported,
+            )
+            .into_iter()
+            .map(Arc::new)
+            .collect();
+            Ok(SessionTranscript { segments, transcripts, self_identity })
         })
     }
 
@@ -166,8 +191,25 @@ impl TranscriptStore {
     }
 
     pub fn assign(&self, assignment: SpeakerAssignment) -> Result<Reply<()>> {
-        self.mutate(assignment.transcript_id.clone(), move |snapshot| {
-            apply_assignment(snapshot, &assignment)
+        self.0.submit(move |services| async move {
+            for _ in 0..5 {
+                let mut snapshot = load(&services, assignment.transcript_id.clone()).await?;
+                let self_identity = super::speaker::load_self_identity(&services).await?;
+                let (speaker_context, default_direct_mic_self) =
+                    load_transcript_render_context(&services, &assignment.transcript_id).await?;
+                apply_assignment(
+                    &mut snapshot,
+                    &assignment,
+                    speaker_context,
+                    &self_identity,
+                    default_direct_mic_self,
+                )?;
+                match save(&services, snapshot).await {
+                    Err(ServiceError::Conflict) => continue,
+                    result => return result,
+                }
+            }
+            Err(ServiceError::Conflict)
         })
     }
 
@@ -275,7 +317,7 @@ impl TranscriptStore {
                 return Err(ServiceError::Conflict);
             }
             let rows = services.executor.execute(
-                "SELECT id FROM transcripts WHERE session_id = ? AND deleted_at IS NULL ORDER BY started_at_ms, created_at, id".into(),
+                "SELECT id, source FROM transcripts WHERE session_id = ? AND deleted_at IS NULL ORDER BY started_at_ms, created_at, id".into(),
                 vec![json!(session)],
             ).await.map_err(failure)?;
             if !assignments.iter().all(|assignment| rows.iter().any(|row| row["id"].as_str() == Some(&assignment.transcript_id))) {
@@ -294,6 +336,21 @@ impl TranscriptStore {
             let has_unnumbered_all = assignments
                 .iter()
                 .any(|assignment| matches!(assignment.scope, SpeakerScope::AllUnnumbered { .. }));
+            let all_imported = !rows.is_empty()
+                && rows
+                    .iter()
+                    .all(|row| super::speaker::is_imported_source(row["source"].as_str()));
+            let default_direct_mic_self = !all_imported;
+            let self_identity = if has_unnumbered_all || previous_human.is_some() {
+                super::speaker::load_self_identity(&services).await?
+            } else {
+                super::speaker::SelfIdentity::default()
+            };
+            let speaker_context = if has_unnumbered_all || previous_human.is_some() {
+                super::speaker::load_session_speaker_context(&services, &session.0).await?
+            } else {
+                None
+            };
             let mut snapshots = Vec::with_capacity(rows.len());
             for row in rows {
                 let id: Arc<str> = string(&row, "id")?.into();
@@ -320,22 +377,30 @@ impl TranscriptStore {
                     "SELECT DISTINCT h.id AS human_id, h.name FROM humans h WHERE h.deleted_at IS NULL AND (EXISTS (SELECT 1 FROM session_participants p WHERE p.session_id = ? AND p.human_id = h.id AND p.deleted_at IS NULL) OR h.id IN (SELECT value FROM json_each(?)))".into(),
                     vec![json!(session), json!(hint_ids_json)],
                 ).await.map_err(failure)?;
-                let humans = human_rows
+                let mut humans = human_rows
                     .into_iter()
                     .map(|row| serde_json::from_value::<RenderTranscriptHuman>(row).map_err(failure))
                     .collect::<Result<Vec<_>>>()?;
+                if let Some(self_human) = self_identity.render_human()
+                    && !humans.iter().any(|human| human.human_id == self_human.human_id)
+                {
+                    humans.push(self_human);
+                }
                 let inputs = snapshots
                     .iter()
                     .map(Transcript::render_input)
                     .collect::<Result<Vec<_>>>()?;
-                Some(anlg_transcript::render_transcript_segments(RenderTranscriptRequest {
-                    speaker_context: None,
-                    preview: None,
-                    transcripts: inputs,
-                    participant_human_ids: Vec::new(),
-                    self_human_id: None,
-                    humans,
-                }))
+                Some(super::speaker::render_transcript_segments(
+                    RenderTranscriptRequest {
+                        speaker_context: speaker_context.clone(),
+                        preview: None,
+                        transcripts: inputs,
+                        participant_human_ids: Vec::new(),
+                        self_human_id: self_identity.human_id.clone(),
+                        humans,
+                    },
+                    default_direct_mic_self,
+                ))
             } else {
                 None
             };
@@ -375,21 +440,42 @@ impl TranscriptStore {
                         })
                         .collect();
                     for assignment in &resolved {
-                        apply_assignment(snapshot, assignment)?;
+                        apply_assignment(
+                            snapshot,
+                            assignment,
+                            speaker_context.clone(),
+                            &self_identity,
+                            default_direct_mic_self,
+                        )?;
                     }
                 } else if let Some(previous) = &previous_human {
-                    let rendered = anlg_transcript::render_transcript_segments(RenderTranscriptRequest {
-                        transcripts: vec![snapshot.render_input()?], speaker_context: None, preview: None,
-                        participant_human_ids: Vec::new(), self_human_id: None, humans: Vec::new(),
-                    });
+                    let rendered = super::speaker::render_transcript_segments(
+                        RenderTranscriptRequest {
+                            transcripts: vec![snapshot.render_input()?],
+                            speaker_context: speaker_context.clone(),
+                            preview: None,
+                            participant_human_ids: Vec::new(),
+                            self_human_id: self_identity.human_id.clone(),
+                            humans: self_identity.render_human().into_iter().collect(),
+                        },
+                        default_direct_mic_self,
+                    );
                     let ids: Vec<String> = rendered.into_iter()
                         .filter(|segment| segment.key.speaker_human_id.as_ref() == Some(previous))
                         .flat_map(|segment| segment.words.into_iter().filter_map(|word| word.id)).collect();
                     let Some(anchor) = ids.first().cloned() else { continue };
-                    apply_assignment(snapshot, &SpeakerAssignment {
-                        transcript_id: id, anchor, human_id: human_id.clone(),
-                        scope: SpeakerScope::Segment { word_ids: ids },
-                    })?;
+                    apply_assignment(
+                        snapshot,
+                        &SpeakerAssignment {
+                            transcript_id: id,
+                            anchor,
+                            human_id: human_id.clone(),
+                            scope: SpeakerScope::Segment { word_ids: ids },
+                        },
+                        speaker_context.clone(),
+                        &self_identity,
+                        default_direct_mic_self,
+                    )?;
                 } else if let Some(rendered) = rendered_session.as_deref() {
                     let snapshot_words: std::collections::HashSet<&str> = snapshot
                         .words
@@ -433,6 +519,9 @@ impl TranscriptStore {
                             human_id: human_id.clone(),
                             scope: SpeakerScope::Segment { word_ids },
                         },
+                        speaker_context.clone(),
+                        &self_identity,
+                        default_direct_mic_self,
                     )?;
                 } else { continue; }
                 statements.extend(save_statements(snapshot)?);
@@ -471,6 +560,9 @@ impl TranscriptStore {
                             word_ids: word_ids.clone(),
                         },
                     },
+                    None,
+                    &super::speaker::SelfIdentity::default(),
+                    true,
                 ),
                 (None, Some(speaker_index)) => {
                     unify_speaker_index(snapshot, &word_ids, speaker_index);
@@ -702,7 +794,33 @@ pub(crate) fn same_speaker_word_ids_in_transcript(
     matching_speaker_word_ids(rendered, transcript_words, target_key, target_label)
 }
 
-fn apply_assignment(snapshot: &mut Transcript, assignment: &SpeakerAssignment) -> Result<()> {
+async fn load_transcript_render_context(
+    services: &Services,
+    transcript_id: &str,
+) -> Result<(Option<anlg_transcript::SpeakerContext>, bool)> {
+    let rows = services
+        .executor
+        .execute(
+            "SELECT t.source, s.metadata_json FROM transcripts t JOIN sessions s ON s.id = t.session_id WHERE t.id = ? AND t.deleted_at IS NULL AND s.deleted_at IS NULL LIMIT 1".into(),
+            vec![json!(transcript_id)],
+        )
+        .await
+        .map_err(failure)?;
+    let Some(row) = rows.first() else {
+        return Ok((None, true));
+    };
+    let speaker_context = super::speaker::parse_speaker_context(row["metadata_json"].as_str());
+    let default_direct_mic_self = !super::speaker::is_imported_source(row["source"].as_str());
+    Ok((speaker_context, default_direct_mic_self))
+}
+
+fn apply_assignment(
+    snapshot: &mut Transcript,
+    assignment: &SpeakerAssignment,
+    speaker_context: Option<anlg_transcript::SpeakerContext>,
+    self_identity: &super::speaker::SelfIdentity,
+    default_direct_mic_self: bool,
+) -> Result<()> {
     let snapshot_words: std::collections::HashSet<&str> =
         snapshot.words.iter().map(|word| word.id.as_str()).collect();
     if !snapshot_words.contains(assignment.anchor.as_str()) {
@@ -726,14 +844,17 @@ fn apply_assignment(snapshot: &mut Transcript, assignment: &SpeakerAssignment) -
             json!({"human_id": assignment.human_id, "scope": "segment", "word_ids": word_ids, "extend_to_adjacent": false})
         }
         SpeakerScope::AllUnnumbered { key, speaker_label } => {
-            let rendered = anlg_transcript::render_transcript_segments(RenderTranscriptRequest {
-                transcripts: vec![snapshot.render_input()?],
-                speaker_context: None,
-                preview: None,
-                participant_human_ids: Vec::new(),
-                self_human_id: None,
-                humans: Vec::new(),
-            });
+            let rendered = super::speaker::render_transcript_segments(
+                RenderTranscriptRequest {
+                    transcripts: vec![snapshot.render_input()?],
+                    speaker_context,
+                    preview: None,
+                    participant_human_ids: Vec::new(),
+                    self_human_id: self_identity.human_id.clone(),
+                    humans: self_identity.render_human().into_iter().collect(),
+                },
+                default_direct_mic_self,
+            );
             let word_ids = same_speaker_word_ids_in_transcript(
                 &rendered,
                 &snapshot_words,
@@ -1575,6 +1696,108 @@ mod tests {
         assert_eq!(label_for("r1b").await, "Carol");
         assert_eq!(label_for("r2").await, "Carol");
         assert_ne!(label_for("r2_live").await, "Carol");
+
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn own_mic_resolves_to_selected_self_contact_falls_back_on_blank_and_reverts_when_cleared()
+     {
+        use crate::workspace::contacts::ops::{self, Field, Kind, Write};
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let sql = |sql: &'static str| {
+            let runtime = runtime.clone();
+            async move {
+                runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(sql.into(), vec![])
+                            .await
+                            .map_err(failure)
+                    })
+                    .unwrap()
+                    .receive()
+                    .await
+                    .unwrap()
+            }
+        };
+        sql("INSERT INTO sessions (id, title) VALUES ('s', 'Sync')").await;
+        sql("INSERT INTO humans (id, name) VALUES ('me', 'Jane Doe'), ('blank', '   ')").await;
+        sql(
+            r#"INSERT INTO transcripts (id, session_id, started_at_ms, ended_at_ms, words_json)
+            VALUES ('t', 's', 0, 1000, '[{"id":"w1","text":"My line","start_ms":0,"end_ms":200,"channel":0},{"id":"w2","text":"Remote line","start_ms":300,"end_ms":500,"channel":1}]')"#,
+        )
+        .await;
+
+        let store = TranscriptStore(runtime.clone());
+        let labels = || async {
+            let loaded = store
+                .load(SessionId("s".into()), CancellationToken::new())
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+            loaded
+                .segments
+                .into_iter()
+                .map(|seg| seg.speaker_label.clone())
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(labels().await, ["You", "Speaker 1"]);
+
+        ops::submit(&runtime, Write::SetSelfHuman(Some("me".into())))
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert_eq!(labels().await, ["Jane Doe", "Speaker 1"]);
+
+        // Switching to a contact with a blank/whitespace name falls back to "You".
+        ops::submit(&runtime, Write::SetSelfHuman(Some("blank".into())))
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert_eq!(labels().await, ["You", "Speaker 1"]);
+
+        // Renaming the marked contact to a non-empty name updates rendering; clearing reverts.
+        ops::submit(
+            &runtime,
+            Write::UpdateHuman {
+                id: "blank".into(),
+                field: Field::Name,
+                value: "Alex Park".into(),
+            },
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+        assert_eq!(labels().await, ["Alex Park", "Speaker 1"]);
+
+        ops::submit(&runtime, Write::Delete(Kind::Human, "blank".into()))
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert_eq!(labels().await, ["You", "Speaker 1"]);
+
+        // Shared microphone capture context keeps channel 0 anonymous even when "This is me" is set.
+        ops::submit(&runtime, Write::SetSelfHuman(Some("me".into())))
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        sql(r#"UPDATE sessions SET metadata_json = '{"speaker_context":{"intervals":[{"start_ms":0,"end_ms":1000,"active_call":false,"calendar_call":false,"mic_isolated":false,"shared_microphone":true,"title":"","self_names":[],"participants":[]}]}}' WHERE id = 's'"#).await;
+        assert_eq!(labels().await, ["Speaker 1", "Speaker 2"]);
 
         runtime.shutdown().await.unwrap();
     }

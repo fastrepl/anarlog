@@ -156,8 +156,14 @@ pub fn render(meeting: &CanonicalMeeting) -> Result<Vec<anlg_export_core::Transc
             assignments,
         });
     }
+    let speaker_context =
+        crate::meeting::speaker::parse_speaker_context(meeting.session["metadata_json"].as_str());
+    let default_direct_mic_self = !meeting.transcripts.is_empty()
+        && !meeting.transcripts.iter().all(|transcript| {
+            crate::meeting::speaker::is_imported_source(transcript["source"].as_str())
+        });
     let request = RenderTranscriptRequest {
-        speaker_context: None,
+        speaker_context,
         preview: None,
         transcripts,
         humans,
@@ -171,13 +177,15 @@ pub fn render(meeting: &CanonicalMeeting) -> Result<Vec<anlg_export_core::Transc
                     .map(str::to_owned)
             })
             .collect(),
-        self_human_id: None,
+        self_human_id: meeting.self_human_id.clone(),
     };
-    Ok(anlg_transcript::render_transcript_segments(request)
-        .into_iter()
-        .map(|segment| anlg_export_core::TranscriptItem {
-            speaker: Some(segment.speaker_label),
-            text: segment.text,
-        })
-        .collect())
+    Ok(
+        crate::meeting::speaker::render_transcript_segments(request, default_direct_mic_self)
+            .into_iter()
+            .map(|segment| anlg_export_core::TranscriptItem {
+                speaker: Some(segment.speaker_label),
+                text: segment.text,
+            })
+            .collect(),
+    )
 }

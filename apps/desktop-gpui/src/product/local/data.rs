@@ -70,6 +70,8 @@ pub struct CanonicalMeeting {
     pub participants: Vec<Value>,
     #[serde(default)]
     pub humans: Vec<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub self_human_id: Option<String>,
 }
 
 impl CanonicalMeeting {
@@ -90,8 +92,27 @@ pub async fn snapshot(runtime: &RuntimeHandle, id: SessionId) -> Result<Canonica
             "SELECT * FROM transcripts WHERE session_id=? AND deleted_at IS NULL ORDER BY started_at_ms,id".into(), vec![json!(id)]
         ).await.map_err(failure)?;
         let participants = services.executor.execute("SELECT * FROM session_participants WHERE session_id=? AND deleted_at IS NULL ORDER BY created_at,id".into(),vec![json!(id)]).await.map_err(failure)?;
-        let humans = services.executor.execute("SELECT * FROM humans WHERE id IN (SELECT human_id FROM session_participants WHERE session_id=?) ORDER BY id".into(),vec![json!(id)]).await.map_err(failure)?;
-        Ok(CanonicalMeeting { version: 1, session, documents, transcripts, participants, humans })
+        let self_human_id = crate::meeting::speaker::load_self_identity(&services)
+            .await?
+            .human_id;
+        let humans = services.executor.execute(
+            "SELECT * FROM humans WHERE deleted_at IS NULL AND (
+                id IN (SELECT human_id FROM session_participants WHERE session_id=? AND deleted_at IS NULL)
+                OR (? IS NOT NULL AND id = ?)
+                OR EXISTS (
+                    SELECT 1 FROM transcripts t, json_each(t.speaker_hints_json) j
+                    WHERE t.session_id = ? AND t.deleted_at IS NULL
+                      AND json_valid(j.value)
+                      AND CASE
+                          WHEN json_type(j.value, '$.value') = 'text' AND json_valid(json_extract(j.value, '$.value'))
+                              THEN json_extract(json_extract(j.value, '$.value'), '$.human_id')
+                          ELSE json_extract(j.value, '$.value.human_id')
+                      END = humans.id
+                )
+            ) ORDER BY id".into(),
+            vec![json!(id), json!(self_human_id), json!(self_human_id), json!(id)],
+        ).await.map_err(failure)?;
+        Ok(CanonicalMeeting { version: 1, session, documents, transcripts, participants, humans, self_human_id })
     })?.receive().await
 }
 
@@ -511,6 +532,7 @@ fn from_markdown(title: &str, content: &str) -> Result<CanonicalMeeting> {
         transcripts: vec![],
         participants: vec![],
         humans: vec![],
+        self_human_id: None,
     })
 }
 

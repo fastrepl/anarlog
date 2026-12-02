@@ -975,3 +975,121 @@ fn storage_move_checks_containment_tampering_and_rolls_back_pointer() {
         Err(ServiceError::Cancelled)
     ));
 }
+
+#[tokio::test]
+async fn transcript_exports_name_own_mic_from_self_contact_and_fall_back_to_you_when_blank_or_cleared()
+ {
+    use crate::workspace::contacts::ops::{self, Kind, Write};
+
+    let root = tempfile::tempdir().unwrap();
+    let runtime = runtime(root.path()).await;
+    runtime
+        .submit(|services| async move {
+            for sql in [
+                "INSERT INTO sessions (id, title) VALUES ('s', 'Export Sync')",
+                "INSERT INTO humans (id, name) VALUES ('h-me', 'Jane Doe'), ('h-blank', '   ')",
+                r#"INSERT INTO transcripts (id, session_id, started_at_ms, ended_at_ms, words_json)
+                   VALUES ('t', 's', 0, 1000, '[{"id":"w1","text":"My update.","start_ms":0,"end_ms":200,"channel":0},{"id":"w2","text":"Remote reply.","start_ms":300,"end_ms":500,"channel":1}]')"#,
+            ] {
+                services
+                    .executor
+                    .execute(sql.into(), vec![])
+                    .await
+                    .map_err(super::failure)?;
+            }
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+
+    let export_speakers = |format: Format, name: &str| {
+        let runtime = runtime.clone();
+        let path = root.path().join(name);
+        async move {
+            let meeting = data::snapshot(&runtime, desktop_runtime::SessionId("s".into()))
+                .await
+                .unwrap();
+            let options = ExportOptions {
+                format,
+                transcript: true,
+                ..Default::default()
+            };
+            let content = export::content(&meeting, &options).unwrap();
+            export::export(&meeting, &options, &path).unwrap();
+            let text = fs::read_to_string(&path).unwrap();
+            let speakers = content
+                .transcript
+                .unwrap()
+                .items
+                .into_iter()
+                .map(|item| item.speaker.unwrap_or_default())
+                .collect::<Vec<_>>();
+            (speakers, text, meeting.self_human_id)
+        }
+    };
+
+    // Unset defaults to "You" for DirectMic and "Speaker 1" for remote.
+    let (speakers, md, self_id) = export_speakers(Format::Markdown, "unset.md").await;
+    assert_eq!(speakers, ["You", "Speaker 1"]);
+    assert!(md.contains("You") && md.contains("My update."), "{md}");
+    assert_eq!(self_id, None);
+
+    // Selecting "This is me" names DirectMic in Markdown, Text, and Canonical JSON exports.
+    ops::submit(&runtime, Write::SetSelfHuman(Some("h-me".into())))
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let (speakers, md, self_id) = export_speakers(Format::Markdown, "named.md").await;
+    assert_eq!(speakers, ["Jane Doe", "Speaker 1"]);
+    assert!(md.contains("Jane Doe") && md.contains("My update."), "{md}");
+    assert_eq!(self_id.as_deref(), Some("h-me"));
+
+    let (_, txt, _) = export_speakers(Format::Text, "named.txt").await;
+    assert!(
+        txt.contains("Jane Doe") && txt.contains("My update."),
+        "{txt}"
+    );
+
+    // Blank/whitespace name falls back to "You".
+    ops::submit(&runtime, Write::SetSelfHuman(Some("h-blank".into())))
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let (speakers, md, _) = export_speakers(Format::Markdown, "blank.md").await;
+    assert_eq!(speakers, ["You", "Speaker 1"]);
+    assert!(md.contains("You: My update."), "{md}");
+
+    // Canonical JSON preserves `self_human_id` and the self contact row.
+    ops::submit(&runtime, Write::SetSelfHuman(Some("h-me".into())))
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let (_, canonical_json, _) = export_speakers(Format::Canonical, "named.json").await;
+    let canonical: Value = serde_json::from_str(&canonical_json).unwrap();
+    assert_eq!(canonical["self_human_id"], "h-me");
+    assert!(
+        canonical["humans"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|human| human["id"] == "h-me" && human["name"] == "Jane Doe")
+    );
+
+    // Deleting the "This is me" contact clears the setting and keeps exports labeled "You".
+    ops::submit(&runtime, Write::Delete(Kind::Human, "h-me".into()))
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let (speakers, md, self_id) = export_speakers(Format::Markdown, "deleted.md").await;
+    assert_eq!(speakers, ["You", "Speaker 1"]);
+    assert!(md.contains("You: My update."), "{md}");
+    assert_eq!(self_id, None);
+
+    runtime.shutdown().await.unwrap();
+}

@@ -73,6 +73,7 @@ pub enum Write {
     TogglePin(Kind, String),
     Reorder(Vec<(Kind, String)>),
     Delete(Kind, String),
+    SetSelfHuman(Option<String>),
     Avatar(Kind, String, Option<String>),
     Merge {
         selected: String,
@@ -174,6 +175,15 @@ async fn run(conn: &mut SqliteConnection, write: Write, now: &str) -> Result<()>
             db::soft_delete_contact(conn, kind.table(), &id, now)
                 .await
                 .map_err(failure)?;
+            if kind == Kind::Human {
+                crate::meeting::speaker::clear_self_human_id_if_matches(conn, &id).await?;
+            }
+        }
+        Write::SetSelfHuman(Some(id)) => {
+            crate::meeting::speaker::set_self_human_id(conn, &id, now).await?;
+        }
+        Write::SetSelfHuman(None) => {
+            crate::meeting::speaker::clear_self_human_id(conn).await?;
         }
         Write::Avatar(kind, id, avatar) => {
             db::update_contact_avatar(conn, kind.table(), avatar.as_deref(), &id, now)
@@ -350,6 +360,8 @@ async fn merge(
     db::soft_delete_contact(conn, "humans", duplicate_id, now)
         .await
         .map_err(failure)?;
+    crate::meeting::speaker::remap_self_human_id_if_matches(conn, duplicate_id, primary_id, now)
+        .await?;
     Ok(())
 }
 
@@ -641,6 +653,65 @@ mod tests {
                 sql(&runtime, "SELECT (SELECT pin_order FROM humans) || (SELECT pin_order FROM organizations) AS value").await,
                 "01"
             );
+            runtime.shutdown().await.unwrap();
+        });
+    }
+
+    #[test]
+    fn setting_switching_clearing_deleting_and_merging_self_human_keeps_setting_consistent() {
+        block_on(async {
+            let (_directory, runtime) = start().await;
+            runtime
+                .submit(|services| async move {
+                    sqlx::raw_sql(
+                        "INSERT INTO humans (id, owner_user_id, name) VALUES
+                           ('a', 'owner', 'Alice'),
+                           ('b', 'owner', 'Bob'),
+                           ('c', 'owner', 'Carol');",
+                    )
+                    .execute(services.db.pool())
+                    .await
+                    .map_err(failure)
+                    .map(|_| ())
+                })
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+
+            let self_setting = || {
+                sql(
+                    &runtime,
+                    "SELECT value_json AS value FROM app_settings WHERE id = 'self_human_id'",
+                )
+            };
+
+            apply(&runtime, Write::SetSelfHuman(Some("a".into()))).await;
+            assert_eq!(self_setting().await, r#""a""#);
+
+            apply(&runtime, Write::SetSelfHuman(Some("b".into()))).await;
+            assert_eq!(self_setting().await, r#""b""#);
+
+            apply(&runtime, Write::SetSelfHuman(None)).await;
+            assert_eq!(self_setting().await, Value::Null);
+
+            // Deleting the marked contact clears self_human_id in the same transaction.
+            apply(&runtime, Write::SetSelfHuman(Some("a".into()))).await;
+            apply(&runtime, Write::Delete(Kind::Human, "a".into())).await;
+            assert_eq!(self_setting().await, Value::Null);
+
+            // Merging the marked duplicate into a surviving contact remaps self_human_id.
+            apply(&runtime, Write::SetSelfHuman(Some("b".into()))).await;
+            apply(
+                &runtime,
+                Write::Merge {
+                    selected: "c".into(),
+                    duplicate: "b".into(),
+                },
+            )
+            .await;
+            assert_eq!(self_setting().await, r#""c""#);
+
             runtime.shutdown().await.unwrap();
         });
     }
