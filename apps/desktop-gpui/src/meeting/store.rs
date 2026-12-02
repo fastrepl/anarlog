@@ -418,6 +418,16 @@ impl TranscriptStore {
             } else {
                 None
             };
+            let transcript_meta_by_id: std::collections::HashMap<
+                Arc<str>,
+                (super::speaker::TranscriptSelfOverride, bool),
+            > = snapshots
+                .iter()
+                .zip(&transcript_meta)
+                .map(|(snapshot, (override_id, default_mic))| {
+                    (snapshot.id.clone(), (override_id.clone(), *default_mic))
+                })
+                .collect();
             for (snapshot, (transcript_self_id, default_direct_mic_self)) in
                 snapshots.iter_mut().zip(&transcript_meta)
             {
@@ -510,7 +520,18 @@ impl TranscriptStore {
                                     key,
                                     speaker_label,
                                 );
-                            if !can_expand_unnumbered_across_transcripts(target_key) {
+                            let Some((source_self_override, source_default_direct_mic_self)) =
+                                transcript_meta_by_id.get(&assignment.transcript_id)
+                            else {
+                                continue;
+                            };
+                            if !can_expand_unnumbered_across_transcripts(
+                                target_key,
+                                source_self_override,
+                                *source_default_direct_mic_self,
+                                transcript_self_id,
+                                *default_direct_mic_self,
+                            ) {
                                 continue;
                             }
                             for word_id in matching_speaker_word_ids(
@@ -814,13 +835,33 @@ fn matching_speaker_word_ids(
 }
 
 /// Only expand an unnumbered `Apply to all` assignment into unselected transcripts
-/// when there is independent identity evidence: an already-assigned person or the
-/// local owner's `DirectMic` channel. Unidentified remote and mixed-channel turns
-/// stay within the selected transcript(s) so separate resumed calls do not overwrite
-/// each other.
-fn can_expand_unnumbered_across_transcripts(target_key: &anlg_transcript::SegmentKey) -> bool {
-    target_key.speaker_human_id.is_some()
-        || target_key.channel == anlg_transcript::ChannelProfile::DirectMic
+/// when there is independent identity evidence: an already-assigned person or a matching
+/// non-anonymous local/identified `DirectMic` channel. Unidentified remote, mixed-channel,
+/// external-import, and imported-anonymous turns stay within their selected transcript(s)
+/// so separate calls or imported anonymous speakers do not overwrite each other.
+fn can_expand_unnumbered_across_transcripts(
+    target_key: &anlg_transcript::SegmentKey,
+    source_self_override: &super::speaker::TranscriptSelfOverride,
+    source_default_direct_mic_self: bool,
+    target_self_override: &super::speaker::TranscriptSelfOverride,
+    target_default_direct_mic_self: bool,
+) -> bool {
+    if target_key.speaker_human_id.is_some() {
+        return true;
+    }
+    if target_key.channel != anlg_transcript::ChannelProfile::DirectMic {
+        return false;
+    }
+    if !source_default_direct_mic_self || !target_default_direct_mic_self {
+        return false;
+    }
+    !matches!(
+        source_self_override,
+        super::speaker::TranscriptSelfOverride::Anonymous
+    ) && !matches!(
+        target_self_override,
+        super::speaker::TranscriptSelfOverride::Anonymous
+    )
 }
 
 /// Collects the word IDs in `transcript_words` belonging to every rendered segment
@@ -1859,6 +1900,150 @@ mod tests {
             .unwrap();
         sql(r#"UPDATE sessions SET metadata_json = '{"speaker_context":{"intervals":[{"start_ms":0,"end_ms":1000,"active_call":false,"calendar_call":false,"mic_isolated":false,"shared_microphone":true,"title":"","self_names":[],"participants":[]}]}}' WHERE id = 's'"#).await;
         assert_eq!(labels().await, ["Speaker 1", "Speaker 2"]);
+
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn unnumbered_apply_to_all_excludes_imported_anonymous_speakers_when_local_self_is_cleared()
+     {
+        use anlg_transcript::{ChannelProfile, SegmentKey};
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let sql = |sql: &'static str| {
+            let runtime = runtime.clone();
+            async move {
+                runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(sql.into(), vec![])
+                            .await
+                            .map_err(failure)
+                    })
+                    .unwrap()
+                    .receive()
+                    .await
+                    .unwrap()
+            }
+        };
+        sql("INSERT INTO sessions (id, title) VALUES ('s', 'Imported Anon Plus Local')").await;
+        sql("INSERT INTO humans (id, name) VALUES ('alice', 'Alice'), ('bob', 'Bob')").await;
+        sql(
+            r#"INSERT INTO transcripts (id, session_id, started_at_ms, ended_at_ms, metadata_json, words_json)
+            VALUES
+              ('t_anon', 's', 0, 1000, '{"self_human_id":""}', '[{"id":"a1","text":"Anon1","start_ms":0,"end_ms":200,"channel":0},{"id":"ar1","text":"Remote","start_ms":300,"end_ms":500,"channel":1},{"id":"a2","text":"Anon2","start_ms":600,"end_ms":800,"channel":0}]'),
+              ('t_local1', 's', 2000, 3000, '{}', '[{"id":"l1","text":"Local1","start_ms":0,"end_ms":200,"channel":0}]'),
+              ('t_local2', 's', 4000, 5000, '{}', '[{"id":"l2","text":"Local2","start_ms":0,"end_ms":200,"channel":0}]')"#,
+        )
+        .await;
+
+        let store = TranscriptStore(runtime.clone());
+        let label_for = |word_id: &'static str| {
+            let store = store.clone();
+            async move {
+                let loaded = store
+                    .load(SessionId("s".into()), CancellationToken::new())
+                    .unwrap()
+                    .receive()
+                    .await
+                    .unwrap();
+                loaded
+                    .segments
+                    .iter()
+                    .find(|seg| seg.words.iter().any(|w| w.id.as_deref() == Some(word_id)))
+                    .map(|seg| seg.speaker_label.clone())
+                    .unwrap()
+            }
+        };
+
+        // With "This is me" cleared, both imported Anonymous and local Inherit render "You".
+        assert_eq!(label_for("a1").await, "You");
+        assert_eq!(label_for("a2").await, "You");
+        assert_eq!(label_for("l1").await, "You");
+        assert_eq!(label_for("l2").await, "You");
+
+        let direct_mic_key = SegmentKey {
+            channel: ChannelProfile::DirectMic,
+            speaker_index: None,
+            speaker_human_id: None,
+        };
+
+        // Local Apply to all fans out across local Inherit transcripts while excluding imported Anonymous.
+        store
+            .assign_participant(
+                SessionId("s".into()),
+                SpeakerAssignment {
+                    transcript_id: "t_local1".into(),
+                    anchor: "l1".into(),
+                    human_id: "alice".into(),
+                    scope: SpeakerScope::AllUnnumbered {
+                        key: direct_mic_key.clone(),
+                        speaker_label: "You".into(),
+                    },
+                },
+                None,
+                None,
+            )
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+
+        assert_eq!(label_for("l1").await, "Alice");
+        assert_eq!(
+            label_for("l2").await,
+            "Alice",
+            "matching local turns must still fan out when no self contact is selected"
+        );
+        assert_eq!(
+            label_for("a1").await,
+            "You",
+            "imported anonymous turn must not be overwritten by local Apply to all"
+        );
+        assert_eq!(label_for("a2").await, "You");
+
+        // Adding another local Inherit transcript and applying to all on the imported Anonymous
+        // transcript must update all matching turns in t_anon without touching the local transcript.
+        sql(
+            r#"INSERT INTO transcripts (id, session_id, started_at_ms, ended_at_ms, metadata_json, words_json)
+            VALUES ('t_local3', 's', 6000, 7000, '{}', '[{"id":"l3","text":"Local3","start_ms":0,"end_ms":200,"channel":0}]')"#,
+        )
+        .await;
+        assert_eq!(label_for("l3").await, "You");
+
+        store
+            .assign_participant(
+                SessionId("s".into()),
+                SpeakerAssignment {
+                    transcript_id: "t_anon".into(),
+                    anchor: "a1".into(),
+                    human_id: "bob".into(),
+                    scope: SpeakerScope::AllUnnumbered {
+                        key: direct_mic_key,
+                        speaker_label: "You".into(),
+                    },
+                },
+                None,
+                None,
+            )
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+
+        assert_eq!(label_for("a1").await, "Bob");
+        assert_eq!(label_for("a2").await, "Bob");
+        assert_eq!(
+            label_for("l3").await,
+            "You",
+            "imported anonymous Apply to all must not overwrite resumed local turns"
+        );
 
         runtime.shutdown().await.unwrap();
     }

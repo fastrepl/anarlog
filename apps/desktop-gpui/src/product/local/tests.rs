@@ -3502,3 +3502,466 @@ async fn importing_solo_meetings_after_editing_self_contact_does_not_conflict_or
     }
     seq_runtime.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn snapshot_omits_self_contact_when_note_has_no_transcript() {
+    use crate::workspace::contacts::ops::{self, Write};
+
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = runtime(dir.path()).await;
+    runtime
+        .submit(|services| async move {
+            for sql in [
+                "INSERT INTO sessions (id, title) VALUES ('s-note', 'Memo Only')",
+                "INSERT INTO session_documents (id, session_id, body) VALUES ('d1', 's-note', '{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\"}]}')",
+                "INSERT INTO humans (id, name, email, phone, memo) VALUES ('h-me', 'Jane Doe', 'private@example.com', '555-0100', 'private notes')",
+            ] {
+                services
+                    .executor
+                    .execute(sql.into(), vec![])
+                    .await
+                    .map_err(super::failure)?;
+            }
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    ops::submit(&runtime, Write::SetSelfHuman(Some("h-me".into())))
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+
+    let snap = data::snapshot(&runtime, desktop_runtime::SessionId("s-note".into()))
+        .await
+        .unwrap();
+    assert_eq!(snap.self_human_id, None);
+    assert!(snap.humans.is_empty());
+    let serialized = serde_json::to_string(&snap).unwrap();
+    assert!(!serialized.contains("private@example.com"));
+    assert!(!serialized.contains("self_human_id"));
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn snapshot_strips_legacy_session_self_human_id_while_import_preserves_legacy_fallback() {
+    use crate::meeting::store::TranscriptStore;
+
+    let src_dir = tempfile::tempdir().unwrap();
+    let src_runtime = runtime(src_dir.path()).await;
+    src_runtime
+        .submit(|services| async move {
+            for sql in [
+                r#"INSERT INTO sessions (id, title, metadata_json) VALUES ('s-stale', 'Stale Meta', '{"self_human_id":"h-stale","custom":"keep"}')"#,
+                "INSERT INTO humans (id, name) VALUES ('h-stale', 'Stale Owner')",
+                r#"INSERT INTO transcripts (id, session_id, started_at_ms, ended_at_ms, words_json)
+                   VALUES ('t1', 's-stale', 0, 1000, '[{"id":"w1","text":"My line.","start_ms":0,"end_ms":200,"channel":0}]')"#,
+            ] {
+                services
+                    .executor
+                    .execute(sql.into(), vec![])
+                    .await
+                    .map_err(super::failure)?;
+            }
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+
+    // With "This is me" unset, snapshot strips legacy session.metadata_json.self_human_id while
+    // preserving other metadata fields.
+    let snap = data::snapshot(&src_runtime, desktop_runtime::SessionId("s-stale".into()))
+        .await
+        .unwrap();
+    assert_eq!(snap.self_human_id, None);
+    let exported_meta: Value =
+        serde_json::from_str(snap.session["metadata_json"].as_str().unwrap()).unwrap();
+    assert!(exported_meta.get("self_human_id").is_none());
+    assert_eq!(exported_meta["custom"], "keep");
+    src_runtime.shutdown().await.unwrap();
+
+    // Reimporting the snapshot into a DB that knows h-stale must keep the transcript anonymous
+    // ("You") instead of restoring h-stale from stale session metadata.
+    let dest_dir = tempfile::tempdir().unwrap();
+    let dest_runtime = runtime(dest_dir.path()).await;
+    dest_runtime
+        .submit(|services| async move {
+            services
+                .executor
+                .execute(
+                    "INSERT INTO humans (id, name) VALUES ('h-stale', 'Stale Owner'), ('h-legacy', 'Legacy Owner')"
+                        .into(),
+                    vec![],
+                )
+                .await
+                .map_err(super::failure)?;
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    data::import_meetings(&dest_runtime, vec![snap.clone()], CancellationToken::new())
+        .await
+        .unwrap();
+    let loaded = TranscriptStore(dest_runtime.clone())
+        .load(
+            desktop_runtime::SessionId("s-stale".into()),
+            CancellationToken::new(),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert_eq!(loaded.segments[0].speaker_label, "You");
+
+    // Genuine legacy export files that only stored self_human_id in session.metadata_json must
+    // still be honored on import and stripped from the stored session metadata.
+    let mut legacy = snap;
+    legacy.session["id"] = json!("s-legacy");
+    legacy.session["metadata_json"] = json!(r#"{"self_human_id":"h-legacy","custom":"old"}"#);
+    legacy.transcripts[0]["id"] = json!("t-legacy");
+    legacy.transcripts[0]["session_id"] = json!("s-legacy");
+    legacy.self_human_id = None;
+    data::import_meetings(&dest_runtime, vec![legacy], CancellationToken::new())
+        .await
+        .unwrap();
+    let legacy_loaded = TranscriptStore(dest_runtime.clone())
+        .load(
+            desktop_runtime::SessionId("s-legacy".into()),
+            CancellationToken::new(),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert_eq!(legacy_loaded.segments[0].speaker_label, "Legacy Owner");
+    let stored_meta = dest_runtime
+        .submit(|services| async move {
+            services
+                .executor
+                .execute(
+                    "SELECT metadata_json FROM sessions WHERE id = 's-legacy'".into(),
+                    vec![],
+                )
+                .await
+                .map_err(super::failure)
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let parsed_meta: Value =
+        serde_json::from_str(stored_meta[0]["metadata_json"].as_str().unwrap()).unwrap();
+    assert!(parsed_meta.get("self_human_id").is_none());
+    assert_eq!(parsed_meta["custom"], "old");
+    dest_runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn importing_meeting_rejects_soft_deleted_existing_speaker_contact_with_conflict() {
+    use crate::workspace::contacts::ops::{self, Write};
+
+    let src_dir = tempfile::tempdir().unwrap();
+    let src_runtime = runtime(src_dir.path()).await;
+    src_runtime
+        .submit(|services| async move {
+            for sql in [
+                "INSERT INTO sessions (id, title) VALUES ('s-del', 'Solo Note')",
+                "INSERT INTO humans (id, name) VALUES ('h-jane', 'Jane Doe')",
+                r#"INSERT INTO transcripts (id, session_id, started_at_ms, ended_at_ms, words_json)
+                   VALUES ('t-del', 's-del', 0, 1000, '[{"id":"w1","text":"Solo line.","start_ms":0,"end_ms":200,"channel":0}]')"#,
+            ] {
+                services
+                    .executor
+                    .execute(sql.into(), vec![])
+                    .await
+                    .map_err(super::failure)?;
+            }
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    ops::submit(&src_runtime, Write::SetSelfHuman(Some("h-jane".into())))
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let snap = data::snapshot(&src_runtime, desktop_runtime::SessionId("s-del".into()))
+        .await
+        .unwrap();
+    src_runtime.shutdown().await.unwrap();
+
+    // Destination already has a soft-deleted row for h-jane: speaker-only import must fail with
+    // Conflict instead of silently reusing the tombstoned contact.
+    let dest_dir = tempfile::tempdir().unwrap();
+    let dest_runtime = runtime(dest_dir.path()).await;
+    dest_runtime
+        .submit(|services| async move {
+            services
+                .executor
+                .execute(
+                    "INSERT INTO humans (id, name, deleted_at) VALUES ('h-jane', 'Deleted Jane', '2026-12-01T00:00:00.000Z')"
+                        .into(),
+                    vec![],
+                )
+                .await
+                .map_err(super::failure)?;
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+
+    let err = data::import_meetings(&dest_runtime, vec![snap], CancellationToken::new())
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ServiceError::Conflict), "{err:?}");
+
+    let rows = dest_runtime
+        .submit(|services| async move {
+            let sessions = services
+                .executor
+                .execute("SELECT id FROM sessions WHERE id = 's-del'".into(), vec![])
+                .await
+                .map_err(super::failure)?;
+            let humans = services
+                .executor
+                .execute(
+                    "SELECT deleted_at FROM humans WHERE id = 'h-jane'".into(),
+                    vec![],
+                )
+                .await
+                .map_err(super::failure)?;
+            Ok((sessions, humans))
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert!(rows.0.is_empty());
+    assert!(rows.1[0]["deleted_at"].as_str().is_some());
+    dest_runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn speaker_only_import_allows_later_participant_upgrade_unless_locally_edited() {
+    use crate::meeting::store::TranscriptStore;
+    use crate::workspace::contacts::ops::{self, Write};
+
+    let src_dir = tempfile::tempdir().unwrap();
+    let src_runtime = runtime(src_dir.path()).await;
+    src_runtime
+        .submit(|services| async move {
+            for sql in [
+                "INSERT INTO sessions (id, title) VALUES ('s-solo', 'Solo'), ('s-part', 'With Jane'), ('s-part-2', 'Later Jane')",
+                "INSERT INTO humans (id, name, updated_at) VALUES ('h-jane', 'Jane', '2026-12-01T00:00:00.000Z')",
+                r#"INSERT INTO transcripts (id, session_id, started_at_ms, ended_at_ms, words_json)
+                   VALUES ('t-solo', 's-solo', 0, 1000, '[{"id":"w1","text":"Solo update.","start_ms":0,"end_ms":200,"channel":0}]')"#,
+                r#"INSERT INTO transcripts (id, session_id, started_at_ms, ended_at_ms, words_json)
+                   VALUES ('t-part', 's-part', 0, 1000, '[{"id":"w2","text":"Participant update.","start_ms":0,"end_ms":200,"channel":0}]')"#,
+                "INSERT INTO session_participants (id, session_id, human_id, display_name) VALUES ('p1', 's-part', 'h-jane', 'Jane Doe'), ('p2', 's-part-2', 'h-jane', 'Jane Third')",
+            ] {
+                services
+                    .executor
+                    .execute(sql.into(), vec![])
+                    .await
+                    .map_err(super::failure)?;
+            }
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    ops::submit(&src_runtime, Write::SetSelfHuman(Some("h-jane".into())))
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let solo_snap = data::snapshot(&src_runtime, desktop_runtime::SessionId("s-solo".into()))
+        .await
+        .unwrap();
+
+    // Rename Jane and export a participant note.
+    src_runtime
+        .submit(|services| async move {
+            services
+                .executor
+                .execute(
+                    "UPDATE humans SET name = 'Jane Doe', email = 'jane@example.com', updated_at = '2026-12-02T00:00:00.000Z' WHERE id = 'h-jane'"
+                        .into(),
+                    vec![],
+                )
+                .await
+                .map_err(super::failure)?;
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let participant_snap =
+        data::snapshot(&src_runtime, desktop_runtime::SessionId("s-part".into()))
+            .await
+            .unwrap();
+
+    // Rename Jane a third time and export another participant note.
+    src_runtime
+        .submit(|services| async move {
+            services
+                .executor
+                .execute(
+                    "UPDATE humans SET name = 'Jane Third', updated_at = '2026-12-03T00:00:00.000Z' WHERE id = 'h-jane'"
+                        .into(),
+                    vec![],
+                )
+                .await
+                .map_err(super::failure)?;
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let second_participant_snap =
+        data::snapshot(&src_runtime, desktop_runtime::SessionId("s-part-2".into()))
+            .await
+            .unwrap();
+    src_runtime.shutdown().await.unwrap();
+
+    // 1) Importing a solo note then a separate participant note upgrades the untouched
+    // speaker-only contact in place, clears the internal tracking entry, and blocks subsequent
+    // conflicting participant imports.
+    let upgrade_dir = tempfile::tempdir().unwrap();
+    let upgrade_runtime = runtime(upgrade_dir.path()).await;
+    data::import_meetings(
+        &upgrade_runtime,
+        vec![solo_snap.clone()],
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    let exported_after_solo = data::snapshot(
+        &upgrade_runtime,
+        desktop_runtime::SessionId("s-solo".into()),
+    )
+    .await
+    .unwrap();
+    assert!(
+        !serde_json::to_string(&exported_after_solo)
+            .unwrap()
+            .contains("speaker_only_imported_humans")
+    );
+
+    data::import_meetings(
+        &upgrade_runtime,
+        vec![participant_snap.clone()],
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    let upgraded_human = upgrade_runtime
+        .submit(|services| async move {
+            services
+                .executor
+                .execute(
+                    "SELECT name, email FROM humans WHERE id = 'h-jane'".into(),
+                    vec![],
+                )
+                .await
+                .map_err(super::failure)
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert_eq!(upgraded_human[0]["name"].as_str(), Some("Jane Doe"));
+    assert_eq!(
+        upgraded_human[0]["email"].as_str(),
+        Some("jane@example.com")
+    );
+    assert_eq!(
+        data::setting_value(&upgrade_runtime, "speaker_only_imported_humans".into())
+            .await
+            .unwrap(),
+        None
+    );
+    for session_id in ["s-solo", "s-part"] {
+        let loaded = TranscriptStore(upgrade_runtime.clone())
+            .load(
+                desktop_runtime::SessionId(session_id.into()),
+                CancellationToken::new(),
+            )
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert_eq!(loaded.segments[0].speaker_label, "Jane Doe");
+    }
+
+    // Once upgraded to a full participant contact, a later conflicting participant import must
+    // still raise ServiceError::Conflict.
+    let third_err = data::import_meetings(
+        &upgrade_runtime,
+        vec![second_participant_snap],
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(third_err, ServiceError::Conflict), "{third_err:?}");
+    upgrade_runtime.shutdown().await.unwrap();
+
+    // 2) If the user locally edits the speaker-only imported contact before importing the
+    // participant note, preserve ServiceError::Conflict and keep the local edit intact.
+    let edited_dir = tempfile::tempdir().unwrap();
+    let edited_runtime = runtime(edited_dir.path()).await;
+    data::import_meetings(&edited_runtime, vec![solo_snap], CancellationToken::new())
+        .await
+        .unwrap();
+    edited_runtime
+        .submit(|services| async move {
+            services
+                .executor
+                .execute(
+                    "UPDATE humans SET name = 'Jane Local Edit' WHERE id = 'h-jane'".into(),
+                    vec![],
+                )
+                .await
+                .map_err(super::failure)?;
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let conflict = data::import_meetings(
+        &edited_runtime,
+        vec![participant_snap],
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(conflict, ServiceError::Conflict), "{conflict:?}");
+    let kept = edited_runtime
+        .submit(|services| async move {
+            services
+                .executor
+                .execute("SELECT name FROM humans WHERE id = 'h-jane'".into(), vec![])
+                .await
+                .map_err(super::failure)
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert_eq!(kept[0]["name"].as_str(), Some("Jane Local Edit"));
+    edited_runtime.shutdown().await.unwrap();
+}

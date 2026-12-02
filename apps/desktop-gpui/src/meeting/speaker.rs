@@ -338,13 +338,47 @@ fn renumber_unknown_speakers(segments: &mut [RenderedTranscriptSegment]) {
     }
 }
 
+fn format_unnamed_explicit_self_assignments(
+    segments: &mut [RenderedTranscriptSegment],
+    unnamed_self_id: Option<&str>,
+) {
+    let Some(self_id) = unnamed_self_id else {
+        return;
+    };
+    for segment in segments {
+        if segment.key.speaker_human_id.as_deref() == Some(self_id)
+            && segment.speaker_label == self_id
+        {
+            segment.speaker_label = DEFAULT_SELF_LABEL.to_owned();
+        }
+    }
+}
+
 fn render_group_segments(
     mut request: RenderTranscriptRequest,
     default_direct_mic_self: bool,
+    explicit_self_human_id: Option<&str>,
 ) -> (Vec<RenderedTranscriptSegment>, bool) {
+    let unnamed_explicit_self_id = explicit_self_human_id
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .filter(|id| {
+            !request
+                .humans
+                .iter()
+                .find(|human| human.human_id == *id)
+                .is_some_and(|human| !human.name.trim().is_empty())
+        })
+        .map(str::to_owned);
+
     if !default_direct_mic_self {
         request.self_human_id = None;
-        return (anlg_transcript::render_transcript_segments(request), false);
+        let mut segments = anlg_transcript::render_transcript_segments(request);
+        format_unnamed_explicit_self_assignments(
+            &mut segments,
+            unnamed_explicit_self_id.as_deref(),
+        );
+        return (segments, false);
     }
 
     let base_started_at = request
@@ -374,6 +408,7 @@ fn render_group_segments(
         .to_owned();
 
     let mut segments = anlg_transcript::render_transcript_segments(request);
+    format_unnamed_explicit_self_assignments(&mut segments, unnamed_explicit_self_id.as_deref());
 
     let has_intervals = speaker_context
         .as_ref()
@@ -462,6 +497,7 @@ pub fn render_session_transcript_segments(
                 humans,
             },
             default_direct_mic_self,
+            default_self.as_deref(),
         );
         if labeled_any {
             renumber_unknown_speakers(&mut segments);
@@ -496,6 +532,7 @@ pub fn render_session_transcript_segments(
                 humans: humans.clone(),
             },
             default_direct_mic_self,
+            default_self.as_deref(),
         );
         combined.extend(segments);
     }
@@ -517,7 +554,12 @@ pub fn render_transcript_segments(
     request: RenderTranscriptRequest,
     default_direct_mic_self: bool,
 ) -> Vec<RenderedTranscriptSegment> {
-    let (mut segments, labeled_any) = render_group_segments(request, default_direct_mic_self);
+    let explicit_self_human_id = request.self_human_id.clone();
+    let (mut segments, labeled_any) = render_group_segments(
+        request,
+        default_direct_mic_self,
+        explicit_self_human_id.as_deref(),
+    );
     if labeled_any {
         renumber_unknown_speakers(&mut segments);
     }
@@ -1081,6 +1123,109 @@ mod tests {
                 .map(|seg| seg.speaker_label.as_str())
                 .collect::<Vec<_>>(),
             ["Speaker 1", "Bob Smith", "Jane Doe"]
+        );
+    }
+
+    #[test]
+    fn explicit_assignment_to_unnamed_profile_contact_renders_you_without_enabling_import_mic_inference()
+     {
+        let context = SpeakerContext {
+            intervals: vec![SpeakerContextInterval {
+                start_ms: 0,
+                end_ms: 10_000,
+                active_call: true,
+                calendar_call: false,
+                mic_isolated: Some(true),
+                shared_microphone: false,
+                title: String::new(),
+                self_names: vec![],
+                participants: vec![],
+            }],
+            meetings: vec![],
+        };
+        let humans = vec![
+            RenderTranscriptHuman {
+                human_id: "h-me".into(),
+                name: "   ".into(),
+            },
+            RenderTranscriptHuman {
+                human_id: "h-other".into(),
+                name: "".into(),
+            },
+        ];
+
+        // External import: unassigned DirectMic stays anonymous, explicit assignment to unnamed
+        // profile contact renders "You" instead of raw UUID, while other unnamed contact does not.
+        let imported = render_session_transcript_segments(
+            vec![RenderTranscriptEntry {
+                input: RenderTranscriptInput {
+                    started_at: Some(0),
+                    words: vec![
+                        word("i1", "Unassigned import.", 100, 0),
+                        word("i2", "Assigned to unnamed me.", 500, 0),
+                        word("i3", "Assigned to other unnamed.", 900, 0),
+                    ],
+                    assignments: vec![
+                        IdentityAssignment {
+                            human_id: "h-me".into(),
+                            scope: IdentityScope::Words {
+                                word_ids: vec!["i2".into()],
+                            },
+                        },
+                        IdentityAssignment {
+                            human_id: "h-other".into(),
+                            scope: IdentityScope::Words {
+                                word_ids: vec!["i3".into()],
+                            },
+                        },
+                    ],
+                },
+                self_human_id: TranscriptSelfOverride::Inherit,
+                default_direct_mic_self: false,
+            }],
+            Some(context.clone()),
+            vec![],
+            Some("h-me".into()),
+            humans.clone(),
+        );
+        assert_eq!(
+            imported
+                .iter()
+                .map(|seg| seg.speaker_label.as_str())
+                .collect::<Vec<_>>(),
+            ["Speaker 1", "You", "h-other"]
+        );
+
+        // Single-transcript helper preserves the same split between mic inference and explicit self.
+        let single = render_transcript_segments(
+            RenderTranscriptRequest {
+                speaker_context: Some(context),
+                preview: None,
+                transcripts: vec![RenderTranscriptInput {
+                    started_at: Some(0),
+                    words: vec![
+                        word("s1", "Unassigned import.", 100, 0),
+                        word("s2", "Assigned to unnamed me.", 500, 0),
+                    ],
+                    assignments: vec![IdentityAssignment {
+                        human_id: "h-me".into(),
+                        scope: IdentityScope::Words {
+                            word_ids: vec!["s2".into()],
+                        },
+                    }],
+                }],
+                participant_human_ids: vec![],
+                self_human_id: Some("h-me".into()),
+                humans,
+            },
+            false,
+        );
+        assert_eq!(
+            single
+                .iter()
+                .map(|seg| seg.speaker_label.as_str())
+                .collect::<Vec<_>>(),
+            ["Speaker 1", "You"]
         );
     }
 }
