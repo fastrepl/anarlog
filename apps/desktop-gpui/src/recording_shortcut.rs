@@ -362,6 +362,15 @@ impl<B: ShortcutBackend> ShortcutHub<B> {
         self.sync_record_gate();
     }
 
+    pub fn confirm_recording_portal_binding(&mut self, shortcut: &str) {
+        let shortcut = shortcut.trim();
+        if !shortcut.is_empty() {
+            self.recording_shortcut = Some(shortcut.to_owned());
+        }
+        self.recording_portal_confirmed = true;
+        self.sync_record_gate();
+    }
+
     pub fn clear_recording_portal_binding(&mut self) {
         self.recording_portal_confirmed = false;
         self.recording_shortcut = None;
@@ -443,6 +452,7 @@ pub trait RecordingShortcuts {
     ) -> Result<RecordingConfigureOutcome>;
     fn set_suspended(&mut self, suspended: bool) -> Result<()>;
     fn set_portal_confirmed(&mut self, confirmed: bool);
+    fn confirm_portal_binding(&mut self, shortcut: &str);
     fn clear_portal_binding(&mut self);
     fn uses_portal(&self) -> bool {
         false
@@ -481,6 +491,12 @@ impl<B: ShortcutBackend> RecordingShortcuts for RecordingPort<B> {
             .set_recording_portal_confirmed(confirmed);
     }
 
+    fn confirm_portal_binding(&mut self, shortcut: &str) {
+        self.hub
+            .borrow_mut()
+            .confirm_recording_portal_binding(shortcut);
+    }
+
     fn clear_portal_binding(&mut self) {
         self.hub.borrow_mut().clear_recording_portal_binding();
     }
@@ -511,6 +527,8 @@ impl RecordingShortcuts for UnavailableRecordingShortcuts {
     }
 
     fn set_portal_confirmed(&mut self, _: bool) {}
+
+    fn confirm_portal_binding(&mut self, _: &str) {}
 
     fn clear_portal_binding(&mut self) {}
 }
@@ -1164,7 +1182,7 @@ impl RecordingShortcut {
                     self.set_binding(BindingState::Confirmed {
                         binding_id: Some(binding_id),
                     });
-                    self.shortcuts.set_portal_confirmed(true);
+                    self.shortcuts.confirm_portal_binding(&configured_shortcut);
                     let ready = !self.is_suspended();
                     self.update_status(cx, |status| {
                         status.ready = ready;
@@ -1275,7 +1293,7 @@ impl RecordingShortcut {
                     self.set_binding(BindingState::Confirmed {
                         binding_id: Some(binding_id),
                     });
-                    self.shortcuts.set_portal_confirmed(true);
+                    self.shortcuts.confirm_portal_binding(&configured_shortcut);
                     let ready = !self.is_suspended();
                     self.update_status(cx, |status| {
                         status.ready = ready;
@@ -1947,6 +1965,135 @@ mod tests {
         assert_eq!(
             record_gate.lock().unwrap().as_deref(),
             Some(record_id.as_str())
+        );
+
+        drop(controller);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn wayland_later_shared_bound_restores_record_gate_after_earlier_decline(
+        cx: &mut TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(async {
+            ready.receive().await.unwrap();
+            let watch = settings::watch(&runtime).unwrap().receive().await.unwrap();
+            let snapshot = settings::decode(&watch.snapshots.borrow().rows).unwrap();
+            let _ = watch.unsubscribe().await;
+            settings::save(
+                &runtime,
+                "recording_shortcut".into(),
+                snapshot["recording_shortcut"].clone(),
+                serde_json::json!("Control+Alt+KeyR"),
+            )
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        });
+
+        let backend = FakeBackend {
+            portal: true,
+            ..FakeBackend::default()
+        };
+        let record_gate = Arc::new(Mutex::new(None::<Arc<str>>));
+        let hub = Rc::new(RefCell::new(ShortcutHub::new(
+            backend.clone(),
+            Some(record_gate.clone()),
+            None,
+        )));
+        let (outcome_tx, outcome_rx) = futures::channel::mpsc::unbounded();
+        let status = cx.update(RecordingShortcutStatus::install);
+        let controller = cx.new(|cx| {
+            RecordingShortcut::new(
+                runtime.clone(),
+                Box::new(RecordingPort::new(hub.clone())),
+                Some(outcome_rx),
+                status.clone(),
+                cx,
+            )
+        });
+        settle(cx, |_| !backend.calls.lock().unwrap().is_empty());
+
+        let record_id = portal_record_id("Control+Alt+KeyR").unwrap();
+        let dictation_id =
+            crate::dictation::shortcut::portal_dictation_id("Control+Alt+Space").unwrap();
+
+        // Dictation submits request 2 with both shortcuts before recording handles request 1's
+        // decline, which clears `hub.recording_shortcut` and the routing gate.
+        hub.borrow_mut()
+            .configure_dictation_portal(Some("Control+Alt+Space"), false)
+            .unwrap();
+        outcome_tx
+            .unbounded_send(PortalBindingOutcome::Declined {
+                request_id: 1,
+                message: "declined".into(),
+                session_closed: false,
+            })
+            .unwrap();
+        cx.run_until_parked();
+        status.read_with(cx, |status, _| {
+            assert!(!status.ready);
+            assert_eq!(status.error.as_deref(), Some("declined"));
+        });
+        assert_eq!(*record_gate.lock().unwrap(), None);
+
+        // A later Bound result that omits the configured recording ID must leave recording off.
+        outcome_tx
+            .unbounded_send(PortalBindingOutcome::Bound {
+                request_id: 2,
+                shortcuts: vec![BoundShortcut {
+                    id: dictation_id.clone().into(),
+                    trigger_description: "Meta+Shift+D".into(),
+                }],
+            })
+            .unwrap();
+        cx.run_until_parked();
+        status.read_with(cx, |status, _| {
+            assert!(!status.ready);
+        });
+        assert_eq!(*record_gate.lock().unwrap(), None);
+
+        // When request 2 (or a subsequent shared Bound) confirms both shortcuts, the confirmed
+        // recording ID is reconciled into ShortcutHub and reaches the routing gate.
+        outcome_tx
+            .unbounded_send(PortalBindingOutcome::Bound {
+                request_id: 3,
+                shortcuts: vec![
+                    BoundShortcut {
+                        id: dictation_id.into(),
+                        trigger_description: "Meta+Shift+D".into(),
+                    },
+                    BoundShortcut {
+                        id: record_id.clone().into(),
+                        trigger_description: "Ctrl+Alt+R".into(),
+                    },
+                ],
+            })
+            .unwrap();
+        cx.run_until_parked();
+        status.read_with(cx, |status, _| {
+            assert!(status.ready);
+            assert_eq!(status.assigned_shortcut.as_deref(), Some("Ctrl+Alt+R"));
+            assert_eq!(status.error, None);
+        });
+        assert_eq!(
+            record_gate.lock().unwrap().as_deref(),
+            Some(record_id.as_str())
+        );
+        assert!(
+            hub.borrow()
+                .desired_bindings()
+                .unwrap()
+                .iter()
+                .any(|shortcut| shortcut.id.as_ref() == record_id.as_str()),
+            "confirmed recording shortcut must stay reconciled in ShortcutHub"
         );
 
         drop(controller);
