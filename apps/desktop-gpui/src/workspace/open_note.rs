@@ -2024,6 +2024,12 @@ impl NoteView {
                 cx.emit(NoteEvent::Open(Route::Human(human.clone())));
                 cx.notify();
             }
+            MeetingInfoEvent::OpenTemplates => {
+                this.menu = false;
+                this.meeting_info = None;
+                cx.emit(NoteEvent::OpenTemplates);
+                cx.notify();
+            }
             MeetingInfoEvent::DateChanged => this.refresh_session(cx),
         });
         self.meeting_info = Some((info, subscription));
