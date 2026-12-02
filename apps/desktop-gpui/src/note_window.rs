@@ -243,6 +243,11 @@ impl NoteWindow {
         self.note.update(cx, |note, cx| note.resume_summaries(cx));
     }
 
+    pub fn reveal_transcript_conflict(&mut self, cx: &mut Context<Self>) -> bool {
+        self.note
+            .update(cx, |note, cx| note.reveal_transcript_conflict(cx))
+    }
+
     pub(crate) fn set_app(&mut self, app: WeakEntity<crate::application::ApplicationView>) {
         self.app = Some(app);
     }
@@ -281,6 +286,16 @@ impl NoteWindow {
         self.editor.clone()
     }
 
+    #[cfg(test)]
+    pub(crate) fn close_for_test(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close(window, cx);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn status(&self) -> &str {
+        &self.status
+    }
+
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.closing {
             return;
@@ -306,7 +321,12 @@ impl NoteWindow {
                     }
                     Err(error) => {
                         this.resume(cx);
-                        this.status = format!("Close paused; draft retained: {error}");
+                        let revealed_transcript = this.reveal_transcript_conflict(cx);
+                        this.status = if revealed_transcript {
+                            format!("Close paused; review transcript draft: {error}")
+                        } else {
+                            format!("Close paused; draft retained: {error}")
+                        };
                         cx.notify();
                     }
                 }

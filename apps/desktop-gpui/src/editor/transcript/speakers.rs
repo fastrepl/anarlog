@@ -499,8 +499,7 @@ impl TranscriptView {
                                 let refreshed = this
                                     .transcript_revisions
                                     .get(&transcript)
-                                    .copied()
-                                    .is_some_and(|current| current >= committed_revision);
+                                    .is_none_or(|&current| current >= committed_revision);
                                 if !refreshed {
                                     this.pending_splits.insert(
                                         segment_id.clone(),
@@ -533,7 +532,9 @@ impl TranscriptView {
                                 }
                                 if !this.edit_mode {
                                     this.editors.retain(|id, editor| {
-                                        editor.unsaved(cx) || this.pending_splits.contains_key(id)
+                                        editor.source_conflict.is_some()
+                                            || editor.unsaved(cx)
+                                            || this.pending_splits.contains_key(id)
                                     });
                                 }
                                 for waiter in waiters {

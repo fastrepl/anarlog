@@ -174,6 +174,7 @@ struct SegmentEditor {
     save_waiters: Vec<futures::channel::oneshot::Sender<desktop_runtime::Result<()>>>,
     transcript: Arc<str>,
     key: SegmentKey,
+    label: SharedString,
     word_ids: Vec<String>,
     /// Transcript `content_revision` corresponding to `source_words`.
     source_revision: i64,
@@ -224,10 +225,9 @@ fn editor_watch_state(
     transcript_revisions: &HashMap<Arc<str>, i64>,
     word_sources: &HashMap<String, crate::meeting::store::SplitSourceWord>,
 ) -> EditorWatchState {
-    let watch_revision = transcript_revisions
-        .get(&editor.transcript)
-        .copied()
-        .unwrap_or(0);
+    let Some(&watch_revision) = transcript_revisions.get(&editor.transcript) else {
+        return EditorWatchState::Removed;
+    };
     if watch_revision < editor.source_revision {
         return EditorWatchState::Lagging;
     }
@@ -255,7 +255,8 @@ fn editor_watch_state(
             .collect();
         if sources.len() == editor.word_ids.len()
             && sources.iter().all(|word| word.text.trim().is_empty())
-            && matches_pending(&sources)
+            && (crate::meeting::store::split_source_words_match(&sources, &editor.source_words)
+                || matches_pending(&sources))
         {
             return EditorWatchState::Matches { watch_revision };
         }
@@ -446,6 +447,35 @@ impl TranscriptView {
         self.edit_mode
     }
 
+    pub fn has_blocking_drafts(&self, cx: &App) -> bool {
+        self.editors
+            .values()
+            .any(|editor| editor.source_conflict.is_some() || editor.unsaved(cx))
+            || self
+                .pending_splits
+                .values()
+                .any(|state| matches!(state, SplitState::Saving { .. }))
+    }
+
+    /// Surfaces any conflicted or unsaved transcript draft so a paused close or quit never leaves
+    /// the blocking draft hidden in read mode.
+    pub fn reveal_conflicted_draft(&mut self, cx: &mut Context<Self>) -> bool {
+        self.sync_editors(cx);
+        if !self.has_blocking_drafts(cx) {
+            return false;
+        }
+        let needs_edit_mode = self.live(cx).is_none()
+            && self.editors.values().any(|editor| {
+                editor.source_conflict == Some(SourceConflict::Changed)
+                    || (editor.source_conflict.is_none() && editor.unsaved(cx))
+            });
+        if needs_edit_mode {
+            self.edit_mode = true;
+        }
+        cx.notify();
+        true
+    }
+
     pub fn set_read_only(&mut self, read_only: bool, cx: &mut Context<Self>) {
         if self.read_only == read_only {
             return;
@@ -545,8 +575,11 @@ impl TranscriptView {
             for id in ids {
                 self.commit(&id, cx);
             }
-            self.editors
-                .retain(|id, editor| editor.unsaved(cx) || self.pending_splits.contains_key(id));
+            self.editors.retain(|id, editor| {
+                editor.source_conflict.is_some()
+                    || editor.unsaved(cx)
+                    || self.pending_splits.contains_key(id)
+            });
             self.clear_selection();
         }
         self.edit_mode = edit_mode;
@@ -615,6 +648,7 @@ impl TranscriptView {
                 save_waiters: Vec::new(),
                 transcript,
                 key: row.key.clone(),
+                label: row.label.clone(),
                 word_ids,
                 source_revision,
                 source_words,
@@ -746,17 +780,17 @@ impl TranscriptView {
                     if is_latest || editor.queued_saves.is_empty() {
                         finished_waiters = std::mem::take(&mut editor.save_waiters);
                     }
-                    if let Ok((committed_revision, updated_words)) = &result {
+                    if let Ok((committed_revision, updated_words)) = &result
+                        && *committed_revision >= editor.source_revision
+                    {
                         editor.original = text;
-                        if *committed_revision >= editor.source_revision {
-                            editor.source_revision = *committed_revision;
-                            editor.source_words = updated_words.clone();
-                            update_cue_texts(
-                                &mut editor.cue_texts,
-                                &editor.word_ids,
-                                &editor.source_words,
-                            );
-                        }
+                        editor.source_revision = *committed_revision;
+                        editor.source_words = updated_words.clone();
+                        update_cue_texts(
+                            &mut editor.cue_texts,
+                            &editor.word_ids,
+                            &editor.source_words,
+                        );
                     }
                 }
                 let waiter_result = result.as_ref().map(|_| ()).map_err(Clone::clone);
@@ -767,7 +801,9 @@ impl TranscriptView {
                     // Out of edit mode, a saved editor has nothing left to keep.
                     Ok(_) if !this.edit_mode => {
                         this.editors.retain(|id, editor| {
-                            editor.unsaved(cx) || this.pending_splits.contains_key(id)
+                            editor.source_conflict.is_some()
+                                || editor.unsaved(cx)
+                                || this.pending_splits.contains_key(id)
                         });
                     }
                     Ok(_) => {}
@@ -836,6 +872,7 @@ impl TranscriptView {
     /// Explicitly rebases a conflicted draft onto the latest authoritative source words for `id`,
     /// preserving the user's edited buffer text so subsequent saves or splits can proceed.
     fn reconcile_editor(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
+        let is_live = self.live(cx).is_some();
         let Some(segment) = self.segments.iter().find(|segment| segment.id == id) else {
             return false;
         };
@@ -858,9 +895,10 @@ impl TranscriptView {
             .transcript_revisions
             .get(&editor.transcript)
             .copied()
-            .unwrap_or(0);
+            .unwrap_or(editor.source_revision);
         editor.word_ids = word_ids;
         editor.key = segment.key.clone();
+        editor.label = segment.speaker_label.clone().into();
         editor.source_revision = watch_revision;
         editor.source_words = sources;
         editor.original = segment_editor_text(&segment.words);
@@ -870,6 +908,9 @@ impl TranscriptView {
             &editor.source_words,
         );
         editor.source_conflict = None;
+        if !self.edit_mode && !is_live {
+            self.edit_mode = true;
+        }
         self.error = None;
         cx.notify();
         true
@@ -902,11 +943,12 @@ impl TranscriptView {
                     .transcript_revisions
                     .get(&editor.transcript)
                     .copied()
-                    .unwrap_or(0);
+                    .unwrap_or(editor.source_revision);
                 if !word_ids.is_empty() {
                     editor.word_ids = word_ids;
                 }
                 editor.key = segment.key.clone();
+                editor.label = segment.speaker_label.clone().into();
                 editor.source_revision = watch_revision;
                 if sources.len() == editor.word_ids.len() {
                     editor.source_words = sources;
@@ -922,6 +964,9 @@ impl TranscriptView {
                     .input
                     .update(cx, |input, cx| input.set_text(authoritative, cx));
             }
+            if !self.edit_mode && !self.pending_splits.contains_key(id) {
+                self.editors.remove(id);
+            }
         } else {
             self.editors.remove(id);
         }
@@ -930,33 +975,38 @@ impl TranscriptView {
     }
 
     fn sync_editors(&mut self, cx: &mut Context<Self>) {
+        let segments: HashMap<&str, &RenderedTranscriptSegment> = self
+            .segments
+            .iter()
+            .map(|segment| (segment.id.as_str(), segment))
+            .collect();
         if let Some(split_id) = self
             .picker
             .as_ref()
             .and_then(|picker| picker.split_segment_id())
             .map(str::to_owned)
             && !self.has_saving_split(&split_id)
-            && !self.segments.iter().any(|segment| segment.id == split_id)
+            && !segments.contains_key(split_id.as_str())
         {
-            let lagging = self.editors.get(&split_id).is_some_and(|editor| {
-                self.transcript_revisions
-                    .get(&editor.transcript)
-                    .copied()
-                    .unwrap_or(0)
-                    < editor.source_revision
+            let removed = self.editors.get(&split_id).is_none_or(|editor| {
+                matches!(
+                    editor_watch_state(
+                        &split_id,
+                        editor,
+                        &segments,
+                        &self.transcript_revisions,
+                        &self.word_sources,
+                    ),
+                    EditorWatchState::Removed
+                )
             });
-            if !lagging {
+            if removed {
                 self.picker = None;
             }
         }
         if self.editors.is_empty() {
             return;
         }
-        let segments: HashMap<&str, &RenderedTranscriptSegment> = self
-            .segments
-            .iter()
-            .map(|segment| (segment.id.as_str(), segment))
-            .collect();
         let active_split = self
             .picker
             .as_ref()
@@ -972,10 +1022,13 @@ impl TranscriptView {
                 EditorWatchState::Lagging => true,
                 EditorWatchState::Matches { watch_revision } => {
                     editor.source_conflict = None;
+                    if let Some(segment) = segments.get(id.as_str()) {
+                        editor.label = segment.speaker_label.clone().into();
+                    }
                     if !keep_for_split && !editor.is_saving() {
                         editor.source_revision = watch_revision;
                     }
-                    true
+                    segments.contains_key(id.as_str()) || keep_for_split || editor.unsaved(cx)
                 }
                 EditorWatchState::Changed {
                     watch_revision,
@@ -989,6 +1042,9 @@ impl TranscriptView {
                             editor.word_ids = word_ids;
                         }
                         editor.key = key;
+                        if let Some(segment) = segments.get(id.as_str()) {
+                            editor.label = segment.speaker_label.clone().into();
+                        }
                         editor.source_revision = watch_revision;
                         if sources.len() == editor.word_ids.len() {
                             editor.source_words = sources;
@@ -2152,6 +2208,109 @@ impl TranscriptView {
             .any(|editor| editor.source_conflict == Some(SourceConflict::Removed))
     }
 
+    fn detached_drafts_panel(&self, colors: Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let mut detached_drafts: Vec<(String, String)> = self
+            .editors
+            .iter()
+            .filter(|(_, editor)| editor.source_conflict == Some(SourceConflict::Removed))
+            .map(|(id, editor)| (id.clone(), editor.input.read(cx).buffer.text.clone()))
+            .collect();
+        if detached_drafts.is_empty() {
+            return None;
+        }
+        detached_drafts.sort_by(|a, b| a.0.cmp(&b.0));
+        Some(
+            div()
+                .debug_selector(|| "transcript-detached-recovery".into())
+                .px_2()
+                .pb_2()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .children(detached_drafts.into_iter().enumerate().map(
+                    |(index, (detached_id, draft_text))| {
+                        let copy_text = draft_text.clone();
+                        div()
+                            .px_3()
+                            .py_2()
+                            .rounded(crate::ui::theme::radius::MD)
+                            .border_1()
+                            .border_color(colors.border)
+                            .bg(colors.muted.opacity(0.6))
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(colors.muted_foreground)
+                                    .child("Segment changed elsewhere; draft kept for recovery:"),
+                            )
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(colors.foreground)
+                                    .child(draft_text),
+                            )
+                            .child(
+                                div()
+                                    .pt_1()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .text_xs()
+                                    .child(
+                                        div()
+                                            .id(("transcript-detached-copy", index))
+                                            .debug_selector(move || {
+                                                format!("transcript-detached-copy-{index}")
+                                            })
+                                            .px_2()
+                                            .py(px(2.))
+                                            .rounded(crate::ui::theme::radius::SM)
+                                            .border_1()
+                                            .border_color(colors.border)
+                                            .bg(colors.background)
+                                            .text_color(colors.foreground)
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |_, _, _, cx| {
+                                                cx.write_to_clipboard(ClipboardItem::new_string(
+                                                    copy_text.clone(),
+                                                ));
+                                                crate::application::toasts::success(
+                                                    "Draft copied to clipboard",
+                                                    cx,
+                                                );
+                                            }))
+                                            .child("Copy draft"),
+                                    )
+                                    .child(
+                                        div()
+                                            .id(("transcript-detached-dismiss", index))
+                                            .debug_selector(move || {
+                                                format!("transcript-detached-dismiss-{index}")
+                                            })
+                                            .px_2()
+                                            .py(px(2.))
+                                            .rounded(crate::ui::theme::radius::SM)
+                                            .border_1()
+                                            .border_color(colors.border)
+                                            .bg(colors.background)
+                                            .text_color(colors.muted_foreground)
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.discard_editor_draft(&detached_id, cx);
+                                            }))
+                                            .child("Dismiss"),
+                                    ),
+                            )
+                    },
+                ))
+                .into_any_element(),
+        )
+    }
+
     fn reveal_found(&mut self, cx: &App) {
         let active = self.find.as_ref().map_or(0, |find| find.2);
         if let Some((row, _)) = self.found(cx).get(active)
@@ -2225,8 +2384,19 @@ impl Render for TranscriptView {
             .segments
             .iter()
             .any(|segment| !segment.words.is_empty());
+        let has_active_empty_editors = self.edit_mode
+            && live.is_none()
+            && self
+                .editors
+                .values()
+                .any(|editor| editor.source_conflict.is_none() && editor.unsaved(cx));
         let job = self.uploads.read(cx).job(&self.session).cloned();
-        let screen = screen(job.as_ref(), live.as_ref(), has_words, self.audio.is_some());
+        let screen = screen(
+            job.as_ref(),
+            live.as_ref(),
+            has_words || has_active_empty_editors,
+            self.audio.is_some(),
+        );
         if !matches!(screen, Screen::Ready) {
             self.text_selection.reset();
             self.word_layouts.clear();
@@ -2242,169 +2412,41 @@ impl Render for TranscriptView {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down));
         let frame = match screen {
-            Screen::RunningBatch { phase, percentage } => {
-                let stop = (phase == Phase::Transcribing).then(|| {
-                    button(
-                        "transcript-stop",
-                        colors,
-                        crate::i18n::t("Stop transcription", cx),
-                        Some(("meeting/SquareIcon.svg", 12.)),
-                        false,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        let session = this.session.clone();
-                        this.uploads
-                            .update(cx, |uploads, cx| uploads.stop(&session, cx));
-                    }))
-                });
-                frame.child(batching(colors, phase, percentage, stop, cx))
-            }
-            Screen::Listening { finalizing } => frame.child(if finalizing {
-                status(
-                    colors,
-                    // Shipping's spinner is an inline-block, so the line adds its descent below.
-                    div()
-                        .pb(px(6.5))
-                        .child(spinner(
-                            "transcript-finalizing",
-                            36.,
-                            colors.muted_foreground,
-                        ))
-                        .into_any_element(),
-                    "Finalizing transcript...",
-                    "Transcript is still being written.",
-                )
-            } else {
-                let listening = crate::i18n::t_resolved("Listening…", cx);
-                let title = if listening.locale == crate::i18n::SOURCE_LOCALE {
-                    "Listening..."
-                } else {
-                    crate::i18n::t("Listening…", cx)
-                };
-                status(
-                    colors,
-                    waveform(colors),
-                    title,
-                    "Transcript will appear here when the first segment arrives.",
-                )
-            }),
-            Screen::Batch {
-                requested_live: true,
-            } => frame.child(
-                div()
-                    .size_full()
-                    .min_h(px(400.))
-                    .pt_2()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .when_some(live.and_then(|live| live.paused), |view, message| {
-                        view.child(paused_notice(colors, message))
-                    }),
-            ),
-            Screen::Batch {
-                requested_live: false,
-            } => frame.child(status(
-                colors,
-                dancing_sticks(
-                    "transcript-batch",
-                    live.map(|live| live.amplitude).unwrap_or_default(),
-                    rgb(0xa3a3a3).into(),
-                    (80., 36.),
-                    (3., 3.),
-                )
-                .into_any_element(),
-                "Batch transcription mode",
-                "Recording continues. Your transcript will be generated after you stop.",
-            )),
-            Screen::Empty {
-                audio: _,
-                error: Some(error),
-            } => frame.child(
-                status(
-                    colors,
-                    svg()
-                        .path("meeting/AlertCircleIcon.svg")
-                        .size(px(36.))
-                        .text_color(colors.muted_foreground)
-                        .into_any_element(),
-                    crate::i18n::t("Transcription failed", cx),
-                    error,
-                )
-                .child(div().mt_6().child(self.retranscribe_button(colors, cx))),
-            ),
-            Screen::Empty { audio, error: None } => frame.child(
-                status(
-                    colors,
-                    waveform(colors),
-                    if audio {
-                        crate::i18n::t("Audio available", cx)
-                    } else {
-                        crate::i18n::t("No transcript available", cx)
-                    },
-                    if audio {
-                        crate::i18n::t("Re-transcribe this audio, or upload a transcript file.", cx)
-                    } else {
-                        crate::i18n::t(
-                            "Upload audio or a transcript file to populate this note.",
-                            cx,
-                        )
-                    },
-                )
-                .child(
-                    div()
-                        .mt_6()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .map(|row| {
-                            if audio {
-                                row.child(self.retranscribe_button(colors, cx))
-                            } else {
-                                row.child(
-                                    button(
-                                        "transcript-upload-audio",
-                                        colors,
-                                        crate::i18n::t("Upload audio", cx),
-                                        None,
-                                        false,
-                                    )
-                                    .on_click(cx.listener(
-                                        |this, _, _, cx| {
-                                            let (runtime, session) =
-                                                (this.runtime.clone(), this.session.clone());
-                                            this.uploads.update(cx, |uploads, cx| {
-                                                uploads.upload_audio(&runtime, session, cx)
-                                            });
-                                        },
-                                    )),
-                                )
-                            }
-                        })
-                        .child(
-                            button(
-                                "transcript-upload-transcript",
-                                colors,
-                                crate::i18n::t("Upload transcript", cx),
-                                None,
-                                false,
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let (runtime, session) =
-                                    (this.runtime.clone(), this.session.clone());
-                                this.uploads.update(cx, |uploads, cx| {
-                                    uploads.upload_transcript(&runtime, session, cx)
-                                });
-                            })),
-                        ),
-                ),
-            ),
             Screen::Ready => {
                 let paused = live.as_ref().and_then(|live| live.paused.clone());
-                let rows = self.merge_rows(live.as_ref());
-                self.order = rows.iter().map(|row| row.id.clone()).collect();
+                let mut rows = self.merge_rows(live.as_ref());
                 // Shipping edits and seeks only once the meeting is over.
                 let editing = self.edit_mode && live.is_none();
+                if editing {
+                    let mut missing_active: Vec<Row> = self
+                        .editors
+                        .iter()
+                        .filter(|(id, editor)| {
+                            editor.source_conflict.is_none()
+                                && editor.unsaved(cx)
+                                && !rows.iter().any(|row| row.id == **id)
+                        })
+                        .map(|(id, editor)| Row {
+                            id: id.clone(),
+                            transcript: Some(editor.transcript.clone()),
+                            key: editor.key.clone(),
+                            label: editor.label.clone(),
+                            start_ms: editor.source_words.first().map_or(0, |word| word.start_ms),
+                            words: Vec::new(),
+                            text: editor.input.read(cx).buffer.text.clone(),
+                        })
+                        .collect();
+                    missing_active
+                        .sort_by(|a, b| a.start_ms.cmp(&b.start_ms).then_with(|| a.id.cmp(&b.id)));
+                    for row in missing_active {
+                        let insert_at = rows
+                            .iter()
+                            .position(|existing| existing.start_ms > row.start_ms)
+                            .unwrap_or(rows.len());
+                        rows.insert(insert_at, row);
+                    }
+                }
+                self.order = rows.iter().map(|row| row.id.clone()).collect();
                 let audio = self.audio.is_some() && live.is_none();
                 self.word_layouts.clear();
                 if editing {
@@ -2488,34 +2530,46 @@ impl Render for TranscriptView {
                         body.child(self.words(index, row, audio, colors, &selection_render))
                             .into_any_element()
                     };
-                    let conflict_bar = editing
-                        .then(|| {
-                            self.editors
-                                .get(&row.id)
-                                .filter(|editor| {
-                                    editor.source_conflict == Some(SourceConflict::Changed)
+                    let conflict_bar = self
+                        .editors
+                        .get(&row.id)
+                        .filter(|editor| editor.source_conflict == Some(SourceConflict::Changed))
+                        .map(|editor| {
+                            let latest_id = row.id.clone();
+                            let keep_id = row.id.clone();
+                            let hidden_draft =
+                                (!editing).then(|| editor.input.read(cx).buffer.text.clone());
+                            let can_keep = live.is_none();
+                            div()
+                                .debug_selector(move || format!("transcript-conflict-bar-{index}"))
+                                .mt_2()
+                                .px_2()
+                                .py(px(6.))
+                                .rounded(crate::ui::theme::radius::MD)
+                                .border_1()
+                                .border_color(colors.border)
+                                .bg(colors.muted.opacity(0.6))
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .text_xs()
+                                .text_color(colors.muted_foreground)
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .when_some(hidden_draft, |bar, draft| {
+                                    bar.child(
+                                        div()
+                                            .text_sm()
+                                            .text_color(colors.foreground)
+                                            .child(draft),
+                                    )
                                 })
-                                .map(|_| {
-                                    let latest_id = row.id.clone();
-                                    let keep_id = row.id.clone();
+                                .child(
                                     div()
-                                        .mt_2()
-                                        .px_2()
-                                        .py(px(6.))
-                                        .rounded(crate::ui::theme::radius::MD)
-                                        .border_1()
-                                        .border_color(colors.border)
-                                        .bg(colors.muted.opacity(0.6))
                                         .flex()
                                         .flex_wrap()
                                         .items_center()
                                         .justify_between()
                                         .gap_2()
-                                        .text_xs()
-                                        .text_color(colors.muted_foreground)
-                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                            cx.stop_propagation()
-                                        })
                                         .child(
                                             "Updated elsewhere — review before saving or splitting.",
                                         )
@@ -2527,6 +2581,11 @@ impl Render for TranscriptView {
                                                 .child(
                                                     div()
                                                         .id(("transcript-conflict-latest", index))
+                                                        .debug_selector(move || {
+                                                            format!(
+                                                                "transcript-conflict-latest-{index}"
+                                                            )
+                                                        })
                                                         .px_2()
                                                         .py(px(2.))
                                                         .rounded(crate::ui::theme::radius::SM)
@@ -2544,27 +2603,35 @@ impl Render for TranscriptView {
                                                         ))
                                                         .child("Use latest"),
                                                 )
-                                                .child(
-                                                    div()
-                                                        .id(("transcript-conflict-keep", index))
-                                                        .px_2()
-                                                        .py(px(2.))
-                                                        .rounded(crate::ui::theme::radius::SM)
-                                                        .bg(colors.primary)
-                                                        .text_color(colors.primary_foreground)
-                                                        .cursor_pointer()
-                                                        .on_click(cx.listener(
-                                                            move |this, _, _, cx| {
-                                                                this.reconcile_editor(&keep_id, cx);
-                                                            },
-                                                        ))
-                                                        .child("Keep draft"),
-                                                ),
-                                        )
-                                        .into_any_element()
-                                })
-                        })
-                        .flatten();
+                                                .when(can_keep, |actions| {
+                                                    actions.child(
+                                                        div()
+                                                            .id(("transcript-conflict-keep", index))
+                                                            .debug_selector(move || {
+                                                                format!(
+                                                                    "transcript-conflict-keep-{index}"
+                                                                )
+                                                            })
+                                                            .px_2()
+                                                            .py(px(2.))
+                                                            .rounded(crate::ui::theme::radius::SM)
+                                                            .bg(colors.primary)
+                                                            .text_color(colors.primary_foreground)
+                                                            .cursor_pointer()
+                                                            .on_click(cx.listener(
+                                                                move |this, _, _, cx| {
+                                                                    this.reconcile_editor(
+                                                                        &keep_id, cx,
+                                                                    );
+                                                                },
+                                                            ))
+                                                            .child("Keep draft"),
+                                                    )
+                                                }),
+                                        ),
+                                )
+                                .into_any_element()
+                        });
                     let id = row.id.clone();
                     let spoken = format!("{}: {}", row.label, row.text);
                     children.push(
@@ -2605,13 +2672,7 @@ impl Render for TranscriptView {
                             .into_any_element(),
                     );
                 }
-                let mut detached_drafts: Vec<(String, String)> = self
-                    .editors
-                    .iter()
-                    .filter(|(_, editor)| editor.source_conflict == Some(SourceConflict::Removed))
-                    .map(|(id, editor)| (id.clone(), editor.input.read(cx).buffer.text.clone()))
-                    .collect();
-                detached_drafts.sort_by(|a, b| a.0.cmp(&b.0));
+                let detached_panel = self.detached_drafts_panel(colors, cx);
                 let is_live = live.is_some();
                 self.sync_live_anchor(is_live);
                 self.scroll.sync_render(is_live);
@@ -2662,113 +2723,7 @@ impl Render for TranscriptView {
                                         .child(format!("Transcript unavailable: {error}")),
                                 )
                             })
-                            .when(!detached_drafts.is_empty(), |view| {
-                                view.child(
-                                    div()
-                                        .px_2()
-                                        .pb_2()
-                                        .flex()
-                                        .flex_col()
-                                        .gap_2()
-                                        .children(detached_drafts.into_iter().enumerate().map(
-                                            |(index, (detached_id, draft_text))| {
-                                                let copy_text = draft_text.clone();
-                                                div()
-                                                    .px_3()
-                                                    .py_2()
-                                                    .rounded(crate::ui::theme::radius::MD)
-                                                    .border_1()
-                                                    .border_color(colors.border)
-                                                    .bg(colors.muted.opacity(0.6))
-                                                    .flex()
-                                                    .flex_col()
-                                                    .gap_1()
-                                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                                        cx.stop_propagation()
-                                                    })
-                                                    .child(
-                                                        div()
-                                                            .text_xs()
-                                                            .text_color(colors.muted_foreground)
-                                                            .child("Segment changed elsewhere; draft kept for recovery:"),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .text_sm()
-                                                            .text_color(colors.foreground)
-                                                            .child(draft_text),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .pt_1()
-                                                            .flex()
-                                                            .items_center()
-                                                            .gap_2()
-                                                            .text_xs()
-                                                            .child(
-                                                                div()
-                                                                    .id((
-                                                                        "transcript-detached-copy",
-                                                                        index,
-                                                                    ))
-                                                                    .px_2()
-                                                                    .py(px(2.))
-                                                                    .rounded(
-                                                                        crate::ui::theme::radius::SM,
-                                                                    )
-                                                                    .border_1()
-                                                                    .border_color(colors.border)
-                                                                    .bg(colors.background)
-                                                                    .text_color(colors.foreground)
-                                                                    .cursor_pointer()
-                                                                    .on_click(cx.listener(
-                                                                        move |_, _, _, cx| {
-                                                                            cx.write_to_clipboard(
-                                                                                ClipboardItem::new_string(
-                                                                                    copy_text.clone(),
-                                                                                ),
-                                                                            );
-                                                                            crate::application::toasts::success(
-                                                                                "Draft copied to clipboard",
-                                                                                cx,
-                                                                            );
-                                                                        },
-                                                                    ))
-                                                                    .child("Copy draft"),
-                                                            )
-                                                            .child(
-                                                                div()
-                                                                    .id((
-                                                                        "transcript-detached-dismiss",
-                                                                        index,
-                                                                    ))
-                                                                    .px_2()
-                                                                    .py(px(2.))
-                                                                    .rounded(
-                                                                        crate::ui::theme::radius::SM,
-                                                                    )
-                                                                    .border_1()
-                                                                    .border_color(colors.border)
-                                                                    .bg(colors.background)
-                                                                    .text_color(
-                                                                        colors.muted_foreground,
-                                                                    )
-                                                                    .cursor_pointer()
-                                                                    .on_click(cx.listener(
-                                                                        move |this, _, _, cx| {
-                                                                            this.discard_editor_draft(
-                                                                                &detached_id,
-                                                                                cx,
-                                                                            );
-                                                                        },
-                                                                    ))
-                                                                    .child("Dismiss"),
-                                                            ),
-                                                    )
-                                            },
-                                        )),
-                                )
-                            })
+                            .children(detached_panel)
                             .children(children)
                             .when_some(paused, |view, message| {
                                 view.child(div().pt_8().child(paused_notice(colors, message)))
@@ -2783,6 +2738,198 @@ impl Render for TranscriptView {
                     .child(self.text_selection.paint_boundary())
                     .children(self.scroll_controls(colors, cx))
                     .children(self.selection_bar(&rows, live.is_none(), colors, cx))
+            }
+            other => {
+                let status_view: AnyElement = match other {
+                    Screen::RunningBatch { phase, percentage } => {
+                        let stop = (phase == Phase::Transcribing).then(|| {
+                            button(
+                                "transcript-stop",
+                                colors,
+                                crate::i18n::t("Stop transcription", cx),
+                                Some(("meeting/SquareIcon.svg", 12.)),
+                                false,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                let session = this.session.clone();
+                                this.uploads
+                                    .update(cx, |uploads, cx| uploads.stop(&session, cx));
+                            }))
+                        });
+                        batching(colors, phase, percentage, stop, cx).into_any_element()
+                    }
+                    Screen::Listening { finalizing } => if finalizing {
+                        status(
+                            colors,
+                            // Shipping's spinner is an inline-block, so the line adds its descent below.
+                            div()
+                                .pb(px(6.5))
+                                .child(spinner(
+                                    "transcript-finalizing",
+                                    36.,
+                                    colors.muted_foreground,
+                                ))
+                                .into_any_element(),
+                            "Finalizing transcript...",
+                            "Transcript is still being written.",
+                        )
+                    } else {
+                        let listening = crate::i18n::t_resolved("Listening…", cx);
+                        let title = if listening.locale == crate::i18n::SOURCE_LOCALE {
+                            "Listening..."
+                        } else {
+                            crate::i18n::t("Listening…", cx)
+                        };
+                        status(
+                            colors,
+                            waveform(colors),
+                            title,
+                            "Transcript will appear here when the first segment arrives.",
+                        )
+                    }
+                    .into_any_element(),
+                    Screen::Batch {
+                        requested_live: true,
+                    } => div()
+                        .size_full()
+                        .min_h(px(400.))
+                        .pt_2()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .when_some(live.and_then(|live| live.paused), |view, message| {
+                            view.child(paused_notice(colors, message))
+                        })
+                        .into_any_element(),
+                    Screen::Batch {
+                        requested_live: false,
+                    } => status(
+                        colors,
+                        dancing_sticks(
+                            "transcript-batch",
+                            live.map(|live| live.amplitude).unwrap_or_default(),
+                            rgb(0xa3a3a3).into(),
+                            (80., 36.),
+                            (3., 3.),
+                        )
+                        .into_any_element(),
+                        "Batch transcription mode",
+                        "Recording continues. Your transcript will be generated after you stop.",
+                    )
+                    .into_any_element(),
+                    Screen::Empty {
+                        audio: _,
+                        error: Some(error),
+                    } => status(
+                        colors,
+                        svg()
+                            .path("meeting/AlertCircleIcon.svg")
+                            .size(px(36.))
+                            .text_color(colors.muted_foreground)
+                            .into_any_element(),
+                        crate::i18n::t("Transcription failed", cx),
+                        error,
+                    )
+                    .child(div().mt_6().child(self.retranscribe_button(colors, cx)))
+                    .into_any_element(),
+                    Screen::Empty { audio, error: None } => status(
+                        colors,
+                        waveform(colors),
+                        if audio {
+                            crate::i18n::t("Audio available", cx)
+                        } else {
+                            crate::i18n::t("No transcript available", cx)
+                        },
+                        if audio {
+                            crate::i18n::t(
+                                "Re-transcribe this audio, or upload a transcript file.",
+                                cx,
+                            )
+                        } else {
+                            crate::i18n::t(
+                                "Upload audio or a transcript file to populate this note.",
+                                cx,
+                            )
+                        },
+                    )
+                    .child(
+                        div()
+                            .mt_6()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .map(|row| {
+                                if audio {
+                                    row.child(self.retranscribe_button(colors, cx))
+                                } else {
+                                    row.child(
+                                        button(
+                                            "transcript-upload-audio",
+                                            colors,
+                                            crate::i18n::t("Upload audio", cx),
+                                            None,
+                                            false,
+                                        )
+                                        .on_click(
+                                            cx.listener(|this, _, _, cx| {
+                                                let (runtime, session) =
+                                                    (this.runtime.clone(), this.session.clone());
+                                                this.uploads.update(cx, |uploads, cx| {
+                                                    uploads.upload_audio(&runtime, session, cx)
+                                                });
+                                            }),
+                                        ),
+                                    )
+                                }
+                            })
+                            .child(
+                                button(
+                                    "transcript-upload-transcript",
+                                    colors,
+                                    crate::i18n::t("Upload transcript", cx),
+                                    None,
+                                    false,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        let (runtime, session) =
+                                            (this.runtime.clone(), this.session.clone());
+                                        this.uploads.update(cx, |uploads, cx| {
+                                            uploads.upload_transcript(&runtime, session, cx)
+                                        });
+                                    },
+                                )),
+                            ),
+                    )
+                    .into_any_element(),
+                    Screen::Ready => unreachable!(),
+                };
+                if let Some(detached) = self.detached_drafts_panel(colors, cx) {
+                    frame.child(
+                        div()
+                            .id("note-transcript-recovery-scroll")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .flex()
+                            .flex_col()
+                            .px_1()
+                            .pt_2()
+                            .when_some(self.error.clone(), |view, error| {
+                                view.child(
+                                    div()
+                                        .px_2()
+                                        .pb_2()
+                                        .text_sm()
+                                        .text_color(colors.muted_foreground)
+                                        .child(format!("Transcript unavailable: {error}")),
+                                )
+                            })
+                            .child(detached)
+                            .child(div().flex_1().min_h_0().child(status_view)),
+                    )
+                } else {
+                    frame.child(status_view)
+                }
             }
         };
         let menu = self
@@ -6206,6 +6353,500 @@ mod tests {
                 .collect::<Vec<_>>(),
             [("w0", "Hi"), ("w1", "world")]
         );
+
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// Regression test: closing a standalone note window while a conflicted transcript draft is
+    /// hidden on another tab or in read mode must switch back to the Transcript tab and surface
+    /// the recovery UI instead of silently refusing to close.
+    #[gpui::test]
+    fn closing_note_window_from_other_tab_or_read_mode_reveals_conflicted_transcript_draft(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        sql(
+            &runtime,
+            "INSERT INTO sessions (id, title) VALUES ('s', 'Hidden Conflict Close')",
+        );
+        sql(
+            &runtime,
+            r#"INSERT INTO transcripts (id, session_id, started_at_ms, ended_at_ms, words_json)
+            VALUES ('t', 's', 0, 1000, '[
+              {"id":"w0","text":"Hello","start_ms":0,"end_ms":100,"channel":0},
+              {"id":"w1","text":" world","start_ms":100,"end_ms":200,"channel":0}
+            ]')"#,
+        );
+
+        let rt_a = runtime.clone();
+        let window_a = cx.add_window(|_, cx| TranscriptView::new(rt_a, SessionId("s".into()), cx));
+        let view_a = window_a.update(cx, |_, _, cx| cx.entity()).unwrap();
+
+        let open_session = futures::executor::block_on(
+            runtime
+                .open_session(
+                    SessionId("s".into()),
+                    desktop_runtime::CancellationToken::new(),
+                )
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let rt_b = runtime.clone();
+        let vault = directory.path().to_path_buf();
+        let window_b = cx.add_window(|window, cx| {
+            crate::note_window::NoteWindow::new(
+                rt_b,
+                open_session,
+                vault,
+                gpui::WeakEntity::new_invalid(),
+                window,
+                cx,
+            )
+        });
+        let note_window_b = window_b.update(cx, |_, _, cx| cx.entity()).unwrap();
+        let any_a: gpui::AnyWindowHandle = window_a.into();
+        let any_b: gpui::AnyWindowHandle = window_b.into();
+        let settle_both =
+            |cx: &mut gpui::TestAppContext, done: &dyn Fn(&mut gpui::TestAppContext) -> bool| {
+                for _ in 0..400 {
+                    let _ = cx.update_window(any_a, |_, window, cx| window.draw(cx).clear(cx));
+                    let _ = cx.update_window(any_b, |_, window, cx| window.draw(cx).clear(cx));
+                    cx.run_until_parked();
+                    if done(cx) {
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                panic!("hidden conflict close test did not settle");
+            };
+
+        settle_both(cx, &|cx| {
+            view_a.read_with(cx, |v, _| v.segments.len() == 1)
+                && note_window_b.read_with(cx, |win, cx| win.is_editor_loaded(cx))
+        });
+        note_window_b.update(cx, |win, cx| {
+            win.note()
+                .update(cx, |note, cx| note.select_transcript_tab(cx));
+        });
+        settle_both(cx, &|cx| {
+            note_window_b.read_with(cx, |win, cx| {
+                win.note()
+                    .read(cx)
+                    .transcript()
+                    .is_some_and(|t| t.read(cx).segments.len() == 1)
+            })
+        });
+        let view_b =
+            note_window_b.read_with(cx, |win, cx| win.note().read(cx).transcript().unwrap());
+        view_a.update(cx, |v, cx| v.set_edit_mode(true, cx));
+        view_b.update(cx, |v, cx| v.set_edit_mode(true, cx));
+        settle_both(cx, &|cx| {
+            view_a.read_with(cx, |v, _| v.editors.len() == 1)
+                && view_b.read_with(cx, |v, _| v.editors.len() == 1)
+        });
+        let seg_id = view_b.read_with(cx, |v, _| v.editors.keys().next().unwrap().clone());
+
+        // View B drafts a local edit, then view A concurrently commits a different edit.
+        let b_input = view_b.read_with(cx, |v, _| v.editors[&seg_id].input.clone());
+        b_input.update(cx, |input, cx| input.set_text("Hello earth".into(), cx));
+        let a_input = view_a.read_with(cx, |v, _| v.editors[&seg_id].input.clone());
+        view_a.update(cx, |v, cx| {
+            a_input.update(cx, |input, cx| input.set_text("Greetings world".into(), cx));
+            v.commit(&seg_id, cx);
+        });
+        settle_both(cx, &|cx| {
+            view_b.read_with(cx, |v, _| {
+                v.editors[&seg_id].source_conflict == Some(SourceConflict::Changed)
+            })
+        });
+
+        // Exit edit mode and switch to Memos so the conflicted transcript draft is hidden.
+        view_b.update(cx, |v, cx| v.set_edit_mode(false, cx));
+        note_window_b.update(cx, |win, cx| {
+            win.note().update(cx, |note, cx| note.select_memos_tab(cx));
+        });
+        settle_both(cx, &|cx| {
+            note_window_b.read_with(cx, |win, cx| {
+                !win.note().read(cx).is_transcript_tab_selected()
+            }) && view_b.read_with(cx, |v, _| !v.edit_mode())
+        });
+
+        // Attempting to close must pause, reveal the Transcript tab, and re-enter edit mode
+        // with the conflict bar visible.
+        window_b
+            .update(cx, |win, window, cx| win.close_for_test(window, cx))
+            .unwrap();
+        settle_both(cx, &|cx| {
+            note_window_b.read_with(cx, |win, cx| {
+                !win.status().is_empty() && win.note().read(cx).is_transcript_tab_selected()
+            }) && view_b.read_with(cx, |v, _| v.edit_mode())
+        });
+        assert!(cx.update(|cx| cx.windows().contains(&any_b)));
+        {
+            let mut visual = gpui::VisualTestContext::from_window(any_b, cx);
+            visual.update(|window, cx| window.draw(cx).clear(cx));
+            assert!(
+                visual.debug_bounds("transcript-conflict-bar-0").is_some(),
+                "close conflict must surface the inline conflict recovery bar"
+            );
+        }
+
+        // Even after leaving edit mode again, the conflict bar stays visible in read mode.
+        view_b.update(cx, |v, cx| v.set_edit_mode(false, cx));
+        {
+            let mut visual = gpui::VisualTestContext::from_window(any_b, cx);
+            visual.update(|window, cx| window.draw(cx).clear(cx));
+            assert!(
+                visual.debug_bounds("transcript-conflict-bar-0").is_some(),
+                "conflicted draft must remain visible even out of edit mode"
+            );
+            let latest_btn = visual
+                .debug_bounds("transcript-conflict-latest-0")
+                .expect("Use latest button must be clickable");
+            visual.simulate_click(latest_btn.center(), gpui::Modifiers::none());
+        }
+        settle_both(cx, &|cx| view_b.read_with(cx, |v, _| v.editors.is_empty()));
+
+        // Now closing the window succeeds and removes it.
+        window_b
+            .update(cx, |win, window, cx| win.close_for_test(window, cx))
+            .unwrap();
+        settle_both(cx, &|cx| !cx.update(|cx| cx.windows().contains(&any_b)));
+
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// Regression test: once a view has saved at revision 1, a missing transcript row in the
+    /// watch snapshot means the transcript was deleted (not lagging at revision 0), whereas a
+    /// present transcript row at revision 0 is lagging and preserves the open split preview.
+    #[gpui::test]
+    fn deleted_transcript_after_revision_bump_invalidates_split_and_marks_removed(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        sql(
+            &runtime,
+            "INSERT INTO sessions (id, title) VALUES ('s', 'Deleted Transcript Revision')",
+        );
+        sql(
+            &runtime,
+            r#"INSERT INTO transcripts (id, session_id, started_at_ms, ended_at_ms, words_json)
+            VALUES ('t', 's', 0, 1000, '[
+              {"id":"w0","text":"Hello","start_ms":0,"end_ms":100,"channel":0},
+              {"id":"w1","text":" world","start_ms":100,"end_ms":200,"channel":0}
+            ]')"#,
+        );
+
+        let rt = runtime.clone();
+        let (view, cx) =
+            cx.add_window_view(|_, cx| TranscriptView::new(rt, SessionId("s".into()), cx));
+        settle(cx, &|cx| view.read_with(cx, |v, _| v.segments.len() == 1));
+        view.update(cx, |v, cx| v.set_edit_mode(true, cx));
+        settle(cx, &|cx| view.read_with(cx, |v, _| v.editors.len() == 1));
+        let seg_id = view.read_with(cx, |v, _| v.editors.keys().next().unwrap().clone());
+        let input = view.read_with(cx, |v, _| v.editors[&seg_id].input.clone());
+
+        // 1. Save an edit at revision 1 so `editor.source_revision == 1`.
+        view.update(cx, |v, cx| {
+            input.update(cx, |input, cx| input.set_text("Hello there".into(), cx));
+            v.commit(&seg_id, cx);
+        });
+        settle(cx, &|cx| {
+            view.read_with(cx, |v, _| {
+                v.editors[&seg_id].source_revision >= 1
+                    && v.transcript_revisions.get("t").copied() == Some(1)
+            })
+        });
+
+        // 2. Make another unsaved edit and open a split preview.
+        input.update(cx, |input, cx| {
+            input.set_text("Hello friend".into(), cx);
+            input.buffer.move_to("Hello ".len(), false);
+        });
+        cx.update(|window, cx| {
+            view.update(cx, |v, cx| v.begin_split(&seg_id, window, cx));
+        });
+        assert!(view.read_with(cx, |v, _| v.picker.is_some()));
+
+        // 3. A lagging watch snapshot (transcript present at revision 0 < source_revision 1) must
+        // keep the split preview and not mark the editor Removed.
+        view.update(cx, |v, cx| {
+            let saved_segments = std::mem::take(&mut v.segments);
+            v.transcript_revisions.insert(Arc::from("t"), 0);
+            v.sync_editors(cx);
+            assert!(
+                v.picker.is_some(),
+                "older present watch revision must not invalidate split preview"
+            );
+            assert_eq!(v.editors[&seg_id].source_conflict, None);
+            v.segments = saved_segments;
+            v.transcript_revisions.insert(Arc::from("t"), 1);
+            v.sync_editors(cx);
+        });
+
+        // 4. Clearing the transcript removes 't' from the watch snapshot; sync_editors must
+        // distinguish this deletion from revision 0, invalidate the split preview, and mark the
+        // unsaved draft as Removed.
+        futures::executor::block_on(
+            TranscriptStore(runtime.clone())
+                .clear(SessionId("s".into()))
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        settle(cx, &|cx| {
+            view.read_with(cx, |v, _| {
+                v.segments.is_empty()
+                    && v.picker.is_none()
+                    && v.editors
+                        .get(&seg_id)
+                        .is_some_and(|e| e.source_conflict == Some(SourceConflict::Removed))
+            })
+        });
+        view.read_with(cx, |v, cx| {
+            assert_eq!(
+                v.editors[&seg_id].input.read(cx).buffer.text,
+                "Hello friend"
+            );
+        });
+
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// Regression test: clearing a segment's text to empty, starting autosave, and typing new
+    /// text before the erase returns must not mark the editor as Removed when the watch snapshot
+    /// reflects the editor's own empty save; the newly typed text must save cleanly.
+    #[gpui::test]
+    fn retyping_before_own_empty_autosave_returns_saves_without_removed_conflict(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        sql(
+            &runtime,
+            "INSERT INTO sessions (id, title) VALUES ('s', 'Empty Save Retype')",
+        );
+        sql(
+            &runtime,
+            r#"INSERT INTO transcripts (id, session_id, started_at_ms, ended_at_ms, words_json)
+            VALUES ('t', 's', 0, 1000, '[
+              {"id":"w0","text":"Hello","start_ms":0,"end_ms":200,"channel":0}
+            ]')"#,
+        );
+
+        let rt = runtime.clone();
+        let (view, cx) =
+            cx.add_window_view(|_, cx| TranscriptView::new(rt, SessionId("s".into()), cx));
+        settle(cx, &|cx| view.read_with(cx, |v, _| v.segments.len() == 1));
+        view.update(cx, |v, cx| v.set_edit_mode(true, cx));
+        settle(cx, &|cx| view.read_with(cx, |v, _| v.editors.len() == 1));
+        let seg_id = view.read_with(cx, |v, _| v.editors.keys().next().unwrap().clone());
+        let input = view.read_with(cx, |v, _| v.editors[&seg_id].input.clone());
+
+        // Clear "Hello" -> "", start the empty save, then immediately type "Hi" before it returns.
+        cx.update(|window, cx| {
+            input.update(cx, |input, cx| {
+                input.focus_handle(cx).focus(window, cx);
+                input.set_text(String::new(), cx);
+            });
+            view.update(cx, |v, cx| v.commit(&seg_id, cx));
+        });
+        cx.simulate_keystrokes("H i");
+
+        // Wait for the empty save to commit and its watch snapshot (with 0 segments) to arrive.
+        settle(cx, &|cx| {
+            view.read_with(cx, |v, _| {
+                v.segments.is_empty()
+                    && v.transcript_revisions.get("t").copied().unwrap_or(0) >= 1
+                    && v.editors
+                        .get(&seg_id)
+                        .is_some_and(|e| e.queued_saves.is_empty() && e.source_revision >= 1)
+            })
+        });
+
+        // The editor must NOT be marked Removed and must keep "Hi" ready to save.
+        view.read_with(cx, |v, cx| {
+            let editor = &v.editors[&seg_id];
+            assert_eq!(editor.source_conflict, None);
+            assert_eq!(editor.input.read(cx).buffer.text, "Hi");
+            assert!(v.order.contains(&seg_id));
+        });
+        assert!(
+            cx.debug_bounds("transcript-detached-recovery").is_none(),
+            "own empty save must not show detached-draft conflict recovery"
+        );
+
+        // Saving "Hi" (via the 800 ms autosave timer) must persist cleanly into SQLite.
+        cx.executor().advance_clock(Duration::from_millis(850));
+        settle(cx, &|cx| {
+            view.read_with(cx, |v, _| {
+                v.segments.len() == 1 && v.segments[0].text == "Hi"
+            })
+        });
+        let persisted: Vec<crate::meeting::model::Word> =
+            serde_json::from_str(&stored_words(&runtime)).unwrap();
+        assert_eq!(persisted[0].text, "Hi");
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.editors[&seg_id].source_conflict, None);
+        });
+
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// Regression test: clearing the only transcript row while an unsaved draft exists must still
+    /// render detached-draft recovery on the empty transcript screen, keep the Transcript tab
+    /// reachable in NoteWindow, and allow dismissing the draft to unblock closing.
+    #[gpui::test]
+    fn clearing_only_transcript_row_renders_detached_draft_recovery_and_unblocks_close(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        sql(
+            &runtime,
+            "INSERT INTO sessions (id, title) VALUES ('s', 'Empty Transcript Recovery')",
+        );
+        sql(
+            &runtime,
+            r#"INSERT INTO transcripts (id, session_id, started_at_ms, ended_at_ms, words_json)
+            VALUES ('t', 's', 0, 1000, '[
+              {"id":"w0","text":"Hello","start_ms":0,"end_ms":100,"channel":0},
+              {"id":"w1","text":" world","start_ms":100,"end_ms":200,"channel":0}
+            ]')"#,
+        );
+
+        let open_session = futures::executor::block_on(
+            runtime
+                .open_session(
+                    SessionId("s".into()),
+                    desktop_runtime::CancellationToken::new(),
+                )
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let rt = runtime.clone();
+        let vault = directory.path().to_path_buf();
+        let window = cx.add_window(|window, cx| {
+            crate::note_window::NoteWindow::new(
+                rt,
+                open_session,
+                vault,
+                gpui::WeakEntity::new_invalid(),
+                window,
+                cx,
+            )
+        });
+        let note_window = window.update(cx, |_, _, cx| cx.entity()).unwrap();
+        let any_window: gpui::AnyWindowHandle = window.into();
+        let settle_window =
+            |cx: &mut gpui::TestAppContext, done: &dyn Fn(&mut gpui::TestAppContext) -> bool| {
+                for _ in 0..400 {
+                    let _ = cx.update_window(any_window, |_, window, cx| window.draw(cx).clear(cx));
+                    cx.run_until_parked();
+                    if done(cx) {
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                panic!("empty transcript recovery test did not settle");
+            };
+
+        settle_window(cx, &|cx| {
+            note_window.read_with(cx, |win, cx| win.is_editor_loaded(cx))
+        });
+        note_window.update(cx, |win, cx| {
+            win.note()
+                .update(cx, |note, cx| note.select_transcript_tab(cx));
+        });
+        settle_window(cx, &|cx| {
+            note_window.read_with(cx, |win, cx| {
+                win.note()
+                    .read(cx)
+                    .transcript()
+                    .is_some_and(|t| t.read(cx).segments.len() == 1)
+            })
+        });
+        let view = note_window.read_with(cx, |win, cx| win.note().read(cx).transcript().unwrap());
+        view.update(cx, |v, cx| v.set_edit_mode(true, cx));
+        settle_window(cx, &|cx| view.read_with(cx, |v, _| v.editors.len() == 1));
+        let seg_id = view.read_with(cx, |v, _| v.editors.keys().next().unwrap().clone());
+        let input = view.read_with(cx, |v, _| v.editors[&seg_id].input.clone());
+
+        // Edit the only transcript row before its first autosave, then clear the transcript.
+        input.update(cx, |input, cx| input.set_text("Hello earth".into(), cx));
+        futures::executor::block_on(
+            TranscriptStore(runtime.clone())
+                .clear(SessionId("s".into()))
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        settle_window(cx, &|cx| {
+            view.read_with(cx, |v, _| {
+                v.segments.is_empty()
+                    && v.editors
+                        .get(&seg_id)
+                        .is_some_and(|e| e.source_conflict == Some(SourceConflict::Removed))
+            })
+        });
+
+        // Transcript tab stays visible even with no transcript/audio, and the empty screen renders
+        // the detached-draft recovery card with Copy and Dismiss controls.
+        assert!(note_window.read_with(cx, |win, cx| {
+            win.note().read(cx).is_transcript_tab_selected()
+        }));
+        {
+            let mut visual = gpui::VisualTestContext::from_window(any_window, cx);
+            visual.update(|window, cx| window.draw(cx).clear(cx));
+            assert!(
+                visual
+                    .debug_bounds("transcript-detached-recovery")
+                    .is_some(),
+                "empty transcript screen must render detached-draft recovery UI"
+            );
+            assert!(visual.debug_bounds("transcript-detached-copy-0").is_some());
+            let dismiss_btn = visual
+                .debug_bounds("transcript-detached-dismiss-0")
+                .expect("Dismiss button must render on empty transcript recovery UI");
+
+            // Clicking Dismiss clears the detached draft and lets NoteWindow close cleanly.
+            visual.simulate_click(dismiss_btn.center(), gpui::Modifiers::none());
+        }
+        settle_window(cx, &|cx| view.read_with(cx, |v, _| v.editors.is_empty()));
+        window
+            .update(cx, |win, window, cx| win.close_for_test(window, cx))
+            .unwrap();
+        settle_window(cx, &|cx| {
+            !cx.update(|cx| cx.windows().contains(&any_window))
+        });
 
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }

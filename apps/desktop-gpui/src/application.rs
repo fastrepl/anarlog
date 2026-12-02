@@ -2032,6 +2032,16 @@ impl ApplicationView {
                     } else {
                         cx.notify();
                     }
+                    if !this.writers_paused {
+                        note.update(cx, |note, cx| {
+                            note.reveal_transcript_conflict(cx);
+                        });
+                        for window in this.note_windows.values() {
+                            let _ = window.update(cx, |view, _, cx| {
+                                view.reveal_transcript_conflict(cx);
+                            });
+                        }
+                    }
                     toasts::dismiss("quit", cx);
                     this.status(&format!("Quit paused: {error}"), cx);
                 }

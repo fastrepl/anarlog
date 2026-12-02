@@ -902,6 +902,82 @@ fn assign_gap(
     owners.extend(std::iter::repeat_n(0, new_len));
 }
 
+/// Retains remembered empty-cue (ghost) anchors only when they represent an in-place restoration
+/// between surviving live anchors: no live token in that gap was replaced or deleted, every token
+/// added in that gap matches a remembered cue, and every matched cue restores all of its
+/// remembered tokens. This prevents a replacement word with the same spelling as a previously
+/// deleted cue from inheriting the deleted cue's timestamp.
+fn filter_ghost_anchors(
+    orig: &[(&str, usize, bool)],
+    new_len: usize,
+    anchors: Vec<(usize, usize)>,
+) -> Vec<(usize, usize)> {
+    fn keep_gap_ghosts(
+        orig: &[(&str, usize, bool)],
+        o_start: usize,
+        o_end: usize,
+        n_start: usize,
+        n_end: usize,
+        gap_anchors: &[(usize, usize)],
+        kept: &mut Vec<(usize, usize)>,
+    ) {
+        if gap_anchors.is_empty()
+            || gap_anchors.len() != n_end - n_start
+            || orig[o_start..o_end].iter().any(|(_, _, ghost)| !*ghost)
+        {
+            return;
+        }
+        let mut total_by_word: std::collections::HashMap<usize, usize> =
+            std::collections::HashMap::new();
+        for &(_, word_pos, _) in &orig[o_start..o_end] {
+            *total_by_word.entry(word_pos).or_insert(0) += 1;
+        }
+        let mut matched_by_word: std::collections::HashMap<usize, usize> =
+            std::collections::HashMap::new();
+        for &(oi, _) in gap_anchors {
+            *matched_by_word.entry(orig[oi].1).or_insert(0) += 1;
+        }
+        if matched_by_word
+            .iter()
+            .all(|(word_pos, count)| total_by_word.get(word_pos) == Some(count))
+        {
+            kept.extend_from_slice(gap_anchors);
+        }
+    }
+
+    let mut kept = Vec::with_capacity(anchors.len());
+    let mut anchor_start = 0;
+    let mut o_start = 0;
+    let mut n_start = 0;
+    for (idx, &(oi, ni)) in anchors.iter().enumerate() {
+        if !orig[oi].2 {
+            keep_gap_ghosts(
+                orig,
+                o_start,
+                oi,
+                n_start,
+                ni,
+                &anchors[anchor_start..idx],
+                &mut kept,
+            );
+            kept.push((oi, ni));
+            o_start = oi + 1;
+            n_start = ni + 1;
+            anchor_start = idx + 1;
+        }
+    }
+    keep_gap_ghosts(
+        orig,
+        o_start,
+        orig.len(),
+        n_start,
+        new_len,
+        &anchors[anchor_start..],
+        &mut kept,
+    );
+    kept
+}
+
 /// Aligns whitespace-delimited tokens in `text` back to the original stored `Word` records so
 /// unchanged multi-token cues keep their exact byte spans and intervals, and edits inside or
 /// between cues map onto the corresponding word spans before splitting. Empty cues with an entry
@@ -960,7 +1036,8 @@ fn align_words_to_text_spans(
 
         if !new_mid.is_empty() {
             if !orig_mid.is_empty() && orig_mid.len().saturating_mul(new_mid.len()) <= 250_000 {
-                let anchors = lcs_anchors(orig_mid, new_mid);
+                let anchors =
+                    filter_ghost_anchors(orig_mid, new_mid.len(), lcs_anchors(orig_mid, new_mid));
                 let mut o_cursor = 0;
                 let mut n_cursor = 0;
                 for (oi, ni) in anchors {
@@ -3210,6 +3287,90 @@ mod tests {
                 ("w0", "Hello", 0, 200),
                 ("w1", "world", 1000, 1200),
                 ("w2", "today", 2000, 2200),
+            ]
+        );
+    }
+
+    #[test]
+    fn replacement_with_deleted_word_spelling_does_not_inherit_deleted_timestamp() {
+        let word = |id: &str, text: &str, start_ms: i64, end_ms: i64| Word {
+            id: id.into(),
+            text: text.into(),
+            start_ms,
+            end_ms,
+            channel: 0,
+            extra: Default::default(),
+        };
+        let ids = ["w0", "w1", "w2"].map(String::from);
+        let baseline: std::collections::HashMap<String, String> = [
+            ("w0".into(), "Hello".into()),
+            ("w1".into(), "world".into()),
+            ("w2".into(), "today".into()),
+        ]
+        .into_iter()
+        .collect();
+        let mut after_delete = vec![
+            word("w0", "Hello", 0, 200),
+            word("w1", " world", 1000, 1200),
+            word("w2", " today", 2000, 2200),
+        ];
+        segment_text(&mut after_delete, &ids, "Hello today", &baseline);
+
+        // Replacing "today" (w2, 2000 ms) with "world" must keep w1 empty and save at w2.
+        let mut replace_following = after_delete.clone();
+        segment_text(&mut replace_following, &ids, "Hello world", &baseline);
+        assert_eq!(
+            replace_following
+                .iter()
+                .map(|w| (w.id.as_str(), w.text.as_str(), w.start_ms))
+                .collect::<Vec<_>>(),
+            [("w0", "Hello", 0), ("w1", "", 1000), ("w2", "world", 2000),]
+        );
+
+        // Replacing "Hello" (w0, 0 ms) with "world" must keep w1 empty and save at w0.
+        let mut replace_preceding = after_delete.clone();
+        segment_text(&mut replace_preceding, &ids, "world today", &baseline);
+        assert_eq!(
+            replace_preceding
+                .iter()
+                .map(|w| (w.id.as_str(), w.text.as_str(), w.start_ms))
+                .collect::<Vec<_>>(),
+            [("w0", "world", 0), ("w1", "", 1000), ("w2", "today", 2000),]
+        );
+
+        // Appending "world" after "today" must attach to w2 instead of resurrecting w1.
+        let mut append_after = after_delete.clone();
+        segment_text(&mut append_after, &ids, "Hello today world", &baseline);
+        assert_eq!(
+            append_after
+                .iter()
+                .map(|w| (w.id.as_str(), w.text.as_str(), w.start_ms))
+                .collect::<Vec<_>>(),
+            [
+                ("w0", "Hello", 0),
+                ("w1", "", 1000),
+                ("w2", "today world", 2000),
+            ]
+        );
+
+        // Inserting a brand-new phrase containing "world" between w0 and w2 must not pull
+        // "world" into deleted w1.
+        let mut insert_phrase = after_delete;
+        segment_text(
+            &mut insert_phrase,
+            &ids,
+            "Hello brand new world today",
+            &baseline,
+        );
+        assert_eq!(
+            insert_phrase
+                .iter()
+                .map(|w| (w.id.as_str(), w.text.as_str(), w.start_ms))
+                .collect::<Vec<_>>(),
+            [
+                ("w0", "Hello brand new world", 0),
+                ("w1", "", 1000),
+                ("w2", "today", 2000),
             ]
         );
     }
