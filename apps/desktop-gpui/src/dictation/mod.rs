@@ -758,17 +758,19 @@ impl Dictation {
                 request_id,
                 shortcuts,
             } => {
-                let Some(BindingState::Pending {
-                    request_id: expected_id,
-                    binding_id,
-                }) = self.binding()
-                else {
-                    return;
+                let binding_id = match self.binding() {
+                    Some(BindingState::Pending {
+                        request_id: expected_id,
+                        binding_id,
+                    }) if request_id >= *expected_id => binding_id.clone(),
+                    Some(
+                        BindingState::Confirmed {
+                            binding_id: Some(id),
+                        }
+                        | BindingState::Unbound { binding_id: id },
+                    ) => id.clone(),
+                    _ => return,
                 };
-                if *expected_id != request_id {
-                    return;
-                }
-                let binding_id = binding_id.clone();
                 if let Some(trigger) = shortcut::assigned_trigger(&shortcuts, &binding_id) {
                     let cancel_bound =
                         shortcut::assigned_trigger(&shortcuts, shortcut::CANCEL_ID).is_some();
@@ -785,6 +787,7 @@ impl Dictation {
                         status.error = None;
                     });
                 } else {
+                    self.abort_active_run(cx);
                     self.set_binding(BindingState::Unbound { binding_id });
                     self.shortcuts.set_portal_confirmed(false);
                     self.shortcuts.set_portal_cancel_confirmed(false);
@@ -811,7 +814,7 @@ impl Dictation {
                 else {
                     return;
                 };
-                if *expected_id != request_id {
+                if request_id < *expected_id {
                     return;
                 }
                 self.set_binding(BindingState::Failed);

@@ -25,6 +25,12 @@ pub struct BoundShortcut {
     pub trigger_description: String,
 }
 
+/// Returns true when `id` identifies the meeting-recording global shortcut (native `"record"` or
+/// a Wayland portal trigger-scoped `"record-trigger-..."` binding).
+pub(crate) fn is_record_shortcut_id(id: &str) -> bool {
+    id == "record" || id.starts_with("record-trigger-")
+}
+
 /// Returns true when `shortcuts` contains `id` with a non-empty desktop-assigned trigger.
 pub(crate) fn has_bound_trigger(shortcuts: &[BoundShortcut], id: &str) -> bool {
     shortcuts.iter().any(|shortcut| {
@@ -235,6 +241,14 @@ impl NativeShortcuts {
             Backend::Portal(backend) => backend.take_outcomes(),
         }
     }
+
+    pub fn uses_portal(&self) -> bool {
+        match &self.backend {
+            Backend::HotKey(_) => false,
+            #[cfg(target_os = "linux")]
+            Backend::Portal(_) => true,
+        }
+    }
 }
 
 fn native_error(error: impl std::fmt::Display) -> ServiceError {
@@ -337,7 +351,7 @@ mod portal {
 
     use super::{
         BoundShortcut, PortalBindingOutcome, ReplaceOutcome, Shortcut, has_bound_trigger,
-        native_error, portal_trigger,
+        is_record_shortcut_id, native_error, portal_trigger,
     };
 
     pub(super) type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + 'a>>;
@@ -452,7 +466,7 @@ mod portal {
 
     fn description_for(id: &str) -> &'static str {
         match id {
-            "record" => "Start or stop Anarlog recording",
+            id if is_record_shortcut_id(id) => "Start or stop Anarlog recording",
             "dictation" => "Dictate with Anarlog",
             id if id.starts_with("dictation-trigger-") => "Dictate with Anarlog",
             "dictation-cancel" | "dictation-cancel-modified" => "Cancel Anarlog dictation",
@@ -1310,20 +1324,23 @@ mod portal {
 
             match bind_outcome {
                 WaitResult::Ready(Ok(confirmed)) => {
-                    let record_requested = req
+                    let requested_record_id = req
                         .desired
                         .iter()
-                        .any(|binding| binding.id.as_ref() == "record");
-                    let old_had_live_record = active_session.is_some()
-                        && state
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .live
-                            .as_ref()
-                            .is_some_and(|live| has_bound_trigger(&live.confirmed, "record"));
-                    if record_requested
-                        && old_had_live_record
-                        && !has_bound_trigger(&confirmed, "record")
+                        .find(|binding| is_record_shortcut_id(&binding.id))
+                        .map(|binding| binding.id.as_ref());
+                    let old_had_same_live_record = requested_record_id.is_some_and(|record_id| {
+                        active_session.is_some()
+                            && state
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .live
+                                .as_ref()
+                                .is_some_and(|live| has_bound_trigger(&live.confirmed, record_id))
+                    });
+                    if let Some(record_id) = requested_record_id
+                        && old_had_same_live_record
+                        && !has_bound_trigger(&confirmed, record_id)
                     {
                         tracing::warn!(
                             "Wayland global shortcuts replacement omitted active `record` binding"

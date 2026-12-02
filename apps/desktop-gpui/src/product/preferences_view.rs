@@ -71,6 +71,12 @@ impl SelectOption {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ShortcutCapture {
+    Dictation,
+    Recording,
+}
+
 /// The curated settings pages backed by `app_settings`/`synced_preferences`.
 /// Controls write immediately, like shipping's `setSettingValues`; writes to one key are
 /// serialized so each compare-and-swap uses the revision the previous write produced.
@@ -92,9 +98,11 @@ pub struct PreferencesView {
     pub(super) lock_available: bool,
     pub(super) authenticating: bool,
     pub(super) microphones: Vec<String>,
-    pub(super) recording_shortcut: bool,
-    pub(super) shortcut_error: Option<String>,
-    pub(super) shortcut_focus: gpui::FocusHandle,
+    pub(super) shortcut_capture: Option<ShortcutCapture>,
+    pub(super) dictation_shortcut_error: Option<String>,
+    pub(super) recording_shortcut_error: Option<String>,
+    pub(super) dictation_shortcut_focus: gpui::FocusHandle,
+    pub(super) recording_shortcut_focus: gpui::FocusHandle,
     pub(super) dictation_try: Entity<TextInput>,
     /// The transcript last copied from "Last dictation", for its Copied label.
     pub(super) dictation_copied: Option<SharedString>,
@@ -173,10 +181,13 @@ impl PreferencesView {
         if let Some(status) = crate::dictation::DictationStatus::global(cx) {
             subscriptions.push(cx.observe(&status, |_, _, cx| cx.notify()));
         }
-        // Leaving settings while it listens for a shortcut must not leave dictation paused.
+        if let Some(status) = crate::recording_shortcut::RecordingShortcutStatus::global(cx) {
+            subscriptions.push(cx.observe(&status, |_, _, cx| cx.notify()));
+        }
+        // Leaving settings while listening for a shortcut must not leave global shortcuts paused.
         cx.on_release(|this: &mut Self, cx| {
-            if this.recording_shortcut {
-                this.set_recording_shortcut(false, cx);
+            if this.shortcut_capture.is_some() {
+                this.set_shortcut_capture(None, cx);
             }
         })
         .detach();
@@ -198,9 +209,11 @@ impl PreferencesView {
             lock_available: false,
             authenticating: false,
             microphones: Vec::new(),
-            recording_shortcut: false,
-            shortcut_error: None,
-            shortcut_focus: cx.focus_handle(),
+            shortcut_capture: None,
+            dictation_shortcut_error: None,
+            recording_shortcut_error: None,
+            dictation_shortcut_focus: cx.focus_handle(),
+            recording_shortcut_focus: cx.focus_handle(),
             dictation_try,
             dictation_copied: None,
             ticket,
@@ -459,7 +472,7 @@ impl PreferencesView {
         }
         if self.section != section {
             self.menu = None;
-            self.set_recording_shortcut(false, cx);
+            self.set_shortcut_capture(None, cx);
         }
         if section == "privacy" {
             self.lock_available = crate::platform::device_auth::available(cx);
@@ -896,15 +909,26 @@ impl PreferencesView {
         self.active = false;
         self.menu = None;
         self.cancellation.cancel();
-        self.set_recording_shortcut(false, cx);
+        self.set_shortcut_capture(None, cx);
     }
 
-    /// Dictation's own shortcut pauses while the recorder listens for a new one.
-    pub(super) fn set_recording_shortcut(&mut self, recording: bool, cx: &mut gpui::App) {
-        self.recording_shortcut = recording;
+    /// Global dictation and recording shortcuts pause while any shortcut recorder listens for a
+    /// new key combination.
+    pub(super) fn set_shortcut_capture(
+        &mut self,
+        capture: Option<ShortcutCapture>,
+        cx: &mut gpui::App,
+    ) {
+        self.shortcut_capture = capture;
+        let capturing = capture.is_some();
         if let Some(status) = crate::dictation::DictationStatus::global(cx) {
             status.update(cx, |status, cx| {
-                status.set_capturing_shortcut(recording, cx)
+                status.set_capturing_shortcut(capturing, cx)
+            });
+        }
+        if let Some(status) = crate::recording_shortcut::RecordingShortcutStatus::global(cx) {
+            status.update(cx, |status, cx| {
+                status.set_capturing_shortcut(capturing, cx)
             });
         }
     }
@@ -1255,7 +1279,9 @@ mod tests {
     }
 
     #[gpui::test]
-    fn leaving_settings_while_recording_a_shortcut_resumes_dictation(cx: &mut TestAppContext) {
+    fn leaving_settings_while_recording_a_shortcut_resumes_global_shortcuts(
+        cx: &mut TestAppContext,
+    ) {
         cx.executor().allow_parking();
         let directory = tempfile::tempdir().unwrap();
         let (runtime, ready) = RuntimeHandle::start(Profile {
@@ -1263,13 +1289,73 @@ mod tests {
         })
         .unwrap();
         futures::executor::block_on(ready.receive()).unwrap();
-        let status = cx.update(crate::dictation::DictationStatus::install);
+        let dictation_status = cx.update(crate::dictation::DictationStatus::install);
+        let recording_status =
+            cx.update(crate::recording_shortcut::RecordingShortcutStatus::install);
         let view = cx.new(|cx| PreferencesView::new(runtime.clone(), None, cx));
-        view.update(cx, |view, cx| view.set_recording_shortcut(true, cx));
-        assert!(status.read_with(cx, |status, _| status.capturing_shortcut));
+        view.update(cx, |view, cx| {
+            view.set_shortcut_capture(Some(ShortcutCapture::Recording), cx)
+        });
+        assert!(dictation_status.read_with(cx, |status, _| status.capturing_shortcut));
+        assert!(recording_status.read_with(cx, |status, _| status.capturing_shortcut));
         // Dropped entities are released when the app next flushes its effects.
         cx.update(|_| drop(view));
-        assert!(!status.read_with(cx, |status, _| status.capturing_shortcut));
+        assert!(!dictation_status.read_with(cx, |status, _| status.capturing_shortcut));
+        assert!(!recording_status.read_with(cx, |status, _| status.capturing_shortcut));
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn recording_shortcut_settings_validate_rebind_and_clear_persisted_value(
+        cx: &mut TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let view = cx.new(|cx| PreferencesView::new(runtime.clone(), None, cx));
+        settle(cx, |cx| view.read_with(cx, |view, _| view.loaded()));
+
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.text("recording_shortcut"), "")
+        });
+
+        // Rebind to a valid shortcut and persist.
+        view.update(cx, |view, cx| {
+            view.save_recording_shortcut("Control+Alt+KeyR".into(), cx)
+        });
+        settle(cx, |cx| {
+            view.read_with(cx, |view, cx| !view.has_unsaved(cx))
+        });
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.text("recording_shortcut"), "Control+Alt+KeyR");
+            assert_eq!(view.recording_shortcut_error, None);
+        });
+
+        // Unmodified key is rejected without overwriting the saved shortcut.
+        view.update(cx, |view, cx| {
+            view.save_recording_shortcut("KeyR".into(), cx)
+        });
+        cx.run_until_parked();
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.text("recording_shortcut"), "Control+Alt+KeyR");
+            assert!(view.recording_shortcut_error.is_some());
+        });
+
+        // Clearing resets to empty and clears the inline error.
+        view.update(cx, |view, cx| view.clear_recording_shortcut(cx));
+        settle(cx, |cx| {
+            view.read_with(cx, |view, cx| !view.has_unsaved(cx))
+        });
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.text("recording_shortcut"), "");
+            assert_eq!(view.recording_shortcut_error, None);
+        });
+
+        drop(view);
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
