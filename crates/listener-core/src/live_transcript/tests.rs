@@ -1724,8 +1724,8 @@ fn elevenlabs_scribe_v3_live_saves_committed_words_at_stop_when_diarization_miss
     }
 
     // Case 12: A matched final whose retimed span overlaps a distinct unindexed pending commit
-    // preserves the distinct commit's words (promoting words behind the watermark and retaining
-    // words past it) instead of dropping the commit.
+    // keeps the distinct commit whole (so its delayed final can still replace it, or stop flushes
+    // it intact) instead of dropping or splitting it.
     let matched_final_overlapping_distinct_unindexed_frames = [
         r#"{"message_type":"session_started","session_id":"s16","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
         r#"{
@@ -1755,10 +1755,11 @@ fn elevenlabs_scribe_v3_live_saves_committed_words_at_stop_when_diarization_miss
             provider,
             &matched_final_overlapping_distinct_unindexed_frames,
         );
-        let summary: Vec<(&str, i64, i64, Option<i32>)> = finalized
+        let mut summary: Vec<(&str, i64, i64, Option<i32>)> = finalized
             .iter()
             .map(|w| (w.text.as_str(), w.start_ms, w.end_ms, w.speaker_index))
             .collect();
+        summary.sort_by_key(|&(_, start_ms, end_ms, _)| (start_ms, end_ms));
         assert_eq!(
             summary,
             vec![
@@ -1771,9 +1772,76 @@ fn elevenlabs_scribe_v3_live_saves_committed_words_at_stop_when_diarization_miss
     }
 
     // Case 13: An earlier indexed pending commit extending past a backward-retimed later final
-    // must not advance the watermark past `final_end` and hide genuinely new speech in between.
-    let overlapping_earlier_indexed_does_not_hide_new_speech_frames = [
+    // stays whole (without advancing the watermark past `final_end`), so both new speech and the
+    // earlier commit's delayed final (even with words retimed across the watermark) emit once.
+    let overlapping_earlier_indexed_delayed_final_frames = [
         r#"{"message_type":"session_started","session_id":"s17","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "segment_index": 0,
+            "text": "Early middle late.",
+            "words": [
+                {"text": "Early", "start": 0.3, "end": 0.5, "type": "word"},
+                {"text": "middle", "start": 0.55, "end": 0.7, "type": "word"},
+                {"text": "late.", "start": 0.72, "end": 0.8, "type": "word"}
+            ]
+        }"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "segment_index": 1,
+            "text": "Retimed.",
+            "words": [{"text": "Retimed.", "start": 0.9, "end": 1.1, "type": "word"}]
+        }"#,
+        r#"{
+            "message_type": "diarized_transcript",
+            "segment_index": 1,
+            "text": "Retimed.",
+            "language_code": "en",
+            "words": [{"text": "Retimed.", "start": 0.1, "end": 0.55, "type": "word", "speaker_id": "speaker_1"}]
+        }"#,
+        r#"{
+            "message_type": "diarized_transcript",
+            "segment_index": 0,
+            "text": "Early middle late.",
+            "language_code": "en",
+            "words": [
+                {"text": "Early", "start": 0.3, "end": 0.57, "type": "word", "speaker_id": "speaker_0"},
+                {"text": "middle", "start": 0.45, "end": 0.54, "type": "word", "speaker_id": "speaker_0"},
+                {"text": "late.", "start": 0.72, "end": 0.8, "type": "word", "speaker_id": "speaker_0"}
+            ]
+        }"#,
+        r#"{
+            "message_type": "diarized_transcript",
+            "segment_index": 2,
+            "text": "Fresh.",
+            "language_code": "en",
+            "words": [{"text": "Fresh.", "start": 0.85, "end": 0.95, "type": "word", "speaker_id": "speaker_2"}]
+        }"#,
+    ];
+    for provider in ["elevenlabs", "anarlog"] {
+        let finalized = run_until_stop(provider, &overlapping_earlier_indexed_delayed_final_frames);
+        let mut summary: Vec<(&str, i64, i64, Option<i32>)> = finalized
+            .iter()
+            .map(|w| (w.text.as_str(), w.start_ms, w.end_ms, w.speaker_index))
+            .collect();
+        summary.sort_by_key(|&(_, start_ms, end_ms, _)| (start_ms, end_ms));
+        assert_eq!(
+            summary,
+            vec![
+                ("Retimed.", 100, 550, Some(1)),
+                ("Early", 300, 570, Some(0)),
+                (" middle", 450, 540, Some(0)),
+                (" late.", 720, 800, Some(0)),
+                ("Fresh.", 850, 950, Some(2)),
+            ],
+            "provider={provider}"
+        );
+    }
+
+    // Case 14: An unindexed diarized-only frame overlapping an earlier indexed commit that
+    // survived a different indexed final must not claim or erase that earlier commit.
+    let unindexed_diarized_does_not_erase_survived_indexed_frames = [
+        r#"{"message_type":"session_started","session_id":"s18","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
         r#"{
             "message_type": "committed_transcript_with_timestamps",
             "segment_index": 0,
@@ -1798,16 +1866,15 @@ fn elevenlabs_scribe_v3_live_saves_committed_words_at_stop_when_diarization_miss
         }"#,
         r#"{
             "message_type": "diarized_transcript",
-            "segment_index": 2,
             "text": "Fresh.",
             "language_code": "en",
-            "words": [{"text": "Fresh.", "start": 0.45, "end": 0.7, "type": "word", "speaker_id": "speaker_2"}]
+            "words": [{"text": "Fresh.", "start": 0.45, "end": 0.85, "type": "word", "speaker_id": "speaker_2"}]
         }"#,
     ];
     for provider in ["elevenlabs", "anarlog"] {
         let finalized = run_until_stop(
             provider,
-            &overlapping_earlier_indexed_does_not_hide_new_speech_frames,
+            &unindexed_diarized_does_not_erase_survived_indexed_frames,
         );
         let mut summary: Vec<(&str, i64, i64, Option<i32>)> = finalized
             .iter()
@@ -1819,7 +1886,7 @@ fn elevenlabs_scribe_v3_live_saves_committed_words_at_stop_when_diarization_miss
             vec![
                 ("Retimed.", 100, 400, Some(1)),
                 ("Early", 300, 500, None),
-                ("Fresh.", 450, 700, Some(2)),
+                ("Fresh.", 450, 850, Some(2)),
                 (" late.", 600, 800, None),
             ],
             "provider={provider}"

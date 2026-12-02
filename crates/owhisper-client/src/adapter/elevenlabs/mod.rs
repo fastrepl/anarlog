@@ -30,6 +30,7 @@ struct PendingSegmentEntry {
     provider_index: Option<u64>,
     span_ms: Option<(i64, i64)>,
     normalized_text: String,
+    survived_other_indexed_final: bool,
 }
 
 #[derive(Debug, Default)]
@@ -59,9 +60,19 @@ impl PendingSegmentTracker {
             {
                 continue;
             }
-            overlap_matches.push(pos);
-            if !normalized.is_empty() && entry.normalized_text == normalized {
+            let text_match = !normalized.is_empty() && entry.normalized_text == normalized;
+            let allow_overlap_fallback = if entry.survived_other_indexed_final {
+                text_match
+            } else if unindexed_only || entry.provider_index.is_some() {
+                text_match || normalized_words_overlap(&entry.normalized_text, normalized)
+            } else {
+                true
+            };
+            if text_match {
                 text_and_overlap.push(pos);
+            }
+            if allow_overlap_fallback {
+                overlap_matches.push(pos);
             }
         }
 
@@ -73,6 +84,13 @@ impl PendingSegmentTracker {
             None
         }
     }
+}
+
+fn normalized_words_overlap(a: &str, b: &str) -> bool {
+    !a.is_empty()
+        && !b.is_empty()
+        && a.split_whitespace()
+            .any(|token| b.split_whitespace().any(|other| other == token))
 }
 
 fn normalize_segment_text(text: &str) -> String {
@@ -188,6 +206,7 @@ impl ElevenLabsAdapter {
             provider_index: segment_index,
             span_ms,
             normalized_text: normalize_segment_text(text),
+            survived_other_indexed_final: false,
         });
         SegmentCorrelation {
             segment_index,
@@ -208,19 +227,36 @@ impl ElevenLabsAdapter {
         let retain_after_final = |pending: &mut VecDeque<PendingSegmentEntry>,
                                   resolved_index: Option<u64>,
                                   matched_commit_id: Option<u64>| {
-            let extends_past_final = |entry_span: Option<(i64, i64)>| match (span_ms, entry_span) {
-                (Some((_, final_end)), Some((_, pending_end))) => pending_end > final_end,
-                _ => false,
-            };
-            pending.retain(|entry| {
+            let has_exact_match = matched_commit_id.is_some();
+            pending.retain_mut(|entry| {
                 if matched_commit_id == Some(entry.commit_id) {
                     return false;
                 }
-                match (resolved_index, entry.provider_index) {
+                let keep = match (resolved_index, entry.provider_index) {
                     (Some(final_idx), Some(pending_idx)) if pending_idx == final_idx => false,
                     (Some(final_idx), Some(pending_idx)) if pending_idx > final_idx => true,
-                    _ => extends_past_final(entry.span_ms),
+                    _ if has_exact_match
+                        || resolved_index.is_some()
+                        || entry.provider_index.is_some() =>
+                    {
+                        match (span_ms, entry.span_ms) {
+                            (Some((final_start, _)), Some((_, pending_end))) => {
+                                pending_end > final_start
+                            }
+                            _ => false,
+                        }
+                    }
+                    _ => match (span_ms, entry.span_ms) {
+                        (Some((final_start, final_end)), Some((pending_start, pending_end))) => {
+                            pending_start >= final_end && pending_end > final_start
+                        }
+                        _ => false,
+                    },
+                };
+                if keep && resolved_index.is_some() {
+                    entry.survived_other_indexed_final = true;
                 }
+                keep
             });
         };
 

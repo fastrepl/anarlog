@@ -91,7 +91,21 @@ impl ChannelState {
         segment_index: Option<u64>,
         pending_commit_id: Option<u64>,
     ) -> Vec<FinalizedWord> {
-        let new_words = dedup(words, self.watermark, self.resume_boundary);
+        let has_exact_pending_match = self.pending_committed.iter().any(|pending| {
+            (pending_commit_id.is_some() && pending.commit_id == pending_commit_id)
+                || matches!(
+                    (segment_index, pending.segment_index),
+                    (Some(final_idx), Some(pending_idx)) if pending_idx == final_idx
+                )
+        });
+        // An exact replacement final supersedes an un-emitted pending commit, so it must not be
+        // clipped by an unrelated earlier final's watermark (still respecting `resume_boundary`).
+        let dedup_watermark = if has_exact_pending_match {
+            0
+        } else {
+            self.watermark
+        };
+        let new_words = dedup(words, dedup_watermark, self.resume_boundary);
         if new_words.is_empty() {
             return vec![];
         }
@@ -103,23 +117,6 @@ impl ChannelState {
 
         let mut pre_committed = Vec::new();
         let mut remaining_committed = Vec::new();
-        let split_distinct_pending =
-            |pending: PendingCommit,
-             pre_committed: &mut Vec<RawWord>,
-             remaining_committed: &mut Vec<PendingCommit>| {
-                let (before_or_covered, after): (Vec<_>, Vec<_>) = pending
-                    .words
-                    .into_iter()
-                    .partition(|word| word.end_ms <= final_end);
-                pre_committed.extend(before_or_covered);
-                if !after.is_empty() {
-                    remaining_committed.push(PendingCommit {
-                        segment_index: pending.segment_index,
-                        commit_id: pending.commit_id,
-                        words: after,
-                    });
-                }
-            };
         for pending in std::mem::take(&mut self.pending_committed) {
             if pending_commit_id.is_some() && pending.commit_id == pending_commit_id {
                 // Exact pending-commit replacement: discard even if timestamps shifted.
@@ -132,31 +129,23 @@ impl ChannelState {
                 (Some(final_idx), Some(pending_idx)) if pending_idx > final_idx => {
                     remaining_committed.push(pending);
                 }
-                (Some(final_idx), Some(pending_idx)) if pending_idx < final_idx => {
-                    split_distinct_pending(pending, &mut pre_committed, &mut remaining_committed);
-                }
-                _ if pending_commit_id.is_some() => {
-                    // Final already replaced its matched pending commit; preserve distinct commits
-                    // without advancing the watermark past `final_end`.
-                    split_distinct_pending(pending, &mut pre_committed, &mut remaining_committed);
+                _ if has_exact_pending_match
+                    || segment_index.is_some()
+                    || pending.segment_index.is_some() =>
+                {
+                    // Distinct commit (either this final already matched another pending commit or
+                    // carries/faces a provider segment identity): never split or discard on overlap.
+                    if pending.end_ms() <= final_start {
+                        pre_committed.extend(pending.words);
+                    } else {
+                        remaining_committed.push(pending);
+                    }
                 }
                 _ => {
-                    let mut before = Vec::new();
-                    let mut after = Vec::new();
-                    for word in pending.words {
-                        if word.end_ms <= final_start {
-                            before.push(word);
-                        } else if word.start_ms >= final_end {
-                            after.push(word);
-                        }
-                    }
-                    pre_committed.extend(before);
-                    if !after.is_empty() {
-                        remaining_committed.push(PendingCommit {
-                            segment_index: pending.segment_index,
-                            commit_id: pending.commit_id,
-                            words: after,
-                        });
+                    if pending.end_ms() <= final_start {
+                        pre_committed.extend(pending.words);
+                    } else if pending.start_ms() >= final_end {
+                        remaining_committed.push(pending);
                     }
                 }
             }
