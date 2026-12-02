@@ -545,12 +545,12 @@ impl AutomationsView {
             .map(|cloud| cloud.0.clone())
             .filter(|_| self.client.is_some());
         let Some(cloud) = cloud else {
-            // Shipping cannot open the setup without a session and says so.
-            self.toast(
-                Tone::Error,
-                crate::i18n::t("Could not start the integration setup. Try again.", cx),
-                cx,
-            );
+            let message = if !self.signed_in {
+                crate::i18n::t("Sign in to continue", cx)
+            } else {
+                crate::i18n::t(crate::product::integrations::SETUP_ERROR, cx)
+            };
+            self.toast(Tone::Error, message, cx);
             return;
         };
         let action = if connection.is_some() {
@@ -570,12 +570,15 @@ impl AutomationsView {
             let result = job.await;
             let _ = this.update(cx, |this, cx| {
                 this.opening = false;
-                if result.is_err() {
-                    this.toast(
-                        Tone::Error,
-                        crate::i18n::t("Could not start the integration setup. Try again.", cx),
-                        cx,
-                    );
+                if let Err(error) = result
+                    && !matches!(error, desktop_runtime::ServiceError::Cancelled)
+                {
+                    if crate::product::integrations::is_pro_required(&error) {
+                        this.notify_pro(cx);
+                    } else {
+                        let message = crate::product::integrations::setup_error_message(&error, cx);
+                        this.toast(Tone::Error, message, cx);
+                    }
                 }
                 cx.notify();
             });
