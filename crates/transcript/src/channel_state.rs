@@ -11,6 +11,7 @@ pub(super) struct ChannelState {
     resume_boundary: i64,
     held: Option<RawWord>,
     partials: Vec<RawWord>,
+    provisional_partials: Vec<RawWord>,
 }
 
 impl ChannelState {
@@ -21,6 +22,7 @@ impl ChannelState {
             resume_boundary: 0,
             held: None,
             partials: Vec::new(),
+            provisional_partials: Vec::new(),
         }
     }
 
@@ -42,6 +44,8 @@ impl ChannelState {
     pub(super) fn clear_partials(&mut self, start_ms: i64, end_ms: i64) {
         self.partials
             .retain(|word| word.end_ms <= start_ms || word.start_ms >= end_ms);
+        self.provisional_partials
+            .retain(|word| word.end_ms <= start_ms || word.start_ms >= end_ms);
     }
 
     /// Process a confirmed final batch.
@@ -60,6 +64,8 @@ impl ChannelState {
         if new_words.is_empty() {
             return vec![];
         }
+
+        self.provisional_partials.clear();
 
         let final_start = new_words.first().map_or(0, |w| w.start_ms);
         let final_end = new_words.last().map_or(0, |w| w.end_ms);
@@ -91,6 +97,30 @@ impl ChannelState {
         finalize_words(to_finalize, state)
     }
 
+    /// Replace the channel's provisional partial snapshot without promoting
+    /// words to final or advancing any watermark.
+    pub(super) fn apply_provisional_partial(&mut self, words: Vec<RawWord>) {
+        let mut words = dedup(words, self.watermark, self.resume_boundary);
+        if words.is_empty() {
+            return;
+        }
+
+        words.sort_by_key(|word| (word.start_ms, word.end_ms));
+        let reserved_words = usize::from(self.held.is_some()) + self.partials.len();
+        let reserved_bytes = self.held.as_ref().map_or(0, |word| word.text.len())
+            + self
+                .partials
+                .iter()
+                .map(|word| word.text.len())
+                .sum::<usize>();
+        let overflow_count =
+            Self::bounded_overflow_prefix_len(&words, reserved_words, reserved_bytes);
+        if overflow_count > 0 {
+            words.drain(..overflow_count);
+        }
+        self.provisional_partials = words;
+    }
+
     /// Update the partial buffer with a simple time-range replacement.
     ///
     /// Old preview words are promoted when partials are commit-worthy. For
@@ -109,6 +139,8 @@ impl ChannelState {
         if words.is_empty() {
             return vec![];
         }
+
+        self.provisional_partials.clear();
 
         let first_start = words.first().map_or(0, |w| w.start_ms);
         let last_end = words.last().map_or(0, |w| w.end_ms);
@@ -168,9 +200,11 @@ impl ChannelState {
     /// Drain remaining state at session end.
     ///
     /// The held word is always promoted. Remaining partials are promoted as
-    /// final (they survived the session without being superseded).
+    /// final (they survived the session without being superseded). Provisional
+    /// snapshot partials are always discarded.
     pub(super) fn drain(&mut self) -> Vec<FinalizedWord> {
         let mut raw: Vec<RawWord> = self.held.take().into_iter().collect();
+        self.provisional_partials.clear();
         raw.extend(std::mem::take(&mut self.partials));
         finalize_words(raw, WordState::Final)
     }
@@ -178,30 +212,45 @@ impl ChannelState {
     pub(super) fn drain_final_words(&mut self) -> Vec<FinalizedWord> {
         let raw: Vec<RawWord> = self.held.take().into_iter().collect();
         self.partials.clear();
+        self.provisional_partials.clear();
         finalize_words(raw, WordState::Final)
     }
 
     pub(super) fn current_partials(&self) -> impl Iterator<Item = PartialWord> + '_ {
-        self.partials.iter().chain(self.held.iter()).map(to_partial)
+        self.partials
+            .iter()
+            .chain(self.provisional_partials.iter())
+            .chain(self.held.iter())
+            .map(to_partial)
     }
 
     fn overflow_prefix_len(&self) -> usize {
-        let Some(latest_end) = self.partials.iter().map(|word| word.end_ms).max() else {
+        Self::bounded_overflow_prefix_len(
+            &self.partials,
+            usize::from(self.held.is_some()),
+            self.held.as_ref().map_or(0, |word| word.text.len()),
+        )
+    }
+
+    fn bounded_overflow_prefix_len(
+        words: &[RawWord],
+        reserved_words: usize,
+        reserved_bytes: usize,
+    ) -> usize {
+        let Some(latest_end) = words.iter().map(|word| word.end_ms).max() else {
             return 0;
         };
         let age_cutoff = latest_end.saturating_sub(MAX_PARTIAL_WINDOW_MS);
-        let age_overflow = self
-            .partials
+        let age_overflow = words
             .iter()
             .take_while(|word| word.end_ms <= age_cutoff)
             .count();
-        let retained_word_limit =
-            MAX_PARTIAL_WORDS.saturating_sub(usize::from(self.held.is_some()));
-        let count_overflow = self.partials.len().saturating_sub(retained_word_limit);
+        let retained_word_limit = MAX_PARTIAL_WORDS.saturating_sub(reserved_words);
+        let count_overflow = words.len().saturating_sub(retained_word_limit);
 
-        let mut retained_bytes = self.held.as_ref().map_or(0, |word| word.text.len());
-        let mut text_keep_from = self.partials.len();
-        for (index, word) in self.partials.iter().enumerate().rev() {
+        let mut retained_bytes = reserved_bytes;
+        let mut text_keep_from = words.len();
+        for (index, word) in words.iter().enumerate().rev() {
             let next_bytes = retained_bytes.saturating_add(word.text.len());
             if next_bytes > MAX_PARTIAL_TEXT_BYTES {
                 break;

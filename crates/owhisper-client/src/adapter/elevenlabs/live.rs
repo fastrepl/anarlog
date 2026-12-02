@@ -1,6 +1,10 @@
+use std::collections::HashMap;
+
 use anlg_ws_client::client::Message;
 use owhisper_interface::ListenParams;
-use owhisper_interface::stream::{Alternatives, Channel, Metadata, StreamResponse};
+use owhisper_interface::stream::{
+    Alternatives, Channel, Metadata, PROVISIONAL_PARTIALS_EXTRA_KEY, StreamResponse,
+};
 use serde::{Deserialize, Serialize};
 
 use super::{ElevenLabsAdapter, ElevenLabsWord, deserialize_null_default};
@@ -413,6 +417,17 @@ impl ElevenLabsAdapter {
             }],
         };
 
+        let mut metadata = Metadata::default();
+        if !is_final {
+            // ElevenLabs partial timestamps can change on later partial or committed
+            // frames, so mark non-final responses as replaceable snapshots rather than
+            // commit-worthy time ranges (including when proxied through `anarlog`).
+            metadata.extra = Some(HashMap::from([(
+                PROVISIONAL_PARTIALS_EXTRA_KEY.to_string(),
+                serde_json::Value::Bool(true),
+            )]));
+        }
+
         Some(StreamResponse::TranscriptResponse {
             is_final,
             speech_final,
@@ -420,7 +435,7 @@ impl ElevenLabsAdapter {
             start,
             duration,
             channel,
-            metadata: Metadata::default(),
+            metadata,
             channel_index: vec![0, 1],
         })
     }
@@ -430,7 +445,7 @@ impl ElevenLabsAdapter {
 mod tests {
     use anlg_language::ISO639;
     use owhisper_interface::ListenParams;
-    use owhisper_interface::stream::StreamResponse;
+    use owhisper_interface::stream::{PROVISIONAL_PARTIALS_EXTRA_KEY, StreamResponse};
 
     use super::ElevenLabsAdapter;
     use crate::adapter::RealtimeSttAdapter;
@@ -543,12 +558,21 @@ mod tests {
             start,
             duration,
             channel,
+            metadata,
             ..
         } = &partial[0]
         else {
             panic!("expected partial transcript response");
         };
         assert!(!is_final);
+        assert_eq!(
+            metadata
+                .extra
+                .as_ref()
+                .and_then(|extra| extra.get(PROVISIONAL_PARTIALS_EXTRA_KEY))
+                .and_then(serde_json::Value::as_bool),
+            Some(true)
+        );
         assert!((start - 0.1).abs() < f64::EPSILON);
         assert!((duration - 0.3).abs() < 1e-9);
         assert_eq!(channel.alternatives[0].transcript, "Hello there");
@@ -607,6 +631,7 @@ mod tests {
             start,
             duration,
             channel,
+            metadata,
             ..
         } = &diarized[0]
         else {
@@ -614,6 +639,7 @@ mod tests {
         };
         assert!(*is_final);
         assert!(*speech_final);
+        assert!(metadata.extra.is_none());
         assert!((start - 0.1).abs() < f64::EPSILON);
         assert!((duration - 0.8).abs() < 1e-9);
         let alt = &channel.alternatives[0];

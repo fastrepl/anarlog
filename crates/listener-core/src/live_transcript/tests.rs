@@ -1092,17 +1092,49 @@ fn elevenlabs_scribe_v3_live_unaligned_partial_does_not_duplicate_finalized_word
     use owhisper_client::{ElevenLabsAdapter, RealtimeSttAdapter};
     use owhisper_interface::ListenParams;
 
-    let adapter = ElevenLabsAdapter::default();
-    let _ = adapter.build_ws_url(
-        "https://api.elevenlabs.io",
-        &ListenParams {
-            model: Some("scribe_v3_live".to_string()),
-            ..Default::default()
-        },
-        1,
-    );
+    let run_frames = |provider: &str, frames: &[&str]| {
+        let adapter = ElevenLabsAdapter::default();
+        let _ = adapter.build_ws_url(
+            "https://api.elevenlabs.io",
+            &ListenParams {
+                model: Some("scribe_v3_live".to_string()),
+                ..Default::default()
+            },
+            1,
+        );
 
-    let frames = [
+        let mut engine = LiveTranscriptEngine::new(provider, &[], None);
+        let mut finalized = Vec::new();
+        let mut partial_snapshots = Vec::new();
+
+        for frame in frames {
+            for response in adapter.parse_response(frame) {
+                if let Some(update) = engine.process(&response) {
+                    if !update.transcript_delta.partials.is_empty() {
+                        partial_snapshots.push(
+                            update
+                                .transcript_delta
+                                .partials
+                                .iter()
+                                .map(|w| (w.text.clone(), w.start_ms, w.end_ms))
+                                .collect::<Vec<_>>(),
+                        );
+                    }
+                    finalized.extend(update.transcript_delta.new_words);
+                }
+            }
+        }
+        if let Some(update) = engine.flush() {
+            assert!(update.transcript_delta.partials.is_empty());
+            finalized.extend(update.transcript_delta.new_words);
+        }
+
+        (finalized, partial_snapshots)
+    };
+
+    // Unchanged-timing case: unaligned partial words are omitted while aligned preview words
+    // render live and finalize once with diarized speakers.
+    let unchanged_frames = [
         r#"{"message_type":"session_started","session_id":"s1","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
         r#"{
             "message_type": "partial_transcript",
@@ -1136,23 +1168,100 @@ fn elevenlabs_scribe_v3_live_unaligned_partial_does_not_duplicate_finalized_word
         }"#,
     ];
 
-    let mut engine = LiveTranscriptEngine::new("elevenlabs", &[], None);
-    let mut finalized = Vec::new();
-
-    for frame in frames {
-        for response in adapter.parse_response(frame) {
-            if let Some(update) = engine.process(&response) {
-                finalized.extend(update.transcript_delta.new_words);
-            }
-        }
-    }
-    if let Some(update) = engine.flush() {
-        finalized.extend(update.transcript_delta.new_words);
-    }
-
+    let (finalized, partial_snapshots) = run_frames("elevenlabs", &unchanged_frames);
+    assert_eq!(
+        partial_snapshots.first().map(Vec::as_slice),
+        Some(&[("Hello".to_string(), 100, 400)][..]),
+    );
     let texts: Vec<&str> = finalized.iter().map(|w| w.text.as_str()).collect();
     let speakers: Vec<Option<i32>> = finalized.iter().map(|w| w.speaker_index).collect();
     assert_eq!(texts, vec!["Hello", " there."]);
     assert_eq!(texts.concat().trim(), "Hello there.");
     assert_eq!(speakers, vec![Some(0), Some(1)]);
+
+    // Timestamp-revision case: partial at 0.1-0.4 followed directly by confirmed segment at 0.5-0.9
+    // must keep the partial provisional (both direct and via the anarlog proxy) and emit
+    // only the confirmed word at 0.5-0.9.
+    let revised_forward_frames = [
+        r#"{"message_type":"session_started","session_id":"s2","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
+        r#"{
+            "message_type": "partial_transcript",
+            "text": "Hello.",
+            "words": [
+                {"text": "Hello.", "start": 0.1, "end": 0.4, "type": "word", "speaker_id": "speaker_0"}
+            ]
+        }"#,
+        r#"{
+            "message_type": "diarized_transcript",
+            "segment_index": 0,
+            "text": "Hello.",
+            "language_code": "en",
+            "words": [
+                {"text": "Hello.", "start": 0.5, "end": 0.9, "type": "word", "speaker_id": "speaker_0"}
+            ]
+        }"#,
+    ];
+
+    for provider in ["elevenlabs", "anarlog"] {
+        let (finalized, partial_snapshots) = run_frames(provider, &revised_forward_frames);
+        assert_eq!(
+            partial_snapshots,
+            vec![vec![("Hello.".to_string(), 100, 400)]],
+            "provider={provider}: aligned partial should remain visible as a live preview"
+        );
+        assert_eq!(finalized.len(), 1, "provider={provider}");
+        assert_eq!(finalized[0].text, "Hello.");
+        assert_eq!(finalized[0].start_ms, 500);
+        assert_eq!(finalized[0].end_ms, 900);
+        assert_eq!(finalized[0].speaker_index, Some(0));
+    }
+
+    // Partial-to-partial revision followed by backward final revision: a later partial at 0.5-0.9
+    // replaces the 0.1-0.4 preview without duplicating, and a final moving earlier to 0.1-0.4
+    // clears the stale 0.5-0.9 preview and finalizes only the confirmed span.
+    let revised_snapshot_and_backward_frames = [
+        r#"{"message_type":"session_started","session_id":"s3","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
+        r#"{
+            "message_type": "partial_transcript",
+            "text": "Hello.",
+            "words": [
+                {"text": "Hello.", "start": 0.1, "end": 0.4, "type": "word", "speaker_id": "speaker_0"}
+            ]
+        }"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "segment_index": 0,
+            "text": "Hello.",
+            "words": [
+                {"text": "Hello.", "start": 0.5, "end": 0.9, "type": "word"}
+            ]
+        }"#,
+        r#"{
+            "message_type": "diarized_transcript",
+            "segment_index": 0,
+            "text": "Hello.",
+            "language_code": "en",
+            "words": [
+                {"text": "Hello.", "start": 0.1, "end": 0.4, "type": "word", "speaker_id": "speaker_0"}
+            ]
+        }"#,
+    ];
+
+    for provider in ["elevenlabs", "anarlog"] {
+        let (finalized, partial_snapshots) =
+            run_frames(provider, &revised_snapshot_and_backward_frames);
+        assert_eq!(
+            partial_snapshots,
+            vec![
+                vec![("Hello.".to_string(), 100, 400)],
+                vec![("Hello.".to_string(), 500, 900)],
+            ],
+            "provider={provider}: revised partial should replace live preview without duplicating"
+        );
+        assert_eq!(finalized.len(), 1, "provider={provider}");
+        assert_eq!(finalized[0].text, "Hello.");
+        assert_eq!(finalized[0].start_ms, 100);
+        assert_eq!(finalized[0].end_ms, 400);
+        assert_eq!(finalized[0].speaker_index, Some(0));
+    }
 }

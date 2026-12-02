@@ -61,6 +61,10 @@ common_derives! {
     }
 }
 
+/// Metadata extra flag marking non-final responses whose timed words are
+/// replaceable snapshots rather than commit-worthy time ranges.
+pub const PROVISIONAL_PARTIALS_EXTRA_KEY: &str = "provisional_partials";
+
 common_derives! {
     #[specta(rename = "StreamExtra")]
     pub struct Extra {

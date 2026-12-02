@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use owhisper_interface::{
     batch::Response as BatchResponse,
-    stream::{StreamResponse, Word},
+    stream::{PROVISIONAL_PARTIALS_EXTRA_KEY, StreamResponse, Word},
 };
 
 use super::channel_state::ChannelState;
@@ -88,6 +88,7 @@ impl CorrectionPromotion {
 
 struct ParsedStreamResponse<'a> {
     is_final: bool,
+    provisional_partials: bool,
     channel: i32,
     words: &'a [Word],
     transcript: &'a str,
@@ -214,6 +215,9 @@ impl TranscriptProcessor {
             }
 
             Some(snapshot.into_delta(new_words, replaced_ids))
+        } else if parsed.provisional_partials {
+            channel_state.apply_provisional_partial(raw_words);
+            Some(self.partial_snapshot().into_delta(vec![], vec![]))
         } else {
             let new_words = channel_state
                 .apply_partial(raw_words, self.finalize_partials || self.flush_partials);
@@ -423,6 +427,12 @@ impl<'a> ParsedStreamResponse<'a> {
 
         Some(Self {
             is_final: *is_final,
+            provisional_partials: metadata
+                .extra
+                .as_ref()
+                .and_then(|extra| extra.get(PROVISIONAL_PARTIALS_EXTRA_KEY))
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false),
             channel: channel_index.first().copied().unwrap_or(0),
             words: &alt.words,
             transcript: &alt.transcript,
