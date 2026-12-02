@@ -4,6 +4,7 @@ use std::{
     time::Duration,
 };
 
+use anlg_http::ANARLOG_USER_AGENT;
 use desktop_runtime::{CancellationToken, Result, ServiceError};
 use futures::{
     StreamExt,
@@ -71,6 +72,7 @@ impl HttpProvider {
         };
         Ok(Self {
             client: reqwest::Client::builder()
+                .user_agent(ANARLOG_USER_AGENT)
                 .connect_timeout(Duration::from_secs(15))
                 .redirect(reqwest::redirect::Policy::none())
                 .build()
@@ -1003,5 +1005,60 @@ mod tests {
         assert_eq!(messages[0]["tool_calls"][0]["id"], "call");
         assert_eq!(messages[1]["tool_call_id"], "call");
         assert_eq!(messages[1]["role"], "tool");
+    }
+
+    #[tokio::test]
+    async fn custom_gateway_requests_send_anarlog_user_agent() {
+        use wiremock::matchers::{header, method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .and(header("user-agent", "Anarlog"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "text/event-stream")
+                    .set_body_string(concat!(
+                        "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\n",
+                        "data: [DONE]\n\n"
+                    )),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let provider = HttpProvider::new(Connection {
+            provider: "custom".into(),
+            model: "test-model".into(),
+            base_url: format!("{}/v1", server.uri()),
+            api_key: "test-key".into(),
+            self_human_id: None,
+            device_fingerprint: String::new(),
+        })
+        .unwrap();
+
+        let mut stream = provider
+            .stream(Request {
+                session: desktop_runtime::SessionId("s1".into()),
+                messages: vec![Message {
+                    id: "m1".into(),
+                    role: Role::User,
+                    parts: vec![Part::Text { text: "hi".into() }],
+                }],
+                tools_allowed: false,
+                structured: None,
+                cancellation: CancellationToken::new(),
+            })
+            .await
+            .unwrap();
+
+        let mut text = String::new();
+        while let Some(event) = stream.next().await {
+            if let ProviderEvent::Text(chunk) = event.unwrap() {
+                text.push_str(&chunk);
+            }
+        }
+        assert_eq!(text, "ok");
     }
 }

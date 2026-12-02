@@ -15,6 +15,7 @@ use tokio_tungstenite::{
 
 use owhisper_client::Provider;
 
+use super::append_anarlog_user_agent;
 use super::builder::WebSocketProxyBuilder;
 use super::pending::{FlushError, PendingItem, PendingQueue};
 use super::types::{
@@ -96,6 +97,7 @@ impl WebSocketProxy {
             .clone()
             .into_client_request()
             .map_err(|e| crate::ProxyError::InvalidRequest(e.to_string()))?;
+        append_anarlog_user_agent(req.headers_mut());
         anlg_observability::inject_current_trace_context(req.headers_mut());
 
         let connect_start = Instant::now();
@@ -968,5 +970,97 @@ impl WebSocketProxy {
         }
 
         client_sender
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use tokio::net::TcpListener;
+    use tokio::sync::mpsc;
+    use tokio_tungstenite::accept_hdr_async;
+    use tokio_tungstenite::tungstenite::ClientRequestBuilder;
+    use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
+
+    use super::super::channel_split::ChannelSplitProxy;
+    use super::WebSocketProxy;
+
+    #[tokio::test]
+    #[allow(clippy::result_large_err)]
+    async fn dial_preserves_custom_user_agent_and_appends_anarlog_once() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+
+        let server = tokio::spawn(async move {
+            for _ in 0..5 {
+                let (stream, _) = listener.accept().await.unwrap();
+                let tx = tx.clone();
+                let _ws = accept_hdr_async(stream, move |req: &Request, resp: Response| {
+                    let ua = req
+                        .headers()
+                        .get("user-agent")
+                        .and_then(|v| v.to_str().ok())
+                        .map(str::to_owned);
+                    let _ = tx.send(ua);
+                    Ok(resp)
+                })
+                .await
+                .unwrap();
+            }
+        });
+
+        let ws_url = format!("ws://{addr}/listen");
+
+        let default_proxy = WebSocketProxy::builder()
+            .upstream_url(&ws_url)
+            .build()
+            .unwrap();
+        let _ = default_proxy.connect_upstream().await.unwrap();
+        assert_eq!(rx.recv().await.unwrap().as_deref(), Some("Anarlog"));
+
+        let custom_proxy = WebSocketProxy::builder()
+            .upstream_url(&ws_url)
+            .header("User-Agent", "Provider/1.0")
+            .build()
+            .unwrap();
+        let _ = custom_proxy.connect_upstream().await.unwrap();
+        assert_eq!(
+            rx.recv().await.unwrap().as_deref(),
+            Some("Provider/1.0 Anarlog")
+        );
+
+        let already_attributed = WebSocketProxy::builder()
+            .upstream_url(&ws_url)
+            .header("User-Agent", "Provider/1.0 Anarlog")
+            .build()
+            .unwrap();
+        let _ = already_attributed.connect_upstream().await.unwrap();
+        assert_eq!(
+            rx.recv().await.unwrap().as_deref(),
+            Some("Provider/1.0 Anarlog")
+        );
+
+        let uri: axum::http::Uri = ws_url.parse().unwrap();
+        let split_proxy = ChannelSplitProxy::with_split_requests(
+            ClientRequestBuilder::new(uri.clone()).with_header("User-Agent", "Provider/1.0"),
+            ClientRequestBuilder::new(uri).with_header("User-Agent", "Provider/1.0 Anarlog"),
+            [None, None],
+            [None, None],
+            Duration::from_secs(5),
+            None,
+        );
+        let _ = split_proxy.connect_upstreams().await.unwrap();
+        assert_eq!(
+            rx.recv().await.unwrap().as_deref(),
+            Some("Provider/1.0 Anarlog")
+        );
+        assert_eq!(
+            rx.recv().await.unwrap().as_deref(),
+            Some("Provider/1.0 Anarlog")
+        );
+
+        server.await.unwrap();
     }
 }

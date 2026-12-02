@@ -37,6 +37,7 @@ anlg-export-core = { path = "../../crates/export-core", package = "export-core" 
 anlg-fs-sync-core = { path = "../../crates/fs-sync-core", package = "fs-sync-core" }
 anlg-hooks = { path = "../../crates/hooks", package = "hooks" }
 anlg-host = { path = "../../crates/host", package = "host" }
+anlg-http = { path = "../../crates/http", package = "anlg-http-utils" }
 anlg-language = { path = "../../crates/language", package = "language" }
 anlg-listener-core = { path = "../../crates/listener-core", package = "listener-core" }
 anlg-listener2-core = { path = "../../crates/listener2-core", package = "listener2-core" }
@@ -124,6 +125,7 @@ anlg-export-core = { workspace = true }
 anlg-fs-sync-core = { workspace = true }
 anlg-hooks = { workspace = true }
 anlg-host = { workspace = true }
+anlg-http = { workspace = true }
 anlg-language = { workspace = true }
 anlg-listener-core = { workspace = true }
 anlg-listener2-core = { workspace = true }

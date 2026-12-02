@@ -3,6 +3,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use anlg_http::ANARLOG_USER_AGENT;
 use desktop_runtime::Result;
 use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
@@ -64,6 +65,7 @@ pub(super) async fn resolve(
         }
     }
     let client = reqwest::Client::builder()
+        .user_agent(ANARLOG_USER_AGENT)
         .timeout(Duration::from_secs(30))
         .redirect(reqwest::redirect::Policy::none())
         .build()

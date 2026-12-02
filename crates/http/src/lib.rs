@@ -2,6 +2,8 @@ use std::future::Future;
 
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 
+pub const ANARLOG_USER_AGENT: &str = "Anarlog";
+
 pub trait HttpClient: Send + Sync {
     fn get(&self, path: &str) -> impl Future<Output = Result<Vec<u8>, Error>> + Send;
 

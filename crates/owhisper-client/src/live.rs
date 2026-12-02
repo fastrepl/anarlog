@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use futures_util::{Stream, StreamExt};
 
+use anlg_http::ANARLOG_USER_AGENT;
 use anlg_ws_client::client::{
     ClientRequestBuilder, Message, WebSocketClient, WebSocketHandle, WebSocketIO,
 };
@@ -114,14 +115,23 @@ impl<A: RealtimeSttAdapter> ListenClientBuilder<A> {
             )
         })?;
 
+        let is_proxy = is_anarlog_proxy(original_api_base);
+        let has_custom_user_agent = is_proxy
+            && self
+                .extra_headers
+                .iter()
+                .any(|(name, _)| name.eq_ignore_ascii_case("user-agent"));
         let mut request = anlg_ws_client::client::ClientRequestBuilder::new(uri);
+        if !has_custom_user_agent {
+            request = request.with_header("User-Agent", ANARLOG_USER_AGENT);
+        }
         let api_key = self
             .api_key
             .as_deref()
             .map(str::trim)
             .filter(|key| !key.is_empty());
 
-        if is_anarlog_proxy(original_api_base) {
+        if is_proxy {
             if let Some(api_key) = api_key {
                 request = request.with_header("Authorization", format!("Bearer {}", api_key));
             }
