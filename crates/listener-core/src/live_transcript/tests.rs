@@ -1265,3 +1265,108 @@ fn elevenlabs_scribe_v3_live_unaligned_partial_does_not_duplicate_finalized_word
         assert_eq!(finalized[0].speaker_index, Some(0));
     }
 }
+
+#[test]
+fn elevenlabs_scribe_v3_live_saves_committed_words_at_stop_when_diarization_misses_deadline() {
+    use owhisper_client::{ElevenLabsAdapter, RealtimeSttAdapter};
+    use owhisper_interface::ListenParams;
+
+    let run_until_stop = |provider: &str, frames: &[&str]| {
+        let adapter = ElevenLabsAdapter::default();
+        let _ = adapter.build_ws_url(
+            "https://api.elevenlabs.io",
+            &ListenParams {
+                model: Some("scribe_v3_live".to_string()),
+                ..Default::default()
+            },
+            1,
+        );
+
+        let mut engine = LiveTranscriptEngine::new(provider, &[], None);
+        let mut finalized = Vec::new();
+        for frame in frames {
+            for response in adapter.parse_response(frame) {
+                if let Some(update) = engine.process(&response) {
+                    finalized.extend(update.transcript_delta.new_words);
+                }
+            }
+        }
+        if let Some(update) = engine.flush() {
+            assert!(update.transcript_delta.partials.is_empty());
+            finalized.extend(update.transcript_delta.new_words);
+        }
+        finalized
+    };
+
+    // Case 1: Timestamped commit arrives before stop, followed by a speculative preview,
+    // and the diarized follow-up misses the stop deadline -> committed words persist
+    // without claiming speaker labels while the speculative preview is discarded.
+    let stop_without_diarization_frames = [
+        r#"{"message_type":"session_started","session_id":"s4","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "segment_index": 0,
+            "text": "See you tomorrow.",
+            "words": [
+                {"text": "See", "start": 0.1, "end": 0.3, "type": "word"},
+                {"text": "you", "start": 0.35, "end": 0.55, "type": "word"},
+                {"text": "tomorrow.", "start": 0.6, "end": 0.95, "type": "word"}
+            ]
+        }"#,
+        r#"{
+            "message_type": "partial_transcript",
+            "text": "Wait",
+            "words": [
+                {"text": "Wait", "start": 1.1, "end": 1.3, "type": "word", "speaker_id": "speaker_0"}
+            ]
+        }"#,
+    ];
+
+    for provider in ["elevenlabs", "anarlog"] {
+        let finalized = run_until_stop(provider, &stop_without_diarization_frames);
+        let texts: Vec<&str> = finalized.iter().map(|w| w.text.as_str()).collect();
+        let speakers: Vec<Option<i32>> = finalized.iter().map(|w| w.speaker_index).collect();
+        assert_eq!(
+            texts,
+            vec!["See", " you", " tomorrow."],
+            "provider={provider}"
+        );
+        assert_eq!(speakers, vec![None, None, None], "provider={provider}");
+    }
+
+    // Case 2: Segment 0 commits without a diarized follow-up, then Segment 1 finalizes with
+    // diarization -> Segment 0 is promoted without speakers and Segment 1 keeps its speaker.
+    let skipped_diarization_mid_session_frames = [
+        r#"{"message_type":"session_started","session_id":"s5","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "segment_index": 0,
+            "text": "First line.",
+            "words": [
+                {"text": "First", "start": 0.1, "end": 0.4, "type": "word"},
+                {"text": "line.", "start": 0.45, "end": 0.8, "type": "word"}
+            ]
+        }"#,
+        r#"{
+            "message_type": "diarized_transcript",
+            "segment_index": 1,
+            "text": "Second.",
+            "language_code": "en",
+            "words": [
+                {"text": "Second.", "start": 1.2, "end": 1.6, "type": "word", "speaker_id": "speaker_1"}
+            ]
+        }"#,
+    ];
+
+    for provider in ["elevenlabs", "anarlog"] {
+        let finalized = run_until_stop(provider, &skipped_diarization_mid_session_frames);
+        let texts: Vec<&str> = finalized.iter().map(|w| w.text.as_str()).collect();
+        let speakers: Vec<Option<i32>> = finalized.iter().map(|w| w.speaker_index).collect();
+        assert_eq!(
+            texts,
+            vec!["First", " line.", "Second."],
+            "provider={provider}"
+        );
+        assert_eq!(speakers, vec![None, None, Some(1)], "provider={provider}");
+    }
+}

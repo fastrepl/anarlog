@@ -5,12 +5,32 @@ pub(super) const MAX_PARTIAL_WORDS: usize = 512;
 pub(super) const MAX_PARTIAL_TEXT_BYTES: usize = 128 * 1024;
 const MAX_PARTIAL_WINDOW_MS: i64 = 2 * 60 * 1000;
 
+struct PendingCommit {
+    segment_index: Option<u64>,
+    words: Vec<RawWord>,
+}
+
+impl PendingCommit {
+    fn start_ms(&self) -> i64 {
+        self.words.first().map_or(0, |word| word.start_ms)
+    }
+
+    fn end_ms(&self) -> i64 {
+        self.words.last().map_or(0, |word| word.end_ms)
+    }
+
+    fn text_bytes(&self) -> usize {
+        self.words.iter().map(|word| word.text.len()).sum()
+    }
+}
+
 pub(super) struct ChannelState {
     watermark: i64,
     partial_watermark: i64,
     resume_boundary: i64,
     held: Option<RawWord>,
     partials: Vec<RawWord>,
+    pending_committed: Vec<PendingCommit>,
     provisional_partials: Vec<RawWord>,
 }
 
@@ -22,6 +42,7 @@ impl ChannelState {
             resume_boundary: 0,
             held: None,
             partials: Vec::new(),
+            pending_committed: Vec::new(),
             provisional_partials: Vec::new(),
         }
     }
@@ -44,6 +65,13 @@ impl ChannelState {
     pub(super) fn clear_partials(&mut self, start_ms: i64, end_ms: i64) {
         self.partials
             .retain(|word| word.end_ms <= start_ms || word.start_ms >= end_ms);
+        for pending in &mut self.pending_committed {
+            pending
+                .words
+                .retain(|word| word.end_ms <= start_ms || word.start_ms >= end_ms);
+        }
+        self.pending_committed
+            .retain(|pending| !pending.words.is_empty());
         self.provisional_partials
             .retain(|word| word.end_ms <= start_ms || word.start_ms >= end_ms);
     }
@@ -59,6 +87,7 @@ impl ChannelState {
         state: WordState,
         finalize_partials: bool,
         stitch_final_words: bool,
+        segment_index: Option<u64>,
     ) -> Vec<FinalizedWord> {
         let new_words = dedup(words, self.watermark, self.resume_boundary);
         if new_words.is_empty() {
@@ -69,6 +98,42 @@ impl ChannelState {
 
         let final_start = new_words.first().map_or(0, |w| w.start_ms);
         let final_end = new_words.last().map_or(0, |w| w.end_ms);
+
+        let mut pre_committed = Vec::new();
+        let mut remaining_committed = Vec::new();
+        for pending in std::mem::take(&mut self.pending_committed) {
+            match (segment_index, pending.segment_index) {
+                (Some(final_idx), Some(pending_idx)) if pending_idx == final_idx => {
+                    // Exact segment replacement: discard even if timestamps shifted.
+                }
+                (Some(final_idx), Some(pending_idx)) if pending_idx < final_idx => {
+                    pre_committed.extend(pending.words);
+                }
+                (Some(_), Some(_)) => {
+                    remaining_committed.push(pending);
+                }
+                (Some(_), None) => {
+                    if pending.end_ms() <= final_start {
+                        pre_committed.extend(pending.words);
+                    } else if pending.start_ms() > final_end {
+                        remaining_committed.push(pending);
+                    }
+                }
+                (None, Some(_)) => {
+                    if pending.end_ms() <= final_start {
+                        pre_committed.extend(pending.words);
+                    } else if pending.start_ms() > final_end {
+                        remaining_committed.push(pending);
+                    }
+                }
+                (None, None) => {
+                    if pending.start_ms() > final_end {
+                        remaining_committed.push(pending);
+                    }
+                }
+            }
+        }
+        self.pending_committed = remaining_committed;
 
         let partials = std::mem::take(&mut self.partials);
         let (pre_final, rest): (Vec<_>, Vec<_>) = if finalize_partials {
@@ -84,6 +149,8 @@ impl ChannelState {
         self.watermark = final_end;
 
         let mut to_finalize: Vec<RawWord> = pre_final;
+        to_finalize.extend(pre_committed);
+        to_finalize.sort_by_key(|word| (word.start_ms, word.end_ms));
         if stitch_final_words {
             let (mut emitted, held) = stitch(self.held.take(), new_words);
             self.held = held;
@@ -97,6 +164,84 @@ impl ChannelState {
         finalize_words(to_finalize, state)
     }
 
+    /// Store committed timed words that are awaiting final enrichment (such as
+    /// speaker diarization). They stay replaceable while the stream is open,
+    /// are promoted if the buffer overflows, and are flushed at checkpoint/stop
+    /// if no final replacement arrives.
+    pub(super) fn apply_pending_commit(
+        &mut self,
+        words: Vec<RawWord>,
+        segment_index: Option<u64>,
+    ) -> Vec<FinalizedWord> {
+        let mut words = dedup(words, self.watermark, self.resume_boundary);
+        if words.is_empty() {
+            return vec![];
+        }
+
+        self.provisional_partials.clear();
+        words.sort_by_key(|word| (word.start_ms, word.end_ms));
+        let first_start = words.first().map_or(0, |word| word.start_ms);
+        let last_end = words.last().map_or(0, |word| word.end_ms);
+
+        if let Some(idx) = segment_index {
+            self.pending_committed
+                .retain(|pending| pending.segment_index != Some(idx));
+        } else {
+            self.pending_committed.retain(|pending| {
+                pending.segment_index.is_some()
+                    || pending.end_ms() <= first_start
+                    || pending.start_ms() >= last_end
+            });
+        }
+        self.pending_committed.push(PendingCommit {
+            segment_index,
+            words,
+        });
+        self.pending_committed
+            .sort_by_key(|pending| (pending.start_ms(), pending.segment_index));
+
+        let mut emitted = Vec::new();
+        loop {
+            let latest_end = self
+                .pending_committed
+                .iter()
+                .map(PendingCommit::end_ms)
+                .max()
+                .unwrap_or(0);
+            let age_cutoff = latest_end.saturating_sub(MAX_PARTIAL_WINDOW_MS);
+            let total_words = usize::from(self.held.is_some())
+                + self.partials.len()
+                + self.pending_committed_word_count();
+            let total_bytes = self.held.as_ref().map_or(0, |word| word.text.len())
+                + self
+                    .partials
+                    .iter()
+                    .map(|word| word.text.len())
+                    .sum::<usize>()
+                + self.pending_committed_text_bytes();
+            let oldest_expired = self
+                .pending_committed
+                .first()
+                .is_some_and(|pending| pending.end_ms() <= age_cutoff);
+            let over_budget =
+                total_words > MAX_PARTIAL_WORDS || total_bytes > MAX_PARTIAL_TEXT_BYTES;
+            if !(oldest_expired || over_budget) || self.pending_committed.is_empty() {
+                break;
+            }
+            let overflow = self.pending_committed.remove(0);
+            let overflow_end = overflow.end_ms();
+            self.watermark = self.watermark.max(overflow_end);
+            emitted.extend(self.held.take());
+            emitted.extend(overflow.words);
+        }
+
+        if emitted.is_empty() {
+            vec![]
+        } else {
+            finalize_words(emitted, WordState::Final)
+        }
+    }
+
     /// Replace the channel's provisional partial snapshot without promoting
     /// words to final or advancing any watermark.
     pub(super) fn apply_provisional_partial(&mut self, words: Vec<RawWord>) {
@@ -106,13 +251,16 @@ impl ChannelState {
         }
 
         words.sort_by_key(|word| (word.start_ms, word.end_ms));
-        let reserved_words = usize::from(self.held.is_some()) + self.partials.len();
+        let reserved_words = usize::from(self.held.is_some())
+            + self.partials.len()
+            + self.pending_committed_word_count();
         let reserved_bytes = self.held.as_ref().map_or(0, |word| word.text.len())
             + self
                 .partials
                 .iter()
                 .map(|word| word.text.len())
-                .sum::<usize>();
+                .sum::<usize>()
+            + self.pending_committed_text_bytes();
         let overflow_count =
             Self::bounded_overflow_prefix_len(&words, reserved_words, reserved_bytes);
         if overflow_count > 0 {
@@ -199,18 +347,26 @@ impl ChannelState {
 
     /// Drain remaining state at session end.
     ///
-    /// The held word is always promoted. Remaining partials are promoted as
-    /// final (they survived the session without being superseded). Provisional
-    /// snapshot partials are always discarded.
+    /// The held word and any unmatched pending-commit words are always promoted.
+    /// Remaining partials are promoted as final (they survived the session without
+    /// being superseded). Provisional snapshot partials are always discarded.
     pub(super) fn drain(&mut self) -> Vec<FinalizedWord> {
         let mut raw: Vec<RawWord> = self.held.take().into_iter().collect();
         self.provisional_partials.clear();
-        raw.extend(std::mem::take(&mut self.partials));
+        let mut tail = std::mem::take(&mut self.partials);
+        for pending in std::mem::take(&mut self.pending_committed) {
+            tail.extend(pending.words);
+        }
+        tail.sort_by_key(|word| (word.start_ms, word.end_ms));
+        raw.extend(tail);
         finalize_words(raw, WordState::Final)
     }
 
     pub(super) fn drain_final_words(&mut self) -> Vec<FinalizedWord> {
-        let raw: Vec<RawWord> = self.held.take().into_iter().collect();
+        let mut raw: Vec<RawWord> = self.held.take().into_iter().collect();
+        for pending in std::mem::take(&mut self.pending_committed) {
+            raw.extend(pending.words);
+        }
         self.partials.clear();
         self.provisional_partials.clear();
         finalize_words(raw, WordState::Final)
@@ -219,9 +375,28 @@ impl ChannelState {
     pub(super) fn current_partials(&self) -> impl Iterator<Item = PartialWord> + '_ {
         self.partials
             .iter()
+            .chain(
+                self.pending_committed
+                    .iter()
+                    .flat_map(|pending| pending.words.iter()),
+            )
             .chain(self.provisional_partials.iter())
             .chain(self.held.iter())
             .map(to_partial)
+    }
+
+    fn pending_committed_word_count(&self) -> usize {
+        self.pending_committed
+            .iter()
+            .map(|pending| pending.words.len())
+            .sum()
+    }
+
+    fn pending_committed_text_bytes(&self) -> usize {
+        self.pending_committed
+            .iter()
+            .map(PendingCommit::text_bytes)
+            .sum()
     }
 
     fn overflow_prefix_len(&self) -> usize {

@@ -3,7 +3,8 @@ use std::collections::HashMap;
 use anlg_ws_client::client::Message;
 use owhisper_interface::ListenParams;
 use owhisper_interface::stream::{
-    Alternatives, Channel, Metadata, PROVISIONAL_PARTIALS_EXTRA_KEY, StreamResponse,
+    Alternatives, Channel, Metadata, PENDING_COMMIT_EXTRA_KEY, PROVISIONAL_PARTIALS_EXTRA_KEY,
+    SEGMENT_INDEX_EXTRA_KEY, StreamResponse,
 };
 use serde::{Deserialize, Serialize};
 
@@ -132,33 +133,54 @@ impl RealtimeSttAdapter for ElevenLabsAdapter {
                 if text.is_empty() && words.is_empty() {
                     return vec![];
                 }
-                self.build_response(&text, words, None, false, false, false)
-                    .into_iter()
-                    .collect()
+                self.build_response(
+                    &text,
+                    words,
+                    None,
+                    false,
+                    false,
+                    false,
+                    NonFinalKind::ProvisionalPreview,
+                    None,
+                )
+                .into_iter()
+                .collect()
             }
-            ElevenLabsMessage::CommittedTranscript { text, .. } => {
+            ElevenLabsMessage::CommittedTranscript {
+                text,
+                segment_index,
+            } => {
                 if text.is_empty() {
                     return vec![];
                 }
                 let is_final = !self.diarize_enabled();
-                self.build_response(&text, vec![], None, is_final, is_final, false)
-                    .into_iter()
-                    .collect()
+                self.build_response(
+                    &text,
+                    vec![],
+                    None,
+                    is_final,
+                    is_final,
+                    false,
+                    NonFinalKind::ProvisionalPreview,
+                    segment_index,
+                )
+                .into_iter()
+                .collect()
             }
             ElevenLabsMessage::CommittedTranscriptWithTimestamps {
                 text,
                 words,
                 language_code,
-                ..
+                segment_index,
             } => {
                 if text.is_empty() && words.is_empty() {
                     return vec![];
                 }
                 // When live diarization is active, ElevenLabs sends a separate
                 // `diarized_transcript` right after commit with final speaker IDs.
-                // Keep un-diarized timestamped commits non-final so the downstream
-                // transcript processor does not advance its watermark and drop the
-                // diarized follow-up.
+                // Keep un-diarized timestamped commits non-final as pending commits so
+                // the diarized follow-up can replace them while open, while checkpoint/stop
+                // still persists the committed words if diarization misses the deadline.
                 let has_speakers = words.iter().any(|w| {
                     w.speaker_id
                         .as_deref()
@@ -166,22 +188,40 @@ impl RealtimeSttAdapter for ElevenLabsAdapter {
                         .is_some()
                 });
                 let is_final = !self.diarize_enabled() || has_speakers;
-                self.build_response(&text, words, language_code, is_final, is_final, false)
-                    .into_iter()
-                    .collect()
+                self.build_response(
+                    &text,
+                    words,
+                    language_code,
+                    is_final,
+                    is_final,
+                    false,
+                    NonFinalKind::PendingCommit,
+                    segment_index,
+                )
+                .into_iter()
+                .collect()
             }
             ElevenLabsMessage::DiarizedTranscript {
                 text,
                 words,
                 language_code,
-                ..
+                segment_index,
             } => {
                 if text.is_empty() && words.is_empty() {
                     return vec![];
                 }
-                self.build_response(&text, words, language_code, true, true, false)
-                    .into_iter()
-                    .collect()
+                self.build_response(
+                    &text,
+                    words,
+                    language_code,
+                    true,
+                    true,
+                    false,
+                    NonFinalKind::ProvisionalPreview,
+                    segment_index,
+                )
+                .into_iter()
+                .collect()
             }
             ElevenLabsMessage::SpeakersMerged {
                 from_speaker_id,
@@ -295,6 +335,12 @@ enum ElevenLabsMessage {
     Unknown,
 }
 
+#[derive(Clone, Copy)]
+enum NonFinalKind {
+    ProvisionalPreview,
+    PendingCommit,
+}
+
 impl ElevenLabsAdapter {
     pub(crate) fn resolve_live_model(model: Option<&str>) -> &str {
         let default = crate::providers::Provider::ElevenLabs.default_live_model();
@@ -321,6 +367,7 @@ impl ElevenLabsAdapter {
         Some((start, end))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn build_response(
         &self,
         text: &str,
@@ -329,6 +376,8 @@ impl ElevenLabsAdapter {
         is_final: bool,
         speech_final: bool,
         from_finalize: bool,
+        non_final_kind: NonFinalKind,
+        segment_index: Option<u64>,
     ) -> Option<StreamResponse> {
         let word_tokens: Vec<&ElevenLabsWord> = words
             .iter()
@@ -341,56 +390,57 @@ impl ElevenLabsAdapter {
         // have null timestamps. Omit unaligned partial words from timed words instead
         // of fabricating 0.0 timestamps, which ChannelState would sort ahead of
         // earlier speech and promote as duplicates on apply_final.
-        let parsed_words: Vec<_> = if is_final {
-            let mut last_end = word_tokens
-                .iter()
-                .find_map(|w| Self::valid_word_span(w).map(|(start, _)| start));
-            word_tokens
-                .into_iter()
-                .filter_map(|w| {
-                    let (start, end) = if let Some(span) = Self::valid_word_span(w) {
-                        last_end = Some(span.1);
-                        span
-                    } else {
-                        let anchor = last_end?;
-                        (anchor, anchor)
-                    };
-                    let speaker = w
-                        .speaker_id
-                        .as_deref()
-                        .and_then(|id| self.resolve_speaker_id(id));
-                    Some(
-                        WordBuilder::new(&w.text)
-                            .start(start)
-                            .end(end)
-                            .confidence(1.0)
-                            .speaker(speaker)
-                            .language(language_code.clone())
-                            .build(),
-                    )
-                })
-                .collect()
-        } else {
-            word_tokens
-                .into_iter()
-                .filter_map(|w| {
-                    let (start, end) = Self::valid_word_span(w)?;
-                    let speaker = w
-                        .speaker_id
-                        .as_deref()
-                        .and_then(|id| self.resolve_speaker_id(id));
-                    Some(
-                        WordBuilder::new(&w.text)
-                            .start(start)
-                            .end(end)
-                            .confidence(1.0)
-                            .speaker(speaker)
-                            .language(language_code.clone())
-                            .build(),
-                    )
-                })
-                .collect()
-        };
+        let parsed_words: Vec<_> =
+            if is_final || matches!(non_final_kind, NonFinalKind::PendingCommit) {
+                let mut last_end = word_tokens
+                    .iter()
+                    .find_map(|w| Self::valid_word_span(w).map(|(start, _)| start));
+                word_tokens
+                    .into_iter()
+                    .filter_map(|w| {
+                        let (start, end) = if let Some(span) = Self::valid_word_span(w) {
+                            last_end = Some(span.1);
+                            span
+                        } else {
+                            let anchor = last_end?;
+                            (anchor, anchor)
+                        };
+                        let speaker = w
+                            .speaker_id
+                            .as_deref()
+                            .and_then(|id| self.resolve_speaker_id(id));
+                        Some(
+                            WordBuilder::new(&w.text)
+                                .start(start)
+                                .end(end)
+                                .confidence(1.0)
+                                .speaker(speaker)
+                                .language(language_code.clone())
+                                .build(),
+                        )
+                    })
+                    .collect()
+            } else {
+                word_tokens
+                    .into_iter()
+                    .filter_map(|w| {
+                        let (start, end) = Self::valid_word_span(w)?;
+                        let speaker = w
+                            .speaker_id
+                            .as_deref()
+                            .and_then(|id| self.resolve_speaker_id(id));
+                        Some(
+                            WordBuilder::new(&w.text)
+                                .start(start)
+                                .end(end)
+                                .confidence(1.0)
+                                .speaker(speaker)
+                                .language(language_code.clone())
+                                .build(),
+                        )
+                    })
+                    .collect()
+            };
 
         let (start, duration) = calculate_time_span(&parsed_words);
         let duration = duration.max(0.0);
@@ -417,15 +467,23 @@ impl ElevenLabsAdapter {
             }],
         };
 
-        let mut metadata = Metadata::default();
+        let mut extra = HashMap::new();
         if !is_final {
-            // ElevenLabs partial timestamps can change on later partial or committed
-            // frames, so mark non-final responses as replaceable snapshots rather than
-            // commit-worthy time ranges (including when proxied through `anarlog`).
-            metadata.extra = Some(HashMap::from([(
-                PROVISIONAL_PARTIALS_EXTRA_KEY.to_string(),
-                serde_json::Value::Bool(true),
-            )]));
+            let key = match non_final_kind {
+                NonFinalKind::ProvisionalPreview => PROVISIONAL_PARTIALS_EXTRA_KEY,
+                NonFinalKind::PendingCommit => PENDING_COMMIT_EXTRA_KEY,
+            };
+            extra.insert(key.to_string(), serde_json::Value::Bool(true));
+        }
+        if let Some(index) = segment_index {
+            extra.insert(
+                SEGMENT_INDEX_EXTRA_KEY.to_string(),
+                serde_json::Value::from(index),
+            );
+        }
+        let mut metadata = Metadata::default();
+        if !extra.is_empty() {
+            metadata.extra = Some(extra);
         }
 
         Some(StreamResponse::TranscriptResponse {
@@ -445,7 +503,10 @@ impl ElevenLabsAdapter {
 mod tests {
     use anlg_language::ISO639;
     use owhisper_interface::ListenParams;
-    use owhisper_interface::stream::{PROVISIONAL_PARTIALS_EXTRA_KEY, StreamResponse};
+    use owhisper_interface::stream::{
+        PENDING_COMMIT_EXTRA_KEY, PROVISIONAL_PARTIALS_EXTRA_KEY, SEGMENT_INDEX_EXTRA_KEY,
+        StreamResponse,
+    };
 
     use super::ElevenLabsAdapter;
     use crate::adapter::RealtimeSttAdapter;
@@ -604,13 +665,38 @@ mod tests {
                 ]
             }"#,
         );
-        assert!(matches!(
-            committed_ts.as_slice(),
-            [StreamResponse::TranscriptResponse {
-                is_final: false,
-                ..
-            }]
-        ));
+        let StreamResponse::TranscriptResponse {
+            is_final: committed_ts_final,
+            metadata: committed_ts_meta,
+            ..
+        } = &committed_ts[0]
+        else {
+            panic!("expected committed_transcript_with_timestamps response");
+        };
+        assert!(!committed_ts_final);
+        assert_eq!(
+            committed_ts_meta
+                .extra
+                .as_ref()
+                .and_then(|extra| extra.get(PENDING_COMMIT_EXTRA_KEY))
+                .and_then(serde_json::Value::as_bool),
+            Some(true)
+        );
+        assert!(
+            committed_ts_meta
+                .extra
+                .as_ref()
+                .and_then(|extra| extra.get(PROVISIONAL_PARTIALS_EXTRA_KEY))
+                .is_none()
+        );
+        assert_eq!(
+            committed_ts_meta
+                .extra
+                .as_ref()
+                .and_then(|extra| extra.get(SEGMENT_INDEX_EXTRA_KEY))
+                .and_then(serde_json::Value::as_u64),
+            Some(0)
+        );
 
         let diarized = adapter.parse_response(
             r#"{
@@ -639,7 +725,28 @@ mod tests {
         };
         assert!(*is_final);
         assert!(*speech_final);
-        assert!(metadata.extra.is_none());
+        assert!(
+            metadata
+                .extra
+                .as_ref()
+                .and_then(|extra| extra.get(PROVISIONAL_PARTIALS_EXTRA_KEY))
+                .is_none()
+        );
+        assert!(
+            metadata
+                .extra
+                .as_ref()
+                .and_then(|extra| extra.get(PENDING_COMMIT_EXTRA_KEY))
+                .is_none()
+        );
+        assert_eq!(
+            metadata
+                .extra
+                .as_ref()
+                .and_then(|extra| extra.get(SEGMENT_INDEX_EXTRA_KEY))
+                .and_then(serde_json::Value::as_u64),
+            Some(0)
+        );
         assert!((start - 0.1).abs() < f64::EPSILON);
         assert!((duration - 0.8).abs() < 1e-9);
         let alt = &channel.alternatives[0];

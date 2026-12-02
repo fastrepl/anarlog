@@ -2,7 +2,10 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use owhisper_interface::{
     batch::Response as BatchResponse,
-    stream::{PROVISIONAL_PARTIALS_EXTRA_KEY, StreamResponse, Word},
+    stream::{
+        PENDING_COMMIT_EXTRA_KEY, PROVISIONAL_PARTIALS_EXTRA_KEY, SEGMENT_INDEX_EXTRA_KEY,
+        StreamResponse, Word,
+    },
 };
 
 use super::channel_state::ChannelState;
@@ -89,6 +92,8 @@ impl CorrectionPromotion {
 struct ParsedStreamResponse<'a> {
     is_final: bool,
     provisional_partials: bool,
+    pending_commit: bool,
+    segment_index: Option<u64>,
     channel: i32,
     words: &'a [Word],
     transcript: &'a str,
@@ -185,6 +190,7 @@ impl TranscriptProcessor {
                 word_state,
                 self.finalize_partials,
                 self.stitch_final_words,
+                parsed.segment_index,
             );
 
             let mut replaced_ids = vec![];
@@ -215,6 +221,9 @@ impl TranscriptProcessor {
             }
 
             Some(snapshot.into_delta(new_words, replaced_ids))
+        } else if parsed.pending_commit {
+            let new_words = channel_state.apply_pending_commit(raw_words, parsed.segment_index);
+            Some(self.partial_snapshot().into_delta(new_words, vec![]))
         } else if parsed.provisional_partials {
             channel_state.apply_provisional_partial(raw_words);
             Some(self.partial_snapshot().into_delta(vec![], vec![]))
@@ -433,6 +442,17 @@ impl<'a> ParsedStreamResponse<'a> {
                 .and_then(|extra| extra.get(PROVISIONAL_PARTIALS_EXTRA_KEY))
                 .and_then(serde_json::Value::as_bool)
                 .unwrap_or(false),
+            pending_commit: metadata
+                .extra
+                .as_ref()
+                .and_then(|extra| extra.get(PENDING_COMMIT_EXTRA_KEY))
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false),
+            segment_index: metadata
+                .extra
+                .as_ref()
+                .and_then(|extra| extra.get(SEGMENT_INDEX_EXTRA_KEY))
+                .and_then(serde_json::Value::as_u64),
             channel: channel_index.first().copied().unwrap_or(0),
             words: &alt.words,
             transcript: &alt.transcript,
@@ -690,6 +710,7 @@ mod tests {
             WordState::Final,
             false,
             true,
+            None,
         );
 
         let delta = processor.flush();
@@ -754,6 +775,7 @@ mod tests {
             WordState::Final,
             true,
             true,
+            None,
         );
         channel.apply_partial(vec![word(" world", 900, 1_300)], true);
 
@@ -782,6 +804,7 @@ mod tests {
             WordState::Final,
             true,
             true,
+            None,
         );
         assert_eq!(
             finals
