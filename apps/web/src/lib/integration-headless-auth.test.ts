@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   isConnectSessionFailed,
+  resolveConnectSessionRequest,
   usesHeadlessOAuth,
 } from "./integration-headless-auth.ts";
 
@@ -31,4 +32,30 @@ test("keeps a cached connect session usable after a later refresh fails", () => 
   );
   assert.equal(isConnectSessionFailed({ isError: true }), true);
   assert.equal(isConnectSessionFailed({ isError: false }), false);
+});
+
+test("switches web reconnect renewals to connect mode without connection_id after fallback", () => {
+  assert.deepEqual(
+    resolveConnectSessionRequest({
+      action: "reconnect",
+      connectionId: "stale-conn",
+    }),
+    { mode: "reconnect", connection_id: "stale-conn" },
+  );
+  assert.deepEqual(
+    resolveConnectSessionRequest({
+      action: "reconnect",
+      connectionId: "stale-conn",
+      previousSession: { mode: "connect" },
+    }),
+    { mode: "connect" },
+  );
+  assert.deepEqual(
+    resolveConnectSessionRequest({
+      action: "reconnect",
+      connectionId: "live-conn",
+      previousSession: { mode: "reconnect" },
+    }),
+    { mode: "reconnect", connection_id: "live-conn" },
+  );
 });

@@ -241,8 +241,14 @@ impl PreferencesView {
             let result = service.open("github", action, connection, "todo").await;
             let _ = this.update(cx, |this, cx| {
                 this.ticket.opening = None;
-                if result.is_err() {
-                    toasts::error(crate::i18n::t(integrations::SETUP_ERROR, cx), cx);
+                if let Err(error) = result
+                    && !matches!(error, desktop_runtime::ServiceError::Cancelled)
+                {
+                    if integrations::is_pro_required(&error) {
+                        account::notify_plan_required(cx);
+                    } else {
+                        toasts::error(integrations::setup_error_message(&error, cx), cx);
+                    }
                 }
                 this.load_ticket(cx);
                 cx.notify();
