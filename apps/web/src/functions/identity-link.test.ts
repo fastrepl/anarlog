@@ -5,7 +5,10 @@ import test from "node:test";
 import {
   completeIdentityLink,
   identityLinkAccountError,
+  identityLinkCallbackUrl,
   identityLinkError,
+  identityLinkReturnSearch,
+  identityLinkSwitchAccountUrl,
 } from "./identity-link.ts";
 
 const user = {
@@ -141,4 +144,76 @@ test("missing codes and persistence failures are recoverable errors", async () =
     "failed",
   );
   assert.equal(identityLinkError("untrusted provider text"), "failed");
+});
+
+test("preserves client=ios across identity-link callbacks, returns, and account switches", () => {
+  const iosSwitch = new URL(
+    identityLinkSwitchAccountUrl(user.id, "ios"),
+    "https://anarlog.so",
+  );
+  assert.equal(iosSwitch.pathname, "/auth");
+  assert.equal(iosSwitch.searchParams.get("flow"), "web");
+  assert.equal(iosSwitch.searchParams.get("client"), "ios");
+  assert.equal(
+    iosSwitch.searchParams.get("redirect"),
+    `/app/account?section=connected-accounts&account_user_id=${user.id}&client=ios#connected-accounts`,
+  );
+
+  const webSwitch = new URL(
+    identityLinkSwitchAccountUrl(user.id),
+    "https://anarlog.so",
+  );
+  assert.equal(webSwitch.searchParams.has("client"), false);
+  assert.equal(
+    webSwitch.searchParams.get("redirect"),
+    `/app/account?section=connected-accounts&account_user_id=${user.id}#connected-accounts`,
+  );
+
+  const iosCallback = new URL(
+    identityLinkCallbackUrl({
+      origin: "https://anarlog.so",
+      state: "nonce",
+      expectedUserId: user.id,
+      client: "ios",
+    }),
+  );
+  assert.equal(iosCallback.pathname, "/callback/auth");
+  assert.equal(iosCallback.searchParams.get("intent"), "link_identity");
+  assert.equal(iosCallback.searchParams.get("link_state"), "nonce");
+  assert.equal(iosCallback.searchParams.get("account_user_id"), user.id);
+  assert.equal(iosCallback.searchParams.get("client"), "ios");
+
+  const webCallback = new URL(
+    identityLinkCallbackUrl({
+      origin: "https://anarlog.so",
+      state: "nonce",
+      expectedUserId: user.id,
+    }),
+  );
+  assert.equal(webCallback.searchParams.has("client"), false);
+
+  assert.deepEqual(
+    identityLinkReturnSearch({
+      status: "connected",
+      accountUserId: user.id,
+      client: "ios",
+    }),
+    {
+      section: "connected-accounts",
+      identity_link: "connected",
+      account_user_id: user.id,
+      client: "ios",
+    },
+  );
+  assert.deepEqual(
+    identityLinkReturnSearch({
+      status: "connected",
+      accountUserId: user.id,
+    }),
+    {
+      section: "connected-accounts",
+      identity_link: "connected",
+      account_user_id: user.id,
+    },
+  );
 });
