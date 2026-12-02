@@ -64,7 +64,10 @@ function resolveRecipientEndpoint(
   config: AiConsentProviderRef,
 ): {
   providerId: string;
-  definition: (typeof TRANSCRIPTION_PROVIDERS)[number] | (typeof SUMMARY_PROVIDERS)[number] | undefined;
+  definition:
+    | (typeof TRANSCRIPTION_PROVIDERS)[number]
+    | (typeof SUMMARY_PROVIDERS)[number]
+    | undefined;
   configuredHost: string | null;
   usesScopedHost: boolean;
 } {

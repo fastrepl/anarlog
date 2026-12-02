@@ -86,11 +86,8 @@ const {
   resolveRecordingStart,
   runRecordingConsentStart,
 } = await import("../note/recording-consent.ts");
-const {
-  beginMobileCapture,
-  endMobileCapture,
-  getMobileCaptureActive,
-} = await import("../audio/capture-lifecycle.ts");
+const { beginMobileCapture, endMobileCapture, getMobileCaptureActive } =
+  await import("../audio/capture-lifecycle.ts");
 
 beforeEach(async () => {
   fixture.providers = {
@@ -335,21 +332,68 @@ test("inaccessible Anarlog Cloud providers do not prompt free Android users", as
 
 test("changing endpoints on configurable-host providers does not inherit prior AI consent", async () => {
   const cases = [
-    ["llm", "azure_openai", "https://org-a.openai.azure.com/openai/v1", "https://org-b.openai.azure.com/openai/v1"],
-    ["llm", "azure_ai", "https://a.services.ai.azure.com", "https://b.services.ai.azure.com"],
-    ["llm", "google_vertex_ai", "https://us-central1-aiplatform.googleapis.com/v1", "https://europe-west4-aiplatform.googleapis.com/v1"],
-    ["llm", "amazon_bedrock", "https://bedrock-runtime.us-east-1.amazonaws.com", "https://bedrock-runtime.eu-west-1.amazonaws.com"],
-    ["llm", "cloudflare_workers_ai", "https://api.cloudflare.com/client/v4/accounts/a/ai/v1", "https://gateway.example.com/ai/v1"],
-    ["stt", "azure_speech", "https://eastus.api.cognitive.microsoft.com", "https://westeurope.api.cognitive.microsoft.com"],
-    ["stt", "aws_transcribe", "https://transcribestreaming.us-east-1.amazonaws.com", "https://transcribestreaming.eu-west-1.amazonaws.com"],
-    ["llm", "openai", "https://api.openai.com/v1", "https://proxy.corp.example/v1"],
+    [
+      "llm",
+      "azure_openai",
+      "https://org-a.openai.azure.com/openai/v1",
+      "https://org-b.openai.azure.com/openai/v1",
+    ],
+    [
+      "llm",
+      "azure_ai",
+      "https://a.services.ai.azure.com",
+      "https://b.services.ai.azure.com",
+    ],
+    [
+      "llm",
+      "google_vertex_ai",
+      "https://us-central1-aiplatform.googleapis.com/v1",
+      "https://europe-west4-aiplatform.googleapis.com/v1",
+    ],
+    [
+      "llm",
+      "amazon_bedrock",
+      "https://bedrock-runtime.us-east-1.amazonaws.com",
+      "https://bedrock-runtime.eu-west-1.amazonaws.com",
+    ],
+    [
+      "llm",
+      "cloudflare_workers_ai",
+      "https://api.cloudflare.com/client/v4/accounts/a/ai/v1",
+      "https://gateway.example.com/ai/v1",
+    ],
+    [
+      "stt",
+      "azure_speech",
+      "https://eastus.api.cognitive.microsoft.com",
+      "https://westeurope.api.cognitive.microsoft.com",
+    ],
+    [
+      "stt",
+      "aws_transcribe",
+      "https://transcribestreaming.us-east-1.amazonaws.com",
+      "https://transcribestreaming.eu-west-1.amazonaws.com",
+    ],
+    [
+      "llm",
+      "openai",
+      "https://api.openai.com/v1",
+      "https://proxy.corp.example/v1",
+    ],
   ];
 
   for (const [kind, provider, firstUrl, secondUrl] of cases) {
     const first = describeAiRecipient(kind, { provider, baseUrl: firstUrl });
     const second = describeAiRecipient(kind, { provider, baseUrl: secondUrl });
-    assert.notEqual(first.key, second.key, `${kind}:${provider} should scope key to host`);
-    assert.match(second.providerName, new RegExp(new URL(secondUrl).host.replaceAll(".", "\\.")));
+    assert.notEqual(
+      first.key,
+      second.key,
+      `${kind}:${provider} should scope key to host`,
+    );
+    assert.match(
+      second.providerName,
+      new RegExp(new URL(secondUrl).host.replaceAll(".", "\\.")),
+    );
     await grantAiDataSharingConsent([first.key]);
     await assert.rejects(
       assertAiDataSharingConsent(kind, { provider, baseUrl: secondUrl }),
@@ -420,7 +464,10 @@ test("declining AI sharing allows local-only recording, keeps STT-only transcrip
     ["llm:anthropic"],
   );
   await resolveAiConsentPrompt("without_summaries");
-  assert.deepEqual(await withoutSummaryPrompt, { start: true, localOnly: false });
+  assert.deepEqual(await withoutSummaryPrompt, {
+    start: true,
+    localOnly: false,
+  });
   assert.deepEqual(getPrivacyPreferences().aiConsentedRecipients, [
     "stt:deepgram",
   ]);
