@@ -293,17 +293,17 @@ impl CalendarAccounts for HostCalendarAccounts {
                 }
                 // Without a signed-in account only Apple Calendar syncs, as in shipping.
                 if cloud && let Ok(snapshot) = calendar.server_connections(cancel.clone()).await {
-                    for provider in [CalendarProviderType::Google, CalendarProviderType::Outlook] {
-                        match calendar
-                            .retire_missing_connections(&runtime, provider, &snapshot)
-                            .await
-                        {
-                            Ok(()) => {}
-                            Err(ServiceError::Cancelled) => return Err(ServiceError::Cancelled),
-                            Err(_) => {}
-                        }
+                    let (ready, deferred) = calendar
+                        .retire_missing_and_filter_connections(&runtime, &snapshot)
+                        .await?;
+                    for (provider, error) in deferred {
+                        tracing::warn!(
+                            ?provider,
+                            %error,
+                            "deferring calendar discovery until connection retirement succeeds"
+                        );
                     }
-                    accounts.extend(snapshot.connections.into_iter().map(|entry| {
+                    accounts.extend(ready.into_iter().map(|entry| {
                         (entry.provider, entry.connection_id, entry.account_identity)
                     }));
                 }

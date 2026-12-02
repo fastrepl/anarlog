@@ -326,22 +326,23 @@ impl LocalServices {
                     .await
                 {
                     Ok(snapshot) => {
-                        for provider in
-                            [CalendarProviderType::Google, CalendarProviderType::Outlook]
-                        {
-                            match self
-                                .calendar
-                                .retire_missing_connections(&self.runtime, provider, &snapshot)
-                                .await
-                            {
-                                Ok(()) => {}
-                                Err(ServiceError::Cancelled) => {
-                                    return Err(ServiceError::Cancelled);
-                                }
-                                Err(_) => {}
-                            }
+                        let (ready, deferred) = self
+                            .calendar
+                            .retire_missing_and_filter_connections(&self.runtime, &snapshot)
+                            .await?;
+                        for (provider, error) in deferred {
+                            tracing::warn!(
+                                ?provider,
+                                %error,
+                                "deferring calendar discovery until connection retirement succeeds"
+                            );
+                            rows.push(row(
+                                &format!("retirement-status:{}", provider_id(provider)),
+                                "Calendar account",
+                                &error.to_string(),
+                            ));
                         }
-                        snapshot.connections
+                        ready
                     }
                     Err(ServiceError::Cancelled) => return Err(ServiceError::Cancelled),
                     Err(error) => {

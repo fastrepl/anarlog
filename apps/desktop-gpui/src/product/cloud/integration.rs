@@ -151,29 +151,60 @@ impl CloudServices {
                 .runtime
                 .clone()
                 .service(move |_| async move {
-                    let (effective_action, effective_connection, session_token) =
-                        if action != "disconnect" {
-                            let account = this
-                                .identity()
-                                .account_id
-                                .ok_or_else(|| failure("Sign in to continue"))?;
-                            let (token, effective_action) = this
-                                .create_integration_session(
-                                    &account,
-                                    &integration,
-                                    action,
-                                    connection.as_deref(),
-                                )
-                                .await?;
-                            let effective_connection = if effective_action == "connect" {
-                                None
-                            } else {
-                                connection
-                            };
-                            (effective_action, effective_connection, Some(token))
+                    let (effective_action, effective_connection, session_token) = if action
+                        != "disconnect"
+                    {
+                        let account = this
+                            .identity()
+                            .account_id
+                            .ok_or_else(|| failure("Sign in to continue"))?;
+                        let (token, effective_action) = this
+                            .create_integration_session(
+                                &account,
+                                &integration,
+                                action,
+                                connection.as_deref(),
+                            )
+                            .await?;
+                        if action == "reconnect"
+                            && effective_action == "connect"
+                            && let Some(stale_connection) = connection.as_deref()
+                            && let Some(provider) = match integration.as_str() {
+                                "google-calendar" => Some(CalendarProviderType::Google),
+                                "outlook" => Some(CalendarProviderType::Outlook),
+                                _ => None,
+                            }
+                        {
+                            match crate::product::local::calendar::mark_reconnect_replacement(
+                                &this.runtime,
+                                provider,
+                                &account,
+                                stale_connection,
+                            )
+                            .await
+                            {
+                                Ok(()) => {}
+                                Err(ServiceError::Cancelled) => {
+                                    return Err(ServiceError::Cancelled);
+                                }
+                                Err(error) => {
+                                    tracing::warn!(
+                                        %error,
+                                        ?provider,
+                                        "could not persist calendar reconnect replacement marker"
+                                    );
+                                }
+                            }
+                        }
+                        let effective_connection = if effective_action == "connect" {
+                            None
                         } else {
-                            (action, connection, None)
+                            connection
                         };
+                        (effective_action, effective_connection, Some(token))
+                    } else {
+                        (action, connection, None)
+                    };
                     let mut url = this
                         .core
                         .auth

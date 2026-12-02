@@ -6904,6 +6904,85 @@ async fn open_integration_surfaces_plain_text_auth_and_pro_errors_and_handles_re
     );
     assert!(!pairs.contains_key("connection_id"));
     assert_eq!(urls[0].fragment(), Some("session_token=fresh-token"));
+    drop(urls);
+
+    // 4. Calendar reconnect fallback persists a reconnect-replacement marker; in-place reconnect does not.
+    let calendar_fallback_mock = Mock::given(method("POST"))
+        .and(path("/nango/session"))
+        .and(body_json(json!({
+            "integration_id": "outlook",
+            "mode": "reconnect",
+            "connection_id": "stale-outlook",
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "token": "outlook-fresh-token",
+            "expires_at": "2026-12-03T00:00:00Z",
+            "mode": "connect",
+        })))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    cloud
+        .open_integration(
+            "outlook".into(),
+            "reconnect",
+            Some("stale-outlook".into()),
+            Some("calendar"),
+        )
+        .await
+        .unwrap();
+    drop(calendar_fallback_mock);
+
+    let in_place_mock = Mock::given(method("POST"))
+        .and(path("/nango/session"))
+        .and(body_json(json!({
+            "integration_id": "outlook",
+            "mode": "reconnect",
+            "connection_id": "live-outlook",
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "token": "outlook-reconnect-token",
+            "expires_at": "2026-12-03T00:00:00Z",
+            "mode": "reconnect",
+            "connection_id": "live-outlook",
+        })))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    cloud
+        .open_integration(
+            "outlook".into(),
+            "reconnect",
+            Some("live-outlook".into()),
+            Some("calendar"),
+        )
+        .await
+        .unwrap();
+    drop(in_place_mock);
+
+    let markers = runtime
+        .submit(|services| async move {
+            services
+                .executor
+                .execute(
+                    "SELECT id FROM app_settings WHERE substr(id, 1, length('calendar_reconnect_replacement:')) = 'calendar_reconnect_replacement:' ORDER BY id".into(),
+                    vec![],
+                )
+                .await
+                .map_err(|error| ServiceError::Failed(error.to_string().into()))
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let marker_ids: Vec<&str> = markers
+        .iter()
+        .filter_map(|row| row["id"].as_str())
+        .collect();
+    assert_eq!(
+        marker_ids,
+        ["calendar_reconnect_replacement:outlook:stale-outlook"]
+    );
 
     runtime.shutdown().await.unwrap();
 }

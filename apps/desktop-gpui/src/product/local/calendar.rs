@@ -17,6 +17,7 @@ use super::failure;
 use crate::product::services::Scope;
 
 const CONNECTION_OWNER_PREFIX: &str = "calendar_connection_owner:";
+const RECONNECT_REPLACEMENT_PREFIX: &str = "calendar_reconnect_replacement:";
 const RETIRED_CONNECTION_PREFIX: &str = "calendar_retired_connection:";
 
 pub struct AccessToken {
@@ -153,6 +154,13 @@ struct ConnectionOwner {
     connection_id: String,
     #[serde(default)]
     account_identity: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct ReconnectReplacement {
+    account_id: String,
+    provider: String,
+    connection_id: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -470,6 +478,7 @@ impl CalendarService {
         self.set_sync_issue(provider, &connection, None);
         let name = super::provider_id(provider);
         let owner_key = connection_owner_key(provider, &connection);
+        let reconnect_key = reconnect_replacement_key(provider, &connection);
         let retired_key = retired_connection_key(provider, &connection);
         runtime
             .submit(move |services| async move {
@@ -487,6 +496,7 @@ impl CalendarService {
                             expected_rows_affected: None,
                         },
                         delete_app_setting_statement(owner_key),
+                        delete_app_setting_statement(reconnect_key),
                         delete_app_setting_statement(retired_key),
                     ])
                     .await
@@ -495,6 +505,20 @@ impl CalendarService {
             })?
             .receive()
             .await
+    }
+
+    /// Marks `connection_id` as removed by a stale reconnect fallback so the next retirement
+    /// preserves its calendar selections and local IDs for a verified same-mailbox replacement.
+    /// Explicit server-side or web-portal disconnects never write this marker and therefore drop
+    /// recovery state when retired.
+    pub async fn mark_reconnect_replacement(
+        &self,
+        runtime: &RuntimeHandle,
+        provider: CalendarProviderType,
+        account_id: &str,
+        connection_id: &str,
+    ) -> Result<()> {
+        mark_reconnect_replacement(runtime, provider, account_id, connection_id).await
     }
 
     /// Persists verified Anarlog account ownership and observed mailbox identity for active cloud
@@ -559,10 +583,43 @@ impl CalendarService {
             .await
     }
 
+    /// Retires missing connections per cloud provider and returns only connections for providers
+    /// whose retirement succeeded so discovery is deferred on transient DB errors (e.g. `Busy`)
+    /// while unaffected providers keep syncing.
+    pub async fn retire_missing_and_filter_connections(
+        &self,
+        runtime: &RuntimeHandle,
+        snapshot: &ServerConnections,
+    ) -> Result<(
+        Vec<ServerConnection>,
+        Vec<(CalendarProviderType, ServiceError)>,
+    )> {
+        let mut ready_providers = Vec::new();
+        let mut deferred = Vec::new();
+        for provider in [CalendarProviderType::Google, CalendarProviderType::Outlook] {
+            match self
+                .retire_missing_connections(runtime, provider, snapshot)
+                .await
+            {
+                Ok(()) => ready_providers.push(provider),
+                Err(ServiceError::Cancelled) => return Err(ServiceError::Cancelled),
+                Err(error) => deferred.push((provider, error)),
+            }
+        }
+        let ready = snapshot
+            .connections
+            .iter()
+            .filter(|entry| ready_providers.contains(&entry.provider))
+            .cloned()
+            .collect();
+        Ok((ready, deferred))
+    }
+
     /// Reconciles local calendars for `provider` against an authenticated account's server
     /// connection snapshot, retiring only missing connections verified as owned by that Anarlog
-    /// account and atomically persisting their calendar selections and IDs so a verified
-    /// same-mailbox replacement can restore them even across restarts.
+    /// account. Calendar selections and IDs are persisted for recovery only when the connection
+    /// was explicitly marked for stale-reconnect replacement; web or server-side disconnects
+    /// retire without preserving recovery state.
     pub async fn retire_missing_connections(
         &self,
         runtime: &RuntimeHandle,
@@ -589,6 +646,8 @@ impl CalendarService {
         runtime
             .submit(move |services| async move {
                 let existing_owners = load_connection_owners(&services.executor, provider).await?;
+                let pending_replacements =
+                    load_reconnect_replacements(&services.executor, provider).await?;
                 let rows = services
                     .executor
                     .execute(
@@ -605,10 +664,13 @@ impl CalendarService {
                     if active.contains_key(conn_id) {
                         continue;
                     }
-                    if !existing_owners
+                    let owned_by_account = existing_owners
                         .get(conn_id)
                         .is_some_and(|owner| owner.account_id == account_id)
-                    {
+                        || pending_replacements
+                            .get(conn_id)
+                            .is_some_and(|pending| pending.account_id == account_id);
+                    if !owned_by_account {
                         continue;
                     }
                     missing
@@ -655,19 +717,31 @@ impl CalendarService {
                         params: vec![json!(provider_name), json!(conn_id)],
                         expected_rows_affected: None,
                     });
-                    let account_identity = existing_owners
+                    let preserve_for_reconnect = pending_replacements
                         .get(conn_id)
-                        .and_then(|owner| owner.account_identity.clone());
-                    statements.push(upsert_app_setting_statement(
-                        retired_connection_key(provider, conn_id),
-                        &RetiredConnection {
-                            account_id: account_id.clone(),
-                            provider: provider_name.to_owned(),
-                            connection_id: conn_id.clone(),
-                            account_identity,
-                            calendars: calendars.clone(),
-                        },
-                    )?);
+                        .is_some_and(|pending| pending.account_id == account_id);
+                    if preserve_for_reconnect {
+                        let account_identity = existing_owners
+                            .get(conn_id)
+                            .and_then(|owner| owner.account_identity.clone());
+                        statements.push(upsert_app_setting_statement(
+                            retired_connection_key(provider, conn_id),
+                            &RetiredConnection {
+                                account_id: account_id.clone(),
+                                provider: provider_name.to_owned(),
+                                connection_id: conn_id.clone(),
+                                account_identity,
+                                calendars: calendars.clone(),
+                            },
+                        )?);
+                        statements.push(delete_app_setting_statement(reconnect_replacement_key(
+                            provider, conn_id,
+                        )));
+                    } else {
+                        statements.push(delete_app_setting_statement(retired_connection_key(
+                            provider, conn_id,
+                        )));
+                    }
                     statements.push(delete_app_setting_statement(connection_owner_key(
                         provider, conn_id,
                     )));
@@ -679,6 +753,17 @@ impl CalendarService {
                         && !missing.contains_key(conn_id)
                     {
                         statements.push(delete_app_setting_statement(connection_owner_key(
+                            provider, conn_id,
+                        )));
+                    }
+                }
+
+                for (conn_id, pending) in &pending_replacements {
+                    if pending.account_id == account_id
+                        && !active.contains_key(conn_id)
+                        && !missing.contains_key(conn_id)
+                    {
+                        statements.push(delete_app_setting_statement(reconnect_replacement_key(
                             provider, conn_id,
                         )));
                     }
@@ -1009,6 +1094,7 @@ impl CalendarService {
         }
         let enabled = desired.unwrap_or(!previous);
         let provider = super::parse_provider(row["provider"].as_str().unwrap_or(""))?;
+        let connection_id = row["connection_id"].as_str().unwrap_or("").to_owned();
         let (from, to) = range.unwrap_or_else(|| {
             let from = Utc::now() - chrono::Duration::days(7);
             (from, from + chrono::Duration::days(37))
@@ -1016,7 +1102,7 @@ impl CalendarService {
         let events = if enabled {
             self.events(
                 provider,
-                row["connection_id"].as_str().unwrap_or(""),
+                &connection_id,
                 EventFilter {
                     from,
                     to,
@@ -1046,7 +1132,7 @@ impl CalendarService {
             .collect();
         runtime.submit(move |services| async move {
             let now=chrono::Utc::now().to_rfc3339();
-            let mut statements=vec![DbStatement {expected_rows_affected:Some(1),sql:"UPDATE calendars SET enabled=?,updated_at=? WHERE id=? AND deleted_at IS NULL AND enabled=?".into(),params:vec![json!(enabled as i64),json!(now),json!(id),json!(previous as i64)]}];
+            let mut statements=vec![DbStatement {expected_rows_affected:Some(1),sql:"UPDATE calendars SET enabled=?,updated_at=? WHERE id=? AND deleted_at IS NULL AND enabled=? AND connection_id=?".into(),params:vec![json!(enabled as i64),json!(now),json!(id),json!(previous as i64),json!(connection_id)]}];
             if enabled {
                 let identities=events.iter().flat_map(|event|std::iter::once(&event.id).chain(event.legacy_ids.iter())).collect::<Vec<_>>();
                 statements.push(DbStatement{expected_rows_affected:None,sql:"UPDATE events SET deleted_at=?,updated_at=? WHERE calendar_id=? AND deleted_at IS NULL AND julianday(started_at)<=julianday(?) AND julianday(COALESCE(NULLIF(ended_at,''),started_at))>=julianday(?) AND tracking_id_event NOT IN (SELECT value FROM json_each(?))".into(),params:vec![json!(now),json!(now),json!(id),json!(to.to_rfc3339()),json!(from.to_rfc3339()),json!(serde_json::to_string(&identities).map_err(failure)?)]});
@@ -1080,7 +1166,10 @@ impl CalendarService {
                 statements.push(DbStatement {expected_rows_affected:None,sql:"INSERT INTO events (id,tracking_id_event,calendar_id,title,started_at,ended_at,location,meeting_link,description,recurrence_series_id,has_recurrence_rules,is_all_day,provider,participants_json,deleted_at,attendance_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET tracking_id_event=excluded.tracking_id_event,title=excluded.title,started_at=excluded.started_at,ended_at=excluded.ended_at,location=excluded.location,meeting_link=excluded.meeting_link,description=excluded.description,recurrence_series_id=excluded.recurrence_series_id,has_recurrence_rules=excluded.has_recurrence_rules,is_all_day=excluded.is_all_day,participants_json=excluded.participants_json,deleted_at=excluded.deleted_at,attendance_json=excluded.attendance_json,updated_at=strftime('%Y-%m-%dT%H:%M:%SZ','now')".into(),params:vec![json!(event_id),json!(event.id),json!(id),json!(event.title),json!(event.started_at),json!(event.ended_at),json!(event.location.unwrap_or_default()),json!(event.meeting_link.unwrap_or_default()),json!(event.description.unwrap_or_default()),json!(event.recurring_event_id.unwrap_or_default()),json!(event.has_recurrence_rules as i64),json!(event.is_all_day as i64),json!(super::provider_id(provider)),json!(serde_json::to_string(&participants).map_err(failure)?),deleted,json!(attendance)]});
             }
             if cancel.is_cancelled() {return Err(ServiceError::Cancelled);}
-            services.executor.execute_transaction(statements).await.map_err(failure)?;
+            services.executor.execute_transaction(statements).await.map_err(|error| match error {
+                anlg_db_execute::Error::UnexpectedRowsAffected { statement_index: 0, .. } => ServiceError::Conflict,
+                other => failure(other),
+            })?;
             Ok(())
         })?.receive().await
     }
@@ -1220,12 +1309,60 @@ impl CalendarService {
     }
 }
 
+pub async fn mark_reconnect_replacement(
+    runtime: &RuntimeHandle,
+    provider: CalendarProviderType,
+    account_id: &str,
+    connection_id: &str,
+) -> Result<()> {
+    if provider == CalendarProviderType::Apple {
+        return Ok(());
+    }
+    let Some(account_id) = normalize_account_id(Some(account_id)) else {
+        return Ok(());
+    };
+    let connection_id = connection_id.trim();
+    if connection_id.is_empty() {
+        return Ok(());
+    }
+    let provider_name = super::provider_id(provider);
+    let key = reconnect_replacement_key(provider, connection_id);
+    let record = ReconnectReplacement {
+        account_id,
+        provider: provider_name.to_owned(),
+        connection_id: connection_id.to_owned(),
+    };
+    runtime
+        .submit(move |services| async move {
+            let statement = upsert_app_setting_statement(key, &record)?;
+            services
+                .executor
+                .execute_transaction(vec![statement])
+                .await
+                .map_err(failure)?;
+            Ok(())
+        })?
+        .receive()
+        .await
+}
+
 fn connection_owner_prefix(provider: CalendarProviderType) -> String {
     format!("{CONNECTION_OWNER_PREFIX}{}:", super::provider_id(provider))
 }
 
 fn connection_owner_key(provider: CalendarProviderType, connection_id: &str) -> String {
     format!("{}{connection_id}", connection_owner_prefix(provider))
+}
+
+fn reconnect_replacement_prefix(provider: CalendarProviderType) -> String {
+    format!(
+        "{RECONNECT_REPLACEMENT_PREFIX}{}:",
+        super::provider_id(provider)
+    )
+}
+
+fn reconnect_replacement_key(provider: CalendarProviderType, connection_id: &str) -> String {
+    format!("{}{connection_id}", reconnect_replacement_prefix(provider))
 }
 
 fn retired_connection_prefix(provider: CalendarProviderType) -> String {
@@ -1319,6 +1456,39 @@ async fn load_connection_owner(
     owner.account_id = account_id;
     owner.account_identity = normalize_identity(owner.account_identity.as_deref());
     Ok(Some(owner))
+}
+
+async fn load_reconnect_replacements(
+    executor: &DbExecutor,
+    provider: CalendarProviderType,
+) -> Result<BTreeMap<String, ReconnectReplacement>> {
+    let prefix = reconnect_replacement_prefix(provider);
+    let rows = executor
+        .execute(
+            "SELECT id, value_json FROM app_settings WHERE substr(id, 1, length(?1)) = ?1 ORDER BY id".into(),
+            vec![json!(prefix)],
+        )
+        .await
+        .map_err(failure)?;
+    let expected_provider = super::provider_id(provider);
+    let mut replacements = BTreeMap::new();
+    for row in rows {
+        let Some(value_json) = row["value_json"].as_str() else {
+            continue;
+        };
+        let Ok(mut entry) = serde_json::from_str::<ReconnectReplacement>(value_json) else {
+            continue;
+        };
+        if entry.provider != expected_provider || entry.connection_id.is_empty() {
+            continue;
+        }
+        let Some(account_id) = normalize_account_id(Some(&entry.account_id)) else {
+            continue;
+        };
+        entry.account_id = account_id;
+        replacements.insert(entry.connection_id.clone(), entry);
+    }
+    Ok(replacements)
 }
 
 async fn load_retired_connections(
