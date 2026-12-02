@@ -1443,11 +1443,11 @@ pub async fn resolve_with_endpoints(
         ))
     })?;
     let status = response.status();
+    let headers = response.headers().clone();
     let data = read_limited_bytes(response).await?;
     let body: Value = serde_json::from_slice(&data).unwrap_or(Value::Null);
     if !status.is_success() {
-        let error_code = string_field(&body, "error");
-        if is_reauth_error(status, error_code) {
+        if is_reauth_error(provider, status, &headers, &body) {
             let reason = oauth_error_detail(&body).unwrap_or_else(|| status.to_string());
             let _mutation_lock = coord.mutation.lock().await;
             match verify_refresh_commit(services, provider, &coord, start_epoch, &started_from)
@@ -1520,11 +1520,49 @@ async fn mark_reauth_required(
     }
 }
 
-fn is_reauth_error(status: reqwest::StatusCode, error_code: Option<&str>) -> bool {
+fn is_rate_limited_response(
+    provider: &str,
+    status: reqwest::StatusCode,
+    headers: &reqwest::header::HeaderMap,
+    body: &Value,
+) -> bool {
     let code = status.as_u16();
-    if code == 429 || status.is_server_error() {
+    if code == 429 {
+        return true;
+    }
+    if provider != "github_copilot" || code != 403 {
         return false;
     }
+    if headers.contains_key(reqwest::header::RETRY_AFTER) {
+        return true;
+    }
+    if headers
+        .get("x-ratelimit-remaining")
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        == Some("0")
+    {
+        return true;
+    }
+    let message = body["message"]
+        .as_str()
+        .or_else(|| body["error_description"].as_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    message.contains("rate limit") || message.contains("abuse detection")
+}
+
+fn is_reauth_error(
+    provider: &str,
+    status: reqwest::StatusCode,
+    headers: &reqwest::header::HeaderMap,
+    body: &Value,
+) -> bool {
+    let code = status.as_u16();
+    if status.is_server_error() || is_rate_limited_response(provider, status, headers, body) {
+        return false;
+    }
+    let error_code = string_field(body, "error");
     matches!(code, 400 | 401 | 403)
         || matches!(
             error_code,
@@ -3505,6 +3543,131 @@ mod tests {
                 .to_string()
                 .contains("simulated restore failure")
         );
+
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn copilot_rate_limited_403_stays_retryable_without_marking_reauth() {
+        let server = MockServer::start().await;
+        let endpoints = mock_endpoints(&server);
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = desktop_runtime::RuntimeHandle::start(desktop_runtime::Profile {
+            database: dir.path().join("library.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+
+        let secrets: Arc<Mutex<HashMap<(ProviderKind, String), String>>> =
+            Arc::new(Mutex::new(HashMap::new()));
+        let services = ProviderServices {
+            runtime: runtime.clone(),
+            api_url: String::new(),
+            device_fingerprint: String::new(),
+            cloud: Arc::new(|| Box::pin(async { Err(ServiceError::Closed) })),
+            local: Arc::new(|_| Box::pin(async { Err(ServiceError::Closed) })),
+            on_device: Arc::new(|| Box::pin(async { Default::default() })),
+            secret: {
+                let secrets = secrets.clone();
+                Arc::new(move |kind, provider| {
+                    let secrets = secrets.clone();
+                    Box::pin(
+                        async move { Ok(secrets.lock().unwrap().get(&(kind, provider)).cloned()) },
+                    )
+                })
+            },
+            secret_write: {
+                let secrets = secrets.clone();
+                Arc::new(move |kind, provider, value| {
+                    let secrets = secrets.clone();
+                    Box::pin(async move {
+                        let mut map = secrets.lock().unwrap();
+                        if value.is_empty() {
+                            map.remove(&(kind, provider));
+                        } else {
+                            map.insert((kind, provider), value);
+                        }
+                        Ok(())
+                    })
+                })
+            },
+            subscription_coordinator: Default::default(),
+        };
+
+        let expired_copilot = serialize(&Credential {
+            kind: "oauth".into(),
+            refresh: "gho_rate_limited".into(),
+            access: "old-copilot".into(),
+            expires: 1,
+            account_id: None,
+            reauth_required: None,
+        })
+        .unwrap();
+        secrets.lock().unwrap().insert(
+            (ProviderKind::Llm, "github_copilot".into()),
+            expired_copilot.clone(),
+        );
+
+        Mock::given(method("GET"))
+            .and(path("/copilot_internal/v2/token"))
+            .respond_with(
+                ResponseTemplate::new(403)
+                    .insert_header("x-ratelimit-remaining", "0")
+                    .set_body_json(json!({"message": "API rate limit exceeded"})),
+            )
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/copilot_internal/v2/token"))
+            .respond_with(
+                ResponseTemplate::new(403)
+                    .insert_header("retry-after", "30")
+                    .set_body_json(json!({"message": "You have exceeded a secondary rate limit"})),
+            )
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/copilot_internal/v2/token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "token": "fresh-copilot-token",
+                "expires_at": (now_ms() / 1000) + 1800
+            })))
+            .mount(&server)
+            .await;
+
+        for attempt in 0..2 {
+            let err = resolve_with_endpoints(
+                &services,
+                "github_copilot",
+                expired_copilot.clone(),
+                &endpoints,
+            )
+            .await
+            .unwrap_err();
+            assert!(
+                err.to_string().contains("Try again"),
+                "attempt {attempt} should stay retryable: {err}"
+            );
+            let stored = secrets
+                .lock()
+                .unwrap()
+                .get(&(ProviderKind::Llm, "github_copilot".into()))
+                .cloned()
+                .unwrap();
+            assert_eq!(
+                is_reauth_required(&stored),
+                None,
+                "attempt {attempt} must not mark reauth_required"
+            );
+        }
+
+        let resolved =
+            resolve_with_endpoints(&services, "github_copilot", expired_copilot, &endpoints)
+                .await
+                .unwrap();
+        assert_eq!(parse(&resolved).unwrap().access, "fresh-copilot-token");
 
         runtime.shutdown().await.unwrap();
     }

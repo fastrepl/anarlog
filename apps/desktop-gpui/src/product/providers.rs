@@ -478,6 +478,9 @@ struct FetchedModels {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum SubscriptionStatus {
     Disconnected,
+    /// Settings were cleared during a partial disconnect, but a credential remains in secure
+    /// storage (or could not be verified deleted) so the user can retry Disconnect to remove it.
+    CleanupRequired,
     Connected,
     NeedsReauth(String),
 }
@@ -837,6 +840,13 @@ impl ProviderView {
         self.on_device_loading = true;
         let generation = self.generation;
         let reload_sub_epochs = self.subscription_state_epochs.clone();
+        let cleanup_providers: Vec<&'static str> = self
+            .subscription_states
+            .iter()
+            .filter_map(|(&provider_id, state)| {
+                matches!(state, SubscriptionStatus::CleanupRequired).then_some(provider_id)
+            })
+            .collect();
         let secret_reader = self.services.secret.clone();
         let runtime = self.services.runtime.clone();
         let reply = self.services.runtime.service(move |_| async move {
@@ -854,8 +864,23 @@ impl ProviderView {
             for provider_id in SUBSCRIPTION_PROVIDERS {
                 let row_key = format!("ai_provider:llm:{provider_id}");
                 let has_row = snapshot.values.contains_key(&row_key);
+                let keyring_read = secret_reader(ProviderKind::Llm, provider_id.to_owned()).await;
+                let keyring_secret = keyring_read
+                    .as_ref()
+                    .ok()
+                    .and_then(|value| value.as_deref())
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_owned);
                 if !has_row && active_llm != provider_id {
-                    sub_states.insert(provider_id, SubscriptionStatus::Disconnected);
+                    let state = if keyring_secret.is_some()
+                        || (keyring_read.is_err() && cleanup_providers.contains(&provider_id))
+                    {
+                        SubscriptionStatus::CleanupRequired
+                    } else {
+                        SubscriptionStatus::Disconnected
+                    };
+                    sub_states.insert(provider_id, state);
                     continue;
                 }
                 let row_key_value = snapshot
@@ -865,13 +890,7 @@ impl ProviderView {
                     .map(str::trim)
                     .filter(|key| !key.is_empty())
                     .map(str::to_owned);
-                let raw_secret = secret_reader(ProviderKind::Llm, provider_id.to_owned())
-                    .await
-                    .ok()
-                    .flatten()
-                    .map(|value| value.trim().to_owned())
-                    .filter(|value| !value.is_empty())
-                    .or(row_key_value);
+                let raw_secret = keyring_secret.or(row_key_value);
                 let state = match raw_secret {
                     None => SubscriptionStatus::Disconnected,
                     Some(secret) if provider_id == "kimi_code" => {
@@ -1047,7 +1066,7 @@ impl ProviderView {
         provider == current
             || !matches!(
                 self.subscription_state(provider),
-                SubscriptionStatus::Disconnected
+                SubscriptionStatus::Disconnected | SubscriptionStatus::CleanupRequired
             )
     }
 
@@ -1063,10 +1082,9 @@ impl ProviderView {
                     "Session expired. Reconnect {} below.",
                     provider.name
                 )),
-                SubscriptionStatus::Disconnected => Some(format!(
-                    "Connect {} below to use this subscription.",
-                    provider.name
-                )),
+                SubscriptionStatus::Disconnected | SubscriptionStatus::CleanupRequired => Some(
+                    format!("Connect {} below to use this subscription.", provider.name),
+                ),
             };
         }
         match (kind, provider.id) {
@@ -1219,6 +1237,7 @@ impl ProviderView {
             if kind == ProviderKind::Llm && subscription::is_subscription_provider(&provider) {
                 let sub_tag = match self.subscription_state(&provider) {
                     SubscriptionStatus::Disconnected => "disconnected",
+                    SubscriptionStatus::CleanupRequired => "cleanup_required",
                     SubscriptionStatus::Connected => "connected",
                     SubscriptionStatus::NeedsReauth(_) => "reauth",
                 };
@@ -1258,15 +1277,15 @@ impl ProviderView {
                 let cancel = runtime_services.shutdown_requested;
                 tokio::select! {
                     biased;
-                    _ = cancel.cancelled() => Ok((Vec::new(), None::<String>)),
+                    _ = cancel.cancelled() => Ok((Vec::new(), None::<String>, true)),
                     models = async {
-                        let (api_key, cloud_token, reauth_reason) = if provider_for_task == "anarlog" {
+                        let (api_key, cloud_token, reauth_reason, retryable_failure) = if provider_for_task == "anarlog" {
                             let token = (services.cloud)()
                                 .await
                                 .ok()
                                 .map(|access| access.access_token)
                                 .filter(|token| !token.is_empty());
-                            (None, token, None)
+                            (None, token, None, false)
                         } else {
                             let raw_key = (services.secret)(kind, provider_for_task.clone())
                                 .await
@@ -1288,7 +1307,7 @@ impl ProviderView {
                                         )
                                         .await
                                         {
-                                            Ok(resolved) => (Some(resolved), None, None),
+                                            Ok(resolved) => (Some(resolved), None, None, false),
                                             Err(_) => {
                                                 let reauth = (services.secret)(
                                                     kind,
@@ -1298,17 +1317,18 @@ impl ProviderView {
                                                 .ok()
                                                 .flatten()
                                                 .and_then(|s| subscription::is_reauth_required(&s));
-                                                (None, None, reauth)
+                                                let transient = reauth.is_none();
+                                                (None, None, reauth, transient)
                                             }
                                         }
                                     }
-                                    None => (None, None, None),
+                                    None => (None, None, None, false),
                                 }
                             } else {
-                                (raw_key, None, None)
+                                (raw_key, None, None, false)
                             }
                         };
-                        let fetched = if reauth_reason.is_some() {
+                        let fetched = if reauth_reason.is_some() || retryable_failure {
                             Vec::new()
                         } else {
                             super::provider_models::fetch_models(
@@ -1320,14 +1340,17 @@ impl ProviderView {
                             )
                             .await
                         };
-                        Ok((fetched, reauth_reason))
+                        Ok((fetched, reauth_reason, retryable_failure))
                     } => models,
                 }
             });
         cx.spawn(async move |this, cx| {
-            let (models, reauth_reason) = match reply {
-                Ok(reply) => reply.receive().await.unwrap_or_default(),
-                Err(_) => (Vec::new(), None),
+            let (models, reauth_reason, retryable_failure) = match reply {
+                Ok(reply) => reply
+                    .receive()
+                    .await
+                    .unwrap_or_else(|_| (Vec::new(), None, true)),
+                Err(_) => (Vec::new(), None, true),
             };
             let _ = this.update(cx, |this, cx| {
                 let current_request = this
@@ -1348,8 +1371,10 @@ impl ProviderView {
                 }
                 if let Some(slot) = this.fetched_models.get_mut(&(kind, provider.clone())) {
                     slot.loading = false;
-                    slot.loaded = true;
-                    slot.models = models;
+                    if !retryable_failure {
+                        slot.loaded = true;
+                        slot.models = models;
+                    }
                     cx.notify();
                 }
             });
@@ -2356,6 +2381,9 @@ impl ProviderView {
                     }) => {
                         this.status = error.to_string();
                         if settings_changed {
+                            this.subscription_states
+                                .insert(provider_id, SubscriptionStatus::CleanupRequired);
+                            this.bump_subscription_state_epoch(provider_id);
                             this.fetched_models
                                 .remove(&(ProviderKind::Llm, provider_id.to_owned()));
                             if this.draft == Some(provider_id) {
@@ -2531,6 +2559,51 @@ impl ProviderView {
                             }))),
                         ),
                     ),
+                ),
+                SubscriptionStatus::CleanupRequired => view.child(
+                    div()
+                        .p_3()
+                        .rounded(radius::LG)
+                        .border_1()
+                        .border_color(colors.destructive.opacity(0.4))
+                        .bg(colors.destructive.opacity(0.08))
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .child(
+                            div()
+                                .text_xs()
+                                .line_height(px(16.))
+                                .text_color(colors.foreground)
+                                .child(format!(
+                                    "{name} was removed from settings, but its saved credential is still in secure storage. Retry Disconnect to remove it, or connect again."
+                                )),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(outline_pill_button_with_icon(
+                                    SharedString::from(format!("subscription-connect-{id}")),
+                                    provider_logo(info, 12., colors),
+                                    format!("Connect {name}"),
+                                    !self.has_pending_subscription_save(),
+                                    colors,
+                                    Some(Box::new(cx.listener(move |this, _, _, cx| {
+                                        this.start_subscription_connect(id, cx);
+                                    }))),
+                                ))
+                                .child(destructive_ghost_button(
+                                    SharedString::from(format!("subscription-disconnect-{id}")),
+                                    "Disconnect",
+                                    can_mutate,
+                                    colors,
+                                    Some(Box::new(cx.listener(move |this, _, _, cx| {
+                                        this.disconnect_subscription(id, cx);
+                                    }))),
+                                )),
+                        ),
                 ),
                 SubscriptionStatus::Connected => view.child(
                     div()
@@ -6928,8 +7001,8 @@ mod tests {
         view.read_with(cx, |view, _| {
             assert_eq!(
                 view.subscription_state("chatgpt"),
-                SubscriptionStatus::Disconnected,
-                "unrecoverable partial disconnect must refresh the card instead of leaving it Connected"
+                SubscriptionStatus::CleanupRequired,
+                "unrecoverable partial disconnect must move out of Connected while keeping credential cleanup available"
             );
             assert!(
                 view.status.contains("simulated keyring delete failure"),
@@ -6938,6 +7011,179 @@ mod tests {
             );
         });
 
+        // Once secure storage recovers, retrying Disconnect clears the lingering credential.
+        fail_writes.store(false, Ordering::SeqCst);
+        view.update(cx, |view, cx| view.disconnect_subscription("chatgpt", cx));
+        settle(&view, cx);
+        view.read_with(cx, |view, _| {
+            assert_eq!(
+                view.subscription_state("chatgpt"),
+                SubscriptionStatus::Disconnected,
+                "retrying Disconnect after partial failure should finish credential cleanup"
+            );
+        });
+        assert!(
+            !keyring
+                .lock()
+                .unwrap()
+                .contains_key(&(ProviderKind::Llm, "chatgpt".into())),
+            "lingering keyring credential must be removed on retry"
+        );
+
         futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn discovery_retries_after_transient_subscription_refresh_failure(cx: &mut TestAppContext) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let fixture = fixture(cx);
+        let server = futures::executor::block_on(MockServer::start());
+        let base = server.uri();
+        let refresh_attempts = Arc::new(AtomicUsize::new(0));
+        let model_requests = Arc::new(AtomicUsize::new(0));
+        let refresh_counter = refresh_attempts.clone();
+        let model_counter = model_requests.clone();
+
+        futures::executor::block_on(async {
+            Mock::given(method("POST"))
+                .and(path("/oauth/token"))
+                .respond_with(move |_req: &wiremock::Request| {
+                    if refresh_counter.fetch_add(1, Ordering::SeqCst) == 0 {
+                        ResponseTemplate::new(503)
+                            .set_body_json(json!({"error": "temporarily_unavailable"}))
+                    } else {
+                        ResponseTemplate::new(200).set_body_json(json!({
+                            "access_token": "fresh-chatgpt-access",
+                            "refresh_token": "rt-new",
+                            "expires_in": 3600
+                        }))
+                    }
+                })
+                .mount(&server)
+                .await;
+
+            Mock::given(method("GET"))
+                .and(path("/v1/models"))
+                .respond_with(move |req: &wiremock::Request| {
+                    model_counter.fetch_add(1, Ordering::SeqCst);
+                    let auth = req
+                        .headers
+                        .get("authorization")
+                        .and_then(|v| v.to_str().ok());
+                    if auth == Some("Bearer fresh-chatgpt-access") {
+                        ResponseTemplate::new(200).set_body_json(json!({
+                            "models": [{"slug": "gpt-5.4", "visibility": "list"}]
+                        }))
+                    } else {
+                        ResponseTemplate::new(401)
+                    }
+                })
+                .mount(&server)
+                .await;
+        });
+
+        let expired_cred = subscription::serialize(&subscription::Credential {
+            kind: "oauth".into(),
+            refresh: "rt-old".into(),
+            access: "expired-access".into(),
+            expires: 1,
+            account_id: Some("acct-1".into()),
+            reauth_required: None,
+        })
+        .unwrap();
+        let seed_services = fixture.services.clone();
+        let api_base = format!("{base}/v1");
+        futures::executor::block_on(
+            fixture
+                .runtime
+                .service(move |_| async move {
+                    subscription::save_subscription_credential(
+                        &seed_services,
+                        "chatgpt",
+                        expired_cred,
+                        api_base,
+                        &CancellationToken::new(),
+                    )
+                    .await
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+
+        fixture.view.update(cx, |view, cx| {
+            view.oauth_endpoints = subscription::OAuthEndpoints {
+                chatgpt_token_url: format!("{base}/oauth/token"),
+                ..subscription::OAuthEndpoints::default()
+            };
+            view.select_kind(ProviderKind::Llm, cx);
+            view.reload(ReloadRestore::All, cx);
+        });
+        fixture.settle(cx);
+
+        // First discovery attempt hits 503 during token refresh: it must NOT mark loaded=true or
+        // send an unauthenticated /v1/models request.
+        fixture.view.update(cx, |view, cx| {
+            view.ensure_models("chatgpt".into(), false, cx);
+        });
+        for _ in 0..400 {
+            cx.run_until_parked();
+            if fixture.view.read_with(cx, |view, _| {
+                view.fetched_models
+                    .get(&(ProviderKind::Llm, "chatgpt".into()))
+                    .is_some_and(|slot| !slot.loading)
+            }) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        fixture.view.read_with(cx, |view, _| {
+            let slot = view
+                .fetched_models
+                .get(&(ProviderKind::Llm, "chatgpt".into()))
+                .expect("chatgpt discovery slot");
+            assert!(
+                !slot.loaded,
+                "transient 503 refresh failure must leave loaded=false so discovery can retry"
+            );
+            assert_eq!(
+                view.subscription_state("chatgpt"),
+                SubscriptionStatus::Connected
+            );
+        });
+        assert_eq!(model_requests.load(Ordering::SeqCst), 0);
+
+        // A subsequent non-forced ensure_models retries refresh and discovers models.
+        fixture.view.update(cx, |view, cx| {
+            view.ensure_models("chatgpt".into(), false, cx);
+        });
+        let mut loaded = false;
+        for _ in 0..400 {
+            cx.run_until_parked();
+            if fixture.view.read_with(cx, |view, _| {
+                view.fetched_models
+                    .get(&(ProviderKind::Llm, "chatgpt".into()))
+                    .is_some_and(|slot| slot.loaded && !slot.loading)
+            }) {
+                loaded = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(loaded, "retry after 503 should complete model discovery");
+        fixture.view.read_with(cx, |view, _| {
+            let slot = view
+                .fetched_models
+                .get(&(ProviderKind::Llm, "chatgpt".into()))
+                .unwrap();
+            assert!(slot.models.iter().any(|m| m.id == "gpt-5.4"));
+        });
+        assert_eq!(refresh_attempts.load(Ordering::SeqCst), 2);
+        assert_eq!(model_requests.load(Ordering::SeqCst), 1);
+
+        futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
     }
 }
