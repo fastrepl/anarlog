@@ -1,3 +1,4 @@
+mod account_refresh;
 pub(crate) mod attachment_sync;
 mod automation;
 mod chrome;
@@ -787,21 +788,19 @@ impl ApplicationView {
                         cx.spawn(async move |this, cx| {
                             let is_auth =
                                 matches!(link, desktop_runtime::deeplink::DeepLink::Auth { .. });
+                            let billing =
+                                matches!(link, desktop_runtime::deeplink::DeepLink::BillingRefresh);
                             let result = match url::Url::parse(&raw) {
                                 Ok(url) if is_auth => cloud.handle_deep_link(url).await.map(|_| ()),
-                                Ok(_) => {
-                                    let billing = matches!(
-                                        link,
-                                        desktop_runtime::deeplink::DeepLink::BillingRefresh
-                                    );
-                                    cloud.refresh(billing).await
-                                }
+                                Ok(_) => cloud.refresh(billing).await,
                                 Err(_) => Err(ServiceError::Failed("Invalid deep link".into())),
                             };
                             let _ = this.update(cx, |this, cx| match result {
                                 Ok(_) => {
                                     if is_auth {
                                         crate::telemetry::track("user_signed_in", &[]);
+                                    } else if !billing {
+                                        cloud.notify_manual_refresh(false);
                                     }
                                     cloud.publish_account(cx);
                                     toasts::success("Account updated.", cx)
@@ -975,8 +974,8 @@ impl ApplicationView {
                 let paused = this
                     .update(cx, |this, _| this.writers_paused || this.closing)
                     .unwrap_or(true);
-                if !paused {
-                    let _ = cloud.refresh(false).await;
+                if !paused && cloud.refresh(false).await.is_ok() {
+                    cloud.notify_manual_refresh(false);
                 }
             })
             .detach();
@@ -1350,31 +1349,7 @@ impl ApplicationView {
             }
         })
         .detach();
-        cx.spawn(async move |this, cx| {
-            loop {
-                let paused = this
-                    .update(cx, |this, _| this.writers_paused || this.closing)
-                    .unwrap_or(true);
-                if !paused {
-                    let result = cloud.refresh(false).await;
-                    let _ = this.update(cx, |_, cx| cloud.publish_account(cx));
-                    if let Err(error) = result
-                        && !matches!(error, ServiceError::Cancelled | ServiceError::Closed)
-                    {
-                        let _ = this.update(cx, |this, cx| {
-                            this.status(&format!("Account refresh: {error}"), cx)
-                        });
-                    }
-                }
-                cx.background_executor()
-                    .timer(Duration::from_secs(60))
-                    .await;
-                if this.upgrade().is_none() {
-                    break;
-                }
-            }
-        })
-        .detach();
+        account_refresh::watch(cloud, cx);
     }
 
     fn save_pins(&mut self, routes: Arc<[Route]>, cx: &mut Context<Self>) {
