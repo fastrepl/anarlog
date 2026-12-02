@@ -2273,6 +2273,119 @@ impl EditorPane {
         self.edited(before, result, cx);
     }
 
+    fn replace_displayed_document_clean(
+        &mut self,
+        mut document: Document,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(model) = &mut self.model else {
+            return false;
+        };
+        document.ensure_image_trailing_paragraphs();
+        let revision = model.revision;
+        let read_only = model.read_only;
+        let mut next = EditorModel::new(document);
+        next.revision = revision;
+        next.read_only = read_only;
+        self.model = Some(next);
+        self.spell_menu = None;
+        self.invalidate_spellcheck();
+        self.projection.clear();
+        self.list_count = self
+            .model
+            .as_ref()
+            .map_or(0, |model| model.document.root.children.render_blocks());
+        self.reset_list(cx);
+        cx.notify();
+        true
+    }
+
+    /// Displays an in-progress pre-meeting brief in the memo without dirtying the editor or
+    /// publishing to `SaveJournal`, so partial streamed output is never autosaved or flushed
+    /// across writer pauses or aborts.
+    pub fn set_brief_preview(
+        &mut self,
+        expected_preview: Option<&str>,
+        body: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<String> {
+        if self
+            .read_only_locks()
+            .has_any_except(EditorReadOnlyReason::BriefGenerating)
+            || !matches!(self.lifecycle, DocumentLifecycle::Loaded(SyncState::Clean))
+        {
+            return None;
+        }
+        let current = self.document_body()?;
+        let unchanged = match expected_preview {
+            Some(previous) => current == previous || self.is_pristine(),
+            None => self.is_pristine(),
+        };
+        if !unchanged {
+            return None;
+        }
+        let document = Document::parse(body.to_owned().into()).ok()?;
+        self.replace_displayed_document_clean(document, cx)
+            .then(|| self.document_body())
+            .flatten()
+    }
+
+    /// Reverts an uncommitted brief preview back to `restore_body` without writing to
+    /// `SaveJournal`, preserving any newer edits and existing read-only locks.
+    pub fn clear_brief_preview(
+        &mut self,
+        expected_preview: &str,
+        restore_body: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.is_dirty() || self.document_body().as_deref() != Some(expected_preview) {
+            return false;
+        }
+        let Ok(document) = Document::parse(restore_body.to_owned().into()) else {
+            return false;
+        };
+        self.replace_displayed_document_clean(document, cx)
+    }
+
+    /// Commits a finished pre-meeting brief into the memo as a single undoable edit that
+    /// publishes to `SaveJournal`, replacing any uncommitted streaming preview while preserving
+    /// protection against overwriting newer edits or writing under non-brief read-only locks.
+    pub fn commit_brief_content(
+        &mut self,
+        expected_preview: Option<&str>,
+        restore_body: &str,
+        body: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self
+            .read_only_locks()
+            .has_any_except(EditorReadOnlyReason::BriefGenerating)
+            || !matches!(self.lifecycle, DocumentLifecycle::Loaded(SyncState::Clean))
+        {
+            return false;
+        }
+        let Some(current) = self.document_body() else {
+            return false;
+        };
+        let unchanged = match expected_preview {
+            Some(previous) => current == previous || self.is_pristine(),
+            None => self.is_pristine(),
+        };
+        if !unchanged || Document::parse(body.to_owned().into()).is_err() {
+            return false;
+        }
+        // Reset the uncommitted preview back to the pristine base before applying the final edit
+        // so the committed brief forms one clean undo step and always advances `model.revision`.
+        if expected_preview.is_some()
+            && !self.is_pristine()
+            && let Ok(base_doc) = Document::parse(restore_body.to_owned().into())
+        {
+            self.replace_displayed_document_clean(base_doc, cx);
+        }
+        self.replace_content(body, cx);
+        true
+    }
+
     pub fn backend(&self) -> EditorBackend {
         self.backend
     }

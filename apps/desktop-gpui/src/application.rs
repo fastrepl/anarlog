@@ -962,8 +962,13 @@ impl ApplicationView {
         }
         self.background_cancel = desktop_runtime::CancellationToken::new();
         crate::editor::AttachmentService::resume_imports(&self.editor_vault);
+        if let Some(jobs) = crate::workspace::SummaryJobs::try_global(cx) {
+            jobs.update(cx, |jobs, cx| jobs.resume_all(cx));
+        }
         if let Some(editor) = &self.editor {
-            editor.update(cx, |editor, cx| editor.set_read_only(false, cx));
+            editor.update(cx, |editor, cx| {
+                editor.unlock_read_only(crate::editor::EditorReadOnlyReason::WritersPaused, cx);
+            });
         }
         let note = self.workspace.read(cx).note().clone();
         note.update(cx, |note, cx| note.resume_summaries(cx));
@@ -1020,7 +1025,7 @@ impl ApplicationView {
         let editor_flush = self.editor.as_ref().map(|editor| {
             editor.update(cx, |editor, cx| {
                 if pause {
-                    editor.set_read_only(true, cx);
+                    editor.lock_read_only(crate::editor::EditorReadOnlyReason::WritersPaused, cx);
                 }
                 editor.flush()
             })
@@ -1251,16 +1256,23 @@ impl ApplicationView {
         self.writers_paused = true;
         self.sync_input_blocked(cx);
         self.background_cancel.cancel();
+        let drain_summaries = crate::workspace::SummaryJobs::try_global(cx)
+            .map(|jobs| jobs.update(cx, |jobs, cx| jobs.pause_all(cx)));
         cx.notify();
         let drain_imports = crate::editor::AttachmentService::pause_imports(&self.editor_vault);
-        let import_drain_timeout = cx.background_executor().timer(Duration::from_secs(10));
+        let drain_timeout = cx.background_executor().timer(Duration::from_secs(10));
         let flush = self.start_draft_flushes(true, cx);
         let cloud = self.native.as_ref().and_then(|n| n.cloud.service.clone());
         let runtime = self.runtime.clone();
         Box::pin(async move {
+            let drain_background = futures::future::join(drain_imports, async move {
+                if let Some(drain_summaries) = drain_summaries {
+                    drain_summaries.await;
+                }
+            });
             let drained = {
-                let drain = std::pin::pin!(drain_imports);
-                let timeout = std::pin::pin!(import_drain_timeout);
+                let drain = std::pin::pin!(drain_background);
+                let timeout = std::pin::pin!(drain_timeout);
                 matches!(
                     futures::future::select(drain, timeout).await,
                     futures::future::Either::Left(_)
@@ -1268,7 +1280,7 @@ impl ApplicationView {
             };
             if !drained {
                 return Err(ServiceError::Failed(
-                    "Attachment import did not finish in time; try again once the transfer completes."
+                    "Background writes did not finish in time; try again once the transfer completes."
                         .into(),
                 ));
             }
@@ -1555,6 +1567,9 @@ impl ApplicationView {
                 cx,
             );
             editor.configure_attachments(self.editor_vault.clone(), cx);
+            if self.writers_paused || self.closing {
+                editor.lock_read_only(crate::editor::EditorReadOnlyReason::WritersPaused, cx);
+            }
             let records = cx.new(|cx| {
                 crate::workspace::MeetingRecords::new(
                     self.runtime.clone(),
@@ -1974,13 +1989,17 @@ impl ApplicationView {
         self.drain_timed_out = false;
         self.sync_input_blocked(cx);
         self.background_cancel.cancel();
+        let drain_summaries = crate::workspace::SummaryJobs::try_global(cx)
+            .map(|jobs| jobs.update(cx, |jobs, cx| jobs.pause_all(cx)));
         cx.notify();
         crate::telemetry::track("app_exit_requested", &[]);
         // Undo windows end at quit so deleted notes do not keep their folders.
         self.workspace
             .update(cx, |workspace, cx| workspace.confirm_pending_deletions(cx));
         if let Some(editor) = &self.editor {
-            editor.update(cx, |editor, cx| editor.set_read_only(true, cx));
+            editor.update(cx, |editor, cx| {
+                editor.lock_read_only(crate::editor::EditorReadOnlyReason::WritersPaused, cx);
+            });
         }
         toasts::show(
             toasts::Toast::loading("Finishing saves and capture before quitting…").id("quit"),
@@ -1989,6 +2008,18 @@ impl ApplicationView {
         let services = self.services.clone();
         cx.spawn(async move |this, cx| {
             let result: desktop_runtime::Result<()> = async {
+                if let Some(drain_summaries) = drain_summaries {
+                    let drain = std::pin::pin!(drain_summaries);
+                    let timeout = std::pin::pin!(cx.background_executor().timer(Duration::from_secs(10)));
+                    if matches!(
+                        futures::future::select(drain, timeout).await,
+                        futures::future::Either::Right(_)
+                    ) {
+                        return Err(ServiceError::Failed(
+                            "Summary generation did not stop in time; retry quitting.".into(),
+                        ));
+                    }
+                }
                 // Every started save finishes before the first error stops the quit: dropping
                 // the template save would cancel it, and its failed edits restore only from it.
                 let mut saved = Vec::new();
@@ -2042,7 +2073,17 @@ impl ApplicationView {
                         this.resume_writers(cx);
                     } else if !this.writers_paused {
                         this.background_cancel = desktop_runtime::CancellationToken::new();
-                        if let Some(editor) = &this.editor { editor.update(cx, |editor, cx| editor.set_read_only(false, cx)); }
+                        if let Some(jobs) = crate::workspace::SummaryJobs::try_global(cx) {
+                            jobs.update(cx, |jobs, cx| jobs.resume_all(cx));
+                        }
+                        if let Some(editor) = &this.editor {
+                            editor.update(cx, |editor, cx| {
+                                editor.unlock_read_only(
+                                    crate::editor::EditorReadOnlyReason::WritersPaused,
+                                    cx,
+                                );
+                            });
+                        }
                         note.update(cx, |note, cx| note.resume_summaries(cx));
                         for window in this.note_windows.values() { let _ = window.update(cx, |view, _, cx| view.resume(cx)); }
                         cx.notify();
@@ -2953,6 +2994,316 @@ mod attachment_pause_tests {
         assert!(recovered.is_ok());
 
         let _ = release_tx.send(());
+        let _ = futures::executor::block_on(runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn pause_writers_pauses_and_drains_active_summary_jobs_without_late_writes(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::sync::Mutex;
+
+        use futures::StreamExt;
+        use serde_json::{Value, json};
+
+        struct PausingSummaryProvider {
+            started: Mutex<Option<mpsc::Sender<CancellationToken>>>,
+        }
+
+        impl crate::meeting::ai::ProviderAdapter for PausingSummaryProvider {
+            fn stream(
+                &self,
+                request: crate::meeting::ai::Request,
+            ) -> BoxFuture<
+                'static,
+                desktop_runtime::Result<
+                    futures::stream::BoxStream<
+                        'static,
+                        desktop_runtime::Result<crate::meeting::ai::ProviderEvent>,
+                    >,
+                >,
+            > {
+                let cancel = request.cancellation.clone();
+                if let Some(tx) = self.started.lock().unwrap().take() {
+                    let _ = tx.send(cancel.clone());
+                }
+                Box::pin(async move {
+                    let stream = futures::stream::once(async move {
+                        cancel.cancelled().await;
+                        Ok(crate::meeting::ai::ProviderEvent::Text(
+                            "# Late summary that must never save".into(),
+                        ))
+                    })
+                    .boxed();
+                    Ok(stream)
+                })
+            }
+        }
+
+        let PauseTestApp {
+            _profile,
+            runtime,
+            session_id,
+            app_entity,
+            ..
+        } = start_pause_test_app(cx);
+
+        let sql = |query: &'static str, params: Vec<Value>| {
+            let runtime = runtime.clone();
+            futures::executor::block_on(
+                runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(query.into(), params)
+                            .await
+                            .map_err(|e| ServiceError::Failed(e.to_string().into()))
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()
+        };
+        let transcript = json!(
+            "We agreed to ship the pricing page next week after legal review. "
+                .repeat(4)
+                .split_whitespace()
+                .enumerate()
+                .map(|(index, word)| {
+                    json!({
+                        "id": format!("w-{index}"),
+                        "text": word,
+                        "start_ms": index as i64 * 100,
+                        "end_ms": index as i64 * 100 + 80,
+                        "channel": 0,
+                    })
+                })
+                .collect::<Vec<_>>()
+        )
+        .to_string();
+        let empty_body = json!({"type": "doc", "content": []}).to_string();
+        sql(
+            "INSERT OR REPLACE INTO app_settings(id,value_json) VALUES ('current_llm_provider','\"openai\"'),('current_llm_model','\"gpt-5\"')",
+            vec![],
+        );
+        sql(
+            "INSERT INTO transcripts(id,session_id,words_json) VALUES ('t-pause', ?, ?)",
+            vec![json!(&session_id), json!(transcript)],
+        );
+        sql(
+            "INSERT INTO session_documents(id,session_id,kind,template_id,title,body_format,body) VALUES ('d-pause', ?, 'summary', '', 'Summary', 'prosemirror_json', ?)",
+            vec![json!(&session_id), json!(empty_body)],
+        );
+
+        let (started_tx, started_rx) = mpsc::channel::<CancellationToken>();
+        let provider: Arc<dyn crate::meeting::ai::ProviderAdapter> =
+            Arc::new(PausingSummaryProvider {
+                started: Mutex::new(Some(started_tx)),
+            });
+        let ai = Arc::new(
+            crate::meeting::ai::AiServices::new(
+                runtime.clone(),
+                Arc::new(move |_| {
+                    let provider = provider.clone();
+                    Box::pin(async move { Ok(provider) })
+                }),
+                Arc::new(|_, _, _| Box::pin(async { Ok(Value::Null) })),
+                Arc::new(|_| false),
+            )
+            .unwrap(),
+        );
+        cx.update(|cx| {
+            cx.set_global(crate::meeting::ai_view::AiViewServices {
+                ai,
+                context: crate::meeting::context::resolver(runtime.clone()),
+                approvals: crate::meeting::tools::Approvals::default(),
+            });
+            let jobs = crate::workspace::SummaryJobs::global(cx);
+            jobs.update(cx, |jobs, cx| {
+                assert!(jobs.start_manual_for_test(
+                    runtime.clone(),
+                    session_id.clone(),
+                    Some(desktop_runtime::DocumentId("d-pause".into())),
+                    cx,
+                ));
+            });
+        });
+
+        let token = {
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            loop {
+                cx.executor().advance_clock(Duration::from_millis(5));
+                cx.run_until_parked();
+                if let Ok(token) = started_rx.try_recv() {
+                    break token;
+                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "summary provider should start streaming"
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+
+        let pause = cx.update(|cx| app_entity.update(cx, |app, cx| app.pause_writers(cx)));
+        let (pause_done_tx, mut pause_done_rx) = oneshot::channel();
+        cx.spawn(async move |_| {
+            let _ = pause_done_tx.send(pause.await);
+        })
+        .detach();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let pause_result = loop {
+            cx.executor().advance_clock(Duration::from_millis(5));
+            cx.run_until_parked();
+            if let Some(result) = pause_done_rx.try_recv().unwrap() {
+                break result;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "pause_writers should cancel and drain the active summary job"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        pause_result.unwrap();
+
+        assert!(token.is_cancelled());
+        cx.update(|cx| {
+            let jobs = crate::workspace::SummaryJobs::global(cx);
+            assert!(jobs.read(cx).is_paused());
+            assert!(!jobs.read(cx).has_job(&session_id));
+            jobs.update(cx, |jobs, cx| {
+                assert!(
+                    !jobs.start_manual_for_test(
+                        runtime.clone(),
+                        session_id.clone(),
+                        Some(desktop_runtime::DocumentId("d-pause".into())),
+                        cx,
+                    ),
+                    "new summary jobs must be refused while writers are paused"
+                );
+            });
+        });
+        let rows = sql(
+            "SELECT body FROM session_documents WHERE id = 'd-pause'",
+            vec![],
+        );
+        assert_eq!(rows[0]["body"].as_str(), Some(empty_body.as_str()));
+
+        // Resuming writers unpauses SummaryJobs so future summary runs can start again.
+        cx.update(|cx| app_entity.update(cx, |app, cx| app.resume_writers(cx)));
+        cx.read(|cx| {
+            let jobs = crate::workspace::SummaryJobs::try_global(cx).unwrap();
+            assert!(!jobs.read(cx).is_paused());
+        });
+
+        let _ = futures::executor::block_on(runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn pause_writers_during_streaming_brief_rolls_back_partial_preview_and_keeps_brief_retryable(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let PauseTestApp {
+            _profile,
+            runtime,
+            session_id,
+            app_entity,
+            ..
+        } = start_pause_test_app(cx);
+
+        cx.update(|cx| {
+            crate::workspace::NoteView::install_pausing_brief_provider(&runtime, cx);
+            let workspace = app_entity.read(cx).workspace.clone();
+            workspace.update(cx, |workspace, cx| {
+                workspace.open_session(session_id.clone(), cx);
+            });
+        });
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let memo = loop {
+            cx.executor().advance_clock(Duration::from_millis(5));
+            cx.run_until_parked();
+            let ready = cx.read(|cx| {
+                let app = app_entity.read(cx);
+                app.editor
+                    .as_ref()
+                    .filter(|editor| {
+                        editor.read(cx).init.session_id == session_id
+                            && editor.read(cx).is_pristine()
+                    })
+                    .cloned()
+            });
+            if let Some(editor) = ready {
+                break editor;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for main window memo editor"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        };
+
+        let note = cx.read(|cx| app_entity.read(cx).workspace.read(cx).note().clone());
+        cx.update(|cx| note.update(cx, |note, cx| note.start_test_brief(cx)));
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while cx.read(|cx| memo.read(cx).is_pristine()) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for partial brief preview to stream"
+            );
+            cx.executor().advance_clock(Duration::from_millis(5));
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        let pause = cx.update(|cx| app_entity.update(cx, |app, cx| app.pause_writers(cx)));
+        let (pause_done_tx, mut pause_done_rx) = oneshot::channel();
+        cx.spawn(async move |_| {
+            let _ = pause_done_tx.send(pause.await);
+        })
+        .detach();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let pause_result = loop {
+            cx.executor().advance_clock(Duration::from_millis(5));
+            cx.run_until_parked();
+            if let Some(result) = pause_done_rx.try_recv().unwrap() {
+                break result;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for pause_writers during streaming brief"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        pause_result.unwrap();
+
+        cx.read(|cx| {
+            let editor = memo.read(cx);
+            assert!(editor.is_pristine());
+            assert!(!editor.is_dirty());
+            assert!(
+                editor.has_read_only_reason(crate::editor::EditorReadOnlyReason::WritersPaused)
+            );
+            assert!(
+                !editor.has_read_only_reason(crate::editor::EditorReadOnlyReason::BriefGenerating)
+            );
+        });
+        let persisted = futures::executor::block_on(
+            runtime
+                .open_session(session_id, CancellationToken::new())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        assert!(!persisted.note.unwrap().body.contains("Confirm pricing"));
+
+        cx.update(|cx| app_entity.update(cx, |app, cx| app.resume_writers(cx)));
+        cx.read(|cx| {
+            assert!(memo.read(cx).is_pristine());
+            assert!(!memo.read(cx).is_read_only());
+            assert!(note.read(cx).brief_available_for_test(cx));
+        });
+
         let _ = futures::executor::block_on(runtime.shutdown());
     }
 }

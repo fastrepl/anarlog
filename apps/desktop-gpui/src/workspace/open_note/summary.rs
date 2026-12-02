@@ -497,6 +497,51 @@ enum SummaryOutcome {
     Skipped,
 }
 
+struct InFlightCounter {
+    tx: Arc<tokio::sync::watch::Sender<usize>>,
+}
+
+impl Default for InFlightCounter {
+    fn default() -> Self {
+        let (tx, _) = tokio::sync::watch::channel(0);
+        Self { tx: Arc::new(tx) }
+    }
+}
+
+struct InFlightGuard {
+    tx: Arc<tokio::sync::watch::Sender<usize>>,
+}
+
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        self.tx
+            .send_modify(|count| *count = count.saturating_sub(1));
+    }
+}
+
+impl InFlightCounter {
+    fn enter(&self) -> InFlightGuard {
+        self.tx.send_modify(|count| *count += 1);
+        InFlightGuard {
+            tx: self.tx.clone(),
+        }
+    }
+
+    fn wait_idle(&self) -> futures::future::BoxFuture<'static, ()> {
+        let mut rx = self.tx.subscribe();
+        Box::pin(async move {
+            loop {
+                if *rx.borrow_and_update() == 0 {
+                    return;
+                }
+                if rx.changed().await.is_err() {
+                    return;
+                }
+            }
+        })
+    }
+}
+
 /// Summary generations by session, scoped to the app so closing a standalone note window does
 /// not cancel in-flight generation or drop its completion notification and workflows.
 ///
@@ -506,6 +551,7 @@ pub struct SummaryJobs {
     next_generation: u64,
     root_cancel: CancellationToken,
     paused: bool,
+    in_flight: InFlightCounter,
     jobs: HashMap<SessionId, ActiveSummaryJob>,
     pending_claims: HashMap<SessionId, (u64, CancellationToken)>,
     failed: HashMap<SessionId, FailedSummary>,
@@ -520,6 +566,7 @@ impl Default for SummaryJobs {
             next_generation: 0,
             root_cancel: CancellationToken::new(),
             paused: false,
+            in_flight: InFlightCounter::default(),
             jobs: HashMap::new(),
             pending_claims: HashMap::new(),
             failed: HashMap::new(),
@@ -663,7 +710,6 @@ impl SummaryJobs {
     }
 
     /// Cancels every active summary job and in-flight auto-summary claim via the root token.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn cancel_all(&mut self, cx: &mut Context<Self>) {
         self.root_cancel.cancel();
         for (_, job) in self.jobs.drain() {
@@ -679,15 +725,18 @@ impl SummaryJobs {
         cx.notify();
     }
 
-    /// Pauses summary generation (cancelling all active jobs and blocking new starts until
-    /// [`Self::resume_all`]).
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn pause_all(&mut self, cx: &mut Context<Self>) {
+    /// Pauses summary generation (cancelling all active jobs, blocking new starts until
+    /// [`Self::resume_all`], and returning a future that resolves once any in-flight summary
+    /// tasks have exited so no late save can race writer pause).
+    pub(crate) fn pause_all(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> futures::future::BoxFuture<'static, ()> {
         self.paused = true;
         self.cancel_all(cx);
+        self.in_flight.wait_idle()
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn resume_all(&mut self, cx: &mut Context<Self>) {
         if !self.paused {
             return;
@@ -695,6 +744,18 @@ impl SummaryJobs {
         self.paused = false;
         self.root_cancel = CancellationToken::new();
         cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn start_manual_for_test(
+        &mut self,
+        runtime: RuntimeHandle,
+        session: SessionId,
+        target: Option<DocumentId>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.generate(runtime, session, target, None, SummaryTrigger::Manual, cx)
+            .is_started()
     }
 
     fn take_error_target(
@@ -766,7 +827,9 @@ impl SummaryJobs {
         });
         let ai = services.ai.clone();
         let id = session.clone();
+        let in_flight = self.in_flight.enter();
         let reply = match services.ai.enqueue(Box::pin(async move {
+            let _in_flight = in_flight;
             if cancellation.is_cancelled() {
                 return Err(desktop_runtime::ServiceError::Cancelled);
             }
@@ -2678,7 +2741,8 @@ mod tests {
             });
             hold.release(cx);
             jobs.update(cx, |jobs, cx| {
-                jobs.pause_all(cx);
+                let drain = jobs.pause_all(cx);
+                futures::executor::block_on(drain);
                 assert!(jobs.is_paused());
                 assert_eq!(
                     jobs.generate(

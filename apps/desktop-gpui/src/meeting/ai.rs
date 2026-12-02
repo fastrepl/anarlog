@@ -388,6 +388,9 @@ impl AiServices {
             .map_err(failure)?
             .to_string()
             .into();
+        if cancellation.is_cancelled() {
+            return Err(ServiceError::Cancelled);
+        }
         self.runtime
             .save_document(SaveDocument { base, body })?
             .receive()

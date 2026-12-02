@@ -287,6 +287,16 @@ impl NoteView {
         cx.notify();
     }
 
+    #[cfg(test)]
+    pub(crate) fn version_conflicts_len(&self) -> usize {
+        self.versions.conflicts.len()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn keep_this_version_for_test(&mut self, cx: &mut Context<Self>) {
+        self.keep_this_version(cx);
+    }
+
     /// "Keep this version": the shown note stays; its open conflicts are dismissed.
     pub(super) fn keep_this_version(&mut self, cx: &mut Context<Self>) {
         if self.versions.is_busy() || self.is_writers_paused_or_closing() {

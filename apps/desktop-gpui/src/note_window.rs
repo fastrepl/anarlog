@@ -698,4 +698,128 @@ mod tests {
         drop((editor, note_window));
         block_on(runtime.shutdown()).unwrap();
     }
+
+    #[gpui::test]
+    fn standalone_close_is_blocked_while_version_operation_is_in_flight(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("note-window-versions.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        let open = block_on(runtime.create_note("Standalone".into()).unwrap().receive()).unwrap();
+        let session_id = open.summary.id.clone();
+
+        block_on(
+            runtime
+                .submit(move |services| async move {
+                    services
+                        .executor
+                        .execute(
+                            "INSERT INTO e2ee_field_conflicts (id, table_name, row_id, field_name, value_json)
+                             VALUES ('c1', 'sessions', ?, 'title', '\"Remote title\"')"
+                                .into(),
+                            vec![serde_json::json!(session_id)],
+                        )
+                        .await
+                        .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
+                    Ok(())
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+
+        let runtime_view = runtime.clone();
+        let vault = directory.path().to_path_buf();
+        let note_window = cx.add_window(|window, cx| {
+            NoteWindow::new(
+                runtime_view,
+                open,
+                vault,
+                WeakEntity::new_invalid(),
+                window,
+                cx,
+            )
+        });
+        let settle_app = |cx: &mut TestAppContext, done: &dyn Fn(&mut TestAppContext) -> bool| {
+            for _ in 0..600 {
+                cx.run_until_parked();
+                if done(cx) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            panic!("note window did not settle");
+        };
+        settle_app(cx, &|cx| {
+            note_window
+                .read_with(cx, |win, cx| {
+                    win.is_editor_loaded(cx) && win.note().read(cx).version_conflicts_len() == 1
+                })
+                .unwrap_or(false)
+        });
+        let editor = note_window
+            .read_with(cx, |win, _| win.editor().unwrap())
+            .unwrap();
+        let window_handle: gpui::AnyWindowHandle = note_window.into();
+
+        // Hold the runtime DB queue so conflict resolution remains in flight.
+        let (gate_tx, gate_rx) = futures::channel::oneshot::channel::<()>();
+        let gate = runtime
+            .submit(move |_| async move {
+                let _ = gate_rx.await;
+                Ok(())
+            })
+            .unwrap();
+
+        let note = note_window.read_with(cx, |win, _| win.note()).unwrap();
+        cx.update(|cx| note.update(cx, |note, cx| note.keep_this_version_for_test(cx)));
+        assert!(cx.read(|cx| note.read(cx).is_versions_busy()));
+
+        // Exercise NoteWindow::close directly: its guard must stop immediately without entering
+        // Flushing, blocking input, or acquiring WindowClosing.
+        note_window
+            .update(cx, |win, window, cx| {
+                win.close(window, cx);
+                assert_eq!(win.close_state, CloseState::Open);
+                assert!(!win.input_blocked());
+                assert!(!crate::ui::a11y::is_window_input_blocked(window, cx));
+                assert!(!win.status.is_empty());
+            })
+            .unwrap();
+        assert!(!cx.read(|cx| {
+            editor
+                .read(cx)
+                .has_read_only_reason(EditorReadOnlyReason::WindowClosing)
+        }));
+        cx.run_until_parked();
+        assert!(
+            cx.read(|cx| cx.windows().contains(&window_handle)),
+            "standalone window must stay open while version operation is in flight"
+        );
+        let flush_while_busy = note_window
+            .update(cx, |win, _, cx| win.flush_with_lock(None, cx))
+            .unwrap();
+        assert!(matches!(
+            block_on(flush_while_busy),
+            Err(ServiceError::Busy)
+        ));
+
+        // Release the gate; once the version operation finishes, standalone close succeeds.
+        gate_tx.send(()).unwrap();
+        block_on(gate.receive()).unwrap();
+        settle_app(cx, &|cx| cx.read(|cx| !note.read(cx).is_versions_busy()));
+        note_window
+            .update(cx, |win, window, cx| win.close(window, cx))
+            .unwrap();
+        settle_app(cx, &|cx| {
+            !cx.read(|cx| cx.windows().contains(&window_handle))
+        });
+
+        drop((editor, note));
+        block_on(runtime.shutdown()).unwrap();
+    }
 }
