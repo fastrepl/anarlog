@@ -59,7 +59,12 @@ fn extract_zip_rejects_invalid_paths() {
 
 #[test]
 fn extract_zip_rejects_absolute_paths() {
-    for raw_name in ["/escape.txt", r"\escape.txt", "C:/escape.txt"] {
+    for raw_name in [
+        "/escape.txt",
+        r"\escape.txt",
+        "C:/escape.txt",
+        "dir/C:/escape.txt",
+    ] {
         let temp_dir = tempfile::tempdir().unwrap();
         let zip_path = temp_dir.path().join("model.zip");
         let output_dir = temp_dir.path().join("out");
