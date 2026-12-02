@@ -251,6 +251,13 @@ fn icon_bytes(icon: TrayIcon) -> &'static [u8] {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn icon_as_template(icon: TrayIcon) -> bool {
+    // Only `tray_degraded.png` uses explicit amber pixels to signal degraded capture;
+    // the remaining icons are monochrome white and require template tinting on light menu bars.
+    !matches!(icon, TrayIcon::Degraded)
+}
+
 fn failure(error: impl std::fmt::Display) -> ServiceError {
     ServiceError::Failed(error.to_string().into())
 }
@@ -388,7 +395,7 @@ impl NativeTray {
             .with_tooltip("Anarlog")
             .with_menu_on_left_click(!cfg!(target_os = "windows"));
         #[cfg(target_os = "macos")]
-        let builder = builder.with_icon_as_template(true);
+        let builder = builder.with_icon_as_template(icon_as_template(TrayIcon::Default));
         #[cfg(target_os = "linux")]
         // AppIndicator may not render an icon until a menu is attached.
         let builder = builder.with_menu(Box::new(tray_icon::menu::Menu::new()));
@@ -477,9 +484,19 @@ impl TrayAdapter for NativeTray {
             }
         }
         if previous.map(|previous| previous.icon) != Some(model.icon) {
-            self.icon
-                .set_icon(Some(native_icon(model.icon)?))
-                .map_err(failure)?;
+            let icon = native_icon(model.icon)?;
+            #[cfg(target_os = "macos")]
+            {
+                // tray-icon's set_icon resets icon_is_template to false on macOS,
+                // turning monochrome white icons invisible on light menu bars.
+                self.icon
+                    .set_icon_with_as_template(Some(icon), icon_as_template(model.icon))
+                    .map_err(failure)?;
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                self.icon.set_icon(Some(icon)).map_err(failure)?;
+            }
         }
         self.model = Some(model.clone());
         Ok(())
@@ -660,5 +677,36 @@ mod tests {
             label(&ko, "anlg_tray_settings"),
             label(&en, "anlg_tray_settings")
         );
+    }
+
+    #[test]
+    fn macos_template_mode_matches_tray_icon_assets() {
+        let icons = [
+            TrayIcon::Default,
+            TrayIcon::Degraded,
+            TrayIcon::UpdateAvailable,
+            TrayIcon::Recording(0),
+            TrayIcon::Recording(1),
+            TrayIcon::Recording(2),
+        ];
+        for icon in icons {
+            let image = image::load_from_memory(icon_bytes(icon))
+                .expect("embedded tray icon PNG should decode")
+                .into_rgba8();
+            let has_color = image.pixels().any(|pixel| {
+                let [r, g, b, a] = pixel.0;
+                a > 0 && r.max(g).max(b) - r.min(g).min(b) > 5
+            });
+            assert_eq!(
+                icon_as_template(icon),
+                !has_color,
+                "macOS template mode for {icon:?} should match whether its asset is monochrome"
+            );
+            assert!(native_icon(icon).is_ok());
+        }
+        assert!(icon_as_template(TrayIcon::Default));
+        assert!(icon_as_template(TrayIcon::UpdateAvailable));
+        assert!(icon_as_template(TrayIcon::Recording(0)));
+        assert!(!icon_as_template(TrayIcon::Degraded));
     }
 }
