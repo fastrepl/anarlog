@@ -3,8 +3,8 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use owhisper_interface::{
     batch::Response as BatchResponse,
     stream::{
-        PENDING_COMMIT_EXTRA_KEY, PROVISIONAL_PARTIALS_EXTRA_KEY, SEGMENT_INDEX_EXTRA_KEY,
-        StreamResponse, Word,
+        PENDING_COMMIT_EXTRA_KEY, PENDING_COMMIT_ID_EXTRA_KEY, PROVISIONAL_PARTIALS_EXTRA_KEY,
+        SEGMENT_INDEX_EXTRA_KEY, StreamResponse, Word,
     },
 };
 
@@ -94,6 +94,7 @@ struct ParsedStreamResponse<'a> {
     provisional_partials: bool,
     pending_commit: bool,
     segment_index: Option<u64>,
+    pending_commit_id: Option<u64>,
     channel: i32,
     words: &'a [Word],
     transcript: &'a str,
@@ -201,6 +202,7 @@ impl TranscriptProcessor {
                 self.finalize_partials,
                 self.stitch_final_words,
                 parsed.segment_index,
+                parsed.pending_commit_id,
             );
 
             let mut replaced_ids = vec![];
@@ -232,7 +234,11 @@ impl TranscriptProcessor {
 
             Some(snapshot.into_delta(new_words, replaced_ids))
         } else if parsed.pending_commit {
-            let new_words = channel_state.apply_pending_commit(raw_words, parsed.segment_index);
+            let new_words = channel_state.apply_pending_commit(
+                raw_words,
+                parsed.segment_index,
+                parsed.pending_commit_id,
+            );
             Some(self.partial_snapshot().into_delta(new_words, vec![]))
         } else if parsed.provisional_partials {
             channel_state.apply_provisional_partial(raw_words);
@@ -467,6 +473,11 @@ impl<'a> ParsedStreamResponse<'a> {
                 .extra
                 .as_ref()
                 .and_then(|extra| extra.get(SEGMENT_INDEX_EXTRA_KEY))
+                .and_then(serde_json::Value::as_u64),
+            pending_commit_id: metadata
+                .extra
+                .as_ref()
+                .and_then(|extra| extra.get(PENDING_COMMIT_ID_EXTRA_KEY))
                 .and_then(serde_json::Value::as_u64),
             channel: channel_index.first().copied().unwrap_or(0),
             words: &alt.words,
@@ -726,6 +737,7 @@ mod tests {
             false,
             true,
             None,
+            None,
         );
 
         let delta = processor.flush();
@@ -791,6 +803,7 @@ mod tests {
             true,
             true,
             None,
+            None,
         );
         channel.apply_partial(vec![word(" world", 900, 1_300)], true);
 
@@ -819,6 +832,7 @@ mod tests {
             WordState::Final,
             true,
             true,
+            None,
             None,
         );
         assert_eq!(
@@ -1244,5 +1258,139 @@ mod tests {
             .map(|word| word.text.as_str())
             .collect();
         assert_eq!(flushed_texts, [" word-5"]);
+    }
+
+    #[test]
+    fn unindexed_final_keeps_touching_later_pending_commit_and_replaces_shifted_commit_id() {
+        let mut processor = TranscriptProcessor::new()
+            .with_partial_finalization(false)
+            .with_final_word_stitching(false);
+
+        let word_response =
+            |text: &str,
+             start: f64,
+             end: f64,
+             is_final: bool,
+             extra: Option<HashMap<String, serde_json::Value>>| {
+                StreamResponse::TranscriptResponse {
+                    start,
+                    duration: (end - start).max(0.0),
+                    is_final,
+                    speech_final: is_final,
+                    from_finalize: false,
+                    channel: Channel {
+                        alternatives: vec![Alternatives {
+                            transcript: text.to_string(),
+                            words: vec![Word {
+                                word: text.to_string(),
+                                start,
+                                end,
+                                confidence: 1.0,
+                                speaker: None,
+                                punctuated_word: Some(text.to_string()),
+                                language: None,
+                            }],
+                            confidence: 1.0,
+                            languages: vec![],
+                        }],
+                    },
+                    metadata: Metadata {
+                        request_id: "request".to_string(),
+                        model_info: ModelInfo {
+                            name: "model".to_string(),
+                            version: "1".to_string(),
+                            arch: "test".to_string(),
+                        },
+                        model_uuid: "uuid".to_string(),
+                        extra,
+                    },
+                    channel_index: vec![0, 1],
+                }
+            };
+
+        // Uncorrelated final (0.1-0.8) retains a touching later pending commit (0.8-1.2).
+        let pending_only = Some(HashMap::from([(
+            PENDING_COMMIT_EXTRA_KEY.to_string(),
+            serde_json::json!(true),
+        )]));
+        processor.process(&word_response(
+            "First.",
+            0.1,
+            0.8,
+            false,
+            pending_only.clone(),
+        ));
+        processor.process(&word_response("Second.", 0.8, 1.2, false, pending_only));
+        let delta = processor
+            .process(&word_response("First.", 0.1, 0.8, true, None))
+            .expect("final for First.");
+        assert_eq!(
+            delta
+                .new_words
+                .iter()
+                .map(|w| w.text.as_str())
+                .collect::<Vec<_>>(),
+            ["First."]
+        );
+        assert_eq!(
+            delta
+                .partials
+                .iter()
+                .map(|w| w.text.as_str())
+                .collect::<Vec<_>>(),
+            ["Second."]
+        );
+        let flushed = processor.flush();
+        assert_eq!(
+            flushed
+                .new_words
+                .iter()
+                .map(|w| w.text.as_str())
+                .collect::<Vec<_>>(),
+            ["Second."]
+        );
+
+        // Exact pending_commit_id replaces a shifted unindexed pending commit without duplicating it.
+        let mut shifted = TranscriptProcessor::new()
+            .with_partial_finalization(false)
+            .with_final_word_stitching(false);
+        shifted.process(&word_response(
+            "Hello.",
+            0.5,
+            0.9,
+            false,
+            Some(HashMap::from([
+                (
+                    PENDING_COMMIT_EXTRA_KEY.to_string(),
+                    serde_json::json!(true),
+                ),
+                (
+                    PENDING_COMMIT_ID_EXTRA_KEY.to_string(),
+                    serde_json::json!(7),
+                ),
+            ])),
+        ));
+        let replaced = shifted
+            .process(&word_response(
+                "Hello.",
+                0.1,
+                0.4,
+                true,
+                Some(HashMap::from([(
+                    PENDING_COMMIT_ID_EXTRA_KEY.to_string(),
+                    serde_json::json!(7),
+                )])),
+            ))
+            .expect("shifted final");
+        assert_eq!(
+            replaced
+                .new_words
+                .iter()
+                .map(|w| (w.text.as_str(), w.start_ms, w.end_ms))
+                .collect::<Vec<_>>(),
+            [("Hello.", 100, 400)]
+        );
+        assert!(replaced.partials.is_empty());
+        assert!(shifted.flush().new_words.is_empty());
     }
 }

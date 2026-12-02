@@ -75,6 +75,11 @@ pub const PENDING_COMMIT_EXTRA_KEY: &str = "pending_commit";
 /// committed transcript with its final enriched/diarized follow-up.
 pub const SEGMENT_INDEX_EXTRA_KEY: &str = "segment_index";
 
+/// Adapter-assigned correlation identifier linking a pending committed
+/// transcript to its correlated final follow-up, independent of any
+/// provider-assigned `segment_index`.
+pub const PENDING_COMMIT_ID_EXTRA_KEY: &str = "pending_commit_id";
+
 common_derives! {
     #[specta(rename = "StreamExtra")]
     pub struct Extra {

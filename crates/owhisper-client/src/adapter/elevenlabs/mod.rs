@@ -18,8 +18,15 @@ use super::LanguageSupport;
 const MAX_SPEAKER_MERGES: usize = 256;
 const MAX_PENDING_SEGMENTS: usize = 128;
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct SegmentCorrelation {
+    pub(super) segment_index: Option<u64>,
+    pub(super) pending_commit_id: Option<u64>,
+}
+
 #[derive(Debug, Clone)]
 struct PendingSegmentEntry {
+    commit_id: u64,
     provider_index: Option<u64>,
     span_ms: Option<(i64, i64)>,
     normalized_text: String,
@@ -27,7 +34,50 @@ struct PendingSegmentEntry {
 
 #[derive(Debug, Default)]
 struct PendingSegmentTracker {
+    next_commit_id: u64,
     pending: VecDeque<PendingSegmentEntry>,
+}
+
+impl PendingSegmentTracker {
+    fn match_entry(
+        &self,
+        normalized: &str,
+        span_ms: Option<(i64, i64)>,
+        unindexed_only: bool,
+    ) -> Option<usize> {
+        let mut text_matches = Vec::new();
+        let mut overlap_matches = Vec::new();
+        let mut text_and_overlap = Vec::new();
+
+        for (pos, entry) in self.pending.iter().enumerate() {
+            if unindexed_only && entry.provider_index.is_some() {
+                continue;
+            }
+            let text_match = !normalized.is_empty() && entry.normalized_text == normalized;
+            let overlap_match = span_ms
+                .zip(entry.span_ms)
+                .is_some_and(|(incoming, pending)| spans_overlap(pending, incoming));
+            if text_match {
+                text_matches.push(pos);
+            }
+            if overlap_match {
+                overlap_matches.push(pos);
+            }
+            if text_match && overlap_match {
+                text_and_overlap.push(pos);
+            }
+        }
+
+        if text_and_overlap.len() == 1 {
+            Some(text_and_overlap[0])
+        } else if text_matches.len() == 1 {
+            Some(text_matches[0])
+        } else if text_matches.is_empty() && overlap_matches.len() == 1 {
+            Some(overlap_matches[0])
+        } else {
+            None
+        }
+    }
 }
 
 fn normalize_segment_text(text: &str) -> String {
@@ -95,32 +145,59 @@ impl ElevenLabsAdapter {
         segment_index: Option<u64>,
         text: &str,
         span_ms: Option<(i64, i64)>,
-    ) -> Option<u64> {
+    ) -> SegmentCorrelation {
         let mut tracker = self
             .pending_segments
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(idx) = segment_index {
-            tracker
-                .pending
-                .retain(|entry| entry.provider_index != Some(idx));
-        } else if let Some(incoming) = span_ms {
+        let reused_commit_id = if let Some(idx) = segment_index {
+            let mut existing_id = None;
             tracker.pending.retain(|entry| {
-                entry.provider_index.is_some()
-                    || entry
-                        .span_ms
-                        .is_none_or(|pending| !spans_overlap(pending, incoming))
+                if entry.provider_index == Some(idx) {
+                    existing_id.get_or_insert(entry.commit_id);
+                    false
+                } else {
+                    true
+                }
             });
-        }
+            existing_id
+        } else if let Some(incoming) = span_ms {
+            let mut existing_id = None;
+            let mut removed = 0usize;
+            tracker.pending.retain(|entry| {
+                let overlaps = entry.provider_index.is_none()
+                    && entry
+                        .span_ms
+                        .is_some_and(|pending| spans_overlap(pending, incoming));
+                if overlaps {
+                    existing_id.get_or_insert(entry.commit_id);
+                    removed += 1;
+                    false
+                } else {
+                    true
+                }
+            });
+            (removed == 1).then_some(existing_id).flatten()
+        } else {
+            None
+        };
+        let commit_id = reused_commit_id.unwrap_or_else(|| {
+            tracker.next_commit_id += 1;
+            tracker.next_commit_id
+        });
         if tracker.pending.len() >= MAX_PENDING_SEGMENTS {
             tracker.pending.pop_front();
         }
         tracker.pending.push_back(PendingSegmentEntry {
+            commit_id,
             provider_index: segment_index,
             span_ms,
             normalized_text: normalize_segment_text(text),
         });
-        segment_index
+        SegmentCorrelation {
+            segment_index,
+            pending_commit_id: Some(commit_id),
+        }
     }
 
     pub(super) fn correlate_final_segment(
@@ -128,75 +205,61 @@ impl ElevenLabsAdapter {
         segment_index: Option<u64>,
         text: &str,
         span_ms: Option<(i64, i64)>,
-    ) -> Option<u64> {
+    ) -> SegmentCorrelation {
         let mut tracker = self
             .pending_segments
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let retain_after_final = |pending: &mut VecDeque<PendingSegmentEntry>,
-                                  resolved: Option<u64>| {
-            pending.retain(|entry| match (resolved, entry.provider_index) {
-                (Some(final_idx), Some(pending_idx)) => pending_idx > final_idx,
-                _ => match (span_ms, entry.span_ms) {
-                    (Some((_, final_end)), Some((pending_start, _))) => pending_start > final_end,
-                    _ => false,
-                },
+                                  resolved_index: Option<u64>,
+                                  matched_commit_id: Option<u64>| {
+            pending.retain(|entry| {
+                if matched_commit_id == Some(entry.commit_id) {
+                    return false;
+                }
+                match (resolved_index, entry.provider_index) {
+                    (Some(final_idx), Some(pending_idx)) => pending_idx > final_idx,
+                    _ => match matched_commit_id {
+                        Some(final_commit_id) => entry.commit_id > final_commit_id,
+                        None => match (span_ms, entry.span_ms) {
+                            (
+                                Some((final_start, final_end)),
+                                Some((pending_start, pending_end)),
+                            ) => pending_start >= final_end && pending_end > final_start,
+                            _ => false,
+                        },
+                    },
+                }
             });
         };
 
+        let normalized = normalize_segment_text(text);
         if let Some(idx) = segment_index {
-            retain_after_final(&mut tracker.pending, Some(idx));
-            return Some(idx);
+            let matched_pos = tracker
+                .pending
+                .iter()
+                .position(|entry| entry.provider_index == Some(idx))
+                .or_else(|| tracker.match_entry(&normalized, span_ms, true));
+            let matched_commit_id = matched_pos.map(|pos| tracker.pending[pos].commit_id);
+            retain_after_final(&mut tracker.pending, Some(idx), matched_commit_id);
+            return SegmentCorrelation {
+                segment_index: Some(idx),
+                pending_commit_id: matched_commit_id,
+            };
         }
 
         if tracker.pending.is_empty() {
-            return None;
+            return SegmentCorrelation::default();
         }
 
-        let normalized = normalize_segment_text(text);
-        let overlap_matches: Vec<usize> = match span_ms {
-            Some(incoming) => tracker
-                .pending
-                .iter()
-                .enumerate()
-                .filter_map(|(pos, entry)| {
-                    entry
-                        .span_ms
-                        .is_some_and(|pending| spans_overlap(pending, incoming))
-                        .then_some(pos)
-                })
-                .collect(),
-            None => Vec::new(),
-        };
-
-        let matched_pos = if overlap_matches.len() == 1 {
-            Some(overlap_matches[0])
-        } else if overlap_matches.len() > 1 && !normalized.is_empty() {
-            let narrowed: Vec<usize> = overlap_matches
-                .into_iter()
-                .filter(|&pos| tracker.pending[pos].normalized_text == normalized)
-                .collect();
-            (narrowed.len() == 1).then(|| narrowed[0])
-        } else if overlap_matches.is_empty() && !normalized.is_empty() {
-            let text_matches: Vec<usize> = tracker
-                .pending
-                .iter()
-                .enumerate()
-                .filter_map(|(pos, entry)| (entry.normalized_text == normalized).then_some(pos))
-                .collect();
-            (text_matches.len() == 1).then(|| text_matches[0])
-        } else {
-            None
-        };
-
-        let resolved = matched_pos.and_then(|pos| tracker.pending[pos].provider_index);
-        if resolved.is_none()
-            && let Some(pos) = matched_pos
-        {
-            tracker.pending.remove(pos);
+        let matched_pos = tracker.match_entry(&normalized, span_ms, false);
+        let resolved_index = matched_pos.and_then(|pos| tracker.pending[pos].provider_index);
+        let matched_commit_id = matched_pos.map(|pos| tracker.pending[pos].commit_id);
+        retain_after_final(&mut tracker.pending, resolved_index, matched_commit_id);
+        SegmentCorrelation {
+            segment_index: resolved_index,
+            pending_commit_id: matched_commit_id,
         }
-        retain_after_final(&mut tracker.pending, resolved);
-        resolved
     }
 
     pub(super) fn record_speaker_merge(&self, from_speaker_id: &str, to_speaker_id: &str) {

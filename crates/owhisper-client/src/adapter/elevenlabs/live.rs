@@ -3,12 +3,12 @@ use std::collections::HashMap;
 use anlg_ws_client::client::Message;
 use owhisper_interface::ListenParams;
 use owhisper_interface::stream::{
-    Alternatives, Channel, Metadata, PENDING_COMMIT_EXTRA_KEY, PROVISIONAL_PARTIALS_EXTRA_KEY,
-    SEGMENT_INDEX_EXTRA_KEY, StreamResponse,
+    Alternatives, Channel, Metadata, PENDING_COMMIT_EXTRA_KEY, PENDING_COMMIT_ID_EXTRA_KEY,
+    PROVISIONAL_PARTIALS_EXTRA_KEY, SEGMENT_INDEX_EXTRA_KEY, StreamResponse,
 };
 use serde::{Deserialize, Serialize};
 
-use super::{ElevenLabsAdapter, ElevenLabsWord, deserialize_null_default};
+use super::{ElevenLabsAdapter, ElevenLabsWord, SegmentCorrelation, deserialize_null_default};
 use crate::adapter::RealtimeSttAdapter;
 use crate::adapter::parsing::{WordBuilder, calculate_time_span};
 
@@ -141,7 +141,7 @@ impl RealtimeSttAdapter for ElevenLabsAdapter {
                     false,
                     false,
                     NonFinalKind::ProvisionalPreview,
-                    None,
+                    SegmentCorrelation::default(),
                 )
                 .into_iter()
                 .collect()
@@ -162,7 +162,10 @@ impl RealtimeSttAdapter for ElevenLabsAdapter {
                     is_final,
                     false,
                     NonFinalKind::ProvisionalPreview,
-                    segment_index,
+                    SegmentCorrelation {
+                        segment_index,
+                        pending_commit_id: None,
+                    },
                 )
                 .into_iter()
                 .collect()
@@ -190,7 +193,7 @@ impl RealtimeSttAdapter for ElevenLabsAdapter {
                 let is_final = !self.diarize_enabled() || has_speakers;
                 let span_ms = Self::word_span_ms(&words);
                 let correlation_text = Self::correlation_text(&text, &words);
-                let resolved_segment_index = if is_final {
+                let correlation = if is_final {
                     self.correlate_final_segment(segment_index, &correlation_text, span_ms)
                 } else {
                     self.track_pending_commit(segment_index, &correlation_text, span_ms)
@@ -203,7 +206,7 @@ impl RealtimeSttAdapter for ElevenLabsAdapter {
                     is_final,
                     false,
                     NonFinalKind::PendingCommit,
-                    resolved_segment_index,
+                    correlation,
                 )
                 .into_iter()
                 .collect()
@@ -219,7 +222,7 @@ impl RealtimeSttAdapter for ElevenLabsAdapter {
                 }
                 let span_ms = Self::word_span_ms(&words);
                 let correlation_text = Self::correlation_text(&text, &words);
-                let resolved_segment_index =
+                let correlation =
                     self.correlate_final_segment(segment_index, &correlation_text, span_ms);
                 self.build_response(
                     &text,
@@ -229,7 +232,7 @@ impl RealtimeSttAdapter for ElevenLabsAdapter {
                     true,
                     false,
                     NonFinalKind::ProvisionalPreview,
-                    resolved_segment_index,
+                    correlation,
                 )
                 .into_iter()
                 .collect()
@@ -396,7 +399,7 @@ impl ElevenLabsAdapter {
         let mut min_start: Option<i64> = None;
         let mut max_end: Option<i64> = None;
         for word in words {
-            if !word.word_type.as_deref().is_none_or(|t| t == "word") || word.text.trim().is_empty()
+            if word.word_type.as_deref().is_some_and(|t| t != "word") || word.text.trim().is_empty()
             {
                 continue;
             }
@@ -421,7 +424,7 @@ impl ElevenLabsAdapter {
         speech_final: bool,
         from_finalize: bool,
         non_final_kind: NonFinalKind,
-        segment_index: Option<u64>,
+        correlation: SegmentCorrelation,
     ) -> Option<StreamResponse> {
         let word_tokens: Vec<&ElevenLabsWord> = words
             .iter()
@@ -519,10 +522,16 @@ impl ElevenLabsAdapter {
             };
             extra.insert(key.to_string(), serde_json::Value::Bool(true));
         }
-        if let Some(index) = segment_index {
+        if let Some(index) = correlation.segment_index {
             extra.insert(
                 SEGMENT_INDEX_EXTRA_KEY.to_string(),
                 serde_json::Value::from(index),
+            );
+        }
+        if let Some(commit_id) = correlation.pending_commit_id {
+            extra.insert(
+                PENDING_COMMIT_ID_EXTRA_KEY.to_string(),
+                serde_json::Value::from(commit_id),
             );
         }
         let mut metadata = Metadata::default();

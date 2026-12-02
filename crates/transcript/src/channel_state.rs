@@ -7,6 +7,7 @@ const MAX_PARTIAL_WINDOW_MS: i64 = 2 * 60 * 1000;
 
 struct PendingCommit {
     segment_index: Option<u64>,
+    commit_id: Option<u64>,
     words: Vec<RawWord>,
 }
 
@@ -88,6 +89,7 @@ impl ChannelState {
         finalize_partials: bool,
         stitch_final_words: bool,
         segment_index: Option<u64>,
+        pending_commit_id: Option<u64>,
     ) -> Vec<FinalizedWord> {
         let new_words = dedup(words, self.watermark, self.resume_boundary);
         if new_words.is_empty() {
@@ -102,6 +104,10 @@ impl ChannelState {
         let mut pre_committed = Vec::new();
         let mut remaining_committed = Vec::new();
         for pending in std::mem::take(&mut self.pending_committed) {
+            if pending_commit_id.is_some() && pending.commit_id == pending_commit_id {
+                // Exact pending-commit replacement: discard even if timestamps shifted.
+                continue;
+            }
             match (segment_index, pending.segment_index) {
                 (Some(final_idx), Some(pending_idx)) if pending_idx == final_idx => {
                     // Exact segment replacement: discard even if timestamps shifted.
@@ -112,13 +118,21 @@ impl ChannelState {
                 (Some(_), Some(_)) => {
                     remaining_committed.push(pending);
                 }
-                _ => {
-                    if pending.end_ms() <= final_start {
+                _ => match (pending_commit_id, pending.commit_id) {
+                    (Some(final_id), Some(pending_id)) if pending_id < final_id => {
                         pre_committed.extend(pending.words);
-                    } else if pending.start_ms() > final_end {
+                    }
+                    (Some(_), Some(_)) => {
                         remaining_committed.push(pending);
                     }
-                }
+                    _ => {
+                        if pending.end_ms() <= final_start {
+                            pre_committed.extend(pending.words);
+                        } else if pending.start_ms() >= final_end {
+                            remaining_committed.push(pending);
+                        }
+                    }
+                },
             }
         }
         self.pending_committed = remaining_committed;
@@ -160,6 +174,7 @@ impl ChannelState {
         &mut self,
         words: Vec<RawWord>,
         segment_index: Option<u64>,
+        commit_id: Option<u64>,
     ) -> Vec<FinalizedWord> {
         let mut words = dedup(words, self.watermark, self.resume_boundary);
         if words.is_empty() {
@@ -171,6 +186,10 @@ impl ChannelState {
         let first_start = words.first().map_or(0, |word| word.start_ms);
         let last_end = words.last().map_or(0, |word| word.end_ms);
 
+        if let Some(id) = commit_id {
+            self.pending_committed
+                .retain(|pending| pending.commit_id != Some(id));
+        }
         if let Some(idx) = segment_index {
             self.pending_committed
                 .retain(|pending| pending.segment_index != Some(idx));
@@ -183,10 +202,11 @@ impl ChannelState {
         }
         self.pending_committed.push(PendingCommit {
             segment_index,
+            commit_id,
             words,
         });
         self.pending_committed
-            .sort_by_key(|pending| (pending.start_ms(), pending.segment_index));
+            .sort_by_key(|pending| (pending.start_ms(), pending.segment_index, pending.commit_id));
 
         let mut emitted = Vec::new();
         loop {

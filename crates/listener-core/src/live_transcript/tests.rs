@@ -1591,4 +1591,136 @@ fn elevenlabs_scribe_v3_live_saves_committed_words_at_stop_when_diarization_miss
             "provider={provider}"
         );
     }
+
+    // Case 9: Unindexed pending commit followed by an unindexed diarized final moved outside
+    // its original span (backward or forward) replaces the pending commit without duplicating it.
+    let unindexed_shifted_backward_frames = [
+        r#"{"message_type":"session_started","session_id":"s12","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "text": "Hello.",
+            "words": [{"text": "Hello.", "start": 0.5, "end": 0.9, "type": "word"}]
+        }"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "text": "Later.",
+            "words": [{"text": "Later.", "start": 1.5, "end": 1.9, "type": "word"}]
+        }"#,
+        r#"{
+            "message_type": "diarized_transcript",
+            "text": "Hello.",
+            "language_code": "en",
+            "words": [{"text": "Hello.", "start": 0.1, "end": 0.4, "type": "word", "speaker_id": "speaker_0"}]
+        }"#,
+    ];
+    for provider in ["elevenlabs", "anarlog"] {
+        let finalized = run_until_stop(provider, &unindexed_shifted_backward_frames);
+        let summary: Vec<(&str, i64, i64, Option<i32>)> = finalized
+            .iter()
+            .map(|w| (w.text.as_str(), w.start_ms, w.end_ms, w.speaker_index))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![("Hello.", 100, 400, Some(0)), ("Later.", 1500, 1900, None)],
+            "provider={provider}"
+        );
+    }
+
+    let unindexed_shifted_forward_frames = [
+        r#"{"message_type":"session_started","session_id":"s13","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "text": "Hello.",
+            "words": [{"text": "Hello.", "start": 0.1, "end": 0.4, "type": "word"}]
+        }"#,
+        r#"{
+            "message_type": "diarized_transcript",
+            "text": "Hello.",
+            "language_code": "en",
+            "words": [{"text": "Hello.", "start": 0.6, "end": 0.9, "type": "word", "speaker_id": "speaker_0"}]
+        }"#,
+    ];
+    for provider in ["elevenlabs", "anarlog"] {
+        let finalized = run_until_stop(provider, &unindexed_shifted_forward_frames);
+        let summary: Vec<(&str, i64, i64, Option<i32>)> = finalized
+            .iter()
+            .map(|w| (w.text.as_str(), w.start_ms, w.end_ms, w.speaker_index))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![("Hello.", 600, 900, Some(0))],
+            "provider={provider}"
+        );
+    }
+
+    // Case 10: Touching boundary (First 100-800ms + Second 800-1200ms) retains Second when
+    // First's diarized final arrives and preserves Second on stop.
+    let touching_later_pending_frames = [
+        r#"{"message_type":"session_started","session_id":"s14","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "text": "First.",
+            "words": [{"text": "First.", "start": 0.1, "end": 0.8, "type": "word"}]
+        }"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "text": "Second.",
+            "words": [{"text": "Second.", "start": 0.8, "end": 1.2, "type": "word"}]
+        }"#,
+        r#"{
+            "message_type": "diarized_transcript",
+            "text": "First.",
+            "language_code": "en",
+            "words": [{"text": "First.", "start": 0.1, "end": 0.8, "type": "word", "speaker_id": "speaker_0"}]
+        }"#,
+    ];
+    for provider in ["elevenlabs", "anarlog"] {
+        let finalized = run_until_stop(provider, &touching_later_pending_frames);
+        let summary: Vec<(&str, i64, i64, Option<i32>)> = finalized
+            .iter()
+            .map(|w| (w.text.as_str(), w.start_ms, w.end_ms, w.speaker_index))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![("First.", 100, 800, Some(0)), ("Second.", 800, 1200, None)],
+            "provider={provider}"
+        );
+    }
+
+    // Case 11: Unique normalized-text match wins over overlapping different-text pending commit:
+    // indexed commit 0 ("Thanks.", 0.1-0.4) + indexed commit 1 ("Hello.", 0.5-0.9) receiving
+    // unindexed "Hello." moved to 0.1-0.4 replaces "Hello." and preserves "Thanks.".
+    let unique_text_over_different_overlap_frames = [
+        r#"{"message_type":"session_started","session_id":"s15","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "segment_index": 0,
+            "text": "Thanks.",
+            "words": [{"text": "Thanks.", "start": 0.1, "end": 0.4, "type": "word"}]
+        }"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "segment_index": 1,
+            "text": "Hello.",
+            "words": [{"text": "Hello.", "start": 0.5, "end": 0.9, "type": "word"}]
+        }"#,
+        r#"{
+            "message_type": "diarized_transcript",
+            "text": "Hello.",
+            "language_code": "en",
+            "words": [{"text": "Hello.", "start": 0.1, "end": 0.4, "type": "word", "speaker_id": "speaker_1"}]
+        }"#,
+    ];
+    for provider in ["elevenlabs", "anarlog"] {
+        let finalized = run_until_stop(provider, &unique_text_over_different_overlap_frames);
+        let summary: Vec<(&str, i64, i64, Option<i32>)> = finalized
+            .iter()
+            .map(|w| (w.text.as_str(), w.start_ms, w.end_ms, w.speaker_index))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![("Thanks.", 100, 400, None), ("Hello.", 100, 400, Some(1))],
+            "provider={provider}"
+        );
+    }
 }
