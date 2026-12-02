@@ -902,29 +902,40 @@ async fn verify_refresh_commit(
     }
 }
 
-pub async fn save_subscription_credential(
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingSubscriptionSave {
+    pub encoded: String,
+    pub base_url: String,
+    pub keyring_written: bool,
+    pub prior_secret: Option<String>,
+    pub committed_epoch: Option<u64>,
+}
+
+impl PendingSubscriptionSave {
+    pub fn new(encoded: String, base_url: String) -> Self {
+        Self {
+            encoded,
+            base_url,
+            keyring_written: false,
+            prior_secret: None,
+            committed_epoch: None,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct SaveCredentialError {
+    pub error: ServiceError,
+    pub pending: PendingSubscriptionSave,
+}
+
+async fn write_subscription_provider_row(
     services: &ProviderServices,
     provider: &str,
-    encoded: String,
-    base_url: String,
-    cancel: &CancellationToken,
+    base_url: &str,
 ) -> Result<()> {
-    if cancel.is_cancelled() {
-        return Err(ServiceError::Cancelled);
-    }
-    let coord = services.subscription_coordinator.provider(provider);
-    let _mutation_lock = tokio::select! {
-        biased;
-        _ = cancel.cancelled() => return Err(ServiceError::Cancelled),
-        guard = coord.mutation.lock() => guard,
-    };
-    if cancel.is_cancelled() {
-        return Err(ServiceError::Cancelled);
-    }
-    // Commit point: once the keyring write starts, earlier refreshes are superseded.
-    coord.epoch.fetch_add(1, Ordering::SeqCst);
-    (services.secret_write)(ProviderKind::Llm, provider.to_owned(), encoded).await?;
     let key = format!("ai_provider:llm:{provider}");
+    let base_url = base_url.to_owned();
     services
         .runtime
         .submit(move |runtime_services| async move {
@@ -962,6 +973,119 @@ pub async fn save_subscription_credential(
         .await
 }
 
+pub async fn commit_subscription_credential(
+    services: &ProviderServices,
+    provider: &str,
+    mut pending: PendingSubscriptionSave,
+    cancel: &CancellationToken,
+) -> std::result::Result<(), SaveCredentialError> {
+    if cancel.is_cancelled() {
+        return Err(SaveCredentialError {
+            error: ServiceError::Cancelled,
+            pending,
+        });
+    }
+    let coord = services.subscription_coordinator.provider(provider);
+    let _mutation_lock = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => {
+            return Err(SaveCredentialError {
+                error: ServiceError::Cancelled,
+                pending,
+            });
+        }
+        guard = coord.mutation.lock() => guard,
+    };
+    if cancel.is_cancelled() {
+        return Err(SaveCredentialError {
+            error: ServiceError::Cancelled,
+            pending,
+        });
+    }
+    let needs_keyring_write = !pending.keyring_written
+        || pending.committed_epoch != Some(coord.epoch.load(Ordering::SeqCst));
+    if needs_keyring_write {
+        let prior = match (services.secret)(ProviderKind::Llm, provider.to_owned()).await {
+            Ok(raw) => raw.filter(|value| !value.is_empty()),
+            Err(error) => {
+                return Err(SaveCredentialError { error, pending });
+            }
+        };
+        if let Err(error) = (services.secret_write)(
+            ProviderKind::Llm,
+            provider.to_owned(),
+            pending.encoded.clone(),
+        )
+        .await
+        {
+            return Err(SaveCredentialError { error, pending });
+        }
+        // Commit point: once the keyring write succeeds under the mutation lock, earlier refreshes are superseded.
+        let epoch = coord.epoch.fetch_add(1, Ordering::SeqCst) + 1;
+        pending.prior_secret = prior;
+        pending.keyring_written = true;
+        pending.committed_epoch = Some(epoch);
+    }
+    if let Err(error) = write_subscription_provider_row(services, provider, &pending.base_url).await
+    {
+        return Err(SaveCredentialError { error, pending });
+    }
+    Ok(())
+}
+
+pub async fn rollback_subscription_credential(
+    services: &ProviderServices,
+    provider: &str,
+    pending: &PendingSubscriptionSave,
+) -> Result<()> {
+    if !pending.keyring_written {
+        return Ok(());
+    }
+    let coord = services.subscription_coordinator.provider(provider);
+    let _mutation_lock = coord.mutation.lock().await;
+    if let Some(expected_epoch) = pending.committed_epoch
+        && coord.epoch.load(Ordering::SeqCst) != expected_epoch
+    {
+        return Ok(());
+    }
+    let restored = pending.prior_secret.clone().unwrap_or_default();
+    (services.secret_write)(ProviderKind::Llm, provider.to_owned(), restored).await?;
+    coord.epoch.fetch_add(1, Ordering::SeqCst);
+    Ok(())
+}
+
+pub async fn save_subscription_credential(
+    services: &ProviderServices,
+    provider: &str,
+    encoded: String,
+    base_url: String,
+    cancel: &CancellationToken,
+) -> Result<()> {
+    match commit_subscription_credential(
+        services,
+        provider,
+        PendingSubscriptionSave::new(encoded, base_url),
+        cancel,
+    )
+    .await
+    {
+        Ok(()) => Ok(()),
+        Err(SaveCredentialError { error, pending }) => {
+            if pending.keyring_written
+                && let Err(rollback_error) =
+                    rollback_subscription_credential(services, provider, &pending).await
+            {
+                tracing::warn!(
+                    %rollback_error,
+                    provider,
+                    "could not restore prior subscription keyring state after settings save failed"
+                );
+            }
+            Err(error)
+        }
+    }
+}
+
 pub async fn disconnect_subscription_credential(
     services: &ProviderServices,
     provider: &str,
@@ -972,6 +1096,11 @@ pub async fn disconnect_subscription_credential(
     coord.epoch.fetch_add(1, Ordering::SeqCst);
     (services.secret_write)(ProviderKind::Llm, provider.to_owned(), String::new()).await?;
     let key = format!("ai_provider:llm:{provider}");
+    let legacy_path = (!provider.is_empty()
+        && provider
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')))
+    .then(|| format!("$.ai.llm.\"{provider}\""));
     services
         .runtime
         .submit(move |runtime_services| async move {
@@ -980,6 +1109,13 @@ pub async fn disconnect_subscription_credential(
                 params: vec![json!(key)],
                 expected_rows_affected: None,
             }];
+            if let Some(legacy_path) = legacy_path {
+                statements.push(TransactionStatement {
+                    sql: "UPDATE app_settings SET value_json = json_remove(value_json, ?1), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = 'legacy_settings_document' AND json_valid(value_json) AND json_type(value_json, ?1) IS NOT NULL".into(),
+                    params: vec![json!(legacy_path)],
+                    expected_rows_affected: None,
+                });
+            }
             if clear_active {
                 for setting_key in ["current_llm_provider", "current_llm_model"] {
                     statements.push(TransactionStatement {
@@ -2315,6 +2451,194 @@ mod tests {
                 .get(&(ProviderKind::Llm, "chatgpt".into()))
                 .cloned(),
             Some(fresh_reconnected)
+        );
+
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn disconnect_removes_legacy_settings_document_credential_alongside_provider_row() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = desktop_runtime::RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+
+        let secrets: Arc<Mutex<HashMap<(ProviderKind, String), String>>> =
+            Arc::new(Mutex::new(HashMap::new()));
+        let services = ProviderServices {
+            runtime: runtime.clone(),
+            api_url: String::new(),
+            device_fingerprint: String::new(),
+            cloud: Arc::new(|| Box::pin(async { Err(ServiceError::Closed) })),
+            local: Arc::new(|_| Box::pin(async { Err(ServiceError::Closed) })),
+            on_device: Arc::new(|| Box::pin(async { Default::default() })),
+            secret: {
+                let secrets = secrets.clone();
+                Arc::new(move |kind, provider| {
+                    let secrets = secrets.clone();
+                    Box::pin(
+                        async move { Ok(secrets.lock().unwrap().get(&(kind, provider)).cloned()) },
+                    )
+                })
+            },
+            secret_write: {
+                let secrets = secrets.clone();
+                Arc::new(move |kind, provider, value| {
+                    let secrets = secrets.clone();
+                    Box::pin(async move {
+                        let mut map = secrets.lock().unwrap();
+                        if value.is_empty() {
+                            map.remove(&(kind, provider));
+                        } else {
+                            map.insert((kind, provider), value);
+                        }
+                        Ok(())
+                    })
+                })
+            },
+            subscription_coordinator: Default::default(),
+        };
+
+        let legacy_cred = serialize(&Credential {
+            kind: "oauth".into(),
+            refresh: "legacy-refresh".into(),
+            access: "legacy-access".into(),
+            expires: now_ms() + 3_600_000,
+            account_id: Some("acct_legacy".into()),
+            reauth_required: None,
+        })
+        .unwrap();
+        let current_cred = serialize(&Credential {
+            kind: "oauth".into(),
+            refresh: "current-refresh".into(),
+            access: "current-access".into(),
+            expires: now_ms() + 3_600_000,
+            account_id: Some("acct_current".into()),
+            reauth_required: None,
+        })
+        .unwrap();
+        let expired_cred = serialize(&Credential {
+            kind: "oauth".into(),
+            refresh: "expired-refresh".into(),
+            access: "expired-access".into(),
+            expires: 1,
+            account_id: Some("acct_legacy".into()),
+            reauth_required: None,
+        })
+        .unwrap();
+
+        // Populate both a legacy_settings_document credential and a migrated keyring + dedicated row.
+        let legacy_doc = json!({
+            "ai": {
+                "llm": {
+                    "chatgpt": {
+                        "type": "llm",
+                        "base_url": "https://api.openai.com/v1",
+                        "api_key": legacy_cred
+                    },
+                    "openai": {
+                        "type": "llm",
+                        "base_url": "https://api.openai.com/v1",
+                        "api_key": "keep-openai-key"
+                    }
+                }
+            },
+            "general": {
+                "theme": "dark"
+            }
+        });
+        runtime
+            .submit(move |runtime_services| async move {
+                runtime_services
+                    .executor
+                    .execute_transaction(vec![
+                        TransactionStatement {
+                            sql: "INSERT OR REPLACE INTO app_settings (id,value_json,updated_at) VALUES (?1,?2,strftime('%Y-%m-%dT%H:%M:%fZ','now'))".into(),
+                            params: vec![
+                                json!("legacy_settings_document"),
+                                json!(legacy_doc.to_string()),
+                            ],
+                            expected_rows_affected: Some(1),
+                        },
+                        TransactionStatement {
+                            sql: "INSERT OR REPLACE INTO app_settings (id,value_json,updated_at) VALUES (?1,?2,strftime('%Y-%m-%dT%H:%M:%fZ','now'))".into(),
+                            params: vec![
+                                json!("current_llm_provider"),
+                                json!(json!("chatgpt").to_string()),
+                            ],
+                            expected_rows_affected: Some(1),
+                        },
+                        TransactionStatement {
+                            sql: "INSERT OR REPLACE INTO app_settings (id,value_json,updated_at) VALUES (?1,?2,strftime('%Y-%m-%dT%H:%M:%fZ','now'))".into(),
+                            params: vec![
+                                json!("current_llm_model"),
+                                json!(json!("gpt-5.4").to_string()),
+                            ],
+                            expected_rows_affected: Some(1),
+                        },
+                    ])
+                    .await
+                    .map_err(failure)?;
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        save_subscription_credential(
+            &services,
+            "chatgpt",
+            current_cred,
+            "https://api.openai.com/v1".into(),
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+
+        disconnect_subscription_credential(&services, "chatgpt", false)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            secrets
+                .lock()
+                .unwrap()
+                .get(&(ProviderKind::Llm, "chatgpt".into())),
+            None
+        );
+        assert_eq!(
+            read_stored_credential(&services, "chatgpt").await.unwrap(),
+            None,
+            "subscription reader must not fall back to legacy_settings_document after disconnect"
+        );
+        let prefs = super::super::config::preferences(&runtime).await.unwrap();
+        assert!(
+            prefs.provider(ProviderKind::Llm, "chatgpt").is_null(),
+            "legacy chatgpt provider entry must be removed during disconnect"
+        );
+        assert!(
+            services
+                .connection(&prefs, ProviderKind::Llm, false)
+                .await
+                .is_err(),
+            "connection() must not fall back to legacy_settings_document after disconnect"
+        );
+        assert_eq!(
+            prefs.provider(ProviderKind::Llm, "openai")["api_key"].as_str(),
+            Some("keep-openai-key"),
+            "unrelated legacy providers must be preserved"
+        );
+        assert!(
+            resolve_with_endpoints(
+                &services,
+                "chatgpt",
+                expired_cred,
+                &OAuthEndpoints::default()
+            )
+            .await
+            .is_err()
         );
 
         runtime.shutdown().await.unwrap();
