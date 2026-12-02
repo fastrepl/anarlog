@@ -70,7 +70,7 @@ pub(crate) fn decode_sections(raw: &str) -> std::result::Result<Vec<Section>, Ar
             })?;
             let description =
                 match row.get("description") {
-                    None => "",
+                    None | Some(Value::Null) => "",
                     Some(Value::String(description)) => description,
                     _ => return Err(
                         "A stored section has an invalid description; stored data is preserved."

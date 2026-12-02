@@ -810,6 +810,77 @@ mod tests {
             Some("Global")
         );
 
+        // Shared templates with null section descriptions decode cleanly for both series defaults
+        // and explicit selection, while non-string non-null descriptions remain rejected.
+        sql(
+            "INSERT INTO templates (id,title,description,sections_json) VALUES
+             ('tpl-null-desc','Shared Standup','',?),
+             ('tpl-bad-desc','Bad Desc','',?)",
+            vec![
+                json!(json!([{"title": "Updates", "description": Value::Null}]).to_string()),
+                json!(json!([{"title": "Updates", "description": 123}]).to_string()),
+            ],
+        )
+        .await;
+        sql(
+            "INSERT OR REPLACE INTO app_settings (id,value_json) VALUES
+             ('recurring_series_templates', ?)",
+            vec![json!(
+                json!([{"series_id": "null-desc-sync", "template_id": "tpl-null-desc"}])
+                    .to_string()
+            )],
+        )
+        .await;
+        sql(
+            "INSERT INTO sessions (id,title,series_id,event_json) VALUES
+             ('s-null-desc','Shared Standup 1','null-desc-sync','{}')",
+            vec![],
+        )
+        .await;
+        let (null_doc, null_series_ctx) =
+            load_summary(&runtime, SessionId("s-null-desc".into()), None, None, false)
+                .await
+                .unwrap()
+                .expect("null-description series template context");
+        let null_tpl = null_series_ctx
+            .user
+            .template
+            .expect("shared standup template");
+        assert_eq!(null_tpl.title, "Shared Standup");
+        assert_eq!(null_tpl.sections.len(), 1);
+        assert_eq!(null_tpl.sections[0].title, "Updates");
+        assert_eq!(null_tpl.sections[0].description, None);
+
+        let (_, null_explicit_ctx) = load_summary(
+            &runtime,
+            SessionId("s-null-desc".into()),
+            Some(null_doc.id.clone()),
+            Some(Some("tpl-null-desc".into())),
+            false,
+        )
+        .await
+        .unwrap()
+        .expect("explicit null-description template context");
+        assert_eq!(
+            null_explicit_ctx
+                .user
+                .template
+                .as_ref()
+                .map(|template| template.title.as_str()),
+            Some("Shared Standup")
+        );
+        assert!(
+            load_summary(
+                &runtime,
+                SessionId("s-null-desc".into()),
+                Some(null_doc.id),
+                Some(Some("tpl-bad-desc".into())),
+                false,
+            )
+            .await
+            .is_err()
+        );
+
         runtime.shutdown().await.unwrap();
     }
 
