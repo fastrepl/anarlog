@@ -195,6 +195,7 @@ async fn uses_hosted_llm(
 struct Snapshot {
     values: BTreeMap<String, String>,
     parsed: BTreeMap<String, Value>,
+    legacy: Value,
 }
 
 fn failure(message: impl ToString) -> ServiceError {
@@ -273,11 +274,32 @@ impl Snapshot {
             .to_owned()
     }
 
-    fn has_stored_api_key(&self, kind: ProviderKind, provider: &str) -> bool {
-        self.parsed
+    /// Matches `Preferences::provider` / `read_stored_credential`: dedicated `ai_provider:` row
+    /// takes precedence over `legacy_settings_document.ai.<kind>.<provider>`.
+    fn provider_config_value(&self, kind: ProviderKind, provider: &str) -> Option<&Value> {
+        if let Some(row) = self
+            .parsed
             .get(&format!("ai_provider:{}:{provider}", kind.key()))
+        {
+            return Some(row);
+        }
+        self.legacy
+            .get("ai")
+            .and_then(|ai| ai.get(kind.key()))
+            .and_then(|section| section.get(provider))
+            .filter(|value| value.is_object())
+    }
+
+    fn provider_api_key(&self, kind: ProviderKind, provider: &str) -> Option<String> {
+        self.provider_config_value(kind, provider)
             .and_then(|value| value["api_key"].as_str())
-            .is_some_and(|key| !key.trim().is_empty())
+            .map(str::trim)
+            .filter(|key| !key.is_empty())
+            .map(str::to_owned)
+    }
+
+    fn has_stored_api_key(&self, kind: ProviderKind, provider: &str) -> bool {
+        self.provider_api_key(kind, provider).is_some()
     }
 
     fn statements(
@@ -516,10 +538,14 @@ enum ConnectPhase {
     },
     /// Keyring and database commit has started; cancellation is no longer safe.
     Saving,
+    /// Restoring the prior settings row after a failed credential save left settings dirty.
+    Repairing,
     /// An issued credential could not finish saving locally; retrying saves it without
-    /// re-exchanging the authorization code, and cancelling discards the uncommitted credential.
+    /// re-exchanging the authorization code. When `settings_dirty` is true, rolling back the
+    /// settings row also failed, so the user must retry saving or explicitly restore settings.
     SaveRetry {
         pending: subscription::PendingSubscriptionSave,
+        settings_dirty: bool,
     },
 }
 
@@ -609,7 +635,7 @@ pub struct ProviderView {
 impl Drop for ProviderView {
     fn drop(&mut self) {
         if let Some(active) = self.subscription_connect.take()
-            && !matches!(active.phase, ConnectPhase::Saving)
+            && !matches!(active.phase, ConnectPhase::Saving | ConnectPhase::Repairing)
         {
             active.cancel.cancel();
         }
@@ -737,16 +763,29 @@ impl ProviderView {
     }
 
     fn is_subscription_saving(&self) -> bool {
-        self.subscription_connect
-            .as_ref()
-            .is_some_and(|active| matches!(active.phase, ConnectPhase::Saving))
+        self.subscription_connect.as_ref().is_some_and(|active| {
+            matches!(active.phase, ConnectPhase::Saving | ConnectPhase::Repairing)
+        })
+    }
+
+    fn has_dirty_subscription_settings(&self) -> bool {
+        self.subscription_connect.as_ref().is_some_and(|active| {
+            matches!(
+                active.phase,
+                ConnectPhase::Repairing
+                    | ConnectPhase::SaveRetry {
+                        settings_dirty: true,
+                        ..
+                    }
+            )
+        })
     }
 
     fn has_pending_subscription_save(&self) -> bool {
         self.subscription_connect.as_ref().is_some_and(|active| {
             matches!(
                 active.phase,
-                ConnectPhase::Saving | ConnectPhase::SaveRetry { .. }
+                ConnectPhase::Saving | ConnectPhase::Repairing | ConnectPhase::SaveRetry { .. }
             )
         })
     }
@@ -857,18 +896,36 @@ impl ProviderView {
         let reply = self.services.runtime.service(move |_| async move {
             let snapshot = runtime
                 .read(CancellationToken::new(), |services| async move {
-                    let rows = services.executor.execute("SELECT id,value_json FROM app_settings WHERE (id LIKE 'ai_provider:%' OR id IN ('current_stt_provider','current_stt_model','current_llm_provider','current_llm_model','current_llm_reasoning_effort')) AND length(CAST(value_json AS BLOB)) <= 524288 LIMIT 256".into(), vec![]).await.map_err(failure)?;
-                    let values: BTreeMap<String, String> = rows.iter().map(|row| Ok((row["id"].as_str().ok_or_else(|| failure("Invalid setting ID"))?.to_owned(), row["value_json"].as_str().ok_or_else(|| failure("Invalid setting value"))?.to_owned()))).collect::<Result<_>>()?;
-                    let parsed = values.iter().map(|(key, value)| Ok((key.clone(), serde_json::from_str(value).map_err(failure)?))).collect::<Result<_>>()?;
-                    Ok(Snapshot { values, parsed })
+                    let rows = services.executor.execute("SELECT id,value_json FROM app_settings WHERE (id LIKE 'ai_provider:%' OR id IN ('legacy_settings_document','current_stt_provider','current_stt_model','current_llm_provider','current_llm_model','current_llm_reasoning_effort')) AND length(CAST(value_json AS BLOB)) <= 524288 LIMIT 256".into(), vec![]).await.map_err(failure)?;
+                    let mut values = BTreeMap::new();
+                    let mut parsed = BTreeMap::new();
+                    let mut legacy = Value::Null;
+                    for row in &rows {
+                        let id = row["id"].as_str().ok_or_else(|| failure("Invalid setting ID"))?;
+                        let raw = row["value_json"]
+                            .as_str()
+                            .ok_or_else(|| failure("Invalid setting value"))?;
+                        if id == "legacy_settings_document" {
+                            legacy = serde_json::from_str(raw).unwrap_or(Value::Null);
+                        } else {
+                            let value = serde_json::from_str(raw).map_err(failure)?;
+                            values.insert(id.to_owned(), raw.to_owned());
+                            parsed.insert(id.to_owned(), value);
+                        }
+                    }
+                    Ok(Snapshot {
+                        values,
+                        parsed,
+                        legacy,
+                    })
                 })?
                 .receive()
                 .await?;
             let active_llm = snapshot.choice("current_llm_provider");
             let mut sub_states = std::collections::HashMap::new();
             for provider_id in SUBSCRIPTION_PROVIDERS {
-                let row_key = format!("ai_provider:llm:{provider_id}");
-                let has_row = snapshot.values.contains_key(&row_key);
+                let config = snapshot.provider_config_value(ProviderKind::Llm, provider_id);
+                let has_settings = config.is_some();
                 let keyring_read = secret_reader(ProviderKind::Llm, provider_id.to_owned()).await;
                 let keyring_secret = keyring_read
                     .as_ref()
@@ -877,7 +934,7 @@ impl ProviderView {
                     .map(str::trim)
                     .filter(|value| !value.is_empty())
                     .map(str::to_owned);
-                if !has_row && active_llm != provider_id {
+                if !has_settings && active_llm != provider_id {
                     let state = if keyring_secret.is_some()
                         || (keyring_read.is_err() && cleanup_providers.contains(&provider_id))
                     {
@@ -888,14 +945,12 @@ impl ProviderView {
                     sub_states.insert(provider_id, state);
                     continue;
                 }
-                let row_key_value = snapshot
-                    .parsed
-                    .get(&row_key)
+                let settings_key_value = config
                     .and_then(|value| value["api_key"].as_str())
                     .map(str::trim)
                     .filter(|key| !key.is_empty())
                     .map(str::to_owned);
-                let raw_secret = keyring_secret.or(row_key_value);
+                let raw_secret = keyring_secret.or(settings_key_value);
                 let state = match raw_secret {
                     None => SubscriptionStatus::Disconnected,
                     Some(secret) if provider_id == "kimi_code" => {
@@ -1005,11 +1060,7 @@ impl ProviderView {
     fn stored_base(&self, provider: &str) -> String {
         self.snapshot
             .as_ref()
-            .and_then(|snapshot| {
-                snapshot
-                    .parsed
-                    .get(&format!("ai_provider:{}:{provider}", self.kind.key()))
-            })
+            .and_then(|snapshot| snapshot.provider_config_value(self.kind, provider))
             .and_then(|value| value["base_url"].as_str())
             .filter(|base| !base.is_empty())
             .map(str::to_owned)
@@ -1270,25 +1321,10 @@ impl ProviderView {
         } else {
             self.stored_base(&provider)
         };
-        let key_marker = self
+        let saved_api_key = self
             .snapshot
             .as_ref()
-            .and_then(|snapshot| {
-                snapshot
-                    .values
-                    .get(&format!("ai_provider:{}:{provider}", kind.key()))
-            })
-            .cloned()
-            .unwrap_or_default();
-        let saved_api_key = serde_json::from_str::<Value>(&key_marker)
-            .ok()
-            .and_then(|row| {
-                row["api_key"]
-                    .as_str()
-                    .map(str::trim)
-                    .filter(|key| !key.is_empty())
-                    .map(str::to_owned)
-            });
+            .and_then(|snapshot| snapshot.provider_api_key(kind, &provider));
         let signature = self.discovery_signature(&provider, cx);
         if let Some(existing) = self.fetched_models.get(&(kind, provider.clone()))
             && !force
@@ -1718,7 +1754,7 @@ impl ProviderView {
     }
 
     fn cancel_subscription_connect(&mut self, cx: &mut Context<Self>) {
-        if self.is_subscription_saving() {
+        if self.is_subscription_saving() || self.has_dirty_subscription_settings() {
             return;
         }
         if let Some(active) = self.subscription_connect.take() {
@@ -2134,8 +2170,10 @@ impl ProviderView {
             ConnectPhase::SaveRetry { .. } => {
                 self.retry_subscription_save(cx);
             }
-            ConnectPhase::Starting | ConnectPhase::AwaitingDevice { .. } | ConnectPhase::Saving => {
-            }
+            ConnectPhase::Starting
+            | ConnectPhase::AwaitingDevice { .. }
+            | ConnectPhase::Saving
+            | ConnectPhase::Repairing => {}
         }
     }
 
@@ -2146,11 +2184,101 @@ impl ProviderView {
         let provider_id = active.provider_id;
         let generation = active.generation;
         let current = std::mem::replace(&mut active.phase, ConnectPhase::Starting);
-        let ConnectPhase::SaveRetry { pending } = current else {
+        let ConnectPhase::SaveRetry { pending, .. } = current else {
             active.phase = current;
             return;
         };
         self.commit_pending_subscription_save(provider_id, pending, generation, cx);
+    }
+
+    fn repair_subscription_settings(&mut self, cx: &mut Context<Self>) {
+        let Some(active) = self.subscription_connect.as_mut() else {
+            return;
+        };
+        let provider_id = active.provider_id;
+        let generation = active.generation;
+        let current = std::mem::replace(&mut active.phase, ConnectPhase::Starting);
+        let ConnectPhase::SaveRetry {
+            pending,
+            settings_dirty: true,
+        } = current
+        else {
+            active.phase = current;
+            return;
+        };
+        active.phase = ConnectPhase::Repairing;
+        active.error = None;
+        cx.notify();
+
+        let services = self.services.clone();
+        let pending_fallback = pending.clone();
+        let reply = self.services.runtime.service(move |_| async move {
+            Ok(
+                subscription::rollback_dirty_subscription_settings(&services, provider_id, pending)
+                    .await,
+            )
+        });
+        cx.spawn(async move |this, cx| {
+            let result = match reply {
+                Ok(reply) => match reply.receive().await {
+                    Ok(outcome) => outcome,
+                    Err(error) => Err(subscription::SaveCredentialError {
+                        error,
+                        pending: pending_fallback,
+                        settings_dirty: true,
+                    }),
+                },
+                Err(error) => Err(subscription::SaveCredentialError {
+                    error,
+                    pending: pending_fallback,
+                    settings_dirty: true,
+                }),
+            };
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(()) => {
+                        if this
+                            .subscription_connect
+                            .as_ref()
+                            .is_some_and(|active| active.generation == generation)
+                        {
+                            if let Some(active) = this.subscription_connect.take() {
+                                active.cancel.cancel();
+                            }
+                            this.subscription_input
+                                .update(cx, |input, cx| input.set_text(String::new(), cx));
+                            this.subscription_secret_input
+                                .update(cx, |input, cx| input.set_text(String::new(), cx));
+                        }
+                        this.bump_subscription_state_epoch(provider_id);
+                        this.fetched_models
+                            .remove(&(ProviderKind::Llm, provider_id.to_owned()));
+                        let name = subscription::provider_display_name(provider_id);
+                        this.status = format!("Restored previous {name} settings.");
+                        this.reload(ReloadRestore::PreserveDirtyCard, cx);
+                    }
+                    Err(subscription::SaveCredentialError {
+                        error,
+                        pending,
+                        settings_dirty,
+                    }) => {
+                        if let Some(active) = this.subscription_connect.as_mut()
+                            && active.generation == generation
+                        {
+                            active.phase = ConnectPhase::SaveRetry {
+                                pending,
+                                settings_dirty,
+                            };
+                            active.error = Some(error.to_string());
+                        } else {
+                            this.status = error.to_string();
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn complete_code_connect(
@@ -2266,10 +2394,11 @@ impl ProviderView {
         };
         if active.generation != generation
             || active.cancel.is_cancelled()
-            || matches!(active.phase, ConnectPhase::Saving)
+            || matches!(active.phase, ConnectPhase::Saving | ConnectPhase::Repairing)
         {
             return;
         }
+        let started_dirty = pending.settings_dirty();
         active.phase = ConnectPhase::Saving;
         active.error = None;
         let cancel = active.cancel.clone();
@@ -2292,11 +2421,13 @@ impl ProviderView {
                     Ok(outcome) => outcome,
                     Err(error) => Err(subscription::SaveCredentialError {
                         error,
+                        settings_dirty: pending_fallback.settings_dirty(),
                         pending: pending_fallback,
                     }),
                 },
                 Err(error) => Err(subscription::SaveCredentialError {
                     error,
+                    settings_dirty: pending_fallback.settings_dirty(),
                     pending: pending_fallback,
                 }),
             };
@@ -2319,6 +2450,11 @@ impl ProviderView {
                         this.subscription_states
                             .insert(provider_id, SubscriptionStatus::Connected);
                         this.bump_subscription_state_epoch(provider_id);
+                        let rev = this
+                            .secret_revisions
+                            .entry((ProviderKind::Llm, provider_id.to_owned()))
+                            .or_insert(0);
+                        *rev = rev.wrapping_add(1);
                         this.fetched_models
                             .remove(&(ProviderKind::Llm, provider_id.to_owned()));
                         let name = subscription::provider_display_name(provider_id);
@@ -2340,6 +2476,7 @@ impl ProviderView {
                 }
                 Err(subscription::SaveCredentialError {
                     error: ServiceError::Cancelled,
+                    settings_dirty: false,
                     ..
                 }) => {
                     let _ = this.update(cx, |this, cx| {
@@ -2354,18 +2491,35 @@ impl ProviderView {
                             this.subscription_secret_input
                                 .update(cx, |input, cx| input.set_text(String::new(), cx));
                         }
+                        if started_dirty {
+                            this.bump_subscription_state_epoch(provider_id);
+                            this.reload(ReloadRestore::PreserveDirtyCard, cx);
+                        }
                         cx.notify();
                     });
                 }
-                Err(subscription::SaveCredentialError { error, pending }) => {
+                Err(subscription::SaveCredentialError {
+                    error,
+                    pending,
+                    settings_dirty,
+                }) => {
                     let _ = this.update(cx, |this, cx| {
                         if let Some(active) = this.subscription_connect.as_mut()
                             && active.generation == generation
                         {
-                            active.phase = ConnectPhase::SaveRetry { pending };
+                            active.phase = ConnectPhase::SaveRetry {
+                                pending,
+                                settings_dirty,
+                            };
                             active.error = Some(error.to_string());
                         } else {
                             this.status = error.to_string();
+                        }
+                        if settings_dirty || started_dirty {
+                            this.bump_subscription_state_epoch(provider_id);
+                            this.fetched_models
+                                .remove(&(ProviderKind::Llm, provider_id.to_owned()));
+                            this.reload(ReloadRestore::PreserveDirtyCard, cx);
                         }
                         cx.notify();
                     });
@@ -2376,7 +2530,7 @@ impl ProviderView {
     }
 
     fn disconnect_subscription(&mut self, provider_id: &'static str, cx: &mut Context<Self>) {
-        if self.operation.is_some() || self.is_subscription_saving() {
+        if self.operation.is_some() || self.has_pending_subscription_save() {
             return;
         }
         if self
@@ -2638,7 +2792,7 @@ impl ProviderView {
                                 .line_height(px(16.))
                                 .text_color(colors.foreground)
                                 .child(format!(
-                                    "{name} was removed from settings, but its saved credential is still in secure storage. Retry Disconnect to remove it, or connect again."
+                                    "{name} was removed from settings, but its saved credential is still in secure storage. Clear the saved credential to finish disconnecting, or connect again."
                                 )),
                         )
                         .child(
@@ -2658,7 +2812,7 @@ impl ProviderView {
                                 ))
                                 .child(destructive_ghost_button(
                                     SharedString::from(format!("subscription-disconnect-{id}")),
-                                    "Disconnect",
+                                    "Clear saved credential",
                                     can_mutate,
                                     colors,
                                     Some(Box::new(cx.listener(move |this, _, _, cx| {
@@ -3148,11 +3302,35 @@ impl ProviderView {
                             None,
                         )),
                 ),
-            ConnectPhase::SaveRetry { .. } => container
+            ConnectPhase::Repairing => container
                 .child(controls::description(
-                    format!(
-                        "{name} sign-in succeeded, but saving credentials failed. Retry saving without signing in again, or cancel."
-                    ),
+                    format!("Restoring previous {name} settings…"),
+                    colors,
+                ))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(outline_pill_button(
+                            SharedString::from(format!("subscription-repair-{id}")),
+                            "Restoring…",
+                            false,
+                            colors,
+                            None,
+                        )),
+                ),
+            ConnectPhase::SaveRetry { settings_dirty, .. } => container
+                .child(controls::description(
+                    if *settings_dirty {
+                        format!(
+                            "{name} sign-in succeeded, but saving credentials to secure storage failed and previous settings could not be restored automatically. Retry saving, or restore previous settings."
+                        )
+                    } else {
+                        format!(
+                            "{name} sign-in succeeded, but saving credentials failed. Retry saving without signing in again, or cancel."
+                        )
+                    },
                     colors,
                 ))
                 .when_some(flow.error.clone(), |view, err| {
@@ -3167,6 +3345,7 @@ impl ProviderView {
                 .child(
                     div()
                         .flex()
+                        .flex_wrap()
                         .items_center()
                         .gap_2()
                         .child(primary_pill_button(
@@ -3178,15 +3357,28 @@ impl ProviderView {
                                 this.retry_subscription_save(cx);
                             }))),
                         ))
-                        .child(ghost_pill_button(
-                            SharedString::from(format!("subscription-cancel-{id}")),
-                            "Cancel",
-                            true,
-                            colors,
-                            Some(Box::new(cx.listener(|this, _, _, cx| {
-                                this.cancel_subscription_connect(cx);
-                            }))),
-                        )),
+                        .when(*settings_dirty, |row| {
+                            row.child(outline_pill_button(
+                                SharedString::from(format!("subscription-repair-{id}")),
+                                "Restore previous settings",
+                                true,
+                                colors,
+                                Some(Box::new(cx.listener(|this, _, _, cx| {
+                                    this.repair_subscription_settings(cx);
+                                }))),
+                            ))
+                        })
+                        .when(!*settings_dirty, |row| {
+                            row.child(ghost_pill_button(
+                                SharedString::from(format!("subscription-cancel-{id}")),
+                                "Cancel",
+                                true,
+                                colors,
+                                Some(Box::new(cx.listener(|this, _, _, cx| {
+                                    this.cancel_subscription_connect(cx);
+                                }))),
+                            ))
+                        }),
                 ),
         }
     }
@@ -3312,6 +3504,7 @@ impl ProviderView {
         };
         let sub_connected = matches!(sub_status, Some(SubscriptionStatus::Connected));
         let sub_needs_reauth = matches!(sub_status, Some(SubscriptionStatus::NeedsReauth(_)));
+        let sub_cleanup_required = matches!(sub_status, Some(SubscriptionStatus::CleanupRequired));
         let ready = if info.subscription {
             sub_connected
         } else {
@@ -3322,7 +3515,7 @@ impl ProviderView {
             .id(SharedString::from(format!("provider-card-{id}")))
             .rounded(radius::LG)
             .border_2()
-            .border_color(if sub_needs_reauth {
+            .border_color(if sub_needs_reauth || sub_cleanup_required {
                 colors.destructive.opacity(0.5)
             } else {
                 colors.border
@@ -3378,6 +3571,18 @@ impl ProviderView {
                                 .text_xs()
                                 .text_color(colors.destructive)
                                 .child("Reconnect"),
+                        )
+                    })
+                    .when(sub_cleanup_required && !sub_needs_reauth, |view| {
+                        view.child(
+                            div()
+                                .px_2()
+                                .rounded(radius::FULL)
+                                .border_1()
+                                .border_color(colors.destructive.opacity(0.5))
+                                .text_xs()
+                                .text_color(colors.destructive)
+                                .child("Cleanup required"),
                         )
                     })
                     .when(sub_connected && !sub_needs_reauth, |view| {
@@ -3950,6 +4155,20 @@ impl Render for ProviderView {
             })
             .collect::<Vec<_>>();
         let empty = cards.is_empty();
+        let reauth_banner = (self.kind == ProviderKind::Llm)
+            .then(|| subscription_info(&provider))
+            .flatten()
+            .and_then(|info| match self.subscription_state(info.id) {
+                SubscriptionStatus::NeedsReauth(reason) => Some((info.id, reason)),
+                _ => None,
+            });
+        let standalone_flow = (self.kind == ProviderKind::Llm)
+            .then_some(self.subscription_connect.as_ref())
+            .flatten()
+            .filter(|flow| {
+                reauth_banner.as_ref().map(|(id, _)| *id) != Some(flow.provider_id)
+                    && !self.subscription_card_visible_and_expanded(flow.provider_id, cx)
+            });
         let heading = |text: &'static str| {
             div()
                 .text_base()
@@ -4042,18 +4261,12 @@ impl Render for ProviderView {
                             .child(div().text_color(colors.muted_foreground).child("/"))
                             .child(self.model_select(&provider, &colors, window, cx)),
                     )
-                    .when_some(
-                        (self.kind == ProviderKind::Llm)
-                            .then(|| subscription_info(&provider))
-                            .flatten()
-                            .and_then(|info| match self.subscription_state(info.id) {
-                                SubscriptionStatus::NeedsReauth(reason) => Some((info.id, reason)),
-                                _ => None,
-                            }),
-                        |view, (provider_id, reason)| {
-                            view.child(self.render_reauth_banner(provider_id, &reason, &colors, cx))
-                        },
-                    )
+                    .when_some(reauth_banner, |view, (provider_id, reason)| {
+                        view.child(self.render_reauth_banner(provider_id, &reason, &colors, cx))
+                    })
+                    .when_some(standalone_flow, |view, flow| {
+                        view.child(self.render_connect_flow(flow, &colors, cx))
+                    })
                     .when(
                         self.kind == ProviderKind::Llm
                             && !provider.is_empty()
@@ -7508,6 +7721,526 @@ mod tests {
             fixture.settle(cx);
             assert_eq!(fixture.setting("current_llm_model").unwrap(), manual_model);
         }
+
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn failed_save_rollback_keeps_recovery_action_and_blocks_cancel_until_repaired(
+        cx: &mut TestAppContext,
+    ) {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = desktop_runtime::RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+
+        let keyring: Arc<
+            std::sync::Mutex<std::collections::HashMap<(ProviderKind, String), String>>,
+        > = Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
+        let fail_writes = Arc::new(AtomicBool::new(true));
+        let services = ProviderServices {
+            runtime: runtime.clone(),
+            api_url: String::new(),
+            device_fingerprint: String::new(),
+            cloud: Arc::new(|| Box::pin(async { Err(ServiceError::Closed) })),
+            local: Arc::new(|_| Box::pin(async { Err(ServiceError::Closed) })),
+            on_device: Arc::new(|| Box::pin(async { Default::default() })),
+            secret: {
+                let keyring = keyring.clone();
+                Arc::new(move |kind, provider| {
+                    let keyring = keyring.clone();
+                    Box::pin(
+                        async move { Ok(keyring.lock().unwrap().get(&(kind, provider)).cloned()) },
+                    )
+                })
+            },
+            secret_write: {
+                let keyring = keyring.clone();
+                let fail_writes = fail_writes.clone();
+                Arc::new(move |kind, provider, value| {
+                    let keyring = keyring.clone();
+                    let fail_writes = fail_writes.clone();
+                    Box::pin(async move {
+                        if fail_writes.load(Ordering::SeqCst) {
+                            return Err(failure("simulated keyring write failure"));
+                        }
+                        let mut map = keyring.lock().unwrap();
+                        if value.is_empty() {
+                            map.remove(&(kind, provider));
+                        } else {
+                            map.insert((kind, provider), value);
+                        }
+                        Ok(())
+                    })
+                })
+            },
+            subscription_coordinator: Default::default(),
+        };
+
+        let legacy_cred = subscription::serialize(&subscription::Credential {
+            kind: "oauth".into(),
+            refresh: "legacy-refresh".into(),
+            access: "legacy-access".into(),
+            expires: 4_102_444_800_000,
+            account_id: Some("acct_legacy".into()),
+            reauth_required: None,
+        })
+        .unwrap();
+        let new_cred = subscription::serialize(&subscription::Credential {
+            kind: "oauth".into(),
+            refresh: "new-refresh".into(),
+            access: "new-access".into(),
+            expires: 4_102_444_800_000,
+            account_id: Some("acct_new".into()),
+            reauth_required: None,
+        })
+        .unwrap();
+        let legacy_doc = json!({
+            "ai": {
+                "llm": {
+                    "chatgpt": {
+                        "type": "llm",
+                        "base_url": "https://api.openai.com/v1",
+                        "api_key": legacy_cred
+                    }
+                }
+            }
+        });
+        futures::executor::block_on(
+            runtime
+                .submit(move |runtime_services| async move {
+                    runtime_services
+                        .executor
+                        .execute_transaction(vec![TransactionStatement {
+                            sql: "INSERT OR REPLACE INTO app_settings (id,value_json,updated_at) VALUES (?1,?2,strftime('%Y-%m-%dT%H:%M:%fZ','now'))".into(),
+                            params: vec![
+                                json!("legacy_settings_document"),
+                                json!(legacy_doc.to_string()),
+                            ],
+                            expected_rows_affected: Some(1),
+                        }])
+                        .await
+                        .map_err(failure)?;
+                    Ok(())
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+
+        let view = cx.new(|cx| ProviderView::new(services.clone(), cx));
+        let settle = |view: &Entity<ProviderView>, cx: &mut TestAppContext| {
+            for _ in 0..400 {
+                cx.run_until_parked();
+                if view.read_with(cx, |view, _| {
+                    view.snapshot.is_some()
+                        && view.operation.is_none()
+                        && view.pending_reload.is_none()
+                        && !view.queued
+                        && view.on_device.is_some()
+                        && !view.on_device_loading
+                }) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            panic!("provider view did not settle");
+        };
+        let wait_save_retry = |view: &Entity<ProviderView>, cx: &mut TestAppContext| {
+            for _ in 0..400 {
+                cx.run_until_parked();
+                if view.read_with(cx, |view, _| {
+                    matches!(
+                        view.subscription_connect
+                            .as_ref()
+                            .map(|active| &active.phase),
+                        Some(ConnectPhase::SaveRetry { .. })
+                    )
+                }) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            panic!("expected ConnectPhase::SaveRetry");
+        };
+
+        settle(&view, cx);
+        view.update(cx, |view, cx| {
+            view.chatgpt_callback_port = 0;
+            view.select_kind(ProviderKind::Llm, cx);
+        });
+        assert_eq!(
+            view.read_with(cx, |view, _| view.subscription_state("chatgpt")),
+            SubscriptionStatus::Connected
+        );
+
+        // 1. Keyring failure + failed DB rollback leaves settings_dirty=true and blocks Cancel.
+        futures::executor::block_on(
+            runtime
+                .submit(|runtime_services| async move {
+                    runtime_services
+                        .executor
+                        .execute(
+                            "CREATE TRIGGER fail_chatgpt_rollback BEFORE DELETE ON app_settings WHEN OLD.id = 'ai_provider:llm:chatgpt' BEGIN SELECT RAISE(ABORT, 'simulated rollback failure'); END".into(),
+                            vec![],
+                        )
+                        .await
+                        .map_err(failure)?;
+                    Ok(())
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+
+        view.update(cx, |view, cx| {
+            view.start_subscription_connect("chatgpt", cx);
+            let generation = view.subscription_connect.as_ref().unwrap().generation;
+            view.commit_pending_subscription_save(
+                "chatgpt",
+                subscription::PendingSubscriptionSave::new(
+                    new_cred.clone(),
+                    "https://api.openai.com/v1".into(),
+                ),
+                generation,
+                cx,
+            );
+        });
+        wait_save_retry(&view, cx);
+        settle(&view, cx);
+        view.read_with(cx, |view, cx| {
+            let active = view.subscription_connect.as_ref().unwrap();
+            assert!(matches!(
+                active.phase,
+                ConnectPhase::SaveRetry {
+                    settings_dirty: true,
+                    ..
+                }
+            ));
+            let err = active.error.as_deref().unwrap_or_default();
+            assert!(err.contains("simulated keyring write failure"), "{err}");
+            assert!(err.contains("simulated rollback failure"), "{err}");
+            assert!(view.has_unsaved(cx));
+            assert!(view.has_dirty_subscription_settings());
+            assert_eq!(
+                view.subscription_state("chatgpt"),
+                SubscriptionStatus::Disconnected,
+                "reload after dirty rollback failure must reflect the shadowing empty dedicated row"
+            );
+        });
+
+        // Cancel must NOT silently discard the recovery flow while settings are dirty.
+        view.update(cx, |view, cx| {
+            view.cancel_subscription_connect(cx);
+        });
+        view.read_with(cx, |view, _| {
+            assert!(
+                matches!(
+                    view.subscription_connect
+                        .as_ref()
+                        .map(|active| &active.phase),
+                    Some(ConnectPhase::SaveRetry {
+                        settings_dirty: true,
+                        ..
+                    })
+                ),
+                "Cancel must not dismiss SaveRetry while settings rollback failed"
+            );
+        });
+
+        // Repairing while DB delete still fails retains the dirty SaveRetry state and error.
+        view.update(cx, |view, cx| {
+            view.repair_subscription_settings(cx);
+        });
+        wait_save_retry(&view, cx);
+        view.read_with(cx, |view, _| {
+            let active = view.subscription_connect.as_ref().unwrap();
+            assert!(matches!(
+                active.phase,
+                ConnectPhase::SaveRetry {
+                    settings_dirty: true,
+                    ..
+                }
+            ));
+            assert!(
+                active
+                    .error
+                    .as_deref()
+                    .is_some_and(|err| err.contains("simulated rollback failure"))
+            );
+        });
+
+        // Once DB delete recovers, repairing deletes the shadowing row and restores legacy Connected.
+        futures::executor::block_on(
+            runtime
+                .submit(|runtime_services| async move {
+                    runtime_services
+                        .executor
+                        .execute(
+                            "DROP TRIGGER IF EXISTS fail_chatgpt_rollback".into(),
+                            vec![],
+                        )
+                        .await
+                        .map_err(failure)?;
+                    Ok(())
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        view.update(cx, |view, cx| {
+            view.repair_subscription_settings(cx);
+        });
+        for _ in 0..400 {
+            cx.run_until_parked();
+            if view.read_with(cx, |view, _| {
+                view.subscription_connect.is_none()
+                    && view.subscription_state("chatgpt") == SubscriptionStatus::Connected
+            }) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        settle(&view, cx);
+        view.read_with(cx, |view, cx| {
+            assert!(view.subscription_connect.is_none());
+            assert!(!view.has_unsaved(cx));
+            assert_eq!(
+                view.subscription_state("chatgpt"),
+                SubscriptionStatus::Connected,
+                "repairing settings must unshadow legacy_settings_document and restore Connected"
+            );
+            assert!(
+                view.status.contains("Restored previous ChatGPT settings"),
+                "{}",
+                view.status
+            );
+        });
+
+        // 2. Normal keyring failure when DB rollback succeeds sets settings_dirty=false and allows Cancel / Retry.
+        view.update(cx, |view, cx| {
+            view.start_subscription_connect("chatgpt", cx);
+            let generation = view.subscription_connect.as_ref().unwrap().generation;
+            view.commit_pending_subscription_save(
+                "chatgpt",
+                subscription::PendingSubscriptionSave::new(
+                    new_cred.clone(),
+                    "https://api.openai.com/v1".into(),
+                ),
+                generation,
+                cx,
+            );
+        });
+        wait_save_retry(&view, cx);
+        view.read_with(cx, |view, _| {
+            assert!(matches!(
+                view.subscription_connect
+                    .as_ref()
+                    .map(|active| &active.phase),
+                Some(ConnectPhase::SaveRetry {
+                    settings_dirty: false,
+                    ..
+                })
+            ));
+            assert_eq!(
+                view.subscription_state("chatgpt"),
+                SubscriptionStatus::Connected
+            );
+        });
+        view.update(cx, |view, cx| {
+            view.cancel_subscription_connect(cx);
+        });
+        view.read_with(cx, |view, _| {
+            assert!(
+                view.subscription_connect.is_none(),
+                "Cancel remains allowed when settings rollback succeeded"
+            );
+        });
+
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn reload_detects_legacy_only_subscription_status_and_keeps_keyring_only_cleanup_required(
+        cx: &mut TestAppContext,
+    ) {
+        let fixture = fixture(cx);
+        let valid_chatgpt = subscription::serialize(&subscription::Credential {
+            kind: "oauth".into(),
+            refresh: "legacy-cgpt-refresh".into(),
+            access: "legacy-cgpt-access".into(),
+            expires: 4_102_444_800_000,
+            account_id: Some("acct_legacy".into()),
+            reauth_required: None,
+        })
+        .unwrap();
+        let reauth_claude = subscription::serialize(&subscription::Credential {
+            kind: "oauth".into(),
+            refresh: "legacy-claude-refresh".into(),
+            access: String::new(),
+            expires: 0,
+            account_id: None,
+            reauth_required: Some("Token revoked".into()),
+        })
+        .unwrap();
+        let copilot_keyring_only = subscription::serialize(&subscription::Credential {
+            kind: "oauth".into(),
+            refresh: "gho_orphaned".into(),
+            access: "copilot-orphaned".into(),
+            expires: 4_102_444_800_000,
+            account_id: None,
+            reauth_required: None,
+        })
+        .unwrap();
+
+        let legacy_doc = json!({
+            "ai": {
+                "llm": {
+                    "chatgpt": {
+                        "type": "llm",
+                        "base_url": "https://api.openai.com/v1",
+                        "api_key": valid_chatgpt
+                    },
+                    "claude": {
+                        "type": "llm",
+                        "base_url": "https://api.anthropic.com/v1",
+                        "api_key": reauth_claude
+                    },
+                    "kimi_code": {
+                        "type": "llm",
+                        "base_url": "https://api.kimi.com/coding/v1",
+                        "api_key": "sk-legacy-kimi"
+                    }
+                }
+            }
+        });
+        futures::executor::block_on(
+            fixture
+                .runtime
+                .submit(move |runtime_services| async move {
+                    runtime_services
+                        .executor
+                        .execute_transaction(vec![TransactionStatement {
+                            sql: "INSERT OR REPLACE INTO app_settings (id,value_json,updated_at) VALUES (?1,?2,strftime('%Y-%m-%dT%H:%M:%fZ','now'))".into(),
+                            params: vec![
+                                json!("legacy_settings_document"),
+                                json!(legacy_doc.to_string()),
+                            ],
+                            expected_rows_affected: Some(1),
+                        }])
+                        .await
+                        .map_err(failure)?;
+                    Ok(())
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        // Seed a keyring-only leftover credential for GitHub Copilot with no settings row or legacy entry.
+        futures::executor::block_on((fixture.services.secret_write)(
+            ProviderKind::Llm,
+            "github_copilot".into(),
+            copilot_keyring_only,
+        ))
+        .unwrap();
+
+        fixture.view.update(cx, |view, cx| {
+            view.select_kind(ProviderKind::Llm, cx);
+            view.reload(ReloadRestore::All, cx);
+        });
+        fixture.settle(cx);
+
+        fixture.view.read_with(cx, |view, _| {
+            assert_eq!(
+                view.subscription_state("chatgpt"),
+                SubscriptionStatus::Connected,
+                "legacy-only valid OAuth credential must report Connected on reload"
+            );
+            assert_eq!(
+                view.subscription_state("claude"),
+                SubscriptionStatus::NeedsReauth("Token revoked".into()),
+                "legacy-only revoked OAuth credential must report NeedsReauth on reload"
+            );
+            assert_eq!(
+                view.subscription_state("kimi_code"),
+                SubscriptionStatus::Connected,
+                "legacy-only Kimi Code key must report Connected on reload"
+            );
+            assert_eq!(
+                view.subscription_state("github_copilot"),
+                SubscriptionStatus::CleanupRequired,
+                "keyring-only credential with no matching settings must stay CleanupRequired"
+            );
+            assert_eq!(
+                view.subscription_state("grok"),
+                SubscriptionStatus::Disconnected
+            );
+        });
+
+        // Disconnecting a legacy-only subscription scrubs legacy_settings_document and marks Disconnected.
+        fixture.view.update(cx, |view, cx| {
+            view.disconnect_subscription("chatgpt", cx);
+        });
+        fixture.settle(cx);
+        fixture.view.read_with(cx, |view, _| {
+            assert_eq!(
+                view.subscription_state("chatgpt"),
+                SubscriptionStatus::Disconnected
+            );
+            assert_eq!(
+                view.subscription_state("claude"),
+                SubscriptionStatus::NeedsReauth("Token revoked".into())
+            );
+            assert_eq!(
+                view.subscription_state("kimi_code"),
+                SubscriptionStatus::Connected
+            );
+        });
+
+        // Dedicated ai_provider row takes precedence over legacy_settings_document (matching config.rs).
+        futures::executor::block_on(
+            fixture
+                .runtime
+                .submit(|runtime_services| async move {
+                    runtime_services
+                        .executor
+                        .execute_transaction(vec![TransactionStatement {
+                            sql: "INSERT OR REPLACE INTO app_settings (id,value_json,updated_at) VALUES (?1,?2,strftime('%Y-%m-%dT%H:%M:%fZ','now'))".into(),
+                            params: vec![
+                                json!("ai_provider:llm:claude"),
+                                json!(json!({
+                                    "type": "llm",
+                                    "base_url": "https://api.anthropic.com/v1",
+                                    "api_key": ""
+                                })
+                                .to_string()),
+                            ],
+                            expected_rows_affected: Some(1),
+                        }])
+                        .await
+                        .map_err(failure)?;
+                    Ok(())
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        fixture.view.update(cx, |view, cx| {
+            view.reload(ReloadRestore::All, cx);
+        });
+        fixture.settle(cx);
+        fixture.view.read_with(cx, |view, _| {
+            assert_eq!(
+                view.subscription_state("claude"),
+                SubscriptionStatus::Disconnected,
+                "dedicated empty-key row must shadow legacy_settings_document consistently with config.rs"
+            );
+        });
 
         fixture.shutdown();
     }

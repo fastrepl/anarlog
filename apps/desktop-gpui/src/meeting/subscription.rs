@@ -906,11 +906,22 @@ async fn verify_refresh_commit(
 pub struct PendingSubscriptionSave {
     pub encoded: String,
     pub base_url: String,
+    /// Original raw `ai_provider:llm:<provider>` row JSON (`None` when absent) before an earlier
+    /// failed save modified settings and could not roll back.
+    prior_provider_row: Option<Option<String>>,
 }
 
 impl PendingSubscriptionSave {
     pub fn new(encoded: String, base_url: String) -> Self {
-        Self { encoded, base_url }
+        Self {
+            encoded,
+            base_url,
+            prior_provider_row: None,
+        }
+    }
+
+    pub fn settings_dirty(&self) -> bool {
+        self.prior_provider_row.is_some()
     }
 }
 
@@ -918,6 +929,10 @@ impl PendingSubscriptionSave {
 pub struct SaveCredentialError {
     pub error: ServiceError,
     pub pending: PendingSubscriptionSave,
+    /// `true` when `ai_provider:llm:<provider>` was written during commit and could not be rolled
+    /// back after `secret_write` failed or cancellation fired, leaving settings dirty until
+    /// retried or restored.
+    pub settings_dirty: bool,
 }
 
 #[derive(Debug)]
@@ -1004,7 +1019,7 @@ async fn restore_subscription_provider_row(
     services: &ProviderServices,
     provider: &str,
     prior_raw: Option<String>,
-) {
+) -> Result<()> {
     let key = format!("ai_provider:llm:{provider}");
     let statement = match prior_raw {
         Some(raw) => TransactionStatement {
@@ -1029,13 +1044,14 @@ async fn restore_subscription_provider_row(
         Ok(reply) => reply.receive().await,
         Err(error) => Err(error),
     };
-    if let Err(error) = result {
+    if let Err(error) = &result {
         tracing::warn!(
             %error,
             provider,
             "could not restore prior subscription settings row after keyring write failed"
         );
     }
+    result
 }
 
 async fn clear_subscription_provider_inline_key(
@@ -1085,30 +1101,36 @@ async fn clear_subscription_provider_inline_key(
 pub async fn commit_subscription_credential(
     services: &ProviderServices,
     provider: &str,
-    pending: PendingSubscriptionSave,
+    mut pending: PendingSubscriptionSave,
     cancel: &CancellationToken,
 ) -> std::result::Result<(), SaveCredentialError> {
     if cancel.is_cancelled() {
+        let settings_dirty = pending.settings_dirty();
         return Err(SaveCredentialError {
             error: ServiceError::Cancelled,
             pending,
+            settings_dirty,
         });
     }
     let coord = services.subscription_coordinator.provider(provider);
     let _mutation_lock = tokio::select! {
         biased;
         _ = cancel.cancelled() => {
+            let settings_dirty = pending.settings_dirty();
             return Err(SaveCredentialError {
                 error: ServiceError::Cancelled,
                 pending,
+                settings_dirty,
             });
         }
         guard = coord.mutation.lock() => guard,
     };
     if cancel.is_cancelled() {
+        let settings_dirty = pending.settings_dirty();
         return Err(SaveCredentialError {
             error: ServiceError::Cancelled,
             pending,
+            settings_dirty,
         });
     }
     // Persist the settings row first so the new credential never becomes readable in the live
@@ -1121,24 +1143,71 @@ pub async fn commit_subscription_credential(
     .await
     {
         Ok(prior_row) => prior_row,
-        Err(error) => return Err(SaveCredentialError { error, pending }),
+        Err(error) => {
+            let settings_dirty = pending.settings_dirty();
+            return Err(SaveCredentialError {
+                error,
+                pending,
+                settings_dirty,
+            });
+        }
     };
+    let rollback_target = pending.prior_provider_row.clone().unwrap_or(prior_row.raw);
     if cancel.is_cancelled() {
-        restore_subscription_provider_row(services, provider, prior_row.raw).await;
-        return Err(SaveCredentialError {
-            error: ServiceError::Cancelled,
-            pending,
-        });
+        return match restore_subscription_provider_row(services, provider, rollback_target.clone())
+            .await
+        {
+            Ok(()) => {
+                pending.prior_provider_row = None;
+                Err(SaveCredentialError {
+                    error: ServiceError::Cancelled,
+                    pending,
+                    settings_dirty: false,
+                })
+            }
+            Err(rollback_error) => {
+                pending.prior_provider_row = Some(rollback_target);
+                Err(SaveCredentialError {
+                    error: failure(format!(
+                        "{} sign-in was cancelled, but previous settings could not be restored ({rollback_error}).",
+                        provider_display_name(provider)
+                    )),
+                    pending,
+                    settings_dirty: true,
+                })
+            }
+        };
     }
-    if let Err(error) = (services.secret_write)(
+    if let Err(keyring_error) = (services.secret_write)(
         ProviderKind::Llm,
         provider.to_owned(),
         pending.encoded.clone(),
     )
     .await
     {
-        restore_subscription_provider_row(services, provider, prior_row.raw).await;
-        return Err(SaveCredentialError { error, pending });
+        return match restore_subscription_provider_row(services, provider, rollback_target.clone())
+            .await
+        {
+            Ok(()) => {
+                pending.prior_provider_row = None;
+                Err(SaveCredentialError {
+                    error: keyring_error,
+                    pending,
+                    settings_dirty: false,
+                })
+            }
+            Err(rollback_error) => {
+                pending.prior_provider_row = Some(rollback_target);
+                Err(SaveCredentialError {
+                    error: failure(format!(
+                        "Could not save {} credentials to secure storage ({keyring_error}), and could not restore previous settings ({rollback_error}).",
+                        provider_display_name(provider)
+                    )),
+                    pending,
+                    settings_dirty: true,
+                })
+            }
+        };
     }
     // Commit point: both the settings row and the keyring credential are now persisted, so
     // earlier refreshes are superseded.
@@ -1153,6 +1222,29 @@ pub async fn commit_subscription_credential(
         );
     }
     Ok(())
+}
+
+pub async fn rollback_dirty_subscription_settings(
+    services: &ProviderServices,
+    provider: &str,
+    pending: PendingSubscriptionSave,
+) -> std::result::Result<(), SaveCredentialError> {
+    let Some(prior_raw) = pending.prior_provider_row.clone() else {
+        return Ok(());
+    };
+    let coord = services.subscription_coordinator.provider(provider);
+    let _mutation_lock = coord.mutation.lock().await;
+    match restore_subscription_provider_row(services, provider, prior_raw).await {
+        Ok(()) => Ok(()),
+        Err(error) => Err(SaveCredentialError {
+            error: failure(format!(
+                "Could not restore previous {} settings ({error}).",
+                provider_display_name(provider)
+            )),
+            pending,
+            settings_dirty: true,
+        }),
+    }
 }
 
 pub async fn save_subscription_credential(
@@ -3045,6 +3137,8 @@ mod tests {
         )
         .await
         .unwrap_err();
+        assert!(!failed.settings_dirty);
+        assert!(!failed.pending.settings_dirty());
         assert!(failed.error.to_string().contains("simulated access denied"));
         let prefs = super::super::config::preferences(&runtime).await.unwrap();
         assert_eq!(
@@ -3668,6 +3762,306 @@ mod tests {
                 .await
                 .unwrap();
         assert_eq!(parse(&resolved).unwrap().access, "fresh-copilot-token");
+
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn commit_reports_dirty_settings_when_keyring_write_and_rollback_fail_and_recovers() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = desktop_runtime::RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+
+        let secrets: Arc<Mutex<HashMap<(ProviderKind, String), String>>> =
+            Arc::new(Mutex::new(HashMap::new()));
+        let fail_secret_writes = Arc::new(AtomicBool::new(true));
+        let services = ProviderServices {
+            runtime: runtime.clone(),
+            api_url: String::new(),
+            device_fingerprint: String::new(),
+            cloud: Arc::new(|| Box::pin(async { Err(ServiceError::Closed) })),
+            local: Arc::new(|_| Box::pin(async { Err(ServiceError::Closed) })),
+            on_device: Arc::new(|| Box::pin(async { Default::default() })),
+            secret: {
+                let secrets = secrets.clone();
+                Arc::new(move |kind, provider| {
+                    let secrets = secrets.clone();
+                    Box::pin(
+                        async move { Ok(secrets.lock().unwrap().get(&(kind, provider)).cloned()) },
+                    )
+                })
+            },
+            secret_write: {
+                let secrets = secrets.clone();
+                let fail_secret_writes = fail_secret_writes.clone();
+                Arc::new(move |kind, provider, value| {
+                    let secrets = secrets.clone();
+                    let fail_secret_writes = fail_secret_writes.clone();
+                    Box::pin(async move {
+                        if fail_secret_writes.load(Ordering::SeqCst) {
+                            return Err(failure("simulated keyring write failure"));
+                        }
+                        let mut map = secrets.lock().unwrap();
+                        if value.is_empty() {
+                            map.remove(&(kind, provider));
+                        } else {
+                            map.insert((kind, provider), value);
+                        }
+                        Ok(())
+                    })
+                })
+            },
+            subscription_coordinator: Default::default(),
+        };
+
+        let legacy_cred = serialize(&Credential {
+            kind: "oauth".into(),
+            refresh: "legacy-refresh".into(),
+            access: "legacy-access".into(),
+            expires: now_ms() + 3_600_000,
+            account_id: Some("acct_legacy".into()),
+            reauth_required: None,
+        })
+        .unwrap();
+        let replacement_cred = serialize(&Credential {
+            kind: "oauth".into(),
+            refresh: "new-refresh".into(),
+            access: "new-access".into(),
+            expires: now_ms() + 3_600_000,
+            account_id: Some("acct_new".into()),
+            reauth_required: None,
+        })
+        .unwrap();
+        let legacy_doc = json!({
+            "ai": {
+                "llm": {
+                    "chatgpt": {
+                        "type": "llm",
+                        "base_url": "https://api.openai.com/v1",
+                        "api_key": legacy_cred
+                    }
+                }
+            }
+        });
+        runtime
+            .submit(move |runtime_services| async move {
+                runtime_services
+                    .executor
+                    .execute_transaction(vec![TransactionStatement {
+                        sql: "INSERT OR REPLACE INTO app_settings (id,value_json,updated_at) VALUES (?1,?2,strftime('%Y-%m-%dT%H:%M:%fZ','now'))".into(),
+                        params: vec![
+                            json!("legacy_settings_document"),
+                            json!(legacy_doc.to_string()),
+                        ],
+                        expected_rows_affected: Some(1),
+                    }])
+                    .await
+                    .map_err(failure)?;
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+
+        // 1. Keyring failure with working DB rollback leaves settings clean and legacy readable.
+        let clean_err = commit_subscription_credential(
+            &services,
+            "chatgpt",
+            PendingSubscriptionSave::new(
+                replacement_cred.clone(),
+                "https://api.openai.com/v1".into(),
+            ),
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap_err();
+        assert!(!clean_err.settings_dirty);
+        assert!(!clean_err.pending.settings_dirty());
+        assert_eq!(
+            read_stored_credential(&services, "chatgpt")
+                .await
+                .unwrap()
+                .map(StoredCredential::into_credential)
+                .map(|c| c.access),
+            Some("legacy-access".into()),
+            "successful rollback must not shadow legacy_settings_document"
+        );
+
+        // 2. When DB rollback also fails, report settings_dirty = true with both failure causes.
+        runtime
+            .submit(|runtime_services| async move {
+                runtime_services
+                    .executor
+                    .execute(
+                        "CREATE TRIGGER fail_chatgpt_rollback BEFORE DELETE ON app_settings WHEN OLD.id = 'ai_provider:llm:chatgpt' BEGIN SELECT RAISE(ABORT, 'simulated rollback failure'); END".into(),
+                        vec![],
+                    )
+                    .await
+                    .map_err(failure)?;
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+
+        let dirty_err = commit_subscription_credential(
+            &services,
+            "chatgpt",
+            PendingSubscriptionSave::new(
+                replacement_cred.clone(),
+                "https://api.openai.com/v1".into(),
+            ),
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap_err();
+        assert!(dirty_err.settings_dirty);
+        assert!(dirty_err.pending.settings_dirty());
+        let msg = dirty_err.error.to_string();
+        assert!(msg.contains("simulated keyring write failure"), "{msg}");
+        assert!(msg.contains("simulated rollback failure"), "{msg}");
+        assert_eq!(
+            read_stored_credential(&services, "chatgpt").await.unwrap(),
+            None,
+            "unrolled-back dedicated row shadows legacy_settings_document until repaired"
+        );
+
+        // 3. Explicit rollback attempt while DB delete still fails retains pending dirty state.
+        let still_dirty =
+            rollback_dirty_subscription_settings(&services, "chatgpt", dirty_err.pending)
+                .await
+                .unwrap_err();
+        assert!(still_dirty.settings_dirty);
+        assert!(still_dirty.pending.settings_dirty());
+        assert!(
+            still_dirty
+                .error
+                .to_string()
+                .contains("simulated rollback failure")
+        );
+
+        // 4. Once DB delete works again, explicit rollback removes the shadowing row and unshadows legacy.
+        runtime
+            .submit(|runtime_services| async move {
+                runtime_services
+                    .executor
+                    .execute(
+                        "DROP TRIGGER IF EXISTS fail_chatgpt_rollback".into(),
+                        vec![],
+                    )
+                    .await
+                    .map_err(failure)?;
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        rollback_dirty_subscription_settings(&services, "chatgpt", still_dirty.pending)
+            .await
+            .unwrap();
+        assert_eq!(
+            read_stored_credential(&services, "chatgpt")
+                .await
+                .unwrap()
+                .map(StoredCredential::into_credential)
+                .map(|c| c.access),
+            Some("legacy-access".into()),
+            "repair rollback must delete the shadowing row and restore legacy credential access"
+        );
+
+        // 5. Retrying commit from a dirty state keeps the original pre-attempt-1 rollback target:
+        //    if keyring still fails after DB recovers, rollback deletes the row cleanly.
+        runtime
+            .submit(|runtime_services| async move {
+                runtime_services
+                    .executor
+                    .execute(
+                        "CREATE TRIGGER fail_chatgpt_rollback BEFORE DELETE ON app_settings WHEN OLD.id = 'ai_provider:llm:chatgpt' BEGIN SELECT RAISE(ABORT, 'simulated rollback failure'); END".into(),
+                        vec![],
+                    )
+                    .await
+                    .map_err(failure)?;
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        let dirty_again = commit_subscription_credential(
+            &services,
+            "chatgpt",
+            PendingSubscriptionSave::new(
+                replacement_cred.clone(),
+                "https://api.openai.com/v1".into(),
+            ),
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap_err();
+        assert!(dirty_again.settings_dirty);
+        runtime
+            .submit(|runtime_services| async move {
+                runtime_services
+                    .executor
+                    .execute(
+                        "DROP TRIGGER IF EXISTS fail_chatgpt_rollback".into(),
+                        vec![],
+                    )
+                    .await
+                    .map_err(failure)?;
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        let retried_clean = commit_subscription_credential(
+            &services,
+            "chatgpt",
+            dirty_again.pending,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            !retried_clean.settings_dirty,
+            "retrying commit after DB recovers must roll back to the original absent row"
+        );
+        assert_eq!(
+            read_stored_credential(&services, "chatgpt")
+                .await
+                .unwrap()
+                .map(StoredCredential::into_credential)
+                .map(|c| c.access),
+            Some("legacy-access".into())
+        );
+
+        // 6. Once keyring recovers, retrying commits the replacement credential cleanly.
+        fail_secret_writes.store(false, Ordering::SeqCst);
+        commit_subscription_credential(
+            &services,
+            "chatgpt",
+            retried_clean.pending,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            read_stored_credential(&services, "chatgpt")
+                .await
+                .unwrap()
+                .map(StoredCredential::into_credential)
+                .map(|c| c.access),
+            Some("new-access".into())
+        );
 
         runtime.shutdown().await.unwrap();
     }
