@@ -167,7 +167,8 @@ jobs:
           packages: platform-tools
       - name: Select the Android NDK
         run: |
-          sdkmanager "ndk;27.1.12297006"
+          # @sentry/react-native builds native code without setting ndkVersion, so AGP falls back to its default NDK (27.0.12077973).
+          sdkmanager "ndk;27.1.12297006" "ndk;27.0.12077973"
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.1.12297006" >> "$GITHUB_ENV"
       - if: github.event_name == 'workflow_dispatch'
         run: crates/cloudsync/scripts/rebuild-android.sh
