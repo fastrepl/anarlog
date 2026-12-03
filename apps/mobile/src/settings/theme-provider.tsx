@@ -21,6 +21,12 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   );
 }
 
+export function LightTheme({ children }: { children: ReactNode }) {
+  return (
+    <ThemeContext.Provider value="light">{children}</ThemeContext.Provider>
+  );
+}
+
 export function useAppColorScheme() {
   return useContext(ThemeContext);
 }
