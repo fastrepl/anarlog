@@ -145,6 +145,7 @@ fn apply_bearer_auth_to_protected_paths(doc: &mut utoipa::openapi::OpenApi) {
         }
 
         if path.starts_with("/calendar")
+            || path.starts_with("/crm")
             || path.starts_with("/mail")
             || path.starts_with("/ticket")
             || path.starts_with("/zoom")
@@ -341,6 +342,18 @@ mod tests {
             "/v1/meetings/{meeting_id}/export",
         ] {
             assert_security(doc.paths.paths.get(path).unwrap(), "get", "cloud_api_key");
+        }
+    }
+
+    #[test]
+    fn crm_paths_are_protected() {
+        let doc = super::openapi();
+        for path in [
+            "/crm/search-contacts",
+            "/crm/contact-context",
+            "/crm/log-note",
+        ] {
+            assert_bearer(doc.paths.paths.get(path).unwrap(), "post");
         }
     }
 

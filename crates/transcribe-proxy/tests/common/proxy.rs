@@ -3,13 +3,25 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::{
-    Json, Router, body::Bytes, extract::RawQuery, http::StatusCode, response::IntoResponse,
+    Json, Router,
+    body::Bytes,
+    extract::RawQuery,
+    http::{HeaderMap, StatusCode},
+    response::IntoResponse,
     routing::post,
 };
 use owhisper_client::Provider;
 use transcribe_proxy::{AnarlogRoutingConfig, SttProxyConfig};
 
 use super::MockServerHandle;
+
+const EXPECTED_ANARLOG_USER_AGENT: &str = "Anarlog";
+
+fn has_expected_user_agent(headers: &HeaderMap) -> bool {
+    headers
+        .get("user-agent")
+        .is_some_and(|value| value == EXPECTED_ANARLOG_USER_AGENT)
+}
 
 pub struct MockBatchUpstream {
     pub addr: SocketAddr,
@@ -49,9 +61,14 @@ pub async fn start_mock_batch_upstream() -> MockBatchUpstream {
 
     let app = Router::new().route(
         "/v1/listen",
-        post(move |query: RawQuery| {
+        post(move |headers: HeaderMap, query: RawQuery| {
             let captured_queries = captured_queries.clone();
             async move {
+                if !has_expected_user_agent(&headers) {
+                    return (StatusCode::FORBIDDEN, "missing or unexpected User-Agent")
+                        .into_response();
+                }
+
                 if let Ok(mut queries) = captured_queries.lock() {
                     queries.push(query.0.unwrap_or_default());
                 }
@@ -83,9 +100,14 @@ pub async fn start_mock_stereo_batch_upstream() -> MockBatchUpstream {
 
     let app = Router::new().route(
         "/v1/listen",
-        post(move |query: RawQuery, body: Bytes| {
+        post(move |headers: HeaderMap, query: RawQuery, body: Bytes| {
             let captured_queries = captured_queries.clone();
             async move {
+                if !has_expected_user_agent(&headers) {
+                    return (StatusCode::FORBIDDEN, "missing or unexpected User-Agent")
+                        .into_response();
+                }
+
                 let query = query.0.unwrap_or_default();
                 if let Ok(mut queries) = captured_queries.lock() {
                     queries.push(query.clone());

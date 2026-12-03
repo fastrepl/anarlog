@@ -8,7 +8,8 @@ pub(super) const STREAMING_LANGUAGES_U35: &[&str] = &[
     "ja", "zh",
 ];
 
-// universal-3-6-pro expands streaming coverage to 32 languages (including ISO 639-3 "yue").
+// universal-3-6-pro and assemblyai-stt-3-7-realtime expand streaming coverage to 32 languages
+// (including ISO 639-3 "yue").
 pub(super) const STREAMING_LANGUAGES_U36: &[&str] = &[
     "af", "ar", "ca", "da", "de", "en", "es", "et", "fa", "fi", "fr", "gl", "he", "hi", "it", "ja",
     "ko", "mr", "nl", "nn", "no", "pt", "ro", "ru", "sv", "tr", "ur", "vi", "xh", "yue", "zh",
@@ -16,10 +17,9 @@ pub(super) const STREAMING_LANGUAGES_U36: &[&str] = &[
 ];
 
 pub(super) fn streaming_languages(model: Option<&str>) -> &'static [&'static str] {
-    if super::AssemblyAIAdapter::live_speech_model(model) == "universal-3-6-pro" {
-        STREAMING_LANGUAGES_U36
-    } else {
-        STREAMING_LANGUAGES_U35
+    match super::AssemblyAIAdapter::live_speech_model(model) {
+        "universal-3-6-pro" | "assemblyai-stt-3-7-realtime" => STREAMING_LANGUAGES_U36,
+        _ => STREAMING_LANGUAGES_U35,
     }
 }
 

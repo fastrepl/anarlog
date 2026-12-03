@@ -332,6 +332,20 @@ impl Render for DictationBar {
         } else {
             px(COMPACT_HEIGHT / 2.)
         };
+        let native_glass = crate::platform::windows::sync_floating_glass_backdrop(
+            window,
+            Some(crate::platform::windows::FloatingGlassBackdrop {
+                x: INSET,
+                y: INSET,
+                width: f32::from(width),
+                height: f32::from(bar_height),
+                corner_radius: f32::from(bar_radius),
+                dark: true,
+                tinted: true,
+                interactive: !expanded,
+            }),
+            crate::zoom::factor(cx),
+        );
         crate::i18n::locale_scope(
             "dictation-locale-root",
             crate::i18n::SOURCE_LOCALE,
@@ -355,24 +369,26 @@ impl Render for DictationBar {
                         .h(bar_height)
                         .overflow_hidden()
                         .rounded(bar_radius)
-                        .bg(if handle {
-                            palette.envelope
-                        } else {
-                            palette.surface
+                        .when(!native_glass, |bar| {
+                            bar.bg(if handle {
+                                palette.envelope
+                            } else {
+                                palette.surface
+                            })
+                            .border(px(0.5))
+                            .border_color(palette.outer)
+                            .child(
+                                div()
+                                    .absolute()
+                                    .top(px(1.))
+                                    .left(px(1.))
+                                    .right(px(1.))
+                                    .bottom(px(1.))
+                                    .rounded(bar_radius - px(1.))
+                                    .border(px(0.5))
+                                    .border_color(palette.inner),
+                            )
                         })
-                        .border(px(0.5))
-                        .border_color(palette.outer)
-                        .child(
-                            div()
-                                .absolute()
-                                .top(px(1.))
-                                .left(px(1.))
-                                .right(px(1.))
-                                .bottom(px(1.))
-                                .rounded(bar_radius - px(1.))
-                                .border(px(0.5))
-                                .border_color(palette.inner),
-                        )
                         .when(handle, |bar| bar.child(hover_handle(palette.dots)))
                         .child(
                             div()

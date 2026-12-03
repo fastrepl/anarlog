@@ -1,12 +1,20 @@
+use anlg_http::ANARLOG_USER_AGENT;
 use reqwest_middleware::{ClientBuilder, ClientWithMiddleware};
 use reqwest_tracing::TracingMiddleware;
+
+pub(crate) fn build_reqwest_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .user_agent(ANARLOG_USER_AGENT)
+        .build()
+        .expect("valid Anarlog user agent")
+}
 
 pub fn create_client() -> ClientWithMiddleware {
     create_client_with_headers(&[])
 }
 
 pub fn create_client_with_headers(extra_headers: &[(String, String)]) -> ClientWithMiddleware {
-    let mut builder = reqwest::Client::builder();
+    let mut builder = reqwest::Client::builder().user_agent(ANARLOG_USER_AGENT);
     if !extra_headers.is_empty() {
         let mut headers = reqwest::header::HeaderMap::new();
         for (name, value) in extra_headers {
@@ -39,7 +47,7 @@ pub fn create_client_with_headers(extra_headers: &[(String, String)]) -> ClientW
                 }));
         }
     }
-    ClientBuilder::new(builder.build().unwrap_or_else(|_| reqwest::Client::new()))
+    ClientBuilder::new(builder.build().unwrap_or_else(|_| build_reqwest_client()))
         .with(TracingMiddleware::default())
         .build()
 }

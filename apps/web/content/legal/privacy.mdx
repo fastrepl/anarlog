@@ -1,5 +1,5 @@
 ---
-date: "2026-11-25"
+date: "2026-12-03"
 title: "Privacy Policy"
 summary: "What we collect, what stays on your device, and the choices you have."
 ---
@@ -21,7 +21,7 @@ Cloud features — cloud transcription, AI summaries, Cloud Sync, sharing, and t
 ### 3.1 Things you give us
 
 - **Account details.** Your email address, plus your name and profile picture when you provide them or your sign-in provider (Google or GitHub) shares them. Passwords are handled by our authentication provider and stored only in hashed form. We also keep a billing customer identifier that links your account to our payment processor.
-- **Your content.** Notes, transcripts, attachments, and anything else you choose to send to the cloud features described in Sections 4 and 5.
+- **Your content.** Meeting audio recordings (captured through your device microphone or system audio, or imported by you), meeting notes, transcripts, summaries, attachments, and language or custom dictionary preferences that you choose to process through the optional cloud features described in Sections 4 and 5.
 - **Payment details.** Handled by our payment processor. We never see or store your card number.
 - **Messages to us.** Whatever you include when you reach out for support or send feedback.
 
@@ -30,7 +30,8 @@ Cloud features — cloud transcription, AI summaries, Cloud Sync, sharing, and t
 - **Usage data.** Pseudonymous events about how you use the app — onboarding, downloads, note creation, transcription, summaries, exports, settings. If you're signed in, these are associated with your account.
 - **Device information.** Device type, operating system, browser type, IP address, and a stable device identifier.
 - **Log data.** Access times, pages viewed, and technical diagnostics like latency, status codes, and errors.
-- **Website analytics.** On our websites: page views, clicks and scrolling, referrers, rough location from your IP address, and browser details — including session replays collected by our website analytics providers.
+- **Website analytics.** On our websites, if you accept analytics cookies: page views, clicks and scrolling, referrers, rough location from your IP address, and browser details — including masked session replays collected by our website analytics providers (PostHog, Google Analytics, and Microsoft Clarity).
+- **Company-level visitor identification.** On our marketing website, if configured and only if you accept marketing cookies, an optional company-level visitor identification script matches your IP address to the organization it belongs to, so we can see which companies visit pages like pricing or security. We use this to identify companies, not individual people, and we don't combine it with your account.
 - **Service telemetry.** Pseudonymous identifiers, app version, and cloud usage metadata (transcription minutes, AI token counts, latency, which provider and model served a request). We use this to run the service, bill correctly, improve the product, and prevent abuse.
 - **Error and crash reports.** Error events with messages and content stripped out, sanitized diagnostics, and crash reports. On a small sample of desktop sessions we record a masked session replay — all text hidden, all media blocked — to diagnose issues. These replays only happen while `Share usage data` is on (see Section 9.4).
 
@@ -55,10 +56,11 @@ If you connect an issue tracker like Linear or GitHub, we access the issues, pul
 ## 4. Meeting audio, transcription, and AI
 
 - **Recording happens on your device.** Anarlog captures microphone and system audio locally, without adding a bot to your call. Recordings can include other people's voices — you're responsible for giving any notice and getting any consent the law requires for your meetings.
-- **Local options.** Use on-device transcription and a local language model, and meeting content never leaves your device.
-- **Cloud transcription.** If you use it, the audio needed for the transcript travels through our servers to our speech-to-text providers, and a request may fail over between the providers listed in Section 8.2. We delete uploaded audio from our storage once the job completes. The transcript result is stored so your devices can fetch it, and deleted with your account.
-- **Cloud AI.** If you use cloud summaries or chat, the text and instructions needed for the request go through our AI gateway to the model providers listed in Section 8.2. This can include event context associated with a note when you deliberately invoke AI on that note. If you use AI chat with web search, your search queries go to our search providers. We never use your notes, transcripts, audio, or connected calendar data to train AI models.
-- **Your own providers.** If you bring your own API key or a local endpoint, content goes directly to the provider you chose, under your agreement with them.
+- **Local options.** On desktop, you can use on-device transcription and a local language model so meeting content never leaves your device.
+- **Explicit permission before third-party AI sharing (mobile).** In the mobile app, before Anarlog sends audio recordings, transcripts, or meeting notes to a third-party AI service, we disclose what data will be shared and which provider receives it, and ask for your explicit permission. You can still record audio locally on your device without granting AI sharing permission, and you can review or revoke that permission at any time under **Settings → Privacy** (see Section 9.6). The desktop app does not show this permission prompt; on desktop, you control third-party AI use by choosing local models, selecting your provider, or disconnecting cloud providers.
+- **Cloud transcription.** When you use cloud transcription (after granting permission in the mobile app, or when cloud transcription is selected on desktop), your meeting audio recordings (along with your language and custom dictionary settings) travel through our servers to the speech-to-text providers listed in Section 8.2, and a request may fail over between them for reliability and language support. We delete uploaded audio from our storage once the job completes. The transcript result is stored so your devices can fetch it, and deleted with your account.
+- **Cloud AI (summaries, titles, and chat).** When you use cloud AI features (after granting permission in the mobile app, or when cloud AI is selected on desktop) — including automated summaries, title generation, and chat — the transcripts, meeting notes, instructions, and any event context associated with that note travel through our AI gateway to the model providers listed in Section 8.2. For Anarlog Cloud AI requests routed through OpenRouter, we enforce zero data retention and opt out of provider data collection on every request. If you use AI chat with web search, your search queries go to our search providers. We never use your notes, transcripts, audio, or connected calendar data to train AI models.
+- **Your own providers.** If you connect your own third-party AI provider (using an API key, connected provider subscription, or custom HTTPS endpoint) or a local desktop endpoint, content goes directly to the provider you chose under your agreement and their privacy policy.
 
 ## 5. Cloud Sync, sharing, and the Cloud API
 
@@ -79,7 +81,7 @@ Off by default. If you turn it on, Anarlog uploads a separate server-readable co
 We use your information to:
 
 - Provide, maintain, and improve Anarlog
-- Run the optional cloud features you enable, as described in Sections 4 and 5
+- Run the optional cloud and third-party AI features you enable and permit — including audio transcription, AI summaries, title generation, AI chat, Cloud Sync, note sharing, and the Cloud API — as described in Sections 4 and 5
 - Process payments and manage your account
 - Send technical notices, updates, and support messages
 - Send subscription acknowledgments and renewal reminders, including billing details and cancellation instructions
@@ -110,12 +112,15 @@ We share information with providers who do work on our behalf:
 - **Hosting, infrastructure, and sync storage** (e.g., Fly.io, Netlify, Supabase, Render, Amazon Web Services, Cloudflare) for running the service, storing data and end-to-end encrypted Cloud Sync records securely, and delivering downloads
 - **Integrations** (e.g., Nango) for encrypted OAuth credential storage, token refresh, and the proxy that retrieves connected-account data
 - **Payments** (e.g., Stripe)
-- **Analytics** (e.g., PostHog, Google Analytics, Microsoft Clarity) for understanding how people use Anarlog, including website session replay
+- **Analytics** (PostHog, Google Analytics, Microsoft Clarity) for understanding how people use Anarlog, including website session replay
+- **Company-level visitor identification** (an optional marketing analytics and visitor identification script, active only when configured and with your marketing consent) for identifying which organizations visit our marketing website
 - **Error monitoring and observability** (e.g., Sentry, Honeycomb) for finding and fixing issues
-- **Speech-to-text** (e.g., Deepgram, Soniox, AssemblyAI, Gladia, ElevenLabs, Fireworks AI, OpenAI, Mistral, Alibaba Cloud) for cloud transcription; a request may be routed to any of these for reliability
-- **AI gateway and models** (OpenRouter, routing to models from providers such as Anthropic, Google, and Mistral) for cloud AI features
+- **Speech-to-text** (Soniox, Deepgram, AssemblyAI, Gladia, ElevenLabs, Fireworks AI, OpenAI, Mistral, and Alibaba Cloud) for cloud transcription of audio recordings; a request may be routed to any of these providers for reliability and language support
+- **AI gateway and models** (OpenRouter, routing with zero data retention and data-collection opt-out to models from Anthropic, OpenAI, Google, xAI, Moonshot AI, DeepSeek, Z.AI, and Mistral) for cloud AI summaries, title generation, and chat
 - **Web search** (e.g., Exa, Jina) when you use AI features that search the web
 - **Email** (e.g., Loops) for transactional and marketing messages
+
+We require all third-party service providers that process personal information or meeting content on our behalf — including our speech-to-text and AI model providers — to provide the same or equal protection of user data as stated in this Privacy Policy, to process your data only to deliver the requested service, and not to sell it or use it to train their AI models. When you configure your own third-party AI provider (such as OpenAI, Anthropic, Google, Deepgram, AssemblyAI, ElevenLabs, Soniox, OpenRouter, Groq, Mistral, or a custom endpoint) via an API key or connected subscription, your app sends data directly to that provider under your own agreement and their privacy policy.
 
 ### 8.3 Connected calendar data
 
@@ -158,15 +163,25 @@ Delete your account yourself from the Account page in the web app (`anarlog.so/a
 ### 9.4 Analytics controls
 
 - **In the desktop app:** turn off `Share usage data` in Settings. That stops product analytics events and desktop session replay. Error and crash reporting stays on so we can keep the app reliable — reports are sanitized as described in Section 3.2.
-- **On our websites:** we honor Global Privacy Control (GPC) for non-essential tracking, including analytics, session replay, and tracing.
+- **On our websites:** analytics, session replay, tracing, and marketing tools load only after you accept them in the cookie banner. Change your choice at any time from `Cookie settings` in the site footer. We treat a Global Privacy Control (GPC) signal as a rejection of all non-essential tracking.
 
 ### 9.5 Connected account controls
 
 You can choose which calendars Anarlog displays or disconnect an account from the Calendar sidebar. Disconnecting stops future access and syncs; it does not delete personal notes or memos you created. Follow our [connected calendar data instructions](https://docs.anarlog.so/calendar#manage-or-delete-connected-calendar-data) to manage calendars, disconnect an account, revoke provider access, or permanently remove locally retained calendar data. Permanently removing local calendar data currently requires removing all local Anarlog app data from that device.
 
-### 9.6 Cookies
+### 9.6 Third-party AI data-sharing controls
 
-Our websites use cookies for signing you in and keeping your session (essential), and for the analytics described in Section 3.2 (non-essential). No advertising cookies, no pixels. Limit non-essential cookies through your browser settings or by turning on Global Privacy Control.
+In the mobile app, before Anarlog sends audio recordings, transcripts, or meeting notes to any third-party AI service, we ask for your explicit permission and show what data will be shared and which provider receives it. If you switch to a different third-party AI provider or endpoint host, the mobile app asks for your permission again before sending data to the new provider. You can also record audio locally on your device without granting AI sharing permission, and you can review your active AI providers and grant or revoke permission at any time under **Settings → Privacy**. The desktop app does not show this permission prompt; on desktop, you control third-party AI use by choosing local models, selecting your provider, or disconnecting cloud providers.
+
+### 9.7 Cookies
+
+Our websites group cookies and similar technologies into three categories:
+
+- **Necessary:** signing you in, keeping your session secure, and remembering your cookie choice. Always on.
+- **Analytics:** PostHog, Google Analytics, and Microsoft Clarity, as described in Section 3.2. Off until you accept them.
+- **Marketing:** Google Ads conversion measurement and an optional company-level visitor identification script (when configured), as described in Section 3.2. Off until you accept them.
+
+Our marketing website asks for your choice in a cookie banner, where accepting and rejecting are equally easy. The web app, sign-in, and authorization pages don't show the banner and don't load analytics or marketing tools. Change your choice at any time from `Cookie settings` in the site footer, limit cookies through your browser settings, or turn on Global Privacy Control.
 
 ## 10. Your regional rights
 

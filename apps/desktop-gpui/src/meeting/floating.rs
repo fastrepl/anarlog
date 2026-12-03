@@ -614,6 +614,9 @@ pub(crate) struct Palette {
     pub dots: Hsla,
     pub chip: Hsla,
     pub chip_stroke: Hsla,
+    bubble_speaker: Hsla,
+    bubble_overlap_icon: Hsla,
+    bubble_text: Hsla,
     bubble_self: Hsla,
     bubble_other: Hsla,
     overlap: Hsla,
@@ -632,15 +635,26 @@ pub(crate) fn palette_with(dark: bool, opacity: f32) -> Palette {
         content,
         surface: surface.opacity(opacity * 0.82),
         envelope: surface.opacity((opacity * 1.08).min(0.95)),
-        control: content.opacity(pick(0.08, 0.07)),
+        control: content.opacity(pick(0.10, 0.07)),
         outer: content.opacity(pick(0.14, 0.12)),
         inner: content.opacity(pick(0.28, 0.18)),
         dots: content.opacity(pick(0.48, 0.36)),
         chip: if dark { rgb(0x2e2e2b) } else { rgb(0xf2f2ed) }.into(),
         chip_stroke: if dark { rgb(0x5c5c57) } else { rgb(0xc2bfb8) }.into(),
-        bubble_self: gpui::black().opacity(pick(0.34, 0.24)),
-        bubble_other: gpui::black().opacity(pick(0.28, 0.2)),
-        overlap: gpui::white().opacity(pick(0.26, 0.34)),
+        bubble_speaker: content.opacity(pick(0.88, 0.78)),
+        bubble_overlap_icon: content.opacity(pick(0.72, 0.62)),
+        bubble_text: content,
+        bubble_self: if dark {
+            gpui::black().opacity(0.36)
+        } else {
+            gpui::white().opacity(0.62)
+        },
+        bubble_other: if dark {
+            gpui::black().opacity(0.24)
+        } else {
+            gpui::white().opacity(0.40)
+        },
+        overlap: content.opacity(pick(0.26, 0.24)),
     }
 }
 
@@ -674,7 +688,7 @@ fn bubble_row(bubble: &Bubble, label: bool, palette: &Palette) -> impl IntoEleme
                             div()
                                 .text_size(px(10.))
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(gpui::white())
+                                .text_color(palette.bubble_speaker)
                                 .truncate()
                                 .child(bubble.speaker.clone()),
                         )
@@ -688,7 +702,7 @@ fn bubble_row(bubble: &Bubble, label: bool, palette: &Palette) -> impl IntoEleme
                                 .justify_center()
                                 .text_size(px(8.))
                                 .font_weight(FontWeight::BOLD)
-                                .text_color(gpui::white().opacity(0.72))
+                                .text_color(palette.bubble_overlap_icon)
                                 .child("↔"),
                         )
                     }),
@@ -710,7 +724,7 @@ fn bubble_row(bubble: &Bubble, label: bool, palette: &Palette) -> impl IntoEleme
                 })
                 .text_size(px(13.))
                 .line_height(px(17.))
-                .text_color(gpui::white())
+                .text_color(palette.bubble_text)
                 .child(bubble.text.clone()),
         );
     div()
@@ -761,13 +775,19 @@ impl Render for FloatingBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let active_locale = crate::i18n::current_locale(cx);
         let Some(live) = self.live.read(cx).current().cloned() else {
+            crate::platform::windows::sync_floating_glass_backdrop(
+                window,
+                None,
+                crate::zoom::factor(cx),
+            );
             return crate::i18n::locale_scope(
                 "floating-bar-locale-root",
                 active_locale,
                 div().id("floating-bar").size_full(),
             );
         };
-        let palette = palette(theme(window).background.l < 0.5);
+        let dark = theme(window).background.l < 0.5;
+        let palette = palette(dark);
         let shows_expand = shows_expand(&live);
         let expanded = self.expanded && shows_expand;
         let container = container_size(expanded, shows_expand);
@@ -892,6 +912,20 @@ impl Render for FloatingBar {
         } else {
             px(COMPACT_HEIGHT / 2.)
         };
+        let native_glass = crate::platform::windows::sync_floating_glass_backdrop(
+            window,
+            Some(crate::platform::windows::FloatingGlassBackdrop {
+                x: INSET,
+                y: INSET,
+                width: f32::from(width),
+                height: f32::from(bar_height),
+                corner_radius: f32::from(bar_radius),
+                dark,
+                tinted: false,
+                interactive: !expanded,
+            }),
+            crate::zoom::factor(cx),
+        );
         let meeting_label = crate::i18n::t_resolved("Meeting", cx);
         crate::i18n::locale_scope(
             "floating-bar-locale-root",
@@ -916,24 +950,26 @@ impl Render for FloatingBar {
                         .h(bar_height)
                         .overflow_hidden()
                         .rounded(bar_radius)
-                        .bg(if handle {
-                            palette.envelope
-                        } else {
-                            palette.surface
+                        .when(!native_glass, |bar| {
+                            bar.bg(if handle {
+                                palette.envelope
+                            } else {
+                                palette.surface
+                            })
+                            .border(px(0.5))
+                            .border_color(palette.outer)
+                            .child(
+                                div()
+                                    .absolute()
+                                    .top(px(1.))
+                                    .left(px(1.))
+                                    .right(px(1.))
+                                    .bottom(px(1.))
+                                    .rounded(bar_radius - px(1.))
+                                    .border(px(0.5))
+                                    .border_color(palette.inner),
+                            )
                         })
-                        .border(px(0.5))
-                        .border_color(palette.outer)
-                        .child(
-                            div()
-                                .absolute()
-                                .top(px(1.))
-                                .left(px(1.))
-                                .right(px(1.))
-                                .bottom(px(1.))
-                                .rounded(bar_radius - px(1.))
-                                .border(px(0.5))
-                                .border_color(palette.inner),
-                        )
                         .when(handle, |bar| bar.child(hover_handle(palette.dots)))
                         .child(
                             div()

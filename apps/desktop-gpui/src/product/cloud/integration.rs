@@ -37,24 +37,53 @@ impl CloudServices {
         })
     }
 
+    /// Constructs an account-bound `AutomationClient` without performing an eager token refresh,
+    /// so offline launches with an expired stored token still install the client and lease fresh
+    /// credentials on demand once connectivity recovers.
+    pub fn automation_client_for_identity(
+        &self,
+        identity: &super::auth::Identity,
+    ) -> Result<AutomationClient> {
+        let account = identity
+            .account_id
+            .clone()
+            .ok_or_else(|| failure("Sign in to run automations"))?;
+        let cloud = self.clone();
+        let bound_account = account.clone();
+        let token_provider: Arc<dyn Fn() -> BoxFuture<'static, Result<Arc<str>>> + Send + Sync> =
+            Arc::new(move || {
+                let cloud = cloud.clone();
+                let bound_account = bound_account.clone();
+                Box::pin(async move {
+                    let lease = if tokio::runtime::Handle::try_current().is_ok() {
+                        cloud.core.auth.lease(&bound_account, false).await?
+                    } else {
+                        cloud.credential(bound_account).await?
+                    };
+                    Ok(lease.access_token()?.into())
+                })
+            });
+        AutomationClient::with_token_provider(
+            self.core.auth.transport.config.api.as_str(),
+            token_provider,
+            identity.email.clone().unwrap_or(account),
+        )
+    }
+
     pub fn automation_client(&self) -> BoxFuture<'static, Result<AutomationClient>> {
-        let this = self.clone();
-        Box::pin(async move {
-            let identity = this.identity();
-            let account = identity
-                .account_id
-                .ok_or_else(|| failure("Sign in to run automations"))?;
-            let lease = this.credential(account.clone()).await?;
-            AutomationClient::new(
-                this.core.auth.transport.config.api.as_str(),
-                lease.access_token()?.into(),
-                identity.email.unwrap_or(account),
-            )
-        })
+        let result = self.automation_client_for_identity(&self.identity());
+        Box::pin(async move { result })
     }
 
     /// The account's integration connections with their status (shipping `useConnections`).
     pub fn integration_connections(&self) -> BoxFuture<'static, Result<Vec<serde_json::Value>>> {
+        let connections = self.integration_connections_with_account();
+        Box::pin(async move { Ok(connections.await?.1) })
+    }
+
+    pub fn integration_connections_with_account(
+        &self,
+    ) -> BoxFuture<'static, Result<(Arc<str>, Vec<serde_json::Value>)>> {
         let this = self.clone();
         Box::pin(async move {
             this.runtime
@@ -63,20 +92,68 @@ impl CloudServices {
                     let account = this
                         .identity()
                         .account_id
-                        .ok_or_else(|| failure("Sign in to connect a calendar"))?;
+                        .ok_or_else(|| failure("Sign in to continue"))?;
                     let lease = this.core.auth.lease(&account, false).await?;
                     let response = this
                         .core
                         .api(&lease, Method::GET, "/nango/connections", None)
                         .await?;
-                    Ok(response["connections"]
-                        .as_array()
-                        .cloned()
-                        .unwrap_or_default())
+                    Ok((
+                        account,
+                        response["connections"]
+                            .as_array()
+                            .cloned()
+                            .unwrap_or_default(),
+                    ))
                 })?
                 .receive()
                 .await
         })
+    }
+
+    async fn create_integration_session(
+        &self,
+        account: &str,
+        integration: &str,
+        action: &'static str,
+        connection: Option<&str>,
+    ) -> Result<(String, &'static str)> {
+        let payload = json!({
+            "integration_id": integration,
+            "mode": action,
+            "connection_id": connection,
+        });
+        let mut lease = self.core.auth.lease(account, false).await?;
+        let mut renewed = false;
+        loop {
+            let response = self
+                .core
+                .api_response(&lease, Method::POST, "/nango/session", Some(&payload))
+                .await?;
+            if !renewed
+                && (response.status == reqwest::StatusCode::UNAUTHORIZED
+                    || (response.status == reqwest::StatusCode::FORBIDDEN
+                        && super::transport::is_subscription_required(&response.body)))
+            {
+                renewed = true;
+                if let Ok(fresh) = self.core.auth.lease(account, true).await {
+                    lease = fresh;
+                    continue;
+                }
+            }
+            let value = super::transport::Transport::checked_reason(response)?;
+            let token = value["token"]
+                .as_str()
+                .filter(|token| !token.is_empty())
+                .ok_or_else(|| failure("Integration handoff is missing"))?
+                .to_owned();
+            let effective_action = match value["mode"].as_str() {
+                Some("connect") => "connect",
+                Some("reconnect") => "reconnect",
+                _ => action,
+            };
+            return Ok((token, effective_action));
+        }
     }
 
     /// Opens the web integration page like shipping's `openIntegrationUrl`: connect and
@@ -96,6 +173,60 @@ impl CloudServices {
                 .runtime
                 .clone()
                 .service(move |_| async move {
+                    let (effective_action, effective_connection, session_token) = if action
+                        != "disconnect"
+                    {
+                        let account = this
+                            .identity()
+                            .account_id
+                            .ok_or_else(|| failure("Sign in to continue"))?;
+                        let (token, effective_action) = this
+                            .create_integration_session(
+                                &account,
+                                &integration,
+                                action,
+                                connection.as_deref(),
+                            )
+                            .await?;
+                        if action == "reconnect"
+                            && effective_action == "connect"
+                            && let Some(stale_connection) = connection.as_deref()
+                            && let Some(provider) = match integration.as_str() {
+                                "google-calendar" => Some(CalendarProviderType::Google),
+                                "outlook" => Some(CalendarProviderType::Outlook),
+                                _ => None,
+                            }
+                        {
+                            match crate::product::local::calendar::mark_reconnect_replacement(
+                                &this.runtime,
+                                provider,
+                                &account,
+                                stale_connection,
+                            )
+                            .await
+                            {
+                                Ok(()) => {}
+                                Err(ServiceError::Cancelled) => {
+                                    return Err(ServiceError::Cancelled);
+                                }
+                                Err(error) => {
+                                    tracing::warn!(
+                                        %error,
+                                        ?provider,
+                                        "could not persist calendar reconnect replacement marker"
+                                    );
+                                }
+                            }
+                        }
+                        let effective_connection = if effective_action == "connect" {
+                            None
+                        } else {
+                            connection
+                        };
+                        (effective_action, effective_connection, Some(token))
+                    } else {
+                        (action, connection, None)
+                    };
                     let mut url = this
                         .core
                         .auth
@@ -103,41 +234,20 @@ impl CloudServices {
                         .config
                         .web_flow("/app/integration")?;
                     url.query_pairs_mut()
-                        .append_pair("action", action)
+                        .append_pair("action", effective_action)
                         .append_pair("integration_id", &integration);
                     if let Some(return_to) = return_to {
                         url.query_pairs_mut().append_pair("return_to", return_to);
                     }
-                    if let Some(connection) = &connection {
+                    if let Some(connection) = &effective_connection {
                         url.query_pairs_mut()
                             .append_pair("connection_id", connection);
                     }
-                    if action != "disconnect" {
-                        let account = this
-                            .identity()
-                            .account_id
-                            .ok_or_else(|| failure("Sign in to connect a calendar"))?;
-                        let lease = this.core.auth.lease(&account, false).await?;
-                        let response = this
-                            .core
-                            .api(
-                                &lease,
-                                Method::POST,
-                                "/nango/session",
-                                Some(&json!({
-                                    "integration_id": integration,
-                                    "mode": action,
-                                    "connection_id": connection,
-                                })),
-                            )
-                            .await?;
-                        let token = response["token"]
-                            .as_str()
-                            .ok_or_else(|| failure("Integration handoff is missing"))?;
+                    if let Some(token) = session_token {
                         url.query_pairs_mut().append_pair("handoff", "nango");
                         url.set_fragment(Some(
                             &url::form_urlencoded::Serializer::new(String::new())
-                                .append_pair("session_token", token)
+                                .append_pair("session_token", &token)
                                 .finish(),
                         ));
                     }
@@ -195,11 +305,14 @@ impl CloudServices {
                 .identity()
                 .account_id
                 .ok_or_else(|| failure("Sign in to connect a calendar"))?;
-            let lease = this.core.auth.lease(&account, false).await?;
             if cancel.is_cancelled() {
                 return Err(ServiceError::Cancelled);
             }
             if let Some(connection) = connection {
+                let lease = this.core.auth.lease(&account, false).await?;
+                if cancel.is_cancelled() {
+                    return Err(ServiceError::Cancelled);
+                }
                 let response = this
                     .core
                     .api(
@@ -214,6 +327,9 @@ impl CloudServices {
                 }
                 return Ok(());
             }
+            let (token, _) = this
+                .create_integration_session(&account, integration, "connect", None)
+                .await?;
             let mut url = this
                 .core
                 .auth
@@ -222,27 +338,13 @@ impl CloudServices {
                 .web_flow("/app/integration")?;
             url.query_pairs_mut()
                 .append_pair("integration_id", integration)
-                .append_pair("action", "connect");
-            {
-                let response = this
-                    .core
-                    .api(
-                        &lease,
-                        Method::POST,
-                        "/nango/session",
-                        Some(&json!({"integration_id": integration, "mode":"connect"})),
-                    )
-                    .await?;
-                let token = response["token"]
-                    .as_str()
-                    .ok_or_else(|| failure("Integration handoff is missing"))?;
-                url.query_pairs_mut().append_pair("handoff", "nango");
-                url.set_fragment(Some(
-                    &url::form_urlencoded::Serializer::new(String::new())
-                        .append_pair("session_token", token)
-                        .finish(),
-                ));
-            }
+                .append_pair("action", "connect")
+                .append_pair("handoff", "nango");
+            url.set_fragment(Some(
+                &url::form_urlencoded::Serializer::new(String::new())
+                    .append_pair("session_token", &token)
+                    .finish(),
+            ));
             if cancel.is_cancelled() {
                 return Err(ServiceError::Cancelled);
             }
@@ -263,7 +365,10 @@ impl CalendarAuth for CloudServices {
             if cancel.is_cancelled() {
                 return Err(ServiceError::Cancelled);
             }
-            Ok(AccessToken::new(lease.access_token()?.to_owned()))
+            Ok(AccessToken::with_account(
+                lease.access_token()?.to_owned(),
+                account.as_ref(),
+            ))
         })
     }
 

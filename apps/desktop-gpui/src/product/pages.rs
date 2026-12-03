@@ -14,7 +14,7 @@ use crate::{
 
 use super::{
     controls, locale,
-    preferences_view::{PreferencesView, SelectOption},
+    preferences_view::{PreferencesView, SelectOption, ShortcutCapture},
 };
 use crate::ui::a11y::Accessible;
 
@@ -1709,7 +1709,8 @@ impl PreferencesView {
                         true,
                         &colors,
                         cx,
-                    )),
+                    ))
+                    .child(self.recording_shortcut_row(window, cx)),
             )
             .child(
                 div()
@@ -1761,6 +1762,189 @@ impl PreferencesView {
                             )),
                     ),
             )
+            .into_any_element()
+    }
+
+    /// Global shortcut for starting a new meeting recording: click the pill to bind a new
+    /// modifier+key combination, or click the clear button to disable global interception.
+    fn recording_shortcut_row(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let colors = theme(window);
+        let writable = self.writable("recording_shortcut");
+        let stored = self.text("recording_shortcut");
+        let capturing = self.shortcut_capture == Some(ShortcutCapture::Recording);
+        let status = crate::recording_shortcut::RecordingShortcutStatus::global(cx);
+        let (assigned_shortcut, status_error) = status
+            .as_ref()
+            .map(|status| {
+                let current = status.read(cx);
+                (current.assigned_shortcut.clone(), current.error.clone())
+            })
+            .unwrap_or((None, None));
+        let keys = if stored.trim().is_empty() {
+            Vec::new()
+        } else {
+            match assigned_shortcut.as_deref() {
+                Some(assigned) if !assigned.is_empty() => {
+                    super::dictation_shortcut::portal_labels(assigned)
+                }
+                _ => super::dictation_shortcut::labels(&stored),
+            }
+        };
+        let shortcut_label = i18n::t_resolved("Recording shortcut", cx);
+        let shortcut_detail =
+            i18n::t_resolved("Global shortcut to start a new meeting recording.", cx);
+        let press_shortcut = i18n::t_resolved("Press shortcut…", cx);
+        let none_label = i18n::t_resolved("None", cx);
+        let clear_label = i18n::t_resolved("Clear recording shortcut", cx);
+        let retry_label = i18n::t_resolved("Retry setup", cx);
+        let inline_error = self
+            .recording_shortcut_error
+            .clone()
+            .or_else(|| status_error.as_ref().map(|error| error.to_string()));
+        let retry_status = if self.recording_shortcut_error.is_none()
+            && status_error.is_some()
+            && !stored.trim().is_empty()
+        {
+            status
+        } else {
+            None
+        };
+        let pill_a11y_label = if capturing {
+            press_shortcut.text.to_owned()
+        } else if keys.is_empty() {
+            format!("{}, {}", shortcut_label.text, none_label.text)
+        } else {
+            format!("{}, {}", shortcut_label.text, keys.join(" "))
+        };
+        let pill_a11y_locale = if capturing {
+            press_shortcut.locale
+        } else {
+            shortcut_label.locale
+        };
+        let pill = div()
+            .id("recording-shortcut")
+            .a11y_button(pill_a11y_label)
+            .a11y_disabled_language(!writable, pill_a11y_locale)
+            .track_focus(&self.recording_shortcut_focus)
+            .h(px(36.))
+            .px_4()
+            .flex()
+            .items_center()
+            .gap_1()
+            .rounded(radius::FULL)
+            .border_1()
+            .border_color(if capturing {
+                colors.foreground.opacity(0.5)
+            } else {
+                colors.input
+            })
+            .bg(colors.background)
+            .text_sm()
+            .font_weight(crate::ui::theme::MEDIUM)
+            .shadow_xs()
+            .when(!writable, |view| view.opacity(0.5))
+            .when(writable, |view| {
+                view.cursor_pointer()
+                    .hover(|style| style.bg(colors.accent))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.toggle_shortcut_capture(ShortcutCapture::Recording, window, cx)
+                    }))
+                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                        this.record_shortcut(ShortcutCapture::Recording, event, cx)
+                    }))
+            })
+            .when(capturing, |view| view.child(press_shortcut.text))
+            .when(!capturing && keys.is_empty(), |view| {
+                view.child(
+                    div()
+                        .text_color(colors.muted_foreground)
+                        .child(none_label.text),
+                )
+            })
+            .when(!capturing && !keys.is_empty(), |view| {
+                view.children(keys.into_iter().map(|label| shortcut_chip(label, &colors)))
+            });
+
+        let control = div().flex().items_center().gap_2().child(pill).when(
+            !stored.trim().is_empty() && !capturing,
+            |view| {
+                view.child(
+                    div()
+                        .id("clear-recording-shortcut")
+                        .a11y_button(clear_label.text)
+                        .a11y_disabled_language(!writable, clear_label.locale)
+                        .size(px(36.))
+                        .flex()
+                        .flex_shrink_0()
+                        .items_center()
+                        .justify_center()
+                        .rounded(radius::FULL)
+                        .border_1()
+                        .border_color(colors.input)
+                        .bg(colors.background)
+                        .shadow_xs()
+                        .when(!writable, |view| view.opacity(0.5))
+                        .when(writable, |view| {
+                            view.cursor_pointer()
+                                .hover(|style| style.bg(colors.accent))
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.clear_recording_shortcut(cx)),
+                                )
+                        })
+                        .child(controls::icon(
+                            "product/XIcon.svg",
+                            14.,
+                            colors.muted_foreground,
+                        )),
+                )
+            },
+        );
+
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(setting_row(
+                shortcut_label,
+                Some(shortcut_detail.text.into()),
+                false,
+                control,
+                &colors,
+            ))
+            .when_some(inline_error, |view, error| {
+                view.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .child(i18n::locale_scope(
+                            "locale:recording-shortcut-error",
+                            i18n::SOURCE_LOCALE,
+                            div()
+                                .id("recording-shortcut-error")
+                                .a11y_status(error.clone(), true)
+                                .text_sm()
+                                .text_color(colors.destructive)
+                                .child(error),
+                        ))
+                        .when_some(retry_status, |view, retry| {
+                            view.child(i18n::locale_scope(
+                                "locale:recording-shortcut-retry",
+                                retry_label.locale,
+                                controls::outline_button(
+                                    "recording-shortcut-retry",
+                                    retry_label.text,
+                                    true,
+                                    &colors,
+                                    Some(Box::new(move |_, _, cx| {
+                                        retry.update(cx, |status, cx| status.retry(cx))
+                                    })),
+                                ),
+                            ))
+                        }),
+                )
+            })
             .into_any_element()
     }
 
@@ -1939,17 +2123,7 @@ impl PreferencesView {
             }
             _ => super::dictation_shortcut::labels(&self.text("dictation_shortcut")),
         };
-        let chip = |label: String| {
-            div()
-                .px(px(6.))
-                .py(px(2.))
-                .rounded(radius::SM)
-                .border_1()
-                .border_color(colors.border)
-                .bg(colors.muted)
-                .text_xs()
-                .child(label)
-        };
+        let capturing = self.shortcut_capture == Some(ShortcutCapture::Dictation);
         let shortcut_label = i18n::t_resolved("Dictation shortcut", cx);
         let press_shortcut = i18n::t_resolved("Press shortcut…", cx);
         page(i18n::t_resolved("Dictation", cx), 32.)
@@ -1988,7 +2162,7 @@ impl PreferencesView {
                                     .child(
                                         div()
                                             .id("dictation-shortcut")
-                                            .a11y_button(if self.recording_shortcut {
+                                            .a11y_button(if capturing {
                                                 press_shortcut.text.to_owned()
                                             } else {
                                                 format!(
@@ -1997,12 +2171,12 @@ impl PreferencesView {
                                                     keys.join(" ")
                                                 )
                                             })
-                                            .a11y_language(if self.recording_shortcut {
+                                            .a11y_language(if capturing {
                                                 press_shortcut.locale
                                             } else {
                                                 shortcut_label.locale
                                             })
-                                            .track_focus(&self.shortcut_focus)
+                                            .track_focus(&self.dictation_shortcut_focus)
                                             .h(px(36.))
                                             .px_4()
                                             .flex()
@@ -2018,22 +2192,31 @@ impl PreferencesView {
                                             .cursor_pointer()
                                             .hover(|style| style.bg(colors.accent))
                                             .on_click(cx.listener(|this, _, window, cx| {
-                                                this.toggle_shortcut_recording(window, cx)
+                                                this.toggle_shortcut_capture(
+                                                    ShortcutCapture::Dictation,
+                                                    window,
+                                                    cx,
+                                                )
                                             }))
                                             .on_key_down(cx.listener(
                                                 |this, event: &KeyDownEvent, _, cx| {
-                                                    this.record_shortcut(event, cx)
+                                                    this.record_shortcut(
+                                                        ShortcutCapture::Dictation,
+                                                        event,
+                                                        cx,
+                                                    )
                                                 },
                                             ))
-                                            .when(self.recording_shortcut, |view| {
-                                                view.child(press_shortcut.text)
-                                            })
-                                            .when(!self.recording_shortcut, |view| {
-                                                view.children(keys.into_iter().map(chip))
+                                            .when(capturing, |view| view.child(press_shortcut.text))
+                                            .when(!capturing, |view| {
+                                                view.children(
+                                                    keys.into_iter()
+                                                        .map(|label| shortcut_chip(label, &colors)),
+                                                )
                                             }),
                                     ),
                             )
-                            .when_some(self.shortcut_error.clone(), |view, error| {
+                            .when_some(self.dictation_shortcut_error.clone(), |view, error| {
                                 view.child(i18n::locale_scope(
                                     "locale:shortcut-error",
                                     i18n::SOURCE_LOCALE,
@@ -2073,7 +2256,10 @@ impl PreferencesView {
                                                     .cursor_pointer()
                                                     .hover(|style| style.bg(colors.accent))
                                                     .on_click(cx.listener(move |this, _, _, cx| {
-                                                        this.save_shortcut(value.into(), cx)
+                                                        this.save_dictation_shortcut(
+                                                            value.into(),
+                                                            cx,
+                                                        )
                                                     }))
                                                     .child(label.text)
                                             },
@@ -2488,18 +2674,41 @@ impl PreferencesView {
             .into_any_element()
     }
 
-    fn toggle_shortcut_recording(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.set_recording_shortcut(!self.recording_shortcut, cx);
-        if self.recording_shortcut {
-            self.shortcut_error = None;
-            self.shortcut_focus.focus(window, cx);
+    fn toggle_shortcut_capture(
+        &mut self,
+        target: ShortcutCapture,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let next = if self.shortcut_capture == Some(target) {
+            None
+        } else {
+            Some(target)
+        };
+        self.set_shortcut_capture(next, cx);
+        if let Some(target) = next {
+            match target {
+                ShortcutCapture::Dictation => {
+                    self.dictation_shortcut_error = None;
+                    self.dictation_shortcut_focus.focus(window, cx);
+                }
+                ShortcutCapture::Recording => {
+                    self.recording_shortcut_error = None;
+                    self.recording_shortcut_focus.focus(window, cx);
+                }
+            }
         }
         cx.notify();
     }
 
-    fn record_shortcut(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+    pub(super) fn record_shortcut(
+        &mut self,
+        target: ShortcutCapture,
+        event: &KeyDownEvent,
+        cx: &mut Context<Self>,
+    ) {
         use super::dictation_shortcut::{Recorded, record};
-        if !self.recording_shortcut {
+        if self.shortcut_capture != Some(target) {
             return;
         }
         cx.stop_propagation();
@@ -2508,24 +2717,68 @@ impl PreferencesView {
         }
         match record(&event.keystroke) {
             Recorded::Cancel => {
-                self.set_recording_shortcut(false, cx);
+                self.set_shortcut_capture(None, cx);
                 cx.notify();
             }
             Recorded::Ignore => {}
-            Recorded::Shortcut(shortcut) => self.save_shortcut(shortcut, cx),
+            Recorded::Shortcut(shortcut) => match target {
+                ShortcutCapture::Dictation => self.save_dictation_shortcut(shortcut, cx),
+                ShortcutCapture::Recording => self.save_recording_shortcut(shortcut, cx),
+            },
         }
     }
 
     /// Validates before saving, like the shortcut plugin; an invalid choice keeps the old one.
-    fn save_shortcut(&mut self, shortcut: String, cx: &mut Context<Self>) {
-        self.set_recording_shortcut(false, cx);
+    fn save_dictation_shortcut(&mut self, shortcut: String, cx: &mut Context<Self>) {
+        self.set_shortcut_capture(None, cx);
+        if crate::recording_shortcut::hotkeys_conflict(&shortcut, &self.text("recording_shortcut"))
+        {
+            self.dictation_shortcut_error = Some(
+                "This shortcut is already used for meeting recording. Choose another shortcut."
+                    .into(),
+            );
+            cx.notify();
+            return;
+        }
         match crate::dictation::shortcut::validate(&shortcut) {
             Ok(()) => {
-                self.shortcut_error = None;
+                self.dictation_shortcut_error = None;
                 self.set("dictation_shortcut", json!(shortcut), cx);
             }
-            Err(error) => self.shortcut_error = Some(error.to_string()),
+            Err(error) => self.dictation_shortcut_error = Some(error.to_string()),
         }
+        cx.notify();
+    }
+
+    pub(super) fn save_recording_shortcut(&mut self, shortcut: String, cx: &mut Context<Self>) {
+        self.set_shortcut_capture(None, cx);
+        if super::account::is_pro(cx)
+            && self.flag("dictation_enabled")
+            && crate::recording_shortcut::hotkeys_conflict(
+                &shortcut,
+                &self.text("dictation_shortcut"),
+            )
+        {
+            self.recording_shortcut_error = Some(
+                "This shortcut is already used for dictation. Choose another shortcut.".into(),
+            );
+            cx.notify();
+            return;
+        }
+        match crate::recording_shortcut::validate(&shortcut) {
+            Ok(()) => {
+                self.recording_shortcut_error = None;
+                self.set("recording_shortcut", json!(shortcut), cx);
+            }
+            Err(error) => self.recording_shortcut_error = Some(error.to_string()),
+        }
+        cx.notify();
+    }
+
+    pub(super) fn clear_recording_shortcut(&mut self, cx: &mut Context<Self>) {
+        self.set_shortcut_capture(None, cx);
+        self.recording_shortcut_error = None;
+        self.set("recording_shortcut", json!(""), cx);
         cx.notify();
     }
 
@@ -2548,6 +2801,18 @@ impl PreferencesView {
         self.dictionary_input
             .update(cx, |input, cx| input.set_text(String::new(), cx));
     }
+}
+
+fn shortcut_chip(label: String, colors: &Theme) -> Div {
+    div()
+        .px(px(6.))
+        .py(px(2.))
+        .rounded(radius::SM)
+        .border_1()
+        .border_color(colors.border)
+        .bg(colors.muted)
+        .text_xs()
+        .child(label)
 }
 
 fn preview_sound(name: &str) {

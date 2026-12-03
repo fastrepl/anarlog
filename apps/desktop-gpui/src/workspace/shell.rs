@@ -17,7 +17,7 @@ use gpui::{
 
 use super::{
     automations::view::{AutomationsEvent, AutomationsView},
-    calendar::{CalendarFolders, CalendarOpen, CalendarView, Clock},
+    calendar::{CalendarFolders, CalendarOpen, CalendarTemplates, CalendarView, Clock},
     calendar_sidebar::{CalendarSidebar, CalendarSidebarEvent},
     contacts::{Contacts, ContactsEvent, Selection},
     folders_view::{FoldersEvent, FoldersView},
@@ -230,12 +230,18 @@ impl WorkspaceView {
         self.calendar_sync.update(cx, |sync, cx| sync.schedule(cx));
     }
 
+    pub fn automation_client(&self) -> Option<super::automation_runner::AutomationClient> {
+        self.automation_client.clone()
+    }
+
     pub fn set_automation_client(
         &mut self,
         client: Option<super::automation_runner::AutomationClient>,
         cx: &mut Context<Self>,
     ) {
         self.automation_client = client.clone();
+        self.note
+            .update(cx, |note, _| note.set_automation_client(client.clone()));
         self.automations
             .update(cx, |automations, cx| automations.set_client(client, cx));
     }
@@ -244,6 +250,11 @@ impl WorkspaceView {
     pub fn integrations_changed(&mut self, cx: &mut Context<Self>) {
         self.automations
             .update(cx, |automations, cx| automations.refresh_connections(cx));
+    }
+
+    pub fn refresh_calendar_accounts(&mut self, cx: &mut Context<Self>) {
+        self.calendar_sync
+            .update(cx, |sync, cx| sync.refresh_accounts(cx));
     }
     pub fn new(
         context: LaneContext,
@@ -391,6 +402,10 @@ impl WorkspaceView {
             .subscribe(&calendar, |this, _, _: &CalendarFolders, cx| {
                 this.open_route(Route::Folders, true, cx)
             });
+        let calendar_templates_subscription = cx
+            .subscribe(&calendar, |this, _, _: &CalendarTemplates, cx| {
+                this.open_route(Route::Templates, true, cx)
+            });
         let calendar_sidebar_subscription = cx.subscribe(
             &calendar_sidebar,
             |this, _, event: &CalendarSidebarEvent, cx| match event {
@@ -477,6 +492,7 @@ impl WorkspaceView {
                 calendar_subscription,
                 calendar_sidebar_subscription,
                 calendar_folders_subscription,
+                calendar_templates_subscription,
                 calendar_note_subscription,
                 templates_subscription,
                 automations_subscription,

@@ -83,6 +83,8 @@ pub struct ContactsData {
     pub organizations: Vec<Organization>,
     /// Shipping's `useOwnerUserId`: the local library owner when nobody is signed in.
     pub local_owner: SharedString,
+    /// The contact chosen via "This is me" (`app_settings['self_human_id']`).
+    pub self_human_id: Option<SharedString>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -172,6 +174,10 @@ impl ContactsData {
 
     pub fn human(&self, id: &str) -> Option<&Human> {
         self.humans.iter().find(|human| human.id == id)
+    }
+
+    pub fn is_self(&self, id: &str) -> bool {
+        self.self_human_id.as_deref() == Some(id)
     }
 
     pub fn organization(&self, id: &str) -> Option<&Organization> {
@@ -370,7 +376,8 @@ fn summary(row: &Value) -> Vec<SharedString> {
 pub const CONTACTS_CHANGES_SQL: &str = "SELECT EXISTS(SELECT 1 FROM humans) AS humans,
     EXISTS(SELECT 1 FROM organizations) AS organizations,
     EXISTS(SELECT 1 FROM sessions) AS sessions,
-    EXISTS(SELECT 1 FROM chat_groups) AS chat_groups";
+    EXISTS(SELECT 1 FROM chat_groups) AS chat_groups,
+    EXISTS(SELECT 1 FROM app_settings) AS app_settings";
 
 pub const CONTACTS_SQL: &str = "SELECT 'human' AS kind, id, created_at, organization_id, name,
     email, phone, job_title, linkedin_username, memo, pinned, pin_order,
@@ -399,7 +406,10 @@ pub const CONTACTS_SQL: &str = "SELECT 'human' AS kind, id, created_at, organiza
       SELECT owner_user_id, updated_at, 2 FROM chat_groups
       WHERE owner_user_id <> '' AND deleted_at IS NULL
     ) ORDER BY source_priority, updated_at DESC, user_id LIMIT 1
-  ), ''), '', '', '', '', '', '', '', '', 0, NULL, NULL, NULL, NULL, 0";
+  ), ''), '', '', '', '', '', '', '', '', 0, NULL, NULL, NULL, NULL, 0
+  UNION ALL
+  SELECT 'self_human', COALESCE(value_json, ''), '', '', '', '', '', '', '', '', 0, NULL, NULL, NULL, NULL, 0
+  FROM app_settings WHERE id = 'self_human_id'";
 
 pub fn decode(rows: &[Value]) -> ContactsData {
     let mut data = ContactsData {
@@ -443,8 +453,19 @@ pub fn decode(rows: &[Value]) -> ContactsData {
                     data.local_owner = owner.to_owned().into();
                 }
             }
+            Some("self_human") => {
+                data.self_human_id = row["id"]
+                    .as_str()
+                    .and_then(crate::meeting::speaker::parse_self_human_id)
+                    .map(SharedString::from);
+            }
             _ => {}
         }
+    }
+    if let Some(self_id) = &data.self_human_id
+        && !data.humans.iter().any(|human| &human.id == self_id)
+    {
+        data.self_human_id = None;
     }
     // Shipping's `ORDER BY name, email, id` decides the fallback selection.
     data.humans
@@ -523,6 +544,7 @@ mod tests {
             ],
             organizations: vec![organization("o-beta", "Beta"), pinned_org, team],
             local_owner: "me".into(),
+            self_human_id: None,
         };
         let sections = data.sections("me", "", SortOption::Alphabetical);
         assert_eq!(sections.team.len(), 1);
@@ -540,6 +562,7 @@ mod tests {
             humans: vec![human("a", "A", ""), human("me", "Me", "")],
             organizations: vec![organization("o", "O")],
             local_owner: "me".into(),
+            self_human_id: None,
         };
         let chosen = Selection::Organization("o".into());
         assert_eq!(data.effective_selection(Some(&chosen), "me"), Some(chosen));

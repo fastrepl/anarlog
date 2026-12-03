@@ -4363,3 +4363,199 @@ fn multi_owner_read_only_locks_preserve_sibling_and_remotely_deleted_locks(
         assert!(e.read_only_locks().is_empty());
     });
 }
+
+#[gpui::test]
+fn typing_projects_edited_and_new_blocks_synchronously_without_stale_frame_or_scroll_jump(
+    cx: &mut TestAppContext,
+) {
+    let (fixture, cx) = fixture(cx, vec![paragraph("First"), paragraph("Hello")]);
+    let editor = fixture.editor.clone();
+    // Ensure initial layout is recorded and viewport sits at block 0.
+    frame(cx);
+    assert_eq!(
+        editor.read_with(cx, |e, _| e.list.logical_scroll_top().item_ix),
+        0
+    );
+
+    // Place caret at the end of the second paragraph and type without draining background tasks.
+    editor.update(cx, |editor, cx| {
+        let model = editor.model.as_mut().unwrap();
+        let end = model.document.units() - 1;
+        model.select(super::model::Selection::caret(end));
+        let before = model.revision;
+        let result = model.type_text(end..end, " world");
+        editor.edited(before, result, cx);
+    });
+    // Typing at the end of an already-visible paragraph must not snap the viewport to that block.
+    assert_eq!(
+        editor.read_with(cx, |e, _| e.list.logical_scroll_top().item_ix),
+        0
+    );
+
+    // Render a single frame (without running background tasks): the edited block must already be
+    // projected and recorded in `layouts`, not waiting on `projecting`.
+    frame(cx);
+    editor.read_with(cx, |editor, _| {
+        assert!(editor.projecting.is_empty());
+        let model = editor.model.as_ref().unwrap();
+        let node = model.document.root.children.get(1).unwrap();
+        let projected = editor
+            .projection
+            .get(&node.id)
+            .expect("edited block projected on first frame");
+        assert!(std::sync::Arc::ptr_eq(&projected.source, node));
+        let layout = editor
+            .layouts
+            .get(&node.id)
+            .expect("edited block layout recorded on first frame");
+        assert_eq!(layout.row.text.as_ref(), "Hello world");
+    });
+
+    // Splitting creates a brand-new block ID (uncached); typing into it must also render on frame 1
+    // instead of flashing an empty 28px placeholder box.
+    editor.update(cx, |editor, cx| {
+        let model = editor.model.as_mut().unwrap();
+        let before = model.revision;
+        let result = model.split_block().and_then(|()| {
+            let caret = model.selection.head;
+            model.type_text(caret..caret, "Next")
+        });
+        editor.edited(before, result, cx);
+    });
+    frame(cx);
+    editor.read_with(cx, |editor, _| {
+        assert!(editor.projecting.is_empty());
+        let model = editor.model.as_ref().unwrap();
+        let node = model.document.root.children.get(2).unwrap();
+        let projected = editor
+            .projection
+            .get(&node.id)
+            .expect("new block projected on first frame");
+        assert!(std::sync::Arc::ptr_eq(&projected.source, node));
+        let layout = editor
+            .layouts
+            .get(&node.id)
+            .expect("new block layout recorded on first frame");
+        assert_eq!(layout.row.text.as_ref(), "Next");
+    });
+
+    // Cross-paragraph replace that shrinks the block count resets the list scroll anchor; the
+    // caret in a tall document scrolled to the bottom must still be brought back onscreen.
+    let many: Vec<Value> = (0..60).map(|i| paragraph(&format!("Line {i}"))).collect();
+    let fragment =
+        Document::parse(json!({"type": "doc", "content": many}).to_string().into()).expect("doc");
+    editor.update(cx, |editor, cx| {
+        let model = editor.model.as_mut().unwrap();
+        let before = model.revision;
+        let result = model.replace_all(fragment);
+        editor.edited(before, result, cx);
+    });
+    editor.update(cx, |editor, cx| {
+        let model = editor.model.as_mut().unwrap();
+        let end = model.document.units() - 1;
+        model.select(super::model::Selection::caret(end));
+        editor.reveal_caret();
+        cx.notify();
+    });
+    frame(cx);
+    assert!(
+        editor.read_with(cx, |e, _| e.list.logical_scroll_top().item_ix > 0),
+        "editor should be scrolled down to the tail of the document"
+    );
+    editor.update(cx, |editor, cx| {
+        let model = editor.model.as_mut().unwrap();
+        let end = model.document.units() - 1;
+        // Select from inside paragraph 58 across paragraph 59 and replace with a longer single line.
+        let start = end - "Line 59".len() - 4;
+        model.select(super::model::Selection {
+            anchor: start,
+            head: end,
+        });
+        let before = model.revision;
+        let result = model.replace(start..end, "pasted replacement line longer than both");
+        editor.edited(before, result, cx);
+    });
+    frame(cx);
+    editor.read_with(cx, |editor, _| {
+        let model = editor.model.as_ref().unwrap();
+        let last = model.document.root.children.get(58).unwrap();
+        assert!(
+            editor.list.logical_scroll_top().item_ix > 0,
+            "cross-paragraph replace must keep the viewport scrolled near the caret"
+        );
+        let layout = editor
+            .layouts
+            .get(&last.id)
+            .expect("merged caret paragraph must remain visible after list reset");
+        assert!(
+            layout
+                .row
+                .text
+                .contains("pasted replacement line longer than both")
+        );
+    });
+
+    // Pruning past 128 cached blocks must keep offscreen tables cached and, when a background
+    // projection completes on an anchored table, preserve the viewport's scroll offset inside it.
+    let table = json!({
+        "type": "table",
+        "content": (0..25).map(|r| json!({
+            "type": "tableRow",
+            "content": [{"type": "tableCell", "content": [paragraph(&format!("Cell {r}"))]}]
+        })).collect::<Vec<_>>()
+    });
+    let mut blocks = vec![table];
+    blocks.extend((0..140).map(|i| paragraph(&format!("Paragraph {i}"))));
+    let table_doc = Document::parse(json!({"type": "doc", "content": blocks}).to_string().into())
+        .expect("table doc");
+    editor.update(cx, |editor, cx| {
+        let model = editor.model.as_mut().unwrap();
+        let before = model.revision;
+        let result = model.replace_all(table_doc);
+        // Keep the caret outside the table so it takes the background-projection path.
+        let end = model.document.units() - 1;
+        model.select(super::model::Selection::caret(end));
+        editor.edited(before, result, cx);
+    });
+    let table_id = editor.read_with(cx, |e, _| {
+        e.model
+            .as_ref()
+            .unwrap()
+            .document
+            .root
+            .children
+            .get(0)
+            .unwrap()
+            .id
+    });
+    editor.update(cx, |editor, cx| {
+        editor.list.scroll_to(gpui::ListOffset {
+            item_ix: 0,
+            offset_in_item: px(0.),
+        });
+        cx.notify();
+    });
+    settle(cx, |cx| {
+        editor.read_with(cx, |e, _| e.projection.contains_key(&table_id))
+    });
+    // Force cache eviction and verify an uncached background rebuild preserves scroll offset.
+    editor.update(cx, |editor, cx| {
+        editor.list.scroll_to(gpui::ListOffset {
+            item_ix: 0,
+            offset_in_item: px(120.),
+        });
+        editor.projection.remove(&table_id);
+        cx.notify();
+    });
+    settle(cx, |cx| {
+        editor.read_with(cx, |e, _| e.projection.contains_key(&table_id))
+    });
+    frame(cx);
+    assert_eq!(
+        editor.read_with(cx, |e, _| e.list.logical_scroll_top()),
+        gpui::ListOffset {
+            item_ix: 0,
+            offset_in_item: px(120.),
+        }
+    );
+}

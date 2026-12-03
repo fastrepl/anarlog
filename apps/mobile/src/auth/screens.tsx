@@ -4,7 +4,7 @@ import { useMutation } from "@tanstack/react-query";
 import { Image } from "expo-image";
 import * as WebBrowser from "expo-web-browser";
 import { useState } from "react";
-import { Platform, Text, useWindowDimensions, View } from "react-native";
+import { Platform, Share, Text, useWindowDimensions, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import type { BillingInfo } from "@/auth/billing";
@@ -12,7 +12,7 @@ import {
   buildMobileBillingReturnUrl,
   parseBillingCallbackUrl,
 } from "@/auth/billing-handoff";
-import { accountPageUrl } from "@/auth/companion";
+import { accountPageUrl, requiresPro } from "@/auth/companion";
 import { isAppleSignInAvailable, type SignInMethod } from "@/auth/sign-in";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
@@ -27,7 +27,7 @@ import { captureAnalytics } from "@/lib/analytics";
 import { env } from "@/lib/env";
 import { captureOperationalError } from "@/lib/error-reporting";
 import { useMountEffect } from "@/lib/use-mount-effect";
-import { createStyleHook } from "@/settings/theme-provider";
+import { createStyleHook, LightTheme } from "@/settings/theme-provider";
 
 const signInMethods = [
   {
@@ -62,6 +62,27 @@ const signInMethods = [
   },
 ] as const;
 
+const desktopDownloadUrl = "https://anarlog.so/download";
+// The web download page leaves out pricing and plan links for the iOS app.
+const iosDesktopDownloadUrl = `${desktopDownloadUrl}?client=ios`;
+const desktopDownloadSubject = "Set up Anarlog on your computer";
+
+async function shareDesktopDownloadLink() {
+  try {
+    await Share.share(
+      Platform.OS === "ios"
+        ? { url: iosDesktopDownloadUrl }
+        : { title: desktopDownloadSubject, message: desktopDownloadUrl },
+      { subject: desktopDownloadSubject },
+    );
+  } catch (error) {
+    captureOperationalError(error, {
+      operation: "desktop_link_share",
+      tags: { entry_point: "mobile_sign_in" },
+    });
+  }
+}
+
 export function SignInScreen({
   onSignIn,
   busy,
@@ -84,18 +105,42 @@ export function SignInScreen({
           style={styles.wordmark}
         />
         <Text style={styles.signInTitle}>
-          The AI notepad for{"\n"}private meetings.
+          Set up Anarlog on your computer first
+        </Text>
+        <Text style={styles.signInCopy}>
+          The desktop app records your meetings and turns them into notes.
+          Create your account there, then sign in here.
         </Text>
       </View>
 
-      <Button
-        label="Get started"
-        onPress={() => setShowSignInMethods(true)}
-        disabled={busy}
-        loading={busy}
-        size="large"
-        style={styles.cta}
-      />
+      <LightTheme>
+        <Button
+          label="Send link to my computer"
+          onPress={() => void shareDesktopDownloadLink()}
+          disabled={busy}
+          size="large"
+          style={styles.cta}
+        />
+        <Button
+          label="I already have an account"
+          variant="secondary"
+          onPress={() => setShowSignInMethods(true)}
+          disabled={busy}
+          loading={busy}
+          size="large"
+          style={styles.cta}
+        />
+        {!requiresPro && (
+          <Text
+            accessibilityRole="button"
+            disabled={busy}
+            onPress={() => setShowSignInMethods(true)}
+            style={styles.createAccountLink}
+          >
+            Create an account on this phone
+          </Text>
+        )}
+      </LightTheme>
 
       <BottomSheet
         isPresented={showSignInMethods}
@@ -452,6 +497,20 @@ const useStyles = createStyleHook((Colors) => ({
     lineHeight: 36,
     letterSpacing: -0.6,
     textAlign: "center",
+  },
+  signInCopy: {
+    maxWidth: 320,
+    ...Typography.body,
+    color: "#272321",
+    textAlign: "center",
+  },
+  createAccountLink: {
+    alignSelf: "center",
+    marginBottom: Spacing.md,
+    paddingVertical: Spacing.xs,
+    ...Typography.label,
+    color: "#272321",
+    textDecorationLine: "underline",
   },
   signInMethodList: {
     gap: Spacing.sm,

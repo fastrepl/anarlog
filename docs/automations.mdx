@@ -3,7 +3,7 @@ title: "Automate meeting follow-up"
 description: "Send recaps, create issues, update project notes, or export every meeting."
 ---
 
-Automations run repeatable work when a meeting ends. They are part of Anarlog Pro.
+Automations run repeatable work before or after a meeting. They are part of Anarlog Pro.
 
 ## Use a starter
 
@@ -11,6 +11,8 @@ Open **Automations** and choose a starter from the sidebar:
 
 | Starter | What it does | Configuration |
 | --- | --- | --- |
+| Prepare pre-meeting briefs | Generates a brief from related past notes and connected CRM context into an upcoming meeting's empty note before it starts. | Connect a calendar (and optionally a CRM) and choose how early to prepare. |
+| Update CRM after meetings | Logs the meeting summary and action items as a dated note on matched CRM contacts and linked deals. | Connect HubSpot, Attio, or Pipedrive. |
 | Share a meeting recap in Slack | Posts the meeting title and AI summary. | Connect Slack and choose a channel. |
 | Update project notes in Notion | Appends a dated meeting update to a page. | Connect Notion and choose a page. |
 | Turn action items into Linear issues | Creates issue drafts from assigned follow-ups. | Connect Linear and choose a team. |
@@ -21,7 +23,7 @@ Open **Automations** and choose a starter from the sidebar:
 3. Review the trigger, source content, and result preview.
 4. Click **Save & enable**.
 
-An enabled starter runs after a meeting ends and the content it needs is ready. Disable it when you want to keep the setup without running it.
+An enabled starter runs automatically on its trigger: **Prepare pre-meeting briefs** runs ahead of upcoming calendar meetings, while the other starters run after a meeting ends and the content they need is ready. Disable a starter when you want to keep the setup without running it.
 
 ## Check whether it ran
 
@@ -41,8 +43,8 @@ These options belong to desktop Automations. CLI `meetings export` still exports
 
 Click **+** in the Automations sidebar to start a workflow. Add a trigger, then stack actions the way you would in Zapier:
 
-1. Choose when it should run: after the meeting summary is ready, or after the meeting ends.
-2. Add one or more actions: Slack recap, Notion update, Linear issues, or Markdown export.
+1. Choose when it should run: before the meeting starts, after the meeting summary is ready, or after the meeting ends.
+2. Add one or more actions: Pre-meeting brief, Update CRM, Slack recap, Notion update, Linear issues, Google Drive export, or Markdown export.
 3. Configure each destination.
 4. Click **Save & enable**.
 

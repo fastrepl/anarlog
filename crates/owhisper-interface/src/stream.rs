@@ -61,6 +61,25 @@ common_derives! {
     }
 }
 
+/// Metadata extra flag marking non-final responses whose timed words are
+/// replaceable snapshots rather than commit-worthy time ranges.
+pub const PROVISIONAL_PARTIALS_EXTRA_KEY: &str = "provisional_partials";
+
+/// Metadata extra flag marking non-final responses whose timed words are
+/// already committed by the provider (e.g. awaiting speaker diarization):
+/// replaceable by a matching final while the stream is open, and flushed as
+/// finalized words at checkpoint/stop if no replacement arrives.
+pub const PENDING_COMMIT_EXTRA_KEY: &str = "pending_commit";
+
+/// Optional provider segment sequence identifier used to correlate a pending
+/// committed transcript with its final enriched/diarized follow-up.
+pub const SEGMENT_INDEX_EXTRA_KEY: &str = "segment_index";
+
+/// Adapter-assigned correlation identifier linking a pending committed
+/// transcript to its correlated final follow-up, independent of any
+/// provider-assigned `segment_index`.
+pub const PENDING_COMMIT_ID_EXTRA_KEY: &str = "pending_commit_id";
+
 common_derives! {
     #[specta(rename = "StreamExtra")]
     pub struct Extra {

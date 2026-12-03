@@ -10,7 +10,7 @@ use futures::{StreamExt, future::BoxFuture, stream::BoxStream};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::Mutex as AsyncMutex;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 
 use super::model::{MAX_TEXT, failure};
 use super::store::{statement, string};
@@ -203,16 +203,118 @@ pub struct StreamUpdate {
     pub tools: Vec<Part>,
 }
 
+struct ChatPauseState {
+    paused: bool,
+    active_writes: usize,
+}
+
+struct ChatWriteGate {
+    state: Mutex<ChatPauseState>,
+    active_tx: watch::Sender<usize>,
+}
+
+impl Default for ChatWriteGate {
+    fn default() -> Self {
+        let (active_tx, _) = watch::channel(0);
+        Self {
+            state: Mutex::new(ChatPauseState {
+                paused: false,
+                active_writes: 0,
+            }),
+            active_tx,
+        }
+    }
+}
+
+struct ChatWriteGuard {
+    gate: Arc<ChatWriteGate>,
+}
+
+impl Drop for ChatWriteGuard {
+    fn drop(&mut self) {
+        let mut state = self.gate.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.active_writes = state.active_writes.saturating_sub(1);
+        let _ = self.gate.active_tx.send(state.active_writes);
+    }
+}
+
 pub struct AiServices {
     pub runtime: RuntimeHandle,
     pub resolve: ProviderResolver,
     pub execute: ToolExecutor,
     pub capture_active: CaptureActivity,
     sessions: Mutex<HashMap<SessionId, Weak<ChatSession>>>,
+    chat_gate: Arc<ChatWriteGate>,
     jobs: mpsc::Sender<Job>,
 }
 
 impl AiServices {
+    /// Cancels active chat sessions, blocks any future chat database writes, and resolves once
+    /// already-accepted chat writes finish (without waiting for queued summaries ahead/behind).
+    pub fn pause_chat(&self) -> BoxFuture<'static, ()> {
+        let mut rx = {
+            let mut state = self
+                .chat_gate
+                .state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            state.paused = true;
+            let _ = self.chat_gate.active_tx.send(state.active_writes);
+            self.chat_gate.active_tx.subscribe()
+        };
+        let active_sessions: Vec<Arc<ChatSession>> = {
+            let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            sessions.retain(|_, session| session.strong_count() > 0);
+            sessions.values().filter_map(Weak::upgrade).collect()
+        };
+        for session in active_sessions {
+            let _ = session.cancel();
+        }
+        Box::pin(async move {
+            loop {
+                if *rx.borrow_and_update() == 0 {
+                    return;
+                }
+                if rx.changed().await.is_err() {
+                    return;
+                }
+            }
+        })
+    }
+
+    pub fn resume_chat(&self) {
+        let mut state = self
+            .chat_gate
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        state.paused = false;
+    }
+
+    fn is_chat_paused(&self) -> bool {
+        self.chat_gate
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .paused
+    }
+
+    fn try_enter_chat_write(&self) -> Result<ChatWriteGuard> {
+        let mut state = self
+            .chat_gate
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if state.paused {
+            return Err(ServiceError::Cancelled);
+        }
+        state.active_writes += 1;
+        let _ = self.chat_gate.active_tx.send(state.active_writes);
+        Ok(ChatWriteGuard {
+            gate: self.chat_gate.clone(),
+        })
+    }
+
     pub async fn flush(&self) -> Result<()> {
         let (send, receive) = oneshot::channel();
         self.jobs
@@ -264,6 +366,7 @@ impl AiServices {
             execute,
             capture_active,
             sessions: Mutex::new(HashMap::new()),
+            chat_gate: Arc::new(ChatWriteGate::default()),
             jobs,
         })
     }
@@ -538,6 +641,9 @@ impl ChatSession {
         observe: StreamObserver,
         context: ToolContext,
     ) -> Result<oneshot::Receiver<Result<Message>>> {
+        if self.services.is_chat_paused() {
+            return Err(ServiceError::Busy);
+        }
         let session = self.clone();
         let epoch = self.cancel_epoch.load(Ordering::Acquire);
         let (send, receive) = oneshot::channel();
@@ -597,7 +703,7 @@ impl ChatSession {
         let generation = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
         let cancellation = CancellationToken::new();
         *self.cancellation.lock().map_err(failure)? = cancellation.clone();
-        if self.cancel_epoch.load(Ordering::Acquire) != epoch {
+        if self.cancel_epoch.load(Ordering::Acquire) != epoch || self.services.is_chat_paused() {
             return Err(ServiceError::Cancelled);
         }
         self.persist(&user, None, None).await?;
@@ -667,6 +773,7 @@ impl ChatSession {
                     .insert("tool".into(), json!(name));
                 let result = match serde_json::from_value::<MeetingTool>(typed) {
                     Ok(tool) => {
+                        let _write_guard = self.services.try_enter_chat_write()?;
                         let context = ToolContext {
                             call_id: call_id.clone(),
                             ..context.clone()
@@ -738,6 +845,7 @@ impl ChatSession {
         user: Option<&Message>,
         previous: Option<String>,
     ) -> Result<()> {
+        let _write_guard = self.services.try_enter_chat_write()?;
         let group = self.group.clone();
         let session = self.session.clone();
         let message = message.clone();

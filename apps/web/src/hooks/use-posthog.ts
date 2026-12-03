@@ -6,6 +6,7 @@ import {
   sanitizeAnalyticsProperties,
 } from "@/lib/analytics-sanitization";
 import { isTelemetryPrivateLocation } from "@/lib/auth-route-privacy";
+import { readCookieConsent } from "@/lib/cookie-consent";
 import { hasGlobalPrivacyControl } from "@/lib/global-privacy-control";
 import { reportDownloadConversion } from "@/lib/google-ads-conversion";
 import {
@@ -43,6 +44,7 @@ export function useAnalytics() {
         };
         if (
           !import.meta.env.DEV &&
+          readCookieConsent().marketing &&
           !hasGlobalPrivacyControl() &&
           !window.location.pathname.startsWith("/admin") &&
           !isTelemetryPrivateLocation(

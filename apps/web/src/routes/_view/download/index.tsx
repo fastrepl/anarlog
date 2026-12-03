@@ -1,6 +1,7 @@
 import { Icon } from "@iconify-icon/react";
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useHydrated } from "@tanstack/react-router";
 import { useState } from "react";
+import { z } from "zod";
 
 import {
   ArrowSquareOut,
@@ -35,6 +36,11 @@ const gridCellClassName =
   "border-color-subtle flex flex-col gap-7 border-b py-10 md:border-l md:px-9 md:[&:nth-child(3n+1)]:border-l-0 md:[&:nth-child(3n+1)]:pl-0 md:[&:nth-child(3n)]:pr-0";
 
 export const Route = createFileRoute("/_view/download/")({
+  // The iOS app shares this page, so client=ios leaves out pricing and plan
+  // links, as on the account page.
+  validateSearch: z.object({
+    client: z.literal("ios").optional().catch(undefined),
+  }),
   component: Component,
   head: () => ({
     links: [{ rel: "canonical", href: getCanonicalUrl("/download") }],
@@ -103,6 +109,10 @@ function Component() {
     ? experimentProperties("downloadLayout", variant)
     : {};
   const threeColumn = variant === "three-column";
+  // The page is prerendered without search params, so apply client=ios after
+  // hydration to keep the first client render identical to the static HTML.
+  const search = Route.useSearch();
+  const client = useHydrated() ? search.client : undefined;
 
   return (
     <main className="surface text-color min-h-screen">
@@ -113,9 +123,13 @@ function Component() {
         ])}
       >
         <header>
-          <Link to="/" aria-label="Anarlog home">
+          {client === "ios" ? (
             <img src="/logo.svg" alt="Anarlog" className="h-9 w-auto" />
-          </Link>
+          ) : (
+            <Link to="/" aria-label="Anarlog home">
+              <img src="/logo.svg" alt="Anarlog" className="h-9 w-auto" />
+            </Link>
+          )}
         </header>
 
         <section
@@ -459,7 +473,7 @@ function Component() {
         </section>
       </div>
 
-      <SiteFooter />
+      <SiteFooter client={client} />
     </main>
   );
 }

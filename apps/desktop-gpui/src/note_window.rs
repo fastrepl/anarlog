@@ -239,6 +239,10 @@ impl NoteWindow {
         let mut flushes = self
             .note
             .update(cx, |note, cx| note.flush_summaries_with_reason(None, cx));
+        flushes.extend(
+            self.note
+                .update(cx, |note, cx| note.flush_transcript(false, cx)),
+        );
         if let Some(editor) = &self.editor {
             flushes.push(editor.update(cx, |editor, _| editor.flush()));
         }
@@ -288,6 +292,11 @@ impl NoteWindow {
         cx.notify();
     }
 
+    pub fn reveal_transcript_conflict(&mut self, cx: &mut Context<Self>) -> bool {
+        self.note
+            .update(cx, |note, cx| note.reveal_transcript_conflict(cx))
+    }
+
     pub(crate) fn set_app(&mut self, app: WeakEntity<crate::application::ApplicationView>) {
         self.app = Some(app);
     }
@@ -324,6 +333,16 @@ impl NoteWindow {
     #[cfg(test)]
     pub(crate) fn editor(&self) -> Option<Entity<EditorPane>> {
         self.editor.clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn close_for_test(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close(window, cx);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn status(&self) -> &str {
+        &self.status
     }
 
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -364,7 +383,12 @@ impl NoteWindow {
                         // read-only owner remains intact.
                         this.unlock_read_only(EditorReadOnlyReason::WindowClosing, cx);
                         this.sync_input_blocked(cx);
-                        this.status = format!("Close paused; draft retained: {error}");
+                        let revealed_transcript = this.reveal_transcript_conflict(cx);
+                        this.status = if revealed_transcript {
+                            format!("Close paused; review transcript draft: {error}")
+                        } else {
+                            format!("Close paused; draft retained: {error}")
+                        };
                         cx.notify();
                     }
                 }

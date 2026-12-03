@@ -12,8 +12,9 @@ use gpui::{
 };
 
 use super::{
-    MarkdownOptions, STARTERS, Settings, StarterCommand, StarterId, Step, StepKind, StepType,
-    Target, Trigger, Workflow, assets,
+    BRIEF_LEAD_OPTIONS, CRM_PROVIDERS, MarkdownOptions, SELECTABLE_CRM_PROVIDERS, STARTERS,
+    Settings, StarterCommand, StarterId, Step, StepKind, StepType, Target, Trigger, Workflow,
+    assets, encode_brief_config,
 };
 use crate::ui::a11y::Accessible;
 use crate::{
@@ -65,6 +66,8 @@ enum Menu {
     StepType(Arc<str>),
     DriveFormat(Arc<str>),
     Targets(Arc<str>),
+    BriefLead(Arc<str>),
+    BriefCrm(Arc<str>),
 }
 
 enum Load<T> {
@@ -470,9 +473,38 @@ impl AutomationsView {
         };
         let failure = match &command {
             StarterCommand::SaveDraft => "Could not save the automation draft",
-            StarterCommand::SetTarget(_) => "Could not save the automation setting",
+            StarterCommand::SetTarget(_)
+            | StarterCommand::SetBriefLead(_)
+            | StarterCommand::SetBriefCrm(_) => "Could not save the automation setting",
             _ => "Could not update the automation",
         };
+        // Optimistically update local settings so rapid edits to sibling fields
+        // (e.g. brief lead time + CRM source) reflect immediately without waiting for the watch.
+        match &command {
+            StarterCommand::SetBriefLead(lead_minutes) => {
+                let (_, current_crm) = self.settings.brief_starter_config();
+                let encoded = encode_brief_config(*lead_minutes, current_crm.as_deref());
+                Arc::make_mut(&mut self.settings).set_setting_value(
+                    "automation_pre_meeting_brief_config",
+                    serde_json::Value::String(encoded),
+                );
+            }
+            StarterCommand::SetBriefCrm(crm_provider) => {
+                let (current_lead, _) = self.settings.brief_starter_config();
+                let encoded = encode_brief_config(current_lead, crm_provider.as_deref());
+                Arc::make_mut(&mut self.settings).set_setting_value(
+                    "automation_pre_meeting_brief_config",
+                    serde_json::Value::String(encoded),
+                );
+            }
+            StarterCommand::SetTarget(target) => {
+                if let Some([_, key, _]) = id.keys() {
+                    Arc::make_mut(&mut self.settings)
+                        .set_setting_value(key, serde_json::Value::String(target.clone()));
+                }
+            }
+            _ => {}
+        }
         self.pending = true;
         self.menu = None;
         let reply = super::starter_command(&self.runtime, id, command);
@@ -545,12 +577,12 @@ impl AutomationsView {
             .map(|cloud| cloud.0.clone())
             .filter(|_| self.client.is_some());
         let Some(cloud) = cloud else {
-            // Shipping cannot open the setup without a session and says so.
-            self.toast(
-                Tone::Error,
-                crate::i18n::t("Could not start the integration setup. Try again.", cx),
-                cx,
-            );
+            let message = if !self.signed_in {
+                crate::i18n::t("Sign in to continue", cx)
+            } else {
+                crate::i18n::t(crate::product::integrations::SETUP_ERROR, cx)
+            };
+            self.toast(Tone::Error, message, cx);
             return;
         };
         let action = if connection.is_some() {
@@ -570,12 +602,15 @@ impl AutomationsView {
             let result = job.await;
             let _ = this.update(cx, |this, cx| {
                 this.opening = false;
-                if result.is_err() {
-                    this.toast(
-                        Tone::Error,
-                        crate::i18n::t("Could not start the integration setup. Try again.", cx),
-                        cx,
-                    );
+                if let Err(error) = result
+                    && !matches!(error, desktop_runtime::ServiceError::Cancelled)
+                {
+                    if crate::product::integrations::is_pro_required(&error) {
+                        this.notify_pro(cx);
+                    } else {
+                        let message = crate::product::integrations::setup_error_message(&error, cx);
+                        this.toast(Tone::Error, message, cx);
+                    }
                 }
                 cx.notify();
             });
@@ -1396,7 +1431,7 @@ impl AutomationsView {
     ) -> AnyElement {
         let colors = theme(window);
         let id = workflow.id.clone();
-        let has_drive = workflow.has_drive();
+        let requires_summary = workflow.requires_summary();
         let trigger_open = self.menu == Some(Menu::Trigger);
         let trigger_id = id.clone();
         let trigger_select = div()
@@ -1418,21 +1453,37 @@ impl AutomationsView {
                 ),
             )
             .when(trigger_open, |view| {
-                let options = [Trigger::NoteEnhanced, Trigger::MeetingCompleted]
-                    .into_iter()
-                    .map(|trigger| {
-                        let id = trigger_id.clone();
-                        SelectOption {
-                            key: trigger.key().into(),
-                            label: crate::i18n::t_shared(trigger.label(), cx),
-                            selected: workflow.trigger == trigger,
-                            enabled: trigger == Trigger::NoteEnhanced || !has_drive,
-                            on_select: Box::new(cx.listener(move |this, _, _, cx| {
-                                this.edit_workflow(&id, |workflow| workflow.trigger = trigger, cx)
-                            })),
-                        }
-                    })
-                    .collect();
+                let has_brief = workflow
+                    .steps
+                    .iter()
+                    .any(|step| step.kind() == StepType::PreMeetingBrief);
+                let has_post_meeting = workflow
+                    .steps
+                    .iter()
+                    .any(|step| step.kind() != StepType::PreMeetingBrief);
+                let options = [
+                    Trigger::BeforeMeeting,
+                    Trigger::NoteEnhanced,
+                    Trigger::MeetingCompleted,
+                ]
+                .into_iter()
+                .map(|trigger| {
+                    let id = trigger_id.clone();
+                    SelectOption {
+                        key: trigger.key().into(),
+                        label: crate::i18n::t_shared(trigger.label(), cx),
+                        selected: workflow.trigger == trigger,
+                        enabled: match trigger {
+                            Trigger::BeforeMeeting => !has_post_meeting,
+                            Trigger::NoteEnhanced => !has_brief,
+                            Trigger::MeetingCompleted => !requires_summary && !has_brief,
+                        },
+                        on_select: Box::new(cx.listener(move |this, _, _, cx| {
+                            this.edit_workflow(&id, |workflow| workflow.trigger = trigger, cx)
+                        })),
+                    }
+                })
+                .collect();
                 view.child(select_menu(options, Some(320.), colors))
             });
         let mut cards = vec![workflow_card(
@@ -1556,6 +1607,7 @@ impl AutomationsView {
     ) -> AnyElement {
         let open = self.menu == Some(Menu::AddStep);
         let id = workflow.id.clone();
+        let before_meeting = workflow.trigger == Trigger::BeforeMeeting;
         let note_enhanced = workflow.trigger == Trigger::NoteEnhanced;
         let add_step = crate::i18n::t_resolved("Add step", cx);
         div()
@@ -1636,7 +1688,11 @@ impl AutomationsView {
                                     key: format!("{kind:?}").into(),
                                     label: crate::i18n::t_shared(kind.short_label(), cx),
                                     selected: false,
-                                    enabled: kind != StepType::Drive || note_enhanced,
+                                    enabled: match kind {
+                                        StepType::PreMeetingBrief => before_meeting,
+                                        StepType::Drive | StepType::CrmUpdate => note_enhanced,
+                                        _ => !before_meeting,
+                                    },
                                     on_select: Box::new(cx.listener(move |this, _, _, cx| {
                                         this.edit_workflow(
                                             &id,
@@ -1663,6 +1719,7 @@ impl AutomationsView {
         let colors = theme(window);
         let (workflow_id, step_id) = (workflow.id.clone(), step.id().clone());
         let open = self.menu == Some(Menu::StepType(step_id.clone()));
+        let before_meeting = workflow.trigger == Trigger::BeforeMeeting;
         let note_enhanced = workflow.trigger == Trigger::NoteEnhanced;
         let kind_select = div()
             .relative()
@@ -1694,7 +1751,11 @@ impl AutomationsView {
                             key: format!("{kind:?}").into(),
                             label: crate::i18n::t_shared(kind.label(), cx),
                             selected: step.kind() == kind,
-                            enabled: kind != StepType::Drive || note_enhanced,
+                            enabled: match kind {
+                                StepType::PreMeetingBrief => before_meeting,
+                                StepType::Drive | StepType::CrmUpdate => note_enhanced,
+                                _ => !before_meeting,
+                            },
                             on_select: Box::new(cx.listener(move |this, _, _, cx| {
                                 this.filenames.remove(&step_id);
                                 this.edit_step(
@@ -1728,6 +1789,18 @@ impl AutomationsView {
         let workflow_id = workflow.map(|workflow| workflow.id.clone());
         let step_id = step.id().clone();
         match step {
+            Step::Brief {
+                lead_minutes,
+                crm_provider,
+                ..
+            } => self.brief_config(
+                *lead_minutes,
+                crm_provider.as_deref(),
+                workflow_id,
+                step_id,
+                window,
+                cx,
+            ),
             Step::Markdown {
                 directory, options, ..
             } => {
@@ -1753,6 +1826,11 @@ impl AutomationsView {
                     ))
                     .into_any_element()
             }
+            Step::Target {
+                kind: StepType::CrmUpdate,
+                target,
+                ..
+            } => self.crm_update_config(target.as_ref(), workflow_id, step_id, window, cx),
             Step::Target { kind, target, .. } => {
                 self.target_config(*kind, target.as_ref(), workflow_id, step_id, window, cx)
             }
@@ -2019,6 +2097,361 @@ impl AutomationsView {
                 .into_any_element())
             }
         }
+    }
+
+    fn brief_config(
+        &mut self,
+        lead_minutes: u32,
+        crm_provider: Option<&str>,
+        workflow: Option<Arc<str>>,
+        step: Arc<str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let colors = theme(window);
+        let menu_key: Arc<str> = workflow
+            .as_ref()
+            .map_or_else(|| STARTER_MENU.into(), |_| step.clone());
+        let lead_open = self.menu == Some(Menu::BriefLead(menu_key.clone()));
+        let crm_open = self.menu == Some(Menu::BriefCrm(menu_key.clone()));
+        let apply_lead = Arc::new({
+            let workflow = workflow.clone();
+            let step = step.clone();
+            move |this: &mut Self, next_lead: u32, cx: &mut Context<Self>| match &workflow {
+                Some(workflow) => this.edit_step(
+                    workflow,
+                    &step,
+                    |step| {
+                        if let Step::Brief { lead_minutes, .. } = step {
+                            *lead_minutes = next_lead;
+                        }
+                    },
+                    cx,
+                ),
+                None => this.starter(
+                    StarterId::PreMeetingBrief,
+                    StarterCommand::SetBriefLead(next_lead),
+                    cx,
+                ),
+            }
+        });
+        let apply_crm = Arc::new({
+            let workflow = workflow.clone();
+            let step = step.clone();
+            move |this: &mut Self, next_crm: Option<String>, cx: &mut Context<Self>| match &workflow
+            {
+                Some(workflow) => this.edit_step(
+                    workflow,
+                    &step,
+                    |step| {
+                        if let Step::Brief { crm_provider, .. } = step {
+                            *crm_provider = next_crm;
+                        }
+                    },
+                    cx,
+                ),
+                None => this.starter(
+                    StarterId::PreMeetingBrief,
+                    StarterCommand::SetBriefCrm(next_crm),
+                    cx,
+                ),
+            }
+        });
+        let current_crm = crm_provider.map(str::to_owned);
+        let auto_crm_label = crate::i18n::t_shared("Connected CRMs (auto)", cx);
+        let past_notes_label = crate::i18n::t_shared("Past notes only", cx);
+        let crm_label: SharedString = match current_crm.as_deref() {
+            Some("none") => past_notes_label.clone(),
+            Some(id) => CRM_PROVIDERS
+                .iter()
+                .find(|(k, _)| *k == id)
+                .map_or_else(|| auto_crm_label.clone(), |(_, name)| (*name).into()),
+            None => auto_crm_label.clone(),
+        };
+        let lead_label: SharedString = crate::i18n::tf(
+            "{0} minutes before start",
+            &[("0", &lead_minutes.to_string())],
+            cx,
+        )
+        .into();
+        let when_label = crate::i18n::t("When to generate", cx);
+        let crm_context_label = crate::i18n::t("CRM context", cx);
+
+        let lead_select = div()
+            .relative()
+            .w(px(208.))
+            .child(
+                select_trigger(
+                    ElementId::Name(format!("brief-lead-{menu_key}").into()),
+                    lead_label.clone(),
+                    false,
+                    true,
+                    colors,
+                )
+                .aria_label(when_label)
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener({
+                        let menu_key = menu_key.clone();
+                        move |this, _, _, cx| this.toggle(Menu::BriefLead(menu_key.clone()), cx)
+                    }),
+                ),
+            )
+            .when(lead_open, |view| {
+                let options = BRIEF_LEAD_OPTIONS
+                    .into_iter()
+                    .map(|minutes| {
+                        let apply_lead = apply_lead.clone();
+                        SelectOption {
+                            key: format!("lead-{minutes}").into(),
+                            label: crate::i18n::tf(
+                                "{0} minutes before start",
+                                &[("0", &minutes.to_string())],
+                                cx,
+                            )
+                            .into(),
+                            selected: lead_minutes == minutes,
+                            enabled: true,
+                            on_select: Box::new(
+                                cx.listener(move |this, _, _, cx| apply_lead(this, minutes, cx)),
+                            ),
+                        }
+                    })
+                    .collect();
+                view.child(select_menu(options, Some(208.), colors))
+            })
+            .into_any_element();
+
+        let crm_select = div()
+            .relative()
+            .w(px(208.))
+            .child(
+                select_trigger(
+                    ElementId::Name(format!("brief-crm-{menu_key}").into()),
+                    crm_label.clone(),
+                    current_crm.as_deref() == Some("none"),
+                    true,
+                    colors,
+                )
+                .aria_label(crm_context_label)
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener({
+                        let menu_key = menu_key.clone();
+                        move |this, _, _, cx| this.toggle(Menu::BriefCrm(menu_key.clone()), cx)
+                    }),
+                ),
+            )
+            .when(crm_open, |view| {
+                let mut options = vec![
+                    SelectOption {
+                        key: "auto".into(),
+                        label: auto_crm_label.clone(),
+                        selected: current_crm.is_none(),
+                        enabled: true,
+                        on_select: Box::new(cx.listener({
+                            let apply_crm = apply_crm.clone();
+                            move |this, _, _, cx| apply_crm(this, None, cx)
+                        })),
+                    },
+                    SelectOption {
+                        key: "none".into(),
+                        label: past_notes_label.clone(),
+                        selected: current_crm.as_deref() == Some("none"),
+                        enabled: true,
+                        on_select: Box::new(cx.listener({
+                            let apply_crm = apply_crm.clone();
+                            move |this, _, _, cx| apply_crm(this, Some("none".to_owned()), cx)
+                        })),
+                    },
+                ];
+                for (id, name) in SELECTABLE_CRM_PROVIDERS {
+                    let apply_crm = apply_crm.clone();
+                    options.push(SelectOption {
+                        key: id.into(),
+                        label: name.into(),
+                        selected: current_crm.as_deref() == Some(id),
+                        enabled: true,
+                        on_select: Box::new(cx.listener(move |this, _, _, cx| {
+                            apply_crm(this, Some(id.to_owned()), cx)
+                        })),
+                    });
+                }
+                view.child(select_menu(options, Some(208.), colors))
+            })
+            .into_any_element();
+
+        let crm_gate = current_crm.as_deref().and_then(|provider_id| {
+            CRM_PROVIDERS
+                .iter()
+                .find(|(id, _)| *id == provider_id)
+                .map(|(id, name)| match self.gate(id, name, cx, colors) {
+                    Err(btn) => btn,
+                    Ok(connection) => button(
+                        ElementId::Name(format!("reconnect-{id}").into()),
+                        None,
+                        crate::i18n::tf("Reconnect {0}", &[("0", name)], cx),
+                        Variant::Link,
+                        !self.opening,
+                        colors,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.connect(id, Some(connection.clone()), cx)
+                    }))
+                    .into_any_element(),
+                })
+        });
+
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(config_row(
+                when_label,
+                lead_label,
+                Some(lead_select),
+                colors,
+            ))
+            .child(config_row(
+                crm_context_label,
+                crm_label,
+                Some(crm_select),
+                colors,
+            ))
+            .when_some(crm_gate, |view, gate| {
+                view.child(div().flex().justify_end().child(gate))
+            })
+            .into_any_element()
+    }
+
+    fn crm_update_config(
+        &mut self,
+        selected: Option<&Target>,
+        workflow: Option<Arc<str>>,
+        step: Arc<str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let colors = theme(window);
+        let menu_key: Arc<str> = workflow
+            .as_ref()
+            .map_or_else(|| STARTER_MENU.into(), |_| step.clone());
+        let open = self.menu == Some(Menu::Targets(menu_key.clone()));
+        let valid_selected = selected.filter(|target| {
+            CRM_PROVIDERS
+                .iter()
+                .any(|(id, _)| *id == target.id.as_ref())
+        });
+        let value: SharedString = valid_selected
+            .map(|target| target.name.clone().into())
+            .unwrap_or_else(|| crate::i18n::t_shared("No CRM selected yet.", cx));
+        let choose_crm = crate::i18n::t("Choose a CRM", cx);
+        let apply = Arc::new({
+            let workflow = workflow.clone();
+            let step = step.clone();
+            move |this: &mut Self, target: Target, cx: &mut Context<Self>| match &workflow {
+                Some(workflow) => this.edit_step(
+                    workflow,
+                    &step,
+                    |step| {
+                        if let Step::Target {
+                            target: current, ..
+                        } = step
+                        {
+                            *current = Some(target);
+                        }
+                    },
+                    cx,
+                ),
+                None => {
+                    let stored =
+                        serde_json::json!({"id": target.id, "name": target.name}).to_string();
+                    this.starter(StarterId::CrmUpdate, StarterCommand::SetTarget(stored), cx)
+                }
+            }
+        });
+        let picker = div()
+            .relative()
+            .w(px(208.))
+            .child(
+                select_trigger(
+                    ElementId::Name(format!("targets-{menu_key}").into()),
+                    valid_selected
+                        .map(|target| SharedString::from(target.name.to_string()))
+                        .unwrap_or_else(|| choose_crm.into()),
+                    valid_selected.is_none(),
+                    true,
+                    colors,
+                )
+                .aria_label(choose_crm)
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener({
+                        let menu_key = menu_key.clone();
+                        move |this, _, _, cx| this.toggle(Menu::Targets(menu_key.clone()), cx)
+                    }),
+                ),
+            )
+            .when(open, |view| {
+                let options = SELECTABLE_CRM_PROVIDERS
+                    .into_iter()
+                    .map(|(id, name)| {
+                        let apply = apply.clone();
+                        let target = Target {
+                            id: id.into(),
+                            name: name.into(),
+                        };
+                        SelectOption {
+                            key: id.into(),
+                            label: name.into(),
+                            selected: valid_selected
+                                .is_some_and(|current| current.id.as_ref() == id),
+                            enabled: true,
+                            on_select: Box::new(
+                                cx.listener(move |this, _, _, cx| apply(this, target.clone(), cx)),
+                            ),
+                        }
+                    })
+                    .collect();
+                view.child(select_menu(options, Some(208.), colors))
+            })
+            .into_any_element();
+
+        let gate = valid_selected.and_then(|target| {
+            CRM_PROVIDERS
+                .iter()
+                .find(|(id, _)| *id == target.id.as_ref())
+                .map(|(id, name)| match self.gate(id, name, cx, colors) {
+                    Err(btn) => btn,
+                    Ok(connection) => button(
+                        ElementId::Name(format!("reconnect-{id}").into()),
+                        None,
+                        crate::i18n::tf("Reconnect {0}", &[("0", name)], cx),
+                        Variant::Link,
+                        !self.opening,
+                        colors,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.connect(id, Some(connection.clone()), cx)
+                    }))
+                    .into_any_element(),
+                })
+        });
+
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(config_row(
+                crate::i18n::t("CRM", cx),
+                value,
+                Some(picker),
+                colors,
+            ))
+            .when_some(gate, |view, gate| {
+                view.child(div().flex().justify_end().child(gate))
+            })
+            .into_any_element()
     }
 
     /// `SlackRecapConfig`, `LinearIssuesConfig` and `NotionUpdateConfig`.
@@ -2796,6 +3229,14 @@ impl AutomationsView {
             Some([_, target_key, _]) => {
                 let raw = self.settings.text(target_key).to_owned();
                 let step = match id {
+                    StarterId::PreMeetingBrief => {
+                        let (lead_minutes, crm_provider) = self.settings.brief_starter_config();
+                        Step::Brief {
+                            id: STARTER_MENU.into(),
+                            lead_minutes,
+                            crm_provider,
+                        }
+                    }
                     StarterId::MarkdownExport => Step::Markdown {
                         id: STARTER_MENU.into(),
                         directory: raw,
@@ -2804,6 +3245,7 @@ impl AutomationsView {
                     _ => Step::Target {
                         id: STARTER_MENU.into(),
                         kind: match id {
+                            StarterId::CrmUpdate => StepType::CrmUpdate,
                             StarterId::SlackRecap => StepType::Slack,
                             StarterId::LinearActionItems => StepType::Linear,
                             _ => StepType::Notion,
@@ -3142,6 +3584,22 @@ fn description_text(text: SharedString, colors: Theme) -> Div {
 /// A starter's brand mark. The Markdown mark is wide; the 16px sidebar box squeezes it.
 fn starter_icon(id: StarterId, size: f32, header: bool, colors: Theme) -> AnyElement {
     let name = match id {
+        StarterId::PreMeetingBrief => {
+            return svg()
+                .path(catalog_icons::path("SparkleIcon"))
+                .size(px(size))
+                .flex_shrink_0()
+                .text_color(colors.primary)
+                .into_any_element();
+        }
+        StarterId::CrmUpdate => {
+            return svg()
+                .path(catalog_icons::path("Briefcase01Icon"))
+                .size(px(size))
+                .flex_shrink_0()
+                .text_color(colors.primary)
+                .into_any_element();
+        }
         StarterId::GoogleDrive => "google-drive",
         StarterId::SlackRecap => "slack-icon",
         StarterId::NotionProjectNotes => "notion-icon",

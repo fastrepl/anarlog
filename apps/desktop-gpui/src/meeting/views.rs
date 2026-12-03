@@ -2,12 +2,13 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use anlg_listener_core::LiveTranscriptSegment;
-use anlg_transcript::RenderedTranscriptSegment;
+use anlg_transcript::{ChannelProfile, RenderedTranscriptSegment};
 use gpui::{
     Context, Entity, EventEmitter, ListAlignment, ListState, Render, SharedString, Subscription,
     Window, div, list, prelude::*, px,
 };
 
+use super::speaker::SelfIdentity;
 use crate::ui::theme::theme;
 
 #[derive(Clone)]
@@ -93,6 +94,7 @@ pub struct TranscriptView {
     list: ListState,
     follow: bool,
     active: Option<usize>,
+    self_identity: SelfIdentity,
 }
 
 impl EventEmitter<TranscriptAction> for TranscriptView {}
@@ -109,7 +111,12 @@ impl TranscriptView {
             list,
             follow: true,
             active: None,
+            self_identity: SelfIdentity::default(),
         }
+    }
+
+    pub fn set_self_identity(&mut self, self_identity: SelfIdentity) {
+        self.self_identity = self_identity;
     }
 
     pub fn replace(
@@ -166,17 +173,26 @@ impl TranscriptView {
         cx: &mut Context<Self>,
     ) {
         if let Some(segment) = update {
+            let speaker_label = if let Some(human_id) = segment.key.speaker_human_id.as_deref() {
+                if self.self_identity.human_id.as_deref() == Some(human_id) {
+                    self.self_identity.label().to_owned()
+                } else {
+                    human_id.to_owned()
+                }
+            } else if segment.key.channel == ChannelProfile::DirectMic {
+                self.self_identity.label().to_owned()
+            } else {
+                segment
+                    .key
+                    .speaker_index
+                    .map(|index| format!("Speaker {}", index + 1))
+                    .unwrap_or_else(|| "Speaker".into())
+            };
             let segment = Arc::new(RenderedTranscriptSegment {
                 provisional_speaker: None,
                 id: segment.id.clone(),
                 key: segment.key.clone(),
-                speaker_label: segment.key.speaker_human_id.clone().unwrap_or_else(|| {
-                    segment
-                        .key
-                        .speaker_index
-                        .map(|index| format!("Speaker {}", index + 1))
-                        .unwrap_or_else(|| "Speaker".into())
-                }),
+                speaker_label,
                 start_ms: segment.start_ms,
                 end_ms: segment.end_ms,
                 text: segment.text.clone(),

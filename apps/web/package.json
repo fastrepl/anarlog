@@ -62,6 +62,7 @@
     "tailwind-scrollbar-hide": "^4.0.0",
     "tailwindcss": "^4.2.2",
     "unpic": "^4.2.2",
+    "vanilla-cookieconsent": "^3.3.0",
     "vaul": "^1.1.2",
     "y-protocols": "1.0.7",
     "yjs": "13.6.32",

@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 
+import { openCookiePreferences } from "@/components/cookie-consent-banner";
 import { fetchUser } from "@/functions/auth";
 
 const footerGroups = [
@@ -39,15 +40,23 @@ const footerGroups = [
       { label: "EU & GDPR", to: "/eu/" },
       { label: "Privacy", to: "/privacy/" },
       { label: "Terms", to: "/terms/" },
+      { label: "Cookie settings", onClick: openCookiePreferences },
     ],
   },
 ];
 
-export function SiteFooter() {
+export function SiteFooter({ client }: { client?: "ios" }) {
   const { data: user } = useQuery({
     queryKey: ["auth-user"],
     queryFn: () => fetchUser(),
   });
+  // The iOS app sells nothing, so the page it opens leaves out sign-up and the
+  // Product links: Pricing, Enterprise, and a Download link that would drop
+  // client=ios and bring them back.
+  const groups =
+    client === "ios"
+      ? footerGroups.filter((group) => group.title !== "Product")
+      : footerGroups;
 
   return (
     <footer className="mx-auto flex w-full max-w-6xl flex-col gap-10 px-5 py-10 text-xs text-[#4f4940] sm:flex-row sm:justify-between md:px-8">
@@ -68,39 +77,54 @@ export function SiteFooter() {
           <span>© 2026</span>
         </a>
         {user ? (
-          <Link to="/app/account/" className="w-fit hover:text-[#181613]">
+          <Link
+            to="/app/account/"
+            search={{ client }}
+            reloadDocument
+            className="hover:text-fg w-fit"
+          >
             Account
           </Link>
-        ) : (
+        ) : client !== "ios" ? (
           <Link
             to="/auth/"
             search={{ flow: "web" }}
-            className="w-fit hover:text-[#181613]"
+            reloadDocument
+            className="hover:text-fg w-fit"
           >
             Get started
           </Link>
-        )}
+        ) : null}
       </div>
       <nav className="grid grid-cols-2 gap-x-12 gap-y-8 sm:grid-cols-4 sm:gap-x-12">
-        {footerGroups.map((group) => (
+        {groups.map((group) => (
           <div key={group.title} className="flex flex-col gap-2.5">
             <span className="tracking-[0.04em] text-[#756b5d]">
               {group.title}
             </span>
             {group.links.map((link) =>
-              link.to ? (
+              "to" in link ? (
                 <Link
                   key={link.label}
                   to={link.to}
-                  className="w-fit hover:text-[#181613]"
+                  className="hover:text-fg w-fit"
                 >
                   {link.label}
                 </Link>
+              ) : "onClick" in link ? (
+                <button
+                  key={link.label}
+                  type="button"
+                  onClick={link.onClick}
+                  className="hover:text-fg w-fit cursor-pointer text-left"
+                >
+                  {link.label}
+                </button>
               ) : (
                 <a
                   key={link.label}
                   href={link.href}
-                  className="w-fit hover:text-[#181613]"
+                  className="hover:text-fg w-fit"
                 >
                   {link.label}
                 </a>

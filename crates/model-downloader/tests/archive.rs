@@ -56,3 +56,30 @@ fn extract_zip_rejects_invalid_paths() {
     assert!(matches!(result, Err(Error::OperationFailed(_))));
     assert!(!temp_dir.path().join("evil.txt").exists());
 }
+
+#[test]
+fn extract_zip_rejects_absolute_paths() {
+    for raw_name in [
+        "/escape.txt",
+        r"\escape.txt",
+        "C:/escape.txt",
+        "dir/C:/escape.txt",
+    ] {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let zip_path = temp_dir.path().join("model.zip");
+        let output_dir = temp_dir.path().join("out");
+
+        write_zip(&[(raw_name, b"bad")], &zip_path);
+
+        let result = extract_zip(&zip_path, &output_dir);
+
+        assert!(
+            matches!(result, Err(Error::OperationFailed(_))),
+            "expected absolute entry {raw_name:?} to be rejected, got {result:?}"
+        );
+        assert!(
+            !output_dir.join("escape.txt").exists(),
+            "entry {raw_name:?} should not be extracted into output_dir"
+        );
+    }
+}

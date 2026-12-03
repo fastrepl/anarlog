@@ -1,3 +1,4 @@
+mod account_refresh;
 pub(crate) mod attachment_sync;
 mod automation;
 mod chrome;
@@ -98,6 +99,7 @@ pub struct ApplicationView {
     floating_pinned_session: Option<SessionId>,
     automation: Entity<crate::meeting::automation::MeetingAutomation>,
     dictation: Option<Entity<crate::dictation::Dictation>>,
+    _recording_shortcut: Entity<crate::recording_shortcut::RecordingShortcut>,
     product: Option<Entity<ProductPane>>,
     pending_product: Option<PendingProduct>,
     startup_error: Option<String>,
@@ -209,6 +211,8 @@ impl ApplicationView {
                     this.main_window_active = active;
                     if active {
                         this.floating_pinned_session = None;
+                    } else if let Some(product) = &this.product {
+                        product.update(cx, |product, cx| product.cancel_shortcut_capture(cx));
                     }
                     this.sync_floating_bar(cx);
                 }
@@ -254,7 +258,10 @@ impl ApplicationView {
                 }
             }),
             // Plan-gated surfaces read the account while rendering.
-            cx.observe_global::<crate::product::account::Account>(|_, cx| cx.notify()),
+            cx.observe_global::<crate::product::account::Account>(|this, cx| {
+                this.refresh_brief_after_account_or_client(false, cx);
+                cx.notify();
+            }),
             // Re-resolve open editor attachments and audio playback when cloud hydration downloads finish.
             cx.observe_global::<crate::product::cloud::attachments::AttachmentsSynced>(
                 |this, cx| {
@@ -304,6 +311,8 @@ impl ApplicationView {
         subscriptions.push(lock::install(&runtime, window, cx));
         startup::install(&runtime, cx);
         subscriptions.push(cx.observe_global::<startup::StartupGate>(|_, cx| cx.notify()));
+        let recording_shortcut =
+            crate::recording_shortcut::RecordingShortcut::install(runtime.clone(), cx);
         let dictation = match crate::dictation::Dictation::install(runtime.clone(), cx) {
             Ok(dictation) => {
                 subscriptions.push(cx.subscribe(&dictation, |this, _, failed, cx| {
@@ -650,6 +659,7 @@ impl ApplicationView {
             floating_pinned_session: None,
             automation,
             dictation,
+            _recording_shortcut: recording_shortcut,
             product: None,
             pending_product: None,
             startup_error: None,
@@ -703,9 +713,12 @@ impl ApplicationView {
                     && instruction::dismissed_by(&link)
                 {
                     self.instruction.update(cx, |card, cx| card.dismiss(cx));
-                    if matches!(link, desktop_runtime::deeplink::DeepLink::Integration(_)) {
+                    if let desktop_runtime::deeplink::DeepLink::Integration(callback) = &link {
                         self.workspace
                             .update(cx, |view, cx| view.integrations_changed(cx));
+                        if callback.disconnected_connection_id.is_none() {
+                            self.refresh_brief_after_integrations_changed(cx);
+                        }
                     }
                 }
                 match desktop_runtime::deeplink::DeepLink::parse(&raw) {
@@ -752,6 +765,10 @@ impl ApplicationView {
                         };
                         let calendar = native.local.calendar.clone();
                         let runtime = self.runtime.clone();
+                        let is_calendar = matches!(
+                            callback.integration_id.as_str(),
+                            "google-calendar" | "outlook"
+                        );
                         let return_to = callback.return_to.clone();
                         let job = runtime.clone().service(move |services| async move {
                             calendar
@@ -762,6 +779,11 @@ impl ApplicationView {
                             let result = async { job?.receive().await }.await;
                             let _ = this.update(cx, |this, cx| match result {
                                 Ok(()) => {
+                                    if is_calendar {
+                                        this.workspace.update(cx, |view, cx| {
+                                            view.refresh_calendar_accounts(cx)
+                                        });
+                                    }
                                     if matches!(
                                         return_to.as_deref(),
                                         Some("calendar" | "settings-calendar")
@@ -787,21 +809,19 @@ impl ApplicationView {
                         cx.spawn(async move |this, cx| {
                             let is_auth =
                                 matches!(link, desktop_runtime::deeplink::DeepLink::Auth { .. });
+                            let billing =
+                                matches!(link, desktop_runtime::deeplink::DeepLink::BillingRefresh);
                             let result = match url::Url::parse(&raw) {
                                 Ok(url) if is_auth => cloud.handle_deep_link(url).await.map(|_| ()),
-                                Ok(_) => {
-                                    let billing = matches!(
-                                        link,
-                                        desktop_runtime::deeplink::DeepLink::BillingRefresh
-                                    );
-                                    cloud.refresh(billing).await
-                                }
+                                Ok(_) => cloud.refresh(billing).await,
                                 Err(_) => Err(ServiceError::Failed("Invalid deep link".into())),
                             };
                             let _ = this.update(cx, |this, cx| match result {
                                 Ok(_) => {
                                     if is_auth {
                                         crate::telemetry::track("user_signed_in", &[]);
+                                    } else if !billing {
+                                        cloud.notify_manual_refresh(false);
                                     }
                                     cloud.publish_account(cx);
                                     toasts::success("Account updated.", cx)
@@ -961,7 +981,11 @@ impl ApplicationView {
             return;
         }
         self.background_cancel = desktop_runtime::CancellationToken::new();
+        self.refresh_brief_after_account_or_client(false, cx);
         crate::editor::AttachmentService::resume_imports(&self.editor_vault);
+        if let Some(ai) = cx.try_global::<crate::meeting::ai_view::AiViewServices>() {
+            ai.ai.resume_chat();
+        }
         if let Some(jobs) = crate::workspace::SummaryJobs::try_global(cx) {
             jobs.update(cx, |jobs, cx| jobs.resume_all(cx));
         }
@@ -980,8 +1004,8 @@ impl ApplicationView {
                 let paused = this
                     .update(cx, |this, _| this.writers_paused || this.closing)
                     .unwrap_or(true);
-                if !paused {
-                    let _ = cloud.refresh(false).await;
+                if !paused && cloud.refresh(false).await.is_ok() {
+                    cloud.notify_manual_refresh(false);
                 }
             })
             .detach();
@@ -1032,6 +1056,7 @@ impl ApplicationView {
         });
         let main_note = self.workspace.read(cx).note().clone();
         let summaries = main_note.update(cx, |note, cx| note.flush_summaries(pause, cx));
+        let transcript = main_note.update(cx, |note, cx| note.flush_transcript(pause, cx));
         let mut dirty_notes = Vec::new();
         if pause {
             if !summaries.is_empty() {
@@ -1096,7 +1121,7 @@ impl ApplicationView {
             {
                 first_error.get_or_insert(error);
             }
-            for summary in summaries {
+            for summary in summaries.into_iter().chain(transcript) {
                 if let Err(error) = summary
                     .await
                     .map_err(|_| ServiceError::Closed)
@@ -1256,8 +1281,12 @@ impl ApplicationView {
         self.writers_paused = true;
         self.sync_input_blocked(cx);
         self.background_cancel.cancel();
+        self.cancel_brief_schedule();
         let drain_summaries = crate::workspace::SummaryJobs::try_global(cx)
             .map(|jobs| jobs.update(cx, |jobs, cx| jobs.pause_all(cx)));
+        let drain_chat = cx
+            .try_global::<crate::meeting::ai_view::AiViewServices>()
+            .map(|ai| ai.ai.pause_chat());
         cx.notify();
         let drain_imports = crate::editor::AttachmentService::pause_imports(&self.editor_vault);
         let drain_timeout = cx.background_executor().timer(Duration::from_secs(10));
@@ -1265,11 +1294,19 @@ impl ApplicationView {
         let cloud = self.native.as_ref().and_then(|n| n.cloud.service.clone());
         let runtime = self.runtime.clone();
         Box::pin(async move {
-            let drain_background = futures::future::join(drain_imports, async move {
-                if let Some(drain_summaries) = drain_summaries {
-                    drain_summaries.await;
-                }
-            });
+            let drain_background = futures::future::join3(
+                drain_imports,
+                async move {
+                    if let Some(drain_summaries) = drain_summaries {
+                        drain_summaries.await;
+                    }
+                },
+                async move {
+                    if let Some(drain_chat) = drain_chat {
+                        drain_chat.await;
+                    }
+                },
+            );
             let drained = {
                 let drain = std::pin::pin!(drain_background);
                 let timeout = std::pin::pin!(drain_timeout);
@@ -1329,6 +1366,9 @@ impl ApplicationView {
         cx.spawn(async move |this, cx| {
             loop {
                 let identity = identities.borrow_and_update().clone();
+                let client = identity_cloud
+                    .automation_client_for_identity(&identity)
+                    .ok();
                 let _ = this.update(cx, |this, cx| {
                     let status = identity_cloud.clone();
                     this.automation.update(cx, |automation, cx| {
@@ -1340,52 +1380,24 @@ impl ApplicationView {
                     });
                     this.workspace.update(cx, |view, cx| {
                         view.set_viewer(identity.account_id.clone(), cx);
-                        view.set_automation_client(None, cx);
+                        view.set_automation_client(client.clone(), cx);
                     });
                     if let Some(product) = &this.product {
                         product.update(cx, |view, cx| view.set_scope(identity_cloud.scope(), cx));
                     }
                     identity_cloud.publish_account(cx);
+                    if client.is_some() {
+                        this.refresh_brief_after_account_or_client(true, cx);
+                    }
                     cx.notify();
                 });
-                if identity.account_id.is_some() {
-                    let client = identity_cloud.automation_client().await.ok();
-                    let _ = this.update(cx, |this, cx| {
-                        this.workspace
-                            .update(cx, |view, cx| view.set_automation_client(client, cx))
-                    });
-                }
                 if identities.changed().await.is_err() {
                     break;
                 }
             }
         })
         .detach();
-        cx.spawn(async move |this, cx| {
-            loop {
-                let paused = this
-                    .update(cx, |this, _| this.writers_paused || this.closing)
-                    .unwrap_or(true);
-                if !paused {
-                    let result = cloud.refresh(false).await;
-                    let _ = this.update(cx, |_, cx| cloud.publish_account(cx));
-                    if let Err(error) = result
-                        && !matches!(error, ServiceError::Cancelled | ServiceError::Closed)
-                    {
-                        let _ = this.update(cx, |this, cx| {
-                            this.status(&format!("Account refresh: {error}"), cx)
-                        });
-                    }
-                }
-                cx.background_executor()
-                    .timer(Duration::from_secs(60))
-                    .await;
-                if this.upgrade().is_none() {
-                    break;
-                }
-            }
-        })
-        .detach();
+        account_refresh::watch(cloud, cx);
     }
 
     fn save_pins(&mut self, routes: Arc<[Route]>, cx: &mut Context<Self>) {
@@ -1976,7 +1988,8 @@ impl ApplicationView {
             .filter(|editor| editor.read(cx).is_dirty())
             .map(|editor| editor.update(cx, |editor, _| editor.flush()));
         let note = self.workspace.read(cx).note().clone();
-        let summaries = note.update(cx, |note, cx| note.flush_summaries(true, cx));
+        let mut summaries = note.update(cx, |note, cx| note.flush_summaries(true, cx));
+        summaries.extend(note.update(cx, |note, cx| note.flush_transcript(true, cx)));
         let notes = self
             .note_windows
             .values()
@@ -1989,8 +2002,12 @@ impl ApplicationView {
         self.drain_timed_out = false;
         self.sync_input_blocked(cx);
         self.background_cancel.cancel();
+        self.cancel_brief_schedule();
         let drain_summaries = crate::workspace::SummaryJobs::try_global(cx)
             .map(|jobs| jobs.update(cx, |jobs, cx| jobs.pause_all(cx)));
+        let drain_chat = cx
+            .try_global::<crate::meeting::ai_view::AiViewServices>()
+            .map(|ai| ai.ai.pause_chat());
         cx.notify();
         crate::telemetry::track("app_exit_requested", &[]);
         // Undo windows end at quit so deleted notes do not keep their folders.
@@ -2008,21 +2025,34 @@ impl ApplicationView {
         let services = self.services.clone();
         cx.spawn(async move |this, cx| {
             let result: desktop_runtime::Result<()> = async {
-                if let Some(drain_summaries) = drain_summaries {
-                    let drain = std::pin::pin!(drain_summaries);
+                // Every started save finishes before any error (including a summary/chat drain
+                // timeout) stops the quit: dropping the template save would cancel it, and its
+                // failed edits restore only from it.
+                let mut saved = Vec::new();
+                if drain_summaries.is_some() || drain_chat.is_some() {
+                    let drain = futures::future::join(
+                        async move {
+                            if let Some(drain_summaries) = drain_summaries {
+                                drain_summaries.await;
+                            }
+                        },
+                        async move {
+                            if let Some(drain_chat) = drain_chat {
+                                drain_chat.await;
+                            }
+                        },
+                    );
+                    let drain = std::pin::pin!(drain);
                     let timeout = std::pin::pin!(cx.background_executor().timer(Duration::from_secs(10)));
                     if matches!(
                         futures::future::select(drain, timeout).await,
                         futures::future::Either::Right(_)
                     ) {
-                        return Err(ServiceError::Failed(
+                        saved.push(Err(ServiceError::Failed(
                             "Summary generation did not stop in time; retry quitting.".into(),
-                        ));
+                        )));
                     }
                 }
-                // Every started save finishes before the first error stops the quit: dropping
-                // the template save would cancel it, and its failed edits restore only from it.
-                let mut saved = Vec::new();
                 for flush in flush.into_iter().chain(summaries) { saved.push(flush.await.map_err(|_| ServiceError::Closed).and_then(|result| result)); }
                 for flush in notes { saved.push(flush.await); }
                 saved.push(pending.await);
@@ -2073,6 +2103,10 @@ impl ApplicationView {
                         this.resume_writers(cx);
                     } else if !this.writers_paused {
                         this.background_cancel = desktop_runtime::CancellationToken::new();
+                        if let Some(ai) = cx.try_global::<crate::meeting::ai_view::AiViewServices>()
+                        {
+                            ai.ai.resume_chat();
+                        }
                         if let Some(jobs) = crate::workspace::SummaryJobs::try_global(cx) {
                             jobs.update(cx, |jobs, cx| jobs.resume_all(cx));
                         }
@@ -2086,9 +2120,20 @@ impl ApplicationView {
                         }
                         note.update(cx, |note, cx| note.resume_summaries(cx));
                         for window in this.note_windows.values() { let _ = window.update(cx, |view, _, cx| view.resume(cx)); }
+                        this.refresh_brief_after_account_or_client(false, cx);
                         cx.notify();
                     } else {
                         cx.notify();
+                    }
+                    if !this.writers_paused {
+                        note.update(cx, |note, cx| {
+                            note.reveal_transcript_conflict(cx);
+                        });
+                        for window in this.note_windows.values() {
+                            let _ = window.update(cx, |view, _, cx| {
+                                view.reveal_transcript_conflict(cx);
+                            });
+                        }
                     }
                     toasts::dismiss("quit", cx);
                     this.status(&format!("Quit paused: {error}"), cx);
@@ -3337,6 +3382,238 @@ mod attachment_pause_tests {
         )
         .unwrap();
         assert!(saved.note.unwrap().body.contains("Confirm final pricing"));
+
+        let _ = futures::executor::block_on(runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn pause_writers_cancels_and_gates_chat_writes_with_queued_summary(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::sync::Mutex;
+
+        use futures::StreamExt;
+        use serde_json::{Value, json};
+
+        struct GatedChatProvider {
+            started: Mutex<Option<mpsc::Sender<CancellationToken>>>,
+            release: Mutex<Option<oneshot::Receiver<()>>>,
+        }
+
+        impl crate::meeting::ai::ProviderAdapter for GatedChatProvider {
+            fn stream(
+                &self,
+                request: crate::meeting::ai::Request,
+            ) -> BoxFuture<
+                'static,
+                desktop_runtime::Result<
+                    futures::stream::BoxStream<
+                        'static,
+                        desktop_runtime::Result<crate::meeting::ai::ProviderEvent>,
+                    >,
+                >,
+            > {
+                let cancel = request.cancellation.clone();
+                if let Some(tx) = self.started.lock().unwrap().take() {
+                    let _ = tx.send(cancel);
+                }
+                let release = self.release.lock().unwrap().take();
+                Box::pin(async move {
+                    let stream = futures::stream::once(async move {
+                        if let Some(release) = release {
+                            let _ = release.await;
+                        }
+                        Ok(crate::meeting::ai::ProviderEvent::Text(
+                            "Late chat reply that must never persist while paused".into(),
+                        ))
+                    })
+                    .boxed();
+                    Ok(stream)
+                })
+            }
+        }
+
+        let PauseTestApp {
+            _profile,
+            runtime,
+            session_id,
+            app_entity,
+            ..
+        } = start_pause_test_app(cx);
+
+        let sql = |query: &'static str, params: Vec<Value>| {
+            let runtime = runtime.clone();
+            futures::executor::block_on(
+                runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(query.into(), params)
+                            .await
+                            .map_err(|e| ServiceError::Failed(e.to_string().into()))
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()
+        };
+        let transcript = json!(
+            "We agreed to ship the pricing page next week after legal review. "
+                .repeat(4)
+                .split_whitespace()
+                .enumerate()
+                .map(|(index, word)| {
+                    json!({
+                        "id": format!("w-{index}"),
+                        "text": word,
+                        "start_ms": index as i64 * 100,
+                        "end_ms": index as i64 * 100 + 80,
+                        "channel": 0,
+                    })
+                })
+                .collect::<Vec<_>>()
+        )
+        .to_string();
+        let empty_body = json!({"type": "doc", "content": []}).to_string();
+        sql(
+            "INSERT OR REPLACE INTO app_settings(id,value_json) VALUES ('current_llm_provider','\"openai\"'),('current_llm_model','\"gpt-5\"')",
+            vec![],
+        );
+        sql(
+            "INSERT INTO transcripts(id,session_id,words_json) VALUES ('t-chat-pause', ?, ?)",
+            vec![json!(&session_id), json!(transcript)],
+        );
+        sql(
+            "INSERT INTO session_documents(id,session_id,kind,template_id,title,body_format,body) VALUES ('d-chat-pause', ?, 'summary', '', 'Summary', 'prosemirror_json', ?)",
+            vec![json!(&session_id), json!(empty_body)],
+        );
+
+        let (started_tx, started_rx) = mpsc::channel::<CancellationToken>();
+        let (release_tx, release_rx) = oneshot::channel::<()>();
+        let provider: Arc<dyn crate::meeting::ai::ProviderAdapter> = Arc::new(GatedChatProvider {
+            started: Mutex::new(Some(started_tx)),
+            release: Mutex::new(Some(release_rx)),
+        });
+        let ai = Arc::new(
+            crate::meeting::ai::AiServices::new(
+                runtime.clone(),
+                Arc::new(move |_| {
+                    let provider = provider.clone();
+                    Box::pin(async move { Ok(provider) })
+                }),
+                Arc::new(|_, _, _| Box::pin(async { Ok(Value::Null) })),
+                Arc::new(|_| false),
+            )
+            .unwrap(),
+        );
+        let chat = ai
+            .chat(session_id.clone(), session_id.0.clone())
+            .expect("chat session");
+        let chat_reply = chat
+            .queue_send(
+                crate::meeting::ai::Message {
+                    id: "u-pause-1".into(),
+                    role: crate::meeting::ai::Role::User,
+                    parts: vec![crate::meeting::ai::Part::Text {
+                        text: "Summarize pricing".into(),
+                    }],
+                },
+                Vec::new(),
+                None,
+                Arc::new(|_| {}),
+            )
+            .expect("queue chat");
+        let chat_cancel = started_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("chat provider should start streaming");
+
+        // Queue a summary behind the active chat turn on the shared serial AI worker.
+        cx.update(|cx| {
+            cx.set_global(crate::meeting::ai_view::AiViewServices {
+                ai: ai.clone(),
+                context: crate::meeting::context::resolver(runtime.clone()),
+                approvals: crate::meeting::tools::Approvals::default(),
+            });
+            let jobs = crate::workspace::SummaryJobs::global(cx);
+            jobs.update(cx, |jobs, cx| {
+                assert!(jobs.start_manual_for_test(
+                    runtime.clone(),
+                    session_id.clone(),
+                    Some(desktop_runtime::DocumentId("d-chat-pause".into())),
+                    cx,
+                ));
+            });
+        });
+
+        // `pause_writers` cancels the streaming chat, drains promptly without waiting for the
+        // queued summary, and prevents any late assistant reply from saving to SQLite.
+        let pause = cx.update(|cx| app_entity.update(cx, |app, cx| app.pause_writers(cx)));
+        let (pause_done_tx, mut pause_done_rx) = oneshot::channel();
+        cx.spawn(async move |_| {
+            let _ = pause_done_tx.send(pause.await);
+        })
+        .detach();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let pause_result = loop {
+            cx.executor().advance_clock(Duration::from_millis(5));
+            cx.run_until_parked();
+            if let Some(result) = pause_done_rx.try_recv().unwrap() {
+                break result;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "pause_writers should cancel active chat and drain without stalling on queued summary"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        pause_result.unwrap();
+        assert!(chat_cancel.is_cancelled());
+
+        // New chat sends are rejected while paused, and releasing the stale stream never writes.
+        assert!(matches!(
+            chat.queue_send(
+                crate::meeting::ai::Message {
+                    id: "u-pause-2".into(),
+                    role: crate::meeting::ai::Role::User,
+                    parts: vec![crate::meeting::ai::Part::Text {
+                        text: "Blocked while paused".into(),
+                    }],
+                },
+                Vec::new(),
+                None,
+                Arc::new(|_| {}),
+            ),
+            Err(ServiceError::Busy)
+        ));
+        let _ = release_tx.send(());
+        let reply_result = futures::executor::block_on(chat_reply).unwrap();
+        assert!(matches!(reply_result, Err(ServiceError::Cancelled)));
+        let assistant_rows = sql(
+            "SELECT id FROM chat_messages WHERE chat_group_id = ? AND role = 'assistant'",
+            vec![json!(&session_id)],
+        );
+        assert!(
+            assistant_rows.is_empty(),
+            "paused chat stream must never persist an assistant message after pause_writers"
+        );
+
+        // Resuming writers re-enables chat persistence.
+        cx.update(|cx| app_entity.update(cx, |app, cx| app.resume_writers(cx)));
+        let resumed_reply = chat
+            .queue_send(
+                crate::meeting::ai::Message {
+                    id: "u-pause-3".into(),
+                    role: crate::meeting::ai::Role::User,
+                    parts: vec![crate::meeting::ai::Part::Text {
+                        text: "After resume".into(),
+                    }],
+                },
+                Vec::new(),
+                None,
+                Arc::new(|_| {}),
+            )
+            .expect("chat should accept sends after resume_writers");
+        assert!(futures::executor::block_on(resumed_reply).unwrap().is_ok());
 
         let _ = futures::executor::block_on(runtime.shutdown());
     }

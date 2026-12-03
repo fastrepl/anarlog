@@ -456,14 +456,45 @@ impl Contacts {
                 .collect::<Vec<_>>()
         };
         let notes = page.notes.clone().unwrap_or_default();
-        let enrich = (!read_only).then(|| self.enrich(&human, colors, cx).into_any_element());
+        let is_self = !human.id.is_empty() && self.data.is_self(&human.id);
+        let self_badge = is_self.then(|| {
+            let you = crate::i18n::t_resolved("You", cx);
+            div()
+                .id("contact-self-badge")
+                .debug_selector(|| "contact-self-badge".into())
+                .flex_shrink_0()
+                .px_2()
+                .py(px(2.))
+                .rounded(radius::FULL)
+                .bg(colors.secondary)
+                .text_color(colors.secondary_foreground)
+                .text_size(px(11.))
+                .line_height(px(16.))
+                .font_weight(crate::ui::theme::MEDIUM)
+                .child(you.text)
+                .into_any_element()
+        });
+        let actions = (!human.id.is_empty()).then(|| {
+            let self_toggle = self
+                .self_toggle(&human, is_self, colors, cx)
+                .into_any_element();
+            let enrich = (!read_only).then(|| self.enrich(&human, colors, cx).into_any_element());
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(self_toggle)
+                .children(enrich)
+                .into_any_element()
+        });
         let header = self.header(
             human.localized_display_name(cx),
+            self_badge,
             compact,
             read_only,
             human.pinned,
             human.avatar.is_some(),
-            enrich,
+            actions,
             colors,
             cx,
         );
@@ -1207,6 +1238,66 @@ impl Contacts {
                 .child(body)
                 .into_any_element(),
         )
+    }
+
+    fn self_toggle(
+        &self,
+        human: &Human,
+        is_self: bool,
+        colors: Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let label = crate::i18n::t_resolved(if is_self { "Not me" } else { "This is me" }, cx);
+        let id = human.id.clone();
+        let foreground = colors.foreground;
+        text_xs(div())
+            .id("contact-this-is-me")
+            .debug_selector(|| "contact-this-is-me".into())
+            .a11y_button(label.text)
+            .a11y_language(label.locale)
+            .h(px(28.))
+            .px_3()
+            .rounded(radius::FULL)
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .font_weight(crate::ui::theme::MEDIUM)
+            .border_1()
+            .border_color(colors.border)
+            .cursor_pointer()
+            .when_else(
+                is_self,
+                |button| {
+                    button
+                        .bg(colors.secondary)
+                        .text_color(colors.secondary_foreground)
+                        .hover(move |style| style.bg(colors.accent).text_color(foreground))
+                },
+                |button| {
+                    button
+                        .text_color(colors.muted_foreground)
+                        .hover(move |style| style.bg(colors.accent).text_color(foreground))
+                },
+            )
+            .child(
+                svg()
+                    .path(if is_self {
+                        "product/CheckIcon.svg"
+                    } else {
+                        "product/UserIcon.svg"
+                    })
+                    .size(px(14.))
+                    .flex_shrink_0()
+                    .text_color(if is_self {
+                        colors.secondary_foreground
+                    } else {
+                        colors.muted_foreground
+                    }),
+            )
+            .child(label.text)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.set_self_human((!is_self).then(|| id.clone()), cx);
+            }))
     }
 
     /// `EnrichContactButton`: disabled with a connect prompt on hover until a CRM is connected.

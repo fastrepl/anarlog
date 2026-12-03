@@ -3657,6 +3657,7 @@ mod tests {
             on_device: Arc::new(|| Box::pin(async { Default::default() })),
             secret: Arc::new(|_, _| Box::pin(async { Ok(Some("fixture-key".into())) })),
             secret_write: Arc::new(|_, _, _| Box::pin(async { Ok(()) })),
+            subscription_coordinator: Default::default(),
         };
         let storage = Arc::new(super::super::ProfileStorage {
             root: fixture._profile.path().to_path_buf(),
@@ -5184,5 +5185,342 @@ mod tests {
                 .update(|cx| cx.update_window(main_window, |_, window, _| window.remove_window()));
             let _ = futures::executor::block_on(runtime.shutdown());
         }
+    }
+
+    #[gpui::test]
+    fn note_editor_manual_generate_summary_dispatches_note_enhanced(cx: &mut gpui::TestAppContext) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use futures::StreamExt as _;
+        use wiremock::{
+            Mock, MockServer, ResponseTemplate,
+            matchers::{header, method},
+        };
+
+        struct ManualSummaryProvider;
+        impl crate::meeting::ai::ProviderAdapter for ManualSummaryProvider {
+            fn stream(
+                &self,
+                _request: crate::meeting::ai::Request,
+            ) -> futures::future::BoxFuture<
+                'static,
+                desktop_runtime::Result<
+                    futures::stream::BoxStream<
+                        'static,
+                        desktop_runtime::Result<crate::meeting::ai::ProviderEvent>,
+                    >,
+                >,
+            > {
+                Box::pin(async {
+                    Ok(
+                        futures::stream::iter(vec![Ok(crate::meeting::ai::ProviderEvent::Text(
+                            "# Summary\n\nCustomer agreed to pilot.".into(),
+                        ))])
+                        .boxed(),
+                    )
+                })
+            }
+        }
+
+        let fixture = open_app_with_detached_note(cx);
+        let delivered = Arc::new(AtomicUsize::new(0));
+        let delivered_hook = delivered.clone();
+        let sid = fixture.session_id.clone();
+        let sentence = "We reviewed the enterprise security checklist and confirmed the pilot launch timeline with legal and engineering leads across all regions for next week and agreed to notify customer teams immediately after sign-off.";
+        let transcript_words = json!(
+            sentence
+                .split(' ')
+                .enumerate()
+                .map(|(index, word)| json!({
+                    "id": format!("mw-{index}"),
+                    "text": word,
+                    "start_ms": (index as i64) * 200,
+                    "end_ms": (index as i64) * 200 + 150,
+                    "channel": 0
+                }))
+                .collect::<Vec<_>>()
+        )
+        .to_string();
+
+        let _server = futures::executor::block_on(
+            fixture
+                .runtime
+                .service(move |services| async move {
+                    services
+                        .executor
+                        .execute(
+                            "DELETE FROM session_documents WHERE id = 'quit-summary'".into(),
+                            vec![],
+                        )
+                        .await
+                        .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
+                    services
+                        .executor
+                        .execute(
+                            "INSERT INTO transcripts (id, session_id, words_json) VALUES ('t-manual', ?, ?)"
+                                .into(),
+                            vec![json!(sid), json!(transcript_words)],
+                        )
+                        .await
+                        .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
+                    services
+                        .executor
+                        .execute(
+                            "INSERT OR REPLACE INTO app_settings (id, value_json)
+                             VALUES ('current_llm_provider', '\"openai\"'),
+                                    ('current_llm_model', '\"gpt-5\"')"
+                                .into(),
+                            vec![],
+                        )
+                        .await
+                        .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
+                    let server = MockServer::start().await;
+                    Mock::given(method("POST"))
+                        .and(header("x-anarlog-event", "note.enhanced"))
+                        .respond_with(move |_: &wiremock::Request| {
+                            delivered_hook.fetch_add(1, Ordering::SeqCst);
+                            ResponseTemplate::new(204)
+                        })
+                        .mount(&server)
+                        .await;
+                    let secret = anlg_db_app::generate_webhook_secret();
+                    anlg_db_app::insert_webhook_endpoint(
+                        services.db.pool(),
+                        "hook-manual-note-enhanced",
+                        &server.uri(),
+                        &secret,
+                        r#"["note.enhanced"]"#,
+                    )
+                    .await
+                    .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
+                    Ok(server)
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+
+        cx.update(|cx| {
+            let existing = cx
+                .global::<crate::meeting::ai_view::AiViewServices>()
+                .clone();
+            let ai = Arc::new(
+                crate::meeting::ai::AiServices::new(
+                    fixture.runtime.clone(),
+                    Arc::new(|_| {
+                        let provider: Arc<dyn crate::meeting::ai::ProviderAdapter> =
+                            Arc::new(ManualSummaryProvider);
+                        Box::pin(async move { Ok(provider) })
+                    }),
+                    existing.ai.execute.clone(),
+                    Arc::new(|_| false),
+                )
+                .unwrap(),
+            );
+            cx.set_global(crate::meeting::ai_view::AiViewServices {
+                ai,
+                context: existing.context,
+                approvals: existing.approvals,
+            });
+        });
+
+        let note = cx.read(|cx| {
+            fixture
+                .app_entity
+                .read(cx)
+                .workspace
+                .read(cx)
+                .note()
+                .clone()
+        });
+        note.update(cx, |note, cx| note.generate_summary(None, None, cx));
+
+        wait_until(cx, |cx| {
+            cx.executor().advance_clock(Duration::from_millis(5));
+            delivered.load(Ordering::SeqCst) >= 1
+        });
+        assert_eq!(delivered.load(Ordering::SeqCst), 1);
+
+        let _ = futures::executor::block_on(fixture.runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn hiding_main_window_cancels_shortcut_capture_and_resumes_recording_shortcut(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::{cell::RefCell, rc::Rc, sync::Mutex};
+
+        use crate::{
+            native_events::NativeEvent,
+            platform::shortcuts::{ReplaceOutcome, Shortcut},
+            recording_shortcut::{
+                RecordingPort, RecordingShortcut, RecordingShortcutStatus, ShortcutBackend,
+                ShortcutHub,
+            },
+        };
+
+        type RecordedBindings = Vec<(String, String)>;
+
+        #[derive(Clone, Default)]
+        struct SpyBackend {
+            calls: Arc<Mutex<Vec<RecordedBindings>>>,
+        }
+
+        impl SpyBackend {
+            fn last(&self) -> Option<RecordedBindings> {
+                self.calls.lock().unwrap().last().cloned()
+            }
+        }
+
+        impl ShortcutBackend for SpyBackend {
+            fn replace_with_outcome(
+                &mut self,
+                bindings: &[Shortcut],
+                _force: bool,
+            ) -> desktop_runtime::Result<ReplaceOutcome> {
+                self.calls.lock().unwrap().push(
+                    bindings
+                        .iter()
+                        .map(|b| (b.id.to_string(), b.accelerator.to_string()))
+                        .collect(),
+                );
+                Ok(ReplaceOutcome::Applied { confirmed: None })
+            }
+
+            fn uses_portal(&self) -> bool {
+                false
+            }
+        }
+
+        crate::platform::os::go_headless();
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let _quit_guard = QUIT_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+
+        let profile = tempfile::tempdir().unwrap();
+        let (runtime, ready) = crate::runtime_bridge::start(desktop_runtime::Profile {
+            database: profile.path().join("library.sqlite"),
+        })
+        .unwrap();
+        let mut state = runtime.state();
+        while matches!(
+            *state.borrow_and_update(),
+            desktop_runtime::RuntimeState::Starting
+        ) {
+            futures::executor::block_on(state.changed()).unwrap();
+        }
+        futures::executor::block_on(async {
+            let watch = crate::product::settings::watch(&runtime)
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+            let snapshot =
+                crate::product::settings::decode(&watch.snapshots.borrow().rows).unwrap();
+            let _ = watch.unsubscribe().await;
+            crate::product::settings::save(
+                &runtime,
+                "recording_shortcut".into(),
+                snapshot["recording_shortcut"].clone(),
+                serde_json::json!("Control+Alt+KeyR"),
+            )
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        });
+
+        let rt = runtime.clone();
+        let root_path = profile.path().to_path_buf();
+        let window = cx.add_window(|window, cx| {
+            ApplicationView::new(
+                rt,
+                ready,
+                crate::launch::Storage {
+                    channel: None,
+                    root: root_path.clone(),
+                    database_dir: root_path.clone(),
+                    pointer: Some(root_path.join("storage.json")),
+                },
+                window,
+                cx,
+            )
+        });
+        let main_window: gpui::AnyWindowHandle = window.into();
+        let app = window.update(cx, |_, _, cx| cx.entity()).unwrap();
+
+        wait_until(cx, |cx| {
+            cx.executor().advance_clock(Duration::from_millis(5));
+            cx.read(|cx| app.read(cx).native_ready())
+        });
+
+        let recording_status = cx.read(|cx| RecordingShortcutStatus::global(cx).unwrap());
+        let dictation_status = cx.read(|cx| crate::dictation::DictationStatus::global(cx).unwrap());
+        let backend = SpyBackend::default();
+        let hub = Rc::new(RefCell::new(ShortcutHub::new(backend.clone(), None, None)));
+        let spy_controller = cx.new(|cx| {
+            RecordingShortcut::new(
+                runtime.clone(),
+                Box::new(RecordingPort::new(hub)),
+                None,
+                recording_status.clone(),
+                cx,
+            )
+        });
+        wait_until(cx, |_| {
+            backend.last().as_deref()
+                == Some(&[("record".to_owned(), "Control+Alt+KeyR".to_owned())])
+        });
+
+        // Open Settings -> Meetings and start capturing a new recording shortcut.
+        let _ = cx.update(|cx| {
+            cx.update_window(main_window, |_, window, cx| {
+                app.update(cx, |app, cx| {
+                    app.open_product(crate::contracts::ProductRoute::Settings, window, cx);
+                    if let Some(product) = &app.product {
+                        product.update(cx, |product, cx| {
+                            product.navigate_section("meetings", cx);
+                            product.start_recording_shortcut_capture(cx);
+                        });
+                    }
+                });
+            })
+        });
+        wait_until(cx, |_| backend.last().as_deref() == Some(&[]));
+        cx.read(|cx| {
+            assert!(recording_status.read(cx).capturing_shortcut);
+            assert!(dictation_status.read(cx).capturing_shortcut);
+            let product = app.read(cx).product.as_ref().unwrap().read(cx);
+            assert_eq!(product.active_section(), "meetings");
+            assert!(product.is_capturing_shortcut(cx));
+        });
+
+        // Hiding the main window (tray Hide / close-to-hide) must exit shortcut capture,
+        // resume global shortcuts, and preserve the open Settings section.
+        let _ = cx.update(|cx| {
+            cx.update_window(main_window, |_, window, cx| {
+                app.update(cx, |app, cx| {
+                    app.native_event(NativeEvent::Action(TrayAction::Hide), window, cx);
+                });
+            })
+        });
+        wait_until(cx, |_| {
+            backend.last().as_deref()
+                == Some(&[("record".to_owned(), "Control+Alt+KeyR".to_owned())])
+        });
+        cx.read(|cx| {
+            assert!(!recording_status.read(cx).capturing_shortcut);
+            assert!(!dictation_status.read(cx).capturing_shortcut);
+            let product = app.read(cx).product.as_ref().unwrap().read(cx);
+            assert_eq!(product.active_section(), "meetings");
+            assert!(!product.is_capturing_shortcut(cx));
+        });
+
+        drop(spy_controller);
+        let _ =
+            cx.update(|cx| cx.update_window(main_window, |_, window, _| window.remove_window()));
+        let _ = futures::executor::block_on(runtime.shutdown());
     }
 }

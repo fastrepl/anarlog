@@ -184,17 +184,39 @@ impl QueryWatch {
     }
 
     pub async fn unsubscribe(mut self) -> Result<()> {
-        self.registry.unsubscribe(&self.registration.id).await?;
-        self.slot.take();
-        Ok(())
+        let Some(slot) = self.slot.take() else {
+            return Ok(());
+        };
+        let registry = self.registry.clone();
+        let id = self.registration.id.clone();
+        // Run unsubscribe on the runtime's Tokio executor so an unpolled UI task never
+        // holds the registry's async locks while the UI thread waits on the database queue.
+        match self
+            .registry
+            .executor
+            .spawn(async move {
+                let result = registry.unsubscribe(&id).await;
+                drop(slot);
+                result
+            })
+            .await
+        {
+            Ok(result) => result,
+            // Shutdown closes `WatchRegistry` before stopping the executor, so a cancelled
+            // task here means every watch was already unsubscribed.
+            Err(error) if error.is_cancelled() => Ok(()),
+            Err(error) => Err(failure(error)),
+        }
     }
 }
 
 impl Drop for QueryWatch {
     fn drop(&mut self) {
+        let Some(slot) = self.slot.take() else {
+            return;
+        };
         let registry = self.registry.clone();
         let id = self.registration.id.clone();
-        let slot = self.slot.take();
         self.registry.executor.spawn(async move {
             let _ = registry.unsubscribe(&id).await;
             drop(slot);
@@ -702,5 +724,46 @@ mod tests {
             Some(ServiceError::Unsupported(_))
         ));
         assert!(receiver.borrow().rows.is_empty());
+    }
+
+    #[tokio::test]
+    async fn unpolled_unsubscribe_does_not_block_subsequent_watches() {
+        use std::task::{Context, Poll, Waker};
+
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(crate::Profile {
+            database: dir.path().join("library.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+
+        let watch = runtime
+            .watch_query("SELECT id FROM sessions".into(), vec![])
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        let registry = watch.registry.clone();
+        // Hold `ids` so `unsubscribe()` parks awaiting it on the caller's first poll.
+        let guard = registry.ids.lock().await;
+        let mut unsub = Box::pin(watch.unsubscribe());
+        let mut cx = Context::from_waker(Waker::noop());
+        assert!(matches!(unsub.as_mut().poll(&mut cx), Poll::Pending));
+        // Release `ids` without ever polling `unsub` again (matching a paused UI executor).
+        drop(guard);
+
+        let next = tokio::time::timeout(
+            Duration::from_secs(3),
+            runtime
+                .watch_query("SELECT id FROM sessions".into(), vec![])
+                .unwrap()
+                .receive(),
+        )
+        .await
+        .expect("unpolled unsubscribe must not stall subsequent watch registrations")
+        .unwrap();
+        next.unsubscribe().await.unwrap();
+        drop(unsub);
+        runtime.shutdown().await.unwrap();
     }
 }

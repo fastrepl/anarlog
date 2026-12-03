@@ -103,6 +103,7 @@ impl Contacts {
         };
         let header = self.header(
             title,
+            None,
             compact,
             organization.team_workspace,
             organization.pinned,

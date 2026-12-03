@@ -36,6 +36,7 @@ use super::{
     },
     model::{EditorModel, Selection},
     persistence::{ApplyMergeOutcome, Flush, JournalStatus, RebaseOutcome, SaveEvent, SaveJournal},
+    sequence::Measured,
     surface::{self, BlockStyle, ProjectedBlock, RowPlace, VisibleLayout},
 };
 use crate::{
@@ -53,6 +54,8 @@ const REMOTELY_DELETED_MESSAGE: &str =
     "This document was removed remotely; local content retained.";
 const EXTERNAL_AVAILABLE_MESSAGE: &str = "A remote revision is available. Your draft and composition are retained; resolve before saving.";
 const WATCH_STOPPED_PREFIX: &str = "Document watch stopped:";
+const SYNC_PROJECTION_MAX_UNITS: usize = 4_096;
+const ACTIVE_SYNC_PROJECTION_MAX_UNITS: usize = 32_768;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EditorBackend {
@@ -233,10 +236,10 @@ pub struct EditorPane {
     pub(super) journal: Option<SaveJournal>,
     pub(super) lifecycle: DocumentLifecycle,
     pub(super) message: String,
-    list: ListState,
+    pub(super) list: ListState,
     list_count: usize,
-    projection: HashMap<u64, Arc<ProjectedBlock>>,
-    projecting: HashSet<u64>,
+    pub(super) projection: HashMap<u64, Arc<ProjectedBlock>>,
+    pub(super) projecting: HashSet<u64>,
     pub(super) layouts: HashMap<u64, VisibleLayout>,
     pub(super) slash: Option<SlashMenu>,
     pub(super) slash_dismissed: Option<usize>,
@@ -3161,6 +3164,9 @@ impl EditorPane {
     }
 
     pub(super) fn reset_list(&mut self, cx: &mut Context<Self>) {
+        // Clearing the list drops its scroll anchor; drop stale row layouts too so `reveal_caret`
+        // scrolls the new viewport back to the caret instead of trusting pre-reset geometry.
+        self.layouts.clear();
         let rows = self.list_rows();
         let handles: Vec<Option<FocusHandle>> = (0..rows)
             .map(|index| {
@@ -5461,6 +5467,35 @@ impl EditorPane {
         .detach();
     }
 
+    fn prune_projection(&mut self) {
+        if self.projection.len() >= 128 && !self.layouts.is_empty() {
+            let visible: HashSet<_> = self.layouts.keys().copied().collect();
+            self.projection.retain(|_, block| {
+                block.grid.is_some() || block.rows.iter().any(|row| visible.contains(&row.id))
+            });
+        }
+    }
+
+    fn cache_projection(&mut self, id: u64, projected: Arc<ProjectedBlock>) {
+        if self.projection.len() >= 128 && !self.projection.contains_key(&id) {
+            self.prune_projection();
+            if self.projection.len() >= 256 {
+                if !self.layouts.is_empty() {
+                    let visible: HashSet<_> = self.layouts.keys().copied().collect();
+                    self.projection
+                        .retain(|_, block| block.rows.iter().any(|row| visible.contains(&row.id)));
+                }
+                if self.projection.len() >= 256 {
+                    self.projection.retain(|_, block| block.grid.is_some());
+                    if self.projection.len() >= 256 {
+                        self.projection.clear();
+                    }
+                }
+            }
+        }
+        self.projection.insert(id, projected);
+    }
+
     fn render_block(
         &mut self,
         index: usize,
@@ -5472,10 +5507,10 @@ impl EditorPane {
         {
             return footer.clone().into_any_element();
         }
-        let Some(model) = &self.model else {
-            return div().into_any_element();
-        };
-        let Some((node, start, style)) = surface::block_layout(&model.document, index) else {
+        let Some((node, start, style, selection)) = self.model.as_ref().and_then(|model| {
+            let (node, start, style) = surface::block_layout(&model.document, index)?;
+            Some((node, start, style, model.selection))
+        }) else {
             return div().into_any_element();
         };
         if let Some(preview) =
@@ -5484,39 +5519,66 @@ impl EditorPane {
             return preview;
         }
         let cached = self.projection.get(&node.id).cloned();
-        let current = cached
+        let mut current = cached
             .as_ref()
             .is_some_and(|cached| Arc::ptr_eq(&cached.source, &node) && cached.style == style);
-        if !current && self.projecting.len() < 8 && self.projecting.insert(node.id) {
-            let id = node.id;
-            let job = cx
-                .background_executor()
-                .spawn(async move { Arc::new(ProjectedBlock::with_layout(node, style)) });
-            cx.spawn(async move |entity, cx| {
-                let projected = job.await;
-                let _ = entity.update(cx, |this, cx| {
-                    this.projecting.remove(&id);
-                    if this.projection.len() >= 128 {
-                        let visible: HashSet<_> = this.layouts.keys().copied().collect();
-                        this.projection.retain(|_, block| {
-                            block.rows.iter().any(|row| visible.contains(&row.id))
-                        });
-                        if this.projection.len() >= 128 {
-                            this.projection.clear();
+        let selection_in_block = {
+            let block_end = start + node.units();
+            (start..block_end).contains(&selection.head)
+                || (start..block_end).contains(&selection.anchor)
+        };
+        let sync_project = if selection_in_block {
+            node.units() <= ACTIVE_SYNC_PROJECTION_MAX_UNITS
+        } else {
+            node.kind() != "table" && node.units() <= SYNC_PROJECTION_MAX_UNITS
+        };
+        let cached = if !current && sync_project {
+            // Project normal and edited blocks inline so keystrokes paint updated text,
+            // caret, and layouts on the same frame instead of blinking through a stale frame.
+            let projected = Arc::new(ProjectedBlock::with_layout(node.clone(), style.clone()));
+            self.cache_projection(node.id, projected.clone());
+            self.projecting.remove(&node.id);
+            current = true;
+            Some(projected)
+        } else {
+            if !current && self.projecting.len() < 8 && self.projecting.insert(node.id) {
+                let id = node.id;
+                let expected_source = node.clone();
+                let expected_style = style.clone();
+                let job = cx
+                    .background_executor()
+                    .spawn(async move { Arc::new(ProjectedBlock::with_layout(node, style)) });
+                cx.spawn(async move |entity, cx| {
+                    let projected = job.await;
+                    let _ = entity.update(cx, |this, cx| {
+                        this.projecting.remove(&id);
+                        let still_matches = this
+                            .model
+                            .as_ref()
+                            .and_then(|model| surface::block_layout(&model.document, index))
+                            .is_some_and(|(current_node, _, current_style)| {
+                                current_node.id == id
+                                    && Arc::ptr_eq(&current_node, &expected_source)
+                                    && current_style == expected_style
+                            });
+                        if still_matches {
+                            this.cache_projection(id, projected);
+                            if index < this.list_count {
+                                // Remeasure in place so completing an off-thread projection
+                                // preserves any scroll offset inside the anchored block.
+                                this.list.remeasure_items(index..index + 1);
+                            }
+                            if this.pending_reveal.is_some() {
+                                this.reveal_caret();
+                            }
                         }
-                    }
-                    this.projection.insert(id, projected);
-                    if index < this.list_count {
-                        this.splice_list_block(index, cx);
-                    }
-                    if this.pending_reveal.is_some() {
-                        this.reveal_caret();
-                    }
-                    cx.notify();
-                });
-            })
-            .detach();
-        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+            cached
+        };
         // Shipping's placeholder plugin labels the empty text block holding the selection anchor.
         let anchor = self.model.as_ref().map(|model| model.selection.anchor);
         let marked = self.model.as_ref().and_then(EditorModel::marked_range);
@@ -5812,10 +5874,23 @@ impl EditorPane {
         {
             let head = model.selection.head;
             self.pending_reveal = Some(head);
-            if !self
-                .layouts
-                .values()
-                .any(|layout| layout.bounds_for(head..head).is_some())
+            // Typing at the end of a visible paragraph advances `head` past the previous frame's
+            // layout range; keep the viewport steady and let `finish_reveal` adjust if needed.
+            let block_rendered =
+                surface::block_layout(&model.document, index).is_some_and(|(node, _, _)| {
+                    self.layouts.contains_key(&node.id)
+                        || self.projection.get(&node.id).is_some_and(|block| {
+                            block
+                                .rows
+                                .iter()
+                                .any(|row| self.layouts.contains_key(&row.id))
+                        })
+                });
+            if !block_rendered
+                && !self
+                    .layouts
+                    .values()
+                    .any(|layout| layout.bounds_for(head..head).is_some())
             {
                 self.list.scroll_to(ListOffset {
                     item_ix: index,
@@ -6166,6 +6241,7 @@ impl Render for EditorPane {
         let menu_position =
             popup_position(trigger.and_then(anchor_at).or(caret), 280., 256., true, 4.);
         let toolbar_position = popup_position(caret, 186., 36., false, 8.);
+        self.prune_projection();
         self.layouts.clear();
         self.a11y_layouts.borrow_mut().clear();
         self.image_bounds.clear();
