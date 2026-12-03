@@ -384,15 +384,34 @@ impl AiServices {
         if (self.capture_active)(&base.session_id) {
             return Err(ServiceError::Busy);
         }
-        let body: Arc<str> = anlg_tiptap::md_to_tiptap_json(&output.text)
-            .map_err(failure)?
-            .to_string()
-            .into();
+        let body: Arc<str> = summary_document(&output.text)?.to_string().into();
         self.runtime
             .save_document(SaveDocument { base, body })?
             .receive()
             .await
     }
+}
+
+/// A generated summary as the editor's document, with an empty paragraph before each heading
+/// that follows content: the blank line people otherwise type between sections, which
+/// Markdown can't carry.
+pub(super) fn summary_document(markdown: &str) -> Result<Value> {
+    let mut document = anlg_tiptap::md_to_tiptap_json(markdown).map_err(failure)?;
+    if let Some(blocks) = document.get_mut("content").and_then(Value::as_array_mut) {
+        let mut spaced = Vec::with_capacity(blocks.len());
+        for block in blocks.drain(..) {
+            if block["type"] == "heading"
+                && spaced
+                    .last()
+                    .is_some_and(|previous: &Value| previous["type"] != "heading")
+            {
+                spaced.push(json!({ "type": "paragraph" }));
+            }
+            spaced.push(block);
+        }
+        *blocks = spaced;
+    }
+    Ok(document)
 }
 
 impl AiServices {
