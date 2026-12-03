@@ -53,6 +53,7 @@ import { Route as ViewDownloadAppleIntelRouteImport } from './routes/_view/downl
 import { Route as ViewDownloadAppleSiliconRouteImport } from './routes/_view/download/apple-silicon'
 import { Route as ApiCronJobRouteImport } from './routes/api/cron/$job'
 import { Route as ApiTweetIdRouteImport } from './routes/api/tweet.$id'
+import { Route as ApiWebhooksCompanyVisitRouteImport } from './routes/api/webhooks/company-visit'
 import { Route as ChangelogStreamVersionRouteImport } from './routes/changelog/$stream.$version'
 import { Route as GuidesTranscriptionIndexRouteImport } from './routes/guides/transcription/index'
 import { Route as ShareInviteInvitationIdRouteImport } from './routes/share/invite/$invitationId'
@@ -286,6 +287,11 @@ const ApiTweetIdRoute = ApiTweetIdRouteImport.update({
   path: '/api/tweet/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiWebhooksCompanyVisitRoute = ApiWebhooksCompanyVisitRouteImport.update({
+  id: '/api/webhooks/company-visit',
+  path: '/api/webhooks/company-visit',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ChangelogStreamVersionRoute = ChangelogStreamVersionRouteImport.update({
   id: '/changelog/$stream/$version',
   path: '/changelog/$stream/$version',
@@ -387,6 +393,7 @@ export interface FileRoutesByFullPath {
   '/download/apple-silicon': typeof ViewDownloadAppleSiliconRoute
   '/api/cron/$job': typeof ApiCronJobRoute
   '/api/tweet/$id': typeof ApiTweetIdRoute
+  '/api/webhooks/company-visit': typeof ApiWebhooksCompanyVisitRoute
   '/changelog/$stream/$version': typeof ChangelogStreamVersionRoute
   '/share/invite/$invitationId': typeof ShareInviteInvitationIdRoute
   '/share/link/$shareId': typeof ShareLinkShareIdRoute
@@ -442,6 +449,7 @@ export interface FileRoutesByTo {
   '/download/apple-silicon': typeof ViewDownloadAppleSiliconRoute
   '/api/cron/$job': typeof ApiCronJobRoute
   '/api/tweet/$id': typeof ApiTweetIdRoute
+  '/api/webhooks/company-visit': typeof ApiWebhooksCompanyVisitRoute
   '/changelog/$stream/$version': typeof ChangelogStreamVersionRoute
   '/share/invite/$invitationId': typeof ShareInviteInvitationIdRoute
   '/share/link/$shareId': typeof ShareLinkShareIdRoute
@@ -500,6 +508,7 @@ export interface FileRoutesById {
   '/_view/download/apple-silicon': typeof ViewDownloadAppleSiliconRoute
   '/api/cron/$job': typeof ApiCronJobRoute
   '/api/tweet/$id': typeof ApiTweetIdRoute
+  '/api/webhooks/company-visit': typeof ApiWebhooksCompanyVisitRoute
   '/changelog/$stream/$version': typeof ChangelogStreamVersionRoute
   '/share/invite/$invitationId': typeof ShareInviteInvitationIdRoute
   '/share/link/$shareId': typeof ShareLinkShareIdRoute
@@ -558,6 +567,7 @@ export interface FileRouteTypes {
     | '/download/apple-silicon'
     | '/api/cron/$job'
     | '/api/tweet/$id'
+    | '/api/webhooks/company-visit'
     | '/changelog/$stream/$version'
     | '/share/invite/$invitationId'
     | '/share/link/$shareId'
@@ -613,6 +623,7 @@ export interface FileRouteTypes {
     | '/download/apple-silicon'
     | '/api/cron/$job'
     | '/api/tweet/$id'
+    | '/api/webhooks/company-visit'
     | '/changelog/$stream/$version'
     | '/share/invite/$invitationId'
     | '/share/link/$shareId'
@@ -670,6 +681,7 @@ export interface FileRouteTypes {
     | '/_view/download/apple-silicon'
     | '/api/cron/$job'
     | '/api/tweet/$id'
+    | '/api/webhooks/company-visit'
     | '/changelog/$stream/$version'
     | '/share/invite/$invitationId'
     | '/share/link/$shareId'
@@ -714,6 +726,7 @@ export interface RootRouteChildren {
   YcIndexRoute: typeof YcIndexRoute
   ApiCronJobRoute: typeof ApiCronJobRoute
   ApiTweetIdRoute: typeof ApiTweetIdRoute
+  ApiWebhooksCompanyVisitRoute: typeof ApiWebhooksCompanyVisitRoute
   ChangelogStreamVersionRoute: typeof ChangelogStreamVersionRoute
   ShareInviteInvitationIdRoute: typeof ShareInviteInvitationIdRoute
   ShareLinkShareIdRoute: typeof ShareLinkShareIdRoute
@@ -1036,6 +1049,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiTweetIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/webhooks/company-visit': {
+      id: '/api/webhooks/company-visit'
+      path: '/api/webhooks/company-visit'
+      fullPath: '/api/webhooks/company-visit'
+      preLoaderRoute: typeof ApiWebhooksCompanyVisitRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/changelog/$stream/$version': {
       id: '/changelog/$stream/$version'
       path: '/changelog/$stream/$version'
@@ -1199,6 +1219,7 @@ const rootRouteChildren: RootRouteChildren = {
   YcIndexRoute: YcIndexRoute,
   ApiCronJobRoute: ApiCronJobRoute,
   ApiTweetIdRoute: ApiTweetIdRoute,
+  ApiWebhooksCompanyVisitRoute: ApiWebhooksCompanyVisitRoute,
   ChangelogStreamVersionRoute: ChangelogStreamVersionRoute,
   ShareInviteInvitationIdRoute: ShareInviteInvitationIdRoute,
   ShareLinkShareIdRoute: ShareLinkShareIdRoute,

@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 
+import { openCookiePreferences } from "@/components/cookie-consent-banner";
 import { fetchUser } from "@/functions/auth";
 
 const footerGroups = [
@@ -39,6 +40,7 @@ const footerGroups = [
       { label: "EU & GDPR", to: "/eu/" },
       { label: "Privacy", to: "/privacy/" },
       { label: "Terms", to: "/terms/" },
+      { label: "Cookie settings", onClick: openCookiePreferences },
     ],
   },
 ];
@@ -68,14 +70,19 @@ export function SiteFooter() {
           <span>© 2026</span>
         </a>
         {user ? (
-          <Link to="/app/account/" className="w-fit hover:text-[#181613]">
+          <Link
+            to="/app/account/"
+            reloadDocument
+            className="hover:text-fg w-fit"
+          >
             Account
           </Link>
         ) : (
           <Link
             to="/auth/"
             search={{ flow: "web" }}
-            className="w-fit hover:text-[#181613]"
+            reloadDocument
+            className="hover:text-fg w-fit"
           >
             Get started
           </Link>
@@ -88,19 +95,28 @@ export function SiteFooter() {
               {group.title}
             </span>
             {group.links.map((link) =>
-              link.to ? (
+              "to" in link ? (
                 <Link
                   key={link.label}
                   to={link.to}
-                  className="w-fit hover:text-[#181613]"
+                  className="hover:text-fg w-fit"
                 >
                   {link.label}
                 </Link>
+              ) : "onClick" in link ? (
+                <button
+                  key={link.label}
+                  type="button"
+                  onClick={link.onClick}
+                  className="hover:text-fg w-fit cursor-pointer text-left"
+                >
+                  {link.label}
+                </button>
               ) : (
                 <a
                   key={link.label}
                   href={link.href}
-                  className="w-fit hover:text-[#181613]"
+                  className="hover:text-fg w-fit"
                 >
                   {link.label}
                 </a>

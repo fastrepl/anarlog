@@ -49,6 +49,7 @@ export const env = createEnv({
     VITE_SENTRY_DSN: z.string().min(1).optional(),
     VITE_TURNSTILE_SITE_KEY: z.string().min(1).optional(),
     VITE_APP_VERSION: z.string().min(1).optional(),
+    VITE_VISITOR_ID_SCRIPT_URL: z.url().optional(),
   },
 
   runtimeEnv: { ...process.env, ...import.meta.env },

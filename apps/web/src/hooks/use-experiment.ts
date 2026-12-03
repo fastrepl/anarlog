@@ -1,55 +1,41 @@
-import { useEffect, useState } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 
 import {
   EXPERIMENTS,
   type ExperimentKey,
-  type ExperimentVariant,
-  resolveExperimentVariant,
+  createExperimentSubscription,
 } from "@/lib/experiments";
-import { usePostHogOperation } from "@/providers/posthog";
+import { usePostHogClient, usePostHogReady } from "@/providers/posthog";
 
 /**
  * Resolves a PostHog experiment variant for the current visitor.
  *
  * Renders the control variant until flags load, so SSR and no-analytics
- * visitors (dev, GPC, private routes) always see the baseline design.
- * Calling `getFeatureFlag` emits `$feature_flag_called`, which PostHog uses to
- * attribute later conversion events to the exposed variant.
+ * visitors (dev, GPC, private routes, or pre-consent) always see the baseline
+ * design. Subscribes again as soon as PostHog finishes initializing after
+ * in-place analytics consent, and calling `getFeatureFlag` emits
+ * `$feature_flag_called` so PostHog attributes later conversions to the
+ * exposed variant.
  */
 export function useExperiment<K extends ExperimentKey>(key: K) {
-  const runOrQueue = usePostHogOperation();
-  const [variant, setVariant] = useState<ExperimentVariant<K>>(() =>
-    resolveExperimentVariant(key, undefined),
+  const client = usePostHogClient();
+  const analyticsReady = usePostHogReady();
+  const activeClient = analyticsReady ? client : null;
+  const override =
+    import.meta.env.DEV && typeof window !== "undefined"
+      ? new URLSearchParams(window.location.search).get(
+          `experiment.${EXPERIMENTS[key].flag}`,
+        )
+      : null;
+
+  const store = useMemo(
+    () => createExperimentSubscription(key, activeClient, override),
+    [key, activeClient, override],
   );
-  const [ready, setReady] = useState(false);
 
-  useEffect(() => {
-    let cancelled = false;
-    const { flag } = EXPERIMENTS[key];
-    if (import.meta.env.DEV) {
-      const override = new URLSearchParams(window.location.search).get(
-        `experiment.${flag}`,
-      );
-      if (override !== null) {
-        setVariant(resolveExperimentVariant(key, override));
-        setReady(true);
-        return;
-      }
-    }
-    let cancelListener: (() => void) | undefined;
-    runOrQueue((client) => {
-      if (cancelled) return;
-      cancelListener = client.onFeatureFlags(() => {
-        if (cancelled) return;
-        setVariant(resolveExperimentVariant(key, client.getFeatureFlag(flag)));
-        setReady(true);
-      });
-    });
-    return () => {
-      cancelled = true;
-      cancelListener?.();
-    };
-  }, [key, runOrQueue]);
-
-  return { variant, ready };
+  return useSyncExternalStore(
+    store.subscribe,
+    store.getSnapshot,
+    store.getServerSnapshot,
+  );
 }
