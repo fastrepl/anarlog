@@ -4282,4 +4282,60 @@ fn typing_projects_edited_and_new_blocks_synchronously_without_stale_frame_or_sc
             .expect("new block layout recorded on first frame");
         assert_eq!(layout.row.text.as_ref(), "Next");
     });
+
+    // Cross-paragraph replace that shrinks the block count resets the list scroll anchor; the
+    // caret in a tall document scrolled to the bottom must still be brought back onscreen.
+    let many: Vec<Value> = (0..60).map(|i| paragraph(&format!("Line {i}"))).collect();
+    let fragment =
+        Document::parse(json!({"type": "doc", "content": many}).to_string().into()).expect("doc");
+    editor.update(cx, |editor, cx| {
+        let model = editor.model.as_mut().unwrap();
+        let before = model.revision;
+        let result = model.replace_all(fragment);
+        editor.edited(before, result, cx);
+    });
+    editor.update(cx, |editor, cx| {
+        let model = editor.model.as_mut().unwrap();
+        let end = model.document.units() - 1;
+        model.select(super::model::Selection::caret(end));
+        editor.reveal_caret();
+        cx.notify();
+    });
+    frame(cx);
+    assert!(
+        editor.read_with(cx, |e, _| e.list.logical_scroll_top().item_ix > 0),
+        "editor should be scrolled down to the tail of the document"
+    );
+    editor.update(cx, |editor, cx| {
+        let model = editor.model.as_mut().unwrap();
+        let end = model.document.units() - 1;
+        // Select from inside paragraph 58 across paragraph 59 and replace with a longer single line.
+        let start = end - "Line 59".len() - 4;
+        model.select(super::model::Selection {
+            anchor: start,
+            head: end,
+        });
+        let before = model.revision;
+        let result = model.replace(start..end, "pasted replacement line longer than both");
+        editor.edited(before, result, cx);
+    });
+    frame(cx);
+    editor.read_with(cx, |editor, _| {
+        let model = editor.model.as_ref().unwrap();
+        let last = model.document.root.children.get(58).unwrap();
+        assert!(
+            editor.list.logical_scroll_top().item_ix > 0,
+            "cross-paragraph replace must keep the viewport scrolled near the caret"
+        );
+        let layout = editor
+            .layouts
+            .get(&last.id)
+            .expect("merged caret paragraph must remain visible after list reset");
+        assert!(
+            layout
+                .row
+                .text
+                .contains("pasted replacement line longer than both")
+        );
+    });
 }

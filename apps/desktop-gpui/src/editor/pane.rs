@@ -2865,6 +2865,9 @@ impl EditorPane {
     }
 
     pub(super) fn reset_list(&mut self, cx: &mut Context<Self>) {
+        // Clearing the list drops its scroll anchor; drop stale row layouts too so `reveal_caret`
+        // scrolls the new viewport back to the caret instead of trusting pre-reset geometry.
+        self.layouts.clear();
         let rows = self.list_rows();
         let handles: Vec<Option<FocusHandle>> = (0..rows)
             .map(|index| {
