@@ -9,7 +9,7 @@ let package = Package(
     .library(
       name: "soniqo-swift",
       type: .static,
-      targets: ["swift-lib"])
+      targets: ["soniqo-bridge"])
   ],
   dependencies: [
     .package(
@@ -19,7 +19,7 @@ let package = Package(
   ],
   targets: [
     .target(
-      name: "swift-lib",
+      name: "soniqo-bridge",
       dependencies: [
         .product(name: "AudioCommon", package: "speech-swift"),
         .product(name: "OmnilingualASR", package: "speech-swift"),
