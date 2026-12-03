@@ -301,6 +301,13 @@ impl ProviderServices {
             .connection(&preferences, ProviderKind::Stt, false)
             .await?;
         let (memo, participants, mut keywords) = self.session_hints(session.clone()).await?;
+        let self_human_id = self
+            .runtime
+            .submit(|services| async move { super::speaker::load_self_identity(&services).await })?
+            .receive()
+            .await?
+            .human_id
+            .or(connection.self_human_id);
         keywords.extend(preferences.strings("personalization_dictionary_terms")?);
         normalize_keywords(&mut keywords);
         let retention = Retention::from_setting(preferences.value("audio_retention"))?;
@@ -336,7 +343,7 @@ impl ProviderServices {
             keywords,
             mic_device: Some(preferences.text("microphone_device")).filter(|s| !s.is_empty()),
             participant_human_ids: participants,
-            self_human_id: connection.self_human_id,
+            self_human_id,
             speaker_assignments: Vec::new(),
             capture_started_at_ms: None,
             preserve_existing_archive: false,

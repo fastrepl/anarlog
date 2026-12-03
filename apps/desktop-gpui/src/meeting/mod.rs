@@ -22,6 +22,7 @@ pub mod provider;
 pub mod recovery;
 pub mod retention;
 pub mod schedule;
+pub mod speaker;
 pub mod store;
 pub mod subscription;
 #[cfg(test)]
@@ -197,8 +198,10 @@ impl MeetingPane {
                 match result {
                     Ok(snapshot) => {
                         this.transcripts = snapshot.transcripts;
-                        this.transcript
-                            .update(cx, |view, cx| view.replace(snapshot.segments, cx));
+                        this.transcript.update(cx, |view, cx| {
+                            view.set_self_identity(snapshot.self_identity);
+                            view.replace(snapshot.segments, cx);
+                        });
                         this.status = "Transcript".into();
                         this.error = None;
                     }

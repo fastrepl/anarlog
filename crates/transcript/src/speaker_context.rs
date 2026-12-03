@@ -134,22 +134,16 @@ impl SpeakerContext {
         None
     }
 
-    /// `transcript_starts` are the epoch-ms starts of every transcript in the render; a later one
-    /// bounds a capture whose evidence never closed, so it cannot name the next recording.
-    pub fn label_segments(
+    fn local_voice_counts(
         &self,
-        segments: Vec<RenderedTranscriptSegment>,
+        segments: &[RenderedTranscriptSegment],
         started_at: i64,
-        transcript_starts: &[i64],
-        self_human_id: Option<&str>,
-        humans: &[RenderTranscriptHuman],
-    ) -> Vec<RenderedTranscriptSegment> {
-        let meetings = MeetingNames::new(&self.meetings, transcript_starts, &segments, started_at);
+    ) -> Vec<HashMap<Option<i32>, usize>> {
         // Mic words per diarization voice per interval. Remote voices are not counted: diarization
         // indices restart with every stream refresh, so their number says nothing about how
         // many people are on the far end of a call.
         let mut local_voices = vec![HashMap::<Option<i32>, usize>::new(); self.intervals.len()];
-        for segment in &segments {
+        for segment in segments {
             if segment.key.channel != ChannelProfile::DirectMic {
                 continue;
             }
@@ -164,6 +158,100 @@ impl SpeakerContext {
                 }
             }
         }
+        local_voices
+    }
+
+    /// Labels unassigned `DirectMic` turns with `default_label` when no `self_human_id` is
+    /// configured, using the exact same interval and dominant-voice eligibility rules as
+    /// `label_segments`.
+    pub fn label_unnamed_direct_mic(
+        &self,
+        segments: Vec<RenderedTranscriptSegment>,
+        started_at: i64,
+        default_label: &str,
+    ) -> (Vec<RenderedTranscriptSegment>, bool) {
+        if self.intervals.is_empty() {
+            return (segments, false);
+        }
+        let local_voices = self.local_voice_counts(&segments, started_at);
+        let mut result = Vec::with_capacity(segments.len());
+        let mut labeled_any = false;
+        for segment in segments {
+            if segment.key.channel != ChannelProfile::DirectMic
+                || segment.key.speaker_human_id.is_some()
+                || segment.provisional_speaker.is_some()
+            {
+                result.push(segment);
+                continue;
+            }
+            let mut groups: Vec<(Option<usize>, Vec<SegmentWord>)> = Vec::new();
+            for word in &segment.words {
+                let interval = self.interval_at(
+                    started_at.saturating_add(word.start_ms),
+                    started_at.saturating_add(word.end_ms),
+                );
+                if let Some((last_interval, words)) = groups.last_mut()
+                    && *last_interval == interval
+                {
+                    words.push(word.clone());
+                } else {
+                    groups.push((interval, vec![word.clone()]));
+                }
+            }
+            let split = groups.len() > 1;
+            for (interval, words) in groups {
+                let mut part = RenderedTranscriptSegment {
+                    id: segment.id.clone(),
+                    key: segment.key.clone(),
+                    speaker_label: segment.speaker_label.clone(),
+                    provisional_speaker: None,
+                    start_ms: words[0].start_ms,
+                    end_ms: words.last().unwrap().end_ms,
+                    text: String::new(),
+                    words: Vec::new(),
+                };
+                if split {
+                    part.id = format!("{}:{}", part.id, part.start_ms);
+                }
+                part.text = words
+                    .iter()
+                    .map(|word| word.text.as_str())
+                    .collect::<String>()
+                    .trim()
+                    .to_owned();
+                part.words = words;
+                if let Some(reason) = interval.and_then(|index| {
+                    resolve_direct_mic_reason(
+                        &self.intervals[index],
+                        is_owner_voice(&local_voices[index], part.key.speaker_index),
+                    )
+                }) {
+                    part.speaker_label = default_label.to_owned();
+                    part.provisional_speaker = Some(ProvisionalSpeakerLabel {
+                        name: default_label.to_owned(),
+                        human_id: None,
+                        reason,
+                    });
+                    labeled_any = true;
+                }
+                result.push(part);
+            }
+        }
+        (result, labeled_any)
+    }
+
+    /// `transcript_starts` are the epoch-ms starts of every transcript in the render; a later one
+    /// bounds a capture whose evidence never closed, so it cannot name the next recording.
+    pub fn label_segments(
+        &self,
+        segments: Vec<RenderedTranscriptSegment>,
+        started_at: i64,
+        transcript_starts: &[i64],
+        self_human_id: Option<&str>,
+        humans: &[RenderTranscriptHuman],
+    ) -> Vec<RenderedTranscriptSegment> {
+        let meetings = MeetingNames::new(&self.meetings, transcript_starts, &segments, started_at);
+        let local_voices = self.local_voice_counts(&segments, started_at);
 
         let mut result = Vec::new();
         for segment in segments {
@@ -415,6 +503,24 @@ fn is_owner_voice(voices: &HashMap<Option<i32>, usize>, speaker_index: Option<i3
         .is_some_and(|count| count * 100 >= total * OWNER_VOICE_SHARE_PERCENT)
 }
 
+fn resolve_direct_mic_reason(
+    context: &SpeakerContextInterval,
+    owner_voice: bool,
+) -> Option<SpeakerResolutionReason> {
+    if context.shared_microphone {
+        return None;
+    }
+    // A headset only hears its wearer however diarization splits the voice; a room microphone
+    // on a call is the owner only for the voice that dominates it.
+    if context.mic_isolated == Some(true) {
+        return Some(SpeakerResolutionReason::PersonalMicrophone);
+    }
+    if (context.active_call || context.calendar_call) && owner_voice {
+        return Some(SpeakerResolutionReason::VirtualMeetingMicrophone);
+    }
+    None
+}
+
 fn resolve_speaker(
     context: &SpeakerContextInterval,
     source: ChannelProfile,
@@ -424,14 +530,9 @@ fn resolve_speaker(
 ) -> Option<ProvisionalSpeakerLabel> {
     let self_id = self_id.filter(|id| !id.trim().is_empty())?;
     let virtual_call = context.active_call || context.calendar_call;
-    // A headset only hears its wearer however diarization splits the voice; a room microphone
-    // on a call is the owner only for the voice that dominates it.
-    let personal_microphone = context.mic_isolated == Some(true);
     match source {
-        ChannelProfile::DirectMic
-            if !context.shared_microphone
-                && (personal_microphone || (virtual_call && owner_voice)) =>
-        {
+        ChannelProfile::DirectMic => {
+            let reason = resolve_direct_mic_reason(context, owner_voice)?;
             let name = humans
                 .iter()
                 .find(|human| human.human_id == self_id)
@@ -441,11 +542,7 @@ fn resolve_speaker(
             Some(ProvisionalSpeakerLabel {
                 name: name.to_owned(),
                 human_id: Some(self_id.to_owned()),
-                reason: if personal_microphone {
-                    SpeakerResolutionReason::PersonalMicrophone
-                } else {
-                    SpeakerResolutionReason::VirtualMeetingMicrophone
-                },
+                reason,
             })
         }
         // The far end of a call is whoever else was invited, regardless of how many voices

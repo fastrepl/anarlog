@@ -1,6 +1,6 @@
 use anlg_transcript::{
     ChannelProfile, IdentityAssignment, IdentityScope, RenderTranscriptHuman,
-    RenderTranscriptInput, RenderTranscriptRequest, RenderTranscriptWordInput,
+    RenderTranscriptInput, RenderTranscriptWordInput,
 };
 use desktop_runtime::Result;
 use serde_json::Value;
@@ -150,34 +150,43 @@ pub fn render(meeting: &CanonicalMeeting) -> Result<Vec<anlg_export_core::Transc
                 "Unknown speaker hint; use canonical JSON to preserve it",
             ));
         }
-        transcripts.push(RenderTranscriptInput {
-            started_at: transcript["started_at_ms"].as_i64(),
-            words,
-            assignments,
+        transcripts.push(crate::meeting::speaker::RenderTranscriptEntry {
+            input: RenderTranscriptInput {
+                started_at: transcript["started_at_ms"].as_i64(),
+                words,
+                assignments,
+            },
+            self_human_id: crate::meeting::speaker::parse_metadata_self_override(
+                transcript["metadata_json"].as_str(),
+            ),
+            default_direct_mic_self: !crate::meeting::speaker::is_imported_source(
+                transcript["source"].as_str(),
+            ),
         });
     }
-    let request = RenderTranscriptRequest {
-        speaker_context: None,
-        preview: None,
-        transcripts,
-        humans,
-        participant_human_ids: meeting
-            .participants
-            .iter()
-            .filter_map(|participant| {
-                participant["human_id"]
-                    .as_str()
-                    .filter(|id| !id.is_empty())
-                    .map(str::to_owned)
-            })
-            .collect(),
-        self_human_id: None,
-    };
-    Ok(anlg_transcript::render_transcript_segments(request)
-        .into_iter()
-        .map(|segment| anlg_export_core::TranscriptItem {
-            speaker: Some(segment.speaker_label),
-            text: segment.text,
+    let speaker_context =
+        crate::meeting::speaker::parse_speaker_context(meeting.session["metadata_json"].as_str());
+    let participant_human_ids = meeting
+        .participants
+        .iter()
+        .filter_map(|participant| {
+            participant["human_id"]
+                .as_str()
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned)
         })
-        .collect())
+        .collect();
+    Ok(crate::meeting::speaker::render_session_transcript_segments(
+        transcripts,
+        speaker_context,
+        participant_human_ids,
+        meeting.self_human_id.clone(),
+        humans,
+    )
+    .into_iter()
+    .map(|segment| anlg_export_core::TranscriptItem {
+        speaker: Some(segment.speaker_label),
+        text: segment.text,
+    })
+    .collect())
 }

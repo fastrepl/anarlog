@@ -15,8 +15,8 @@ use std::time::Duration;
 
 use anlg_listener_core::LiveTranscriptSegment;
 use anlg_transcript::{
-    ChannelProfile, RenderTranscriptHuman, RenderTranscriptRequest, RenderedTranscriptSegment,
-    SegmentKey, SegmentWord, SpeakerLabeler, render_transcript_segments,
+    ChannelProfile, RenderTranscriptHuman, RenderedTranscriptSegment, SegmentKey, SegmentWord,
+    SpeakerLabeler,
 };
 use desktop_runtime::{RuntimeHandle, SessionId};
 use gpui::{
@@ -35,6 +35,7 @@ use crate::{
         live::{CaptureMode, LiveMeeting, LiveState, SessionMode},
         model::Transcript,
         playback::{Command, State},
+        speaker::{self, SelfIdentity},
         store::TranscriptStore,
         upload::{Job, Phase, Uploads},
         widgets::{dancing_sticks, spinner},
@@ -66,6 +67,7 @@ pub struct TranscriptView {
     /// The newest transcript row for this session, used to target live journaled words
     /// before they are folded into `transcripts.words_json`.
     latest_transcript: Option<Arc<str>>,
+    self_identity: SelfIdentity,
     loaded: bool,
     audio: Option<PathBuf>,
     error: Option<String>,
@@ -291,15 +293,45 @@ fn editor_watch_state(
 
 impl TranscriptView {
     pub fn new(runtime: RuntimeHandle, session: SessionId, cx: &mut Context<Self>) -> Self {
-        // Humans named by speaker hints label their segments, as shipping's renderer does.
+        // Humans named by speaker hints, session participants, and the local "This is me"
+        // contact label their segments, updating live when Contacts or settings change.
         let reply = runtime.watch_query(
-            "SELECT t.id, t.started_at_ms, t.content_revision, t.words_json, t.speaker_hints_json,
+            "SELECT 'transcript' AS row_kind, t.id, t.started_at_ms, t.created_at, t.content_revision, t.words_json, t.speaker_hints_json, t.source,
+               t.metadata_json AS transcript_metadata_json,
+               NULL AS session_metadata_json,
+               NULL AS self_human_setting,
                (SELECT json_group_array(json_object('id', h.id, 'name', h.name)) FROM humans h
-                WHERE h.deleted_at IS NULL AND instr(t.speaker_hints_json, h.id) > 0) AS humans
+                WHERE h.deleted_at IS NULL AND (
+                  instr(t.speaker_hints_json, h.id) > 0
+                  OR (
+                    json_valid(t.metadata_json)
+                    AND json_extract(t.metadata_json, '$.self_human_id') = h.id
+                  )
+                )) AS humans,
+               NULL AS participant_human_ids
              FROM transcripts t
-             WHERE t.session_id = ? AND t.deleted_at IS NULL ORDER BY t.started_at_ms, t.created_at, t.id"
+             WHERE t.session_id = ? AND t.deleted_at IS NULL
+             UNION ALL
+             SELECT 'context' AS row_kind, '' AS id, 0 AS started_at_ms, '' AS created_at, 0 AS content_revision, '[]' AS words_json, '[]' AS speaker_hints_json, '' AS source,
+               NULL AS transcript_metadata_json,
+               (SELECT s.metadata_json FROM sessions s WHERE s.id = ? AND s.deleted_at IS NULL LIMIT 1) AS session_metadata_json,
+               (SELECT a.value_json FROM app_settings a WHERE a.id = 'self_human_id' LIMIT 1) AS self_human_setting,
+               (SELECT json_group_array(json_object('id', h.id, 'name', h.name)) FROM humans h
+                WHERE h.deleted_at IS NULL AND (
+                  EXISTS (
+                    SELECT 1 FROM session_participants p
+                    WHERE p.session_id = ? AND p.human_id = h.id AND p.deleted_at IS NULL AND p.source <> 'excluded'
+                  )
+                  OR EXISTS (
+                    SELECT 1 FROM app_settings a
+                    WHERE a.id = 'self_human_id' AND instr(a.value_json, h.id) > 0
+                  )
+                )) AS humans,
+               (SELECT json_group_array(p.human_id) FROM session_participants p
+                WHERE p.session_id = ? AND p.deleted_at IS NULL AND p.human_id <> '' AND p.source <> 'excluded') AS participant_human_ids
+             ORDER BY row_kind DESC, started_at_ms, created_at, id"
                 .into(),
-            vec![json!(session)],
+            vec![json!(session), json!(session), json!(session), json!(session)],
         );
         let watch = cx.spawn(async move |this, cx| {
             let mut watch = match async { reply?.receive().await }.await {
@@ -329,6 +361,7 @@ impl TranscriptView {
                                 this.word_sources = rendered.word_sources;
                                 this.latest_transcript = rendered.latest_transcript;
                                 this.transcript_revisions = rendered.transcript_revisions;
+                                this.self_identity = rendered.self_identity;
                                 this.clear_refreshed_splits();
                                 this.hovered = None;
                                 this.sync_editors(cx);
@@ -370,6 +403,7 @@ impl TranscriptView {
             word_sources: HashMap::new(),
             transcript_revisions: HashMap::new(),
             latest_transcript: None,
+            self_identity: SelfIdentity::default(),
             loaded: false,
             audio: None,
             error: None,
@@ -1188,6 +1222,7 @@ struct RenderedTranscripts {
     word_sources: HashMap<String, crate::meeting::store::SplitSourceWord>,
     latest_transcript: Option<Arc<str>>,
     transcript_revisions: HashMap<Arc<str>, i64>,
+    self_identity: SelfIdentity,
 }
 
 fn segments(rows: &[Value]) -> Result<RenderedTranscripts, String> {
@@ -1200,12 +1235,10 @@ fn segments(rows: &[Value]) -> Result<RenderedTranscripts, String> {
     let mut transcript_revisions = HashMap::new();
     let mut latest_transcript = None;
     let mut humans = Vec::new();
+    let mut participant_human_ids = Vec::new();
+    let mut speaker_context = None;
+    let mut raw_self_human_id = None;
     for row in rows {
-        let id: Arc<str> = row["id"].as_str().unwrap_or_default().into();
-        if !id.is_empty() {
-            transcript_revisions.insert(id.clone(), row["content_revision"].as_i64().unwrap_or(0));
-            latest_transcript = Some(id.clone());
-        }
         for human in parse(row, "humans")? {
             if let (Some(human_id), Some(name)) = (human["id"].as_str(), human["name"].as_str())
                 && !humans
@@ -1217,6 +1250,25 @@ fn segments(rows: &[Value]) -> Result<RenderedTranscripts, String> {
                     name: name.into(),
                 });
             }
+        }
+        if row["row_kind"].as_str() == Some("context") {
+            speaker_context = speaker::parse_speaker_context(row["session_metadata_json"].as_str());
+            raw_self_human_id = row["self_human_setting"]
+                .as_str()
+                .and_then(speaker::parse_self_human_id);
+            for participant in parse(row, "participant_human_ids")? {
+                if let Some(id) = participant.as_str().filter(|id| !id.is_empty())
+                    && !participant_human_ids.iter().any(|known| known == id)
+                {
+                    participant_human_ids.push(id.to_owned());
+                }
+            }
+            continue;
+        }
+        let id: Arc<str> = row["id"].as_str().unwrap_or_default().into();
+        if !id.is_empty() {
+            transcript_revisions.insert(id.clone(), row["content_revision"].as_i64().unwrap_or(0));
+            latest_transcript = Some(id.clone());
         }
         let words = parse(row, "words_json")?
             .into_iter()
@@ -1239,26 +1291,38 @@ fn segments(rows: &[Value]) -> Result<RenderedTranscripts, String> {
             words,
             hints: parse(row, "speaker_hints_json")?,
         };
-        transcripts.push(
-            transcript
+        transcripts.push(speaker::RenderTranscriptEntry {
+            input: transcript
                 .render_input()
                 .map_err(|error| error.to_string())?,
-        );
+            self_human_id: speaker::parse_metadata_self_override(
+                row["transcript_metadata_json"].as_str(),
+            ),
+            default_direct_mic_self: !speaker::is_imported_source(row["source"].as_str()),
+        });
     }
-    let segments = render_transcript_segments(RenderTranscriptRequest {
-        speaker_context: None,
-        preview: None,
+    let self_identity = raw_self_human_id
+        .and_then(|id| {
+            humans
+                .iter()
+                .find(|human| human.human_id == id)
+                .map(|human| SelfIdentity::from_human(Some(id), Some(&human.name)))
+        })
+        .unwrap_or_default();
+    let segments = speaker::render_session_transcript_segments(
         transcripts,
-        participant_human_ids: Vec::new(),
-        self_human_id: None,
+        speaker_context,
+        participant_human_ids,
+        self_identity.human_id.clone(),
         humans,
-    });
+    );
     Ok(RenderedTranscripts {
         segments,
         word_transcripts,
         word_sources,
         latest_transcript,
         transcript_revisions,
+        self_identity,
     })
 }
 
@@ -1329,6 +1393,7 @@ fn merge(
     live: &[Arc<LiveTranscriptSegment>],
     word_transcripts: &HashMap<String, Arc<str>>,
     live_transcript: Option<&Arc<str>>,
+    self_identity: Option<&SelfIdentity>,
 ) -> Vec<Row> {
     let live_ids: HashSet<&str> = live.iter().map(|segment| segment.id.as_str()).collect();
     let live_words: HashSet<&str> = live
@@ -1348,7 +1413,7 @@ fn merge(
     let mut labeler = SpeakerLabeler::new();
     let mut rows: Vec<Row> = Vec::new();
     for segment in stored {
-        if segment.key.speaker_human_id.is_none() {
+        if segment.key.speaker_human_id.is_none() && segment.provisional_speaker.is_none() {
             labeler.unknown_speaker_number(&segment.key);
         }
         if live_ids.contains(segment.id.as_str()) {
@@ -1376,6 +1441,18 @@ fn merge(
     }
     for segment in live {
         let fallback_label = |rows: &[Row], labeler: &mut SpeakerLabeler| -> SharedString {
+            if segment.key.channel == ChannelProfile::DirectMic
+                && segment.key.speaker_human_id.is_none()
+                && let Some(identity) = self_identity
+            {
+                return SharedString::from(identity.label().to_owned());
+            }
+            if let Some(human_id) = segment.key.speaker_human_id.as_deref()
+                && let Some(identity) = self_identity
+                && identity.human_id.as_deref() == Some(human_id)
+            {
+                return SharedString::from(identity.label().to_owned());
+            }
             rows.iter()
                 .find(|row| row.key == segment.key)
                 .map(|row| row.label.clone())
@@ -1474,7 +1551,11 @@ fn merge(
     let mut merged: Vec<Row> = Vec::new();
     for row in rows {
         match merged.last_mut() {
-            Some(last) if last.key == row.key && last.transcript == row.transcript => {
+            Some(last)
+                if last.key == row.key
+                    && last.transcript == row.transcript
+                    && last.label == row.label =>
+            {
                 last.words.extend(row.words);
                 last.text.push(' ');
                 last.text.push_str(&row.text);
@@ -1895,6 +1976,7 @@ impl TranscriptView {
             live.map(|live| &live.segments[..]).unwrap_or(&[]),
             &self.word_transcripts,
             live_transcript,
+            Some(&self.self_identity),
         )
     }
 
@@ -3744,7 +3826,7 @@ mod tests {
             text: String::new(),
             words: vec![word(Some("b"), " there", true), word(None, " frie", false)],
         })];
-        let rows = merge(&stored, &live, &HashMap::new(), None);
+        let rows = merge(&stored, &live, &HashMap::new(), None, None);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].label.as_ref(), "Speaker 1");
         let (text, highlights, _) = row_text(&rows[0], None, None, false, gpui::black());
@@ -4630,7 +4712,7 @@ mod tests {
             assert_eq!(
                 summary,
                 [
-                    ("Speaker 1", "Edited line.", 100, 900),
+                    ("You", "Edited line.", 100, 900),
                     ("Bob", "Second line.", 1200, 1800),
                 ]
             );
@@ -4760,9 +4842,9 @@ mod tests {
         assert_eq!(
             summary(cx),
             [
-                ("Speaker 1".into(), "Alpha".into()),
+                ("You".into(), "Alpha".into()),
                 ("Carol".into(), "beta gamma delta".into()),
-                ("Speaker 1".into(), "epsilon".into()),
+                ("You".into(), "epsilon".into()),
             ]
         );
 
@@ -4786,10 +4868,10 @@ mod tests {
         assert_eq!(
             summary(cx),
             [
-                ("Speaker 1".into(), "Alpha".into()),
+                ("You".into(), "Alpha".into()),
                 ("Bob".into(), "beta".into()),
                 ("Carol".into(), "gamma delta".into()),
-                ("Speaker 1".into(), "epsilon".into()),
+                ("You".into(), "epsilon".into()),
             ]
         );
 
@@ -4815,11 +4897,11 @@ mod tests {
         assert_eq!(
             summary(cx),
             [
-                ("Speaker 1".into(), "Alpha".into()),
+                ("You".into(), "Alpha".into()),
                 ("Bob".into(), "beta".into()),
                 ("Carol".into(), "gamma".into()),
                 ("Alice".into(), "delta".into()),
-                ("Speaker 1".into(), "epsilon".into()),
+                ("You".into(), "epsilon".into()),
             ]
         );
 
@@ -4849,7 +4931,7 @@ mod tests {
                 ("Bob".into(), "beta".into()),
                 ("Carol".into(), "gamma".into()),
                 ("Alice".into(), "delta".into()),
-                ("Speaker 1".into(), "epsilon".into()),
+                ("You".into(), "epsilon".into()),
             ]
         );
         assert!(view.read_with(cx, |view, _| {
@@ -6965,6 +7047,216 @@ mod tests {
                 v.editors[&seg_id].source_conflict == Some(SourceConflict::Changed)
             })
         });
+
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn transcript_view_updates_own_mic_speaker_name_when_self_contact_changes_blanks_or_clears(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::workspace::contacts::ops::{self, Field, Write};
+
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        sql(
+            &runtime,
+            "INSERT INTO sessions (id, title) VALUES ('s', 'Sync')",
+        );
+        sql(
+            &runtime,
+            "INSERT INTO humans (id, name) VALUES ('h-me', 'Jane Doe')",
+        );
+        sql(
+            &runtime,
+            r#"INSERT INTO transcripts (id, session_id, started_at_ms, ended_at_ms, words_json)
+            VALUES ('t', 's', 0, 1000, '[{"id":"w1","text":"My line.","start_ms":0,"end_ms":200,"channel":0},{"id":"w2","text":"Remote.","start_ms":300,"end_ms":500,"channel":1}]')"#,
+        );
+        let runtime_view = runtime.clone();
+        let (view, cx) = cx
+            .add_window_view(|_, cx| TranscriptView::new(runtime_view, SessionId("s".into()), cx));
+
+        let wait_labels = |cx: &mut gpui::VisualTestContext, expected: [&str; 2]| {
+            settle(cx, &|cx| {
+                view.read_with(cx, |view, cx| {
+                    let labels: Vec<String> = view
+                        .rows(cx)
+                        .into_iter()
+                        .map(|row| row.label.to_string())
+                        .collect();
+                    labels == expected
+                })
+            });
+        };
+
+        wait_labels(cx, ["You", "Speaker 1"]);
+
+        futures::executor::block_on(
+            ops::submit(&runtime, Write::SetSelfHuman(Some("h-me".into())))
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        wait_labels(cx, ["Jane Doe", "Speaker 1"]);
+
+        // Blank contact name falls back to "You" instead of rendering an empty label.
+        futures::executor::block_on(
+            ops::submit(
+                &runtime,
+                Write::UpdateHuman {
+                    id: "h-me".into(),
+                    field: Field::Name,
+                    value: "   ".into(),
+                },
+            )
+            .unwrap()
+            .receive(),
+        )
+        .unwrap();
+        wait_labels(cx, ["You", "Speaker 1"]);
+
+        // Restoring name updates live, then clearing "This is me" reverts to "You".
+        futures::executor::block_on(
+            ops::submit(
+                &runtime,
+                Write::UpdateHuman {
+                    id: "h-me".into(),
+                    field: Field::Name,
+                    value: "Jane Doe".into(),
+                },
+            )
+            .unwrap()
+            .receive(),
+        )
+        .unwrap();
+        wait_labels(cx, ["Jane Doe", "Speaker 1"]);
+
+        futures::executor::block_on(
+            ops::submit(&runtime, Write::SetSelfHuman(None))
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        wait_labels(cx, ["You", "Speaker 1"]);
+
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn imported_transcript_keeps_original_speaker_across_resume_live_capture_and_contact_merge(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::workspace::contacts::ops::{self, Write};
+
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        sql(
+            &runtime,
+            "INSERT INTO sessions (id, title) VALUES ('s', 'Imported Note')",
+        );
+        sql(
+            &runtime,
+            "INSERT INTO humans (id, name) VALUES
+               ('h-jane', 'Jane Doe'),
+               ('h-jane-local', 'Jane Local'),
+               ('h-bob', 'Bob Smith')",
+        );
+        sql(
+            &runtime,
+            r#"INSERT INTO transcripts (id, session_id, started_at_ms, ended_at_ms, words_json, metadata_json)
+            VALUES ('t-jane', 's', 0, 1000, '[{"id":"w1","text":"Jane line.","start_ms":0,"end_ms":200,"channel":0},{"id":"w2","text":"Remote.","start_ms":300,"end_ms":500,"channel":1}]', '{"self_human_id":"h-jane"}')"#,
+        );
+        futures::executor::block_on(
+            ops::submit(&runtime, Write::SetSelfHuman(Some("h-bob".into())))
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+
+        let runtime_view = runtime.clone();
+        let (view, cx) = cx
+            .add_window_view(|_, cx| TranscriptView::new(runtime_view, SessionId("s".into()), cx));
+
+        let wait_labels = |cx: &mut gpui::VisualTestContext, expected: &[&str]| {
+            settle(cx, &|cx| {
+                view.read_with(cx, |view, cx| {
+                    let labels: Vec<String> = view
+                        .rows(cx)
+                        .into_iter()
+                        .map(|row| row.label.to_string())
+                        .collect();
+                    labels == expected
+                })
+            });
+        };
+
+        wait_labels(cx, &["Jane Doe", "Speaker 1"]);
+
+        // Resuming live capture labels the recipient's live mic turns as Bob, not Jane.
+        let mut live_meeting = LiveMeeting::new(SessionId("s".into()), SessionMode::Active);
+        live_meeting.segments = Arc::from([Arc::new(LiveTranscriptSegment {
+            id: "live-bob".into(),
+            key: SegmentKey {
+                channel: ChannelProfile::DirectMic,
+                speaker_index: None,
+                speaker_human_id: None,
+            },
+            start_ms: 2000,
+            end_ms: 2400,
+            text: "Bob live.".into(),
+            words: vec![SegmentWord {
+                text: "Bob live.".into(),
+                start_ms: 2000,
+                end_ms: 2400,
+                channel: ChannelProfile::DirectMic,
+                is_final: false,
+                id: None,
+            }],
+        })]);
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.self_identity.human_id.as_deref(), Some("h-bob"));
+            let live_labels: Vec<String> = view
+                .merge_rows(Some(&live_meeting))
+                .into_iter()
+                .map(|row| row.label.to_string())
+                .collect();
+            assert_eq!(live_labels, ["Jane Doe", "Speaker 1", "Bob Smith"]);
+        });
+
+        // A newly stored transcript on the same session resolves its own mic as Bob.
+        sql(
+            &runtime,
+            r#"INSERT INTO transcripts (id, session_id, source, started_at_ms, ended_at_ms, words_json)
+            VALUES ('t-bob', 's', 'live_capture', 2000, 3000, '[{"id":"w3","text":"Bob stored.","start_ms":0,"end_ms":200,"channel":0}]')"#,
+        );
+        wait_labels(cx, &["Jane Doe", "Speaker 1", "Bob Smith"]);
+
+        // Merging Jane's imported contact into a local contact updates the rendered speaker live.
+        futures::executor::block_on(
+            ops::submit(
+                &runtime,
+                Write::Merge {
+                    selected: "h-jane-local".into(),
+                    duplicate: "h-jane".into(),
+                },
+            )
+            .unwrap()
+            .receive(),
+        )
+        .unwrap();
+        wait_labels(cx, &["Jane Local", "Speaker 1", "Bob Smith"]);
 
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
