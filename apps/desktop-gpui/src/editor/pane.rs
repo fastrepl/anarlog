@@ -5166,15 +5166,22 @@ impl EditorPane {
         .detach();
     }
 
+    fn prune_projection(&mut self) {
+        if self.projection.len() >= 128 && !self.layouts.is_empty() {
+            let visible: HashSet<_> = self.layouts.keys().copied().collect();
+            self.projection
+                .retain(|_, block| block.rows.iter().any(|row| visible.contains(&row.id)));
+        }
+    }
+
     fn cache_projection(&mut self, id: u64, projected: Arc<ProjectedBlock>) {
         if self.projection.len() >= 128 && !self.projection.contains_key(&id) {
-            if !self.layouts.is_empty() {
-                let visible: HashSet<_> = self.layouts.keys().copied().collect();
-                self.projection
-                    .retain(|_, block| block.rows.iter().any(|row| visible.contains(&row.id)));
-            }
+            self.prune_projection();
             if self.projection.len() >= 256 {
-                self.projection.clear();
+                self.projection.retain(|_, block| block.grid.is_some());
+                if self.projection.len() >= 256 {
+                    self.projection.clear();
+                }
             }
         }
         self.projection.insert(id, projected);
@@ -5923,6 +5930,7 @@ impl Render for EditorPane {
         let menu_position =
             popup_position(trigger.and_then(anchor_at).or(caret), 280., 256., true, 4.);
         let toolbar_position = popup_position(caret, 186., 36., false, 8.);
+        self.prune_projection();
         self.layouts.clear();
         self.a11y_layouts.borrow_mut().clear();
         self.image_bounds.clear();
