@@ -70,13 +70,18 @@ export function SiteFooter() {
           <span>© 2026</span>
         </a>
         {user ? (
-          <Link to="/app/account/" className="hover:text-fg w-fit">
+          <Link
+            to="/app/account/"
+            reloadDocument
+            className="hover:text-fg w-fit"
+          >
             Account
           </Link>
         ) : (
           <Link
             to="/auth/"
             search={{ flow: "web" }}
+            reloadDocument
             className="hover:text-fg w-fit"
           >
             Get started

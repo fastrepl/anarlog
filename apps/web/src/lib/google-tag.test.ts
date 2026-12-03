@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import test from "node:test";
 
+import { applyConsentWithdrawal } from "./cookie-consent.ts";
 import { reportDownloadConversion } from "./google-ads-conversion.ts";
 import {
   GOOGLE_ADS_ID,
@@ -9,6 +10,7 @@ import {
   GOOGLE_TAG_ID,
   configureGoogleTag,
   disableGoogleTag,
+  updateGoogleTagConsent,
 } from "./google-tag.ts";
 
 const require = createRequire(import.meta.url);
@@ -188,6 +190,52 @@ test("analytics-only consent configures GA4 only and upgrading enables Ads witho
     true,
   );
   assert.deepEqual(dataLayerEntries(win).at(-1), [
+    "consent",
+    "update",
+    {
+      analytics_storage: "denied",
+      ad_storage: "denied",
+      ad_user_data: "denied",
+      ad_personalization: "denied",
+    },
+  ]);
+});
+
+test("partial cross-tab consent withdrawal on a private route keeps Google consent denied and GA disabled", (t) => {
+  const win = installDom(t, "https://anarlog.so/pricing/");
+
+  configureGoogleTag({ analyticsEnabled: true, marketingEnabled: true });
+  disableGoogleTag();
+
+  const countBefore = dataLayerEntries(win).length;
+  for (const next of [
+    { analytics: true, marketing: false },
+    { analytics: false, marketing: true },
+  ]) {
+    const result = applyConsentWithdrawal(
+      {
+        previous: { analytics: true, marketing: true },
+        next,
+        source: "external",
+      },
+      {
+        analyticsActive: false,
+        marketingActive: false,
+        updateGoogleConsent: updateGoogleTagConsent,
+      },
+    );
+    assert.equal(result.reloaded, false);
+    assert.equal(
+      (win as unknown as Record<string, unknown>)[
+        `ga-disable-${GOOGLE_ANALYTICS_ID}`
+      ],
+      true,
+    );
+  }
+
+  const entries = dataLayerEntries(win);
+  assert.equal(entries.length, countBefore);
+  assert.deepEqual(entries.at(-1), [
     "consent",
     "update",
     {

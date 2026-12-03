@@ -219,7 +219,9 @@ function ConsentWithdrawalGuard({
           Boolean(document.getElementById(VISITOR_ID_SCRIPT_ID)),
         stopTelemetry: stopBrowserTelemetry,
         disableAnalytics: disableMicrosoftClarity,
-        updateGoogleConsent: updateGoogleTagConsent,
+        updateGoogleConsent: (next) => {
+          if (telemetryEnabledRef.current) updateGoogleTagConsent(next);
+        },
         reload: () => window.location.reload(),
       });
     }),

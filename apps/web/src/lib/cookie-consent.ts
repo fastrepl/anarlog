@@ -108,7 +108,12 @@ export function applyConsentWithdrawal(
     options.disableAnalytics?.();
   }
 
-  options.updateGoogleConsent?.(change.next);
+  if (options.analyticsActive || options.marketingActive) {
+    options.updateGoogleConsent?.({
+      analytics: change.next.analytics && options.analyticsActive,
+      marketing: change.next.marketing && options.marketingActive,
+    });
+  }
 
   const reloaded =
     (analyticsWithdrawn && options.analyticsActive) ||
