@@ -447,6 +447,73 @@ pub fn load_calendar(
 
 pub struct CalendarOpen(pub SessionId);
 
+async fn resolve_event_session(
+    executor: &anlg_db_execute::DbExecutor,
+    event_id: &str,
+    tracking: &str,
+    provider: &str,
+    calendar_id: &str,
+    calendar_tracking_id: &str,
+) -> Result<Option<SessionId>> {
+    let rows = executor
+        .execute(
+            "SELECT id FROM (
+                SELECT s.id, 0 AS priority, s.created_at FROM sessions s
+                WHERE s.deleted_at IS NULL AND s.event_id = ?1
+                UNION ALL
+                SELECT s.id, 1 AS priority, s.created_at FROM sessions s
+                LEFT JOIN events linked_event ON linked_event.id = s.event_id
+                LEFT JOIN calendars linked_cal ON linked_cal.id = COALESCE(
+                    NULLIF(linked_event.calendar_id, ''),
+                    CASE WHEN json_valid(s.event_json)
+                        THEN NULLIF(json_extract(s.event_json, '$.calendar_id'), '')
+                    END,
+                    ''
+                )
+                WHERE s.deleted_at IS NULL
+                    AND s.external_event_id <> ''
+                    AND ?2 <> ''
+                    AND s.external_event_id = ?2
+                    AND s.external_provider = ?3
+                    AND (
+                        (?4 <> '' AND COALESCE(
+                            NULLIF(linked_event.calendar_id, ''),
+                            CASE WHEN json_valid(s.event_json)
+                                THEN NULLIF(json_extract(s.event_json, '$.calendar_id'), '')
+                            END,
+                            ''
+                        ) = ?4)
+                        OR (
+                            ?5 <> ''
+                            AND COALESCE(
+                                CASE WHEN json_valid(s.event_json)
+                                    THEN NULLIF(json_extract(s.event_json, '$.tracking_id_calendar'), '')
+                                END,
+                                CASE WHEN linked_cal.provider = ?3
+                                    THEN NULLIF(linked_cal.tracking_id_calendar, '')
+                                END,
+                                ''
+                            ) = ?5
+                        )
+                    )
+            ) ORDER BY priority, created_at, id LIMIT 1"
+                .into(),
+            vec![
+                json!(event_id),
+                json!(tracking),
+                json!(provider),
+                json!(calendar_id),
+                json!(calendar_tracking_id),
+            ],
+        )
+        .await
+        .map_err(failure)?;
+    Ok(rows
+        .first()
+        .and_then(|row| row["id"].as_str())
+        .map(|id| SessionId(id.into())))
+}
+
 /// Returns an already-existing session linked to `event_id` without creating a new note.
 pub(super) async fn find_event_session(
     executor: &anlg_db_execute::DbExecutor,
@@ -454,7 +521,10 @@ pub(super) async fn find_event_session(
 ) -> Result<Option<SessionId>> {
     let rows = executor
         .execute(
-            "SELECT tracking_id_event, provider FROM events WHERE id=? AND deleted_at IS NULL"
+            "SELECT e.tracking_id_event, e.provider, e.calendar_id, COALESCE(c.tracking_id_calendar, '') AS calendar_tracking_id
+                FROM events e
+                LEFT JOIN calendars c ON c.id = e.calendar_id
+                WHERE e.id=? AND e.deleted_at IS NULL"
                 .into(),
             vec![json!(event_id)],
         )
@@ -465,18 +535,17 @@ pub(super) async fn find_event_session(
     };
     let tracking = event["tracking_id_event"].as_str().unwrap_or("");
     let provider = event["provider"].as_str().unwrap_or("");
-    let sessions = executor
-        .execute(
-            "SELECT id FROM sessions WHERE deleted_at IS NULL AND (event_id=?1 OR (?2<>'' AND external_event_id=?2 AND external_provider=?3)) ORDER BY created_at,id LIMIT 1"
-                .into(),
-            vec![json!(event_id), json!(tracking), json!(provider)],
-        )
-        .await
-        .map_err(failure)?;
-    Ok(sessions
-        .first()
-        .and_then(|row| row["id"].as_str())
-        .map(|id| SessionId(id.into())))
+    let calendar_id = event["calendar_id"].as_str().unwrap_or("");
+    let calendar_tracking_id = event["calendar_tracking_id"].as_str().unwrap_or("");
+    resolve_event_session(
+        executor,
+        event_id,
+        tracking,
+        provider,
+        calendar_id,
+        calendar_tracking_id,
+    )
+    .await
 }
 
 pub fn open_event(
@@ -553,54 +622,19 @@ pub fn open_event(
                 vec![json!(id),json!(event_json.to_string()),json!(event_id),json!(tracking),json!(provider),json!(viewer),json!(calendar_id),json!(calendar_tracking_id)],None),
             statement("INSERT INTO session_documents(id,workspace_id,session_id,kind,body_format,body,created_by,updated_by) SELECT id,workspace_id,id,'note','prosemirror_json','{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\"}]}',owner_user_id,owner_user_id FROM sessions WHERE id=?".into(),vec![json!(id)],None),
         ]).await?;
-        let rows = executor
-            .execute(
-                "SELECT id FROM (
-                    SELECT s.id, 0 AS priority, s.created_at FROM sessions s
-                    WHERE s.deleted_at IS NULL AND s.event_id = ?1
-                    UNION ALL
-                    SELECT s.id, 1 AS priority, s.created_at FROM sessions s
-                    LEFT JOIN events linked_event ON linked_event.id = s.event_id
-                    LEFT JOIN calendars linked_cal ON linked_cal.id = COALESCE(
-                        NULLIF(linked_event.calendar_id, ''),
-                        CASE WHEN json_valid(s.event_json)
-                            THEN NULLIF(json_extract(s.event_json, '$.calendar_id'), '')
-                        END,
-                        ''
-                    )
-                    WHERE s.deleted_at IS NULL
-                        AND s.external_event_id <> ''
-                        AND ?2 <> ''
-                        AND s.external_event_id = ?2
-                        AND s.external_provider = ?3
-                        AND (
-                            (?4 <> '' AND COALESCE(
-                                NULLIF(linked_event.calendar_id, ''),
-                                CASE WHEN json_valid(s.event_json)
-                                    THEN NULLIF(json_extract(s.event_json, '$.calendar_id'), '')
-                                END,
-                                ''
-                            ) = ?4)
-                            OR (
-                                ?5 <> ''
-                                AND COALESCE(
-                                    CASE WHEN json_valid(s.event_json)
-                                        THEN NULLIF(json_extract(s.event_json, '$.tracking_id_calendar'), '')
-                                    END,
-                                    CASE WHEN linked_cal.provider = ?3
-                                        THEN NULLIF(linked_cal.tracking_id_calendar, '')
-                                    END,
-                                    ''
-                                ) = ?5
-                            )
-                        )
-                ) ORDER BY priority, created_at, id LIMIT 1".into(),
-                vec![json!(event_id),json!(tracking),json!(provider),json!(calendar_id),json!(calendar_tracking_id)],
-            )
-            .await
-            .map_err(failure)?;
-        let created = id.clone();
-        let id = rows.first().and_then(|row| row["id"].as_str()).ok_or(ServiceError::Conflict)?.to_owned();
+        let created = id;
+        let id = resolve_event_session(
+            executor,
+            &event_id,
+            tracking,
+            provider,
+            calendar_id,
+            calendar_tracking_id,
+        )
+        .await?
+        .ok_or(ServiceError::Conflict)?
+        .0
+        .to_string();
         let mut statements = Vec::new();
         // A new note of a recurring meeting goes into the series' auto-add folder, if it exists.
         if id == created {

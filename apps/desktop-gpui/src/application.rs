@@ -713,9 +713,12 @@ impl ApplicationView {
                     && instruction::dismissed_by(&link)
                 {
                     self.instruction.update(cx, |card, cx| card.dismiss(cx));
-                    if matches!(link, desktop_runtime::deeplink::DeepLink::Integration(_)) {
+                    if let desktop_runtime::deeplink::DeepLink::Integration(callback) = &link {
                         self.workspace
                             .update(cx, |view, cx| view.integrations_changed(cx));
+                        if callback.disconnected_connection_id.is_none() {
+                            self.refresh_brief_after_integrations_changed(cx);
+                        }
                     }
                 }
                 match desktop_runtime::deeplink::DeepLink::parse(&raw) {

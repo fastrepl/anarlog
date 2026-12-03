@@ -38,7 +38,7 @@ use crate::{
             apps::{self, MeetingApps, MicApp},
             auto_start::{self, Live, Meeting, Outcome, Scheduler, Step},
             auto_stop::{self, MicCheck, Pending, Prompts, Verdict},
-            brief_schedule::{self, BriefScheduler},
+            brief_schedule::{self, BriefAttemptOutcome, BriefScheduler},
             capture::{self, ChatState, Consent, Delivery},
             records,
         },
@@ -143,6 +143,7 @@ pub(super) struct MeetingSchedule {
     browser: Option<Arc<MeetingBrowserBridge>>,
     account: Option<Arc<str>>,
     brief_scheduler: BriefScheduler,
+    brief_epoch: u64,
     brief_timer: Option<Task<()>>,
     brief_task: Option<Task<()>>,
     brief_cancel: Option<CancellationToken>,
@@ -169,6 +170,16 @@ impl MeetingSchedule {
 
     fn prompts_enabled(&self) -> bool {
         self.flag("notification_recording", true) && !self.flag("notification_disabled", false)
+    }
+
+    fn reset_brief_attempts(&mut self) {
+        self.brief_epoch = self.brief_epoch.wrapping_add(1);
+        self.brief_scheduler.reset_attempts();
+    }
+
+    pub(super) fn reset_skipped_brief_attempts(&mut self) {
+        self.brief_epoch = self.brief_epoch.wrapping_add(1);
+        self.brief_scheduler.reset_skipped_attempts();
     }
 }
 
@@ -560,8 +571,15 @@ impl ApplicationView {
         cx: &mut Context<Self>,
     ) {
         if reset_attempts {
-            self.schedule.brief_scheduler.reset_attempts();
+            self.schedule.reset_brief_attempts();
         }
+        if self.schedule.started {
+            self.brief_tick(cx);
+        }
+    }
+
+    pub(super) fn refresh_brief_after_integrations_changed(&mut self, cx: &mut Context<Self>) {
+        self.schedule.reset_skipped_brief_attempts();
         if self.schedule.started {
             self.brief_tick(cx);
         }
@@ -577,7 +595,7 @@ impl ApplicationView {
             };
             let _ = this.update(cx, |this, cx| {
                 if this.schedule.brief_schedule.as_ref() != Some(&schedule) {
-                    this.schedule.brief_scheduler.reset_attempts();
+                    this.schedule.reset_brief_attempts();
                     this.schedule.brief_schedule = Some(schedule);
                 }
                 this.brief_tick(cx);
@@ -615,6 +633,7 @@ impl ApplicationView {
                 return;
             };
             let cancel = CancellationToken::new();
+            let epoch = self.schedule.brief_epoch;
             self.schedule.brief_running = true;
             self.schedule.brief_timer = None;
             self.schedule.brief_cancel = Some(cancel.clone());
@@ -645,26 +664,35 @@ impl ApplicationView {
                     this.schedule.brief_task = None;
                     this.schedule.brief_cancel = None;
                     let now = now_ms();
+                    let stale = this.schedule.brief_epoch != epoch;
                     match result {
                         Ok(automation_runner::PreMeetingBriefRun::Written) => {
-                            this.schedule
-                                .brief_scheduler
-                                .mark_done(&event_id, true, now);
+                            this.schedule.brief_scheduler.mark_outcome(
+                                &event_id,
+                                BriefAttemptOutcome::Written,
+                                now,
+                            );
                             crate::application::toasts::info(
                                 crate::i18n::t("Prepared pre-meeting brief", cx).to_owned(),
                                 cx,
                             );
                         }
                         Ok(automation_runner::PreMeetingBriefRun::DoneNoOp) => {
-                            this.schedule
-                                .brief_scheduler
-                                .mark_done(&event_id, true, now);
+                            if !stale {
+                                this.schedule.brief_scheduler.mark_outcome(
+                                    &event_id,
+                                    BriefAttemptOutcome::Skipped,
+                                    now,
+                                );
+                            }
                         }
                         Ok(automation_runner::PreMeetingBriefRun::RetryLater) | Err(_) => {
-                            if !this.closing && !this.writers_paused {
-                                this.schedule
-                                    .brief_scheduler
-                                    .mark_done(&event_id, false, now);
+                            if !stale && !this.closing && !this.writers_paused {
+                                this.schedule.brief_scheduler.mark_outcome(
+                                    &event_id,
+                                    BriefAttemptOutcome::RetryLater,
+                                    now,
+                                );
                             }
                         }
                     }
@@ -3255,6 +3283,373 @@ mod tests {
             &capture_2,
             anlg_audio::meeting::CaptureEndReason::UserStopped,
         );
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn crm_reconnect_callback_revisits_previously_skipped_brief_and_keeps_written_deduplicated(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+        use futures::StreamExt as _;
+        use wiremock::{
+            Mock, MockServer, ResponseTemplate,
+            matchers::{method, path},
+        };
+
+        use crate::{
+            meeting::ai::{AiServices, ProviderAdapter, ProviderEvent, Request},
+            native_events::NativeEvent,
+            product::account::{Account, Claims, User},
+        };
+
+        struct CountingBriefProvider(Arc<AtomicUsize>);
+        impl ProviderAdapter for CountingBriefProvider {
+            fn stream(
+                &self,
+                _request: Request,
+            ) -> futures::future::BoxFuture<
+                'static,
+                desktop_runtime::Result<
+                    futures::stream::BoxStream<'static, desktop_runtime::Result<ProviderEvent>>,
+                >,
+            > {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                let reply = r#"{"opener":"Prepared brief after reconnect","bullets":["HubSpot deal active"]}"#;
+                Box::pin(async move {
+                    Ok(
+                        futures::stream::iter(vec![Ok(ProviderEvent::Text(reply.to_owned()))])
+                            .boxed(),
+                    )
+                })
+            }
+        }
+
+        fn wait_for(
+            cx: &mut gpui::TestAppContext,
+            mut ready: impl FnMut(&mut gpui::TestAppContext) -> bool,
+        ) {
+            for _ in 0..400 {
+                cx.run_until_parked();
+                if ready(cx) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            panic!("condition did not become true in time");
+        }
+
+        crate::platform::os::go_headless();
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+
+        let profile = tempfile::tempdir().unwrap();
+        let (runtime, ready) = crate::runtime_bridge::start(desktop_runtime::Profile {
+            database: profile.path().join("library.sqlite"),
+        })
+        .unwrap();
+        let mut state = runtime.state();
+        while matches!(
+            *state.borrow_and_update(),
+            desktop_runtime::RuntimeState::Starting
+        ) {
+            block_on(state.changed()).unwrap();
+        }
+
+        let now = chrono::Utc::now();
+        let start_8m =
+            (now + chrono::Duration::minutes(8)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let end_8m = (now + chrono::Duration::minutes(38))
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let start_10m = (now + chrono::Duration::minutes(10))
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let end_10m = (now + chrono::Duration::minutes(40))
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+
+        let reconnected = Arc::new(AtomicBool::new(false));
+        let reconnected_mock = reconnected.clone();
+        let server = block_on(
+            runtime
+                .service(move |services| async move {
+                    services
+                        .executor
+                        .execute(
+                            "INSERT OR REPLACE INTO app_settings(id, value_json) VALUES
+                                ('automation_pre_meeting_brief_enabled', 'true'),
+                                ('automation_pre_meeting_brief_config', ?)"
+                                .into(),
+                            vec![json!(
+                                json!(r#"{"leadMinutes":30,"crmProvider":"hubspot"}"#).to_string()
+                            )],
+                        )
+                        .await
+                        .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
+                    // Past note with Grace so `ev-written` generates a brief on the initial pass.
+                    services
+                        .executor
+                        .execute(
+                            "INSERT INTO humans(id, name, email) VALUES ('h-grace', 'Grace Hopper', 'grace@acme.com')"
+                                .into(),
+                            vec![],
+                        )
+                        .await
+                        .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
+                    services
+                        .executor
+                        .execute(
+                            "INSERT INTO sessions(id, title, started_at, created_at) VALUES
+                                ('sess-past-grace', 'Grace Sync', '2026-10-01T10:00:00Z', '2026-10-01T10:00:00Z')"
+                                .into(),
+                            vec![],
+                        )
+                        .await
+                        .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
+                    services
+                        .executor
+                        .execute(
+                            "INSERT INTO session_documents(id, session_id, kind, body_format, body) VALUES
+                                ('doc-past-grace', 'sess-past-grace', 'summary', 'markdown', 'Reviewed deployment milestones')"
+                                .into(),
+                            vec![],
+                        )
+                        .await
+                        .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
+                    services
+                        .executor
+                        .execute(
+                            "INSERT INTO session_participants(id, session_id, human_id, display_name, email, source) VALUES
+                                ('sp-past-grace', 'sess-past-grace', 'h-grace', 'Grace Hopper', 'grace@acme.com', 'auto')"
+                                .into(),
+                            vec![],
+                        )
+                        .await
+                        .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
+                    services
+                        .executor
+                        .execute(
+                            "INSERT INTO events(id, title, started_at, ended_at, is_all_day, participants_json) VALUES
+                                ('ev-written', 'Grace Follow-up', ?, ?, 0, ?),
+                                ('ev-reconnect', 'Ada CRM Sync', ?, ?, 0, ?)"
+                                .into(),
+                            vec![
+                                json!(start_8m),
+                                json!(end_8m),
+                                json!(r#"[{"name":"Grace Hopper","email":"grace@acme.com"}]"#),
+                                json!(start_10m),
+                                json!(end_10m),
+                                json!(r#"[{"name":"Ada Lovelace","email":"ada@acme.com"}]"#),
+                            ],
+                        )
+                        .await
+                        .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
+
+                    let server = MockServer::start().await;
+                    Mock::given(method("GET"))
+                        .and(path("/nango/connections"))
+                        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                            "connections": [{
+                                "integration_id": "hubspot",
+                                "connection_id": "hs-1",
+                                "status": "connected"
+                            }]
+                        })))
+                        .mount(&server)
+                        .await;
+                    Mock::given(method("POST"))
+                        .and(path("/crm/contact-context"))
+                        .respond_with(move |_: &wiremock::Request| {
+                            if !reconnected_mock.load(Ordering::SeqCst) {
+                                ResponseTemplate::new(424).set_body_json(json!({
+                                    "error": {"code": "reconnect_required"}
+                                }))
+                            } else {
+                                ResponseTemplate::new(200).set_body_json(json!({
+                                    "contact": {
+                                        "id": "101",
+                                        "name": "Ada Lovelace",
+                                        "email": "ada@acme.com",
+                                        "companyName": "Acme"
+                                    },
+                                    "deals": [{
+                                        "name": "Acme Renewal",
+                                        "stage": "Negotiation"
+                                    }],
+                                    "notes": []
+                                }))
+                            }
+                        })
+                        .mount(&server)
+                        .await;
+                    Ok(server)
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+
+        let rt = runtime.clone();
+        let root_path = profile.path().to_path_buf();
+        let window = cx.add_window(|window, cx| {
+            ApplicationView::new(
+                rt,
+                ready,
+                crate::launch::Storage {
+                    channel: None,
+                    root: root_path.clone(),
+                    database_dir: root_path.clone(),
+                    pointer: Some(root_path.join("storage.json")),
+                },
+                window,
+                cx,
+            )
+        });
+        let main_window: gpui::AnyWindowHandle = window.into();
+        let app = window.update(cx, |_, _, cx| cx.entity()).unwrap();
+
+        wait_for(cx, |cx| {
+            cx.executor().advance_clock(Duration::from_millis(5));
+            cx.read(|cx| {
+                let app = app.read(cx);
+                app.schedule.started
+                    && app.schedule.brief_schedule.is_some()
+                    && app.schedule.brief_scheduler.select_due(now_ms(), 30).len() == 2
+            })
+        });
+
+        let ai_calls = Arc::new(AtomicUsize::new(0));
+        let ai_calls_provider = ai_calls.clone();
+        let client = automation_runner::AutomationClient::new(
+            &server.uri(),
+            "fixture-token".into(),
+            "me@anarlog.com".into(),
+        )
+        .unwrap();
+        cx.update(|cx| {
+            let existing = cx.global::<AiViewServices>().clone();
+            let ai = Arc::new(
+                AiServices::new(
+                    runtime.clone(),
+                    Arc::new(move |_| {
+                        let adapter: Arc<dyn ProviderAdapter> =
+                            Arc::new(CountingBriefProvider(ai_calls_provider.clone()));
+                        Box::pin(async move { Ok(adapter) })
+                    }),
+                    existing.ai.execute.clone(),
+                    Arc::new(|_| false),
+                )
+                .unwrap(),
+            );
+            cx.set_global(AiViewServices {
+                ai,
+                context: existing.context,
+                approvals: existing.approvals,
+            });
+            app.update(cx, |app, cx| {
+                app.workspace
+                    .update(cx, |view, cx| view.set_automation_client(Some(client), cx));
+            });
+            crate::product::account::set(
+                Account {
+                    user: Some(User {
+                        id: "user-1".into(),
+                        email: None,
+                        created_at: None,
+                    }),
+                    claims: Some(Claims {
+                        entitlements: vec!["hyprnote_pro".into()],
+                        subscription_status: Some("active".into()),
+                        ..Claims::default()
+                    }),
+                    ..Account::default()
+                },
+                cx,
+            );
+        });
+
+        // Initial pass writes `ev-written` via past notes and skips `ev-reconnect` while HubSpot
+        // returns 424 reconnect_required.
+        wait_for(cx, |cx| {
+            cx.executor().advance_clock(Duration::from_millis(5));
+            cx.read(|cx| {
+                let app = app.read(cx);
+                !app.schedule.brief_running
+                    && app
+                        .schedule
+                        .brief_scheduler
+                        .select_due(now_ms(), 30)
+                        .is_empty()
+                    && ai_calls.load(Ordering::SeqCst) == 1
+            })
+        });
+
+        let count_sessions = |event_id: &'static str| {
+            block_on(
+                runtime
+                    .read_rows(
+                        "SELECT id FROM sessions WHERE event_id = ? AND deleted_at IS NULL".into(),
+                        vec![json!(event_id)],
+                    )
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()
+            .len()
+        };
+        assert_eq!(count_sessions("ev-written"), 1);
+        assert_eq!(count_sessions("ev-reconnect"), 0);
+
+        // Reconnect HubSpot and deliver the successful integration callback deep link.
+        reconnected.store(true, Ordering::SeqCst);
+        let _ = cx.update(|cx| {
+            cx.update_window(main_window, |_, window, cx| {
+                app.update(cx, |app, cx| {
+                    app.native_event(
+                        NativeEvent::DeepLink {
+                            id: 1,
+                            raw: "anarlog://integration/callback?integration_id=hubspot&status=success"
+                                .into(),
+                        },
+                        window,
+                        cx,
+                    );
+                });
+            })
+        });
+
+        // The previously skipped meeting is revisited and receives its brief; the already-written
+        // meeting is not regenerated.
+        wait_for(cx, |cx| {
+            cx.executor().advance_clock(Duration::from_millis(5));
+            cx.read(|cx| {
+                let app = app.read(cx);
+                !app.schedule.brief_running && ai_calls.load(Ordering::SeqCst) == 2
+            })
+        });
+        assert_eq!(count_sessions("ev-reconnect"), 1);
+        assert_eq!(ai_calls.load(Ordering::SeqCst), 2);
+        let reconnect_note = block_on(
+            runtime
+                .read_rows(
+                    "SELECT d.body FROM sessions s JOIN session_documents d ON d.session_id = s.id
+                     WHERE s.event_id = 'ev-reconnect' AND d.kind = 'note'"
+                        .into(),
+                    vec![],
+                )
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        assert!(
+            reconnect_note[0]["body"]
+                .as_str()
+                .unwrap()
+                .contains("Prepared brief after reconnect")
+        );
+
+        let _ =
+            cx.update(|cx| cx.update_window(main_window, |_, window, _| window.remove_window()));
+        drop(server);
         block_on(runtime.shutdown()).unwrap();
     }
 }

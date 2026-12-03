@@ -1123,7 +1123,7 @@ async fn fetch_crm_context_with_timeout(
                     }
                 }
                 Ok(CrmCallOutcome::ReconnectRequired) => break,
-                Ok(CrmCallOutcome::NotFound) => continue,
+                Ok(CrmCallOutcome::NotFound | CrmCallOutcome::Ambiguous) => continue,
                 Err(_) => {
                     transient_error = true;
                     continue;

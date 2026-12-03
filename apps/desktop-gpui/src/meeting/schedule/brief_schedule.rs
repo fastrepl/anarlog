@@ -76,17 +76,26 @@ impl BriefMeeting {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BriefAttemptOutcome {
+    Written,
+    Skipped,
+    RetryLater,
+}
+
 #[derive(Default)]
 pub struct BriefScheduler {
     meetings: Vec<BriefMeeting>,
-    completed: HashSet<Arc<str>>,
+    written: HashSet<Arc<str>>,
+    skipped: HashSet<Arc<str>>,
     retry_after: HashMap<Arc<str>, i64>,
 }
 
 impl BriefScheduler {
     pub fn replace(&mut self, meetings: Vec<BriefMeeting>) {
         let live: HashSet<Arc<str>> = meetings.iter().map(|meeting| meeting.id.clone()).collect();
-        self.completed.retain(|id| live.contains(id));
+        self.written.retain(|id| live.contains(id));
+        self.skipped.retain(|id| live.contains(id));
         self.retry_after.retain(|id, _| live.contains(id));
         self.meetings = meetings;
     }
@@ -97,7 +106,9 @@ impl BriefScheduler {
             .meetings
             .iter()
             .filter(|meeting| meeting.eligible())
-            .filter(|meeting| !self.completed.contains(&meeting.id))
+            .filter(|meeting| {
+                !self.written.contains(&meeting.id) && !self.skipped.contains(&meeting.id)
+            })
             .filter(|meeting| {
                 self.retry_after
                     .get(&meeting.id)
@@ -118,21 +129,37 @@ impl BriefScheduler {
         due.into_iter().cloned().collect()
     }
 
-    pub fn mark_done(&mut self, event_id: &str, permanently_done: bool, now_ms: i64) {
-        if permanently_done {
-            self.retry_after.remove(event_id);
-            self.completed.insert(event_id.into());
-        } else {
-            self.retry_after
-                .insert(event_id.into(), now_ms + RETRY_COOLDOWN_MS);
+    pub fn mark_outcome(&mut self, event_id: &str, outcome: BriefAttemptOutcome, now_ms: i64) {
+        match outcome {
+            BriefAttemptOutcome::Written => {
+                self.retry_after.remove(event_id);
+                self.skipped.remove(event_id);
+                self.written.insert(event_id.into());
+            }
+            BriefAttemptOutcome::Skipped => {
+                self.retry_after.remove(event_id);
+                self.skipped.insert(event_id.into());
+            }
+            BriefAttemptOutcome::RetryLater => {
+                self.retry_after
+                    .insert(event_id.into(), now_ms + RETRY_COOLDOWN_MS);
+            }
         }
     }
 
-    /// Clears in-memory completion and retry guards when brief settings or CRM access change
-    /// so events previously skipped for lack of context can be re-evaluated. Already-written
-    /// notes stay deduplicated in SQLite.
+    /// Clears only unwritten (skipped or cooled-down) in-memory attempts, e.g. after a CRM
+    /// integration reconnects, while keeping already-written meetings suppressed.
+    pub fn reset_skipped_attempts(&mut self) {
+        self.skipped.clear();
+        self.retry_after.clear();
+    }
+
+    /// Clears all in-memory completion and retry guards when brief settings or account/client
+    /// state change so events can be re-evaluated. Already-written notes stay deduplicated in
+    /// SQLite.
     pub fn reset_attempts(&mut self) {
-        self.completed.clear();
+        self.written.clear();
+        self.skipped.clear();
         self.retry_after.clear();
     }
 
@@ -140,7 +167,7 @@ impl BriefScheduler {
         let lead_ms = i64::from(lead_minutes.max(1)) * 60_000;
         let mut earliest: Option<i64> = None;
         for meeting in self.meetings.iter().filter(|meeting| meeting.eligible()) {
-            if self.completed.contains(&meeting.id) {
+            if self.written.contains(&meeting.id) || self.skipped.contains(&meeting.id) {
                 continue;
             }
             let Some(start) = meeting.start_ms() else {
@@ -235,7 +262,7 @@ mod tests {
         assert_eq!(due[0].minutes_until_start(now), Some(10));
 
         assert_eq!(scheduler.next_wake(now, 15), Some(Duration::ZERO));
-        scheduler.mark_done("due-soon", true, now);
+        scheduler.mark_outcome("due-soon", BriefAttemptOutcome::Written, now);
         assert!(scheduler.select_due(now, 15).is_empty());
         assert_eq!(
             scheduler.next_wake(now, 15),
@@ -259,12 +286,52 @@ mod tests {
             false,
         )]);
 
-        scheduler.mark_done("due", false, now);
+        scheduler.mark_outcome("due", BriefAttemptOutcome::RetryLater, now);
         assert!(scheduler.select_due(now + 10_000, 15).is_empty());
         assert_eq!(
             scheduler.next_wake(now + 10_000, 15),
             Some(Duration::from_millis(50_000))
         );
         assert_eq!(scheduler.select_due(now + RETRY_COOLDOWN_MS, 15).len(), 1);
+    }
+
+    #[test]
+    fn reset_skipped_attempts_revisits_skipped_and_retry_events_but_keeps_written_done() {
+        let now = DateTime::parse_from_rfc3339("2026-11-25T10:00:00Z")
+            .unwrap()
+            .timestamp_millis();
+        let attendees = json!([{"name": "Ada", "email": "ada@acme.com", "is_current_user": false}]);
+
+        let mut scheduler = BriefScheduler::default();
+        scheduler.replace(vec![
+            row(
+                "written",
+                "2026-11-25T10:05:00Z",
+                attendees.clone(),
+                false,
+                false,
+            ),
+            row(
+                "skipped-crm",
+                "2026-11-25T10:08:00Z",
+                attendees.clone(),
+                false,
+                false,
+            ),
+            row("retrying", "2026-11-25T10:10:00Z", attendees, false, false),
+        ]);
+
+        scheduler.mark_outcome("written", BriefAttemptOutcome::Written, now);
+        scheduler.mark_outcome("skipped-crm", BriefAttemptOutcome::Skipped, now);
+        scheduler.mark_outcome("retrying", BriefAttemptOutcome::RetryLater, now);
+        assert!(scheduler.select_due(now + 5_000, 15).is_empty());
+
+        scheduler.reset_skipped_attempts();
+        let revisited: Vec<String> = scheduler
+            .select_due(now + 5_000, 15)
+            .into_iter()
+            .map(|meeting| meeting.id.to_string())
+            .collect();
+        assert_eq!(revisited, ["skipped-crm", "retrying"]);
     }
 }

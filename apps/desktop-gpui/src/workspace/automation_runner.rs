@@ -210,6 +210,11 @@ impl AutomationClient {
             {
                 Ok(CrmCallOutcome::NotFound)
             }
+            StatusCode::CONFLICT
+                if parsed["error"]["code"].as_str() == Some("ambiguous_contact") =>
+            {
+                Ok(CrmCallOutcome::Ambiguous)
+            }
             StatusCode::FAILED_DEPENDENCY => Ok(CrmCallOutcome::ReconnectRequired),
             status if status.is_success() => Ok(CrmCallOutcome::Ok(parsed)),
             status => Err(failure(format!(
@@ -315,6 +320,7 @@ impl AutomationClient {
 pub enum CrmCallOutcome {
     Ok(Value),
     NotFound,
+    Ambiguous,
     ReconnectRequired,
 }
 
@@ -906,6 +912,7 @@ async fn execute_step(
             let body = format_crm_note_body(export, &summary.markdown);
             let mut logged_contacts = HashSet::new();
             let mut logged_count = 0usize;
+            let mut ambiguous_attendees = Vec::new();
             let mut any_request_sent = false;
             for (email, name) in participants {
                 if shutdown_requested.is_cancelled() {
@@ -932,6 +939,11 @@ async fn execute_step(
                         StepFailure::non_retryable(err)
                     });
                 }
+                let attendee_label = name
+                    .as_deref()
+                    .or(email.as_deref())
+                    .unwrap_or("attendee")
+                    .to_owned();
                 let mut payload = json!({
                     "provider": target,
                     "connection_id": connection,
@@ -972,6 +984,10 @@ async fn execute_step(
                         }
                     }
                     CrmCallOutcome::NotFound => continue,
+                    CrmCallOutcome::Ambiguous => {
+                        ambiguous_attendees.push(attendee_label);
+                        continue;
+                    }
                     CrmCallOutcome::ReconnectRequired => {
                         if logged_count == 0 {
                             if let Some(reservation) = &reservation
@@ -993,10 +1009,20 @@ async fn execute_step(
                     }
                 }
             }
-            return Ok(match logged_count {
-                0 => format!("No matching contacts found in {provider_name}"),
-                1 => format!("Logged note in {provider_name}"),
-                count => format!("Logged note on {count} contacts in {provider_name}"),
+            let ambiguous_list = ambiguous_attendees.join(", ");
+            return Ok(match (logged_count, ambiguous_attendees.is_empty()) {
+                (0, true) => format!("No matching contacts found in {provider_name}"),
+                (0, false) => format!(
+                    "Skipped {ambiguous_list} in {provider_name} (multiple matching contacts)"
+                ),
+                (1, true) => format!("Logged note in {provider_name}"),
+                (1, false) => format!(
+                    "Logged note in {provider_name}; skipped {ambiguous_list} (multiple matching contacts)"
+                ),
+                (count, true) => format!("Logged note on {count} contacts in {provider_name}"),
+                (count, false) => format!(
+                    "Logged note on {count} contacts in {provider_name}; skipped {ambiguous_list} (multiple matching contacts)"
+                ),
             });
         }
         "pre_meeting_brief" => {
@@ -1212,49 +1238,16 @@ pub fn brief_automation_schedule(
                 )
                 .await
                 .map_err(failure)?;
-            let setting = |key: &str| starter_setting(&rows, key);
-            let mut max_lead: Option<u32> = None;
-            let mut crm_sources: Vec<Option<String>> = Vec::new();
-            if setting("automation_pre_meeting_brief_enabled") == true {
-                let (lead, crm) = super::automations::parse_brief_config(
-                    setting("automation_pre_meeting_brief_config")
-                        .as_str()
-                        .unwrap_or_default(),
-                );
-                max_lead = Some(max_lead.map_or(lead, |best| best.max(lead)));
-                crm_sources.push(crm);
-            }
-            if let Some(raw) = setting("automation_workflows").as_str()
-                && let Ok(workflows) = serde_json::from_str::<Value>(raw)
-            {
-                for workflow in workflows.as_array().into_iter().flatten() {
-                    if workflow["enabled"] != true
-                        || workflow["trigger"] != "before_meeting"
-                        || !workflow_configured(workflow)
-                    {
-                        continue;
-                    }
-                    for step in workflow["steps"].as_array().into_iter().flatten() {
-                        if step["type"] == "pre_meeting_brief" {
-                            let lead = step["leadMinutes"]
-                                .as_u64()
-                                .and_then(|m| u32::try_from(m).ok())
-                                .filter(|m| (1..=120).contains(m))
-                                .unwrap_or(super::automations::DEFAULT_BRIEF_LEAD_MINUTES);
-                            max_lead = Some(max_lead.map_or(lead, |best| best.max(lead)));
-                            let crm = step["crmProvider"]
-                                .as_str()
-                                .map(str::trim)
-                                .filter(|p| !p.is_empty())
-                                .map(str::to_owned);
-                            crm_sources.push(crm);
-                        }
-                    }
-                }
-            }
+            let configs = collect_active_brief_configs(&rows, None);
+            let max_lead_minutes = configs.iter().map(|config| config.lead_minutes).max();
+            let crm_filter = CrmSourceFilter::merge(
+                configs
+                    .into_iter()
+                    .flat_map(|config| config.crm_sources.into_iter()),
+            );
             Ok(BriefAutomationSchedule {
-                max_lead_minutes: max_lead,
-                crm_filter: CrmSourceFilter::merge(crm_sources),
+                max_lead_minutes,
+                crm_filter,
             })
         },
     )
@@ -1263,7 +1256,7 @@ pub fn brief_automation_schedule(
 struct BriefConfigEntry {
     workflow_id: Option<Arc<str>>,
     lead_minutes: u32,
-    crm: Option<String>,
+    crm_sources: Vec<Option<String>>,
 }
 
 fn collect_active_brief_configs(
@@ -1285,7 +1278,7 @@ fn collect_active_brief_configs(
         configs.push(BriefConfigEntry {
             workflow_id: None,
             lead_minutes,
-            crm,
+            crm_sources: vec![crm],
         });
     }
     if let Some(raw) = setting("automation_workflows").as_str()
@@ -1302,6 +1295,8 @@ fn collect_active_brief_configs(
             let Some(id) = workflow["id"].as_str().map(Arc::<str>::from) else {
                 continue;
             };
+            let mut max_lead: Option<u32> = None;
+            let mut crm_sources = Vec::new();
             for step in workflow["steps"].as_array().into_iter().flatten() {
                 if step["type"] == "pre_meeting_brief" {
                     let lead_minutes = step["leadMinutes"]
@@ -1309,18 +1304,21 @@ fn collect_active_brief_configs(
                         .and_then(|m| u32::try_from(m).ok())
                         .filter(|m| (1..=120).contains(m))
                         .unwrap_or(super::automations::DEFAULT_BRIEF_LEAD_MINUTES);
+                    max_lead = Some(max_lead.map_or(lead_minutes, |best| best.max(lead_minutes)));
                     let crm = step["crmProvider"]
                         .as_str()
                         .map(str::trim)
                         .filter(|p| !p.is_empty())
                         .map(str::to_owned);
-                    configs.push(BriefConfigEntry {
-                        workflow_id: Some(id.clone()),
-                        lead_minutes,
-                        crm,
-                    });
-                    break;
+                    crm_sources.push(crm);
                 }
+            }
+            if let Some(lead_minutes) = max_lead {
+                configs.push(BriefConfigEntry {
+                    workflow_id: Some(id),
+                    lead_minutes,
+                    crm_sources,
+                });
             }
         }
     }
@@ -1465,7 +1463,11 @@ pub fn run_pre_meeting_briefs_with_options(
         // Union CRM sources across all active brief configurations for this meeting so a
         // longer-lead past-notes-only config never writes an unenriched brief that suppresses
         // a shorter-lead CRM-enriched brief config.
-        let crm_filter = CrmSourceFilter::merge(active.iter().map(|config| config.crm.clone()));
+        let crm_filter = CrmSourceFilter::merge(
+            active
+                .iter()
+                .flat_map(|config| config.crm_sources.iter().cloned()),
+        );
         let _guard = RunGuard::acquire("pre_meeting_brief", &session)?;
         let (combined_cancel, forwarder) =
             combine_cancellation(&cancel, &database.shutdown_requested);
@@ -1578,7 +1580,11 @@ pub fn run_pre_meeting_briefs_for_event(
 
         // Union CRM sources across all active brief configurations for this meeting so a
         // longer-lead past-notes-only config never suppresses a shorter-lead CRM brief config.
-        let crm_filter = CrmSourceFilter::merge(active.iter().map(|config| config.crm.clone()));
+        let crm_filter = CrmSourceFilter::merge(
+            active
+                .iter()
+                .flat_map(|config| config.crm_sources.iter().cloned()),
+        );
         let guard_session = existing_session
             .clone()
             .unwrap_or_else(|| SessionId(format!("event:{event_id}").into()));

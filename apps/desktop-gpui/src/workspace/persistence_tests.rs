@@ -1976,6 +1976,619 @@ fn scheduled_brief_pipeline_respects_no_orphan_notes_start_deadline_crm_union_an
 }
 
 #[test]
+fn scheduled_brief_isolates_shared_provider_event_ids_across_calendars_and_prefers_direct_link() {
+    use crate::meeting::ai::{AiServices, ProviderAdapter, ProviderEvent, Request};
+    use futures::StreamExt as _;
+
+    struct BriefFakeProvider;
+    impl ProviderAdapter for BriefFakeProvider {
+        fn stream(
+            &self,
+            _request: Request,
+        ) -> futures::future::BoxFuture<
+            'static,
+            desktop_runtime::Result<
+                futures::stream::BoxStream<'static, desktop_runtime::Result<ProviderEvent>>,
+            >,
+        > {
+            let reply = r#"{"opener":"Prepared calendar-scoped brief","bullets":["Point one"]}"#;
+            Box::pin(async move {
+                Ok(futures::stream::iter(vec![Ok(ProviderEvent::Text(reply.to_owned()))]).boxed())
+            })
+        }
+    }
+
+    block_on(async {
+        let (_directory, runtime) = start().await;
+        execute(
+            &runtime,
+            "INSERT INTO app_settings(id,value_json) VALUES
+                ('automation_pre_meeting_brief_enabled','true'),
+                ('automation_pre_meeting_brief_config',?)",
+            vec![json!(
+                json!(r#"{"leadMinutes":30,"crmProvider":"none"}"#).to_string()
+            )],
+        )
+        .await;
+
+        let now = chrono::Utc::now();
+        let start_10m = (now + chrono::Duration::minutes(10))
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let end_10m = (now + chrono::Duration::minutes(40))
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let start_ms = Some((now + chrono::Duration::minutes(10)).timestamp_millis());
+
+        // Past meeting note with Ada so both upcoming meetings have local brief context.
+        execute(
+            &runtime,
+            "INSERT INTO humans(id,name,email) VALUES ('h-ada','Ada Lovelace','ada@acme.com')",
+            vec![],
+        )
+        .await;
+        execute(
+            &runtime,
+            "INSERT INTO sessions(id,title,started_at,created_at) VALUES ('sess-past','Past Sync','2026-10-01T10:00:00Z','2026-10-01T10:00:00Z')",
+            vec![],
+        )
+        .await;
+        execute(
+            &runtime,
+            "INSERT INTO session_documents(id,session_id,kind,body_format,body) VALUES ('doc-past','sess-past','summary','markdown','Agreed on Q4 roadmap')",
+            vec![],
+        )
+        .await;
+        execute(
+            &runtime,
+            "INSERT INTO session_participants(id,session_id,human_id,display_name,email,source) VALUES ('sp-past','sess-past','h-ada','Ada Lovelace','ada@acme.com','auto')",
+            vec![],
+        )
+        .await;
+
+        // Two distinct Google calendars whose events share the exact same raw provider event ID.
+        execute(
+            &runtime,
+            "INSERT INTO calendars(id,tracking_id_calendar,name,provider,enabled) VALUES
+                ('cal-work','work@example.com','Work','google',1),
+                ('cal-personal','personal@example.com','Personal','google',1)",
+            vec![],
+        )
+        .await;
+        execute(
+            &runtime,
+            "INSERT INTO events(id,tracking_id_event,calendar_id,title,started_at,ended_at,is_all_day,provider,participants_json) VALUES
+                ('ev-work','shared-raw-id','cal-work','Work Sync',?,?,0,'google',?),
+                ('ev-personal','shared-raw-id','cal-personal','Personal Sync',?,?,0,'google',?),
+                ('ev-direct','direct-raw-id','cal-work','Direct Priority Sync',?,?,0,'google',?)",
+            vec![
+                json!(start_10m),
+                json!(end_10m),
+                json!(r#"[{"name":"Ada Lovelace","email":"ada@acme.com"}]"#),
+                json!(start_10m),
+                json!(end_10m),
+                json!(r#"[{"name":"Ada Lovelace","email":"ada@acme.com"}]"#),
+                json!(start_10m),
+                json!(end_10m),
+                json!(r#"[{"name":"Ada Lovelace","email":"ada@acme.com"}]"#),
+            ],
+        )
+        .await;
+
+        // `ev-work` already has a non-empty note; `ev-personal` has no note yet.
+        let work_body = r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Work manual agenda"}]}]}"#;
+        execute(
+            &runtime,
+            "INSERT INTO sessions(id,title,event_id,external_event_id,external_provider,event_json,created_at) VALUES
+                ('sess-work','Work Sync','ev-work','shared-raw-id','google','{\"calendar_id\":\"cal-work\",\"tracking_id_calendar\":\"work@example.com\"}','2026-11-01T09:00:00Z')",
+            vec![],
+        )
+        .await;
+        execute(
+            &runtime,
+            "INSERT INTO session_documents(id,session_id,kind,body_format,body) VALUES ('sess-work','sess-work','note','prosemirror_json',?)",
+            vec![json!(work_body)],
+        )
+        .await;
+
+        // `ev-direct` has BOTH an older calendar-scoped fallback session AND a newer direct-linked
+        // empty session. Direct `event_id` link must win over the older fallback.
+        let fallback_body = r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Older fallback agenda"}]}]}"#;
+        let empty_body = r#"{"type":"doc","content":[{"type":"paragraph"}]}"#;
+        execute(
+            &runtime,
+            "INSERT INTO sessions(id,title,event_id,external_event_id,external_provider,event_json,created_at) VALUES
+                ('sess-fallback','Direct Priority Sync','','direct-raw-id','google','{\"calendar_id\":\"cal-work\",\"tracking_id_calendar\":\"work@example.com\"}','2026-11-01T08:00:00Z'),
+                ('sess-direct','Direct Priority Sync','ev-direct','direct-raw-id','google','{\"calendar_id\":\"cal-work\",\"tracking_id_calendar\":\"work@example.com\"}','2026-11-02T08:00:00Z')",
+            vec![],
+        )
+        .await;
+        execute(
+            &runtime,
+            "INSERT INTO session_documents(id,session_id,kind,body_format,body) VALUES
+                ('sess-fallback','sess-fallback','note','prosemirror_json',?),
+                ('sess-direct','sess-direct','note','prosemirror_json',?)",
+            vec![json!(fallback_body), json!(empty_body)],
+        )
+        .await;
+        execute(
+            &runtime,
+            "INSERT INTO session_participants(id,session_id,human_id,display_name,email,source) VALUES
+                ('sp-direct','sess-direct','h-ada','Ada Lovelace','ada@acme.com','auto')",
+            vec![],
+        )
+        .await;
+
+        let ai = Arc::new(
+            AiServices::new(
+                runtime.clone(),
+                Arc::new(|_| {
+                    let adapter: Arc<dyn ProviderAdapter> = Arc::new(BriefFakeProvider);
+                    Box::pin(async move { Ok(adapter) })
+                }),
+                Arc::new(|_, _, _| Box::pin(async { Ok(json!({})) })),
+                Arc::new(|_| false),
+            )
+            .unwrap(),
+        );
+
+        // 1. Personal calendar event with shared raw provider ID creates its own brief note rather
+        // than matching `cal-work`'s `sess-work`.
+        let personal_outcome = super::automation_runner::run_pre_meeting_briefs_for_event(
+            &runtime,
+            ai.clone(),
+            "ev-personal".into(),
+            None,
+            None,
+            10,
+            start_ms,
+            CancellationToken::new(),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+        assert_eq!(
+            personal_outcome,
+            super::automation_runner::PreMeetingBriefRun::Written
+        );
+        let personal_sessions = execute(
+            &runtime,
+            "SELECT s.id, d.body FROM sessions s JOIN session_documents d ON d.session_id = s.id
+             WHERE s.event_id = 'ev-personal' AND d.kind = 'note'",
+            vec![],
+        )
+        .await;
+        assert_eq!(personal_sessions.len(), 1);
+        assert_ne!(personal_sessions[0]["id"], "sess-work");
+        assert!(
+            personal_sessions[0]["body"]
+                .as_str()
+                .unwrap()
+                .contains("Prepared calendar-scoped brief")
+        );
+        let work_doc = execute(
+            &runtime,
+            "SELECT body FROM session_documents WHERE id = 'sess-work'",
+            vec![],
+        )
+        .await;
+        assert_eq!(work_doc[0]["body"], work_body);
+
+        // 2. Direct `event_id` link beats an older calendar-scoped fallback session.
+        let direct_outcome = super::automation_runner::run_pre_meeting_briefs_for_event(
+            &runtime,
+            ai,
+            "ev-direct".into(),
+            None,
+            None,
+            10,
+            start_ms,
+            CancellationToken::new(),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+        assert_eq!(
+            direct_outcome,
+            super::automation_runner::PreMeetingBriefRun::Written
+        );
+        let direct_doc = execute(
+            &runtime,
+            "SELECT body FROM session_documents WHERE id = 'sess-direct'",
+            vec![],
+        )
+        .await;
+        assert!(
+            direct_doc[0]["body"]
+                .as_str()
+                .unwrap()
+                .contains("Prepared calendar-scoped brief")
+        );
+        let fallback_doc = execute(
+            &runtime,
+            "SELECT body FROM session_documents WHERE id = 'sess-fallback'",
+            vec![],
+        )
+        .await;
+        assert_eq!(fallback_doc[0]["body"], fallback_body);
+
+        runtime.shutdown().await.unwrap();
+    });
+}
+
+#[test]
+fn multi_step_brief_workflow_uses_max_lead_and_merges_all_step_crm_sources() {
+    use crate::meeting::ai::{AiServices, ProviderAdapter, ProviderEvent, Request};
+    use futures::StreamExt as _;
+
+    struct BriefFakeProvider;
+    impl ProviderAdapter for BriefFakeProvider {
+        fn stream(
+            &self,
+            _request: Request,
+        ) -> futures::future::BoxFuture<
+            'static,
+            desktop_runtime::Result<
+                futures::stream::BoxStream<'static, desktop_runtime::Result<ProviderEvent>>,
+            >,
+        > {
+            let reply =
+                r#"{"opener":"Review HubSpot pipeline","bullets":["Enterprise deal in Legal"]}"#;
+            Box::pin(async move {
+                Ok(futures::stream::iter(vec![Ok(ProviderEvent::Text(reply.to_owned()))]).boxed())
+            })
+        }
+    }
+
+    block_on(async {
+        let (_directory, runtime) = start().await;
+        // One workflow with a 5-min past-notes-only step followed by a 30-min HubSpot step.
+        let workflows = json!([{
+            "id": "wf-multi-brief",
+            "name": "Multi-step Brief",
+            "enabled": true,
+            "trigger": "before_meeting",
+            "steps": [
+                {
+                    "id": "step-notes",
+                    "type": "pre_meeting_brief",
+                    "leadMinutes": 5,
+                    "crmProvider": "none"
+                },
+                {
+                    "id": "step-hubspot",
+                    "type": "pre_meeting_brief",
+                    "leadMinutes": 30,
+                    "crmProvider": "hubspot"
+                }
+            ]
+        }]);
+        execute(
+            &runtime,
+            "INSERT OR REPLACE INTO app_settings(id, value_json) VALUES ('automation_workflows', ?)",
+            vec![json!(json!(workflows.to_string()).to_string())],
+        )
+        .await;
+
+        let schedule = super::automation_runner::brief_automation_schedule(&runtime)
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert_eq!(schedule.max_lead_minutes, Some(30));
+
+        let now = chrono::Utc::now();
+        let start_20m = (now + chrono::Duration::minutes(20))
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let end_20m = (now + chrono::Duration::minutes(50))
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let start_ms = Some((now + chrono::Duration::minutes(20)).timestamp_millis());
+        execute(
+            &runtime,
+            "INSERT INTO events(id,title,started_at,ended_at,is_all_day,participants_json) VALUES
+                ('ev-multi','Acme Enterprise Review',?,?,0,?)",
+            vec![
+                json!(start_20m),
+                json!(end_20m),
+                json!(r#"[{"name":"Ada Lovelace","email":"ada@acme.com"}]"#),
+            ],
+        )
+        .await;
+
+        let ai = Arc::new(
+            AiServices::new(
+                runtime.clone(),
+                Arc::new(|_| {
+                    let adapter: Arc<dyn ProviderAdapter> = Arc::new(BriefFakeProvider);
+                    Box::pin(async move { Ok(adapter) })
+                }),
+                Arc::new(|_, _, _| Box::pin(async { Ok(json!({})) })),
+                Arc::new(|_| false),
+            )
+            .unwrap(),
+        );
+        let (address, worker) = provider_fixture(vec![
+            (
+                "/nango/connections",
+                200,
+                json!({"connections":[{"integration_id":"hubspot","connection_id":"hs-1","status":"connected"}]}),
+            ),
+            (
+                "/crm/contact-context",
+                200,
+                json!({
+                    "contact": {"id": "101", "name": "Ada Lovelace", "email": "ada@acme.com", "companyName": "Acme"},
+                    "deals": [{"name": "Acme Enterprise", "stage": "Legal"}],
+                    "notes": []
+                }),
+            ),
+        ]);
+        let client = super::automation_runner::AutomationClient::new(
+            &address,
+            "fixture-token".into(),
+            "me@anarlog.com".into(),
+        )
+        .unwrap();
+
+        // At 20 minutes before start (outside step 1's 5m window, inside step 2's 30m window),
+        // execution must honor step 2's lead time and HubSpot source.
+        let written = super::automation_runner::run_pre_meeting_briefs_for_event(
+            &runtime,
+            ai.clone(),
+            "ev-multi".into(),
+            None,
+            Some(client),
+            20,
+            start_ms,
+            CancellationToken::new(),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+        assert_eq!(
+            written,
+            super::automation_runner::PreMeetingBriefRun::Written
+        );
+        let bodies = worker.join().unwrap();
+        assert_eq!(bodies[1]["provider"], "hubspot");
+        assert_eq!(bodies[1]["email"], "ada@acme.com");
+
+        // Workflow-level deduplication records the session once and blocks a second run.
+        let stored_rows = execute(
+            &runtime,
+            "SELECT value_json FROM app_settings WHERE id='automation_workflows'",
+            vec![],
+        )
+        .await;
+        let stored: Value = serde_json::from_str(
+            serde_json::from_str::<String>(stored_rows[0]["value_json"].as_str().unwrap())
+                .unwrap()
+                .as_str(),
+        )
+        .unwrap();
+        let processed = stored[0]["processedSessionIds"].as_array().unwrap();
+        assert_eq!(processed.len(), 1);
+
+        let rerun = super::automation_runner::run_pre_meeting_briefs_for_event(
+            &runtime,
+            ai,
+            "ev-multi".into(),
+            None,
+            None,
+            19,
+            start_ms,
+            CancellationToken::new(),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+        assert_eq!(
+            rerun,
+            super::automation_runner::PreMeetingBriefRun::DoneNoOp
+        );
+
+        runtime.shutdown().await.unwrap();
+    });
+}
+
+#[test]
+fn crm_update_skips_ambiguous_attendee_and_updates_remaining_contacts() {
+    block_on(async {
+        let (_directory, runtime) = start().await;
+        execute(
+            &runtime,
+            "INSERT INTO app_settings(id,value_json) VALUES
+                ('automation_crm_update_enabled','true'),
+                ('automation_crm_update_target',?)",
+            vec![json!(
+                json!(r#"{"id":"hubspot","name":"HubSpot"}"#).to_string()
+            )],
+        )
+        .await;
+
+        let connections = json!({
+            "connections": [{"integration_id": "hubspot", "connection_id": "hs-conn-1", "status": "connected"}]
+        });
+
+        // 1. Ambiguous first attendee (409 ambiguous_contact) must not block the second attendee.
+        let session = note_with_summary(&runtime).await;
+        execute(
+            &runtime,
+            "INSERT INTO humans(id,name) VALUES ('h-alex','Alex Smith'),('h-ada','Ada Lovelace')",
+            vec![],
+        )
+        .await;
+        execute(
+            &runtime,
+            "INSERT INTO session_participants(id,session_id,human_id,display_name,email,source) VALUES
+                ('sp-amb-1',?,'h-alex','Alex Smith','','auto'),
+                ('sp-amb-2',?,'h-ada','Ada Lovelace','ada@acme.com','auto')",
+            vec![json!(session.0), json!(session.0)],
+        )
+        .await;
+
+        let (address, worker) = provider_fixture(vec![
+            ("/nango/connections", 200, connections.clone()),
+            (
+                "/crm/log-note",
+                409,
+                json!({"error": {"code": "ambiguous_contact", "message": "Multiple contacts match Alex Smith"}}),
+            ),
+            (
+                "/crm/log-note",
+                200,
+                json!({"contactId": "c-101", "noteId": "n-1"}),
+            ),
+        ]);
+        let client = super::automation_runner::AutomationClient::new(
+            &address,
+            "fixture-token".into(),
+            "me@anarlog.com".into(),
+        )
+        .unwrap();
+        let messages = super::automation_runner::run_starters(
+            &runtime,
+            super::automation_runner::Trigger::NoteEnhanced,
+            session.clone(),
+            Some(client),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+        let bodies = worker.join().unwrap();
+        assert_eq!(bodies.len(), 3);
+        assert_eq!(bodies[1]["name"], "Alex Smith");
+        assert_eq!(bodies[2]["email"], "ada@acme.com");
+        assert_eq!(
+            messages,
+            ["Logged note in HubSpot; skipped Alex Smith (multiple matching contacts)"]
+        );
+
+        // Deduplication stays intact for the note whose write succeeded.
+        let replay = super::automation_runner::run_starters(
+            &runtime,
+            super::automation_runner::Trigger::NoteEnhanced,
+            session,
+            None,
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+        assert!(replay.is_empty(), "{replay:?}");
+
+        // 2. When 0 writes succeed and attendees are ambiguous, report cleanly without erroring.
+        let session_all_ambiguous = runtime
+            .create_note("All Ambiguous Sync".into())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+            .summary
+            .id;
+        execute(
+            &runtime,
+            "INSERT INTO session_documents(id,session_id,kind,body_format,body) VALUES ('sum-amb',?,'summary','markdown','Summary text')",
+            vec![json!(session_all_ambiguous.0)],
+        )
+        .await;
+        execute(
+            &runtime,
+            "INSERT INTO session_participants(id,session_id,human_id,display_name,email,source) VALUES
+                ('sp-amb-only',?,'h-alex','Alex Smith','','auto')",
+            vec![json!(session_all_ambiguous.0)],
+        )
+        .await;
+        let (address, worker) = provider_fixture(vec![
+            ("/nango/connections", 200, connections.clone()),
+            (
+                "/crm/log-note",
+                409,
+                json!({"error": {"code": "ambiguous_contact", "message": "Multiple contacts match Alex Smith"}}),
+            ),
+        ]);
+        let client = super::automation_runner::AutomationClient::new(
+            &address,
+            "fixture-token".into(),
+            "me@anarlog.com".into(),
+        )
+        .unwrap();
+        let all_amb_messages = super::automation_runner::run_starters(
+            &runtime,
+            super::automation_runner::Trigger::NoteEnhanced,
+            session_all_ambiguous,
+            Some(client),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+        worker.join().unwrap();
+        assert_eq!(
+            all_amb_messages,
+            ["Skipped Alex Smith in HubSpot (multiple matching contacts)"]
+        );
+
+        // 3. Non-ambiguous_contact HTTP 409 responses still take the error path.
+        let session_other_409 = runtime
+            .create_note("Other 409 Sync".into())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+            .summary
+            .id;
+        execute(
+            &runtime,
+            "INSERT INTO session_documents(id,session_id,kind,body_format,body) VALUES ('sum-409',?,'summary','markdown','Summary text')",
+            vec![json!(session_other_409.0)],
+        )
+        .await;
+        execute(
+            &runtime,
+            "INSERT INTO session_participants(id,session_id,human_id,display_name,email,source) VALUES
+                ('sp-other-409',?,'h-ada','Ada Lovelace','ada@acme.com','auto')",
+            vec![json!(session_other_409.0)],
+        )
+        .await;
+        let (address, worker) = provider_fixture(vec![
+            ("/nango/connections", 200, connections),
+            (
+                "/crm/log-note",
+                409,
+                json!({"error": {"code": "conflict", "message": "Concurrent update"}}),
+            ),
+        ]);
+        let client = super::automation_runner::AutomationClient::new(
+            &address,
+            "fixture-token".into(),
+            "me@anarlog.com".into(),
+        )
+        .unwrap();
+        let other_409_messages = super::automation_runner::run_starters(
+            &runtime,
+            super::automation_runner::Trigger::NoteEnhanced,
+            session_other_409,
+            Some(client),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+        worker.join().unwrap();
+        assert!(
+            other_409_messages[0].contains("HTTP 409"),
+            "{other_409_messages:?}"
+        );
+
+        runtime.shutdown().await.unwrap();
+    });
+}
+
+#[test]
 fn selecting_a_template_for_a_note_keeps_its_memo() {
     block_on(async {
         let (_directory, runtime) = start().await;
