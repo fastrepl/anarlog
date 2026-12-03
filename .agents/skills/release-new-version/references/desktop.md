@@ -239,7 +239,8 @@ that release carries `anarlog-linux-x86_64.deb`, `anarlog-linux-aarch64.deb`, an
 gh workflow run desktop_linux_packages.yaml --ref main -f version=<version>
 ```
 
-The workflow fails when any of those assets is missing or does not match its sidecar. It
+The workflow refuses versions before 2.0.0 or older than the version APT already serves, and
+fails when any of those assets is missing or does not match its sidecar. It
 refreshes the PKGBUILD and `.SRCINFO`, regenerates and signs the APT metadata with the key
 published in `apps/web/public/apt/anarlog-archive-keyring.asc`, verifies both signatures, and
 opens a `chore/linux-packages-<version>` pull request. It never merges: review and merge that

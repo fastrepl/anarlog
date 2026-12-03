@@ -38,6 +38,10 @@ jobs:
     permissions:
       contents: read
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
       - id: version
         env:
           INPUT_VERSION: ${{ inputs.version }}
@@ -46,11 +50,16 @@ jobs:
             echo "::error::Version must be a canonical semantic version such as 2.0.7"
             exit 1
           fi
+          if (( ${INPUT_VERSION%%.*} < 2 )); then
+            echo "::error::$INPUT_VERSION predates GPUI 2.x, whose .deb payload the PKGBUILD extracts"
+            exit 1
+          fi
+          current=$(awk '$1 == "Version:" { print $2 }' apps/web/public/apt/dists/stable/Release)
+          if [[ "$(printf '%s\n' "$current" "$INPUT_VERSION" | sort -V | head -n 1)" != "$current" ]]; then
+            echo "::error::$INPUT_VERSION is older than $current, which APT already serves"
+            exit 1
+          fi
           echo "version=$INPUT_VERSION" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: main
-          persist-credentials: false
       - id: release
         env:
           GH_TOKEN: ${{ github.token }}

@@ -339,6 +339,21 @@ test("desktop release workflows do not submit to the Mac App Store", async () =>
   assert.doesNotMatch(storeWorkflow, /APPSTORE_/);
 });
 
+function runWorkflowStep(workflow, id, { cwd, env, values }) {
+  const step = workflow.split(`      - id: ${id}\n`)[1].split("\n      - ")[0];
+  const [configuration, run] = step.split("        run: |\n");
+  const stepEnv = { ...env };
+  for (const line of configuration.split("\n")) {
+    const assignment = line.match(/^          ([A-Z_]+): \$\{\{ (.+) \}\}$/);
+    if (assignment) stepEnv[assignment[1]] = values[assignment[2]];
+  }
+  return spawnSync(
+    "bash",
+    ["-eo", "pipefail", "-c", run.replace(/^          /gm, "")],
+    { cwd, env: stepEnv, encoding: "utf8" },
+  );
+}
+
 test("Linux package workflow opens a pull request for review and never merges it", async () => {
   const workflow = await readFile(
     ".github/workflows/desktop_linux_packages.yaml",
@@ -384,14 +399,6 @@ test("Linux package workflow stops when the GitHub Release lacks verified .deb a
     ".github/workflows/desktop_linux_packages.yaml",
     "utf8",
   );
-  const step = workflow
-    .split("      - id: release\n")[1]
-    .split("\n      - ")[0];
-  const [configuration, run] = step.split("        run: |\n");
-  const values = {
-    "github.token": "token",
-    "steps.version.outputs.version": "2.0.7",
-  };
   const root = await mkdtemp(path.join(os.tmpdir(), "linux-packages-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const bin = path.join(root, "bin");
@@ -429,23 +436,22 @@ fi
     for (const [asset, contents] of Object.entries(assets)) {
       await writeFile(path.join(assetDir, asset), contents);
     }
-    const env = {
-      PATH: `${bin}:${process.env.PATH}`,
-      ASSET_DIR: assetDir,
-      GITHUB_OUTPUT: path.join(directory, "output"),
-      GITHUB_REPOSITORY: "fastrepl/anarlog",
-      RUNNER_TEMP: runnerTemp,
-    };
-    for (const line of configuration.split("\n")) {
-      const assignment = line.match(/^          ([A-Z_]+): \$\{\{ (.+) \}\}$/);
-      if (assignment) env[assignment[1]] = values[assignment[2]];
-    }
-    const result = spawnSync(
-      "bash",
-      ["-eo", "pipefail", "-c", run.replace(/^          /gm, "")],
-      { cwd: directory, env, encoding: "utf8" },
-    );
-    const output = await readFile(env.GITHUB_OUTPUT, "utf8").catch(() => "");
+    const outputPath = path.join(directory, "output");
+    const result = runWorkflowStep(workflow, "release", {
+      cwd: directory,
+      env: {
+        PATH: `${bin}:${process.env.PATH}`,
+        ASSET_DIR: assetDir,
+        GITHUB_OUTPUT: outputPath,
+        GITHUB_REPOSITORY: "fastrepl/anarlog",
+        RUNNER_TEMP: runnerTemp,
+      },
+      values: {
+        "github.token": "token",
+        "steps.version.outputs.version": "2.0.7",
+      },
+    });
+    const output = await readFile(outputPath, "utf8").catch(() => "");
     return { ...result, output };
   };
 
@@ -492,6 +498,43 @@ fi
     new RegExp(`^sha256_aarch64=${sha256(arm)}$`, "m"),
   );
   assert.match(verified.output, /^published_at=2026-12-03T13:50:41Z$/m);
+});
+
+test("Linux package workflow refuses pre-GPUI versions and APT downgrades", async (t) => {
+  const workflow = await readFile(
+    ".github/workflows/desktop_linux_packages.yaml",
+    "utf8",
+  );
+  const root = await mkdtemp(path.join(os.tmpdir(), "linux-packages-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const releaseDir = path.join(root, "apps/web/public/apt/dists/stable");
+  await mkdir(releaseDir, { recursive: true });
+  await writeFile(
+    path.join(releaseDir, "Release"),
+    "Origin: Anarlog\nVersion: 2.0.7\n",
+  );
+
+  for (const [version, error] of [
+    ["1.4.37", /1\.4\.37 predates GPUI 2\.x/],
+    ["2.0.6", /2\.0\.6 is older than 2\.0\.7/],
+    ["2.0.7", null],
+    ["2.0.10", null],
+  ]) {
+    const result = runWorkflowStep(workflow, "version", {
+      cwd: root,
+      env: {
+        PATH: process.env.PATH,
+        GITHUB_OUTPUT: path.join(root, "output"),
+      },
+      values: { "inputs.version": version },
+    });
+    if (error) {
+      assert.notEqual(result.status, 0, version);
+      assert.match(result.stdout, error);
+    } else {
+      assert.equal(result.status, 0, result.stdout + result.stderr);
+    }
+  }
 });
 
 const provenance = {
