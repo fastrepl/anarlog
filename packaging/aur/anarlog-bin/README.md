@@ -24,15 +24,19 @@ verifies its checksum, and installs it through pacman.
 
 ## Updating
 
-Each stable publish opens a `chore(packaging): publish Linux packages for <version>`
-pull request, waits for its checks, and merges it automatically. The same workflow
-deploys and verifies the signed APT repository. Publishing this package to the AUR
-registry remains a separate step.
-
-To bump by hand, or to refresh the files before an AUR push:
+After a stable desktop release has its Linux `.deb` assets on the GitHub Release,
+the `desktop_linux_packages.yaml` workflow refreshes this package and the signed APT
+repository metadata, then opens a `chore(packaging): publish Linux packages for <version>`
+pull request. It never merges; a maintainer reviews and merges that pull request:
 
 ```bash
-node scripts/update-aur-pkgbuild.mjs --version 1.4.9
+gh workflow run desktop_linux_packages.yaml --ref main -f version=2.0.7
+```
+
+To bump by hand:
+
+```bash
+node scripts/update-aur-pkgbuild.mjs --version 2.0.7
 ```
 
 It reads the checksums from that release's published `.sha256` assets and rewrites
