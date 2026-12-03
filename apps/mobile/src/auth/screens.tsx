@@ -4,7 +4,14 @@ import { useMutation } from "@tanstack/react-query";
 import { Image } from "expo-image";
 import * as WebBrowser from "expo-web-browser";
 import { useState } from "react";
-import { Platform, Share, Text, useWindowDimensions, View } from "react-native";
+import {
+  Platform,
+  Share,
+  Switch,
+  Text,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import type { BillingInfo } from "@/auth/billing";
@@ -27,7 +34,15 @@ import { captureAnalytics } from "@/lib/analytics";
 import { env } from "@/lib/env";
 import { captureOperationalError } from "@/lib/error-reporting";
 import { useMountEffect } from "@/lib/use-mount-effect";
-import { createStyleHook, LightTheme } from "@/settings/theme-provider";
+import {
+  setUsageDataSharing,
+  usePrivacyPreferences,
+} from "@/settings/privacy-store";
+import {
+  createStyleHook,
+  LightTheme,
+  useColors,
+} from "@/settings/theme-provider";
 
 const signInMethods = [
   {
@@ -66,6 +81,8 @@ const desktopDownloadUrl = "https://anarlog.so/download";
 // The web download page leaves out pricing and plan links for the iOS app.
 const iosDesktopDownloadUrl = `${desktopDownloadUrl}?client=ios`;
 const desktopDownloadSubject = "Set up Anarlog on your computer";
+const usageDataCaption =
+  "Anonymous usage data and error reports. You can change this later in Settings → Privacy.";
 
 async function shareDesktopDownloadLink() {
   try {
@@ -140,6 +157,7 @@ export function SignInScreen({
             Create an account on this phone
           </Text>
         )}
+        <UsageDataSwitch />
       </LightTheme>
 
       <BottomSheet
@@ -197,6 +215,41 @@ export function SignInScreen({
         </RNHostView>
       </BottomSheet>
     </SafeAreaView>
+  );
+}
+
+function UsageDataSwitch() {
+  const styles = useStyles();
+  const Colors = useColors();
+  const preferences = usePrivacyPreferences();
+  const save = useMutation({ mutationFn: setUsageDataSharing });
+
+  return (
+    <View style={styles.usageDataRow}>
+      <View
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+        style={styles.usageDataText}
+      >
+        <Text style={styles.usageDataLabel}>Share usage data</Text>
+        <Text style={styles.usageDataCaption}>{usageDataCaption}</Text>
+      </View>
+      <Switch
+        accessibilityLabel="Share usage data"
+        accessibilityHint={usageDataCaption}
+        value={
+          save.isPending
+            ? save.variables
+            : preferences.analytics || preferences.errorReports
+        }
+        onValueChange={(enabled) => save.mutate(enabled)}
+        disabled={save.isPending}
+        trackColor={{ false: Colors.muted, true: Colors.ink }}
+        thumbColor={Colors.surface}
+        ios_backgroundColor={Colors.muted}
+        testID="usage-data-switch"
+      />
+    </View>
   );
 }
 
@@ -511,6 +564,24 @@ const useStyles = createStyleHook((Colors) => ({
     ...Typography.label,
     color: "#272321",
     textDecorationLine: "underline",
+  },
+  usageDataRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: Spacing.md,
+    marginBottom: Spacing.sm,
+  },
+  usageDataText: {
+    flex: 1,
+    gap: Spacing.xs,
+  },
+  usageDataLabel: {
+    ...Typography.label,
+    color: "#272321",
+  },
+  usageDataCaption: {
+    ...Typography.caption,
+    color: "#272321",
   },
   signInMethodList: {
     gap: Spacing.sm,
