@@ -304,12 +304,13 @@ jobs:
           files+=("${checksum_files[@]}")
 
           # A backfill must never take Latest from a newer stable desktop release.
+          RELEASE_TAGS=$(
+            gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
+              --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name'
+          )
           HIGHEST=$(
-            {
-              gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
-                --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name'
-              echo "$TAG"
-            } | sed -nE 's/^desktop_v((0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))$/\1/p' \
+            printf '%s\n' "$RELEASE_TAGS" "$TAG" \
+              | sed -nE 's/^desktop_v((0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))$/\1/p' \
               | sort -V | tail -n 1
           )
           LATEST="false"
@@ -319,12 +320,9 @@ jobs:
 
           if RELEASE=$(gh release view "$TAG" --json body 2> "$RUNNER_TEMP/release-view.err"); then
             gh release upload "$TAG" "${files[@]}" --clobber
-            edit_args=(--draft=false)
+            edit_args=(--draft=false --latest="$LATEST")
             if [[ -z "$(jq -r '.body // ""' <<< "$RELEASE" | tr -d '[:space:]')" ]]; then
               edit_args+=(--notes "$BODY")
-            fi
-            if [[ "$LATEST" == "true" ]]; then
-              edit_args+=(--latest)
             fi
             gh release edit "$TAG" "${edit_args[@]}"
           elif grep -qi "release not found" "$RUNNER_TEMP/release-view.err"; then

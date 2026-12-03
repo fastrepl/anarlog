@@ -1160,6 +1160,10 @@ export async function verifyGpuiGithubAssets({
     release?.version === version,
     `Release version is ${release?.version}, expected ${version}`,
   );
+  invariant(
+    String(release.status ?? "").toLowerCase() === "published",
+    `CrabNebula release ${version} must be published before its GitHub release`,
+  );
   const releaseAssets = normalizeAssets(release);
 
   const verified = [];

@@ -986,7 +986,7 @@ test("verifyGpuiGithubAssets rejects GitHub release installers that drift from G
     await createGpuiFixture(t);
   const githubDir = path.join(root, "github-release");
   await mkdir(githubDir);
-  const release = { version: "1.4.0", assets: [] };
+  const release = { version: "1.4.0", status: "Published", assets: [] };
   for (const [artifact, spec] of Object.entries(gpuiArtifactSpecs)) {
     for (const file of spec.files.filter((item) => item.githubAsset)) {
       const relative = (
@@ -1052,6 +1052,7 @@ test("verifyGpuiGithubAssets rejects GitHub release installers that drift from G
       { release: { ...release, version: "1.4.1" } },
       /Release version is 1\.4\.1/,
     ],
+    [{ release: { ...release, status: "draft" } }, /must be published/],
     [
       {
         release: withAsset("nsis-x86_64", {
@@ -1503,6 +1504,7 @@ test("desktop GitHub release workflow runs only from main and never takes Latest
     `#!/usr/bin/env bash
 set -euo pipefail
 if [[ "$1" == "api" ]]; then
+  [[ -z "\${GH_STUB_API_FAIL:-}" ]] || exit 1
   printf '%s\\n' $GH_STUB_TAGS
 elif [[ "$1 $2" == "release view" ]]; then
   if [[ -n "\${GH_STUB_VIEW:-}" ]]; then
@@ -1565,7 +1567,10 @@ fi
     INCLUDE_LINUX: "false",
     INCLUDE_WINDOWS: "false",
   });
-  assert.equal(keepLatest, "release edit desktop_v2.0.7 --draft=false");
+  assert.equal(
+    keepLatest,
+    "release edit desktop_v2.0.7 --draft=false --latest=false",
+  );
 
   const [upload, edit] = await runPublish("update-latest", {
     GH_STUB_TAGS: "desktop_v2.0.6",
@@ -1574,28 +1579,32 @@ fi
   assert.match(upload, /^release upload desktop_v2\.0\.7 .* --clobber$/);
   assert.match(
     edit,
-    /^release edit desktop_v2\.0\.7 --draft=false --notes See release notes: \S+ --latest$/,
+    /^release edit desktop_v2\.0\.7 --draft=false --latest=true --notes See release notes: \S+$/,
   );
 
-  const failure = spawnSync("bash", ["-c", publishScript], {
-    encoding: "utf8",
-    env: {
-      PATH: `${binDir}:${process.env.PATH}`,
-      RUNNER_TEMP: scratchDir,
-      GITHUB_STEP_SUMMARY: path.join(scratchDir, "summary.md"),
-      GH_REPO: "fastrepl/anarlog",
-      GH_STUB_LOG: path.join(scratchDir, "failure.log"),
-      GH_STUB_TAGS: "desktop_v2.0.6",
-      GH_STUB_VIEW_ERROR: "HTTP 502",
-      VERSION: "2.0.7",
-      INCLUDE_LINUX: "true",
-      INCLUDE_WINDOWS: "true",
-      CHECKSUM_FILES: "anarlog-macos-aarch64.dmg.sha256",
-    },
-  });
-  assert.notEqual(failure.status, 0);
-  assert.match(
-    failure.stdout,
-    /Failed to inspect GitHub release desktop_v2\.0\.7/,
-  );
+  // A failed release listing or lookup must stop before any release write.
+  for (const overrides of [
+    { GH_STUB_API_FAIL: "1" },
+    { GH_STUB_VIEW_ERROR: "HTTP 502" },
+  ]) {
+    const failureLog = path.join(scratchDir, "failure.log");
+    const failure = spawnSync("bash", ["-c", publishScript], {
+      encoding: "utf8",
+      env: {
+        PATH: `${binDir}:${process.env.PATH}`,
+        RUNNER_TEMP: scratchDir,
+        GITHUB_STEP_SUMMARY: path.join(scratchDir, "summary.md"),
+        GH_REPO: "fastrepl/anarlog",
+        GH_STUB_LOG: failureLog,
+        GH_STUB_TAGS: "desktop_v2.0.6",
+        VERSION: "2.0.7",
+        INCLUDE_LINUX: "true",
+        INCLUDE_WINDOWS: "true",
+        CHECKSUM_FILES: "anarlog-macos-aarch64.dmg.sha256",
+        ...overrides,
+      },
+    });
+    assert.notEqual(failure.status, 0, JSON.stringify(overrides));
+    await assert.rejects(readFile(failureLog, "utf8"), { code: "ENOENT" });
+  }
 });
