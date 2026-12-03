@@ -4207,3 +4207,79 @@ fn read_only_guards_paste_image_and_drop_files_and_vault_switch_ignores_stale_ca
         );
     });
 }
+
+#[gpui::test]
+fn typing_projects_edited_and_new_blocks_synchronously_without_stale_frame_or_scroll_jump(
+    cx: &mut TestAppContext,
+) {
+    let (fixture, cx) = fixture(cx, vec![paragraph("First"), paragraph("Hello")]);
+    let editor = fixture.editor.clone();
+    // Ensure initial layout is recorded and viewport sits at block 0.
+    frame(cx);
+    assert_eq!(
+        editor.read_with(cx, |e, _| e.list.logical_scroll_top().item_ix),
+        0
+    );
+
+    // Place caret at the end of the second paragraph and type without draining background tasks.
+    editor.update(cx, |editor, cx| {
+        let model = editor.model.as_mut().unwrap();
+        let end = model.document.units() - 1;
+        model.select(super::model::Selection::caret(end));
+        let before = model.revision;
+        let result = model.type_text(end..end, " world");
+        editor.edited(before, result, cx);
+    });
+    // Typing at the end of an already-visible paragraph must not snap the viewport to that block.
+    assert_eq!(
+        editor.read_with(cx, |e, _| e.list.logical_scroll_top().item_ix),
+        0
+    );
+
+    // Render a single frame (without running background tasks): the edited block must already be
+    // projected and recorded in `layouts`, not waiting on `projecting`.
+    frame(cx);
+    editor.read_with(cx, |editor, _| {
+        assert!(editor.projecting.is_empty());
+        let model = editor.model.as_ref().unwrap();
+        let node = model.document.root.children.get(1).unwrap();
+        let projected = editor
+            .projection
+            .get(&node.id)
+            .expect("edited block projected on first frame");
+        assert!(std::sync::Arc::ptr_eq(&projected.source, node));
+        let layout = editor
+            .layouts
+            .get(&node.id)
+            .expect("edited block layout recorded on first frame");
+        assert_eq!(layout.row.text.as_ref(), "Hello world");
+    });
+
+    // Splitting creates a brand-new block ID (uncached); typing into it must also render on frame 1
+    // instead of flashing an empty 28px placeholder box.
+    editor.update(cx, |editor, cx| {
+        let model = editor.model.as_mut().unwrap();
+        let before = model.revision;
+        let result = model.split_block().and_then(|()| {
+            let caret = model.selection.head;
+            model.type_text(caret..caret, "Next")
+        });
+        editor.edited(before, result, cx);
+    });
+    frame(cx);
+    editor.read_with(cx, |editor, _| {
+        assert!(editor.projecting.is_empty());
+        let model = editor.model.as_ref().unwrap();
+        let node = model.document.root.children.get(2).unwrap();
+        let projected = editor
+            .projection
+            .get(&node.id)
+            .expect("new block projected on first frame");
+        assert!(std::sync::Arc::ptr_eq(&projected.source, node));
+        let layout = editor
+            .layouts
+            .get(&node.id)
+            .expect("new block layout recorded on first frame");
+        assert_eq!(layout.row.text.as_ref(), "Next");
+    });
+}
