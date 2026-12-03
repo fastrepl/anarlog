@@ -63,13 +63,15 @@ const signInMethods = [
 ] as const;
 
 const desktopDownloadUrl = "https://anarlog.so/download";
+// The web download page leaves out pricing and plan links for the iOS app.
+const iosDesktopDownloadUrl = `${desktopDownloadUrl}?client=ios`;
 const desktopDownloadSubject = "Set up Anarlog on your computer";
 
 async function shareDesktopDownloadLink() {
   try {
     await Share.share(
       Platform.OS === "ios"
-        ? { url: desktopDownloadUrl }
+        ? { url: iosDesktopDownloadUrl }
         : { title: desktopDownloadSubject, message: desktopDownloadUrl },
       { subject: desktopDownloadSubject },
     );
