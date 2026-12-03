@@ -82,7 +82,7 @@ const desktopDownloadUrl = "https://anarlog.so/download";
 const iosDesktopDownloadUrl = `${desktopDownloadUrl}?client=ios`;
 const desktopDownloadSubject = "Set up Anarlog on your computer";
 const usageDataCaption =
-  "Anonymous usage data and error reports. You can change this later in Settings → Privacy.";
+  "Covers usage events and error reports. You can change this later in Settings → Privacy.";
 
 async function shareDesktopDownloadLink() {
   try {
