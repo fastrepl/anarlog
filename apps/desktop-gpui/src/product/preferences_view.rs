@@ -110,6 +110,8 @@ pub struct PreferencesView {
     pub(super) dictation_copied: Option<SharedString>,
     pub(super) ticket: super::ticket::Ticket,
     camera_state: Option<CameraWatermarkState>,
+    /// Bumped by each camera state load, so a refresh from a superseded load is dropped.
+    camera_load: u64,
     camera_adding: bool,
     camera_error: Option<String>,
     _subscriptions: Vec<Subscription>,
@@ -221,6 +223,7 @@ impl PreferencesView {
             dictation_copied: None,
             ticket,
             camera_state: None,
+            camera_load: 0,
             camera_adding: false,
             camera_error: None,
             _subscriptions: subscriptions,
@@ -540,6 +543,8 @@ impl PreferencesView {
     }
 
     fn load_camera_state(&mut self, cx: &mut Context<Self>) {
+        self.camera_load += 1;
+        let load = self.camera_load;
         let Some(camera) = crate::meeting::camera::CameraService::installed(cx) else {
             self.camera_state = None;
             return;
@@ -555,8 +560,10 @@ impl PreferencesView {
         cx.spawn(async move |this, cx| {
             if let Ok(state) = reply.receive().await {
                 let _ = this.update(cx, |this, cx| {
-                    this.camera_state = Some(state);
-                    cx.notify();
+                    if this.camera_load == load {
+                        this.camera_state = Some(state);
+                        cx.notify();
+                    }
                 });
             }
         })
