@@ -154,16 +154,20 @@ impl<S> Registry<S> {
 
     pub(crate) async fn unregister(&self, subscription_id: &str) -> bool {
         loop {
-            let wait_for_idle = {
+            let notified = {
                 let mut inner = self.inner.lock().await;
                 match begin_unsubscribe(&mut inner, subscription_id) {
                     Some(UnregisterState::Done) => return true,
-                    Some(UnregisterState::Wait(wait_for_idle)) => wait_for_idle,
+                    Some(UnregisterState::Wait(wait_for_idle)) => {
+                        let mut notified = Box::pin(wait_for_idle.notified_owned());
+                        notified.as_mut().enable();
+                        notified
+                    }
                     None => return false,
                 }
             };
 
-            wait_for_idle.notified().await;
+            notified.await;
         }
     }
 
@@ -552,5 +556,58 @@ mod tests {
         assert_eq!(jobs[0].sql, "SELECT id FROM daily_summaries");
         assert!(jobs[0].params.is_empty());
         assert_ne!(initializing.reactive_watch_id, Some(active_watch_id));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn unregister_does_not_miss_idle_wakeup_when_refresh_finishes_concurrently() {
+        let payload = QueryEventPayload::Result(vec![]);
+        for _ in 0..500 {
+            let registry = Registry::<TestSink>::default();
+            let registered = registry
+                .register(
+                    "SELECT id FROM sessions".to_string(),
+                    vec![],
+                    TestSink,
+                    DependencyAnalysis::Reactive {
+                        targets: HashSet::from([DependencyTarget::Table("sessions".to_string())]),
+                    },
+                )
+                .await;
+            let watch_id = registered.reactive_watch_id.unwrap();
+            assert!(registry.activate(watch_id, 0).await);
+            let (subscription_id, _) = registry
+                .begin_refresh_delivery(watch_id, None, &payload)
+                .await
+                .expect("in-flight refresh");
+
+            let finish_registry = registry.clone();
+            let finish_id = subscription_id.clone();
+            let unregister_registry = registry.clone();
+            let unregister_id = subscription_id.clone();
+
+            let (removed, ()) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                let unregister_task =
+                    tokio::spawn(
+                        async move { unregister_registry.unregister(&unregister_id).await },
+                    );
+                let finish_task = tokio::spawn(async move {
+                    finish_registry
+                        .finish_refresh_delivery(&finish_id, false)
+                        .await;
+                });
+                let (removed, finished) = tokio::join!(unregister_task, finish_task);
+                (removed.unwrap(), finished.unwrap())
+            })
+            .await
+            .expect("unregister must not hang when refresh finishes concurrently");
+
+            assert!(removed);
+            assert!(
+                registry
+                    .dependency_analysis(&subscription_id)
+                    .await
+                    .is_none()
+            );
+        }
     }
 }
