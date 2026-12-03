@@ -45,21 +45,18 @@ const footerGroups = [
   },
 ];
 
-// The iOS app sells nothing, so pages it opens leave out links to plans and
-// to sign-up.
-const IOS_HIDDEN_LINKS = ["Pricing", "Enterprise"];
-
 export function SiteFooter({ client }: { client?: "ios" }) {
   const { data: user } = useQuery({
     queryKey: ["auth-user"],
     queryFn: () => fetchUser(),
   });
-  const groups = footerGroups.map((group) => ({
-    ...group,
-    links: group.links.filter(
-      (link) => client !== "ios" || !IOS_HIDDEN_LINKS.includes(link.label),
-    ),
-  }));
+  // The iOS app sells nothing, so the page it opens leaves out sign-up and the
+  // Product links: Pricing, Enterprise, and a Download link that would drop
+  // client=ios and bring them back.
+  const groups =
+    client === "ios"
+      ? footerGroups.filter((group) => group.title !== "Product")
+      : footerGroups;
 
   return (
     <footer className="mx-auto flex w-full max-w-6xl flex-col gap-10 px-5 py-10 text-xs text-[#4f4940] sm:flex-row sm:justify-between md:px-8">
