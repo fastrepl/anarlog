@@ -21,7 +21,7 @@
 {%- if !participants.is_empty() -%}
 {%- for p in participants %}
 
-- {{ p.name }}{%- match p.job_title -%}{%- when Some with (job_title) %} ({{ job_title }}){%- when None -%}{%- endmatch -%}
+- {{ p.name }}{%- if let Some(job_title) = p.job_title %} ({{ job_title }}{% if let Some(organization) = p.organization %} at {{ organization }}{% endif %}){%- else if let Some(organization) = p.organization %} ({{ organization }}){%- endif -%}
   {%- endfor -%}
   {%- endif -%}
   {%- endmacro -%}
@@ -100,8 +100,8 @@ Sections to cover:
 Participants:
 {% for p in participants -%}
 
-- {{ p.name }}{% if p.job_title.is_some() %} ({{ p.job_title.as_ref().unwrap() }}){% endif %}
-  {% endfor -%}
+- {{ p.name }}{%- if let Some(job_title) = p.job_title %} ({{ job_title }}{% if let Some(organization) = p.organization %} at {{ organization }}{% endif %}){%- else if let Some(organization) = p.organization %} ({{ organization }}){%- endif %}
+{% endfor -%}
   {%- endif -%}
   {%- endmacro -%}
 

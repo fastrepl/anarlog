@@ -31,10 +31,12 @@ pub fn structured_summary(samples: usize) -> Result<EvalCase, Failed> {
                         Participant {
                             name: "Alice".to_string(),
                             job_title: Some("Engineer".to_string()),
+                            organization: None,
                         },
                         Participant {
                             name: "Bob".to_string(),
                             job_title: Some("PM".to_string()),
+                            organization: None,
                         },
                     ],
                     template: Some(EnhanceTemplate {
