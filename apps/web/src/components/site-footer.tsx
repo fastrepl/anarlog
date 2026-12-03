@@ -45,11 +45,18 @@ const footerGroups = [
   },
 ];
 
-export function SiteFooter() {
+export function SiteFooter({ client }: { client?: "ios" }) {
   const { data: user } = useQuery({
     queryKey: ["auth-user"],
     queryFn: () => fetchUser(),
   });
+  // The iOS app sells nothing, so the page it opens leaves out sign-up and the
+  // Product links: Pricing, Enterprise, and a Download link that would drop
+  // client=ios and bring them back.
+  const groups =
+    client === "ios"
+      ? footerGroups.filter((group) => group.title !== "Product")
+      : footerGroups;
 
   return (
     <footer className="mx-auto flex w-full max-w-6xl flex-col gap-10 px-5 py-10 text-xs text-[#4f4940] sm:flex-row sm:justify-between md:px-8">
@@ -72,12 +79,13 @@ export function SiteFooter() {
         {user ? (
           <Link
             to="/app/account/"
+            search={{ client }}
             reloadDocument
             className="hover:text-fg w-fit"
           >
             Account
           </Link>
-        ) : (
+        ) : client !== "ios" ? (
           <Link
             to="/auth/"
             search={{ flow: "web" }}
@@ -86,10 +94,10 @@ export function SiteFooter() {
           >
             Get started
           </Link>
-        )}
+        ) : null}
       </div>
       <nav className="grid grid-cols-2 gap-x-12 gap-y-8 sm:grid-cols-4 sm:gap-x-12">
-        {footerGroups.map((group) => (
+        {groups.map((group) => (
           <div key={group.title} className="flex flex-col gap-2.5">
             <span className="tracking-[0.04em] text-[#756b5d]">
               {group.title}
