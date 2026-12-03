@@ -610,98 +610,103 @@ impl ApplicationView {
         if self.schedule.brief_running || self.writers_paused || self.closing {
             return;
         }
-        let Some(lead_minutes) = self
-            .schedule
-            .brief_schedule
-            .as_ref()
-            .and_then(|schedule| schedule.max_lead_minutes)
-        else {
+        let Some(schedule) = self.schedule.brief_schedule.as_ref() else {
             self.schedule.brief_timer = None;
             return;
         };
+        let Some(lead_minutes) = schedule.max_lead_minutes else {
+            self.schedule.brief_timer = None;
+            return;
+        };
+        let requires_crm = schedule.crm_filter.requires_crm();
         if !crate::product::account::is_pro(cx) {
             self.schedule.brief_timer = None;
             return;
         }
         let now = now_ms();
-        if let Some(meeting) = self
-            .schedule
-            .brief_scheduler
-            .select_due(now, lead_minutes)
-            .into_iter()
-            .next()
-        {
-            let Some(ai_services) = cx.try_global::<AiViewServices>().cloned() else {
-                return;
-            };
-            let cancel = CancellationToken::new();
-            let epoch = self.schedule.brief_epoch;
-            self.schedule.brief_running = true;
-            self.schedule.brief_timer = None;
-            self.schedule.brief_cancel = Some(cancel.clone());
-            let runtime = self.runtime.clone();
-            let viewer = self.viewer();
+        let due = self.schedule.brief_scheduler.select_due(now, lead_minutes);
+        if !due.is_empty() {
             let client = self.workspace.read(cx).automation_client();
-            let minutes_until_start = meeting.minutes_until_start(now).unwrap_or(0);
-            let start_ms = meeting.start_ms();
-            let event_id = meeting.id.clone();
-            self.schedule.brief_task = Some(cx.spawn(async move |this, cx| {
-                let result = async {
-                    automation_runner::run_pre_meeting_briefs_for_event(
-                        &runtime,
-                        ai_services.ai,
-                        event_id.clone(),
-                        viewer,
-                        client,
-                        minutes_until_start,
-                        start_ms,
-                        cancel,
-                    )?
-                    .receive()
-                    .await
+            if requires_crm && client.is_none() {
+                for meeting in &due {
+                    self.schedule.brief_scheduler.mark_outcome(
+                        &meeting.id,
+                        BriefAttemptOutcome::RetryLater,
+                        now,
+                    );
                 }
-                .await;
-                let _ = this.update(cx, |this, cx| {
-                    this.schedule.brief_running = false;
-                    this.schedule.brief_task = None;
-                    this.schedule.brief_cancel = None;
-                    let now = now_ms();
-                    let stale = this.schedule.brief_epoch != epoch;
-                    match result {
-                        Ok(automation_runner::PreMeetingBriefRun::Written) => {
-                            this.schedule.brief_scheduler.mark_outcome(
-                                &event_id,
-                                BriefAttemptOutcome::Written,
-                                now,
-                            );
-                            crate::application::toasts::info(
-                                crate::i18n::t("Prepared pre-meeting brief", cx).to_owned(),
-                                cx,
-                            );
-                        }
-                        Ok(automation_runner::PreMeetingBriefRun::DoneNoOp) => {
-                            if !stale {
-                                this.schedule.brief_scheduler.mark_outcome(
-                                    &event_id,
-                                    BriefAttemptOutcome::Skipped,
-                                    now,
-                                );
-                            }
-                        }
-                        Ok(automation_runner::PreMeetingBriefRun::RetryLater) | Err(_) => {
-                            if !stale && !this.closing && !this.writers_paused {
-                                this.schedule.brief_scheduler.mark_outcome(
-                                    &event_id,
-                                    BriefAttemptOutcome::RetryLater,
-                                    now,
-                                );
-                            }
-                        }
+            } else if let Some(meeting) = due.into_iter().next() {
+                let Some(ai_services) = cx.try_global::<AiViewServices>().cloned() else {
+                    return;
+                };
+                let cancel = CancellationToken::new();
+                let epoch = self.schedule.brief_epoch;
+                self.schedule.brief_running = true;
+                self.schedule.brief_timer = None;
+                self.schedule.brief_cancel = Some(cancel.clone());
+                let runtime = self.runtime.clone();
+                let viewer = self.viewer();
+                let minutes_until_start = meeting.minutes_until_start(now).unwrap_or(0);
+                let start_ms = meeting.start_ms();
+                let event_id = meeting.id.clone();
+                self.schedule.brief_task = Some(cx.spawn(async move |this, cx| {
+                    let result = async {
+                        automation_runner::run_pre_meeting_briefs_for_event(
+                            &runtime,
+                            ai_services.ai,
+                            event_id.clone(),
+                            viewer,
+                            client,
+                            minutes_until_start,
+                            start_ms,
+                            cancel,
+                        )?
+                        .receive()
+                        .await
                     }
-                    this.brief_tick(cx);
-                });
-            }));
-            return;
+                    .await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.schedule.brief_running = false;
+                        this.schedule.brief_task = None;
+                        this.schedule.brief_cancel = None;
+                        let now = now_ms();
+                        let stale = this.schedule.brief_epoch != epoch;
+                        match result {
+                            Ok(automation_runner::PreMeetingBriefRun::Written) => {
+                                this.schedule.brief_scheduler.mark_outcome(
+                                    &event_id,
+                                    BriefAttemptOutcome::Written,
+                                    now,
+                                );
+                                crate::application::toasts::info(
+                                    crate::i18n::t("Prepared pre-meeting brief", cx).to_owned(),
+                                    cx,
+                                );
+                            }
+                            Ok(automation_runner::PreMeetingBriefRun::DoneNoOp) => {
+                                if !stale {
+                                    this.schedule.brief_scheduler.mark_outcome(
+                                        &event_id,
+                                        BriefAttemptOutcome::Skipped,
+                                        now,
+                                    );
+                                }
+                            }
+                            Ok(automation_runner::PreMeetingBriefRun::RetryLater) | Err(_) => {
+                                if !stale && !this.closing && !this.writers_paused {
+                                    this.schedule.brief_scheduler.mark_outcome(
+                                        &event_id,
+                                        BriefAttemptOutcome::RetryLater,
+                                        now,
+                                    );
+                                }
+                            }
+                        }
+                        this.brief_tick(cx);
+                    });
+                }));
+                return;
+            }
         }
         match self.schedule.brief_scheduler.next_wake(now, lead_minutes) {
             Some(delay) => {
@@ -3647,6 +3652,371 @@ mod tests {
                 .as_str()
                 .unwrap()
                 .contains("Prepared brief after reconnect")
+        );
+
+        let _ =
+            cx.update(|cx| cx.update_window(main_window, |_, window, _| window.remove_window()));
+        drop(server);
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn crm_configured_brief_waits_for_automation_client_instead_of_writing_without_crm_context(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::sync::{
+            Mutex,
+            atomic::{AtomicUsize, Ordering},
+        };
+
+        use futures::StreamExt as _;
+        use wiremock::{
+            Mock, MockServer, ResponseTemplate,
+            matchers::{method, path},
+        };
+
+        use crate::{
+            meeting::ai::{AiServices, Part, ProviderAdapter, ProviderEvent, Request},
+            product::account::{Account, Claims, User},
+        };
+
+        struct PromptCapturingProvider {
+            calls: Arc<AtomicUsize>,
+            prompts: Arc<Mutex<Vec<String>>>,
+        }
+        impl ProviderAdapter for PromptCapturingProvider {
+            fn stream(
+                &self,
+                request: Request,
+            ) -> futures::future::BoxFuture<
+                'static,
+                desktop_runtime::Result<
+                    futures::stream::BoxStream<'static, desktop_runtime::Result<ProviderEvent>>,
+                >,
+            > {
+                self.calls.fetch_add(1, Ordering::SeqCst);
+                let combined = request
+                    .messages
+                    .into_iter()
+                    .flat_map(|message| message.parts)
+                    .filter_map(|part| match part {
+                        Part::Text { text } => Some(text),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                self.prompts.lock().unwrap().push(combined);
+                let reply = r#"{"opener":"Prepared CRM-enriched brief","bullets":["Enterprise expansion active"]}"#;
+                Box::pin(async move {
+                    Ok(
+                        futures::stream::iter(vec![Ok(ProviderEvent::Text(reply.to_owned()))])
+                            .boxed(),
+                    )
+                })
+            }
+        }
+
+        fn wait_for(
+            cx: &mut gpui::TestAppContext,
+            mut ready: impl FnMut(&mut gpui::TestAppContext) -> bool,
+        ) {
+            for _ in 0..400 {
+                cx.run_until_parked();
+                if ready(cx) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            panic!("condition did not become true in time");
+        }
+
+        crate::platform::os::go_headless();
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+
+        let profile = tempfile::tempdir().unwrap();
+        let (runtime, ready) = crate::runtime_bridge::start(desktop_runtime::Profile {
+            database: profile.path().join("library.sqlite"),
+        })
+        .unwrap();
+        let mut state = runtime.state();
+        while matches!(
+            *state.borrow_and_update(),
+            desktop_runtime::RuntimeState::Starting
+        ) {
+            block_on(state.changed()).unwrap();
+        }
+
+        let now = chrono::Utc::now();
+        let start_10m = (now + chrono::Duration::minutes(10))
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let end_10m = (now + chrono::Duration::minutes(40))
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+
+        let server = block_on(
+            runtime
+                .service(move |services| async move {
+                    services
+                        .executor
+                        .execute(
+                            "INSERT OR REPLACE INTO app_settings(id, value_json) VALUES
+                                ('automation_pre_meeting_brief_enabled', 'true'),
+                                ('automation_pre_meeting_brief_config', ?)"
+                                .into(),
+                            vec![json!(
+                                json!(r#"{"leadMinutes":30,"crmProvider":"hubspot"}"#).to_string()
+                            )],
+                        )
+                        .await
+                        .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
+                    // Seed past meeting notes with Ada so local context ALREADY exists.
+                    services
+                        .executor
+                        .execute(
+                            "INSERT INTO humans(id, name, email) VALUES ('h-ada', 'Ada Lovelace', 'ada@acme.com')"
+                                .into(),
+                            vec![],
+                        )
+                        .await
+                        .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
+                    services
+                        .executor
+                        .execute(
+                            "INSERT INTO sessions(id, title, started_at, created_at) VALUES
+                                ('sess-past-ada', 'Ada Intro', '2026-10-01T10:00:00Z', '2026-10-01T10:00:00Z')"
+                                .into(),
+                            vec![],
+                        )
+                        .await
+                        .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
+                    services
+                        .executor
+                        .execute(
+                            "INSERT INTO session_documents(id, session_id, kind, body_format, body) VALUES
+                                ('doc-past-ada', 'sess-past-ada', 'summary', 'markdown', 'Discussed security questionnaire')"
+                                .into(),
+                            vec![],
+                        )
+                        .await
+                        .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
+                    services
+                        .executor
+                        .execute(
+                            "INSERT INTO session_participants(id, session_id, human_id, display_name, email, source) VALUES
+                                ('sp-past-ada', 'sess-past-ada', 'h-ada', 'Ada Lovelace', 'ada@acme.com', 'auto')"
+                                .into(),
+                            vec![],
+                        )
+                        .await
+                        .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
+                    services
+                        .executor
+                        .execute(
+                            "INSERT INTO events(id, title, started_at, ended_at, is_all_day, participants_json) VALUES
+                                ('ev-wait-client', 'Ada Enterprise Review', ?, ?, 0, ?)"
+                                .into(),
+                            vec![
+                                json!(start_10m),
+                                json!(end_10m),
+                                json!(r#"[{"name":"Ada Lovelace","email":"ada@acme.com"}]"#),
+                            ],
+                        )
+                        .await
+                        .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
+
+                    let server = MockServer::start().await;
+                    Mock::given(method("GET"))
+                        .and(path("/nango/connections"))
+                        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                            "connections": [{
+                                "integration_id": "hubspot",
+                                "connection_id": "hs-1",
+                                "status": "connected"
+                            }]
+                        })))
+                        .mount(&server)
+                        .await;
+                    Mock::given(method("POST"))
+                        .and(path("/crm/contact-context"))
+                        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                            "contact": {
+                                "id": "101",
+                                "name": "Ada Lovelace",
+                                "email": "ada@acme.com",
+                                "companyName": "Acme"
+                            },
+                            "deals": [{
+                                "name": "Acme Enterprise Expansion",
+                                "stage": "Negotiation"
+                            }],
+                            "notes": []
+                        })))
+                        .mount(&server)
+                        .await;
+                    Ok(server)
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+
+        let rt = runtime.clone();
+        let root_path = profile.path().to_path_buf();
+        let window = cx.add_window(|window, cx| {
+            ApplicationView::new(
+                rt,
+                ready,
+                crate::launch::Storage {
+                    channel: None,
+                    root: root_path.clone(),
+                    database_dir: root_path.clone(),
+                    pointer: Some(root_path.join("storage.json")),
+                },
+                window,
+                cx,
+            )
+        });
+        let main_window: gpui::AnyWindowHandle = window.into();
+        let app = window.update(cx, |_, _, cx| cx.entity()).unwrap();
+
+        wait_for(cx, |cx| {
+            cx.executor().advance_clock(Duration::from_millis(5));
+            cx.read(|cx| {
+                let app = app.read(cx);
+                app.schedule.started
+                    && app.schedule.brief_schedule.is_some()
+                    && app.schedule.brief_scheduler.select_due(now_ms(), 30).len() == 1
+            })
+        });
+
+        let ai_calls = Arc::new(AtomicUsize::new(0));
+        let prompts = Arc::new(Mutex::new(Vec::new()));
+        let calls_provider = ai_calls.clone();
+        let prompts_provider = prompts.clone();
+        cx.update(|cx| {
+            let existing = cx.global::<AiViewServices>().clone();
+            let ai = Arc::new(
+                AiServices::new(
+                    runtime.clone(),
+                    Arc::new(move |_| {
+                        let adapter: Arc<dyn ProviderAdapter> = Arc::new(PromptCapturingProvider {
+                            calls: calls_provider.clone(),
+                            prompts: prompts_provider.clone(),
+                        });
+                        Box::pin(async move { Ok(adapter) })
+                    }),
+                    existing.ai.execute.clone(),
+                    Arc::new(|_| false),
+                )
+                .unwrap(),
+            );
+            cx.set_global(AiViewServices {
+                ai,
+                context: existing.context,
+                approvals: existing.approvals,
+            });
+            // Simulate account/viewer transition: Pro is active while `automation_client` is None.
+            crate::product::account::set(
+                Account {
+                    user: Some(User {
+                        id: "user-1".into(),
+                        email: None,
+                        created_at: None,
+                    }),
+                    claims: Some(Claims {
+                        entitlements: vec!["hyprnote_pro".into()],
+                        subscription_status: Some("active".into()),
+                        ..Claims::default()
+                    }),
+                    ..Account::default()
+                },
+                cx,
+            );
+        });
+
+        // `brief_tick` backs off via RetryLater instead of writing a CRM-less brief from past notes.
+        wait_for(cx, |cx| {
+            cx.executor().advance_clock(Duration::from_millis(5));
+            cx.read(|cx| {
+                let app = app.read(cx);
+                !app.schedule.brief_running
+                    && app
+                        .schedule
+                        .brief_scheduler
+                        .select_due(now_ms(), 30)
+                        .is_empty()
+                    && app
+                        .schedule
+                        .brief_scheduler
+                        .next_wake(now_ms(), 30)
+                        .is_some_and(|delay| delay > Duration::ZERO)
+            })
+        });
+        assert_eq!(ai_calls.load(Ordering::SeqCst), 0);
+        let sessions_before = block_on(
+            runtime
+                .read_rows(
+                    "SELECT id FROM sessions WHERE event_id = 'ev-wait-client'".into(),
+                    vec![],
+                )
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        assert!(sessions_before.is_empty());
+
+        // Once the automation client arrives, `refresh_brief_after_account_or_client(true, cx)`
+        // wakes immediately and writes the brief WITH HubSpot CRM context.
+        let client = automation_runner::AutomationClient::new(
+            &server.uri(),
+            "fixture-token".into(),
+            "me@anarlog.com".into(),
+        )
+        .unwrap();
+        cx.update(|cx| {
+            app.update(cx, |app, cx| {
+                app.workspace
+                    .update(cx, |view, cx| view.set_automation_client(Some(client), cx));
+                app.refresh_brief_after_account_or_client(true, cx);
+            });
+        });
+
+        wait_for(cx, |cx| {
+            cx.executor().advance_clock(Duration::from_millis(5));
+            cx.read(|cx| {
+                let app = app.read(cx);
+                !app.schedule.brief_running && ai_calls.load(Ordering::SeqCst) == 1
+            })
+        });
+        let captured = prompts.lock().unwrap();
+        assert_eq!(captured.len(), 1);
+        assert!(
+            captured[0].contains("Acme Enterprise Expansion"),
+            "expected HubSpot CRM deal in brief prompt, got: {}",
+            captured[0]
+        );
+        assert!(
+            captured[0].contains("Discussed security questionnaire"),
+            "expected past note in brief prompt"
+        );
+        let sessions_after = block_on(
+            runtime
+                .read_rows(
+                    "SELECT d.body FROM sessions s JOIN session_documents d ON d.session_id = s.id
+                     WHERE s.event_id = 'ev-wait-client' AND d.kind = 'note'"
+                        .into(),
+                    vec![],
+                )
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        assert_eq!(sessions_after.len(), 1);
+        assert!(
+            sessions_after[0]["body"]
+                .as_str()
+                .unwrap()
+                .contains("Prepared CRM-enriched brief")
         );
 
         let _ =

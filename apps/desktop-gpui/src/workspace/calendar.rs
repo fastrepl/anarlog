@@ -548,40 +548,64 @@ pub(super) async fn find_event_session(
     .await
 }
 
-pub fn open_event(
-    runtime: &RuntimeHandle,
-    event_id: Arc<str>,
-    viewer: Option<Arc<str>>,
-) -> Result<Reply<SessionId>> {
-    runtime.submit(move |services| async move {
-        let executor = &services.executor;
-        let rows = executor
-            .execute(
-                "SELECT e.*, COALESCE(c.tracking_id_calendar, '') AS calendar_tracking_id FROM events e LEFT JOIN calendars c ON c.id = e.calendar_id WHERE e.id=? AND e.deleted_at IS NULL".into(),
-                vec![json!(event_id)],
-            )
-            .await
-            .map_err(failure)?;
-        let event = rows.first().ok_or(ServiceError::Conflict)?;
-        let participants: Value = serde_json::from_str(event["participants_json"].as_str().unwrap_or("[]")).map_err(failure)?;
-        let participants = participants.as_array().ok_or_else(|| failure("Invalid event participants"))?;
-        let id = uuid::Uuid::new_v4().to_string();
-        let tracking = event["tracking_id_event"].as_str().unwrap_or("");
-        let provider = event["provider"].as_str().unwrap_or("");
-        let calendar_id = event["calendar_id"].as_str().unwrap_or("");
-        let calendar_tracking_id = event["calendar_tracking_id"].as_str().unwrap_or("");
-        let event_json = json!({
-            "tracking_id":tracking,"calendar_id":calendar_id,"tracking_id_calendar":calendar_tracking_id,"title":event["title"],
-            "started_at":event["started_at"],"ended_at":event["ended_at"],"is_all_day":event["is_all_day"]==1,
-            "has_recurrence_rules":event["has_recurrence_rules"]==1,"location":event["location"],
-            "meeting_link":event["meeting_link"],"description":event["description"],"recurrence_series_id":event["recurrence_series_id"]
-        });
-        transaction(executor,vec![
-            statement("INSERT INTO sessions(id,workspace_id,owner_user_id,title,started_at,ended_at,event_id,external_event_id,external_provider,series_id,event_json)
+fn build_event_json(
+    event: &Value,
+    tracking: &str,
+    calendar_id: &str,
+    calendar_tracking_id: &str,
+) -> Value {
+    json!({
+        "tracking_id": tracking,
+        "calendar_id": calendar_id,
+        "tracking_id_calendar": calendar_tracking_id,
+        "title": event["title"],
+        "started_at": event["started_at"],
+        "ended_at": event["ended_at"],
+        "is_all_day": event["is_all_day"] == 1,
+        "has_recurrence_rules": event["has_recurrence_rules"] == 1,
+        "location": event["location"],
+        "meeting_link": event["meeting_link"],
+        "description": event["description"],
+        "recurrence_series_id": event["recurrence_series_id"]
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn event_session_insert_statement(
+    id: &str,
+    event_json: &Value,
+    event_id: &str,
+    tracking: &str,
+    provider: &str,
+    viewer: Option<&str>,
+    calendar_id: &str,
+    calendar_tracking_id: &str,
+    required_started_at: Option<&str>,
+    expected_rows: Option<u64>,
+) -> anlg_db_execute::TransactionStatement {
+    let mut params = vec![
+        json!(id),
+        json!(event_json.to_string()),
+        json!(event_id),
+        json!(tracking),
+        json!(provider),
+        json!(viewer),
+        json!(calendar_id),
+        json!(calendar_tracking_id),
+    ];
+    let schedule_guard = if let Some(started_at) = required_started_at {
+        params.push(json!(started_at));
+        " AND is_all_day = 0 AND started_at = ?9"
+    } else {
+        ""
+    };
+    statement(
+        format!(
+            "INSERT INTO sessions(id,workspace_id,owner_user_id,title,started_at,ended_at,event_id,external_event_id,external_provider,series_id,event_json)
                 SELECT ?1,NULLIF((SELECT json_extract(value_json,'$.workspace_id') FROM app_settings WHERE id='cloudsync_workspace_binding'),''),
                     COALESCE((SELECT library_workspace_id FROM local_library_connections WHERE active=1),NULLIF(NULLIF(?6,''),'00000000-0000-0000-0000-000000000000'),NULLIF((SELECT json_extract(value_json,'$.workspace_id') FROM app_settings WHERE id='cloudsync_workspace_binding'),'')),
                     title,started_at,ended_at,id,tracking_id_event,provider,recurrence_series_id,?2
-                FROM events WHERE id=?3 AND deleted_at IS NULL
+                FROM events WHERE id=?3 AND deleted_at IS NULL{schedule_guard}
                     AND NOT EXISTS(SELECT 1 FROM sessions WHERE deleted_at IS NULL AND event_id=?3)
                     AND (?4='' OR NOT EXISTS(
                         SELECT 1 FROM sessions s
@@ -618,10 +642,351 @@ pub fn open_event(
                                     ) = ?8
                                 )
                             )
-                    ))".into(),
-                vec![json!(id),json!(event_json.to_string()),json!(event_id),json!(tracking),json!(provider),json!(viewer),json!(calendar_id),json!(calendar_tracking_id)],None),
-            statement("INSERT INTO session_documents(id,workspace_id,session_id,kind,body_format,body,created_by,updated_by) SELECT id,workspace_id,id,'note','prosemirror_json','{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\"}]}',owner_user_id,owner_user_id FROM sessions WHERE id=?".into(),vec![json!(id)],None),
-        ]).await?;
+                    ))"
+        ),
+        params,
+        expected_rows,
+    )
+}
+
+async fn event_session_follow_up_statements(
+    executor: &anlg_db_execute::DbExecutor,
+    session_id: &str,
+    event: &Value,
+    participants: &[Value],
+    apply_series_folder: bool,
+) -> Result<Vec<anlg_db_execute::TransactionStatement>> {
+    let mut statements = Vec::new();
+    let series = event["recurrence_series_id"].as_str().unwrap_or("");
+    if apply_series_folder && !series.is_empty() {
+        let rules = executor
+            .execute(calendar_rules::QUERY.into(), vec![])
+            .await
+            .map_err(failure)?;
+        if let Some(folder) = SeriesRules::from_rows(&rules).folder(series) {
+            statements.push(statement(
+                "UPDATE sessions SET folder_path=?1, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?2 AND EXISTS(SELECT 1 FROM folders WHERE path=?1 AND deleted_at IS NULL)".into(),
+                vec![json!(folder), json!(session_id)],
+                None,
+            ));
+        }
+    }
+    let mut emails = std::collections::HashSet::new();
+    for person in participants {
+        if person["is_current_user"] == true {
+            continue;
+        }
+        let email = person["email"].as_str().unwrap_or("").trim().to_lowercase();
+        if email.is_empty() || !emails.insert(email.clone()) {
+            continue;
+        }
+        let human = uuid::Uuid::new_v4().to_string();
+        let name = person["name"]
+            .as_str()
+            .filter(|name| !name.is_empty())
+            .unwrap_or(&email);
+        statements.push(statement(
+            "INSERT INTO humans(id,workspace_id,owner_user_id,name,email) SELECT ?1,workspace_id,owner_user_id,?2,?3 FROM sessions WHERE id=?4 AND NOT EXISTS(SELECT 1 FROM humans WHERE lower(email)=?3 AND deleted_at IS NULL)".into(),
+            vec![json!(human), json!(name), json!(email), json!(session_id)],
+            None,
+        ));
+        statements.push(statement(
+            "INSERT INTO session_participants(id,workspace_id,owner_user_id,session_id,human_id,display_name,email,source)
+                SELECT ?1,s.workspace_id,s.owner_user_id,s.id,h.id,?2,?3,'auto' FROM sessions s JOIN humans h ON lower(h.email)=?3 AND h.deleted_at IS NULL
+                WHERE s.id=?4 AND h.id IS NOT s.owner_user_id
+                AND NOT EXISTS(SELECT 1 FROM humans owner WHERE owner.id=s.owner_user_id AND lower(owner.email)=?3 AND owner.deleted_at IS NULL)
+                AND NOT EXISTS(SELECT 1 FROM session_participants p WHERE p.session_id=s.id AND p.deleted_at IS NULL AND (p.human_id=h.id OR lower(p.email)=?3))
+                ORDER BY h.id LIMIT 1".into(),
+            vec![
+                json!(uuid::Uuid::new_v4().to_string()),
+                json!(name),
+                json!(email),
+                json!(session_id),
+            ],
+            None,
+        ));
+    }
+    Ok(statements)
+}
+
+pub(super) enum AtomicBriefCommit {
+    Written(SessionId),
+    SkippedNonEmpty(SessionId),
+    SkippedExpired,
+    SkippedRescheduled,
+}
+
+/// Atomically re-validates `event_id` and commits `brief_body` into its linked note (creating the
+/// session + populated brief memo + folder rule + participants in a single SQLite transaction when
+/// no session exists yet), so a canceled or rescheduled event never leaves an orphaned empty note.
+pub(super) fn commit_scheduled_brief_for_event(
+    runtime: &RuntimeHandle,
+    event_id: Arc<str>,
+    viewer: Option<Arc<str>>,
+    expected_start_ms: Option<i64>,
+    brief_body: String,
+) -> Result<Reply<AtomicBriefCommit>> {
+    runtime.submit(move |services| async move {
+        let executor = &services.executor;
+        let rows = executor
+            .execute(
+                "SELECT e.*, COALESCE(c.tracking_id_calendar, '') AS calendar_tracking_id,
+                    EXISTS(SELECT 1 FROM app_settings a,
+                        json_each(CASE WHEN json_valid(a.value_json) AND json_type(a.value_json) = 'array' THEN a.value_json ELSE '[]' END) ignored
+                        WHERE ignored.type = 'object' AND (
+                            (a.id = 'ignored_events' AND e.tracking_id_event <> '' AND json_extract(ignored.value,'$.tracking_id') = e.tracking_id_event)
+                            OR (a.id = 'ignored_recurring_series' AND e.recurrence_series_id <> ''
+                                AND json_extract(ignored.value,'$.id') = e.recurrence_series_id))) AS ignored
+                 FROM events e
+                 LEFT JOIN calendars c ON c.id = e.calendar_id
+                 WHERE e.id = ? AND e.deleted_at IS NULL AND e.is_all_day = 0 AND e.started_at <> ''
+                 LIMIT 1"
+                    .into(),
+                vec![json!(event_id)],
+            )
+            .await
+            .map_err(failure)?;
+        let Some(event) = rows.first() else {
+            return Ok(AtomicBriefCommit::SkippedExpired);
+        };
+        let meeting = crate::meeting::schedule::brief_schedule::BriefMeeting::from_row(event);
+        if !meeting.eligible() {
+            return Ok(AtomicBriefCommit::SkippedExpired);
+        }
+        let Some(current_start_ms) = meeting.start_ms() else {
+            return Ok(AtomicBriefCommit::SkippedExpired);
+        };
+        if chrono::Utc::now().timestamp_millis() > current_start_ms {
+            return Ok(AtomicBriefCommit::SkippedExpired);
+        }
+        if expected_start_ms.is_some_and(|expected| current_start_ms != expected) {
+            return Ok(AtomicBriefCommit::SkippedRescheduled);
+        }
+
+        let started_at = event["started_at"].as_str().unwrap_or("");
+        let tracking = event["tracking_id_event"].as_str().unwrap_or("");
+        let provider = event["provider"].as_str().unwrap_or("");
+        let calendar_id = event["calendar_id"].as_str().unwrap_or("");
+        let calendar_tracking_id = event["calendar_tracking_id"].as_str().unwrap_or("");
+
+        if let Some(existing_session) = resolve_event_session(
+            executor,
+            &event_id,
+            tracking,
+            provider,
+            calendar_id,
+            calendar_tracking_id,
+        )
+        .await?
+        {
+            let doc_rows = executor
+                .execute(
+                    "SELECT id, body_format, body, updated_at FROM session_documents
+                     WHERE session_id = ? AND kind = 'note' AND deleted_at IS NULL
+                     LIMIT 1"
+                        .into(),
+                    vec![json!(existing_session.0)],
+                )
+                .await
+                .map_err(failure)?;
+            if let Some(doc) = doc_rows.first() {
+                let doc_id = doc["id"].as_str().unwrap_or_default();
+                let body_format = doc["body_format"].as_str().unwrap_or_default();
+                let body = doc["body"].as_str().unwrap_or_default();
+                let updated_at = doc["updated_at"].as_str().unwrap_or_default();
+                if !super::open_note::brief::is_empty_memo_body(body, body_format) {
+                    return Ok(AtomicBriefCommit::SkippedNonEmpty(existing_session));
+                }
+                match transaction(
+                    executor,
+                    vec![statement(
+                        "UPDATE session_documents
+                         SET body = ?1, body_format = 'prosemirror_json',
+                             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+                         WHERE id = ?2 AND session_id = ?3 AND body = ?4 AND body_format = ?5
+                           AND updated_at = ?6 AND deleted_at IS NULL
+                           AND EXISTS (SELECT 1 FROM sessions WHERE id = ?3 AND deleted_at IS NULL)
+                           AND EXISTS (SELECT 1 FROM events WHERE id = ?7 AND deleted_at IS NULL AND is_all_day = 0 AND started_at = ?8)"
+                            .into(),
+                        vec![
+                            json!(brief_body),
+                            json!(doc_id),
+                            json!(existing_session.0),
+                            json!(body),
+                            json!(body_format),
+                            json!(updated_at),
+                            json!(event_id),
+                            json!(started_at),
+                        ],
+                        Some(1),
+                    )],
+                )
+                .await
+                {
+                    Ok(()) => {
+                        services.observe_document(
+                            &desktop_runtime::DocumentId(doc_id.into()),
+                            &existing_session,
+                        );
+                        return Ok(AtomicBriefCommit::Written(existing_session));
+                    }
+                    Err(ServiceError::Conflict) => {
+                        return Ok(AtomicBriefCommit::SkippedNonEmpty(existing_session));
+                    }
+                    Err(error) => return Err(error),
+                }
+            } else {
+                let doc_id = existing_session.0.clone();
+                match transaction(
+                    executor,
+                    vec![statement(
+                        "INSERT INTO session_documents (id, workspace_id, session_id, kind, body_format, body, created_by, updated_by)
+                         SELECT ?1, workspace_id, id, 'note', 'prosemirror_json', ?2, owner_user_id, owner_user_id
+                         FROM sessions
+                         WHERE id = ?3 AND deleted_at IS NULL
+                           AND NOT EXISTS (SELECT 1 FROM session_documents WHERE session_id = sessions.id AND kind = 'note' AND deleted_at IS NULL)
+                           AND EXISTS (SELECT 1 FROM events WHERE id = ?4 AND deleted_at IS NULL AND is_all_day = 0 AND started_at = ?5)
+                         ON CONFLICT(id) DO UPDATE SET
+                           kind = 'note',
+                           body_format = excluded.body_format,
+                           body = excluded.body,
+                           updated_by = excluded.updated_by,
+                           updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
+                           deleted_at = NULL
+                         WHERE session_documents.deleted_at IS NOT NULL
+                           AND session_documents.session_id = excluded.session_id"
+                            .into(),
+                        vec![
+                            json!(doc_id),
+                            json!(brief_body),
+                            json!(existing_session.0),
+                            json!(event_id),
+                            json!(started_at),
+                        ],
+                        Some(1),
+                    )],
+                )
+                .await
+                {
+                    Ok(()) => {
+                        services.observe_document(
+                            &desktop_runtime::DocumentId(doc_id),
+                            &existing_session,
+                        );
+                        return Ok(AtomicBriefCommit::Written(existing_session));
+                    }
+                    Err(ServiceError::Conflict) => {
+                        return Ok(AtomicBriefCommit::SkippedNonEmpty(existing_session));
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+
+        let participants: Value =
+            serde_json::from_str(event["participants_json"].as_str().unwrap_or("[]"))
+                .map_err(failure)?;
+        let participants = participants
+            .as_array()
+            .ok_or_else(|| failure("Invalid event participants"))?;
+        let id = uuid::Uuid::new_v4().to_string();
+        let event_json = build_event_json(event, tracking, calendar_id, calendar_tracking_id);
+
+        let mut statements = vec![
+            event_session_insert_statement(
+                &id,
+                &event_json,
+                &event_id,
+                tracking,
+                provider,
+                viewer.as_deref(),
+                calendar_id,
+                calendar_tracking_id,
+                Some(started_at),
+                Some(1),
+            ),
+            statement(
+                "INSERT INTO session_documents(id,workspace_id,session_id,kind,body_format,body,created_by,updated_by)
+                 SELECT id,workspace_id,id,'note','prosemirror_json',?2,owner_user_id,owner_user_id
+                 FROM sessions WHERE id=?1"
+                    .into(),
+                vec![json!(id), json!(brief_body)],
+                Some(1),
+            ),
+        ];
+        statements.extend(
+            event_session_follow_up_statements(executor, &id, event, participants, true).await?,
+        );
+        match transaction(executor, statements).await {
+            Ok(()) => {
+                crate::telemetry::track("note_created", &[("has_event_id", json!(true))]);
+                let session_id = SessionId(id.as_str().into());
+                services.observe_document(&desktop_runtime::DocumentId(id.into()), &session_id);
+                Ok(AtomicBriefCommit::Written(session_id))
+            }
+            Err(ServiceError::Conflict) => {
+                if let Some(winner) = resolve_event_session(
+                    executor,
+                    &event_id,
+                    tracking,
+                    provider,
+                    calendar_id,
+                    calendar_tracking_id,
+                )
+                .await?
+                {
+                    Ok(AtomicBriefCommit::SkippedNonEmpty(winner))
+                } else {
+                    Ok(AtomicBriefCommit::SkippedExpired)
+                }
+            }
+            Err(error) => Err(error),
+        }
+    })
+}
+
+pub fn open_event(
+    runtime: &RuntimeHandle,
+    event_id: Arc<str>,
+    viewer: Option<Arc<str>>,
+) -> Result<Reply<SessionId>> {
+    runtime.submit(move |services| async move {
+        let executor = &services.executor;
+        let rows = executor
+            .execute(
+                "SELECT e.*, COALESCE(c.tracking_id_calendar, '') AS calendar_tracking_id FROM events e LEFT JOIN calendars c ON c.id = e.calendar_id WHERE e.id=? AND e.deleted_at IS NULL".into(),
+                vec![json!(event_id)],
+            )
+            .await
+            .map_err(failure)?;
+        let event = rows.first().ok_or(ServiceError::Conflict)?;
+        let participants: Value = serde_json::from_str(event["participants_json"].as_str().unwrap_or("[]")).map_err(failure)?;
+        let participants = participants.as_array().ok_or_else(|| failure("Invalid event participants"))?;
+        let id = uuid::Uuid::new_v4().to_string();
+        let tracking = event["tracking_id_event"].as_str().unwrap_or("");
+        let provider = event["provider"].as_str().unwrap_or("");
+        let calendar_id = event["calendar_id"].as_str().unwrap_or("");
+        let calendar_tracking_id = event["calendar_tracking_id"].as_str().unwrap_or("");
+        let event_json = build_event_json(event, tracking, calendar_id, calendar_tracking_id);
+        transaction(
+            executor,
+            vec![
+                event_session_insert_statement(
+                    &id,
+                    &event_json,
+                    &event_id,
+                    tracking,
+                    provider,
+                    viewer.as_deref(),
+                    calendar_id,
+                    calendar_tracking_id,
+                    None,
+                    None,
+                ),
+                statement("INSERT INTO session_documents(id,workspace_id,session_id,kind,body_format,body,created_by,updated_by) SELECT id,workspace_id,id,'note','prosemirror_json','{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\"}]}',owner_user_id,owner_user_id FROM sessions WHERE id=?".into(), vec![json!(id)], None),
+            ],
+        )
+        .await?;
         let created = id;
         let id = resolve_event_session(
             executor,
@@ -635,34 +1000,19 @@ pub fn open_event(
         .ok_or(ServiceError::Conflict)?
         .0
         .to_string();
-        let mut statements = Vec::new();
         // A new note of a recurring meeting goes into the series' auto-add folder, if it exists.
         if id == created {
             crate::telemetry::track("note_created", &[("has_event_id", json!(true))]);
         }
-        let series = event["recurrence_series_id"].as_str().unwrap_or("");
-        if id == created && !series.is_empty() {
-            let rules = executor.execute(calendar_rules::QUERY.into(), vec![]).await.map_err(failure)?;
-            if let Some(folder) = SeriesRules::from_rows(&rules).folder(series) {
-                statements.push(statement("UPDATE sessions SET folder_path=?1, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?2 AND EXISTS(SELECT 1 FROM folders WHERE path=?1 AND deleted_at IS NULL)".into(), vec![json!(folder), json!(id)], None));
-            }
-        }
-        let mut emails = std::collections::HashSet::new();
-        for person in participants {
-            if person["is_current_user"]==true { continue; }
-            let email = person["email"].as_str().unwrap_or("").trim().to_lowercase();
-            if email.is_empty() || !emails.insert(email.clone()) { continue; }
-            let human = uuid::Uuid::new_v4().to_string();
-            let name = person["name"].as_str().filter(|name| !name.is_empty()).unwrap_or(&email);
-            statements.push(statement("INSERT INTO humans(id,workspace_id,owner_user_id,name,email) SELECT ?1,workspace_id,owner_user_id,?2,?3 FROM sessions WHERE id=?4 AND NOT EXISTS(SELECT 1 FROM humans WHERE lower(email)=?3 AND deleted_at IS NULL)".into(),vec![json!(human),json!(name),json!(email),json!(id)],None));
-            statements.push(statement("INSERT INTO session_participants(id,workspace_id,owner_user_id,session_id,human_id,display_name,email,source)
-                SELECT ?1,s.workspace_id,s.owner_user_id,s.id,h.id,?2,?3,'auto' FROM sessions s JOIN humans h ON lower(h.email)=?3 AND h.deleted_at IS NULL
-                WHERE s.id=?4 AND h.id IS NOT s.owner_user_id
-                AND NOT EXISTS(SELECT 1 FROM humans owner WHERE owner.id=s.owner_user_id AND lower(owner.email)=?3 AND owner.deleted_at IS NULL)
-                AND NOT EXISTS(SELECT 1 FROM session_participants p WHERE p.session_id=s.id AND p.deleted_at IS NULL AND (p.human_id=h.id OR lower(p.email)=?3))
-                ORDER BY h.id LIMIT 1".into(),vec![json!(uuid::Uuid::new_v4().to_string()),json!(name),json!(email),json!(id)],None));
-        }
-        transaction(executor,statements).await?;
+        let statements = event_session_follow_up_statements(
+            executor,
+            &id,
+            event,
+            participants,
+            id == created,
+        )
+        .await?;
+        transaction(executor, statements).await?;
         Ok(id.into())
     })
 }

@@ -1573,9 +1573,8 @@ pub fn run_pre_meeting_briefs_with_options(
             Ok(BriefOutcome::SkippedNoContext | BriefOutcome::SkippedExpired) => {
                 Ok(PreMeetingBriefRun::DoneNoOp)
             }
-            Ok(BriefOutcome::SkippedRescheduled) | Err(ServiceError::Cancelled) => {
-                Ok(PreMeetingBriefRun::RetryLater)
-            }
+            Ok(BriefOutcome::SkippedRescheduled | BriefOutcome::DeferredMissingClient)
+            | Err(ServiceError::Cancelled) => Ok(PreMeetingBriefRun::RetryLater),
             Err(error) => {
                 record_brief_outcome(
                     &database,
@@ -1696,9 +1695,8 @@ pub fn run_pre_meeting_briefs_for_event(
             Ok((BriefOutcome::SkippedNoContext | BriefOutcome::SkippedExpired, _)) => {
                 Ok(PreMeetingBriefRun::DoneNoOp)
             }
-            Ok((BriefOutcome::SkippedRescheduled, _)) | Err(ServiceError::Cancelled) => {
-                Ok(PreMeetingBriefRun::RetryLater)
-            }
+            Ok((BriefOutcome::SkippedRescheduled | BriefOutcome::DeferredMissingClient, _))
+            | Err(ServiceError::Cancelled) => Ok(PreMeetingBriefRun::RetryLater),
             Err(error) => {
                 record_brief_outcome(
                     &database,

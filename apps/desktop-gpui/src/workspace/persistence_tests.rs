@@ -1854,12 +1854,30 @@ fn scheduled_brief_pipeline_respects_no_orphan_notes_start_deadline_crm_union_an
         );
 
         // 1. Event with no past notes and no CRM match creates zero orphan notes.
+        let (empty_addr, empty_worker) = provider_fixture(vec![
+            (
+                "/nango/connections",
+                200,
+                json!({"connections":[{"integration_id":"hubspot","connection_id":"hs-1","status":"connected"}]}),
+            ),
+            (
+                "/crm/contact-context",
+                404,
+                json!({"error":{"code":"contact_not_found"}}),
+            ),
+        ]);
+        let empty_client = super::automation_runner::AutomationClient::new(
+            &empty_addr,
+            "fixture-token".into(),
+            "me@anarlog.com".into(),
+        )
+        .unwrap();
         let empty_outcome = super::automation_runner::run_pre_meeting_briefs_for_event(
             &runtime,
             ai.clone(),
             "ev-empty".into(),
             None,
-            None,
+            Some(empty_client),
             25,
             due.iter()
                 .find(|m| m.id.as_ref() == "ev-empty")
@@ -1870,6 +1888,7 @@ fn scheduled_brief_pipeline_respects_no_orphan_notes_start_deadline_crm_union_an
         .receive()
         .await
         .unwrap();
+        empty_worker.join().unwrap();
         assert_eq!(
             empty_outcome,
             super::automation_runner::PreMeetingBriefRun::DoneNoOp
@@ -3447,6 +3466,313 @@ fn unusable_ai_brief_reply_returns_retryable_error_while_missing_sources_skips()
             skipped,
             super::automation_runner::PreMeetingBriefRun::DoneNoOp
         );
+
+        runtime.shutdown().await.unwrap();
+    });
+}
+
+#[test]
+fn canceled_or_declined_event_during_brief_generation_leaves_zero_orphan_sessions_or_notes() {
+    use crate::meeting::ai::{AiServices, ProviderAdapter, ProviderEvent, Request};
+    use futures::StreamExt as _;
+
+    struct MutatingEventProvider {
+        runtime: RuntimeHandle,
+        sql: Option<(String, Vec<Value>)>,
+    }
+    impl ProviderAdapter for MutatingEventProvider {
+        fn stream(
+            &self,
+            _request: Request,
+        ) -> futures::future::BoxFuture<
+            'static,
+            desktop_runtime::Result<
+                futures::stream::BoxStream<'static, desktop_runtime::Result<ProviderEvent>>,
+            >,
+        > {
+            let runtime = self.runtime.clone();
+            let sql = self.sql.clone();
+            let reply = r#"{"opener":"Atomic brief","bullets":["Point one"]}"#;
+            Box::pin(async move {
+                if let Some((query, params)) = sql {
+                    execute(&runtime, &query, params).await;
+                }
+                Ok(futures::stream::iter(vec![Ok(ProviderEvent::Text(reply.to_owned()))]).boxed())
+            })
+        }
+    }
+
+    block_on(async {
+        let (_directory, runtime) = start().await;
+        execute(
+            &runtime,
+            "INSERT INTO app_settings(id,value_json) VALUES
+                ('automation_pre_meeting_brief_enabled','true'),
+                ('automation_pre_meeting_brief_config',?)",
+            vec![json!(
+                json!(r#"{"leadMinutes":30,"crmProvider":"none"}"#).to_string()
+            )],
+        )
+        .await;
+        execute(
+            &runtime,
+            "INSERT INTO humans(id,name,email) VALUES ('h-ada','Ada Lovelace','ada@acme.com')",
+            vec![],
+        )
+        .await;
+        execute(
+            &runtime,
+            "INSERT INTO sessions(id,title,started_at,created_at) VALUES ('sess-past','Past Sync','2026-10-01T10:00:00Z','2026-10-01T10:00:00Z')",
+            vec![],
+        )
+        .await;
+        execute(
+            &runtime,
+            "INSERT INTO session_documents(id,session_id,kind,body_format,body) VALUES ('doc-past','sess-past','summary','markdown','Agreed on Q4 plan')",
+            vec![],
+        )
+        .await;
+        execute(
+            &runtime,
+            "INSERT INTO session_participants(id,session_id,human_id,display_name,email,source) VALUES ('sp-past','sess-past','h-ada','Ada Lovelace','ada@acme.com','auto')",
+            vec![],
+        )
+        .await;
+        execute(
+            &runtime,
+            "INSERT INTO folders(id,path) VALUES ('f-sales','Sales')",
+            vec![],
+        )
+        .await;
+        execute(
+            &runtime,
+            "INSERT INTO app_settings(id,value_json) VALUES (?,?)",
+            vec![
+                json!(super::calendar_rules::RULES_ID),
+                json!(json!([{"series_id": "series-sales", "folder_path": "Sales"}]).to_string()),
+            ],
+        )
+        .await;
+
+        let now = chrono::Utc::now();
+        let start_15m = (now + chrono::Duration::minutes(15))
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let end_15m = (now + chrono::Duration::minutes(45))
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let start_40m = (now + chrono::Duration::minutes(40))
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let start_15m_ms = chrono::DateTime::parse_from_rfc3339(&start_15m)
+            .unwrap()
+            .timestamp_millis();
+
+        execute(
+            &runtime,
+            "INSERT INTO events(id,title,started_at,ended_at,is_all_day,recurrence_series_id,participants_json) VALUES
+                ('ev-canceled','Canceled Sync',?,?,0,'',?),
+                ('ev-declined','Declined Sync',?,?,0,'',?),
+                ('ev-rescheduled','Moved Sync',?,?,0,'',?),
+                ('ev-atomic-ok','Sales Weekly',?,?,0,'series-sales',?)",
+            vec![
+                json!(start_15m),
+                json!(end_15m),
+                json!(r#"[{"name":"Ada Lovelace","email":"ada@acme.com"}]"#),
+                json!(start_15m),
+                json!(end_15m),
+                json!(r#"[{"name":"Ada Lovelace","email":"ada@acme.com"}]"#),
+                json!(start_15m),
+                json!(end_15m),
+                json!(r#"[{"name":"Ada Lovelace","email":"ada@acme.com"}]"#),
+                json!(start_15m),
+                json!(end_15m),
+                json!(r#"[{"name":"Ada Lovelace","email":"ada@acme.com"}]"#),
+            ],
+        )
+        .await;
+
+        let make_ai = |rt: &RuntimeHandle, sql: Option<(String, Vec<Value>)>| {
+            let provider_rt = rt.clone();
+            Arc::new(
+                AiServices::new(
+                    rt.clone(),
+                    Arc::new(move |_| {
+                        let adapter: Arc<dyn ProviderAdapter> = Arc::new(MutatingEventProvider {
+                            runtime: provider_rt.clone(),
+                            sql: sql.clone(),
+                        });
+                        Box::pin(async move { Ok(adapter) })
+                    }),
+                    Arc::new(|_, _, _| Box::pin(async { Ok(json!({})) })),
+                    Arc::new(|_| false),
+                )
+                .unwrap(),
+            )
+        };
+
+        // 1. Event soft-deleted during generation commits ZERO sessions or documents.
+        let ai_canceled = make_ai(
+            &runtime,
+            Some((
+                "UPDATE events SET deleted_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = 'ev-canceled'".into(),
+                vec![],
+            )),
+        );
+        let canceled = super::automation_runner::run_pre_meeting_briefs_for_event(
+            &runtime,
+            ai_canceled,
+            "ev-canceled".into(),
+            None,
+            None,
+            15,
+            Some(start_15m_ms),
+            CancellationToken::new(),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+        assert_eq!(
+            canceled,
+            super::automation_runner::PreMeetingBriefRun::DoneNoOp
+        );
+        assert_eq!(
+            execute(
+                &runtime,
+                "SELECT id FROM sessions WHERE id <> 'sess-past'",
+                vec![]
+            )
+            .await
+            .len(),
+            0
+        );
+        assert_eq!(
+            execute(
+                &runtime,
+                "SELECT id FROM session_documents WHERE id <> 'doc-past'",
+                vec![],
+            )
+            .await
+            .len(),
+            0
+        );
+
+        // 2. Event marked declined during generation commits ZERO sessions or documents.
+        let ai_declined = make_ai(
+            &runtime,
+            Some((
+                "UPDATE events SET attendance_json = ? WHERE id = 'ev-declined'".into(),
+                vec![json!(json!({"self_status": "declined"}).to_string())],
+            )),
+        );
+        let declined = super::automation_runner::run_pre_meeting_briefs_for_event(
+            &runtime,
+            ai_declined,
+            "ev-declined".into(),
+            None,
+            None,
+            15,
+            Some(start_15m_ms),
+            CancellationToken::new(),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+        assert_eq!(
+            declined,
+            super::automation_runner::PreMeetingBriefRun::DoneNoOp
+        );
+        assert_eq!(
+            execute(
+                &runtime,
+                "SELECT id FROM sessions WHERE id <> 'sess-past'",
+                vec![]
+            )
+            .await
+            .len(),
+            0
+        );
+
+        // 3. Event rescheduled during generation returns RetryLater and commits ZERO sessions or documents.
+        let ai_rescheduled = make_ai(
+            &runtime,
+            Some((
+                "UPDATE events SET started_at = ? WHERE id = 'ev-rescheduled'".into(),
+                vec![json!(start_40m)],
+            )),
+        );
+        let rescheduled = super::automation_runner::run_pre_meeting_briefs_for_event(
+            &runtime,
+            ai_rescheduled,
+            "ev-rescheduled".into(),
+            None,
+            None,
+            15,
+            Some(start_15m_ms),
+            CancellationToken::new(),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+        assert_eq!(
+            rescheduled,
+            super::automation_runner::PreMeetingBriefRun::RetryLater
+        );
+        assert_eq!(
+            execute(
+                &runtime,
+                "SELECT id FROM sessions WHERE id <> 'sess-past'",
+                vec![]
+            )
+            .await
+            .len(),
+            0
+        );
+
+        // 4. Valid event atomically creates the session with brief body, series folder, and participants.
+        let ai_ok = make_ai(&runtime, None);
+        let written = super::automation_runner::run_pre_meeting_briefs_for_event(
+            &runtime,
+            ai_ok,
+            "ev-atomic-ok".into(),
+            None,
+            None,
+            15,
+            Some(start_15m_ms),
+            CancellationToken::new(),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+        assert_eq!(
+            written,
+            super::automation_runner::PreMeetingBriefRun::Written
+        );
+        let created = execute(
+            &runtime,
+            "SELECT s.id, s.folder_path, d.body
+             FROM sessions s JOIN session_documents d ON d.session_id = s.id
+             WHERE s.event_id = 'ev-atomic-ok' AND d.kind = 'note'",
+            vec![],
+        )
+        .await;
+        assert_eq!(created.len(), 1);
+        assert_eq!(created[0]["folder_path"], "Sales");
+        assert!(
+            created[0]["body"]
+                .as_str()
+                .unwrap()
+                .contains("Atomic brief")
+        );
+        let participants = execute(
+            &runtime,
+            "SELECT email FROM session_participants WHERE session_id = ?",
+            vec![created[0]["id"].clone()],
+        )
+        .await;
+        assert_eq!(participants.len(), 1);
+        assert_eq!(participants[0]["email"], "ada@acme.com");
 
         runtime.shutdown().await.unwrap();
     });
