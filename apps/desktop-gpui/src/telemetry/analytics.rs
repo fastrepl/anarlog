@@ -840,6 +840,75 @@ mod tests {
     }
 
     #[test]
+    fn events_tracked_right_after_share_usage_data_is_turned_off_are_not_sent() {
+        let _consent = super::super::CONSENT_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let rt = runtime();
+        let server = rt.block_on(MockServer::start());
+        rt.block_on(async {
+            Mock::given(method("POST"))
+                .and(path("/i/v0/e/"))
+                .respond_with(ResponseTemplate::new(200))
+                .mount(&server)
+                .await;
+        });
+        let client = AnalyticsClientBuilder::default()
+            .with_posthog_endpoint("phc_test", server.uri())
+            .build();
+        let core = AnalyticsCore::new(
+            client,
+            rt.handle().clone(),
+            None,
+            Box::new(super::super::telemetry_enabled),
+        );
+        let dir = tempfile::tempdir().unwrap();
+        futures::executor::block_on(async {
+            let (settings, ready) =
+                desktop_runtime::RuntimeHandle::start(desktop_runtime::Profile {
+                    database: dir.path().join("library.sqlite"),
+                })
+                .unwrap();
+            ready.receive().await.unwrap();
+            let watch = crate::product::settings::watch(&settings)
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+            let snapshot =
+                crate::product::settings::decode(&watch.snapshots.borrow().rows).unwrap();
+            let (telemetry, crash) = super::super::consent_from_settings(&snapshot);
+            super::super::set_telemetry_enabled(telemetry);
+            super::super::set_crash_reporting_enabled(crash);
+            assert!(core.track("before_opt_out".into(), &[]));
+
+            let saved = crate::product::settings::save(
+                &settings,
+                "telemetry_consent".into(),
+                snapshot["telemetry_consent"].clone(),
+                json!(false),
+            )
+            .unwrap();
+            assert!(!core.track("right_after_opt_out".into(), &[]));
+            assert_eq!(saved.receive().await.unwrap().value, json!(false));
+            assert!(!core.track("after_opt_out_is_stored".into(), &[]));
+            watch.unsubscribe().await.unwrap();
+            settings.shutdown().await.unwrap();
+        });
+        assert!(core.flush(Duration::from_secs(5)));
+        let events: Vec<String> = rt
+            .block_on(server.received_requests())
+            .unwrap()
+            .iter()
+            .map(|request| {
+                let body: Value = serde_json::from_slice(&request.body).unwrap();
+                body["event"].as_str().unwrap_or_default().to_owned()
+            })
+            .collect();
+        assert_eq!(events, ["before_opt_out"]);
+    }
+
+    #[test]
     fn track_set_properties_and_legacy_alias_deliver_and_flush_cleanly() {
         let rt = runtime();
         let server = rt.block_on(MockServer::start());

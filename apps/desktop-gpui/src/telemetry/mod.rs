@@ -26,6 +26,28 @@ pub fn set_crash_reporting_enabled(enabled: bool) {
     CRASH_REPORTING_ENABLED.store(enabled, Ordering::SeqCst);
 }
 
+/// Applies a consent revocation as its setting is written rather than when the settings watch
+/// reports it, so nothing is sent in between. Error reports follow usage data until set on
+/// their own, so both stop; the next settings snapshot re-applies the stored pair, including
+/// after a failed write.
+pub fn revoke_consent(key: &str, value: &Value) {
+    if *value != Value::Bool(false) {
+        return;
+    }
+    match key {
+        "telemetry_consent" => {
+            set_telemetry_enabled(false);
+            set_crash_reporting_enabled(false);
+        }
+        "crash_reporting_consent" => set_crash_reporting_enabled(false),
+        _ => {}
+    }
+}
+
+/// Serializes tests that flip the process-wide consent flags or the global Sentry client.
+#[cfg(test)]
+static CONSENT_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub fn telemetry_enabled() -> bool {
     TELEMETRY_ENABLED.load(Ordering::SeqCst)
 }
