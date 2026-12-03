@@ -7060,6 +7060,58 @@ async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
         anlg_listener2_core::BatchProvider::OpenAI
     ));
 
+    for (provider, model, expected_base, expected_mode, expected_adapter) in [
+        (
+            "elevenlabs",
+            "scribe_v3",
+            "https://api.elevenlabs.io",
+            anlg_listener_core::TranscriptionMode::Batch,
+            owhisper_client::AdapterKind::ElevenLabs,
+        ),
+        (
+            "elevenlabs",
+            "scribe_v3_live",
+            "https://api.elevenlabs.io",
+            anlg_listener_core::TranscriptionMode::Live,
+            owhisper_client::AdapterKind::ElevenLabs,
+        ),
+        (
+            "assemblyai",
+            "assemblyai-stt-3-7",
+            "https://api.assemblyai.com",
+            anlg_listener_core::TranscriptionMode::Batch,
+            owhisper_client::AdapterKind::AssemblyAI,
+        ),
+        (
+            "assemblyai",
+            "assemblyai-stt-3-7-realtime",
+            "https://api.assemblyai.com",
+            anlg_listener_core::TranscriptionMode::Live,
+            owhisper_client::AdapterKind::AssemblyAI,
+        ),
+    ] {
+        fixture
+            .setting("current_stt_provider", json!(provider))
+            .await;
+        fixture.setting("current_stt_model", json!(model)).await;
+        let capture = services.capture(fixture.session.clone()).await.unwrap();
+        assert_eq!(capture.params.base_url, expected_base, "{provider}/{model}");
+        assert_eq!(
+            capture.params.transcription_mode, expected_mode,
+            "{provider}/{model}"
+        );
+        let batch = services
+            .batch(fixture.session.clone(), PathBuf::from("meeting.wav"))
+            .await
+            .unwrap();
+        assert_eq!(
+            batch.provider.to_adapter_kind(),
+            Some(expected_adapter),
+            "{provider}/{model}"
+        );
+        assert_eq!(batch.model.as_deref(), Some(model));
+    }
+
     // 3. On-device Soniqo streaming (both explicit provider and legacy "anarlog" provider)
     let expected_soniqo_live = if anlg_transcribe_soniqo::SoniqoModel::ParakeetStreaming
         .supports_live_on_current_platform()

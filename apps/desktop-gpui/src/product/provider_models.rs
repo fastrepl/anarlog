@@ -1594,6 +1594,8 @@ mod tests {
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
                 { "model_id": "eleven_multilingual_v2", "can_do_text_to_speech": true },
                 { "model_id": "eleven_english_sts_v2", "can_do_text_to_speech": false },
+                { "model_id": "scribe_v3", "can_do_text_to_speech": false },
+                { "model_id": "scribe_v3_live" },
                 { "model_id": "scribe_v2", "can_do_text_to_speech": false },
                 { "model_id": "scribe_v2_realtime" }
             ])))
@@ -1622,19 +1624,36 @@ mod tests {
             .collect::<Vec<_>>(),
             vec!["nova-3-general"]
         );
+        let elevenlabs = fetch_models(
+            ProviderKind::Stt,
+            "elevenlabs",
+            &server.uri(),
+            Some("xi-key"),
+            None,
+        )
+        .await;
         assert_eq!(
-            fetch_models(
-                ProviderKind::Stt,
-                "elevenlabs",
-                &server.uri(),
-                Some("xi-key"),
-                None,
-            )
-            .await
-            .into_iter()
-            .map(|m| m.id)
-            .collect::<Vec<_>>(),
-            vec!["scribe_v2", "scribe_v2_realtime"]
+            elevenlabs
+                .iter()
+                .map(|m| (m.id.as_str(), m.label.as_str()))
+                .collect::<Vec<_>>(),
+            vec![
+                ("scribe_v3", "Scribe v3"),
+                ("scribe_v3_live", "Scribe v3 Live"),
+                ("scribe_v2", "Scribe V2"),
+                ("scribe_v2_realtime", "Scribe V2 Realtime"),
+            ]
+        );
+        assert_eq!(
+            fallback_models(ProviderKind::Stt, "assemblyai")
+                .iter()
+                .take(2)
+                .map(|m| (m.id.as_str(), m.label.as_str()))
+                .collect::<Vec<_>>(),
+            vec![
+                ("assemblyai-stt-3-7", "STT 3.7"),
+                ("assemblyai-stt-3-7-realtime", "STT 3.7 Realtime"),
+            ]
         );
         assert_eq!(
             fetch_models(

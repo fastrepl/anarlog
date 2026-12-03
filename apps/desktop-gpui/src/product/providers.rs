@@ -4790,7 +4790,7 @@ mod tests {
         );
         assert_eq!(
             fixture.setting("current_stt_model").unwrap(),
-            "universal-3-5-pro"
+            "assemblyai-stt-3-7"
         );
         // Picking the saved provider again before another pick's save finishes keeps it.
         fixture.view.update(cx, |view, cx| {
