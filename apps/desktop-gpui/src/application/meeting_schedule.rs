@@ -233,7 +233,9 @@ impl ApplicationView {
                     .iter()
                     .map(brief_schedule::BriefMeeting::from_row)
                     .collect();
-                this.schedule.brief_scheduler.replace(meetings);
+                if this.schedule.brief_scheduler.replace(meetings) {
+                    this.schedule.brief_epoch = this.schedule.brief_epoch.wrapping_add(1);
+                }
                 this.refresh_brief_schedule(cx);
             },
         ));

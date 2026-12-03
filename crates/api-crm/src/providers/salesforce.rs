@@ -5,12 +5,14 @@ use serde_json::{Value, json};
 
 use crate::contacts::{
     CrmContact, CrmContactContext, CrmContactQuery, CrmDeal, CrmLoggedNote, CrmNote, CrmNoteInput,
-    contact_matches, resolve_writeback_contact,
+    NameWritebackCollector, WritebackMatchError, contact_matches, is_email_query,
+    resolve_writeback_contact,
 };
 use crate::error::{CrmError, Result};
 
 use super::{
-    CrmProvider, date_prefix, keep_optional_result, map_writeback_error, send_json, truncate_chars,
+    CrmProvider, MAX_WRITEBACK_PAGES, date_prefix, keep_optional_result, map_writeback_error,
+    send_json, truncate_chars,
 };
 
 const FIELDS: &str = "Id, Name, Email, Phone, Title, AccountId, Account.Name";
@@ -26,6 +28,18 @@ pub const PROVIDER: CrmProvider = CrmProvider {
 
 fn soql_escape(value: &str) -> String {
     value.replace('\\', "\\\\").replace('\'', "\\'")
+}
+
+fn soql_like_escape(value: &str) -> String {
+    soql_escape(value).replace('%', "\\%").replace('_', "\\_")
+}
+
+fn writeback_name_condition(name: &str) -> Option<String> {
+    let tokens: Vec<String> = name.split_whitespace().map(soql_like_escape).collect();
+    if tokens.is_empty() {
+        return None;
+    }
+    Some(format!("Name LIKE '%{}%'", tokens.join("%")))
 }
 
 async fn run_soql(proxy: &OwnedNangoProxy, soql: &str) -> Result<Vec<Value>> {
@@ -186,6 +200,71 @@ fn context(
     })
 }
 
+async fn resolve_name_writeback(
+    proxy: &OwnedNangoProxy,
+    query: &CrmContactQuery,
+) -> Result<(CrmContact, Option<String>)> {
+    let Some(mut collector) = NameWritebackCollector::new(query) else {
+        return Err(map_writeback_error(
+            "Salesforce",
+            WritebackMatchError::NotFound,
+        ));
+    };
+    let Some(condition) = query.name.as_deref().and_then(writeback_name_condition) else {
+        return Err(map_writeback_error(
+            "Salesforce",
+            WritebackMatchError::NotFound,
+        ));
+    };
+
+    let soql = format!("SELECT {FIELDS} FROM Contact WHERE {condition}");
+    let mut next_path = format!(
+        "/services/data/v65.0/query?q={}",
+        urlencoding::encode(&soql)
+    );
+    let mut has_more = false;
+
+    for _ in 0..MAX_WRITEBACK_PAGES {
+        let builder = proxy
+            .get(&next_path)
+            .map_err(|e| CrmError::Provider(e.to_string()))?;
+        let body = send_json(builder).await?;
+        let records: Vec<(CrmContact, Option<String>)> = body["records"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|record| (contact_from_record(record), text(record, "AccountId")))
+            .collect();
+        collector.push_page(records, |(c, _)| c);
+        if collector.is_ambiguous() {
+            has_more = false;
+            break;
+        }
+        let next_records_url = body
+            .get("nextRecordsUrl")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|url| !url.is_empty());
+        let done = body.get("done").and_then(Value::as_bool);
+        let page_has_more = done == Some(false) || next_records_url.is_some();
+        if !page_has_more {
+            has_more = false;
+            break;
+        }
+        has_more = true;
+        match next_records_url {
+            Some(url) if url.starts_with("/services/data/") => {
+                next_path = url.to_string();
+            }
+            _ => break,
+        }
+    }
+
+    collector
+        .finish(has_more)
+        .map_err(|err| map_writeback_error("Salesforce", err))
+}
+
 fn log_note(
     http: OwnedNangoHttpClient,
     input: CrmNoteInput,
@@ -200,10 +279,13 @@ fn log_note(
         {
             Some(id) => (id.to_string(), None, None),
             None => {
-                let records = search_records(&proxy, &input.query, 10).await?;
-                let (contact, account_id) =
+                let (contact, account_id) = if is_email_query(&input.query) {
+                    let records = search_records(&proxy, &input.query, 10).await?;
                     resolve_writeback_contact(records, &input.query, |(c, _)| c)
-                        .map_err(|err| map_writeback_error("Salesforce", err))?;
+                        .map_err(|err| map_writeback_error("Salesforce", err))?
+                } else {
+                    resolve_name_writeback(&proxy, &input.query).await?
+                };
                 let id = contact.id.ok_or_else(|| {
                     CrmError::NotFound("no matching Salesforce contact found".to_string())
                 })?;

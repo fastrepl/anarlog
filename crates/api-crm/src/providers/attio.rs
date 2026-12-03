@@ -5,11 +5,15 @@ use serde_json::{Map, Value, json};
 
 use crate::contacts::{
     CrmContact, CrmContactContext, CrmContactQuery, CrmDeal, CrmLoggedNote, CrmNote, CrmNoteInput,
-    matching_contacts, resolve_writeback_contact,
+    NameWritebackCollector, WritebackMatchError, is_email_query, matching_contacts,
+    resolve_writeback_contact,
 };
 use crate::error::{CrmError, Result};
 
-use super::{CrmProvider, keep_optional_result, map_writeback_error, send_json, truncate_chars};
+use super::{
+    CrmProvider, MAX_WRITEBACK_PAGES, WRITEBACK_PAGE_SIZE, keep_optional_result,
+    map_writeback_error, send_json, truncate_chars,
+};
 
 pub const PROVIDER: CrmProvider = CrmProvider {
     id: "attio",
@@ -223,6 +227,82 @@ fn context(
     })
 }
 
+fn writeback_name_filter(name: &str) -> Option<Value> {
+    let tokens: Vec<&str> = name.split_whitespace().collect();
+    match tokens.as_slice() {
+        [] => None,
+        [single] => Some(json!({
+            "name": {
+                "full_name": { "$contains": single },
+            },
+        })),
+        many => Some(json!({
+            "$and": many
+                .iter()
+                .map(|token| json!({
+                    "name": {
+                        "full_name": { "$contains": token },
+                    },
+                }))
+                .collect::<Vec<_>>(),
+        })),
+    }
+}
+
+async fn resolve_name_writeback(
+    proxy: &OwnedNangoProxy,
+    query: &CrmContactQuery,
+) -> Result<CrmContact> {
+    let Some(mut collector) = NameWritebackCollector::new(query) else {
+        return Err(map_writeback_error("Attio", WritebackMatchError::NotFound));
+    };
+    let Some(filter) = query.name.as_deref().and_then(writeback_name_filter) else {
+        return Err(map_writeback_error("Attio", WritebackMatchError::NotFound));
+    };
+
+    let mut offset = 0usize;
+    let mut has_more = false;
+    for _ in 0..MAX_WRITEBACK_PAGES {
+        let mut body = json!({
+            "filter": filter,
+            "limit": WRITEBACK_PAGE_SIZE,
+        });
+        if offset > 0 {
+            body["offset"] = json!(offset);
+        }
+        let builder = proxy
+            .post(
+                "/v2/objects/people/records/query",
+                serde_json::to_vec(&body).map_err(|e| CrmError::Internal(e.to_string()))?,
+                "application/json",
+            )
+            .map_err(|e| CrmError::Provider(e.to_string()))?;
+        let payload = send_json(builder).await?;
+        let raw_records = payload.get("data").and_then(Value::as_array);
+        let raw_len = raw_records.map_or(0, Vec::len);
+        let contacts: Vec<CrmContact> = raw_records
+            .into_iter()
+            .flatten()
+            .filter_map(|record| contact_from_record(record, None))
+            .collect();
+        collector.push_page(contacts, |c| c);
+        if collector.is_ambiguous() {
+            has_more = false;
+            break;
+        }
+        if raw_len < WRITEBACK_PAGE_SIZE {
+            has_more = false;
+            break;
+        }
+        has_more = true;
+        offset += raw_len;
+    }
+
+    collector
+        .finish(has_more)
+        .map_err(|err| map_writeback_error("Attio", err))
+}
+
 fn log_note(
     http: OwnedNangoHttpClient,
     input: CrmNoteInput,
@@ -237,9 +317,13 @@ fn log_note(
         {
             Some(id) => (id.to_string(), None),
             None => {
-                let candidates = search_with_proxy(&proxy, &input.query, 10).await?;
-                let contact = resolve_writeback_contact(candidates, &input.query, |c| c)
-                    .map_err(|err| map_writeback_error("Attio", err))?;
+                let contact = if is_email_query(&input.query) {
+                    let candidates = search_with_proxy(&proxy, &input.query, 10).await?;
+                    resolve_writeback_contact(candidates, &input.query, |c| c)
+                        .map_err(|err| map_writeback_error("Attio", err))?
+                } else {
+                    resolve_name_writeback(&proxy, &input.query).await?
+                };
                 let id = contact.id.ok_or_else(|| {
                     CrmError::NotFound("no matching Attio person found".to_string())
                 })?;

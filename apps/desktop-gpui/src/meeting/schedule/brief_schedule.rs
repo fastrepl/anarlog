@@ -66,7 +66,7 @@ impl BriefMeeting {
             .map(|time| time.timestamp_millis())
     }
 
-    fn eligible(&self) -> bool {
+    pub fn eligible(&self) -> bool {
         !self.id.is_empty() && !self.ignored && !self.declined && self.has_attendees
     }
 
@@ -92,12 +92,31 @@ pub struct BriefScheduler {
 }
 
 impl BriefScheduler {
-    pub fn replace(&mut self, meetings: Vec<BriefMeeting>) {
+    /// Replaces the tracked meetings, clearing unwritten skip/retry guards for any meeting whose
+    /// scheduled start time changed. Returns `true` when at least one meeting's start time moved.
+    pub fn replace(&mut self, meetings: Vec<BriefMeeting>) -> bool {
+        let previous_starts: HashMap<Arc<str>, Arc<str>> = self
+            .meetings
+            .iter()
+            .map(|meeting| (meeting.id.clone(), meeting.started_at.clone()))
+            .collect();
         let live: HashSet<Arc<str>> = meetings.iter().map(|meeting| meeting.id.clone()).collect();
         self.written.retain(|id| live.contains(id));
         self.skipped.retain(|id| live.contains(id));
         self.retry_after.retain(|id, _| live.contains(id));
+        let mut rescheduled = false;
+        for meeting in &meetings {
+            if previous_starts
+                .get(&meeting.id)
+                .is_some_and(|prev| prev != &meeting.started_at)
+            {
+                self.skipped.remove(&meeting.id);
+                self.retry_after.remove(&meeting.id);
+                rescheduled = true;
+            }
+        }
         self.meetings = meetings;
+        rescheduled
     }
 
     pub fn select_due(&self, now_ms: i64, lead_minutes: u32) -> Vec<BriefMeeting> {

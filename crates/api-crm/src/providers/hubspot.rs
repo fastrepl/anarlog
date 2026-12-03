@@ -5,13 +5,14 @@ use serde_json::{Value, json};
 
 use crate::contacts::{
     CrmContact, CrmContactContext, CrmContactQuery, CrmDeal, CrmLoggedNote, CrmNote, CrmNoteInput,
-    matching_contacts, resolve_writeback_contact,
+    NameWritebackCollector, WritebackMatchError, is_email_query, matching_contacts,
+    normalized_name_query, resolve_writeback_contact,
 };
 use crate::error::{CrmError, Result};
 
 use super::{
-    CrmProvider, format_note_text, keep_optional_result, map_writeback_error, send_json,
-    strip_html_tags, truncate_chars, unix_millis_string,
+    CrmProvider, MAX_WRITEBACK_PAGES, WRITEBACK_PAGE_SIZE, format_note_text, keep_optional_result,
+    map_writeback_error, send_json, strip_html_tags, truncate_chars, unix_millis_string,
 };
 
 const PROPERTIES: &[&str] = &[
@@ -226,6 +227,86 @@ fn context(
     })
 }
 
+async fn resolve_name_writeback(
+    proxy: &OwnedNangoProxy,
+    query: &CrmContactQuery,
+) -> Result<CrmContact> {
+    let Some(mut collector) = NameWritebackCollector::new(query) else {
+        return Err(map_writeback_error(
+            "HubSpot",
+            WritebackMatchError::NotFound,
+        ));
+    };
+    let Some(search_term) = normalized_name_query(query) else {
+        return Err(map_writeback_error(
+            "HubSpot",
+            WritebackMatchError::NotFound,
+        ));
+    };
+
+    let mut after: Option<String> = None;
+    let mut scanned = 0usize;
+    let mut has_more = false;
+    for _ in 0..MAX_WRITEBACK_PAGES {
+        let mut body = json!({
+            "properties": PROPERTIES,
+            "limit": WRITEBACK_PAGE_SIZE,
+            "query": search_term,
+        });
+        if let Some(ref cursor) = after {
+            body["after"] = json!(cursor);
+        }
+        let builder = proxy
+            .post(
+                "/crm/v3/objects/contacts/search",
+                serde_json::to_vec(&body).map_err(|e| CrmError::Internal(e.to_string()))?,
+                "application/json",
+            )
+            .map_err(|e| CrmError::Provider(e.to_string()))?;
+        let payload = send_json(builder).await?;
+        let raw_results = payload.get("results").and_then(Value::as_array);
+        let raw_len = raw_results.map_or(0, Vec::len);
+        scanned += raw_len;
+        let contacts: Vec<CrmContact> = raw_results
+            .into_iter()
+            .flatten()
+            .filter_map(contact_from_result)
+            .collect();
+        collector.push_page(contacts, |c| c);
+        if collector.is_ambiguous() {
+            has_more = false;
+            break;
+        }
+        let next_after = payload.pointer("/paging/next/after").and_then(|v| {
+            v.as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .or_else(|| v.as_i64().map(|n| n.to_string()))
+        });
+        let total = payload.get("total").and_then(Value::as_u64);
+        if let Some(cursor) = next_after {
+            has_more = true;
+            if after.as_deref() == Some(cursor.as_str()) {
+                break;
+            }
+            after = Some(cursor);
+        } else if total.is_some_and(|t| (scanned as u64) < t)
+            || (total.is_none() && raw_len >= WRITEBACK_PAGE_SIZE)
+        {
+            has_more = true;
+            break;
+        } else {
+            has_more = false;
+            break;
+        }
+    }
+
+    collector
+        .finish(has_more)
+        .map_err(|err| map_writeback_error("HubSpot", err))
+}
+
 fn log_note(
     http: OwnedNangoHttpClient,
     input: CrmNoteInput,
@@ -240,9 +321,13 @@ fn log_note(
         {
             Some(id) => (id.to_string(), None),
             None => {
-                let candidates = search_with_proxy(&proxy, &input.query, 10).await?;
-                let contact = resolve_writeback_contact(candidates, &input.query, |c| c)
-                    .map_err(|err| map_writeback_error("HubSpot", err))?;
+                let contact = if is_email_query(&input.query) {
+                    let candidates = search_with_proxy(&proxy, &input.query, 10).await?;
+                    resolve_writeback_contact(candidates, &input.query, |c| c)
+                        .map_err(|err| map_writeback_error("HubSpot", err))?
+                } else {
+                    resolve_name_writeback(&proxy, &input.query).await?
+                };
                 let id = contact.id.ok_or_else(|| {
                     CrmError::NotFound("no matching HubSpot contact found".to_string())
                 })?;

@@ -2016,7 +2016,11 @@ fn scheduled_brief_isolates_shared_provider_event_ids_across_calendars_and_prefe
             .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
         let end_10m = (now + chrono::Duration::minutes(40))
             .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-        let start_ms = Some((now + chrono::Duration::minutes(10)).timestamp_millis());
+        let start_ms = Some(
+            chrono::DateTime::parse_from_rfc3339(&start_10m)
+                .unwrap()
+                .timestamp_millis(),
+        );
 
         // Past meeting note with Ada so both upcoming meetings have local brief context.
         execute(
@@ -2282,7 +2286,11 @@ fn multi_step_brief_workflow_uses_max_lead_and_merges_all_step_crm_sources() {
             .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
         let end_20m = (now + chrono::Duration::minutes(50))
             .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-        let start_ms = Some((now + chrono::Duration::minutes(20)).timestamp_millis());
+        let start_ms = Some(
+            chrono::DateTime::parse_from_rfc3339(&start_20m)
+                .unwrap()
+                .timestamp_millis(),
+        );
         execute(
             &runtime,
             "INSERT INTO events(id,title,started_at,ended_at,is_all_day,participants_json) VALUES
@@ -2582,6 +2590,862 @@ fn crm_update_skips_ambiguous_attendee_and_updates_remaining_contacts() {
         assert!(
             other_409_messages[0].contains("HTTP 409"),
             "{other_409_messages:?}"
+        );
+
+        runtime.shutdown().await.unwrap();
+    });
+}
+
+#[test]
+fn crm_update_pre_dispatch_token_failure_releases_reservation_while_post_dispatch_error_retains_it()
+{
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    block_on(async {
+        let (_directory, runtime) = start().await;
+        execute(
+            &runtime,
+            "INSERT INTO humans(id,name) VALUES ('h1','Ada Lovelace'),('h2','Grace Hopper')",
+            vec![],
+        )
+        .await;
+        execute(
+            &runtime,
+            "INSERT INTO app_settings(id,value_json) VALUES
+                ('automation_crm_update_enabled','true'),
+                ('automation_crm_update_target',?)",
+            vec![json!(
+                json!(r#"{"id":"hubspot","name":"HubSpot"}"#).to_string()
+            )],
+        )
+        .await;
+        let connections = json!({
+            "connections": [{"integration_id": "hubspot", "connection_id": "hs-conn-1", "status": "connected"}]
+        });
+
+        // 1. Starter: token lease succeeds for `/nango/connections` then fails BEFORE first POST.
+        // Reservation must be released so a retry with a valid token succeeds.
+        let starter_session = note_with_summary(&runtime).await;
+        execute(
+            &runtime,
+            "INSERT INTO session_participants(id,session_id,human_id,display_name,email,source) VALUES
+                ('sp-tok-1',?,'h1','Ada Lovelace','ada@acme.com','auto')",
+            vec![json!(starter_session.0)],
+        )
+        .await;
+        let (address, worker) =
+            provider_fixture(vec![("/nango/connections", 200, connections.clone())]);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let calls_hook = calls.clone();
+        let flaky_client = super::automation_runner::AutomationClient::with_token_provider(
+            &address,
+            Arc::new(move || {
+                let n = calls_hook.fetch_add(1, Ordering::SeqCst);
+                Box::pin(async move {
+                    if n == 0 {
+                        Ok(Arc::<str>::from("fixture-token"))
+                    } else {
+                        Err(desktop_runtime::ServiceError::Failed(
+                            "Token lease failed".into(),
+                        ))
+                    }
+                })
+            }),
+            "me@anarlog.com".into(),
+        )
+        .unwrap();
+        let failed = super::automation_runner::run_starters(
+            &runtime,
+            super::automation_runner::Trigger::NoteEnhanced,
+            starter_session.clone(),
+            Some(flaky_client),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+        worker.join().unwrap();
+        assert!(failed[0].contains("Token lease failed"), "{failed:?}");
+
+        let (address, worker) = provider_fixture(vec![
+            ("/nango/connections", 200, connections.clone()),
+            (
+                "/crm/log-note",
+                200,
+                json!({"contactId": "c-101", "noteId": "n-1"}),
+            ),
+        ]);
+        let healthy_client = super::automation_runner::AutomationClient::new(
+            &address,
+            "fixture-token".into(),
+            "me@anarlog.com".into(),
+        )
+        .unwrap();
+        let retried = super::automation_runner::run_starters(
+            &runtime,
+            super::automation_runner::Trigger::NoteEnhanced,
+            starter_session,
+            Some(healthy_client),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+        worker.join().unwrap();
+        assert_eq!(retried, ["Logged note in HubSpot"]);
+
+        // 2. Workflow (step 0 = crm_update): pre-dispatch token failure releases `processedSessionIds`.
+        let workflows = json!([{
+            "id": "wf-crm-first",
+            "name": "CRM First",
+            "enabled": true,
+            "trigger": "note_enhanced",
+            "steps": [{
+                "id": "step-crm",
+                "type": "crm_update",
+                "target": {"id": "hubspot", "name": "HubSpot"}
+            }]
+        }]);
+        execute(
+            &runtime,
+            "INSERT OR REPLACE INTO app_settings(id, value_json) VALUES ('automation_workflows', ?)",
+            vec![json!(json!(workflows.to_string()).to_string())],
+        )
+        .await;
+        let wf_session = runtime
+            .create_note("Workflow Token Test".into())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+            .summary
+            .id;
+        execute(
+            &runtime,
+            "INSERT INTO session_documents(id,session_id,kind,body_format,body) VALUES ('sum-wf-tok',?,'summary','markdown','Summary text')",
+            vec![json!(wf_session.0)],
+        )
+        .await;
+        execute(
+            &runtime,
+            "INSERT INTO session_participants(id,session_id,human_id,display_name,email,source) VALUES
+                ('sp-wf-tok',?,'h1','Ada Lovelace','ada@acme.com','auto')",
+            vec![json!(wf_session.0)],
+        )
+        .await;
+        let (address, worker) =
+            provider_fixture(vec![("/nango/connections", 200, connections.clone())]);
+        let wf_calls = Arc::new(AtomicUsize::new(0));
+        let wf_calls_hook = wf_calls.clone();
+        let wf_flaky = super::automation_runner::AutomationClient::with_token_provider(
+            &address,
+            Arc::new(move || {
+                let n = wf_calls_hook.fetch_add(1, Ordering::SeqCst);
+                Box::pin(async move {
+                    if n == 0 {
+                        Ok(Arc::<str>::from("fixture-token"))
+                    } else {
+                        Err(desktop_runtime::ServiceError::Failed(
+                            "Token lease failed".into(),
+                        ))
+                    }
+                })
+            }),
+            "me@anarlog.com".into(),
+        )
+        .unwrap();
+        let wf_err = super::automation_runner::run(
+            &runtime,
+            "wf-crm-first".into(),
+            wf_session.clone(),
+            Some(wf_flaky),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap_err();
+        worker.join().unwrap();
+        assert!(wf_err.to_string().contains("Token lease failed"));
+
+        let (address, worker) = provider_fixture(vec![
+            ("/nango/connections", 200, connections.clone()),
+            (
+                "/crm/log-note",
+                200,
+                json!({"contactId": "c-101", "noteId": "n-2"}),
+            ),
+        ]);
+        let wf_healthy = super::automation_runner::AutomationClient::new(
+            &address,
+            "fixture-token".into(),
+            "me@anarlog.com".into(),
+        )
+        .unwrap();
+        let wf_ok = super::automation_runner::run(
+            &runtime,
+            "wf-crm-first".into(),
+            wf_session,
+            Some(wf_healthy),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+        worker.join().unwrap();
+        assert_eq!(wf_ok, "Logged note in HubSpot");
+
+        // 3. Error AFTER POST dispatch (HTTP 500) retains starter reservation (unknown write outcome).
+        let dispatched_session = runtime
+            .create_note("Post-dispatch 500".into())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+            .summary
+            .id;
+        execute(
+            &runtime,
+            "INSERT INTO session_documents(id,session_id,kind,body_format,body) VALUES ('sum-500',?,'summary','markdown','Summary text')",
+            vec![json!(dispatched_session.0)],
+        )
+        .await;
+        execute(
+            &runtime,
+            "INSERT INTO session_participants(id,session_id,human_id,display_name,email,source) VALUES
+                ('sp-500',?,'h1','Ada Lovelace','ada@acme.com','auto')",
+            vec![json!(dispatched_session.0)],
+        )
+        .await;
+        let (address, worker) = provider_fixture(vec![
+            ("/nango/connections", 200, connections.clone()),
+            (
+                "/crm/log-note",
+                500,
+                json!({"error": {"code": "internal_server_error"}}),
+            ),
+        ]);
+        let client_500 = super::automation_runner::AutomationClient::new(
+            &address,
+            "fixture-token".into(),
+            "me@anarlog.com".into(),
+        )
+        .unwrap();
+        let err_500 = super::automation_runner::run_starters(
+            &runtime,
+            super::automation_runner::Trigger::NoteEnhanced,
+            dispatched_session.clone(),
+            Some(client_500),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+        worker.join().unwrap();
+        assert!(err_500[0].contains("HTTP 500"), "{err_500:?}");
+        let replay_500 = super::automation_runner::run_starters(
+            &runtime,
+            super::automation_runner::Trigger::NoteEnhanced,
+            dispatched_session,
+            None,
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+        assert!(
+            replay_500.is_empty(),
+            "post-dispatch 500 must retain reservation"
+        );
+
+        // 4. Token failure AFTER an earlier attendee write succeeded retains reservation.
+        let partial_session = runtime
+            .create_note("Partial then token fail".into())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+            .summary
+            .id;
+        execute(
+            &runtime,
+            "INSERT INTO session_documents(id,session_id,kind,body_format,body) VALUES ('sum-part-tok',?,'summary','markdown','Summary text')",
+            vec![json!(partial_session.0)],
+        )
+        .await;
+        execute(
+            &runtime,
+            "INSERT INTO session_participants(id,session_id,human_id,display_name,email,source) VALUES
+                ('sp-pt-1',?,'h1','Ada Lovelace','ada@acme.com','auto'),
+                ('sp-pt-2',?,'h2','Grace Hopper','grace@acme.com','auto')",
+            vec![json!(partial_session.0), json!(partial_session.0)],
+        )
+        .await;
+        let (address, worker) = provider_fixture(vec![
+            ("/nango/connections", 200, connections),
+            (
+                "/crm/log-note",
+                200,
+                json!({"contactId": "c-101", "noteId": "n-3"}),
+            ),
+        ]);
+        let partial_calls = Arc::new(AtomicUsize::new(0));
+        let partial_calls_hook = partial_calls.clone();
+        let partial_client = super::automation_runner::AutomationClient::with_token_provider(
+            &address,
+            Arc::new(move || {
+                let n = partial_calls_hook.fetch_add(1, Ordering::SeqCst);
+                Box::pin(async move {
+                    if n < 2 {
+                        Ok(Arc::<str>::from("fixture-token"))
+                    } else {
+                        Err(desktop_runtime::ServiceError::Failed(
+                            "Token expired mid-loop".into(),
+                        ))
+                    }
+                })
+            }),
+            "me@anarlog.com".into(),
+        )
+        .unwrap();
+        let partial_err = super::automation_runner::run_starters(
+            &runtime,
+            super::automation_runner::Trigger::NoteEnhanced,
+            partial_session.clone(),
+            Some(partial_client),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+        worker.join().unwrap();
+        assert!(
+            partial_err[0].contains("Token expired mid-loop")
+                && partial_err[0].contains("after logging notes on 1 contacts"),
+            "{partial_err:?}"
+        );
+        let replay_partial = super::automation_runner::run_starters(
+            &runtime,
+            super::automation_runner::Trigger::NoteEnhanced,
+            partial_session,
+            None,
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+        assert!(
+            replay_partial.is_empty(),
+            "partial write followed by token failure must retain reservation"
+        );
+
+        runtime.shutdown().await.unwrap();
+    });
+}
+
+#[test]
+fn scheduled_brief_revalidates_current_event_start_before_writing() {
+    use crate::meeting::ai::{AiServices, ProviderAdapter, ProviderEvent, Request};
+    use futures::StreamExt as _;
+
+    struct ReschedulingProvider {
+        runtime: RuntimeHandle,
+        reschedule: Option<(&'static str, String)>,
+    }
+    impl ProviderAdapter for ReschedulingProvider {
+        fn stream(
+            &self,
+            _request: Request,
+        ) -> futures::future::BoxFuture<
+            'static,
+            desktop_runtime::Result<
+                futures::stream::BoxStream<'static, desktop_runtime::Result<ProviderEvent>>,
+            >,
+        > {
+            let runtime = self.runtime.clone();
+            let reschedule = self.reschedule.clone();
+            let reply = r#"{"opener":"Prepared fresh brief","bullets":["Key point"]}"#;
+            Box::pin(async move {
+                if let Some((event_id, started_at)) = reschedule {
+                    execute(
+                        &runtime,
+                        "UPDATE events SET started_at = ? WHERE id = ?",
+                        vec![json!(started_at), json!(event_id)],
+                    )
+                    .await;
+                }
+                Ok(futures::stream::iter(vec![Ok(ProviderEvent::Text(reply.to_owned()))]).boxed())
+            })
+        }
+    }
+
+    block_on(async {
+        let (_directory, runtime) = start().await;
+        execute(
+            &runtime,
+            "INSERT INTO app_settings(id,value_json) VALUES
+                ('automation_pre_meeting_brief_enabled','true'),
+                ('automation_pre_meeting_brief_config',?)",
+            vec![json!(
+                json!(r#"{"leadMinutes":30,"crmProvider":"none"}"#).to_string()
+            )],
+        )
+        .await;
+        execute(
+            &runtime,
+            "INSERT INTO humans(id,name,email) VALUES ('h-ada','Ada Lovelace','ada@acme.com')",
+            vec![],
+        )
+        .await;
+        execute(
+            &runtime,
+            "INSERT INTO sessions(id,title,started_at,created_at) VALUES ('sess-past','Past Sync','2026-10-01T10:00:00Z','2026-10-01T10:00:00Z')",
+            vec![],
+        )
+        .await;
+        execute(
+            &runtime,
+            "INSERT INTO session_documents(id,session_id,kind,body_format,body) VALUES ('doc-past','sess-past','summary','markdown','Agreed on Q4 plan')",
+            vec![],
+        )
+        .await;
+        execute(
+            &runtime,
+            "INSERT INTO session_participants(id,session_id,human_id,display_name,email,source) VALUES ('sp-past','sess-past','h-ada','Ada Lovelace','ada@acme.com','auto')",
+            vec![],
+        )
+        .await;
+
+        let now = chrono::Utc::now();
+        let start_15m = (now + chrono::Duration::minutes(15))
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let end_15m = (now + chrono::Duration::minutes(45))
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let start_15m_ms = chrono::DateTime::parse_from_rfc3339(&start_15m)
+            .unwrap()
+            .timestamp_millis();
+        let started_past =
+            (now - chrono::Duration::minutes(2)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let start_25m = (now + chrono::Duration::minutes(25))
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let start_25m_ms = chrono::DateTime::parse_from_rfc3339(&start_25m)
+            .unwrap()
+            .timestamp_millis();
+
+        execute(
+            &runtime,
+            "INSERT INTO events(id,title,started_at,ended_at,is_all_day,participants_json) VALUES
+                ('ev-moved-past','Moved Earlier',?,?,0,?),
+                ('ev-moved-later','Moved Later',?,?,0,?),
+                ('ev-linked-moved','Linked Moved Earlier',?,?,0,?),
+                ('ev-unchanged','Unchanged Meeting',?,?,0,?)",
+            vec![
+                json!(start_15m),
+                json!(end_15m),
+                json!(r#"[{"name":"Ada Lovelace","email":"ada@acme.com"}]"#),
+                json!(start_15m),
+                json!(end_15m),
+                json!(r#"[{"name":"Ada Lovelace","email":"ada@acme.com"}]"#),
+                json!(start_15m),
+                json!(end_15m),
+                json!(r#"[{"name":"Ada Lovelace","email":"ada@acme.com"}]"#),
+                json!(start_15m),
+                json!(end_15m),
+                json!(r#"[{"name":"Ada Lovelace","email":"ada@acme.com"}]"#),
+            ],
+        )
+        .await;
+
+        // Pre-link an empty note for `ev-linked-moved` to exercise the linked-session path.
+        let empty_doc = r#"{"type":"doc","content":[{"type":"paragraph"}]}"#;
+        execute(
+            &runtime,
+            "INSERT INTO sessions(id,title,event_id) VALUES ('sess-linked-moved','Linked Moved Earlier','ev-linked-moved')",
+            vec![],
+        )
+        .await;
+        execute(
+            &runtime,
+            "INSERT INTO session_documents(id,session_id,kind,body_format,body) VALUES ('sess-linked-moved','sess-linked-moved','note','prosemirror_json',?)",
+            vec![json!(empty_doc)],
+        )
+        .await;
+        execute(
+            &runtime,
+            "INSERT INTO session_participants(id,session_id,human_id,display_name,email,source) VALUES ('sp-lm','sess-linked-moved','h-ada','Ada Lovelace','ada@acme.com','auto')",
+            vec![],
+        )
+        .await;
+
+        let make_ai = |rt: &RuntimeHandle, reschedule: Option<(&'static str, String)>| {
+            let provider_rt = rt.clone();
+            Arc::new(
+                AiServices::new(
+                    rt.clone(),
+                    Arc::new(move |_| {
+                        let adapter: Arc<dyn ProviderAdapter> = Arc::new(ReschedulingProvider {
+                            runtime: provider_rt.clone(),
+                            reschedule: reschedule.clone(),
+                        });
+                        Box::pin(async move { Ok(adapter) })
+                    }),
+                    Arc::new(|_, _, _| Box::pin(async { Ok(json!({})) })),
+                    Arc::new(|_| false),
+                )
+                .unwrap(),
+            )
+        };
+
+        // 1. Event moved earlier during generation so it has already started -> discarded, no note created.
+        let ai_past = make_ai(&runtime, Some(("ev-moved-past", started_past.clone())));
+        let moved_past_outcome = super::automation_runner::run_pre_meeting_briefs_for_event(
+            &runtime,
+            ai_past,
+            "ev-moved-past".into(),
+            None,
+            None,
+            15,
+            Some(start_15m_ms),
+            CancellationToken::new(),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+        assert_eq!(
+            moved_past_outcome,
+            super::automation_runner::PreMeetingBriefRun::DoneNoOp
+        );
+        assert!(
+            execute(
+                &runtime,
+                "SELECT id FROM sessions WHERE event_id = 'ev-moved-past'",
+                vec![],
+            )
+            .await
+            .is_empty()
+        );
+
+        // 2. Event moved later during generation -> stale brief discarded as RetryLater (not
+        // permanently skipped), no note created, and running for the updated start time succeeds.
+        let ai_later = make_ai(&runtime, Some(("ev-moved-later", start_25m)));
+        let moved_later_outcome = super::automation_runner::run_pre_meeting_briefs_for_event(
+            &runtime,
+            ai_later,
+            "ev-moved-later".into(),
+            None,
+            None,
+            15,
+            Some(start_15m_ms),
+            CancellationToken::new(),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+        assert_eq!(
+            moved_later_outcome,
+            super::automation_runner::PreMeetingBriefRun::RetryLater
+        );
+        assert!(
+            execute(
+                &runtime,
+                "SELECT id FROM sessions WHERE event_id = 'ev-moved-later'",
+                vec![],
+            )
+            .await
+            .is_empty()
+        );
+
+        let ai_noop = make_ai(&runtime, None);
+        let rescheduled_run = super::automation_runner::run_pre_meeting_briefs_for_event(
+            &runtime,
+            ai_noop.clone(),
+            "ev-moved-later".into(),
+            None,
+            None,
+            25,
+            Some(start_25m_ms),
+            CancellationToken::new(),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+        assert_eq!(
+            rescheduled_run,
+            super::automation_runner::PreMeetingBriefRun::Written
+        );
+
+        // 3. Linked-session path: event moved earlier during generation -> memo stays empty.
+        let ai_linked = make_ai(&runtime, Some(("ev-linked-moved", started_past)));
+        let linked_outcome = super::automation_runner::run_pre_meeting_briefs_for_event(
+            &runtime,
+            ai_linked,
+            "ev-linked-moved".into(),
+            None,
+            None,
+            15,
+            Some(start_15m_ms),
+            CancellationToken::new(),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+        assert_eq!(
+            linked_outcome,
+            super::automation_runner::PreMeetingBriefRun::DoneNoOp
+        );
+        let linked_doc = execute(
+            &runtime,
+            "SELECT body FROM session_documents WHERE id = 'sess-linked-moved'",
+            vec![],
+        )
+        .await;
+        assert_eq!(linked_doc[0]["body"], empty_doc);
+
+        // 4. Unchanged future event still accepts the brief.
+        let unchanged_outcome = super::automation_runner::run_pre_meeting_briefs_for_event(
+            &runtime,
+            ai_noop,
+            "ev-unchanged".into(),
+            None,
+            None,
+            15,
+            Some(start_15m_ms),
+            CancellationToken::new(),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+        assert_eq!(
+            unchanged_outcome,
+            super::automation_runner::PreMeetingBriefRun::Written
+        );
+
+        runtime.shutdown().await.unwrap();
+    });
+}
+
+#[test]
+fn unusable_ai_brief_reply_returns_retryable_error_while_missing_sources_skips() {
+    use crate::meeting::ai::{AiServices, ProviderAdapter, ProviderEvent, Request};
+    use futures::StreamExt as _;
+
+    struct StaticBriefProvider(&'static str);
+    impl ProviderAdapter for StaticBriefProvider {
+        fn stream(
+            &self,
+            _request: Request,
+        ) -> futures::future::BoxFuture<
+            'static,
+            desktop_runtime::Result<
+                futures::stream::BoxStream<'static, desktop_runtime::Result<ProviderEvent>>,
+            >,
+        > {
+            let reply = self.0.to_owned();
+            Box::pin(async move {
+                Ok(futures::stream::iter(vec![Ok(ProviderEvent::Text(reply))]).boxed())
+            })
+        }
+    }
+
+    block_on(async {
+        let (_directory, runtime) = start().await;
+        execute(
+            &runtime,
+            "INSERT INTO app_settings(id,value_json) VALUES
+                ('automation_pre_meeting_brief_enabled','true'),
+                ('automation_pre_meeting_brief_config',?)",
+            vec![json!(
+                json!(r#"{"leadMinutes":30,"crmProvider":"none"}"#).to_string()
+            )],
+        )
+        .await;
+        execute(
+            &runtime,
+            "INSERT INTO humans(id,name,email) VALUES ('h-ada','Ada Lovelace','ada@acme.com')",
+            vec![],
+        )
+        .await;
+        execute(
+            &runtime,
+            "INSERT INTO sessions(id,title,started_at,created_at) VALUES ('sess-past','Past Sync','2026-10-01T10:00:00Z','2026-10-01T10:00:00Z')",
+            vec![],
+        )
+        .await;
+        execute(
+            &runtime,
+            "INSERT INTO session_documents(id,session_id,kind,body_format,body) VALUES ('doc-past','sess-past','summary','markdown','Agreed on Q4 plan')",
+            vec![],
+        )
+        .await;
+        execute(
+            &runtime,
+            "INSERT INTO session_participants(id,session_id,human_id,display_name,email,source) VALUES ('sp-past','sess-past','h-ada','Ada Lovelace','ada@acme.com','auto')",
+            vec![],
+        )
+        .await;
+
+        let now = chrono::Utc::now();
+        let start_15m = (now + chrono::Duration::minutes(15))
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let end_15m = (now + chrono::Duration::minutes(45))
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let start_15m_ms = chrono::DateTime::parse_from_rfc3339(&start_15m)
+            .unwrap()
+            .timestamp_millis();
+
+        execute(
+            &runtime,
+            "INSERT INTO events(id,title,started_at,ended_at,is_all_day,participants_json) VALUES
+                ('ev-bad-ai','Has Context',?,?,0,?),
+                ('ev-linked-bad-ai','Linked Has Context',?,?,0,?),
+                ('ev-no-context','No Context',?,?,0,?)",
+            vec![
+                json!(start_15m),
+                json!(end_15m),
+                json!(r#"[{"name":"Ada Lovelace","email":"ada@acme.com"}]"#),
+                json!(start_15m),
+                json!(end_15m),
+                json!(r#"[{"name":"Ada Lovelace","email":"ada@acme.com"}]"#),
+                json!(start_15m),
+                json!(end_15m),
+                json!(r#"[{"name":"Nobody Known","email":"nobody@nowhere.test"}]"#),
+            ],
+        )
+        .await;
+        let empty_doc = r#"{"type":"doc","content":[{"type":"paragraph"}]}"#;
+        execute(
+            &runtime,
+            "INSERT INTO sessions(id,title,event_id) VALUES ('sess-linked-bad','Linked Has Context','ev-linked-bad-ai')",
+            vec![],
+        )
+        .await;
+        execute(
+            &runtime,
+            "INSERT INTO session_documents(id,session_id,kind,body_format,body) VALUES ('sess-linked-bad','sess-linked-bad','note','prosemirror_json',?)",
+            vec![json!(empty_doc)],
+        )
+        .await;
+        execute(
+            &runtime,
+            "INSERT INTO session_participants(id,session_id,human_id,display_name,email,source) VALUES ('sp-lb','sess-linked-bad','h-ada','Ada Lovelace','ada@acme.com','auto')",
+            vec![],
+        )
+        .await;
+
+        let bad_ai = Arc::new(
+            AiServices::new(
+                runtime.clone(),
+                Arc::new(|_| {
+                    let adapter: Arc<dyn ProviderAdapter> =
+                        Arc::new(StaticBriefProvider("Unable to generate a brief."));
+                    Box::pin(async move { Ok(adapter) })
+                }),
+                Arc::new(|_, _, _| Box::pin(async { Ok(json!({})) })),
+                Arc::new(|_| false),
+            )
+            .unwrap(),
+        );
+        let good_ai = Arc::new(
+            AiServices::new(
+                runtime.clone(),
+                Arc::new(|_| {
+                    let adapter: Arc<dyn ProviderAdapter> = Arc::new(StaticBriefProvider(
+                        r#"{"opener":"Recovered brief","bullets":["Point one"]}"#,
+                    ));
+                    Box::pin(async move { Ok(adapter) })
+                }),
+                Arc::new(|_, _, _| Box::pin(async { Ok(json!({})) })),
+                Arc::new(|_| false),
+            )
+            .unwrap(),
+        );
+
+        // 1. Event path: unusable AI reply returns Err (retryable) without creating a note.
+        assert!(
+            super::automation_runner::run_pre_meeting_briefs_for_event(
+                &runtime,
+                bad_ai.clone(),
+                "ev-bad-ai".into(),
+                None,
+                None,
+                15,
+                Some(start_15m_ms),
+                CancellationToken::new(),
+            )
+            .unwrap()
+            .receive()
+            .await
+            .is_err()
+        );
+        assert!(
+            execute(
+                &runtime,
+                "SELECT id FROM sessions WHERE event_id = 'ev-bad-ai'",
+                vec![],
+            )
+            .await
+            .is_empty()
+        );
+
+        // 2. Linked-session path: unusable AI reply returns Err without marking processed, so a
+        // subsequent retry with a good AI reply succeeds.
+        assert!(
+            super::automation_runner::run_pre_meeting_briefs_for_event(
+                &runtime,
+                bad_ai.clone(),
+                "ev-linked-bad-ai".into(),
+                None,
+                None,
+                15,
+                Some(start_15m_ms),
+                CancellationToken::new(),
+            )
+            .unwrap()
+            .receive()
+            .await
+            .is_err()
+        );
+        let recovered = super::automation_runner::run_pre_meeting_briefs_for_event(
+            &runtime,
+            good_ai,
+            "ev-linked-bad-ai".into(),
+            None,
+            None,
+            15,
+            Some(start_15m_ms),
+            CancellationToken::new(),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+        assert_eq!(
+            recovered,
+            super::automation_runner::PreMeetingBriefRun::Written
+        );
+
+        // 3. Missing sources still returns DoneNoOp (SkippedNoContext), not an error.
+        let skipped = super::automation_runner::run_pre_meeting_briefs_for_event(
+            &runtime,
+            bad_ai,
+            "ev-no-context".into(),
+            None,
+            None,
+            15,
+            Some(start_15m_ms),
+            CancellationToken::new(),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+        assert_eq!(
+            skipped,
+            super::automation_runner::PreMeetingBriefRun::DoneNoOp
         );
 
         runtime.shutdown().await.unwrap();

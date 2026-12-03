@@ -136,17 +136,90 @@ pub fn matching_contacts(
         .collect()
 }
 
-fn normalize_name(name: &str) -> String {
+pub(crate) fn normalize_name(name: &str) -> String {
     name.split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
         .to_lowercase()
 }
 
+pub(crate) fn is_email_query(query: &CrmContactQuery) -> bool {
+    query
+        .email
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|email| !email.is_empty())
+}
+
+pub(crate) fn normalized_name_query(query: &CrmContactQuery) -> Option<String> {
+    query
+        .name
+        .as_deref()
+        .map(|name| name.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|name| !name.is_empty())
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WritebackMatchError {
     NotFound,
     Ambiguous(usize),
+    UnverifiedUniqueness,
+}
+
+/// Incrementally collects exact normalized-name matches across paginated search responses for
+/// name-only note writeback, deduplicating by non-empty contact ID and stopping early once
+/// ambiguity (>= 2 matches) is established.
+pub(crate) struct NameWritebackCollector<T> {
+    target_name: String,
+    seen_ids: std::collections::HashSet<String>,
+    matches: Vec<T>,
+}
+
+impl<T> NameWritebackCollector<T> {
+    pub(crate) fn new(query: &CrmContactQuery) -> Option<Self> {
+        let target_name = query
+            .name
+            .as_deref()
+            .map(normalize_name)
+            .filter(|name| !name.is_empty())?;
+        Some(Self {
+            target_name,
+            seen_ids: std::collections::HashSet::new(),
+            matches: Vec::new(),
+        })
+    }
+
+    pub(crate) fn push_page(&mut self, items: Vec<T>, contact_of: impl Fn(&T) -> &CrmContact) {
+        for item in items {
+            let contact = contact_of(&item);
+            if contact
+                .name
+                .as_deref()
+                .map(normalize_name)
+                .is_some_and(|candidate| candidate == self.target_name)
+            {
+                if let Some(id) = contact.id.as_deref().filter(|id| !id.is_empty())
+                    && !self.seen_ids.insert(id.to_owned())
+                {
+                    continue;
+                }
+                self.matches.push(item);
+            }
+        }
+    }
+
+    pub(crate) fn is_ambiguous(&self) -> bool {
+        self.matches.len() >= 2
+    }
+
+    pub(crate) fn finish(self, has_more: bool) -> std::result::Result<T, WritebackMatchError> {
+        match self.matches.len() {
+            0 => Err(WritebackMatchError::NotFound),
+            1 if has_more => Err(WritebackMatchError::UnverifiedUniqueness),
+            1 => Ok(self.matches.into_iter().next().unwrap()),
+            count => Err(WritebackMatchError::Ambiguous(count)),
+        }
+    }
 }
 
 /// Resolves a single target contact for note writeback (`log_note`).

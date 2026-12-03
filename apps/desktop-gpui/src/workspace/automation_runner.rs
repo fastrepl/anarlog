@@ -147,15 +147,19 @@ impl AutomationClient {
         })
     }
 
-    async fn request_status(
+    async fn acquire_token(&self) -> Result<Arc<str>> {
+        (self.token_provider)().await
+    }
+
+    async fn send_status_with_token(
         &self,
         method: Method,
         path: &str,
         body: Option<Value>,
+        token: &str,
     ) -> Result<(StatusCode, Value)> {
-        let token = (self.token_provider)().await?;
         let url = self.base.join(path).map_err(failure)?;
-        let mut request = self.client.request(method, url).bearer_auth(token.as_ref());
+        let mut request = self.client.request(method, url).bearer_auth(token);
         if let Some(body) = body {
             request = request.json(&body);
         }
@@ -191,6 +195,17 @@ impl AutomationClient {
         Ok((status, parsed))
     }
 
+    async fn request_status(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> Result<(StatusCode, Value)> {
+        let token = self.acquire_token().await?;
+        self.send_status_with_token(method, path, body, token.as_ref())
+            .await
+    }
+
     async fn request(&self, method: Method, path: &str, body: Option<Value>) -> Result<Value> {
         let (status, parsed) = self.request_status(method, path, body).await?;
         if !status.is_success() {
@@ -202,8 +217,15 @@ impl AutomationClient {
         Ok(parsed)
     }
 
-    async fn request_crm(&self, path: &str, body: Value) -> Result<CrmCallOutcome> {
-        let (status, parsed) = self.request_status(Method::POST, path, Some(body)).await?;
+    async fn request_crm_with_token(
+        &self,
+        path: &str,
+        body: Value,
+        token: &str,
+    ) -> Result<CrmCallOutcome> {
+        let (status, parsed) = self
+            .send_status_with_token(Method::POST, path, Some(body), token)
+            .await?;
         match status {
             StatusCode::NOT_FOUND
                 if parsed["error"]["code"].as_str() == Some("contact_not_found") =>
@@ -224,12 +246,19 @@ impl AutomationClient {
         }
     }
 
+    async fn request_crm(&self, path: &str, body: Value) -> Result<CrmCallOutcome> {
+        let token = self.acquire_token().await?;
+        self.request_crm_with_token(path, body, token.as_ref())
+            .await
+    }
+
     pub async fn crm_contact_context(&self, body: Value) -> Result<CrmCallOutcome> {
         self.request_crm("/crm/contact-context", body).await
     }
 
-    pub async fn crm_log_note(&self, body: Value) -> Result<CrmCallOutcome> {
-        self.request_crm("/crm/log-note", body).await
+    async fn crm_log_note_with_token(&self, body: Value, token: &str) -> Result<CrmCallOutcome> {
+        self.request_crm_with_token("/crm/log-note", body, token)
+            .await
     }
 
     /// `listConnections`: each integration's connection id and whether it needs a reconnect.
@@ -913,10 +942,9 @@ async fn execute_step(
             let mut logged_contacts = HashSet::new();
             let mut logged_count = 0usize;
             let mut ambiguous_attendees = Vec::new();
-            let mut any_request_sent = false;
             for (email, name) in participants {
                 if shutdown_requested.is_cancelled() {
-                    if !any_request_sent
+                    if logged_count == 0
                         && let Some(reservation) = &reservation
                         && let Err(error) = reservation.release().await
                     {
@@ -933,12 +961,46 @@ async fn execute_step(
                             "Anarlog quit after logging notes on {logged_count} contacts in {provider_name}"
                         )
                     });
-                    return Err(if !any_request_sent {
+                    return Err(if logged_count == 0 {
                         StepFailure::retryable(err)
                     } else {
                         StepFailure::non_retryable(err)
                     });
                 }
+                let token = match cancellable_request(
+                    if logged_count == 0 {
+                        shutdown_requested
+                    } else {
+                        shutdown_cutoff
+                    },
+                    if logged_count == 0 {
+                        "Anarlog quit before this step"
+                    } else {
+                        "Anarlog quit before this step finished"
+                    },
+                    client.acquire_token(),
+                )
+                .await
+                {
+                    Ok(token) => token,
+                    Err(error) => {
+                        if logged_count == 0 {
+                            if let Some(reservation) = &reservation
+                                && let Err(release_error) = reservation.release().await
+                            {
+                                tracing::warn!(
+                                    error = %release_error,
+                                    key = reservation.key,
+                                    "failed to release starter reservation after pre-dispatch token failure"
+                                );
+                            }
+                            return Err(StepFailure::retryable(error));
+                        }
+                        return Err(StepFailure::non_retryable(failure(format!(
+                            "{error} after logging notes on {logged_count} contacts in {provider_name}"
+                        ))));
+                    }
+                };
                 let attendee_label = name
                     .as_deref()
                     .or(email.as_deref())
@@ -959,11 +1021,10 @@ async fn execute_step(
                 if let Some(occurred_at) = occurred_at {
                     payload["occurred_at"] = json!(occurred_at);
                 }
-                any_request_sent = true;
                 let outcome = cancellable_request(
                     shutdown_cutoff,
                     "Anarlog quit before this step finished",
-                    client.crm_log_note(payload),
+                    client.crm_log_note_with_token(payload, token.as_ref()),
                 )
                 .await
                 .map_err(|error| {
@@ -1512,7 +1573,9 @@ pub fn run_pre_meeting_briefs_with_options(
             Ok(BriefOutcome::SkippedNoContext | BriefOutcome::SkippedExpired) => {
                 Ok(PreMeetingBriefRun::DoneNoOp)
             }
-            Err(ServiceError::Cancelled) => Ok(PreMeetingBriefRun::RetryLater),
+            Ok(BriefOutcome::SkippedRescheduled) | Err(ServiceError::Cancelled) => {
+                Ok(PreMeetingBriefRun::RetryLater)
+            }
             Err(error) => {
                 record_brief_outcome(
                     &database,
@@ -1633,7 +1696,9 @@ pub fn run_pre_meeting_briefs_for_event(
             Ok((BriefOutcome::SkippedNoContext | BriefOutcome::SkippedExpired, _)) => {
                 Ok(PreMeetingBriefRun::DoneNoOp)
             }
-            Err(ServiceError::Cancelled) => Ok(PreMeetingBriefRun::RetryLater),
+            Ok((BriefOutcome::SkippedRescheduled, _)) | Err(ServiceError::Cancelled) => {
+                Ok(PreMeetingBriefRun::RetryLater)
+            }
             Err(error) => {
                 record_brief_outcome(
                     &database,

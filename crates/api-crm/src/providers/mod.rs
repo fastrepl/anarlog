@@ -17,6 +17,8 @@ use crate::error::{CrmError, Result, is_crm_auth_failure};
 
 pub const MAX_CONTACT_RESULTS: usize = 5;
 const MAX_NOTE_CHARS: usize = 30_000;
+pub(super) const WRITEBACK_PAGE_SIZE: usize = 100;
+pub(super) const MAX_WRITEBACK_PAGES: usize = 5;
 
 pub type SearchFn =
     fn(OwnedNangoHttpClient, CrmContactQuery, usize) -> BoxFuture<'static, Result<Vec<CrmContact>>>;
@@ -120,6 +122,9 @@ pub(super) fn map_writeback_error(provider_name: &str, err: WritebackMatchError)
         }
         WritebackMatchError::Ambiguous(count) => CrmError::AmbiguousContact(format!(
             "multiple ({count}) {provider_name} contacts matched the provided name; supply an email or contact_id"
+        )),
+        WritebackMatchError::UnverifiedUniqueness => CrmError::AmbiguousContact(format!(
+            "could not verify a unique {provider_name} contact match for the provided name because more search results exist; supply an email or contact_id"
         )),
     }
 }
@@ -756,5 +761,469 @@ mod tests {
         assert_eq!(ctx.notes[0].body, "Follow up call");
         assert_eq!(ctx.notes[1].title.as_deref(), Some("Demo"));
         assert_eq!(ctx.notes[1].body, "Reviewed pricing");
+    }
+
+    #[tokio::test]
+    async fn writeback_name_search_matches_spacing_variants_in_both_directions() {
+        // Attio: "Ada   Lovelace" queries via token $and and matches stored "Ada Lovelace".
+        let attio_ok = MockServer::start().await;
+        let expected_attio_filter = json!({
+            "filter": {
+                "$and": [
+                    {"name": {"full_name": {"$contains": "Ada"}}},
+                    {"name": {"full_name": {"$contains": "Lovelace"}}}
+                ]
+            },
+            "limit": WRITEBACK_PAGE_SIZE,
+        });
+        Mock::given(method("POST"))
+            .and(path("/proxy/v2/objects/people/records/query"))
+            .and(body_json(&expected_attio_filter))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": [{
+                    "id": {"record_id": "rec-1"},
+                    "values": {"name": [{"full_name": "Ada Lovelace"}]}
+                }]
+            })))
+            .mount(&attio_ok)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/proxy/v2/notes"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"data": {"id": {"note_id": "n1"}}})),
+            )
+            .expect(1)
+            .mount(&attio_ok)
+            .await;
+        let logged = (attio::PROVIDER.log_note)(
+            test_http(&attio_ok, "attio"),
+            CrmNoteInput {
+                contact_id: None,
+                query: CrmContactQuery {
+                    email: None,
+                    name: Some("Ada   Lovelace".to_string()),
+                },
+                title: "Sync".to_string(),
+                body: "Notes".to_string(),
+                occurred_at: None,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(logged.contact_id, "rec-1");
+
+        // Attio reverse direction: "Ada Lovelace" catches ambiguity with stored "Ada   Lovelace".
+        let attio_amb = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/proxy/v2/objects/people/records/query"))
+            .and(body_json(&expected_attio_filter))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": [
+                    {"id": {"record_id": "rec-1"}, "values": {"name": [{"full_name": "Ada Lovelace"}]}},
+                    {"id": {"record_id": "rec-2"}, "values": {"name": [{"full_name": "Ada   Lovelace"}]}}
+                ]
+            })))
+            .mount(&attio_amb)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/proxy/v2/notes"))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(0)
+            .mount(&attio_amb)
+            .await;
+        let err = (attio::PROVIDER.log_note)(
+            test_http(&attio_amb, "attio"),
+            CrmNoteInput {
+                contact_id: None,
+                query: CrmContactQuery {
+                    email: None,
+                    name: Some("Ada Lovelace".to_string()),
+                },
+                title: "Sync".to_string(),
+                body: "Notes".to_string(),
+                occurred_at: None,
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, CrmError::AmbiguousContact(_)));
+
+        // Salesforce: "Ada   Lovelace" uses LIKE '%Ada%Lovelace%' and matches stored "Ada Lovelace".
+        let sf_soql = "SELECT Id, Name, Email, Phone, Title, AccountId, Account.Name FROM Contact WHERE Name LIKE '%Ada%Lovelace%'";
+        let sf_ok = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/proxy/services/data/v65.0/query"))
+            .and(query_param("q", sf_soql))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "done": true,
+                "records": [{"Id": "0031", "Name": "Ada Lovelace"}]
+            })))
+            .mount(&sf_ok)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/proxy/services/data/v65.0/query"))
+            .and(query_param(
+                "q",
+                "SELECT Id, IsClosed FROM Opportunity WHERE Id IN (SELECT OpportunityId FROM OpportunityContactRole WHERE ContactId = '0031') ORDER BY IsClosed ASC, LastModifiedDate DESC LIMIT 1",
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"records": []})))
+            .mount(&sf_ok)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/proxy/services/data/v65.0/sobjects/Task"))
+            .respond_with(ResponseTemplate::new(201).set_body_json(json!({"id": "00T1"})))
+            .expect(1)
+            .mount(&sf_ok)
+            .await;
+        let logged = (salesforce::PROVIDER.log_note)(
+            test_http(&sf_ok, "salesforce"),
+            CrmNoteInput {
+                contact_id: None,
+                query: CrmContactQuery {
+                    email: None,
+                    name: Some("Ada   Lovelace".to_string()),
+                },
+                title: "Sync".to_string(),
+                body: "Notes".to_string(),
+                occurred_at: None,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(logged.contact_id, "0031");
+
+        // Salesforce reverse direction: "Ada Lovelace" catches ambiguity with stored "Ada   Lovelace".
+        let sf_amb = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/proxy/services/data/v65.0/query"))
+            .and(query_param("q", sf_soql))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "done": true,
+                "records": [
+                    {"Id": "0031", "Name": "Ada Lovelace"},
+                    {"Id": "0032", "Name": "Ada   Lovelace"}
+                ]
+            })))
+            .mount(&sf_amb)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/proxy/services/data/v65.0/sobjects/Task"))
+            .respond_with(ResponseTemplate::new(201))
+            .expect(0)
+            .mount(&sf_amb)
+            .await;
+        let err = (salesforce::PROVIDER.log_note)(
+            test_http(&sf_amb, "salesforce"),
+            CrmNoteInput {
+                contact_id: None,
+                query: CrmContactQuery {
+                    email: None,
+                    name: Some("Ada Lovelace".to_string()),
+                },
+                title: "Sync".to_string(),
+                body: "Notes".to_string(),
+                occurred_at: None,
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, CrmError::AmbiguousContact(_)));
+
+        // HubSpot, Close, and Pipedrive normalize whitespace in writeback search terms.
+        let hs = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/proxy/crm/v3/objects/contacts/search"))
+            .and(body_string_contains("\"query\":\"Ada Lovelace\""))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "results": [
+                    {"id": "1", "properties": {"firstname": "Ada", "lastname": "Lovelace"}},
+                    {"id": "2", "properties": {"firstname": "Ada  ", "lastname": "  Lovelace"}}
+                ]
+            })))
+            .mount(&hs)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/proxy/crm/v3/objects/notes"))
+            .respond_with(ResponseTemplate::new(201))
+            .expect(0)
+            .mount(&hs)
+            .await;
+        let err = (hubspot::PROVIDER.log_note)(
+            test_http(&hs, "hubspot"),
+            CrmNoteInput {
+                contact_id: None,
+                query: CrmContactQuery {
+                    email: None,
+                    name: Some("Ada   Lovelace".to_string()),
+                },
+                title: "Sync".to_string(),
+                body: "Notes".to_string(),
+                occurred_at: None,
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, CrmError::AmbiguousContact(_)));
+    }
+
+    #[tokio::test]
+    async fn name_only_writeback_paginates_to_verify_uniqueness_and_rejects_truncated_results() {
+        let name_input = || CrmNoteInput {
+            contact_id: None,
+            query: CrmContactQuery {
+                email: None,
+                name: Some("Ann Lee".to_string()),
+            },
+            title: "Sync".to_string(),
+            body: "Summary".to_string(),
+            occurred_at: None,
+        };
+
+        // 1. HubSpot: duplicate on page 2 + truncated total without cursor both reject without writing.
+        let hs_paged = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/proxy/crm/v3/objects/contacts/search"))
+            .and(body_string_contains("\"after\":\"100\""))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "results": [{"id": "2", "properties": {"firstname": "Ann", "lastname": "Lee"}}]
+            })))
+            .with_priority(1)
+            .mount(&hs_paged)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/proxy/crm/v3/objects/contacts/search"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "total": 101,
+                "results": [{"id": "1", "properties": {"firstname": "Ann", "lastname": "Lee"}}],
+                "paging": {"next": {"after": "100"}}
+            })))
+            .with_priority(2)
+            .mount(&hs_paged)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/proxy/crm/v3/objects/notes"))
+            .respond_with(ResponseTemplate::new(201))
+            .expect(0)
+            .mount(&hs_paged)
+            .await;
+        let err = (hubspot::PROVIDER.log_note)(test_http(&hs_paged, "hubspot"), name_input())
+            .await
+            .unwrap_err();
+        assert!(matches!(err, CrmError::AmbiguousContact(_)));
+
+        let hs_trunc = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/proxy/crm/v3/objects/contacts/search"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "total": 250,
+                "results": [{"id": "1", "properties": {"firstname": "Ann", "lastname": "Lee"}}]
+            })))
+            .mount(&hs_trunc)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/proxy/crm/v3/objects/notes"))
+            .respond_with(ResponseTemplate::new(201))
+            .expect(0)
+            .mount(&hs_trunc)
+            .await;
+        let err = (hubspot::PROVIDER.log_note)(test_http(&hs_trunc, "hubspot"), name_input())
+            .await
+            .unwrap_err();
+        assert!(matches!(err, CrmError::AmbiguousContact(_)));
+
+        // 2. Close: duplicate on page 2 + truncated has_more past safety cap both reject without writing.
+        let close_paged = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/proxy/api/v1/contact"))
+            .and(query_param("_skip", "1"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "has_more": false,
+                "data": [{"id": "cont_2", "name": "Ann Lee", "lead_id": "lead_2"}]
+            })))
+            .with_priority(1)
+            .mount(&close_paged)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/proxy/api/v1/contact"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "has_more": true,
+                "data": [{"id": "cont_1", "name": "Ann Lee", "lead_id": "lead_1"}]
+            })))
+            .with_priority(2)
+            .mount(&close_paged)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/proxy/api/v1/activity/note"))
+            .respond_with(ResponseTemplate::new(201))
+            .expect(0)
+            .mount(&close_paged)
+            .await;
+        let err = (close::PROVIDER.log_note)(test_http(&close_paged, "close"), name_input())
+            .await
+            .unwrap_err();
+        assert!(matches!(err, CrmError::AmbiguousContact(_)));
+
+        let close_trunc = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/proxy/api/v1/contact"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "has_more": true,
+                "data": [{"id": "cont_1", "name": "Ann Lee", "lead_id": "lead_1"}]
+            })))
+            .expect(MAX_WRITEBACK_PAGES as u64)
+            .mount(&close_trunc)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/proxy/api/v1/activity/note"))
+            .respond_with(ResponseTemplate::new(201))
+            .expect(0)
+            .mount(&close_trunc)
+            .await;
+        let err = (close::PROVIDER.log_note)(test_http(&close_trunc, "close"), name_input())
+            .await
+            .unwrap_err();
+        assert!(matches!(err, CrmError::AmbiguousContact(_)));
+
+        // 3. Pipedrive: duplicate on page 2 rejects without writing.
+        let pd = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/proxy/v1/persons/search"))
+            .and(query_param("start", "100"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": {"items": [{"item": {"id": 2, "name": "Ann Lee"}}]},
+                "additional_data": {"pagination": {"more_items_in_collection": false}}
+            })))
+            .with_priority(1)
+            .mount(&pd)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/proxy/v1/persons/search"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": {"items": [{"item": {"id": 1, "name": "Ann Lee"}}]},
+                "additional_data": {"pagination": {"more_items_in_collection": true, "next_start": 100}}
+            })))
+            .with_priority(2)
+            .mount(&pd)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/proxy/v1/notes"))
+            .respond_with(ResponseTemplate::new(201))
+            .expect(0)
+            .mount(&pd)
+            .await;
+        let err = (pipedrive::PROVIDER.log_note)(test_http(&pd, "pipedrive"), name_input())
+            .await
+            .unwrap_err();
+        assert!(matches!(err, CrmError::AmbiguousContact(_)));
+
+        // 4. Salesforce: duplicate via nextRecordsUrl + truncated done=false reject without writing.
+        let sf = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/proxy/services/data/v65.0/query/page-2"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "done": true,
+                "records": [{"Id": "0032", "Name": "Ann Lee"}]
+            })))
+            .mount(&sf)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/proxy/services/data/v65.0/query"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "done": false,
+                "nextRecordsUrl": "/services/data/v65.0/query/page-2",
+                "records": [{"Id": "0031", "Name": "Ann Lee"}]
+            })))
+            .mount(&sf)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/proxy/services/data/v65.0/sobjects/Task"))
+            .respond_with(ResponseTemplate::new(201))
+            .expect(0)
+            .mount(&sf)
+            .await;
+        let err = (salesforce::PROVIDER.log_note)(test_http(&sf, "salesforce"), name_input())
+            .await
+            .unwrap_err();
+        assert!(matches!(err, CrmError::AmbiguousContact(_)));
+
+        let sf_trunc = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/proxy/services/data/v65.0/query"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "done": false,
+                "records": [{"Id": "0031", "Name": "Ann Lee"}]
+            })))
+            .mount(&sf_trunc)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/proxy/services/data/v65.0/sobjects/Task"))
+            .respond_with(ResponseTemplate::new(201))
+            .expect(0)
+            .mount(&sf_trunc)
+            .await;
+        let err = (salesforce::PROVIDER.log_note)(test_http(&sf_trunc, "salesforce"), name_input())
+            .await
+            .unwrap_err();
+        assert!(matches!(err, CrmError::AmbiguousContact(_)));
+
+        // 5. Attio: full page of 100 triggers offset=100 fetch and catches duplicate; 5 full pages
+        // without exhaustion rejects as unverified uniqueness without writing.
+        let attio_paged = MockServer::start().await;
+        let mut full_page: Vec<Value> = (0..WRITEBACK_PAGE_SIZE - 1)
+            .map(|i| {
+                json!({
+                    "id": {"record_id": format!("other-{i}")},
+                    "values": {"name": [{"full_name": format!("Joann Lee {i}")}]}
+                })
+            })
+            .collect();
+        full_page.push(json!({
+            "id": {"record_id": "rec-1"},
+            "values": {"name": [{"full_name": "Ann Lee"}]}
+        }));
+        Mock::given(method("POST"))
+            .and(path("/proxy/v2/objects/people/records/query"))
+            .and(body_string_contains("\"offset\":100"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": [{"id": {"record_id": "rec-2"}, "values": {"name": [{"full_name": "Ann Lee"}]}}]
+            })))
+            .with_priority(1)
+            .mount(&attio_paged)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/proxy/v2/objects/people/records/query"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": full_page})))
+            .with_priority(2)
+            .mount(&attio_paged)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/proxy/v2/notes"))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(0)
+            .mount(&attio_paged)
+            .await;
+        let err = (attio::PROVIDER.log_note)(test_http(&attio_paged, "attio"), name_input())
+            .await
+            .unwrap_err();
+        assert!(matches!(err, CrmError::AmbiguousContact(_)));
+
+        let attio_trunc = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/proxy/v2/objects/people/records/query"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": full_page})))
+            .expect(MAX_WRITEBACK_PAGES as u64)
+            .mount(&attio_trunc)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/proxy/v2/notes"))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(0)
+            .mount(&attio_trunc)
+            .await;
+        let err = (attio::PROVIDER.log_note)(test_http(&attio_trunc, "attio"), name_input())
+            .await
+            .unwrap_err();
+        assert!(matches!(err, CrmError::AmbiguousContact(_)));
     }
 }

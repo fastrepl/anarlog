@@ -5,13 +5,14 @@ use serde_json::{Value, json};
 
 use crate::contacts::{
     CrmContact, CrmContactContext, CrmContactQuery, CrmDeal, CrmLoggedNote, CrmNote, CrmNoteInput,
-    contact_matches, resolve_writeback_contact,
+    NameWritebackCollector, WritebackMatchError, contact_matches, is_email_query,
+    normalized_name_query, resolve_writeback_contact,
 };
 use crate::error::{CrmError, Result};
 
 use super::{
-    CrmProvider, format_note_text, keep_optional_result, map_writeback_error, send_json,
-    send_json_allow_not_found, truncate_chars,
+    CrmProvider, MAX_WRITEBACK_PAGES, WRITEBACK_PAGE_SIZE, format_note_text, keep_optional_result,
+    map_writeback_error, send_json, send_json_allow_not_found, truncate_chars,
 };
 
 pub const PROVIDER: CrmProvider = CrmProvider {
@@ -156,6 +157,69 @@ fn context(
     })
 }
 
+async fn resolve_name_writeback(
+    proxy: &OwnedNangoProxy,
+    query: &CrmContactQuery,
+) -> Result<(CrmContact, Option<String>)> {
+    let Some(mut collector) = NameWritebackCollector::new(query) else {
+        return Err(map_writeback_error("Close", WritebackMatchError::NotFound));
+    };
+    let Some(term) = normalized_name_query(query) else {
+        return Err(map_writeback_error("Close", WritebackMatchError::NotFound));
+    };
+
+    let mut skip = 0usize;
+    let mut has_more = false;
+    for _ in 0..MAX_WRITEBACK_PAGES {
+        let path = if skip == 0 {
+            format!(
+                "/api/v1/contact/?query={}&_limit={}",
+                urlencoding::encode(&term),
+                WRITEBACK_PAGE_SIZE,
+            )
+        } else {
+            format!(
+                "/api/v1/contact/?query={}&_limit={}&_skip={}",
+                urlencoding::encode(&term),
+                WRITEBACK_PAGE_SIZE,
+                skip,
+            )
+        };
+        let builder = proxy
+            .get(path)
+            .map_err(|e| CrmError::Provider(e.to_string()))?;
+        let body = send_json(builder).await?;
+        let raw_records = body["data"].as_array();
+        let raw_len = raw_records.map_or(0, Vec::len);
+        let records: Vec<(CrmContact, Option<String>)> = raw_records
+            .into_iter()
+            .flatten()
+            .map(|record| (contact_from_record(record, None), text(record, "lead_id")))
+            .collect();
+        collector.push_page(records, |(c, _)| c);
+        if collector.is_ambiguous() {
+            has_more = false;
+            break;
+        }
+        let explicit_more = body.get("has_more").and_then(Value::as_bool);
+        let page_has_more = explicit_more == Some(true)
+            || (explicit_more.is_none() && raw_len >= WRITEBACK_PAGE_SIZE);
+        if !page_has_more {
+            has_more = false;
+            break;
+        }
+        has_more = true;
+        if raw_len == 0 {
+            break;
+        }
+        skip += raw_len;
+    }
+
+    collector
+        .finish(has_more)
+        .map_err(|err| map_writeback_error("Close", err))
+}
+
 fn log_note(
     http: OwnedNangoHttpClient,
     input: CrmNoteInput,
@@ -181,10 +245,13 @@ fn log_note(
                 (id.to_string(), text(&record, "name"), lead_id)
             }
             None => {
-                let records = search_records(&proxy, &input.query, 10).await?;
-                let (contact, lead_id) =
+                let (contact, lead_id) = if is_email_query(&input.query) {
+                    let records = search_records(&proxy, &input.query, 10).await?;
                     resolve_writeback_contact(records, &input.query, |(c, _)| c)
-                        .map_err(|err| map_writeback_error("Close", err))?;
+                        .map_err(|err| map_writeback_error("Close", err))?
+                } else {
+                    resolve_name_writeback(&proxy, &input.query).await?
+                };
                 let id = contact.id.ok_or_else(|| {
                     CrmError::NotFound("no matching Close contact found".to_string())
                 })?;

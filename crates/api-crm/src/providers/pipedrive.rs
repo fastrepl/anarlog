@@ -5,13 +5,14 @@ use serde_json::{Value, json};
 
 use crate::contacts::{
     CrmContact, CrmContactContext, CrmContactQuery, CrmDeal, CrmLoggedNote, CrmNote, CrmNoteInput,
-    contact_matches, resolve_writeback_contact,
+    NameWritebackCollector, WritebackMatchError, contact_matches, is_email_query,
+    normalized_name_query, resolve_writeback_contact,
 };
 use crate::error::{CrmError, Result};
 
 use super::{
-    CrmProvider, format_note_text, keep_optional_result, map_writeback_error, send_json,
-    strip_html_tags, truncate_chars,
+    CrmProvider, MAX_WRITEBACK_PAGES, WRITEBACK_PAGE_SIZE, format_note_text, keep_optional_result,
+    map_writeback_error, send_json, strip_html_tags, truncate_chars,
 };
 
 pub const PROVIDER: CrmProvider = CrmProvider {
@@ -178,6 +179,91 @@ fn context(
     })
 }
 
+async fn resolve_name_writeback(
+    proxy: &OwnedNangoProxy,
+    query: &CrmContactQuery,
+) -> Result<(CrmContact, Option<i64>)> {
+    let Some(mut collector) = NameWritebackCollector::new(query) else {
+        return Err(map_writeback_error(
+            "Pipedrive",
+            WritebackMatchError::NotFound,
+        ));
+    };
+    let Some(term) = normalized_name_query(query) else {
+        return Err(map_writeback_error(
+            "Pipedrive",
+            WritebackMatchError::NotFound,
+        ));
+    };
+
+    let mut start = 0usize;
+    let mut has_more = false;
+    for _ in 0..MAX_WRITEBACK_PAGES {
+        let path = if start == 0 {
+            format!(
+                "/v1/persons/search?term={}&fields=name&limit={}",
+                urlencoding::encode(&term),
+                WRITEBACK_PAGE_SIZE,
+            )
+        } else {
+            format!(
+                "/v1/persons/search?term={}&fields=name&limit={}&start={}",
+                urlencoding::encode(&term),
+                WRITEBACK_PAGE_SIZE,
+                start,
+            )
+        };
+        let builder = proxy
+            .get(path)
+            .map_err(|e| CrmError::Provider(e.to_string()))?;
+        let body = send_json(builder).await?;
+        let raw_items = body["data"]["items"].as_array();
+        let raw_len = raw_items.map_or(0, Vec::len);
+        let items: Vec<(CrmContact, Option<i64>)> = raw_items
+            .into_iter()
+            .flatten()
+            .filter_map(|hit| hit.get("item"))
+            .map(|item| {
+                let org_id = item
+                    .get("organization")
+                    .and_then(|org| org.get("id"))
+                    .and_then(Value::as_i64);
+                (contact_from_item(item, None), org_id)
+            })
+            .collect();
+        collector.push_page(items, |(c, _)| c);
+        if collector.is_ambiguous() {
+            has_more = false;
+            break;
+        }
+        let pagination = body.pointer("/additional_data/pagination");
+        let more = pagination
+            .and_then(|p| p.get("more_items_in_collection"))
+            .and_then(Value::as_bool);
+        let next_start = pagination
+            .and_then(|p| p.get("next_start"))
+            .and_then(Value::as_u64)
+            .map(|n| n as usize);
+        let page_has_more = more == Some(true)
+            || next_start.is_some()
+            || (more.is_none() && raw_len >= WRITEBACK_PAGE_SIZE);
+        if !page_has_more {
+            has_more = false;
+            break;
+        }
+        has_more = true;
+        let next = next_start.unwrap_or(start + raw_len);
+        if next <= start {
+            break;
+        }
+        start = next;
+    }
+
+    collector
+        .finish(has_more)
+        .map_err(|err| map_writeback_error("Pipedrive", err))
+}
+
 fn log_note(
     http: OwnedNangoHttpClient,
     input: CrmNoteInput,
@@ -192,9 +278,13 @@ fn log_note(
         {
             Some(id) => (id.to_string(), None, None),
             None => {
-                let items = search_items(&proxy, &input.query, 10).await?;
-                let (contact, org_id) = resolve_writeback_contact(items, &input.query, |(c, _)| c)
-                    .map_err(|err| map_writeback_error("Pipedrive", err))?;
+                let (contact, org_id) = if is_email_query(&input.query) {
+                    let items = search_items(&proxy, &input.query, 10).await?;
+                    resolve_writeback_contact(items, &input.query, |(c, _)| c)
+                        .map_err(|err| map_writeback_error("Pipedrive", err))?
+                } else {
+                    resolve_name_writeback(&proxy, &input.query).await?
+                };
                 let id = contact.id.ok_or_else(|| {
                     CrmError::NotFound("no matching Pipedrive contact found".to_string())
                 })?;

@@ -1498,6 +1498,7 @@ pub(crate) enum BriefOutcome {
     SkippedNonEmpty,
     SkippedNoContext,
     SkippedExpired,
+    SkippedRescheduled,
 }
 
 /// Only treats a memo as empty when it is blank text or a recognized empty TipTap/ProseMirror
@@ -1558,9 +1559,101 @@ fn meeting_started(start_ms: Option<i64>) -> bool {
     start_ms.is_some_and(|start| Utc::now().timestamp_millis() > start)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EventScheduleCheck {
+    Valid,
+    ExpiredOrIneligible,
+    Rescheduled,
+}
+
+async fn verify_event_still_due(
+    runtime: &RuntimeHandle,
+    event_id: &str,
+    expected_start_ms: Option<i64>,
+    cancellation: &CancellationToken,
+) -> Result<EventScheduleCheck> {
+    let event_id = event_id.to_owned();
+    let sql = format!(
+        "{} AND e.id = ? LIMIT 1",
+        crate::meeting::schedule::brief_schedule::UPCOMING_BRIEF_SQL
+    );
+    let rows = runtime
+        .read(cancellation.clone(), move |services| async move {
+            services
+                .executor
+                .execute(sql, vec![json!(event_id)])
+                .await
+                .map_err(failure)
+        })?
+        .receive()
+        .await?;
+    let Some(row) = rows.first() else {
+        return Ok(EventScheduleCheck::ExpiredOrIneligible);
+    };
+    let meeting = crate::meeting::schedule::brief_schedule::BriefMeeting::from_row(row);
+    if !meeting.eligible() {
+        return Ok(EventScheduleCheck::ExpiredOrIneligible);
+    }
+    let Some(current_start_ms) = meeting.start_ms() else {
+        return Ok(EventScheduleCheck::ExpiredOrIneligible);
+    };
+    if Utc::now().timestamp_millis() > current_start_ms {
+        return Ok(EventScheduleCheck::ExpiredOrIneligible);
+    }
+    if expected_start_ms.is_some_and(|expected| current_start_ms != expected) {
+        return Ok(EventScheduleCheck::Rescheduled);
+    }
+    Ok(EventScheduleCheck::Valid)
+}
+
+async fn verify_session_event_still_due(
+    runtime: &RuntimeHandle,
+    session: &SessionId,
+    event_id: Option<&str>,
+    expected_start_ms: Option<i64>,
+    cancellation: &CancellationToken,
+) -> Result<EventScheduleCheck> {
+    if let Some(event_id) = event_id {
+        return verify_event_still_due(runtime, event_id, expected_start_ms, cancellation).await;
+    }
+    let Some(expected) = expected_start_ms else {
+        return Ok(EventScheduleCheck::Valid);
+    };
+    let sid = session.0.clone();
+    let linked_event = runtime
+        .read(cancellation.clone(), move |services| async move {
+            let rows = services
+                .executor
+                .execute(
+                    "SELECT event_id FROM sessions WHERE id = ? AND deleted_at IS NULL LIMIT 1"
+                        .into(),
+                    vec![json!(sid)],
+                )
+                .await
+                .map_err(failure)?;
+            Ok(rows
+                .first()
+                .and_then(|row| row["event_id"].as_str())
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned))
+        })?
+        .receive()
+        .await?;
+    if let Some(linked_event) = linked_event {
+        return verify_event_still_due(runtime, &linked_event, Some(expected), cancellation).await;
+    }
+    if meeting_started(Some(expected)) {
+        Ok(EventScheduleCheck::ExpiredOrIneligible)
+    } else {
+        Ok(EventScheduleCheck::Valid)
+    }
+}
+
 async fn save_brief_if_empty(
     runtime: &RuntimeHandle,
     session: SessionId,
+    event_id: Option<&str>,
     base: DocumentSnapshot,
     body: String,
     start_ms: Option<i64>,
@@ -1569,13 +1662,16 @@ async fn save_brief_if_empty(
     if cancellation.is_cancelled() {
         return Err(ServiceError::Cancelled);
     }
-    if meeting_started(start_ms) {
-        return Ok(BriefOutcome::SkippedExpired);
+    match verify_session_event_still_due(runtime, &session, event_id, start_ms, cancellation)
+        .await?
+    {
+        EventScheduleCheck::Valid => {}
+        EventScheduleCheck::ExpiredOrIneligible => return Ok(BriefOutcome::SkippedExpired),
+        EventScheduleCheck::Rescheduled => return Ok(BriefOutcome::SkippedRescheduled),
     }
     if !is_empty_memo_body(&base.body, &base.body_format) {
         return Ok(BriefOutcome::SkippedNonEmpty);
     }
-    let _ = &session;
     match runtime
         .save_document(SaveDocument {
             base,
@@ -1599,11 +1695,45 @@ pub(crate) async fn prepare_brief_for_session(
     start_ms: Option<i64>,
     cancellation: CancellationToken,
 ) -> Result<BriefOutcome> {
+    prepare_brief_for_session_inner(
+        runtime,
+        ai,
+        client,
+        session,
+        None,
+        crm_filter,
+        start_ms,
+        cancellation,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn prepare_brief_for_session_inner(
+    runtime: &RuntimeHandle,
+    ai: &AiServices,
+    client: Option<&crate::workspace::automation_runner::AutomationClient>,
+    session: SessionId,
+    event_id: Option<Arc<str>>,
+    crm_filter: &CrmSourceFilter,
+    start_ms: Option<i64>,
+    cancellation: CancellationToken,
+) -> Result<BriefOutcome> {
     if cancellation.is_cancelled() {
         return Err(ServiceError::Cancelled);
     }
-    if meeting_started(start_ms) {
-        return Ok(BriefOutcome::SkippedExpired);
+    match verify_session_event_still_due(
+        runtime,
+        &session,
+        event_id.as_deref(),
+        start_ms,
+        &cancellation,
+    )
+    .await?
+    {
+        EventScheduleCheck::Valid => {}
+        EventScheduleCheck::ExpiredOrIneligible => return Ok(BriefOutcome::SkippedExpired),
+        EventScheduleCheck::Rescheduled => return Ok(BriefOutcome::SkippedRescheduled),
     }
     let open = runtime
         .open_session(session.clone(), cancellation.clone())?
@@ -1621,8 +1751,18 @@ pub(crate) async fn prepare_brief_for_session(
     if cancellation.is_cancelled() {
         return Err(ServiceError::Cancelled);
     }
-    if meeting_started(start_ms) {
-        return Ok(BriefOutcome::SkippedExpired);
+    match verify_session_event_still_due(
+        runtime,
+        &session,
+        event_id.as_deref(),
+        start_ms,
+        &cancellation,
+    )
+    .await?
+    {
+        EventScheduleCheck::Valid => {}
+        EventScheduleCheck::ExpiredOrIneligible => return Ok(BriefOutcome::SkippedExpired),
+        EventScheduleCheck::Rescheduled => return Ok(BriefOutcome::SkippedRescheduled),
     }
     if notes.is_empty() && crm.contexts.is_empty() {
         if crm.transient_error {
@@ -1652,7 +1792,7 @@ pub(crate) async fn prepare_brief_for_session(
     )
     .await?
     else {
-        return Ok(BriefOutcome::SkippedNoContext);
+        return Err(failure("Could not generate a usable pre-meeting brief"));
     };
     let Some(body) = markdown_body(&markdown) else {
         return Err(failure("Could not format the pre-meeting brief"));
@@ -1660,7 +1800,16 @@ pub(crate) async fn prepare_brief_for_session(
     let base = open
         .note
         .unwrap_or_else(|| DocumentSnapshot::unsaved_note(session.clone()));
-    save_brief_if_empty(runtime, session, base, body, start_ms, &cancellation).await
+    save_brief_if_empty(
+        runtime,
+        session,
+        event_id.as_deref(),
+        base,
+        body,
+        start_ms,
+        &cancellation,
+    )
+    .await
 }
 
 /// Prepares a pre-meeting brief for a scheduled calendar event. If the event does not yet have
@@ -1680,8 +1829,10 @@ pub(crate) async fn prepare_brief_for_event(
     if cancellation.is_cancelled() {
         return Err(ServiceError::Cancelled);
     }
-    if meeting_started(start_ms) {
-        return Ok((BriefOutcome::SkippedExpired, None));
+    match verify_event_still_due(runtime, &event_id, start_ms, &cancellation).await? {
+        EventScheduleCheck::Valid => {}
+        EventScheduleCheck::ExpiredOrIneligible => return Ok((BriefOutcome::SkippedExpired, None)),
+        EventScheduleCheck::Rescheduled => return Ok((BriefOutcome::SkippedRescheduled, None)),
     }
     let existing = {
         let event_id = event_id.clone();
@@ -1693,11 +1844,12 @@ pub(crate) async fn prepare_brief_for_event(
             .await?
     };
     if let Some(session) = existing {
-        let outcome = prepare_brief_for_session(
+        let outcome = prepare_brief_for_session_inner(
             runtime,
             ai,
             client,
             session.clone(),
+            Some(event_id),
             crm_filter,
             start_ms,
             cancellation,
@@ -1715,8 +1867,10 @@ pub(crate) async fn prepare_brief_for_event(
     if cancellation.is_cancelled() {
         return Err(ServiceError::Cancelled);
     }
-    if meeting_started(start_ms) {
-        return Ok((BriefOutcome::SkippedExpired, None));
+    match verify_event_still_due(runtime, &event_id, start_ms, &cancellation).await? {
+        EventScheduleCheck::Valid => {}
+        EventScheduleCheck::ExpiredOrIneligible => return Ok((BriefOutcome::SkippedExpired, None)),
+        EventScheduleCheck::Rescheduled => return Ok((BriefOutcome::SkippedRescheduled, None)),
     }
     if notes.is_empty() && crm.contexts.is_empty() {
         if crm.transient_error {
@@ -1746,18 +1900,20 @@ pub(crate) async fn prepare_brief_for_event(
     )
     .await?
     else {
-        return Ok((BriefOutcome::SkippedNoContext, None));
+        return Err(failure("Could not generate a usable pre-meeting brief"));
     };
     if cancellation.is_cancelled() {
         return Err(ServiceError::Cancelled);
     }
-    if meeting_started(start_ms) {
-        return Ok((BriefOutcome::SkippedExpired, None));
+    match verify_event_still_due(runtime, &event_id, start_ms, &cancellation).await? {
+        EventScheduleCheck::Valid => {}
+        EventScheduleCheck::ExpiredOrIneligible => return Ok((BriefOutcome::SkippedExpired, None)),
+        EventScheduleCheck::Rescheduled => return Ok((BriefOutcome::SkippedRescheduled, None)),
     }
     let Some(body) = markdown_body(&markdown) else {
         return Err(failure("Could not format the pre-meeting brief"));
     };
-    let session = crate::workspace::calendar::open_event(runtime, event_id, viewer)?
+    let session = crate::workspace::calendar::open_event(runtime, event_id.clone(), viewer)?
         .receive()
         .await?;
     let open = runtime
@@ -1770,6 +1926,7 @@ pub(crate) async fn prepare_brief_for_event(
     let outcome = save_brief_if_empty(
         runtime,
         session.clone(),
+        Some(&event_id),
         base,
         body,
         start_ms,
