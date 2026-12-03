@@ -2,6 +2,7 @@
 //! who spoke a segment, for that segment or (Apply to all) every segment of that speaker.
 
 use std::collections::HashMap;
+use std::ops::Range;
 use std::sync::Arc;
 
 use anlg_transcript::{ChannelProfile, SegmentKey};
@@ -16,10 +17,10 @@ use super::{Row, TranscriptView};
 use crate::{
     meeting::{
         model::failure,
-        store::{SpeakerAssignment, SpeakerScope, TranscriptStore},
+        store::{SpeakerAssignment, SpeakerScope, SpeakerSplit, TranscriptStore},
     },
     ui::{
-        input::TextInput,
+        input::{InputEvent, TextInput},
         theme::{Theme, radius},
     },
     workspace::facehash,
@@ -106,22 +107,81 @@ pub(super) struct Person {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-enum Choice {
+pub(super) enum Choice {
     Person(String),
     New(String),
 }
 
+#[derive(Clone)]
+pub(super) struct SplitTarget {
+    pub(super) segment_id: String,
+    pub(super) transcript: Arc<str>,
+    pub(super) word_ids: Vec<String>,
+    pub(super) text: String,
+    pub(super) range: Range<usize>,
+    pub(super) input: Entity<TextInput>,
+    pub(super) expected_source: crate::meeting::store::SplitExpectedSource,
+}
+
+pub(super) enum PickerKind {
+    /// Opened from a segment's speaker label header.
+    Segment {
+        segment_id: String,
+        targets: Vec<Target>,
+    },
+    /// Opened from the multi-segment selection bar's "Change speaker".
+    Selection { targets: Vec<Target> },
+    /// Opened by pressing Enter inside a segment editor in write mode.
+    Split(Box<SplitTarget>),
+}
+
 pub(super) struct SpeakerPicker {
-    /// The segment whose speaker label opened the picker; `None` when the selection bar did.
-    pub(super) segment: Option<String>,
-    /// One per transcript the selection spans.
-    targets: Vec<Target>,
+    id: u64,
+    pub(super) kind: PickerKind,
     search: Entity<TextInput>,
     people: Option<(Vec<Person>, Vec<Person>)>,
-    selected: Option<Choice>,
-    apply_all: bool,
+    pub(super) selected: Option<Choice>,
+    pub(super) apply_all: bool,
     assigning: bool,
     _search: Subscription,
+}
+
+impl SpeakerPicker {
+    pub(super) fn is_segment_header(&self, segment_id: &str) -> bool {
+        matches!(
+            &self.kind,
+            PickerKind::Segment { segment_id: id, .. } if id == segment_id
+        )
+    }
+
+    pub(super) fn is_selection(&self) -> bool {
+        matches!(self.kind, PickerKind::Selection { .. })
+    }
+
+    pub(super) fn is_split(&self) -> bool {
+        matches!(self.kind, PickerKind::Split(_))
+    }
+
+    pub(super) fn is_split_for(&self, segment_id: &str) -> bool {
+        matches!(
+            &self.kind,
+            PickerKind::Split(split) if split.segment_id == segment_id
+        )
+    }
+
+    pub(super) fn split_segment_id(&self) -> Option<&str> {
+        match &self.kind {
+            PickerKind::Split(split) => Some(split.segment_id.as_str()),
+            _ => None,
+        }
+    }
+
+    pub(super) fn split_target(&self) -> Option<&SplitTarget> {
+        match &self.kind {
+            PickerKind::Split(split) => Some(split),
+            _ => None,
+        }
+    }
 }
 
 /// Shipping's `buildSpeakerParticipantGroups` and `buildCreateSpeakerParticipantOption`:
@@ -194,7 +254,14 @@ impl TranscriptView {
         cx: &mut Context<Self>,
     ) {
         if !targets.is_empty() {
-            self.open_speaker_picker(Some(segment), targets, window, cx);
+            self.open_speaker_picker(
+                PickerKind::Segment {
+                    segment_id: segment,
+                    targets,
+                },
+                window,
+                cx,
+            );
         }
     }
 
@@ -206,37 +273,108 @@ impl TranscriptView {
         cx: &mut Context<Self>,
     ) {
         if !targets.is_empty() {
-            self.open_speaker_picker(None, targets, window, cx);
+            self.open_speaker_picker(PickerKind::Selection { targets }, window, cx);
         }
+    }
+
+    /// Write mode's Enter split: opens the speaker picker anchored to the split block.
+    pub(super) fn open_split_picker(
+        &mut self,
+        target: SplitTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !target.word_ids.is_empty() {
+            self.open_speaker_picker(PickerKind::Split(Box::new(target)), window, cx);
+        }
+    }
+
+    /// Dismisses the active speaker picker. When cancelling an unconfirmed write-mode split with
+    /// Escape, focus returns to the segment editor without saving; clicking outside commits
+    /// pending text. Once a split has been confirmed, its in-flight RPC keeps ownership of the
+    /// draft until its reply arrives.
+    pub(super) fn dismiss_picker(
+        &mut self,
+        refocus_split: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(picker) = self.picker.take() else {
+            return;
+        };
+        if let PickerKind::Split(split) = picker.kind
+            && !self.has_pending_split(&split.segment_id)
+        {
+            if refocus_split {
+                split.input.focus_handle(cx).focus(window, cx);
+            } else {
+                self.commit(&split.segment_id, cx);
+            }
+        }
+        cx.notify();
     }
 
     fn open_speaker_picker(
         &mut self,
-        segment: Option<String>,
-        targets: Vec<Target>,
+        kind: PickerKind,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.read_only {
+            return;
+        }
+        let previous_split = match self.picker.take() {
+            Some(SpeakerPicker {
+                kind: PickerKind::Split(split),
+                ..
+            }) => Some(split.segment_id),
+            _ => None,
+        };
         let search = cx.new(|cx| {
             TextInput::new(crate::i18n::t("Select or type to add speaker", cx), cx).inline()
         });
-        let subscription = cx.subscribe(&search, |this, _, _, cx| {
-            if let Some(picker) = &mut this.picker {
-                picker.selected = None;
+        let subscription = cx.subscribe(&search, |this, _, event, cx| match event {
+            InputEvent::Changed => {
+                if let Some(picker) = &mut this.picker {
+                    picker.selected = None;
+                }
+                cx.notify();
             }
-            cx.notify();
+            InputEvent::Submitted => {
+                if this
+                    .picker
+                    .as_ref()
+                    .is_some_and(|picker| picker.selected.is_some())
+                {
+                    this.confirm_speaker(cx);
+                }
+            }
+            InputEvent::Rejected => {}
         });
-        search.focus_handle(cx).focus(window, cx);
+        // Set `self.picker` before focusing `search` so blurring the segment editor knows a split
+        // preview owns that segment and skips a premature `commit`.
+        let apply_all = matches!(kind, PickerKind::Segment { .. });
+        self.next_picker_id += 1;
+        let picker_id = self.next_picker_id;
         self.picker = Some(SpeakerPicker {
-            segment,
-            targets,
-            search,
+            id: picker_id,
+            kind,
+            search: search.clone(),
             people: None,
             selected: None,
-            apply_all: true,
+            apply_all,
             assigning: false,
             _search: subscription,
         });
+        search.focus_handle(cx).focus(window, cx);
+        if let Some(previous_id) = previous_split
+            && !self
+                .picker
+                .as_ref()
+                .is_some_and(|picker| picker.is_split_for(&previous_id))
+        {
+            self.commit(&previous_id, cx);
+        }
         let session = self.session.clone();
         let reply = self.runtime.read(CancellationToken::new(), move |services| async move {
             let people = |rows: Vec<Value>| -> Vec<Person> {
@@ -270,7 +408,9 @@ impl TranscriptView {
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(people) => {
-                        if let Some(picker) = &mut this.picker {
+                        if let Some(picker) = &mut this.picker
+                            && picker.id == picker_id
+                        {
                             picker.people = Some(people);
                         }
                     }
@@ -283,79 +423,208 @@ impl TranscriptView {
         cx.notify();
     }
 
-    fn confirm_speaker(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn confirm_speaker(&mut self, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
         let Some(picker) = &mut self.picker else {
             return;
         };
+        if picker.assigning {
+            return;
+        }
         let Some(choice) = picker.selected.clone() else {
             return;
         };
-        let selection = picker.segment.is_none();
-        let Some(first) = picker.targets.first().cloned() else {
-            return;
-        };
-        // Apply to all reaches the speaker's other segments; the selection bar never does.
-        let all = !selection && picker.apply_all;
+        let picker_id = picker.id;
         let (human_id, new_name) = match choice {
             Choice::Person(id) => (id, None),
             Choice::New(name) => (uuid::Uuid::new_v4().to_string(), Some(name)),
         };
-        let assignments: Vec<SpeakerAssignment> = picker
-            .targets
-            .iter()
-            .filter_map(|target| {
-                Some(SpeakerAssignment {
-                    transcript_id: target.transcript.clone(),
-                    anchor: target.word_ids.first()?.clone(),
-                    human_id: human_id.clone(),
-                    scope: match target.key.speaker_index {
-                        Some(speaker_index) if all => SpeakerScope::All {
-                            channel: channel(&target.key),
-                            speaker_index,
-                        },
-                        None if all => SpeakerScope::AllUnnumbered {
-                            key: target.key.clone(),
-                            speaker_label: target.label.to_string(),
-                        },
-                        _ => SpeakerScope::Segment {
-                            word_ids: target.word_ids.clone(),
-                        },
-                    },
-                })
-            })
-            .collect();
-        if assignments.is_empty() {
-            return;
-        }
-        picker.assigning = true;
-        let reply = TranscriptStore(self.runtime.clone()).assign_participants(
-            self.session.clone(),
-            assignments,
-            all.then(|| first.key.speaker_human_id.clone()).flatten(),
-            new_name,
-        );
-        cx.spawn(async move |this, cx| {
-            let result = async { reply?.receive().await }.await;
-            let _ = this.update(cx, |this, cx| {
-                match result {
-                    Ok(()) => {
-                        this.picker = None;
-                        if selection {
-                            this.clear_selection();
-                        }
-                    }
-                    Err(error) => {
-                        this.error = Some(format!("Speaker not assigned: {error}"));
-                        if let Some(picker) = &mut this.picker {
-                            picker.assigning = false;
-                        }
-                    }
+        match &picker.kind {
+            PickerKind::Split(split) => {
+                if self.pending_splits.contains_key(&split.segment_id) {
+                    return;
                 }
+                let split = split.as_ref().clone();
+                picker.assigning = true;
+                if let Some(editor) = self.editors.get_mut(&split.segment_id) {
+                    editor.revision += 1;
+                }
+                self.pending_splits.insert(
+                    split.segment_id.clone(),
+                    super::SplitState::Saving {
+                        waiters: Vec::new(),
+                    },
+                );
+                let transcript = split.transcript.clone();
+                let reply = TranscriptStore(self.runtime.clone()).split_speaker(
+                    self.session.clone(),
+                    SpeakerSplit {
+                        transcript_id: split.transcript.clone(),
+                        word_ids: split.word_ids.clone(),
+                        text: split.text.clone(),
+                        range: split.range.clone(),
+                        human_id,
+                        expected_source: split.expected_source,
+                    },
+                    new_name,
+                );
+                let segment_id = split.segment_id;
+                cx.spawn(async move |this, cx| {
+                    let result = async { reply?.receive().await }.await;
+                    let _ = this.update(cx, |this, cx| {
+                        let waiters = match this.pending_splits.remove(&segment_id) {
+                            Some(super::SplitState::Saving { waiters }) => waiters,
+                            _ => Vec::new(),
+                        };
+                        match result {
+                            Ok(committed_revision) => {
+                                if this
+                                    .picker
+                                    .as_ref()
+                                    .is_some_and(|picker| picker.id == picker_id)
+                                {
+                                    this.picker = None;
+                                }
+                                this.selected.remove(&segment_id);
+                                if this.anchor.as_deref() == Some(segment_id.as_str()) {
+                                    this.anchor = None;
+                                }
+                                if let Some(removed) = this.editors.remove(&segment_id) {
+                                    for waiter in removed.save_waiters {
+                                        let _ = waiter.send(Ok(()));
+                                    }
+                                }
+                                let refreshed = this
+                                    .transcript_revisions
+                                    .get(&transcript)
+                                    .is_none_or(|&current| current >= committed_revision);
+                                if !refreshed {
+                                    this.pending_splits.insert(
+                                        segment_id.clone(),
+                                        super::SplitState::AwaitingRefresh {
+                                            transcript,
+                                            revision: committed_revision,
+                                        },
+                                    );
+                                }
+                                this.sync_editors(cx);
+                                for waiter in waiters {
+                                    let _ = waiter.send(Ok(()));
+                                }
+                            }
+                            Err(error) => {
+                                this.error = Some(format!("Speaker not assigned: {error}"));
+                                if matches!(error, desktop_runtime::ServiceError::Conflict) {
+                                    if this
+                                        .picker
+                                        .as_ref()
+                                        .is_some_and(|picker| picker.id == picker_id)
+                                    {
+                                        this.picker = None;
+                                    }
+                                    this.sync_editors(cx);
+                                } else if let Some(picker) = &mut this.picker
+                                    && picker.id == picker_id
+                                {
+                                    picker.assigning = false;
+                                }
+                                if !this.edit_mode {
+                                    this.editors.retain(|id, editor| {
+                                        editor.source_conflict.is_some()
+                                            || editor.unsaved(cx)
+                                            || this.pending_splits.contains_key(id)
+                                    });
+                                }
+                                for waiter in waiters {
+                                    let _ = waiter.send(Err(error.clone()));
+                                }
+                            }
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
                 cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
+            }
+            PickerKind::Segment { targets, .. } | PickerKind::Selection { targets } => {
+                let selection = matches!(picker.kind, PickerKind::Selection { .. });
+                let Some(first) = targets.first().cloned() else {
+                    return;
+                };
+                // Apply to all reaches the speaker's other segments; the selection bar never does.
+                let all = !selection && picker.apply_all;
+                let assignments: Vec<SpeakerAssignment> = targets
+                    .iter()
+                    .filter_map(|target| {
+                        Some(SpeakerAssignment {
+                            transcript_id: target.transcript.clone(),
+                            anchor: target.word_ids.first()?.clone(),
+                            human_id: human_id.clone(),
+                            scope: match target.key.speaker_index {
+                                Some(speaker_index) if all => SpeakerScope::All {
+                                    channel: channel(&target.key),
+                                    speaker_index,
+                                },
+                                None if all => SpeakerScope::AllUnnumbered {
+                                    key: target.key.clone(),
+                                    speaker_label: target.label.to_string(),
+                                },
+                                _ => SpeakerScope::Segment {
+                                    word_ids: target.word_ids.clone(),
+                                },
+                            },
+                        })
+                    })
+                    .collect();
+                if assignments.is_empty() {
+                    return;
+                }
+                picker.assigning = true;
+                let reply = TranscriptStore(self.runtime.clone()).assign_participants(
+                    self.session.clone(),
+                    assignments,
+                    all.then(|| first.key.speaker_human_id.clone()).flatten(),
+                    new_name,
+                );
+                cx.spawn(async move |this, cx| {
+                    let result = async { reply?.receive().await }.await;
+                    let _ = this.update(cx, |this, cx| {
+                        match result {
+                            Ok(()) => {
+                                if this
+                                    .picker
+                                    .as_ref()
+                                    .is_some_and(|picker| picker.id == picker_id)
+                                {
+                                    this.picker = None;
+                                }
+                                if selection
+                                    && this
+                                        .picker
+                                        .as_ref()
+                                        .is_none_or(|picker| !picker.is_selection())
+                                {
+                                    this.clear_selection();
+                                }
+                            }
+                            Err(error) => {
+                                this.error = Some(format!("Speaker not assigned: {error}"));
+                                if let Some(picker) = &mut this.picker
+                                    && picker.id == picker_id
+                                {
+                                    picker.assigning = false;
+                                }
+                            }
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+                cx.notify();
+            }
+        }
     }
 
     /// The picker panel, shown to the right of the segment's speaker label.
@@ -534,12 +803,12 @@ impl TranscriptView {
                     .into_any_element(),
             );
         }
-        let scope = picker.segment.is_some();
+        let scope = matches!(picker.kind, PickerKind::Segment { .. });
         let can_confirm = picker.selected.is_some() && !picker.assigning;
         Some(
             div()
                 .id("speaker-picker")
-                .when(picker.segment.is_some(), |view| view.ml_2())
+                .when(scope, |view| view.ml_2())
                 .w(px(320.))
                 .occlude()
                 .p(px(2.))
@@ -551,15 +820,18 @@ impl TranscriptView {
                 .text_color(colors.popover_foreground)
                 .font_weight(FontWeight::NORMAL)
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                    this.picker = None;
-                    cx.notify();
+                .on_mouse_down_out(cx.listener(|this, _, window, cx| {
+                    this.dismiss_picker(false, window, cx);
                 }))
-                .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
-                    if event.keystroke.key == "escape" {
-                        this.picker = None;
+                .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                    if event.keystroke.key == "escape"
+                        && this
+                            .picker
+                            .as_ref()
+                            .is_none_or(|picker| picker.search.read(cx).buffer.marked.is_none())
+                    {
+                        this.dismiss_picker(true, window, cx);
                         cx.stop_propagation();
-                        cx.notify();
                     }
                 }))
                 .child(
@@ -677,7 +949,7 @@ impl TranscriptView {
                                         .id("speaker-confirm")
                                         .h_8()
                                         .px_3()
-                                        .rounded(radius::MD)
+                                        .rounded(radius::FULL)
                                         .flex()
                                         .items_center()
                                         .bg(colors.primary)

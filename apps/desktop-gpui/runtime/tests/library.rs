@@ -999,3 +999,91 @@ async fn a_missing_memo_is_created_by_its_first_save_and_never_overwritten() {
     ));
     runtime.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn library_tracks_has_content_across_notes_transcripts_and_watches_saves() {
+    let directory = tempfile::tempdir().unwrap();
+    let runtime = start(&Profile {
+        database: directory.path().join("content.sqlite"),
+    })
+    .await;
+    runtime
+        .submit(|services| async move {
+            for sql in [
+                "INSERT INTO sessions(id,title,event_id,event_json,owner_user_id) VALUES
+                    ('empty-event','DEFCON 1','ev-1','{\"started_at\":\"2026-08-01T10:00:00Z\"}','me'),
+                    ('empty-transcript','Sync','ev-2','{\"started_at\":\"2026-08-01T11:00:00Z\"}','me'),
+                    ('spoken','Standup','ev-3','{\"started_at\":\"2026-08-01T12:00:00Z\"}','me'),
+                    ('image-only','Design','ev-4','{\"started_at\":\"2026-08-01T13:00:00Z\"}','me'),
+                    ('summarized','Review','ev-5','{\"started_at\":\"2026-08-01T14:00:00Z\"}','me')",
+                "INSERT INTO session_documents(id,session_id,kind,body_format,body) VALUES
+                    ('empty-event','empty-event','note','prosemirror_json','{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\"}]}'),
+                    ('image-only','image-only','note','prosemirror_json','{\"type\":\"doc\",\"content\":[{\"type\":\"image\",\"attrs\":{\"src\":\"a.png\"}}]}'),
+                    ('sum-1','summarized','summary','prosemirror_json','{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\"}]}')",
+                "INSERT INTO transcripts(id,session_id,words_json,memo) VALUES
+                    ('t-empty','empty-transcript','[]',''),
+                    ('t-spoken','spoken','[{\"text\":\"hello\"}]','')",
+                "INSERT INTO session_participants(id,session_id,human_id,source) VALUES
+                    ('p-auto','empty-event','alice','auto')",
+            ] {
+                services.executor.execute(sql.into(), vec![]).await.unwrap();
+            }
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+
+    let by_id = |page: &desktop_runtime::LibraryPage, id: &str| {
+        page.items
+            .iter()
+            .find(|item| item.id.0.as_ref() == id)
+            .unwrap()
+            .clone()
+    };
+    let page = runtime
+        .library(LibraryQuery::default(), CancellationToken::new())
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert!(by_id(&page, "empty-event").has_event);
+    assert!(!by_id(&page, "empty-event").has_content);
+    assert!(!by_id(&page, "empty-transcript").has_content);
+    assert!(by_id(&page, "spoken").has_content);
+    assert!(by_id(&page, "image-only").has_content);
+    assert!(by_id(&page, "summarized").has_content);
+
+    let mut watch = runtime.watch_library().unwrap().receive().await.unwrap();
+    watch.snapshots.borrow_and_update();
+    let opened = runtime
+        .open_session(SessionId("empty-event".into()), CancellationToken::new())
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    runtime
+        .save_document(SaveDocument {
+            base: opened.note.unwrap(),
+            body: r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Action items"}]}]}"#.into(),
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), watch.snapshots.changed())
+        .await
+        .unwrap()
+        .unwrap();
+    let updated = runtime
+        .library(LibraryQuery::default(), CancellationToken::new())
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert!(by_id(&updated, "empty-event").has_content);
+
+    watch.unsubscribe().await.unwrap();
+    runtime.shutdown().await.unwrap();
+}

@@ -17,6 +17,7 @@ import {
   desktopSchemeSchema,
   desktopAuthStateSchema,
 } from "@/functions/desktop-flow";
+import { identityLinkReturnSearch } from "@/functions/identity-link";
 import { useMountEffect } from "@/hooks/useMountEffect";
 import {
   resolveAuthFlowContext,
@@ -41,6 +42,7 @@ const validateSearch = z.object({
   intent: z.literal("link_identity").optional(),
   link_state: z.string().optional(),
   account_user_id: z.uuid().optional(),
+  client: z.literal("ios").optional(),
   code: z.string().optional(),
   token_hash: z.string().optional(),
   type: z
@@ -100,11 +102,11 @@ export const Route = createFileRoute("/_view/callback/auth")({
       }).catch(() => ({ status: "failed" as const, userId: undefined }));
       throw redirect({
         to: "/app/account/",
-        search: {
-          section: "connected-accounts",
-          identity_link: result.status,
-          account_user_id: result.userId ?? search.account_user_id,
-        },
+        search: identityLinkReturnSearch({
+          status: result.status,
+          accountUserId: result.userId ?? search.account_user_id,
+          client: search.client,
+        }),
         hash: "connected-accounts",
       });
     }

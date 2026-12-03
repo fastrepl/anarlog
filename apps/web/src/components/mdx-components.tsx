@@ -175,7 +175,7 @@ function BenchmarkChart({
                 </span>
                 <span
                   className={cn([
-                    "inline-flex items-center border px-1.5 py-0.5 font-sans text-xs font-medium tabular-nums",
+                    "inline-flex items-center rounded-full border px-2 py-0.5 font-sans text-xs font-medium tabular-nums",
                     row.regression
                       ? "border-red-300 bg-red-50 text-red-700"
                       : "border-emerald-300 bg-emerald-50 text-emerald-800",

@@ -10,6 +10,7 @@ import { getRequestAppOrigin } from "@/functions/app-origin";
 import {
   completeIdentityLink,
   identityLinkAccountError,
+  identityLinkCallbackUrl,
   identityLinkError,
 } from "@/functions/identity-link";
 import {
@@ -51,7 +52,13 @@ export const fetchAccountIdentities = createServerFn({ method: "GET" })
   });
 
 export const connectAccountIdentity = createServerFn({ method: "POST" })
-  .validator(z.object({ expectedUserId: z.uuid(), provider: providerSchema }))
+  .validator(
+    z.object({
+      expectedUserId: z.uuid(),
+      provider: providerSchema,
+      client: z.literal("ios").optional(),
+    }),
+  )
   .handler(async ({ data }) => {
     const supabase = getSupabaseServerClient();
     const {
@@ -66,16 +73,16 @@ export const connectAccountIdentity = createServerFn({ method: "POST" })
     }
 
     const state = crypto.randomUUID();
-    const callback = new URL("/callback/auth", getRequestAppOrigin());
-    callback.search = new URLSearchParams({
-      intent: "link_identity",
-      link_state: state,
-      account_user_id: data.expectedUserId,
-    }).toString();
+    const redirectTo = identityLinkCallbackUrl({
+      origin: getRequestAppOrigin(),
+      state,
+      expectedUserId: data.expectedUserId,
+      client: data.client,
+    });
     const result = await supabase.auth.linkIdentity({
       provider: data.provider,
       options: {
-        redirectTo: callback.toString(),
+        redirectTo,
         skipBrowserRedirect: true,
         queryParams: oauthProviderQueryParams(data.provider),
         scopes: oauthProviderScopes(data.provider),

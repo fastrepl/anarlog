@@ -2,16 +2,19 @@
 //! `DictationTranscript.swift`). It is always dark, its stop control finishes the dictation
 //! ("Done"), and the expand control toggles the live transcript preview.
 
+use std::{cell::RefCell, rc::Rc};
+
 use gpui::{
-    Context, EventEmitter, FontWeight, HighlightStyle, Hsla, MouseButton, Render, ScrollHandle,
-    SharedString, Size, StyledText, Window, div, prelude::*, px, rgb,
+    Context, EventEmitter, FontWeight, HighlightStyle, Hsla, Render, ScrollHandle, SharedString,
+    Size, StyledText, Window, div, prelude::*, px, rgb,
 };
 
 use super::controller::Phase;
 use crate::meeting::{
     floating::{
-        ACCENT, COMPACT_HEIGHT, EXPANDED_PADDING, HANDLE_RESERVED, ICON_SIZE, INSET, STOP_WIDTH,
-        container_size, controls_width, hover_handle, icon, palette_with,
+        ACCENT, COMPACT_HEIGHT, EXPANDED_PADDING, FloatingDrag, HANDLE_RESERVED, ICON_SIZE, INSET,
+        STOP_WIDTH, container_size, controls_width, floating_drag_canvas, hover_handle, icon,
+        palette_with,
     },
     widgets::{dancing_bars, spinner},
 };
@@ -68,6 +71,7 @@ pub struct DictationBar {
     stop_hovered: bool,
     pinned: bool,
     scroll: ScrollHandle,
+    drag: Rc<RefCell<FloatingDrag>>,
 }
 
 impl EventEmitter<BarEvent> for DictationBar {}
@@ -80,6 +84,7 @@ impl DictationBar {
             stop_hovered: false,
             pinned: true,
             scroll: ScrollHandle::new(),
+            drag: Rc::new(RefCell::new(FloatingDrag::default())),
         }
     }
 
@@ -150,7 +155,6 @@ impl DictationBar {
                 div()
                     .id("dictation-transcript")
                     .size_full()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
                     .on_scroll(cx.listener(|this, _, _, cx| {
@@ -197,6 +201,9 @@ impl DictationBar {
                                 .child(icon("meeting/ArrowDown02Icon.svg", 10., content))
                                 .child("Go to bottom")
                                 .on_click(cx.listener(|this, _, _, cx| {
+                                    if this.drag.borrow().suppressing_click() {
+                                        return;
+                                    }
                                     this.pinned = true;
                                     this.scroll.scroll_to_bottom();
                                     cx.notify();
@@ -246,14 +253,18 @@ impl Render for DictationBar {
             } else {
                 palette.control
             })
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                 this.stop_hovered = *hovered;
                 cx.notify();
             }))
             .when(!transcribing, |stop| {
                 stop.cursor_pointer()
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(BarEvent::Finish)))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if this.drag.borrow().suppressing_click() {
+                            return;
+                        }
+                        cx.emit(BarEvent::Finish);
+                    }))
             })
             .map(|stop| {
                 if transcribing {
@@ -298,7 +309,6 @@ impl Render for DictationBar {
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .hover(|style| style.bg(palette.control))
                     .child(icon(
                         if expanded {
@@ -309,7 +319,12 @@ impl Render for DictationBar {
                         14.,
                         palette.content,
                     ))
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(BarEvent::ToggleExpanded))),
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if this.drag.borrow().suppressing_click() {
+                            return;
+                        }
+                        cx.emit(BarEvent::ToggleExpanded);
+                    })),
             );
         let bar_height = body + if handle { px(HANDLE_RESERVED) } else { px(0.) };
         let bar_radius = if expanded || handle {
@@ -330,7 +345,7 @@ impl Render for DictationBar {
                     this.hovered = *hovered;
                     cx.notify();
                 }))
-                .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
+                .child(floating_drag_canvas(self.drag.clone()))
                 .child(
                     div()
                         .absolute()

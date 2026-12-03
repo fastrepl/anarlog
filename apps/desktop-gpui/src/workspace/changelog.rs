@@ -3,6 +3,7 @@
 
 use std::{ops::Range, sync::Arc};
 
+use anlg_http::ANARLOG_USER_AGENT;
 use futures::future::BoxFuture;
 use gpui::{
     AnyElement, App, ClipboardItem, Context, FocusHandle, Focusable, FontStyle, FontWeight,
@@ -79,7 +80,7 @@ pub fn http(runtime: desktop_runtime::RuntimeHandle) -> Fetch {
             };
             let response = reqwest::Client::new()
                 .get(url)
-                .header("User-Agent", "Anarlog")
+                .header("User-Agent", ANARLOG_USER_AGENT)
                 .send()
                 .await
                 .ok()
@@ -763,7 +764,7 @@ impl Render for ChangelogView {
                                 .id("changelog-close")
                                 .ml_auto()
                                 .size_7()
-                                .rounded(radius::MD)
+                                .rounded(radius::FULL)
                                 .flex()
                                 .items_center()
                                 .justify_center()

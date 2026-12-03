@@ -24,8 +24,18 @@ const fixture = (globalThis.transcriptionRetryFixture = {
   summaries: [],
   requestError: null,
   responseBody: null,
+  preferencesWait: null,
+  uploadWait: null,
+  lastUploadSignal: null,
+  storage: new Map(),
 });
 const mocks = {
+  "@react-native-async-storage/async-storage": `const f = globalThis.transcriptionRetryFixture;
+    export default {
+      getItem: async (key) => f.storage.get(key) ?? null,
+      setItem: async (key, value) => { f.storage.set(key, value); },
+      removeItem: async (key) => { f.storage.delete(key); },
+    };`,
   "./summarize": `export function generateSummaryAfterTranscription(sessionId) { globalThis.transcriptionRetryFixture.summaries.push(sessionId); }`,
   "expo-file-system": `export const Paths = {document: '/synthetic'}; export const FileMode = {ReadOnly: 'r', ReadWrite: 'rw'};
     export class File {
@@ -108,15 +118,34 @@ const mocks = {
     }
   `,
   "@/settings/providers": `export async function resolveProvider() { const f = globalThis.transcriptionRetryFixture; f.resolutions++; return f.provider; }`,
-  "@/settings/preferences": `export async function readPreferences() { return {ai_language: 'en', spoken_languages: [], personalization_dictionary_terms: []}; }`,
+  "@/settings/preferences": `export async function readPreferences() {
+    const f = globalThis.transcriptionRetryFixture;
+    if (f.preferencesWait) await f.preferencesWait;
+    return {ai_language: 'en', spoken_languages: [], personalization_dictionary_terms: []};
+  }`,
   "@/lib/ids": `import {randomUUID} from 'node:crypto'; export const id = randomUUID; export const nowIso = () => new Date().toISOString();`,
   "@/lib/env": `export const env = {apiUrl: 'https://api.anarlog.test'};`,
   "@/lib/analytics": `export function captureAnalytics() {}`,
   "@/lib/error-reporting": `export function captureOperationalError(error) { globalThis.transcriptionRetryFixture.failures.push(error); }`,
-  "./provider-transcription": `export async function requestProviderTranscription(file) {
+  "./provider-transcription": `export async function requestProviderTranscription(file, _contentType, _provider, _preferences, signal) {
     const f = globalThis.transcriptionRetryFixture; f.requests++;
+    f.lastUploadSignal = signal;
     if (f.files.has(file.path)) {
       f.uploaded.push({ path: file.path, bytes: f.files.get(file.path).slice() });
+    }
+    if (f.uploadWait) {
+      await new Promise((resolve, reject) => {
+        if (signal.aborted) {
+          reject(new Error('Aborted'));
+          return;
+        }
+        const onAbort = () => reject(new Error('Aborted'));
+        signal.addEventListener('abort', onAbort, { once: true });
+        f.uploadWait.then(() => {
+          signal.removeEventListener('abort', onAbort);
+          resolve();
+        });
+      });
     }
     if (f.requestError) throw f.requestError;
     return {status: 200, body: f.responseBody ?? JSON.stringify({text: 'Recovered recording'})};
@@ -146,6 +175,15 @@ const { retryPendingTranscriptions, transcribeSession } =
   await import("./transcribe.ts");
 const { beginMobileCapture, endMobileCapture } =
   await import("../audio/capture-lifecycle.ts");
+const { grantAiDataSharingConsent, revokeAiDataSharingConsent } =
+  await import("../settings/privacy-store.ts");
+
+await grantAiDataSharingConsent([
+  "stt:anarlog",
+  "stt:dashscope",
+  "stt:openai",
+  "stt:deepgram",
+]);
 
 test("live-only recordings stop automatic retries but can be recovered manually with another provider", async () => {
   await transcribeSession(fixture.sessionId);
@@ -634,4 +672,210 @@ test("retryPendingTranscriptions checks continuation slice size instead of combi
     "oversized-slice": "processing",
     "oversized-full": "processing",
   });
+});
+
+test("batch transcription and pending retries block uploads without AI consent and resume once consent is granted", async () => {
+  await revokeAiDataSharingConsent();
+  fixture.db = null;
+  fixture.files.clear();
+  fixture.sessionId = "consent-gated-recording";
+  fixture.pending = true;
+  fixture.provider = {
+    provider: "openai",
+    model: "whisper-1",
+    apiKey: "synthetic-key",
+  };
+  fixture.responseBody = JSON.stringify({ text: "Transcribed after consent" });
+  const requestsBefore = fixture.requests;
+  const failuresBefore = fixture.failures.length;
+
+  await transcribeSession(fixture.sessionId);
+  await retryPendingTranscriptions();
+  assert.equal(fixture.requests, requestsBefore);
+  assert.equal(fixture.failures.length, failuresBefore);
+  assert.equal(fixture.pending, true);
+
+  // Granting consent for a different provider still blocks OpenAI.
+  await grantAiDataSharingConsent(["stt:deepgram"]);
+  await retryPendingTranscriptions();
+  assert.equal(fixture.requests, requestsBefore);
+  assert.equal(fixture.pending, true);
+
+  // Granting consent for OpenAI allows the pending recording to transcribe cleanly.
+  await grantAiDataSharingConsent(["stt:openai"]);
+  await retryPendingTranscriptions();
+  assert.equal(fixture.requests, requestsBefore + 1);
+  assert.equal(fixture.pending, false);
+});
+
+test("revoking AI consent during preference load or mid-upload aborts batch transcription and keeps the recording idle and retryable", async () => {
+  fixture.db = null;
+  fixture.files.clear();
+  fixture.sessionId = "consent-revoked-boundary";
+  fixture.pending = true;
+  fixture.provider = {
+    provider: "openai",
+    model: "whisper-1",
+    apiKey: "synthetic-key",
+  };
+  fixture.responseBody = JSON.stringify({ text: "Recovered after re-consent" });
+  await revokeAiDataSharingConsent();
+  await grantAiDataSharingConsent(["stt:openai"]);
+
+  // 1. Revoking while readPreferences() is pending prevents any upload from starting.
+  let finishPreferences;
+  fixture.preferencesWait = new Promise((resolve) => {
+    finishPreferences = resolve;
+  });
+  const requestsBefore = fixture.requests;
+  const failuresBefore = fixture.failures.length;
+  const boundaryTask = transcribeSession(fixture.sessionId);
+  await new Promise(setImmediate);
+  await revokeAiDataSharingConsent(["stt:openai"]);
+  finishPreferences();
+  fixture.preferencesWait = null;
+  await boundaryTask;
+  assert.equal(fixture.requests, requestsBefore);
+  assert.equal(fixture.failures.length, failuresBefore);
+  assert.equal(fixture.pending, true);
+
+  // 2. Revoking mid-upload aborts the active AbortSignal immediately without marking failure.
+  await grantAiDataSharingConsent(["stt:openai"]);
+  let finishUpload;
+  fixture.uploadWait = new Promise((resolve) => {
+    finishUpload = resolve;
+  });
+  fixture.lastUploadSignal = null;
+  const inflightTask = transcribeSession(fixture.sessionId);
+  await new Promise(setImmediate);
+  assert.equal(fixture.requests, requestsBefore + 1);
+  assert.equal(fixture.lastUploadSignal?.aborted, false);
+  await revokeAiDataSharingConsent(["stt:openai"]);
+  assert.equal(fixture.lastUploadSignal?.aborted, true);
+  finishUpload();
+  fixture.uploadWait = null;
+  await inflightTask;
+  assert.equal(fixture.failures.length, failuresBefore);
+  assert.equal(fixture.pending, true);
+
+  // 3. Re-granting consent lets the pending recording retry and complete cleanly.
+  await grantAiDataSharingConsent(["stt:openai"]);
+  await retryPendingTranscriptions();
+  assert.equal(fixture.requests, requestsBefore + 2);
+  assert.equal(fixture.pending, false);
+});
+
+test("retryPendingTranscriptions skips local-only audio while manual transcription clears the opt-out only after STT consent and respects skip_auto_summary", async (t) => {
+  const { wavHeader } = await import("../audio/pcm-wav.ts");
+  const db = new DatabaseSync(":memory:");
+  t.after(() => {
+    fixture.db = null;
+    fixture.files.clear();
+    fixture.uploaded = [];
+    fixture.responseBody = null;
+    db.close();
+  });
+  for (const name of [
+    "20260710223922_canonical_data_model.sql",
+    "20260717140000_attachment_local_state.sql",
+  ]) {
+    db.exec(
+      readFileSync(
+        new URL(
+          `../../../../crates/db-app/migrations/${name}`,
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    );
+  }
+  const wav = new Uint8Array(44 + 3200);
+  wav.set(wavHeader(3200, 16000, 1), 0);
+  fixture.files.set("/synthetic/sessions/local-only/audio.wav", wav);
+  fixture.files.set("/synthetic/sessions/no-summary/audio.wav", wav);
+  fixture.db = db;
+  fixture.uploaded = [];
+  fixture.summaries = [];
+  fixture.provider = {
+    provider: "openai",
+    model: "whisper-1",
+    apiKey: "synthetic-key",
+  };
+  fixture.responseBody = JSON.stringify({ text: "Manual transcription" });
+
+  db.exec(`
+    INSERT INTO sessions (id) VALUES ('local-only'), ('no-summary');
+    INSERT INTO session_attachments (
+      id, session_id, filename, relative_path, content_type, size_bytes,
+      source_type, source_id, metadata_json
+    ) VALUES
+      ('session-audio:local-only', 'local-only', 'audio.wav', 'audio.wav', 'audio/wav', 3244, 'session_audio', 'primary', '{"transcript_status":"processing","capture_started_at_ms":1000,"skip_auto_transcription":true,"skip_auto_summary":true}'),
+      ('session-audio:no-summary', 'no-summary', 'audio.wav', 'audio.wav', 'audio/wav', 3244, 'session_audio', 'primary', '{"transcript_status":"processing","capture_started_at_ms":2000,"skip_auto_summary":true}');
+    INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability) VALUES
+      ('session-audio:local-only', 'local-only', 'audio.wav', 'present'),
+      ('session-audio:no-summary', 'no-summary', 'audio.wav', 'present');
+  `);
+
+  const metaOf = (sessionId) =>
+    JSON.parse(
+      db
+        .prepare(
+          "SELECT metadata_json FROM session_attachments WHERE session_id = ?",
+        )
+        .get(sessionId).metadata_json,
+    );
+
+  // Even with STT consent granted, scheduled retries skip local-only and transcribe no-summary without queuing an automatic summary.
+  await grantAiDataSharingConsent(["stt:openai"]);
+  await retryPendingTranscriptions();
+  assert.equal(fixture.uploaded.length, 1);
+  assert.equal(
+    fixture.uploaded[0].path,
+    "/synthetic/sessions/no-summary/audio.wav",
+  );
+  assert.equal(metaOf("local-only").transcript_status, "processing");
+  assert.equal(metaOf("local-only").skip_auto_transcription, true);
+  assert.equal(metaOf("no-summary").transcript_status, "complete");
+  assert.equal(metaOf("no-summary").skip_auto_summary, true);
+  assert.deepEqual(fixture.summaries, []);
+  assert.equal(
+    db
+      .prepare(
+        "SELECT value_json FROM app_settings WHERE id = 'mobile_auto_summary_pending:no-summary'",
+      )
+      .get(),
+    undefined,
+  );
+
+  // Automatic direct transcription also skips local-only recordings.
+  await transcribeSession("local-only", { automatic: true });
+  assert.equal(fixture.uploaded.length, 1);
+  assert.equal(metaOf("local-only").skip_auto_transcription, true);
+
+  // Manual transcription without STT consent keeps skip_auto_transcription persisted.
+  await revokeAiDataSharingConsent();
+  await transcribeSession("local-only");
+  assert.equal(fixture.uploaded.length, 1);
+  assert.equal(metaOf("local-only").skip_auto_transcription, true);
+
+  // Manual transcription with STT consent clears skip_auto_transcription and respects skip_auto_summary.
+  await grantAiDataSharingConsent(["stt:openai"]);
+  await transcribeSession("local-only");
+  assert.equal(fixture.uploaded.length, 2);
+  assert.equal(
+    fixture.uploaded[1].path,
+    "/synthetic/sessions/local-only/audio.wav",
+  );
+  assert.equal(metaOf("local-only").transcript_status, "complete");
+  assert.equal(metaOf("local-only").skip_auto_transcription, undefined);
+  assert.equal(metaOf("local-only").skip_auto_summary, true);
+  assert.deepEqual(fixture.summaries, []);
+  assert.equal(
+    db
+      .prepare(
+        "SELECT value_json FROM app_settings WHERE id = 'mobile_auto_summary_pending:local-only'",
+      )
+      .get(),
+    undefined,
+  );
 });

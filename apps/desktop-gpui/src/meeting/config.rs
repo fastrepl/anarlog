@@ -66,6 +66,7 @@ pub struct ProviderServices {
     pub on_device: OnDeviceResolver,
     pub secret: SecretResolver,
     pub secret_write: super::subscription::SecretWriter,
+    pub subscription_coordinator: super::subscription::CredentialCoordinator,
 }
 
 pub struct Connection {

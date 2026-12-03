@@ -16,6 +16,11 @@ export async function requestProviderTranscription(
   if (Platform.OS !== "web" && provider.provider !== "custom") {
     const { transcribeProviderAudio, ProviderTranscriptionError } =
       await import("@anlg/mobile-bridge");
+    if (signal.aborted) {
+      throw signal.reason instanceof Error
+        ? signal.reason
+        : new Error("Transcription aborted");
+    }
     try {
       return JSON.parse(
         await transcribeProviderAudio(

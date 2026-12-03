@@ -56,7 +56,7 @@
     "rehype-autolink-headings": "^7.1.0",
     "rehype-slug": "^6.0.0",
     "remark-gfm": "^4.0.1",
-    "sharp": "^0.35.5",
+    "sharp": "^0.35.6",
     "streamdown": "^2.5.0",
     "stripe": "^20.4.1",
     "tailwind-scrollbar-hide": "^4.0.0",
@@ -66,7 +66,7 @@
     "vaul": "^1.1.2",
     "y-protocols": "1.0.7",
     "yjs": "13.6.32",
-    "zod": "^4.6.6"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@content-collections/core": "^0.15.0",

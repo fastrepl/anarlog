@@ -52,7 +52,7 @@ export const Spacing = {
 
 export const Radius = {
   card: DesignRadius.xl,
-  control: DesignRadius.lg,
+  control: DesignRadius.pill,
   panel: DesignRadius.panel,
   sheet: DesignRadius.sheet,
   pill: DesignRadius.pill,
@@ -66,4 +66,4 @@ export const Typography = DesignTypography;
 export const ControlSize = DesignControl;
 
 export const LISTENING_CONTROL_HEIGHT = DesignControl.listening;
-export const LISTENING_CONTROL_RADIUS = DesignRadius.panel;
+export const LISTENING_CONTROL_RADIUS = DesignRadius.pill;

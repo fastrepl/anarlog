@@ -1,11 +1,14 @@
 import { useRouter } from "expo-router";
 import { Pressable, Text, View } from "react-native";
 
+import { useAuth } from "@/auth/context";
 import { AudioChip } from "@/components/audio-chip";
 import { RecordingSyncCard } from "@/components/recording-sync-card";
 import { RemoteAudioCard } from "@/components/remote-audio-card";
 import { Spacing, Typography } from "@/constants/theme";
 import { transcribeSession, useTranscriptionState } from "@/data/transcribe";
+import { captureOperationalError } from "@/lib/error-reporting";
+import { requestAiDataSharingConsent } from "@/settings/ai-consent";
 import { createStyleHook } from "@/settings/theme-provider";
 import { useProviderAccess } from "@/settings/use-provider-access";
 
@@ -22,8 +25,27 @@ export function RecordingDetails({
 }) {
   const styles = useStyles();
   const router = useRouter();
+  const auth = useAuth();
   const canTranscribe = useProviderAccess("stt");
   const transcription = useTranscriptionState(sessionId);
+
+  const handleTranscribe = async () => {
+    try {
+      const decision = await requestAiDataSharingConsent({
+        accountId: auth.session?.user.id ?? null,
+        kinds: ["stt"],
+        entryPoint: "transcription",
+        hasPro: auth.billing.isPro,
+        bypass: auth.bypass,
+      });
+      if (decision !== "allowed") return;
+      void transcribeSession(sessionId);
+    } catch (error) {
+      captureOperationalError(error, {
+        operation: "transcription_ai_consent",
+      });
+    }
+  };
   return (
     <>
       {audio.data && audio.availableLocally && audio.file && (
@@ -53,7 +75,7 @@ export function RecordingDetails({
             hitSlop={4}
             onPress={() =>
               canTranscribe
-                ? void transcribeSession(sessionId)
+                ? void handleTranscribe()
                 : router.push("/settings/transcription-provider")
             }
             style={({ pressed }) => pressed && styles.transcribePressed}

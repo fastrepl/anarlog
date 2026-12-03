@@ -812,7 +812,7 @@ impl Render for ExportModal {
                         .a11y_disabled(disabled)
                         .h(px(40.))
                         .w_full()
-                        .rounded(radius::MD)
+                        .rounded(radius::FULL)
                         .flex()
                         .items_center()
                         .justify_center()

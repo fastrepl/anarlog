@@ -51,7 +51,7 @@ export default function AccountSettings() {
     mutationFn: () => {
       if (!accountId)
         throw new Error("Sign in to manage your sign-in methods.");
-      const url = new URL(`${env.appUrl.replace(/\/+$/, "")}/app/account`);
+      const url = new URL(accountPageUrl(env.appUrl));
       url.searchParams.set("account_user_id", accountId);
       url.searchParams.set("section", "connected-accounts");
       url.hash = "connected-accounts";

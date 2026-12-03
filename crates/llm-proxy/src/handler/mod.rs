@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use anlg_http::ANARLOG_USER_AGENT;
 use axum::{
     Json, Router,
     extract::{FromRequestParts, State},
@@ -152,51 +153,41 @@ pub(crate) struct AppState {
     pub(crate) client: Client,
 }
 
-pub fn router(config: LlmProxyConfig) -> Router {
-    let state = AppState {
+fn make_state(config: LlmProxyConfig) -> AppState {
+    AppState {
         config,
-        client: Client::new(),
-    };
+        client: Client::builder()
+            .user_agent(ANARLOG_USER_AGENT)
+            .build()
+            .expect("valid Anarlog user agent"),
+    }
+}
 
+pub fn router(config: LlmProxyConfig) -> Router {
     Router::new()
         .route("/", post(completions_handler))
         .route("/chat/completions", post(completions_handler))
         .route("/models", get(models_handler))
-        .with_state(state)
+        .with_state(make_state(config))
 }
 
 pub fn completions_router(config: LlmProxyConfig) -> Router {
-    let state = AppState {
-        config,
-        client: Client::new(),
-    };
-
     Router::new()
         .route("/", post(completions_handler))
         .route("/chat/completions", post(completions_handler))
-        .with_state(state)
+        .with_state(make_state(config))
 }
 
 pub fn models_router(config: LlmProxyConfig) -> Router {
-    let state = AppState {
-        config,
-        client: Client::new(),
-    };
-
     Router::new()
         .route("/models", get(models_handler))
-        .with_state(state)
+        .with_state(make_state(config))
 }
 
 pub fn chat_completions_router(config: LlmProxyConfig) -> Router {
-    let state = AppState {
-        config,
-        client: Client::new(),
-    };
-
     Router::new()
         .route("/chat/completions", post(completions_handler))
-        .with_state(state)
+        .with_state(make_state(config))
 }
 
 use anlg_analytics::{AuthenticatedUserId, DeviceFingerprint};

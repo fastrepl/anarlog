@@ -197,14 +197,17 @@ struct AssemblyAIWord {
     word_is_final: bool,
 }
 
-// Default streaming model; universal-3-6-pro-realtime routes to universal-3-6-pro
-// while retired u3-rt-pro / universal-3-pro selections and the removed whisper-rt
-// fallback land here.
+// Default streaming model; assemblyai-stt-3-7* routes to assemblyai-stt-3-7-realtime
+// and universal-3-6-pro-realtime routes to universal-3-6-pro, while retired u3-rt-pro /
+// universal-3-pro selections and the removed whisper-rt fallback land here.
 const LIVE_SPEECH_MODEL: &str = "universal-3-5-pro";
 
 impl AssemblyAIAdapter {
     pub(super) fn live_speech_model(model: Option<&str>) -> &'static str {
         match model {
+            Some("assemblyai-stt-3-7-realtime" | "assemblyai-stt-3-7") => {
+                "assemblyai-stt-3-7-realtime"
+            }
             Some("universal-3-6-pro-realtime" | "universal-3-6-pro") => "universal-3-6-pro",
             _ => LIVE_SPEECH_MODEL,
         }
@@ -355,6 +358,26 @@ mod tests {
                     not_contains: &["format_turns", "language=", "speech_model=whisper-rt"],
                 },
                 UrlTestCase {
+                    name: "explicit_stt_3_7_realtime_routes_to_stt_3_7_realtime",
+                    model: Some("assemblyai-stt-3-7-realtime"),
+                    languages: &[ISO639::En],
+                    contains: &[
+                        "speech_model=assemblyai-stt-3-7-realtime",
+                        "speaker_labels=true",
+                    ],
+                    not_contains: &["format_turns", "speech_model=universal-3-5-pro"],
+                },
+                UrlTestCase {
+                    name: "explicit_stt_3_7_batch_routes_to_stt_3_7_realtime",
+                    model: Some("assemblyai-stt-3-7"),
+                    languages: &[ISO639::Ko],
+                    contains: &[
+                        "speech_model=assemblyai-stt-3-7-realtime",
+                        "speaker_labels=true",
+                    ],
+                    not_contains: &["format_turns", "speech_model=universal-3-5-pro"],
+                },
+                UrlTestCase {
                     name: "explicit_u36_model_routes_to_u36",
                     model: Some("universal-3-6-pro-realtime"),
                     languages: &[ISO639::En],
@@ -482,7 +505,28 @@ mod tests {
             )
             .is_supported()
         );
-        // Thai is still batch-only (not in universal-3-6-pro's 32 streaming languages).
+        // Thai is still batch-only (not in universal-3-6-pro / assemblyai-stt-3-7-realtime's 32 streaming languages).
+        assert!(
+            AssemblyAIAdapter::language_support_live(
+                &[ISO639::Ko.into()],
+                Some("assemblyai-stt-3-7-realtime")
+            )
+            .is_supported()
+        );
+        assert!(
+            AssemblyAIAdapter::language_support_live(
+                &[ISO639::En.into(), ISO639::Ko.into()],
+                Some("assemblyai-stt-3-7-realtime")
+            )
+            .is_supported()
+        );
+        assert!(
+            !AssemblyAIAdapter::language_support_live(
+                &[ISO639::Th.into()],
+                Some("assemblyai-stt-3-7-realtime")
+            )
+            .is_supported()
+        );
         assert!(
             !AssemblyAIAdapter::language_support_live(
                 &[ISO639::Th.into()],

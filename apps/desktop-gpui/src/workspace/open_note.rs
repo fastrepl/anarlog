@@ -106,8 +106,11 @@ pub struct NoteView {
     batch: Option<Job>,
     /// Shipping's `useCurrentNoteHasContent`, read when the note menu opens.
     menu_note_content: bool,
-    /// The transcript view's Resume listening, for as long as that view lives.
-    transcript_events: Option<Subscription>,
+    /// Subscriptions owned by the active `TranscriptView` (Resume listening and draft-state observer).
+    transcript_events: Vec<Subscription>,
+    /// Cached `(has_blocking_drafts, edit_mode)` from `self.transcript` so the Transcript tab stays
+    /// reachable whenever conflicted or unsaved drafts exist and the header toggle stays in sync.
+    transcript_state: (bool, bool),
     player: Option<Entity<PlayerView>>,
     menu: bool,
     menu_index: Option<usize>,
@@ -696,7 +699,8 @@ impl NoteView {
             audio: None,
             batch: None,
             menu_note_content: false,
-            transcript_events: None,
+            transcript_events: Vec::new(),
+            transcript_state: (false, false),
             player: None,
             menu: false,
             menu_index: None,
@@ -1269,6 +1273,8 @@ impl NoteView {
         self.view = None;
         self.summary_editors.clear();
         self.transcript = None;
+        self.transcript_events.clear();
+        self.transcript_state = (false, false);
         self.audio = None;
         self.player = None;
         self.picker = None;
@@ -1628,11 +1634,13 @@ impl NoteView {
         } else {
             ids
         };
-        // Shipping's `getCanShowTranscript`.
+        // Shipping's `getCanShowTranscript`, plus keeping the tab reachable when conflicted or
+        // unsaved transcript drafts remain after the underlying transcript was cleared.
         let transcript = self.details.has_transcript
             || self.audio.is_some()
             || !inactive
-            || self.batch.is_some();
+            || self.batch.is_some()
+            || self.transcript_state.0;
         note_tabs(&ids, transcript)
     }
 
@@ -1727,6 +1735,9 @@ impl NoteView {
         flushes.extend(self.editors().into_iter().filter_map(|editor| {
             editor.update(cx, |editor, _| editor.is_dirty().then(|| editor.flush()))
         }));
+        if let Some(transcript) = &self.transcript {
+            flushes.extend(transcript.update(cx, |transcript, cx| transcript.flush(false, cx)));
+        }
         flushes
     }
 
@@ -2022,6 +2033,12 @@ impl NoteView {
                 this.menu = false;
                 this.meeting_info = None;
                 cx.emit(NoteEvent::Open(Route::Human(human.clone())));
+                cx.notify();
+            }
+            MeetingInfoEvent::OpenTemplates => {
+                this.menu = false;
+                this.meeting_info = None;
+                cx.emit(NoteEvent::OpenTemplates);
                 cx.notify();
             }
             MeetingInfoEvent::DateChanged => this.refresh_session(cx),
@@ -2683,6 +2700,29 @@ impl NoteView {
             .collect()
     }
 
+    /// Flushes unsaved transcript edits and in-flight speaker splits before closing or pausing.
+    pub fn flush_transcript(&mut self, read_only: bool, cx: &mut Context<Self>) -> Vec<Flush> {
+        let Some(transcript) = &self.transcript else {
+            return Vec::new();
+        };
+        transcript.update(cx, |transcript, cx| transcript.flush(read_only, cx))
+    }
+
+    /// Surfaces any conflicted or unsaved transcript draft by switching to the Transcript tab
+    /// and ensuring its recovery controls are visible.
+    pub fn reveal_transcript_conflict(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(transcript) = self.transcript.clone() else {
+            return false;
+        };
+        let revealed =
+            transcript.update(cx, |transcript, cx| transcript.reveal_conflicted_draft(cx));
+        if revealed {
+            self.transcript_state = (true, transcript.read(cx).edit_mode());
+            self.select_tab(NoteTab::Transcript, cx);
+        }
+        revealed
+    }
+
     pub fn resume_summaries(&mut self, cx: &mut Context<Self>) {
         self.summaries_read_only = false;
         self.hold_title(cx);
@@ -2691,6 +2731,31 @@ impl NoteView {
                 .editor
                 .update(cx, |editor, cx| editor.set_read_only(false, cx));
         }
+        if let Some(transcript) = &self.transcript {
+            transcript.update(cx, |transcript, cx| transcript.set_read_only(false, cx));
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn transcript(&self) -> Option<Entity<TranscriptView>> {
+        self.transcript.clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn select_transcript_tab(&mut self, cx: &mut Context<Self>) {
+        self.select_tab(NoteTab::Transcript, cx);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn select_memos_tab(&mut self, cx: &mut Context<Self>) {
+        self.select_tab(NoteTab::Memos, cx);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_transcript_tab_selected(&self) -> bool {
+        let tabs = self.tabs();
+        current_tab(self.view.as_ref(), self.mode == SessionMode::Active, &tabs)
+            == NoteTab::Transcript
     }
 
     /// Whether a note title rename RPC is currently in flight.
@@ -2738,7 +2803,7 @@ impl NoteView {
                     })
                     .aria_expanded(open)
                     .h(px(28.))
-                    .rounded(radius::MD)
+                    .rounded(radius::FULL)
                     .flex()
                     .flex_shrink_0()
                     .items_center()
@@ -2752,7 +2817,7 @@ impl NoteView {
                         if folder.is_empty() || compact {
                             view.w(px(28.)).justify_center()
                         } else {
-                            view.max_w(px(144.)).min_w_0().gap_1().px(px(6.))
+                            view.max_w(px(144.)).min_w_0().gap_1().px(px(10.))
                         }
                     })
                     .on_hover(cx.listener(|this, hovering: &bool, _, _| {
@@ -2874,7 +2939,7 @@ impl NoteView {
             .p(px(2.))
             .gap(px(2.))
             .items_center()
-            .rounded(radius::LG)
+            .rounded(radius::FULL)
             .bg(colors.foreground.opacity(0.1))
             .children(tabs.iter().enumerate().map(|(index, tab)| {
                 let active = tab == current;
@@ -2993,8 +3058,8 @@ impl NoteView {
                         view.aria_expanded(self.picker.is_some())
                     })
                     .h(px(24.))
-                    .px_2()
-                    .rounded(radius::MD)
+                    .px(px(10.))
+                    .rounded(radius::FULL)
                     .flex()
                     .flex_shrink_0()
                     .items_center()
@@ -3023,8 +3088,8 @@ impl NoteView {
                     // A live transcript tab is red and wide enough for its dancing sticks.
                     .when(active && recording, |view| {
                         let dark = is_dark(colors);
-                        view.w(px(98.))
-                            .min_w(px(98.))
+                        view.w(px(102.))
+                            .min_w(px(102.))
                             .bg(if dark {
                                 Hsla::from(rgb(0x450a0a)).opacity(0.5)
                             } else {
@@ -3169,7 +3234,7 @@ impl NoteView {
         Some(
             div().flex_shrink_0().px_1().pt_1().pb_2().child(
                 div()
-                    .rounded(radius::LG)
+                    .rounded(radius::FULL)
                     .overflow_hidden()
                     .border_1()
                     .border_color(colors.border.opacity(0.7))
@@ -3211,7 +3276,7 @@ impl NoteView {
                         .a11y_language(share.locale)
                         .aria_expanded(open)
                         .size(px(28.))
-                        .rounded(radius::MD)
+                        .rounded(radius::FULL)
                         .flex()
                         .items_center()
                         .justify_center()
@@ -3239,9 +3304,9 @@ impl NoteView {
             .id("record-note")
             .mx_1()
             .h(px(28.))
-            .pl(px(6.))
-            .pr(px(10.))
-            .rounded(radius::MD)
+            .pl(px(8.))
+            .pr(px(12.))
+            .rounded(radius::FULL)
             .flex()
             .flex_shrink_0()
             .items_center()
@@ -3379,11 +3444,14 @@ impl NoteView {
                                         .a11y_button("Comments")
                                         .aria_expanded(comments_open)
                                         .h(px(28.))
-                                        .px(px(6.))
-                                        .rounded(radius::MD)
+                                        .rounded(radius::FULL)
                                         .flex()
                                         .items_center()
-                                        .gap(px(4.))
+                                        .when_else(
+                                            comment_count > 0,
+                                            |btn| btn.px(px(10.)).gap(px(4.)),
+                                            |btn| btn.w(px(28.)).justify_center(),
+                                        )
                                         .text_xs()
                                         .text_color(tint)
                                         .when(comments_open, |btn| btn.bg(colors.accent))
@@ -3413,7 +3481,7 @@ impl NoteView {
                             .a11y_language(more.locale)
                             .aria_expanded(self.menu)
                             .size(px(28.))
-                            .rounded(radius::MD)
+                            .rounded(radius::FULL)
                             .flex()
                             .items_center()
                             .justify_center()
@@ -3542,9 +3610,9 @@ impl NoteView {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .px_2()
+                            .px_3()
                             .py(px(6.))
-                            .rounded(radius::MD)
+                            .rounded(radius::FULL)
                             .text_sm()
                             .line_height(px(20.))
                             .when(destructive, |view| view.text_color(red))
@@ -3692,7 +3760,7 @@ impl NoteView {
                                 .a11y_disabled(disabled)
                                 .h(px(30.))
                                 .px_3()
-                                .rounded(radius::MD)
+                                .rounded(radius::FULL)
                                 .flex()
                                 .items_center()
                                 .text_sm()
@@ -3832,20 +3900,34 @@ impl Render for NoteView {
                 let transcript = match &self.transcript {
                     Some(transcript) => transcript.clone(),
                     None => {
+                        let read_only = self.summaries_read_only;
                         let transcript = cx.new(|cx| {
                             let mut view =
                                 TranscriptView::new(runtime, session.summary.id.clone(), cx);
                             view.set_audio(audio, cx);
+                            if read_only {
+                                view.set_read_only(true, cx);
+                            }
                             view
                         });
-                        self.transcript_events =
-                            Some(cx.subscribe(&transcript, |this, _, event, cx| match event {
+                        self.transcript_state = (false, false);
+                        self.transcript_events = vec![
+                            cx.subscribe(&transcript, |this, _, event, cx| match event {
                                 TranscriptEvent::ResumeListening => {
                                     if this.mode == SessionMode::Inactive {
                                         this.toggle_recording(cx)
                                     }
                                 }
-                            }));
+                            }),
+                            cx.observe(&transcript, |this, transcript, cx| {
+                                let view = transcript.read(cx);
+                                let state = (view.has_blocking_drafts(cx), view.edit_mode());
+                                if this.transcript_state != state {
+                                    this.transcript_state = state;
+                                    cx.notify();
+                                }
+                            }),
+                        ];
                         self.transcript = Some(transcript.clone());
                         transcript
                     }

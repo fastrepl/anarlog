@@ -545,12 +545,12 @@ impl AutomationsView {
             .map(|cloud| cloud.0.clone())
             .filter(|_| self.client.is_some());
         let Some(cloud) = cloud else {
-            // Shipping cannot open the setup without a session and says so.
-            self.toast(
-                Tone::Error,
-                crate::i18n::t("Could not start the integration setup. Try again.", cx),
-                cx,
-            );
+            let message = if !self.signed_in {
+                crate::i18n::t("Sign in to continue", cx)
+            } else {
+                crate::i18n::t(crate::product::integrations::SETUP_ERROR, cx)
+            };
+            self.toast(Tone::Error, message, cx);
             return;
         };
         let action = if connection.is_some() {
@@ -570,12 +570,15 @@ impl AutomationsView {
             let result = job.await;
             let _ = this.update(cx, |this, cx| {
                 this.opening = false;
-                if result.is_err() {
-                    this.toast(
-                        Tone::Error,
-                        crate::i18n::t("Could not start the integration setup. Try again.", cx),
-                        cx,
-                    );
+                if let Err(error) = result
+                    && !matches!(error, desktop_runtime::ServiceError::Cancelled)
+                {
+                    if crate::product::integrations::is_pro_required(&error) {
+                        this.notify_pro(cx);
+                    } else {
+                        let message = crate::product::integrations::setup_error_message(&error, cx);
+                        this.toast(Tone::Error, message, cx);
+                    }
                 }
                 cx.notify();
             });
@@ -1602,8 +1605,8 @@ impl AutomationsView {
                             .a11y_language(add_step.locale)
                             .h(px(32.))
                             .w_full()
-                            .px(px(11.))
-                            .rounded(radius::MD)
+                            .px_3()
+                            .rounded(radius::FULL)
                             .flex()
                             .items_center()
                             .justify_between()
@@ -1912,7 +1915,7 @@ impl AutomationsView {
                             .h(px(32.))
                             .w_full()
                             .px_3()
-                            .rounded(radius::MD)
+                            .rounded(radius::FULL)
                             .flex()
                             .items_center()
                             .border_1()
@@ -2240,7 +2243,7 @@ impl AutomationsView {
                                     .flex_1()
                                     .min_w_0()
                                     .px_3()
-                                    .rounded(radius::MD)
+                                    .rounded(radius::FULL)
                                     .flex()
                                     .items_center()
                                     .border_1()
@@ -2278,7 +2281,7 @@ impl AutomationsView {
                                     .id(ElementId::Name(format!("notion-{}", page.id).into()))
                                     .px_3()
                                     .py(px(6.))
-                                    .rounded(radius::MD)
+                                    .rounded(radius::FULL)
                                     .text_xs()
                                     .line_height(px(16.))
                                     .cursor_pointer()
@@ -3187,8 +3190,8 @@ fn button(
     div()
         .id(id)
         .h(px(28.))
-        .px_2()
-        .rounded(radius::MD)
+        .px_3()
+        .rounded(radius::FULL)
         .flex_shrink_0()
         .flex()
         .items_center()
@@ -3204,7 +3207,7 @@ fn button(
             // Enabled buttons draw their smooth-corner border inside the padding; disabled
             // ones fall back to the CSS border.
             Variant::Outline => button
-                .when(enabled, |button| button.px(px(7.)))
+                .when(enabled, |button| button.px(px(11.)))
                 .border_1()
                 .border_color(colors.input)
                 .bg(colors.background)
@@ -3239,7 +3242,7 @@ fn button_ghost_icon(id: &str, colors: Theme) -> Stateful<Div> {
         .id(ElementId::Name(id.to_owned().into()))
         .ml_auto()
         .size(px(28.))
-        .rounded(radius::MD)
+        .rounded(radius::FULL)
         .flex_shrink_0()
         .flex()
         .items_center()
@@ -3297,8 +3300,8 @@ fn select_trigger(
         .a11y_pointer_press()
         .h(px(32.))
         .w_full()
-        .px(px(11.))
-        .rounded(radius::MD)
+        .px_3()
+        .rounded(radius::FULL)
         .flex()
         .items_center()
         .justify_between()
@@ -3358,9 +3361,9 @@ fn select_menu(options: Vec<SelectOption>, width: Option<f32>, colors: Theme) ->
                     .relative()
                     .w_full()
                     .py(px(6.))
-                    .pl_2()
-                    .pr_8()
-                    .rounded(radius::MD)
+                    .pl_3()
+                    .pr(px(36.))
+                    .rounded(radius::FULL)
                     .text_sm()
                     .line_height(px(20.))
                     .whitespace_nowrap()
@@ -3380,7 +3383,7 @@ fn select_menu(options: Vec<SelectOption>, width: Option<f32>, colors: Theme) ->
                         item.child(
                             div()
                                 .absolute()
-                                .right_2()
+                                .right_3()
                                 .top_0()
                                 .bottom_0()
                                 .flex()

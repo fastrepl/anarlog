@@ -11,8 +11,55 @@ use serde_json::Value;
 
 /// `integrationSetupError`.
 pub const SETUP_ERROR: &str = "Could not start the integration setup. Try again.";
+pub const PRO_REQUIRED: &str = "This requires Anarlog Pro";
 pub const POLL: Duration = Duration::from_secs(2);
 pub const TIMEOUT: Duration = Duration::from_secs(5 * 60);
+
+pub fn is_pro_required(error: &ServiceError) -> bool {
+    matches!(error, ServiceError::Failed(message) if message.as_ref() == PRO_REQUIRED)
+}
+
+/// Preserves actionable errors (such as expired session, sign-in, Pro plan, network, or
+/// explicit API messages) and falls back to `SETUP_ERROR` for opaque or internal failures.
+pub fn setup_error_message(error: &ServiceError, cx: &App) -> String {
+    setup_error_for(error, crate::i18n::current_locale(cx))
+}
+
+pub fn setup_error_for(error: &ServiceError, locale: &str) -> String {
+    match error {
+        ServiceError::Failed(message) => {
+            let trimmed = message.trim();
+            if is_actionable_setup_error(trimmed) {
+                crate::i18n::t_for(locale, trimmed).into_owned()
+            } else {
+                crate::i18n::t_static(locale, SETUP_ERROR).to_owned()
+            }
+        }
+        _ => crate::i18n::t_static(locale, SETUP_ERROR).to_owned(),
+    }
+}
+
+fn is_actionable_setup_error(message: &str) -> bool {
+    !message.is_empty()
+        && !matches!(
+            message,
+            SETUP_ERROR
+                | "Invalid web route"
+                | "Invalid API route"
+                | "Invalid auth route"
+                | "Invalid authorization credential"
+                | "Invalid refreshed session"
+                | "Invalid identifier"
+                | "Malformed cloud response"
+                | "Integration handoff is missing"
+                | "Could not initialize cloud transport"
+                | "Cloud response interrupted"
+                | "Cloud response exceeds size limit"
+                | "Cloud service rejected the request; local data was retained"
+                | "Connector request failed"
+                | "Internal server error"
+        )
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Connection {
@@ -125,6 +172,8 @@ pub mod fake {
         pub responses: Mutex<Vec<(String, Result<Value>)>>,
         /// Connections that appear once a connect page opens.
         pub on_connect: Mutex<Vec<Connection>>,
+        /// Optional error returned by `open`.
+        pub open_error: Mutex<Option<ServiceError>>,
     }
 
     impl FakeIntegrations {
@@ -156,6 +205,9 @@ pub mod fake {
                 connection.clone(),
                 return_to.into(),
             ));
+            if let Some(error) = self.open_error.lock().unwrap().clone() {
+                return Box::pin(async move { Err(error) });
+            }
             let mut connections = self.connections.lock().unwrap();
             match action {
                 "disconnect" => {
@@ -175,6 +227,37 @@ pub mod fake {
                 .map(|index| responses.remove(index).1)
                 .unwrap_or_else(|| Err(failure("no response")));
             Box::pin(async move { response })
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn setup_error_preserves_actionable_reasons_and_falls_back_for_opaque_failures() {
+        for message in [
+            "Your session has expired. Sign in again",
+            "Sign in to continue",
+            PRO_REQUIRED,
+            "Cloud request failed; retry when online",
+            "connection not found or not owned by user",
+        ] {
+            assert_eq!(setup_error_for(&failure(message), "en"), message);
+        }
+
+        for opaque in [
+            failure(""),
+            failure("   "),
+            failure("Malformed cloud response"),
+            failure("Integration handoff is missing"),
+            failure("Cloud service rejected the request; local data was retained"),
+            ServiceError::Busy,
+            ServiceError::Closed,
+            ServiceError::Conflict,
+        ] {
+            assert_eq!(setup_error_for(&opaque, "en"), SETUP_ERROR);
         }
     }
 }

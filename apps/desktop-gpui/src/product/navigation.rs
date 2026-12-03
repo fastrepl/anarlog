@@ -201,6 +201,7 @@ pub const PAGES: &[Page] = &[
             "Capture meeting chat in Memos",
             "Capture shared screens in Memos",
             "Show floating bar",
+            "Recording shortcut",
             "Microphone",
             "Audio file retention",
             "Choose how long recordings stay on this device.",
@@ -298,6 +299,14 @@ pub const PAGES: &[Page] = &[
             "Cloud API keys",
             "Webhooks",
         ],
+        false,
+    ),
+    page_entry(
+        "changelog",
+        "Advanced",
+        "Release notes",
+        "workspace/FileTextIcon.svg",
+        &[],
         false,
     ),
 ];

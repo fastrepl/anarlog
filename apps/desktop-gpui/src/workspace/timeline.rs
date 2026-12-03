@@ -8,7 +8,7 @@ use anlg_fs_sync_core::normalize_folder_path;
 use chrono::{DateTime, Datelike, FixedOffset, Local, NaiveDate, TimeZone, Utc};
 use chrono_tz::Tz;
 use desktop_runtime::{
-    CancellationToken, QueryWatch, Reply, Result, RuntimeHandle, SessionSummary,
+    CancellationToken, QueryWatch, Reply, Result, RuntimeHandle, SessionId, SessionSummary,
 };
 use serde_json::Value;
 
@@ -470,6 +470,61 @@ struct Bucket {
     items: Vec<usize>,
 }
 
+pub struct SessionActivity<'a> {
+    pub title: &'a str,
+    pub created_at: &'a str,
+    pub event_start: &'a str,
+    pub event_end: &'a str,
+    pub has_event: bool,
+    pub has_content: bool,
+}
+
+/// Whether a session has no user content and its meeting (or creation time) is already in the past.
+///
+/// Event-linked notes carry their calendar event's title by default, so title alone does not count
+/// as meeting notes taken. Non-event notes with a manually edited title stay visible.
+pub fn is_empty_past_session_fields(
+    activity: SessionActivity<'_>,
+    now: DateTime<Utc>,
+    locale: &str,
+) -> bool {
+    if activity.has_content {
+        return false;
+    }
+    let title = activity.title.trim();
+    let empty_title = activity.has_event
+        || title.is_empty()
+        || title.eq_ignore_ascii_case("untitled note")
+        || title.eq_ignore_ascii_case("untitled")
+        || title == crate::i18n::t_for(locale, "Untitled Note")
+        || title == crate::i18n::t_for(locale, "Untitled");
+    if !empty_title {
+        return false;
+    }
+    let start = if activity.event_start.is_empty() {
+        parse_time(activity.created_at)
+    } else {
+        parse_time(activity.event_start)
+    };
+    let end = parse_time(activity.event_end).filter(|_| !activity.event_start.is_empty());
+    end.or(start).is_some_and(|until| until <= now)
+}
+
+pub fn is_empty_past_session(session: &SessionSummary, now: DateTime<Utc>, locale: &str) -> bool {
+    is_empty_past_session_fields(
+        SessionActivity {
+            title: &session.title,
+            created_at: &session.created_at,
+            event_start: &session.event_start,
+            event_end: &session.event_end,
+            has_event: session.has_event,
+            has_content: session.has_content,
+        },
+        now,
+        locale,
+    )
+}
+
 #[cfg(test)]
 pub fn build(
     sessions: &[SessionSummary],
@@ -485,6 +540,7 @@ pub fn build(
         now,
         timezone,
         crate::i18n::SOURCE_LOCALE,
+        |_| false,
     )
 }
 
@@ -495,6 +551,7 @@ pub fn build_for_locale(
     now: DateTime<Utc>,
     timezone: Option<Tz>,
     locale: &str,
+    keep_empty: impl Fn(&SessionId) -> bool,
 ) -> Timeline {
     let today = local_time(now, timezone).date_naive();
     let upper = tomorrow_upper_bound(now, timezone);
@@ -502,6 +559,9 @@ pub fn build_for_locale(
     let mut later = date_grouping && events.later;
     let mut items = Vec::new();
     for (index, session) in sessions.iter().enumerate() {
+        if is_empty_past_session(session, now, locale) && !keep_empty(&session.id) {
+            continue;
+        }
         // Notes created from a calendar event sit at the event's time, like shipping.
         let start = parse_time(session.starts_at());
         if date_grouping && start.is_some_and(|start| start >= upper) {
@@ -862,6 +922,8 @@ mod tests {
             tag_line: "".into(),
             event_start: "".into(),
             event_end: "".into(),
+            has_event: false,
+            has_content: false,
         }
     }
 
@@ -1265,7 +1327,15 @@ mod tests {
         for (locale, expected_tomorrow, expected_today) in
             [("ko", "# 내일", "# 오늘"), ("es", "# Mañana", "# Hoy")]
         {
-            let timeline = build_for_locale(&sessions, &events, View::default(), now, UTC, locale);
+            let timeline = build_for_locale(
+                &sessions,
+                &events,
+                View::default(),
+                now,
+                UTC,
+                locale,
+                |_| false,
+            );
             assert!(timeline.today_heading.is_some());
             assert_eq!(
                 labels(&timeline, &sessions, &events),
@@ -1291,6 +1361,7 @@ mod tests {
                 now,
                 UTC,
                 locale,
+                |_| false,
             );
             assert_eq!(
                 labels(
@@ -1310,5 +1381,94 @@ mod tests {
                 ]
             );
         }
+    }
+
+    #[test]
+    fn hides_empty_past_event_and_untitled_sessions_while_keeping_upcoming_active_and_populated() {
+        let now = at("2026-11-16T12:00:00Z");
+        let mut past_empty_event =
+            session("past-empty", "DEFCON 1", "2026-11-11T10:00:00Z", "Work");
+        past_empty_event.has_event = true;
+        past_empty_event.event_start = "2026-11-11T10:00:00Z".into();
+        past_empty_event.event_end = "2026-11-11T11:00:00Z".into();
+
+        let mut past_noted_event =
+            session("past-noted", "1:1 Sync", "2026-11-16T09:00:00Z", "Work");
+        past_noted_event.has_event = true;
+        past_noted_event.has_content = true;
+        past_noted_event.event_start = "2026-11-16T09:00:00Z".into();
+        past_noted_event.event_end = "2026-11-16T10:00:00Z".into();
+
+        let mut upcoming_empty_event =
+            session("upcoming-empty", "DEFCON 1", "2026-11-16T14:00:00Z", "Work");
+        upcoming_empty_event.has_event = true;
+        upcoming_empty_event.event_start = "2026-11-16T14:00:00Z".into();
+        upcoming_empty_event.event_end = "2026-11-16T15:00:00Z".into();
+
+        let past_untitled = session("past-untitled", "Untitled note", "2026-11-15T10:00:00Z", "");
+        let past_titled = session("past-titled", "Scratchpad", "2026-11-15T11:00:00Z", "");
+
+        let sessions = [
+            past_empty_event,
+            past_noted_event,
+            upcoming_empty_event,
+            past_untitled,
+            past_titled,
+        ];
+        let events = EventWindow::default();
+
+        let date_timeline = build(&sessions, &events, View::default(), now, UTC);
+        assert_eq!(
+            labels(&date_timeline, &sessions, &events),
+            [
+                "# Today",
+                "DEFCON 1",
+                "now",
+                "1:1 Sync",
+                "# Yesterday",
+                "Scratchpad",
+            ]
+        );
+
+        let folder_timeline = build(
+            &sessions,
+            &events,
+            View {
+                grouping: Grouping::Folder,
+                ordering: Ordering::Newest,
+            },
+            now,
+            UTC,
+        );
+        assert_eq!(
+            labels(&folder_timeline, &sessions, &events),
+            [
+                "# Work",
+                "DEFCON 1",
+                "1:1 Sync",
+                "# No folder",
+                "Scratchpad"
+            ]
+        );
+
+        // An empty past event stays visible while actively open/recording, then disappears once left.
+        let active_id = SessionId("past-empty".into());
+        let kept_while_active = build_for_locale(
+            &sessions,
+            &events,
+            View::default(),
+            now,
+            UTC,
+            crate::i18n::SOURCE_LOCALE,
+            |id| id == &active_id,
+        );
+        assert!(labels(&kept_while_active, &sessions, &events).contains(&"DEFCON 1".to_owned()));
+        assert_eq!(
+            labels(&kept_while_active, &sessions, &events)
+                .iter()
+                .filter(|label| label.as_str() == "DEFCON 1")
+                .count(),
+            2
+        );
     }
 }

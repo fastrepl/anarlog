@@ -50,7 +50,7 @@ impl WorkspaceView {
             .gap_8()
             .px_4()
             .py_2()
-            .rounded(radius::MD)
+            .rounded(radius::FULL)
             .text_sm()
             .line_height(px(20.))
             .text_color(colors.foreground)

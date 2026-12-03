@@ -110,13 +110,16 @@ pub fn resolve_transcription_mode(
     }
 
     if adapter_kind == AdapterKind::AssemblyAI
-        && matches!(model, "universal-3-pro" | "universal-3-5-pro")
+        && matches!(
+            model,
+            "universal-3-pro" | "universal-3-5-pro" | "assemblyai-stt-3-7"
+        )
     {
         return TranscriptionMode::Batch;
     }
 
     if adapter_kind == AdapterKind::ElevenLabs
-        && model == Provider::ElevenLabs.default_batch_model()
+        && matches!(model, "scribe_v1" | "scribe_v2" | "scribe_v3")
     {
         return TranscriptionMode::Batch;
     }
@@ -263,6 +266,30 @@ mod tests {
             ),
             (
                 "https://api.assemblyai.com",
+                "assemblyai-stt-3-7",
+                TranscriptionMode::Live,
+                vec![],
+                TranscriptionMode::Batch,
+                "assemblyai stt 3.7 batch model forced to batch",
+            ),
+            (
+                "https://api.assemblyai.com",
+                "assemblyai-stt-3-7-realtime",
+                TranscriptionMode::Live,
+                vec![anlg_language::ISO639::Ko.into()],
+                TranscriptionMode::Live,
+                "assemblyai stt 3.7 realtime stays live for expanded languages",
+            ),
+            (
+                "https://api.assemblyai.com",
+                "assemblyai-stt-3-7-realtime",
+                TranscriptionMode::Live,
+                vec![anlg_language::ISO639::Th.into()],
+                TranscriptionMode::Batch,
+                "assemblyai stt 3.7 realtime falls back to batch for batch-only languages",
+            ),
+            (
+                "https://api.assemblyai.com",
                 "universal-3-5-pro",
                 TranscriptionMode::Live,
                 vec![],
@@ -284,6 +311,22 @@ mod tests {
                 vec![anlg_language::ISO639::Ko.into()],
                 TranscriptionMode::Batch,
                 "assemblyai universal-3-5-pro-realtime falls back to batch for korean",
+            ),
+            (
+                "https://api.elevenlabs.io/v1",
+                "scribe_v3",
+                TranscriptionMode::Live,
+                vec![],
+                TranscriptionMode::Batch,
+                "elevenlabs scribe_v3 forced to batch",
+            ),
+            (
+                "https://api.elevenlabs.io/v1",
+                "scribe_v3_live",
+                TranscriptionMode::Live,
+                vec![],
+                TranscriptionMode::Live,
+                "elevenlabs scribe_v3_live stays live",
             ),
             (
                 "https://api.elevenlabs.io/v1",

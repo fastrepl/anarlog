@@ -225,6 +225,7 @@ mod tests {
         Mock::given(method("POST"))
             .and(path("/stt/listen"))
             .and(header("x-device-fingerprint", "dev-fp-1"))
+            .and(header("user-agent", "Anarlog"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
                 "metadata": {},
                 "results": { "channels": [] }
@@ -245,6 +246,7 @@ mod tests {
 
         Mock::given(method("POST"))
             .and(path("/v1/listen"))
+            .and(header("user-agent", "Anarlog"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
                 "metadata": {},
                 "results": { "channels": [] }

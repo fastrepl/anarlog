@@ -73,20 +73,6 @@
   --shadow-ring-left: -1px 0 0 1px var(--color-border);
 }
 
-/* Sharp, Bloomberg-style interface: every corner is square, pills and avatars
-   included. Base-layer `!important` also wins over important utilities. */
-@layer base {
-  *,
-  ::before,
-  ::after,
-  ::backdrop,
-  ::file-selector-button,
-  ::-webkit-scrollbar-thumb,
-  ::-webkit-scrollbar-track {
-    border-radius: 0 !important;
-  }
-}
-
 @theme inline {
   @keyframes anarlog-dancing-stick {
     0%,

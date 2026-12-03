@@ -1075,7 +1075,7 @@ impl SyncView {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .rounded(radius::SM)
+                            .rounded(radius::FULL)
                             .cursor_pointer()
                             .hover(|style| style.bg(colors.accent))
                             .child(controls::icon(

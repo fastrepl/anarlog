@@ -472,7 +472,7 @@ impl TaskView {
                             .id(SharedString::from(format!("task-open-{index}")))
                             .flex_none()
                             .p(px(6.))
-                            .rounded(radius::MD)
+                            .rounded(radius::FULL)
                             .cursor_pointer()
                             .hover(move |style| style.bg(accent))
                             .on_click(move |_: &ClickEvent, _, cx| cx.open_url(&url))

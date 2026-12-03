@@ -46,8 +46,53 @@ if [ "$(pwsh --version 2>/dev/null)" != "PowerShell $POWERSHELL_VERSION" ]; then
   ln -sfn "$pwsh_dir/pwsh" "$HOME/.local/bin/pwsh"
 fi
 
-for cli in node pnpm bun rustc dprint supabase stripe task infisical doxxer pwsh; do
+# 6. Service CLIs: Vercel, Cloudflare, Supabase, Sentry, PostHog, Linear and Notion. Each
+#    wrapper in ~/.local/bin reads only its own CLI's tokens from Infisical char dev:/agents
+#    and execs the real binary, so no token lands on disk or reaches another tool's process.
+#    Supabase is the binary setup-devtools.sh installs; PostHog targets the Anarlog project.
+service_clis="$HOME/.local/opt/service-clis"
+declare -A service_cli_keys=(
+  [vercel]="VERCEL_TOKEN"
+  [wrangler]="CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID"
+  [supabase]="SUPABASE_ACCESS_TOKEN"
+  [sentry-cli]="SENTRY_AUTH_TOKEN SENTRY_ORG"
+  [posthog-cli]="POSTHOG_CLI_API_KEY"
+  [linear]="LINEAR_API_KEY"
+  [ntn]="NOTION_API_TOKEN"
+)
+declare -A service_cli_paths=([supabase]=/usr/local/bin/supabase)
+for cli in "${!service_cli_keys[@]}"; do
+  service_cli_paths[$cli]="${service_cli_paths[$cli]:-$service_clis/bin/$cli}"
+done
+for cli in "${!service_cli_keys[@]}"; do
+  [ -x "${service_cli_paths[$cli]}" ] && continue
+  npm install --global --prefix "$service_clis" --silent --no-fund --no-audit \
+    vercel wrangler @sentry/cli @posthog/cli @schpet/linear-cli ntn
+  break
+done
+for cli in "${!service_cli_keys[@]}"; do
+  test -x "${service_cli_paths[$cli]}"
+  project_line=""
+  [ "$cli" = posthog-cli ] && project_line="export POSTHOG_CLI_PROJECT_ID=113410"
+  rm -f "$HOME/.local/bin/$cli"
+  cat >"$HOME/.local/bin/$cli" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+${project_line}
+for key in ${service_cli_keys[$cli]}; do
+  value="\$(infisical secrets get "\$key" --plain --silent --env=dev --path=/agents --projectId=10fe4b8f-57b2-4cb5-824d-05f15086299c)"
+  export "\$key=\$value"
+done
+exec $(printf '%q' "${service_cli_paths[$cli]}") "\$@"
+EOF
+  chmod +x "$HOME/.local/bin/$cli"
+done
+
+for cli in node pnpm bun rustc dprint stripe task infisical doxxer pwsh; do
   printf '%-16s %s\n' "$cli" "$("$cli" --version 2>/dev/null | head -n1)"
+done
+for cli in "${!service_cli_keys[@]}"; do
+  printf '%-16s %s\n' "$cli" "$("${service_cli_paths[$cli]}" --version 2>/dev/null | head -n1)"
 done
 printf '%-16s %s\n' process-compose "$(process-compose version --short 2>/dev/null | head -n1)"
 printf '%-16s %s\n' dasel "$(dasel version 2>/dev/null | head -n1)"

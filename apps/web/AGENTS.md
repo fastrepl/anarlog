@@ -62,7 +62,7 @@ Secondary / ghost uses surface + border:
 
 ### Shape and motion
 
-Corners are square everywhere; a base rule in `src/styles.css` forces `border-radius: 0`, so don't add `rounded-*` classes. Transitions default to 70ms; use `duration-75` when a duration is needed, with no decorative easing or slow reveals. See `BRAND.md`.
+Single-line interactive controls (buttons, icon buttons, single-line inputs, selects, segmented controls, chips/badges, and single-line menu/nav rows) use pill or circle shapes (`rounded-full` with `corner-shape: round` from `corners.css`), while containers (cards, popovers, dialogs, textareas, code blocks, and multi-line rows) stay rounded rectangles. Transitions default to 70ms; use `duration-75` when a duration is needed, with no decorative easing or slow reveals. See `BRAND.md`.
 
 ## Component structure
 

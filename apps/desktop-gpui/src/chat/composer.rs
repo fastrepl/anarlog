@@ -812,14 +812,19 @@ impl Composer {
     ) -> AnyElement {
         let attr = |key| node.attr(key).and_then(Value::as_str).unwrap_or_default();
         let thumbnail = self.thumbnails.get(attr("id")).cloned();
+        let has_thumbnail = thumbnail.is_some();
         div()
             .mt(px(-1.))
             .flex()
             .items_center()
             .gap_1()
-            .px(px(6.))
+            .when_else(
+                has_thumbnail,
+                |view| view.pl(px(4.)).pr_2(),
+                |view| view.px_2(),
+            )
             .py(px(2.))
-            .rounded(radius::MD)
+            .rounded(radius::FULL)
             .border_1()
             .border_color(colors.border)
             .bg(colors.muted)
@@ -859,7 +864,7 @@ impl Composer {
                     })
                     .flex_shrink_0()
                     .p(px(2.))
-                    .rounded(radius::SM)
+                    .rounded(radius::FULL)
                     .cursor_pointer()
                     .hover(|style| style.bg(colors.accent))
                     .on_mouse_down(
@@ -1065,8 +1070,8 @@ impl Composer {
                 .a11y_press(cx, move |this, _, cx| this.insert_mention(index, cx))
                 .w_full()
                 .h(px(32.))
-                .px_2()
-                .rounded(radius::MD)
+                .px_3()
+                .rounded(radius::FULL)
                 .flex()
                 .items_center()
                 .gap(px(6.))

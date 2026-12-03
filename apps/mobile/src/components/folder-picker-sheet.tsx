@@ -15,7 +15,7 @@ import {
 import { normalizeFolderPath } from "@anlg/utils/folders";
 
 import { IconButton } from "@/components/ui/icon-button";
-import { Radius, Spacing, Typography } from "@/constants/theme";
+import { CornerCurve, Radius, Spacing, Typography } from "@/constants/theme";
 import {
   saveSessionFolder,
   useFolderPaths,
@@ -202,15 +202,18 @@ const useStyles = createStyleHook((Colors) => ({
     color: Colors.ink,
     backgroundColor: Colors.surface,
     borderRadius: Radius.control,
-    padding: Spacing.md,
+    borderCurve: CornerCurve.squircle,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.compact,
   },
   row: {
     flexDirection: "row",
     alignItems: "center",
     gap: Spacing.md,
     minHeight: 52,
-    paddingHorizontal: Spacing.sm,
+    paddingHorizontal: Spacing.md,
     borderRadius: Radius.control,
+    borderCurve: CornerCurve.squircle,
   },
   pressed: { backgroundColor: Colors.accentSurface },
   label: { flex: 1, ...Typography.body, color: Colors.ink },
