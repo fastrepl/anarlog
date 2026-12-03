@@ -1355,7 +1355,18 @@ impl OnboardingView {
     /// Settings → Privacy's "Share usage data", so the opt-out shows from the first step.
     fn usage_sharing(&self, colors: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let label = i18n::t_resolved("Share usage data", cx);
+        let detail = i18n::t(
+            "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
+            cx,
+        );
+        let enabled = !self.state.usage_sharing_locked
+            && !self.usage_saving
+            && (self.usage.is_some() || !self.live);
         div()
+            .id("onboarding-usage-sharing")
+            .a11y_group(gpui::Role::Group, label.text)
+            .aria_description(detail)
+            .a11y_language(label.locale)
             .relative()
             .flex_none()
             .flex()
@@ -1367,12 +1378,12 @@ impl OnboardingView {
                 switch(
                     "onboarding-share-usage-data",
                     !self.state.usage_sharing_off,
-                    !self.state.usage_sharing_locked,
+                    enabled,
                     colors,
                     cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_usage_sharing(cx)),
                 )
                 .aria_label(label.text)
-                .a11y_language(label.locale),
+                .a11y_disabled_language(!enabled, label.locale),
             )
             .child(
                 div()
@@ -1385,10 +1396,11 @@ impl OnboardingView {
                             .text_color(colors.foreground)
                             .child(label.text),
                     )
-                    .child(text(12., 16.).text_color(colors.muted_foreground).child(i18n::t(
-                        "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
-                        cx,
-                    ))),
+                    .child(
+                        text(12., 16.)
+                            .text_color(colors.muted_foreground)
+                            .child(detail),
+                    ),
             )
             .into_any_element()
     }
