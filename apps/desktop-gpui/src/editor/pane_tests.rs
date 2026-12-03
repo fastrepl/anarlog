@@ -4338,4 +4338,68 @@ fn typing_projects_edited_and_new_blocks_synchronously_without_stale_frame_or_sc
                 .contains("pasted replacement line longer than both")
         );
     });
+
+    // Pruning past 128 cached blocks must keep offscreen tables cached and, when a background
+    // projection completes on an anchored table, preserve the viewport's scroll offset inside it.
+    let table = json!({
+        "type": "table",
+        "content": (0..25).map(|r| json!({
+            "type": "tableRow",
+            "content": [{"type": "tableCell", "content": [paragraph(&format!("Cell {r}"))]}]
+        })).collect::<Vec<_>>()
+    });
+    let mut blocks = vec![table];
+    blocks.extend((0..140).map(|i| paragraph(&format!("Paragraph {i}"))));
+    let table_doc = Document::parse(json!({"type": "doc", "content": blocks}).to_string().into())
+        .expect("table doc");
+    editor.update(cx, |editor, cx| {
+        let model = editor.model.as_mut().unwrap();
+        let before = model.revision;
+        let result = model.replace_all(table_doc);
+        // Keep the caret outside the table so it takes the background-projection path.
+        let end = model.document.units() - 1;
+        model.select(super::model::Selection::caret(end));
+        editor.edited(before, result, cx);
+    });
+    let table_id = editor.read_with(cx, |e, _| {
+        e.model
+            .as_ref()
+            .unwrap()
+            .document
+            .root
+            .children
+            .get(0)
+            .unwrap()
+            .id
+    });
+    editor.update(cx, |editor, cx| {
+        editor.list.scroll_to(gpui::ListOffset {
+            item_ix: 0,
+            offset_in_item: px(0.),
+        });
+        cx.notify();
+    });
+    settle(cx, |cx| {
+        editor.read_with(cx, |e, _| e.projection.contains_key(&table_id))
+    });
+    // Force cache eviction and verify an uncached background rebuild preserves scroll offset.
+    editor.update(cx, |editor, cx| {
+        editor.list.scroll_to(gpui::ListOffset {
+            item_ix: 0,
+            offset_in_item: px(120.),
+        });
+        editor.projection.remove(&table_id);
+        cx.notify();
+    });
+    settle(cx, |cx| {
+        editor.read_with(cx, |e, _| e.projection.contains_key(&table_id))
+    });
+    frame(cx);
+    assert_eq!(
+        editor.read_with(cx, |e, _| e.list.logical_scroll_top()),
+        gpui::ListOffset {
+            item_ix: 0,
+            offset_in_item: px(120.),
+        }
+    );
 }

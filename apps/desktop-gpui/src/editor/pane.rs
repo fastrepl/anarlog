@@ -5169,8 +5169,9 @@ impl EditorPane {
     fn prune_projection(&mut self) {
         if self.projection.len() >= 128 && !self.layouts.is_empty() {
             let visible: HashSet<_> = self.layouts.keys().copied().collect();
-            self.projection
-                .retain(|_, block| block.rows.iter().any(|row| visible.contains(&row.id)));
+            self.projection.retain(|_, block| {
+                block.grid.is_some() || block.rows.iter().any(|row| visible.contains(&row.id))
+            });
         }
     }
 
@@ -5178,9 +5179,16 @@ impl EditorPane {
         if self.projection.len() >= 128 && !self.projection.contains_key(&id) {
             self.prune_projection();
             if self.projection.len() >= 256 {
-                self.projection.retain(|_, block| block.grid.is_some());
+                if !self.layouts.is_empty() {
+                    let visible: HashSet<_> = self.layouts.keys().copied().collect();
+                    self.projection
+                        .retain(|_, block| block.rows.iter().any(|row| visible.contains(&row.id)));
+                }
                 if self.projection.len() >= 256 {
-                    self.projection.clear();
+                    self.projection.retain(|_, block| block.grid.is_some());
+                    if self.projection.len() >= 256 {
+                        self.projection.clear();
+                    }
                 }
             }
         }
@@ -5255,7 +5263,9 @@ impl EditorPane {
                         if still_matches {
                             this.cache_projection(id, projected);
                             if index < this.list_count {
-                                this.splice_list_block(index, cx);
+                                // Remeasure in place so completing an off-thread projection
+                                // preserves any scroll offset inside the anchored block.
+                                this.list.remeasure_items(index..index + 1);
                             }
                             if this.pending_reveal.is_some() {
                                 this.reveal_caret();
