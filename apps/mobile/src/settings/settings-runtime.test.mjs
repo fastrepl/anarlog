@@ -1523,31 +1523,12 @@ test("turning off error reports disables the native SDK and privacy writes prese
   );
 });
 
-test("native crash reports that skip the error scrubber stay off", async () => {
+test("native SDK reports that skip the error scrubber stay off", async () => {
   globalThis.__DEV__ = false;
   const { initializeErrorReporting } =
     await import("../lib/error-reporting.ts");
   await initializeErrorReporting();
-  const {
-    enableNativeCrashHandling,
-    enableTombstone,
-    enableAppHangTracking,
-    enableWatchdogTerminationTracking,
-  } = fixture.sentry.client.getOptions();
-  assert.deepEqual(
-    {
-      enableNativeCrashHandling,
-      enableTombstone,
-      enableAppHangTracking,
-      enableWatchdogTerminationTracking,
-    },
-    {
-      enableNativeCrashHandling: false,
-      enableTombstone: false,
-      enableAppHangTracking: false,
-      enableWatchdogTerminationTracking: false,
-    },
-  );
+  assert.equal(fixture.sentry.client.getOptions().enableNative, false);
 });
 
 test("analytics opt-out aborts in-flight requests and prevents subsequent events", async () => {
