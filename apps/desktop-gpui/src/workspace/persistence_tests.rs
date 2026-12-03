@@ -4305,6 +4305,355 @@ fn recreated_calendar_event_uses_current_attendees_for_crm_brief_enrichment() {
 }
 
 #[test]
+fn cancelled_brief_commit_or_save_while_queued_writes_zero_sessions_or_notes() {
+    block_on(async {
+        let (_directory, runtime) = start().await;
+        let now = chrono::Utc::now();
+        let start_15m = (now + chrono::Duration::minutes(15))
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let end_15m = (now + chrono::Duration::minutes(45))
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let start_15m_ms = chrono::DateTime::parse_from_rfc3339(&start_15m)
+            .unwrap()
+            .timestamp_millis();
+
+        execute(
+            &runtime,
+            "INSERT INTO events(id,title,started_at,ended_at,is_all_day,participants_json) VALUES
+                ('ev-cancel-queued','Queued Cancel',?,?,0,?),
+                ('ev-cancel-pretx','PreTx Cancel',?,?,0,?),
+                ('ev-cancel-existing','Existing Cancel',?,?,0,?)",
+            vec![
+                json!(start_15m),
+                json!(end_15m),
+                json!(r#"[{"name":"Ada","email":"ada@acme.com"}]"#),
+                json!(start_15m),
+                json!(end_15m),
+                json!(r#"[{"name":"Ada","email":"ada@acme.com"}]"#),
+                json!(start_15m),
+                json!(end_15m),
+                json!(r#"[{"name":"Ada","email":"ada@acme.com"}]"#),
+            ],
+        )
+        .await;
+
+        let brief_body = r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Cancelled brief"}]}]}"#;
+
+        // 1. Cancel `commit_scheduled_brief_for_event` while queued behind an active DB job.
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+        let blocker = runtime
+            .submit(move |_| async move {
+                let _ = entered_tx.send(());
+                let _ = release_rx.await;
+                Ok(())
+            })
+            .unwrap();
+        entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+
+        let cancel_queued = CancellationToken::new();
+        let queued_commit = super::calendar::commit_scheduled_brief_for_event(
+            &runtime,
+            "ev-cancel-queued".into(),
+            None,
+            Some(start_15m_ms),
+            brief_body.to_owned(),
+            cancel_queued.clone(),
+        )
+        .unwrap();
+        cancel_queued.cancel();
+        release_tx.send(()).unwrap();
+        blocker.receive().await.unwrap();
+        assert!(matches!(
+            queued_commit.receive().await,
+            Err(ServiceError::Cancelled)
+        ));
+        assert!(
+            execute(&runtime, "SELECT id FROM sessions", vec![])
+                .await
+                .is_empty()
+        );
+        assert!(
+            execute(&runtime, "SELECT id FROM session_documents", vec![])
+                .await
+                .is_empty()
+        );
+
+        // 2. Cancel `commit_scheduled_brief_for_event` after event/folder reads, right before the write transaction.
+        let (paused_rx, resume_tx, _guard) =
+            super::calendar::pause_before_brief_commit_for_test("ev-cancel-pretx".into());
+        let cancel_pretx = CancellationToken::new();
+        let pretx_commit = super::calendar::commit_scheduled_brief_for_event(
+            &runtime,
+            "ev-cancel-pretx".into(),
+            None,
+            Some(start_15m_ms),
+            brief_body.to_owned(),
+            cancel_pretx.clone(),
+        )
+        .unwrap();
+        paused_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        cancel_pretx.cancel();
+        resume_tx.send(()).unwrap();
+        assert!(matches!(
+            pretx_commit.receive().await,
+            Err(ServiceError::Cancelled)
+        ));
+        assert!(
+            execute(&runtime, "SELECT id FROM sessions", vec![])
+                .await
+                .is_empty()
+        );
+
+        // 3. Cancel `save_brief_if_empty` while queued behind an active DB job on an existing empty note.
+        let existing = super::calendar::open_event(&runtime, "ev-cancel-existing".into(), None)
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        let open = runtime
+            .open_session(existing.clone(), CancellationToken::new())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        let base = open.note.unwrap();
+
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+        let blocker = runtime
+            .submit(move |_| async move {
+                let _ = entered_tx.send(());
+                let _ = release_rx.await;
+                Ok(())
+            })
+            .unwrap();
+        entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+
+        let cancel_save = CancellationToken::new();
+        let save_handle = {
+            let runtime = runtime.clone();
+            let session = existing.clone();
+            let cancel = cancel_save.clone();
+            let body = brief_body.to_owned();
+            std::thread::spawn(move || {
+                block_on(super::open_note::brief::save_brief_if_empty(
+                    &runtime,
+                    session,
+                    Some("ev-cancel-existing"),
+                    base,
+                    body,
+                    Some(start_15m_ms),
+                    &cancel,
+                ))
+            })
+        };
+        // Give the spawned thread a moment to submit onto the blocked DB queue before cancelling.
+        std::thread::sleep(Duration::from_millis(50));
+        cancel_save.cancel();
+        release_tx.send(()).unwrap();
+        blocker.receive().await.unwrap();
+        assert!(matches!(
+            save_handle.join().unwrap(),
+            Err(ServiceError::Cancelled)
+        ));
+        let docs = execute(
+            &runtime,
+            "SELECT body FROM session_documents WHERE session_id = ? AND kind = 'note'",
+            vec![json!(existing.0)],
+        )
+        .await;
+        assert_eq!(docs.len(), 1);
+        assert!(super::open_note::brief::is_empty_memo_body(
+            docs[0]["body"].as_str().unwrap(),
+            "prosemirror_json",
+        ));
+
+        runtime.shutdown().await.unwrap();
+    });
+}
+
+#[test]
+fn scheduled_brief_sql_deadline_guard_aborts_write_after_meeting_start() {
+    block_on(async {
+        let (_directory, runtime) = start().await;
+        let now = chrono::Utc::now();
+        let future_start = (now + chrono::Duration::minutes(15))
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let future_end = (now + chrono::Duration::minutes(45))
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let future_start_ms = chrono::DateTime::parse_from_rfc3339(&future_start)
+            .unwrap()
+            .timestamp_millis();
+
+        execute(
+            &runtime,
+            "INSERT INTO events(id,title,started_at,ended_at,is_all_day,participants_json) VALUES
+                ('ev-deadline-new','Deadline New',?,?,0,?),
+                ('ev-deadline-existing','Deadline Existing',?,?,0,?),
+                ('ev-deadline-future','Deadline Future',?,?,0,?)",
+            vec![
+                json!(future_start),
+                json!(future_end),
+                json!(r#"[{"name":"Ada","email":"ada@acme.com"}]"#),
+                json!(future_start),
+                json!(future_end),
+                json!(r#"[{"name":"Ada","email":"ada@acme.com"}]"#),
+                json!(future_start),
+                json!(future_end),
+                json!(r#"[{"name":"Ada","email":"ada@acme.com"}]"#),
+            ],
+        )
+        .await;
+
+        let brief_body = r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Timely brief"}]}]}"#;
+
+        // 1. New-session path: set a 1.5s deadline right before commit, pause AFTER pre-transaction
+        // checks pass, let real wall clock pass `started_at`, then resume — SQLite's live clock
+        // guard must reject the write atomically.
+        let soon_start = (chrono::Utc::now() + chrono::Duration::milliseconds(1500))
+            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        let soon_start_ms = chrono::DateTime::parse_from_rfc3339(&soon_start)
+            .unwrap()
+            .timestamp_millis();
+        execute(
+            &runtime,
+            "UPDATE events SET started_at = ? WHERE id = 'ev-deadline-new'",
+            vec![json!(soon_start)],
+        )
+        .await;
+        let (paused_rx, resume_tx, _commit_guard) =
+            super::calendar::pause_before_brief_commit_for_test("ev-deadline-new".into());
+        let commit = super::calendar::commit_scheduled_brief_for_event(
+            &runtime,
+            "ev-deadline-new".into(),
+            None,
+            Some(soon_start_ms),
+            brief_body.to_owned(),
+            CancellationToken::new(),
+        )
+        .unwrap();
+        paused_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        while chrono::Utc::now().timestamp_millis() <= soon_start_ms + 30 {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        resume_tx.send(()).unwrap();
+        assert_eq!(
+            commit.receive().await.unwrap(),
+            super::calendar::AtomicBriefCommit::SkippedExpired
+        );
+        assert!(
+            execute(
+                &runtime,
+                "SELECT id FROM sessions WHERE event_id = 'ev-deadline-new'",
+                vec![]
+            )
+            .await
+            .is_empty()
+        );
+
+        // 2. Existing-session path (`save_brief_if_empty`): open the session first, then set a
+        // fresh 1.5s deadline immediately before `save_brief_if_empty`, pause right before the
+        // guarded SQL write, let wall clock pass, then resume.
+        let existing = super::calendar::open_event(&runtime, "ev-deadline-existing".into(), None)
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        let open = runtime
+            .open_session(existing.clone(), CancellationToken::new())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        let base = open.note.unwrap();
+
+        let existing_soon = (chrono::Utc::now() + chrono::Duration::milliseconds(1500))
+            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        let existing_soon_ms = chrono::DateTime::parse_from_rfc3339(&existing_soon)
+            .unwrap()
+            .timestamp_millis();
+        execute(
+            &runtime,
+            "UPDATE events SET started_at = ? WHERE id = 'ev-deadline-existing'",
+            vec![json!(existing_soon)],
+        )
+        .await;
+
+        let (save_paused_rx, save_resume_tx, _save_guard) =
+            super::open_note::brief::pause_before_brief_save_for_test(existing.clone());
+        let save_handle = {
+            let runtime = runtime.clone();
+            let session = existing.clone();
+            let body = brief_body.to_owned();
+            std::thread::spawn(move || {
+                block_on(super::open_note::brief::save_brief_if_empty(
+                    &runtime,
+                    session,
+                    Some("ev-deadline-existing"),
+                    base,
+                    body,
+                    Some(existing_soon_ms),
+                    &CancellationToken::new(),
+                ))
+            })
+        };
+        save_paused_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        while chrono::Utc::now().timestamp_millis() <= existing_soon_ms + 30 {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        save_resume_tx.send(()).unwrap();
+        assert_eq!(
+            save_handle.join().unwrap().unwrap(),
+            super::open_note::brief::BriefOutcome::SkippedExpired
+        );
+        let docs = execute(
+            &runtime,
+            "SELECT body FROM session_documents WHERE session_id = ? AND kind = 'note'",
+            vec![json!(existing.0)],
+        )
+        .await;
+        assert_eq!(docs.len(), 1);
+        assert!(super::open_note::brief::is_empty_memo_body(
+            docs[0]["body"].as_str().unwrap(),
+            "prosemirror_json",
+        ));
+
+        // 3. Unchanged future event still commits cleanly.
+        let committed = super::calendar::commit_scheduled_brief_for_event(
+            &runtime,
+            "ev-deadline-future".into(),
+            None,
+            Some(future_start_ms),
+            brief_body.to_owned(),
+            CancellationToken::new(),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+        let super::calendar::AtomicBriefCommit::Written(created_session) = committed else {
+            panic!("expected Written for future event, got {committed:?}");
+        };
+        let future_docs = execute(
+            &runtime,
+            "SELECT body FROM session_documents WHERE session_id = ? AND kind = 'note'",
+            vec![json!(created_session.0)],
+        )
+        .await;
+        assert_eq!(future_docs.len(), 1);
+        assert!(
+            future_docs[0]["body"]
+                .as_str()
+                .unwrap()
+                .contains("Timely brief")
+        );
+
+        runtime.shutdown().await.unwrap();
+    });
+}
+
+#[test]
 fn selecting_a_template_for_a_note_keeps_its_memo() {
     block_on(async {
         let (_directory, runtime) = start().await;

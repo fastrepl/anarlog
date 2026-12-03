@@ -4024,4 +4024,437 @@ mod tests {
         drop(server);
         block_on(runtime.shutdown()).unwrap();
     }
+
+    #[gpui::test]
+    fn crm_brief_recovers_after_offline_startup_token_refresh_failure(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::{
+            sync::{
+                Arc, Mutex,
+                atomic::{AtomicUsize, Ordering},
+            },
+            time::{SystemTime, UNIX_EPOCH},
+        };
+
+        use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+        use futures::{StreamExt, future::BoxFuture};
+        use wiremock::{
+            Mock, MockServer, ResponseTemplate,
+            matchers::{header, method, path, query_param},
+        };
+        use zeroize::Zeroizing;
+
+        use crate::{
+            meeting::ai::{AiServices, Part, ProviderAdapter, ProviderEvent, Request},
+            product::cloud::{
+                CloudConfig, CloudHost, CloudServices, SecretNames, auth::SecureStore,
+            },
+        };
+
+        #[derive(Default)]
+        struct TestMemoryStore(Arc<Mutex<std::collections::HashMap<String, Zeroizing<String>>>>);
+        impl SecureStore for TestMemoryStore {
+            fn read(
+                &self,
+                key: String,
+            ) -> BoxFuture<'static, desktop_runtime::Result<Option<Zeroizing<String>>>>
+            {
+                let value = self.0.lock().unwrap().get(&key).cloned();
+                Box::pin(async move { Ok(value) })
+            }
+            fn write(
+                &self,
+                key: String,
+                value: Zeroizing<String>,
+            ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+                self.0.lock().unwrap().insert(key, value);
+                Box::pin(async { Ok(()) })
+            }
+            fn remove(&self, key: String) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+                self.0.lock().unwrap().remove(&key);
+                Box::pin(async { Ok(()) })
+            }
+        }
+
+        struct PromptCapturingProvider {
+            calls: Arc<AtomicUsize>,
+            prompts: Arc<Mutex<Vec<String>>>,
+        }
+        impl ProviderAdapter for PromptCapturingProvider {
+            fn stream(
+                &self,
+                request: Request,
+            ) -> BoxFuture<
+                'static,
+                desktop_runtime::Result<
+                    futures::stream::BoxStream<'static, desktop_runtime::Result<ProviderEvent>>,
+                >,
+            > {
+                self.calls.fetch_add(1, Ordering::SeqCst);
+                let combined = request
+                    .messages
+                    .into_iter()
+                    .flat_map(|message| message.parts)
+                    .filter_map(|part| match part {
+                        Part::Text { text } => Some(text),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                self.prompts.lock().unwrap().push(combined);
+                let reply = r#"{"opener":"Recovered CRM brief","bullets":["Offline recovery deal active"]}"#;
+                Box::pin(async move {
+                    Ok(
+                        futures::stream::iter(vec![Ok(ProviderEvent::Text(reply.to_owned()))])
+                            .boxed(),
+                    )
+                })
+            }
+        }
+
+        struct NoopCloudHost;
+        impl CloudHost for NoopCloudHost {
+            fn open_url(&self, _: reqwest::Url) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+            fn copy_text(
+                &self,
+                _: Zeroizing<String>,
+            ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+            fn export_recovery(
+                &self,
+                _: Zeroizing<String>,
+            ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+            fn flush_editor(
+                &self,
+                _: SessionId,
+            ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+        }
+
+        fn wait_for(
+            cx: &mut gpui::TestAppContext,
+            mut ready: impl FnMut(&mut gpui::TestAppContext) -> bool,
+        ) {
+            for _ in 0..600 {
+                cx.run_until_parked();
+                if ready(cx) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            panic!("condition did not become true in time");
+        }
+
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let server = rt.block_on(MockServer::start());
+
+        const ACCOUNT: &str = "11111111-1111-4111-8111-111111111111";
+        let now_secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let make_jwt = |tag: &str| {
+            format!(
+                "header.{}.sig-{tag}",
+                URL_SAFE_NO_PAD.encode(
+                    json!({
+                        "sub": ACCOUNT,
+                        "entitlements": ["hyprnote_pro"],
+                        "subscription_status": "active"
+                    })
+                    .to_string(),
+                )
+            )
+        };
+        let expired_jwt = make_jwt("expired");
+        let renewed_jwt = make_jwt("renewed");
+        let session_payload = |expiry: u64, token: &str| {
+            json!({
+                "access_token": token,
+                "refresh_token": "fixture-refresh",
+                "token_type": "bearer",
+                "expires_at": expiry,
+                "expires_in": 3600,
+                "user": {
+                    "id": ACCOUNT,
+                    "email": "pro@example.invalid",
+                    "is_anonymous": false,
+                    "aud": "authenticated",
+                    "role": "authenticated",
+                    "app_metadata": {},
+                    "user_metadata": {},
+                    "created_at": "2026-01-01T00:00:00Z"
+                }
+            })
+        };
+
+        // Simulate offline startup: token refresh fails with 503 while stored session is expired.
+        let offline_attempts = Arc::new(AtomicUsize::new(0));
+        let offline_counter = offline_attempts.clone();
+        let offline_mock = rt.block_on(
+            Mock::given(method("POST"))
+                .and(path("/auth/v1/token"))
+                .and(query_param("grant_type", "refresh_token"))
+                .respond_with(move |_: &wiremock::Request| {
+                    offline_counter.fetch_add(1, Ordering::SeqCst);
+                    ResponseTemplate::new(503).set_body_string("offline")
+                })
+                .mount_as_scoped(&server),
+        );
+
+        crate::platform::os::go_headless();
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+
+        let dir = tempfile::tempdir().unwrap();
+        let root_path = dir.path().to_path_buf();
+        let (runtime, ready) = crate::runtime_bridge::start(desktop_runtime::Profile {
+            database: dir.path().join("library.sqlite"),
+        })
+        .unwrap();
+        let mut state = runtime.state();
+        while matches!(
+            *state.borrow_and_update(),
+            desktop_runtime::RuntimeState::Starting
+        ) {
+            block_on(state.changed()).unwrap();
+        }
+
+        let store = Arc::new(TestMemoryStore::default());
+        rt.block_on(store.write(
+            "offline-brief:session".into(),
+            Zeroizing::new(session_payload(now_secs.saturating_sub(300), &expired_jwt).to_string()),
+        ))
+        .unwrap();
+        let cloud = rt
+            .block_on(CloudServices::new(
+                runtime.clone(),
+                CloudConfig {
+                    supabase: server.uri().parse().unwrap(),
+                    api: server.uri().parse().unwrap(),
+                    web: server.uri().parse().unwrap(),
+                    anon_key: "fixture-anon".into(),
+                    callback: "anarlog-dev://auth/callback".parse().unwrap(),
+                    secrets: SecretNames::Sandbox("offline-brief".into()),
+                    device_fingerprint: "fixture-device".into(),
+                    device_name: "Fixture device".into(),
+                },
+                store,
+                Arc::new(NoopCloudHost),
+            ))
+            .unwrap();
+
+        let now = chrono::Utc::now();
+        let start_15m = (now + chrono::Duration::minutes(15))
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let end_15m = (now + chrono::Duration::minutes(45))
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+
+        block_on(
+            runtime
+                .submit(move |services| async move {
+                    services
+                        .executor
+                        .execute(
+                            "INSERT OR REPLACE INTO app_settings(id,value_json) VALUES
+                                ('automation_pre_meeting_brief_enabled','true'),
+                                ('automation_pre_meeting_brief_config',?)"
+                                .into(),
+                            vec![json!(
+                                json!(r#"{"leadMinutes":30,"crmProvider":"hubspot"}"#).to_string()
+                            )],
+                        )
+                        .await
+                        .unwrap();
+                    services
+                        .executor
+                        .execute(
+                            "INSERT INTO events(id,title,started_at,ended_at,is_all_day,participants_json) VALUES
+                                ('ev-offline-recovery','Recovery Sync',?,?,0,?)"
+                                .into(),
+                            vec![
+                                json!(start_15m),
+                                json!(end_15m),
+                                json!(r#"[{"name":"Ada Lovelace","email":"ada@acme.com"}]"#),
+                            ],
+                        )
+                        .await
+                        .unwrap();
+                    Ok(())
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+
+        let view_runtime = runtime.clone();
+        let window = cx.add_window(|window, cx| {
+            ApplicationView::new(
+                view_runtime,
+                ready,
+                crate::launch::Storage {
+                    channel: None,
+                    root: root_path.clone(),
+                    database_dir: root_path.clone(),
+                    pointer: Some(root_path.join("storage.json")),
+                },
+                window,
+                cx,
+            )
+        });
+        let main_window: gpui::AnyWindowHandle = window.into();
+        let app = window.update(cx, |_, _, cx| cx.entity()).unwrap();
+
+        wait_for(cx, |cx| {
+            cx.executor().advance_clock(Duration::from_millis(5));
+            cx.read(|cx| {
+                let app = app.read(cx);
+                app.schedule.started
+                    && app.schedule.brief_schedule.is_some()
+                    && cx.has_global::<AiViewServices>()
+            })
+        });
+
+        let ai_calls = Arc::new(AtomicUsize::new(0));
+        let prompts = Arc::new(Mutex::new(Vec::new()));
+        let calls_provider = ai_calls.clone();
+        let prompts_provider = prompts.clone();
+        cx.update(|cx| {
+            let existing = cx.global::<AiViewServices>().clone();
+            let ai = Arc::new(
+                AiServices::new(
+                    runtime.clone(),
+                    Arc::new(move |_| {
+                        let adapter: Arc<dyn ProviderAdapter> = Arc::new(PromptCapturingProvider {
+                            calls: calls_provider.clone(),
+                            prompts: prompts_provider.clone(),
+                        });
+                        Box::pin(async move { Ok(adapter) })
+                    }),
+                    existing.ai.execute.clone(),
+                    Arc::new(|_| false),
+                )
+                .unwrap(),
+            );
+            cx.set_global(AiViewServices {
+                ai,
+                context: existing.context,
+                approvals: existing.approvals,
+            });
+            app.update(cx, |app, cx| app.watch_cloud(cloud.clone(), cx));
+        });
+
+        // Even with offline startup refresh failures, `watch_cloud` installs the account-bound
+        // automation client immediately (instead of leaving it `None` until identity changes),
+        // and no brief is written while credentials remain unrenewed.
+        wait_for(cx, |cx| {
+            cx.executor().advance_clock(Duration::from_millis(5));
+            cx.read(|cx| {
+                let app = app.read(cx);
+                app.schedule.started
+                    && app.schedule.brief_schedule.is_some()
+                    && app.workspace.read(cx).automation_client().is_some()
+                    && !app.schedule.brief_running
+                    && offline_attempts.load(Ordering::SeqCst) >= 1
+            })
+        });
+        assert_eq!(ai_calls.load(Ordering::SeqCst), 0);
+
+        // Connectivity recovers: token refresh succeeds for the SAME account identity, and CRM
+        // endpoints accept the renewed bearer token.
+        drop(offline_mock);
+        let bearer = format!("Bearer {renewed_jwt}");
+        rt.block_on(async {
+            Mock::given(method("POST"))
+                .and(path("/auth/v1/token"))
+                .and(query_param("grant_type", "refresh_token"))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_json(session_payload(now_secs + 3600, &renewed_jwt)),
+                )
+                .mount(&server)
+                .await;
+            Mock::given(method("GET"))
+                .and(path("/nango/connections"))
+                .and(header("authorization", bearer.as_str()))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "connections": [{
+                        "integration_id": "hubspot",
+                        "connection_id": "hs-conn-1",
+                        "status": "connected"
+                    }]
+                })))
+                .mount(&server)
+                .await;
+            Mock::given(method("POST"))
+                .and(path("/crm/contact-context"))
+                .and(header("authorization", bearer.as_str()))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "contact": {
+                        "id": "hs-ada",
+                        "name": "Ada Lovelace",
+                        "email": "ada@acme.com",
+                        "company_name": "Acme"
+                    },
+                    "deals": [{
+                        "name": "Offline Recovery Deal",
+                        "stage": "Closing",
+                        "amount": "$85,000"
+                    }],
+                    "notes": []
+                })))
+                .mount(&server)
+                .await;
+        });
+
+        // Trigger account refresh without changing account identity; `account_refresh::watch`
+        // renews credentials and immediately wakes `brief_tick`.
+        cloud.notify_manual_refresh(true);
+
+        wait_for(cx, |cx| {
+            cx.executor().advance_clock(Duration::from_millis(5));
+            cx.read(|cx| {
+                let app = app.read(cx);
+                !app.schedule.brief_running && ai_calls.load(Ordering::SeqCst) == 1
+            })
+        });
+        let captured = prompts.lock().unwrap().clone();
+        assert_eq!(captured.len(), 1);
+        assert!(
+            captured[0].contains("Offline Recovery Deal"),
+            "expected CRM deal in brief prompt after credential recovery, got: {}",
+            captured[0]
+        );
+        let sessions_after = block_on(
+            runtime
+                .read_rows(
+                    "SELECT d.body FROM sessions s JOIN session_documents d ON d.session_id = s.id
+                     WHERE s.event_id = 'ev-offline-recovery' AND d.kind = 'note'"
+                        .into(),
+                    vec![],
+                )
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        assert_eq!(sessions_after.len(), 1);
+        assert!(
+            sessions_after[0]["body"]
+                .as_str()
+                .unwrap()
+                .contains("Recovered CRM brief")
+        );
+
+        let _ =
+            cx.update(|cx| cx.update_window(main_window, |_, window, _| window.remove_window()));
+        drop(server);
+        block_on(runtime.shutdown()).unwrap();
+    }
 }

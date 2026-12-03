@@ -37,19 +37,21 @@ impl CloudServices {
         })
     }
 
-    pub fn automation_client(&self) -> BoxFuture<'static, Result<AutomationClient>> {
-        let this = self.clone();
-        Box::pin(async move {
-            let identity = this.identity();
-            let account = identity
-                .account_id
-                .ok_or_else(|| failure("Sign in to run automations"))?;
-            let _ = this.credential(account.clone()).await?;
-            let cloud = this.clone();
-            let bound_account = account.clone();
-            let token_provider: Arc<
-                dyn Fn() -> BoxFuture<'static, Result<Arc<str>>> + Send + Sync,
-            > = Arc::new(move || {
+    /// Constructs an account-bound `AutomationClient` without performing an eager token refresh,
+    /// so offline launches with an expired stored token still install the client and lease fresh
+    /// credentials on demand once connectivity recovers.
+    pub fn automation_client_for_identity(
+        &self,
+        identity: &super::auth::Identity,
+    ) -> Result<AutomationClient> {
+        let account = identity
+            .account_id
+            .clone()
+            .ok_or_else(|| failure("Sign in to run automations"))?;
+        let cloud = self.clone();
+        let bound_account = account.clone();
+        let token_provider: Arc<dyn Fn() -> BoxFuture<'static, Result<Arc<str>>> + Send + Sync> =
+            Arc::new(move || {
                 let cloud = cloud.clone();
                 let bound_account = bound_account.clone();
                 Box::pin(async move {
@@ -61,12 +63,16 @@ impl CloudServices {
                     Ok(lease.access_token()?.into())
                 })
             });
-            AutomationClient::with_token_provider(
-                this.core.auth.transport.config.api.as_str(),
-                token_provider,
-                identity.email.unwrap_or(account),
-            )
-        })
+        AutomationClient::with_token_provider(
+            self.core.auth.transport.config.api.as_str(),
+            token_provider,
+            identity.email.clone().unwrap_or(account),
+        )
+    }
+
+    pub fn automation_client(&self) -> BoxFuture<'static, Result<AutomationClient>> {
+        let result = self.automation_client_for_identity(&self.identity());
+        Box::pin(async move { result })
     }
 
     /// The account's integration connections with their status (shipping `useConnections`).

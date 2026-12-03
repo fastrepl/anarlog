@@ -1340,6 +1340,9 @@ impl ApplicationView {
         cx.spawn(async move |this, cx| {
             loop {
                 let identity = identities.borrow_and_update().clone();
+                let client = identity_cloud
+                    .automation_client_for_identity(&identity)
+                    .ok();
                 let _ = this.update(cx, |this, cx| {
                     let status = identity_cloud.clone();
                     this.automation.update(cx, |automation, cx| {
@@ -1351,25 +1354,17 @@ impl ApplicationView {
                     });
                     this.workspace.update(cx, |view, cx| {
                         view.set_viewer(identity.account_id.clone(), cx);
-                        view.set_automation_client(None, cx);
+                        view.set_automation_client(client.clone(), cx);
                     });
                     if let Some(product) = &this.product {
                         product.update(cx, |view, cx| view.set_scope(identity_cloud.scope(), cx));
                     }
                     identity_cloud.publish_account(cx);
+                    if client.is_some() {
+                        this.refresh_brief_after_account_or_client(true, cx);
+                    }
                     cx.notify();
                 });
-                if identity.account_id.is_some() {
-                    let client = identity_cloud.automation_client().await.ok();
-                    let has_client = client.is_some();
-                    let _ = this.update(cx, |this, cx| {
-                        this.workspace
-                            .update(cx, |view, cx| view.set_automation_client(client, cx));
-                        if has_client {
-                            this.refresh_brief_after_account_or_client(true, cx);
-                        }
-                    });
-                }
                 if identities.changed().await.is_err() {
                     break;
                 }

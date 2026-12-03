@@ -1598,9 +1598,66 @@ fn meeting_started(start_ms: Option<i64>) -> bool {
     start_ms.is_some_and(|start| Utc::now().timestamp_millis() > start)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg(test)]
+type BriefSaveHook = (
+    std::sync::mpsc::Sender<()>,
+    tokio::sync::oneshot::Receiver<()>,
+);
+
+#[cfg(test)]
+fn brief_save_hooks() -> &'static std::sync::Mutex<HashMap<SessionId, BriefSaveHook>> {
+    static HOOKS: std::sync::OnceLock<std::sync::Mutex<HashMap<SessionId, BriefSaveHook>>> =
+        std::sync::OnceLock::new();
+    HOOKS.get_or_init(std::sync::Mutex::default)
+}
+
+#[cfg(test)]
+pub(in crate::workspace) struct BriefSavePauseGuard(SessionId);
+
+#[cfg(test)]
+impl Drop for BriefSavePauseGuard {
+    fn drop(&mut self) {
+        if let Ok(mut hooks) = brief_save_hooks().lock() {
+            hooks.remove(&self.0);
+        }
+    }
+}
+
+#[cfg(test)]
+pub(in crate::workspace) fn pause_before_brief_save_for_test(
+    session: SessionId,
+) -> (
+    std::sync::mpsc::Receiver<()>,
+    tokio::sync::oneshot::Sender<()>,
+    BriefSavePauseGuard,
+) {
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    let (continue_tx, continue_rx) = tokio::sync::oneshot::channel();
+    brief_save_hooks()
+        .lock()
+        .unwrap()
+        .insert(session.clone(), (entered_tx, continue_rx));
+    (entered_rx, continue_tx, BriefSavePauseGuard(session))
+}
+
+#[cfg(test)]
+async fn maybe_pause_before_brief_save(session: &SessionId) {
+    let hook = brief_save_hooks()
+        .lock()
+        .ok()
+        .and_then(|mut hooks| hooks.remove(session));
+    if let Some((entered_tx, continue_rx)) = hook {
+        let _ = entered_tx.send(());
+        let _ = continue_rx.await;
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum EventScheduleCheck {
-    Valid,
+    Valid {
+        deadline_ms: Option<i64>,
+        event_guard: Option<(String, String)>,
+    },
     ExpiredOrIneligible,
     Rescheduled,
 }
@@ -1634,7 +1691,10 @@ async fn verify_event_still_due_on_executor(
     if expected_start_ms.is_some_and(|expected| current_start_ms != expected) {
         return Ok(EventScheduleCheck::Rescheduled);
     }
-    Ok(EventScheduleCheck::Valid)
+    Ok(EventScheduleCheck::Valid {
+        deadline_ms: Some(current_start_ms),
+        event_guard: Some((event_id.to_owned(), meeting.started_at.to_string())),
+    })
 }
 
 async fn verify_event_still_due(
@@ -1663,7 +1723,10 @@ async fn verify_session_event_still_due_on_executor(
         return verify_event_still_due_on_executor(executor, event_id, expected_start_ms).await;
     }
     let Some(expected) = expected_start_ms else {
-        return Ok(EventScheduleCheck::Valid);
+        return Ok(EventScheduleCheck::Valid {
+            deadline_ms: None,
+            event_guard: None,
+        });
     };
     let rows = executor
         .execute(
@@ -1683,7 +1746,10 @@ async fn verify_session_event_still_due_on_executor(
     if meeting_started(Some(expected)) {
         Ok(EventScheduleCheck::ExpiredOrIneligible)
     } else {
-        Ok(EventScheduleCheck::Valid)
+        Ok(EventScheduleCheck::Valid {
+            deadline_ms: Some(expected),
+            event_guard: None,
+        })
     }
 }
 
@@ -1710,7 +1776,43 @@ async fn verify_session_event_still_due(
         .await
 }
 
-async fn save_brief_if_empty(
+async fn classify_empty_brief_save_miss(
+    executor: &anlg_db_execute::DbExecutor,
+    session: &SessionId,
+    event_id: Option<&str>,
+    start_ms: Option<i64>,
+    had_deadline: bool,
+) -> Result<BriefOutcome> {
+    match verify_session_event_still_due_on_executor(executor, session, event_id, start_ms).await? {
+        EventScheduleCheck::ExpiredOrIneligible => return Ok(BriefOutcome::SkippedExpired),
+        EventScheduleCheck::Rescheduled => return Ok(BriefOutcome::SkippedRescheduled),
+        EventScheduleCheck::Valid { .. } => {}
+    }
+    if had_deadline {
+        let doc_rows = executor
+            .execute(
+                "SELECT body, body_format FROM session_documents
+                 WHERE session_id = ? AND kind = 'note' AND deleted_at IS NULL
+                 LIMIT 1"
+                    .into(),
+                vec![json!(session.0)],
+            )
+            .await
+            .map_err(failure)?;
+        let still_empty = doc_rows.first().is_none_or(|doc| {
+            is_empty_memo_body(
+                doc["body"].as_str().unwrap_or_default(),
+                doc["body_format"].as_str().unwrap_or_default(),
+            )
+        });
+        if still_empty {
+            return Ok(BriefOutcome::SkippedExpired);
+        }
+    }
+    Ok(BriefOutcome::SkippedNonEmpty)
+}
+
+pub(in crate::workspace) async fn save_brief_if_empty(
     runtime: &RuntimeHandle,
     session: SessionId,
     event_id: Option<&str>,
@@ -1726,9 +1828,13 @@ async fn save_brief_if_empty(
         return Ok(BriefOutcome::SkippedNonEmpty);
     }
     let event_id = event_id.map(str::to_owned);
+    let cancel = cancellation.clone();
     runtime
         .submit(move |services| async move {
-            match verify_session_event_still_due_on_executor(
+            if cancel.is_cancelled() {
+                return Err(ServiceError::Cancelled);
+            }
+            let (deadline_ms, event_guard) = match verify_session_event_still_due_on_executor(
                 &services.executor,
                 &session,
                 event_id.as_deref(),
@@ -1736,64 +1842,111 @@ async fn save_brief_if_empty(
             )
             .await?
             {
-                EventScheduleCheck::Valid => {}
+                EventScheduleCheck::Valid {
+                    deadline_ms,
+                    event_guard,
+                } => (deadline_ms, event_guard),
                 EventScheduleCheck::ExpiredOrIneligible => return Ok(BriefOutcome::SkippedExpired),
                 EventScheduleCheck::Rescheduled => return Ok(BriefOutcome::SkippedRescheduled),
+            };
+            #[cfg(test)]
+            maybe_pause_before_brief_save(&session).await;
+            if cancel.is_cancelled() {
+                return Err(ServiceError::Cancelled);
             }
+            let live_now_sql = crate::workspace::calendar::LIVE_NOW_MS_SQL;
             if base.is_unsaved() {
+                let mut sql = String::from(
+                    "INSERT INTO session_documents (id, workspace_id, session_id, kind, body_format, body, created_by, updated_by)
+                     SELECT ?, workspace_id, id, 'note', 'prosemirror_json', ?, owner_user_id, owner_user_id
+                     FROM sessions
+                     WHERE id = ? AND deleted_at IS NULL
+                       AND NOT EXISTS (SELECT 1 FROM session_documents WHERE session_id = sessions.id AND kind = 'note' AND deleted_at IS NULL)",
+                );
+                let mut params = vec![json!(base.id), json!(body), json!(base.session_id)];
+                if let Some((ref guard_event_id, ref guard_started_at)) = event_guard {
+                    sql.push_str(
+                        " AND EXISTS (SELECT 1 FROM events WHERE id = ? AND deleted_at IS NULL AND is_all_day = 0 AND started_at = ?)",
+                    );
+                    params.push(json!(guard_event_id));
+                    params.push(json!(guard_started_at));
+                }
+                if let Some(deadline) = deadline_ms {
+                    sql.push_str(&format!(" AND {live_now_sql} <= ?"));
+                    params.push(json!(deadline));
+                }
+                sql.push_str(
+                    " ON CONFLICT(id) DO UPDATE SET
+                       kind = 'note',
+                       body_format = excluded.body_format,
+                       body = excluded.body,
+                       updated_by = excluded.updated_by,
+                       updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
+                       deleted_at = NULL
+                     WHERE session_documents.deleted_at IS NOT NULL
+                       AND session_documents.session_id = excluded.session_id
+                     RETURNING id",
+                );
                 let row = services
                     .executor
-                    .execute(
-                        "INSERT INTO session_documents (id, workspace_id, session_id, kind, body_format, body, created_by, updated_by)
-                         SELECT ?, workspace_id, id, 'note', 'prosemirror_json', ?, owner_user_id, owner_user_id
-                         FROM sessions
-                         WHERE id = ? AND deleted_at IS NULL
-                           AND NOT EXISTS (SELECT 1 FROM session_documents WHERE session_id = sessions.id AND kind = 'note' AND deleted_at IS NULL)
-                         ON CONFLICT(id) DO UPDATE SET
-                           kind = 'note',
-                           body_format = excluded.body_format,
-                           body = excluded.body,
-                           updated_by = excluded.updated_by,
-                           updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
-                           deleted_at = NULL
-                         WHERE session_documents.deleted_at IS NOT NULL
-                           AND session_documents.session_id = excluded.session_id
-                         RETURNING id"
-                            .into(),
-                        vec![json!(base.id), json!(body), json!(base.session_id)],
-                    )
+                    .execute(sql, params)
                     .await
                     .map_err(failure)?;
                 if row.is_empty() {
-                    return Ok(BriefOutcome::SkippedNonEmpty);
+                    return classify_empty_brief_save_miss(
+                        &services.executor,
+                        &session,
+                        event_id.as_deref(),
+                        start_ms,
+                        deadline_ms.is_some(),
+                    )
+                    .await;
                 }
                 services.observe_document(&base.id, &base.session_id);
                 return Ok(BriefOutcome::Written);
             }
+            let mut sql = String::from(
+                "UPDATE session_documents
+                 SET body = ?, body_format = 'prosemirror_json',
+                     updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+                 WHERE id = ? AND session_id = ? AND body = ? AND body_format = ? AND updated_at = ?
+                   AND deleted_at IS NULL
+                   AND EXISTS (SELECT 1 FROM sessions WHERE id = session_documents.session_id AND deleted_at IS NULL)",
+            );
+            let mut params = vec![
+                json!(body),
+                json!(base.id),
+                json!(base.session_id),
+                json!(base.body),
+                json!(base.body_format),
+                json!(base.updated_at),
+            ];
+            if let Some((ref guard_event_id, ref guard_started_at)) = event_guard {
+                sql.push_str(
+                    " AND EXISTS (SELECT 1 FROM events WHERE id = ? AND deleted_at IS NULL AND is_all_day = 0 AND started_at = ?)",
+                );
+                params.push(json!(guard_event_id));
+                params.push(json!(guard_started_at));
+            }
+            if let Some(deadline) = deadline_ms {
+                sql.push_str(&format!(" AND {live_now_sql} <= ?"));
+                params.push(json!(deadline));
+            }
+            sql.push_str(" RETURNING id");
             let row = services
                 .executor
-                .execute(
-                    "UPDATE session_documents
-                     SET body = ?, body_format = 'prosemirror_json',
-                         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-                     WHERE id = ? AND session_id = ? AND body = ? AND body_format = ? AND updated_at = ?
-                       AND deleted_at IS NULL
-                       AND EXISTS (SELECT 1 FROM sessions WHERE id = session_documents.session_id AND deleted_at IS NULL)
-                     RETURNING id"
-                        .into(),
-                    vec![
-                        json!(body),
-                        json!(base.id),
-                        json!(base.session_id),
-                        json!(base.body),
-                        json!(base.body_format),
-                        json!(base.updated_at),
-                    ],
-                )
+                .execute(sql, params)
                 .await
                 .map_err(failure)?;
             if row.is_empty() {
-                return Ok(BriefOutcome::SkippedNonEmpty);
+                return classify_empty_brief_save_miss(
+                    &services.executor,
+                    &session,
+                    event_id.as_deref(),
+                    start_ms,
+                    deadline_ms.is_some(),
+                )
+                .await;
             }
             services.observe_document(&base.id, &base.session_id);
             Ok(BriefOutcome::Written)
@@ -1847,7 +2000,7 @@ async fn prepare_brief_for_session_inner(
     )
     .await?
     {
-        EventScheduleCheck::Valid => {}
+        EventScheduleCheck::Valid { .. } => {}
         EventScheduleCheck::ExpiredOrIneligible => return Ok(BriefOutcome::SkippedExpired),
         EventScheduleCheck::Rescheduled => return Ok(BriefOutcome::SkippedRescheduled),
     }
@@ -1879,7 +2032,7 @@ async fn prepare_brief_for_session_inner(
     )
     .await?
     {
-        EventScheduleCheck::Valid => {}
+        EventScheduleCheck::Valid { .. } => {}
         EventScheduleCheck::ExpiredOrIneligible => return Ok(BriefOutcome::SkippedExpired),
         EventScheduleCheck::Rescheduled => return Ok(BriefOutcome::SkippedRescheduled),
     }
@@ -1950,7 +2103,7 @@ pub(crate) async fn prepare_brief_for_event(
         return Err(ServiceError::Cancelled);
     }
     match verify_event_still_due(runtime, &event_id, start_ms, &cancellation).await? {
-        EventScheduleCheck::Valid => {}
+        EventScheduleCheck::Valid { .. } => {}
         EventScheduleCheck::ExpiredOrIneligible => return Ok((BriefOutcome::SkippedExpired, None)),
         EventScheduleCheck::Rescheduled => return Ok((BriefOutcome::SkippedRescheduled, None)),
     }
@@ -1991,7 +2144,7 @@ pub(crate) async fn prepare_brief_for_event(
         return Err(ServiceError::Cancelled);
     }
     match verify_event_still_due(runtime, &event_id, start_ms, &cancellation).await? {
-        EventScheduleCheck::Valid => {}
+        EventScheduleCheck::Valid { .. } => {}
         EventScheduleCheck::ExpiredOrIneligible => return Ok((BriefOutcome::SkippedExpired, None)),
         EventScheduleCheck::Rescheduled => return Ok((BriefOutcome::SkippedRescheduled, None)),
     }
@@ -2032,7 +2185,12 @@ pub(crate) async fn prepare_brief_for_event(
         return Err(failure("Could not format the pre-meeting brief"));
     };
     let committed = crate::workspace::calendar::commit_scheduled_brief_for_event(
-        runtime, event_id, viewer, start_ms, body,
+        runtime,
+        event_id,
+        viewer,
+        start_ms,
+        body,
+        cancellation,
     )?
     .receive()
     .await?;

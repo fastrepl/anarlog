@@ -570,6 +570,62 @@ fn build_event_json(
     })
 }
 
+pub(super) const LIVE_NOW_MS_SQL: &str = "CAST(unixepoch('now', 'subsec') * 1000 AS INTEGER)";
+
+#[cfg(test)]
+type BriefCommitHook = (
+    std::sync::mpsc::Sender<()>,
+    tokio::sync::oneshot::Receiver<()>,
+);
+
+#[cfg(test)]
+fn brief_commit_hooks() -> &'static std::sync::Mutex<HashMap<Arc<str>, BriefCommitHook>> {
+    static HOOKS: std::sync::OnceLock<std::sync::Mutex<HashMap<Arc<str>, BriefCommitHook>>> =
+        std::sync::OnceLock::new();
+    HOOKS.get_or_init(std::sync::Mutex::default)
+}
+
+#[cfg(test)]
+pub(super) struct BriefCommitPauseGuard(Arc<str>);
+
+#[cfg(test)]
+impl Drop for BriefCommitPauseGuard {
+    fn drop(&mut self) {
+        if let Ok(mut hooks) = brief_commit_hooks().lock() {
+            hooks.remove(&self.0);
+        }
+    }
+}
+
+#[cfg(test)]
+pub(super) fn pause_before_brief_commit_for_test(
+    event_id: Arc<str>,
+) -> (
+    std::sync::mpsc::Receiver<()>,
+    tokio::sync::oneshot::Sender<()>,
+    BriefCommitPauseGuard,
+) {
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    let (continue_tx, continue_rx) = tokio::sync::oneshot::channel();
+    brief_commit_hooks()
+        .lock()
+        .unwrap()
+        .insert(event_id.clone(), (entered_tx, continue_rx));
+    (entered_rx, continue_tx, BriefCommitPauseGuard(event_id))
+}
+
+#[cfg(test)]
+async fn maybe_pause_before_brief_commit(event_id: &str) {
+    let hook = brief_commit_hooks()
+        .lock()
+        .ok()
+        .and_then(|mut hooks| hooks.remove(event_id));
+    if let Some((entered_tx, continue_rx)) = hook {
+        let _ = entered_tx.send(());
+        let _ = continue_rx.await;
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn event_session_insert_statement(
     id: &str,
@@ -580,7 +636,7 @@ fn event_session_insert_statement(
     viewer: Option<&str>,
     calendar_id: &str,
     calendar_tracking_id: &str,
-    required_started_at: Option<&str>,
+    schedule_guard: Option<(&str, i64)>,
     expected_rows: Option<u64>,
 ) -> anlg_db_execute::TransactionStatement {
     let mut params = vec![
@@ -593,11 +649,12 @@ fn event_session_insert_statement(
         json!(calendar_id),
         json!(calendar_tracking_id),
     ];
-    let schedule_guard = if let Some(started_at) = required_started_at {
+    let schedule_guard = if let Some((started_at, deadline_ms)) = schedule_guard {
         params.push(json!(started_at));
-        " AND is_all_day = 0 AND started_at = ?9"
+        params.push(json!(deadline_ms));
+        format!(" AND is_all_day = 0 AND started_at = ?9 AND {LIVE_NOW_MS_SQL} <= ?10")
     } else {
-        ""
+        String::new()
     };
     statement(
         format!(
@@ -709,6 +766,7 @@ async fn event_session_follow_up_statements(
     Ok(statements)
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum AtomicBriefCommit {
     Written(SessionId),
     SkippedNonEmpty(SessionId),
@@ -716,47 +774,127 @@ pub(super) enum AtomicBriefCommit {
     SkippedRescheduled,
 }
 
+async fn load_scheduled_brief_event(
+    executor: &anlg_db_execute::DbExecutor,
+    event_id: &str,
+) -> Result<Option<Value>> {
+    let rows = executor
+        .execute(
+            "SELECT e.*, COALESCE(c.tracking_id_calendar, '') AS calendar_tracking_id,
+                EXISTS(SELECT 1 FROM app_settings a,
+                    json_each(CASE WHEN json_valid(a.value_json) AND json_type(a.value_json) = 'array' THEN a.value_json ELSE '[]' END) ignored
+                    WHERE ignored.type = 'object' AND (
+                        (a.id = 'ignored_events' AND e.tracking_id_event <> '' AND json_extract(ignored.value,'$.tracking_id') = e.tracking_id_event)
+                        OR (a.id = 'ignored_recurring_series' AND e.recurrence_series_id <> ''
+                            AND json_extract(ignored.value,'$.id') = e.recurrence_series_id))) AS ignored
+             FROM events e
+             LEFT JOIN calendars c ON c.id = e.calendar_id
+             WHERE e.id = ? AND e.deleted_at IS NULL AND e.is_all_day = 0 AND e.started_at <> ''
+             LIMIT 1"
+                .into(),
+            vec![json!(event_id)],
+        )
+        .await
+        .map_err(failure)?;
+    Ok(rows.into_iter().next())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn classify_brief_commit_conflict(
+    executor: &anlg_db_execute::DbExecutor,
+    event_id: &str,
+    expected_start_ms: Option<i64>,
+    previous_started_at: &str,
+    tracking: &str,
+    provider: &str,
+    calendar_id: &str,
+    calendar_tracking_id: &str,
+    existing_session: Option<SessionId>,
+) -> Result<AtomicBriefCommit> {
+    let Some(event) = load_scheduled_brief_event(executor, event_id).await? else {
+        return Ok(AtomicBriefCommit::SkippedExpired);
+    };
+    let meeting = crate::meeting::schedule::brief_schedule::BriefMeeting::from_row(&event);
+    if !meeting.eligible() {
+        return Ok(AtomicBriefCommit::SkippedExpired);
+    }
+    let Some(latest_start_ms) = meeting.start_ms() else {
+        return Ok(AtomicBriefCommit::SkippedExpired);
+    };
+    if Utc::now().timestamp_millis() > latest_start_ms {
+        return Ok(AtomicBriefCommit::SkippedExpired);
+    }
+    if expected_start_ms.is_some_and(|expected| latest_start_ms != expected)
+        || meeting.started_at.as_ref() != previous_started_at
+    {
+        return Ok(AtomicBriefCommit::SkippedRescheduled);
+    }
+    if let Some(session) = existing_session {
+        let doc_rows = executor
+            .execute(
+                "SELECT body, body_format FROM session_documents
+                 WHERE session_id = ? AND kind = 'note' AND deleted_at IS NULL
+                 LIMIT 1"
+                    .into(),
+                vec![json!(session.0)],
+            )
+            .await
+            .map_err(failure)?;
+        let still_empty = doc_rows.first().is_none_or(|doc| {
+            super::open_note::brief::is_empty_memo_body(
+                doc["body"].as_str().unwrap_or_default(),
+                doc["body_format"].as_str().unwrap_or_default(),
+            )
+        });
+        if still_empty {
+            return Ok(AtomicBriefCommit::SkippedExpired);
+        }
+        return Ok(AtomicBriefCommit::SkippedNonEmpty(session));
+    }
+    if let Some(winner) = resolve_event_session(
+        executor,
+        event_id,
+        tracking,
+        provider,
+        calendar_id,
+        calendar_tracking_id,
+    )
+    .await?
+    {
+        Ok(AtomicBriefCommit::SkippedNonEmpty(winner))
+    } else {
+        Ok(AtomicBriefCommit::SkippedExpired)
+    }
+}
+
 /// Atomically re-validates `event_id` and commits `brief_body` into its linked note (creating the
 /// session + populated brief memo + folder rule + participants in a single SQLite transaction when
-/// no session exists yet), so a canceled or rescheduled event never leaves an orphaned empty note.
+/// no session exists yet), so a canceled, expired, or rescheduled event never leaves an orphaned
+/// empty note.
 pub(super) fn commit_scheduled_brief_for_event(
     runtime: &RuntimeHandle,
     event_id: Arc<str>,
     viewer: Option<Arc<str>>,
     expected_start_ms: Option<i64>,
     brief_body: String,
+    cancellation: CancellationToken,
 ) -> Result<Reply<AtomicBriefCommit>> {
     runtime.submit(move |services| async move {
+        if cancellation.is_cancelled() {
+            return Err(ServiceError::Cancelled);
+        }
         let executor = &services.executor;
-        let rows = executor
-            .execute(
-                "SELECT e.*, COALESCE(c.tracking_id_calendar, '') AS calendar_tracking_id,
-                    EXISTS(SELECT 1 FROM app_settings a,
-                        json_each(CASE WHEN json_valid(a.value_json) AND json_type(a.value_json) = 'array' THEN a.value_json ELSE '[]' END) ignored
-                        WHERE ignored.type = 'object' AND (
-                            (a.id = 'ignored_events' AND e.tracking_id_event <> '' AND json_extract(ignored.value,'$.tracking_id') = e.tracking_id_event)
-                            OR (a.id = 'ignored_recurring_series' AND e.recurrence_series_id <> ''
-                                AND json_extract(ignored.value,'$.id') = e.recurrence_series_id))) AS ignored
-                 FROM events e
-                 LEFT JOIN calendars c ON c.id = e.calendar_id
-                 WHERE e.id = ? AND e.deleted_at IS NULL AND e.is_all_day = 0 AND e.started_at <> ''
-                 LIMIT 1"
-                    .into(),
-                vec![json!(event_id)],
-            )
-            .await
-            .map_err(failure)?;
-        let Some(event) = rows.first() else {
+        let Some(event) = load_scheduled_brief_event(executor, &event_id).await? else {
             return Ok(AtomicBriefCommit::SkippedExpired);
         };
-        let meeting = crate::meeting::schedule::brief_schedule::BriefMeeting::from_row(event);
+        let meeting = crate::meeting::schedule::brief_schedule::BriefMeeting::from_row(&event);
         if !meeting.eligible() {
             return Ok(AtomicBriefCommit::SkippedExpired);
         }
         let Some(current_start_ms) = meeting.start_ms() else {
             return Ok(AtomicBriefCommit::SkippedExpired);
         };
-        if chrono::Utc::now().timestamp_millis() > current_start_ms {
+        if Utc::now().timestamp_millis() > current_start_ms {
             return Ok(AtomicBriefCommit::SkippedExpired);
         }
         if expected_start_ms.is_some_and(|expected| current_start_ms != expected) {
@@ -789,6 +927,11 @@ pub(super) fn commit_scheduled_brief_for_event(
                 )
                 .await
                 .map_err(failure)?;
+            #[cfg(test)]
+            maybe_pause_before_brief_commit(&event_id).await;
+            if cancellation.is_cancelled() {
+                return Err(ServiceError::Cancelled);
+            }
             if let Some(doc) = doc_rows.first() {
                 let doc_id = doc["id"].as_str().unwrap_or_default();
                 let body_format = doc["body_format"].as_str().unwrap_or_default();
@@ -800,14 +943,16 @@ pub(super) fn commit_scheduled_brief_for_event(
                 match transaction(
                     executor,
                     vec![statement(
-                        "UPDATE session_documents
-                         SET body = ?1, body_format = 'prosemirror_json',
-                             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-                         WHERE id = ?2 AND session_id = ?3 AND body = ?4 AND body_format = ?5
-                           AND updated_at = ?6 AND deleted_at IS NULL
-                           AND EXISTS (SELECT 1 FROM sessions WHERE id = ?3 AND deleted_at IS NULL)
-                           AND EXISTS (SELECT 1 FROM events WHERE id = ?7 AND deleted_at IS NULL AND is_all_day = 0 AND started_at = ?8)"
-                            .into(),
+                        format!(
+                            "UPDATE session_documents
+                             SET body = ?1, body_format = 'prosemirror_json',
+                                 updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+                             WHERE id = ?2 AND session_id = ?3 AND body = ?4 AND body_format = ?5
+                               AND updated_at = ?6 AND deleted_at IS NULL
+                               AND EXISTS (SELECT 1 FROM sessions WHERE id = ?3 AND deleted_at IS NULL)
+                               AND EXISTS (SELECT 1 FROM events WHERE id = ?7 AND deleted_at IS NULL AND is_all_day = 0 AND started_at = ?8)
+                               AND {LIVE_NOW_MS_SQL} <= ?9"
+                        ),
                         vec![
                             json!(brief_body),
                             json!(doc_id),
@@ -817,6 +962,7 @@ pub(super) fn commit_scheduled_brief_for_event(
                             json!(updated_at),
                             json!(event_id),
                             json!(started_at),
+                            json!(current_start_ms),
                         ],
                         Some(1),
                     )],
@@ -831,7 +977,18 @@ pub(super) fn commit_scheduled_brief_for_event(
                         return Ok(AtomicBriefCommit::Written(existing_session));
                     }
                     Err(ServiceError::Conflict) => {
-                        return Ok(AtomicBriefCommit::SkippedNonEmpty(existing_session));
+                        return classify_brief_commit_conflict(
+                            executor,
+                            &event_id,
+                            expected_start_ms,
+                            started_at,
+                            tracking,
+                            provider,
+                            calendar_id,
+                            calendar_tracking_id,
+                            Some(existing_session),
+                        )
+                        .await;
                     }
                     Err(error) => return Err(error),
                 }
@@ -840,28 +997,31 @@ pub(super) fn commit_scheduled_brief_for_event(
                 match transaction(
                     executor,
                     vec![statement(
-                        "INSERT INTO session_documents (id, workspace_id, session_id, kind, body_format, body, created_by, updated_by)
-                         SELECT ?1, workspace_id, id, 'note', 'prosemirror_json', ?2, owner_user_id, owner_user_id
-                         FROM sessions
-                         WHERE id = ?3 AND deleted_at IS NULL
-                           AND NOT EXISTS (SELECT 1 FROM session_documents WHERE session_id = sessions.id AND kind = 'note' AND deleted_at IS NULL)
-                           AND EXISTS (SELECT 1 FROM events WHERE id = ?4 AND deleted_at IS NULL AND is_all_day = 0 AND started_at = ?5)
-                         ON CONFLICT(id) DO UPDATE SET
-                           kind = 'note',
-                           body_format = excluded.body_format,
-                           body = excluded.body,
-                           updated_by = excluded.updated_by,
-                           updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
-                           deleted_at = NULL
-                         WHERE session_documents.deleted_at IS NOT NULL
-                           AND session_documents.session_id = excluded.session_id"
-                            .into(),
+                        format!(
+                            "INSERT INTO session_documents (id, workspace_id, session_id, kind, body_format, body, created_by, updated_by)
+                             SELECT ?1, workspace_id, id, 'note', 'prosemirror_json', ?2, owner_user_id, owner_user_id
+                             FROM sessions
+                             WHERE id = ?3 AND deleted_at IS NULL
+                               AND NOT EXISTS (SELECT 1 FROM session_documents WHERE session_id = sessions.id AND kind = 'note' AND deleted_at IS NULL)
+                               AND EXISTS (SELECT 1 FROM events WHERE id = ?4 AND deleted_at IS NULL AND is_all_day = 0 AND started_at = ?5)
+                               AND {LIVE_NOW_MS_SQL} <= ?6
+                             ON CONFLICT(id) DO UPDATE SET
+                               kind = 'note',
+                               body_format = excluded.body_format,
+                               body = excluded.body,
+                               updated_by = excluded.updated_by,
+                               updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
+                               deleted_at = NULL
+                             WHERE session_documents.deleted_at IS NOT NULL
+                               AND session_documents.session_id = excluded.session_id"
+                        ),
                         vec![
                             json!(doc_id),
                             json!(brief_body),
                             json!(existing_session.0),
                             json!(event_id),
                             json!(started_at),
+                            json!(current_start_ms),
                         ],
                         Some(1),
                     )],
@@ -876,7 +1036,18 @@ pub(super) fn commit_scheduled_brief_for_event(
                         return Ok(AtomicBriefCommit::Written(existing_session));
                     }
                     Err(ServiceError::Conflict) => {
-                        return Ok(AtomicBriefCommit::SkippedNonEmpty(existing_session));
+                        return classify_brief_commit_conflict(
+                            executor,
+                            &event_id,
+                            expected_start_ms,
+                            started_at,
+                            tracking,
+                            provider,
+                            calendar_id,
+                            calendar_tracking_id,
+                            Some(existing_session),
+                        )
+                        .await;
                     }
                     Err(error) => return Err(error),
                 }
@@ -890,7 +1061,7 @@ pub(super) fn commit_scheduled_brief_for_event(
             .as_array()
             .ok_or_else(|| failure("Invalid event participants"))?;
         let id = uuid::Uuid::new_v4().to_string();
-        let event_json = build_event_json(event, tracking, calendar_id, calendar_tracking_id);
+        let event_json = build_event_json(&event, tracking, calendar_id, calendar_tracking_id);
 
         let mut statements = vec![
             event_session_insert_statement(
@@ -902,7 +1073,7 @@ pub(super) fn commit_scheduled_brief_for_event(
                 viewer.as_deref(),
                 calendar_id,
                 calendar_tracking_id,
-                Some(started_at),
+                Some((started_at, current_start_ms)),
                 Some(1),
             ),
             statement(
@@ -915,8 +1086,13 @@ pub(super) fn commit_scheduled_brief_for_event(
             ),
         ];
         statements.extend(
-            event_session_follow_up_statements(executor, &id, event, participants, true).await?,
+            event_session_follow_up_statements(executor, &id, &event, participants, true).await?,
         );
+        #[cfg(test)]
+        maybe_pause_before_brief_commit(&event_id).await;
+        if cancellation.is_cancelled() {
+            return Err(ServiceError::Cancelled);
+        }
         match transaction(executor, statements).await {
             Ok(()) => {
                 crate::telemetry::track("note_created", &[("has_event_id", json!(true))]);
@@ -925,20 +1101,18 @@ pub(super) fn commit_scheduled_brief_for_event(
                 Ok(AtomicBriefCommit::Written(session_id))
             }
             Err(ServiceError::Conflict) => {
-                if let Some(winner) = resolve_event_session(
+                classify_brief_commit_conflict(
                     executor,
                     &event_id,
+                    expected_start_ms,
+                    started_at,
                     tracking,
                     provider,
                     calendar_id,
                     calendar_tracking_id,
+                    None,
                 )
-                .await?
-                {
-                    Ok(AtomicBriefCommit::SkippedNonEmpty(winner))
-                } else {
-                    Ok(AtomicBriefCommit::SkippedExpired)
-                }
+                .await
             }
             Err(error) => Err(error),
         }
