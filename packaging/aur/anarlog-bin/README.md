@@ -16,11 +16,11 @@ verifies its checksum, and installs it through pacman.
 
 ## Notes
 
-- Tray icons need `libayatana-appindicator`, which is an optional dependency.
-- On Wayland with NVIDIA, a blank window is a known WebKitGTK issue. The app
-  disables the DMA-BUF renderer by default. To override, launch with
-  `WEBKIT_DISABLE_DMABUF_RENDERER=0 anarlog`. If a window is still blank, launch
-  with `WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 anarlog`.
+- Anarlog renders through Vulkan when a Vulkan driver is installed and falls back to
+  EGL and OpenGL without one. For Vulkan, install `vulkan-icd-loader` and the driver
+  for your GPU, such as `vulkan-radeon`, `vulkan-intel`, or `nvidia-utils`.
+- The `anarlog-bin` package on the AUR registry is maintained separately from this
+  directory.
 
 ## Updating
 
