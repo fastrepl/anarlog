@@ -157,6 +157,7 @@ jobs:
     concurrency:
       group: desktop-github-release
       cancel-in-progress: false
+      queue: max
     permissions:
       actions: read
       contents: write
@@ -318,8 +319,20 @@ jobs:
             LATEST="true"
           fi
 
-          if RELEASE=$(gh release view "$TAG" --json body 2> "$RUNNER_TEMP/release-view.err"); then
-            gh release upload "$TAG" "${files[@]}" --clobber
+          if RELEASE=$(gh release view "$TAG" --json assets,body 2> "$RUNNER_TEMP/release-view.err"); then
+            # Replacing an asset deletes it first, so leave byte-identical ones in place.
+            uploads=()
+            for file in "${files[@]}"; do
+              digest="sha256:$(sha256sum "$file" | cut -d ' ' -f 1)"
+              if ! jq -e --arg name "$file" --arg digest "$digest" \
+                'any((.assets // [])[]; .name == $name and .digest == $digest)' \
+                <<< "$RELEASE" > /dev/null; then
+                uploads+=("$file")
+              fi
+            done
+            if [[ ${#uploads[@]} -gt 0 ]]; then
+              gh release upload "$TAG" "${uploads[@]}" --clobber
+            fi
             edit_args=(--draft=false --latest="$LATEST")
             if [[ -z "$(jq -r '.body // ""' <<< "$RELEASE" | tr -d '[:space:]')" ]]; then
               edit_args+=(--notes "$BODY")

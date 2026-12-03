@@ -1457,9 +1457,10 @@ test("desktop GitHub release workflow runs only from main and never takes Latest
   const publishScript = extractScript(
     workflow.slice(workflow.indexOf("      - id: publish\n")),
   );
+  const verifyIndex = workflow.indexOf("verify-gpui-github-assets");
   assert.ok(
-    workflow.indexOf("verify-gpui-github-assets") <
-      workflow.indexOf("      - id: publish\n"),
+    verifyIndex !== -1 &&
+      verifyIndex < workflow.indexOf("      - id: publish\n"),
     "assets must be verified against provenance before publication",
   );
 
@@ -1504,8 +1505,8 @@ test("desktop GitHub release workflow runs only from main and never takes Latest
     `#!/usr/bin/env bash
 set -euo pipefail
 if [[ "$1" == "api" ]]; then
-  [[ -z "\${GH_STUB_API_FAIL:-}" ]] || exit 1
   printf '%s\\n' $GH_STUB_TAGS
+  [[ -z "\${GH_STUB_API_FAIL:-}" ]] || exit 1
 elif [[ "$1 $2" == "release view" ]]; then
   if [[ -n "\${GH_STUB_VIEW:-}" ]]; then
     printf '%s' "$GH_STUB_VIEW"
@@ -1522,11 +1523,28 @@ fi
   );
   await chmod(path.join(binDir, "gh"), 0o755);
 
+  const releaseFiles = [
+    "anarlog-macos-aarch64.dmg",
+    "anarlog-macos-x86_64.dmg",
+    "anarlog-linux-x86_64.AppImage",
+    "anarlog-linux-x86_64.deb",
+    "anarlog-linux-aarch64.AppImage",
+    "anarlog-linux-aarch64.deb",
+    "anarlog-windows-x86_64-setup.exe",
+    "anarlog-macos-aarch64.dmg.sha256",
+    "anarlog-macos-x86_64.dmg.sha256",
+  ];
+  const digestOf = (name) =>
+    `sha256:${createHash("sha256").update(name).digest("hex")}`;
   const runPublish = async (caseName, overrides) => {
     const caseDir = path.join(scratchDir, caseName);
     await mkdir(caseDir);
+    for (const name of releaseFiles) {
+      await writeFile(path.join(caseDir, name), name);
+    }
     const log = path.join(caseDir, "gh.log");
     const result = spawnSync("bash", ["-c", publishScript], {
+      cwd: caseDir,
       encoding: "utf8",
       env: {
         PATH: `${binDir}:${process.env.PATH}`,
@@ -1559,24 +1577,37 @@ fi
     /--notes See release notes: https:\/\/anarlog\.so\/changelog\/desktop\/2\.0\.7\/ --latest=true$/,
   );
 
-  const [, keepLatest] = await runPublish("backfill-older", {
+  // A rerun leaves byte-identical assets in place and keeps the newer Latest.
+  const rerun = await runPublish("backfill-older", {
     GH_STUB_TAGS: "desktop_v2.0.10 desktop_v2.0.6",
     GH_STUB_VIEW: JSON.stringify({
       body: "See release notes: https://anarlog.so/changelog/desktop/2.0.7/",
+      assets: releaseFiles.map((name) => ({ name, digest: digestOf(name) })),
     }),
     INCLUDE_LINUX: "false",
     INCLUDE_WINDOWS: "false",
   });
-  assert.equal(
-    keepLatest,
+  assert.deepEqual(rerun, [
     "release edit desktop_v2.0.7 --draft=false --latest=false",
-  );
+  ]);
 
   const [upload, edit] = await runPublish("update-latest", {
     GH_STUB_TAGS: "desktop_v2.0.6",
-    GH_STUB_VIEW: JSON.stringify({ body: "" }),
+    GH_STUB_VIEW: JSON.stringify({
+      body: "",
+      assets: [
+        {
+          name: "anarlog-macos-aarch64.dmg",
+          digest: digestOf("anarlog-macos-aarch64.dmg"),
+        },
+        { name: "anarlog-macos-x86_64.dmg", digest: digestOf("stale") },
+      ],
+    }),
   });
-  assert.match(upload, /^release upload desktop_v2\.0\.7 .* --clobber$/);
+  assert.match(
+    upload,
+    /^release upload desktop_v2\.0\.7 anarlog-macos-x86_64\.dmg anarlog-linux-x86_64\.AppImage .* --clobber$/,
+  );
   assert.match(
     edit,
     /^release edit desktop_v2\.0\.7 --draft=false --latest=true --notes See release notes: \S+$/,
