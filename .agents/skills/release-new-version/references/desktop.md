@@ -218,6 +218,28 @@ gh workflow run desktop_publish.yaml \
 Watch that workflow to completion. It must verify the dry-run run identity,
 artifact hashes, updater signatures, Windows Authenticode signature, main ancestry,
 and the immutable tag before publishing to CrabNebula (`fastrepl/anarlog`).
+Its `github-release` job then runs `desktop_github_release.yaml`: it downloads
+the published installers from CrabNebula, verifies each against the dry run's
+provenance (size, SHA-256, and updater signature; DMGs have no updater signature),
+and creates or updates the `desktop_v<version>` GitHub Release with the
+installers under their legacy `anarlog-<os>-<arch>` names plus `.sha256`
+sidecars. It marks the release Latest only when it is the highest stable
+`desktop_v` release. Do not create or edit the GitHub Release by hand.
+
+If that job fails, or a published version is missing its GitHub Release assets,
+dispatch the same workflow from `main` with the version's publish inputs. It
+changes only the GitHub Release and needs the dry run's provenance artifact,
+which `desktop_cd.yaml` keeps for 30 days:
+
+```bash
+gh workflow run desktop_github_release.yaml \
+  --ref main \
+  -f version=<version> \
+  -f candidate_sha=<40-character-main-sha> \
+  -f dry_run_id=<dry-run-id> \
+  -f include_linux=true \
+  -f include_windows=true
+```
 
 As soon as CrabNebula publication succeeds, complete the publication
 steps in [Release Docs](../../release-docs/SKILL.md). A successful desktop
@@ -225,5 +247,5 @@ publish job alone does not complete the release.
 
 While the 1.4.36 Vercel bridge gate (`GPUI_BRIDGE_VERSION` in `apps/web/vercel-build-config.ts`)
 controls cutover, `desktop_publish.yaml` intentionally leaves `fastrepl/hyprnote2` untouched
-and does not publish `makeLatest: true` GitHub Releases, APT/AUR bumps, or Microsoft Store
-submissions automatically. Track any separate store or Linux package publication work explicitly.
+and does not publish APT/AUR bumps or Microsoft Store submissions automatically. Track any
+separate store or Linux package publication work explicitly.
