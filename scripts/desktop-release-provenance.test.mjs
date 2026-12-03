@@ -307,6 +307,8 @@ test("desktop_store_publish.yaml targets only the Microsoft Store", async () => 
   );
 
   assert.match(storeWorkflow, /\n  workflow_call:\n/);
+  assert.match(storeWorkflow, /release show fastrepl\/anarlog /);
+  assert.doesNotMatch(storeWorkflow, /fastrepl\/hyprnote2/);
   assert.doesNotMatch(storeWorkflow, /\n  mac-app-store:\n/);
   assert.doesNotMatch(storeWorkflow, /app-store-connect-submit/);
   assert.doesNotMatch(storeWorkflow, /Submitted to App Review/);
