@@ -111,6 +111,14 @@ First launch opens the setup screen and plays quiet background music. A black wi
 
 Anarlog draws with Vulkan, or with EGL and OpenGL when no Vulkan driver is installed. Install your GPU's Vulkan driver (on Debian or Ubuntu, `libvulkan1` and `mesa-vulkan-drivers` cover AMD and Intel GPUs), then open Anarlog again. If the window is still black, report it with your GPU, driver, and whether you use X11 or Wayland. See [Install the desktop app](/desktop-installation).
 
+Anarlog 1.4.x drew its window with WebKitGTK instead, most often failing on Wayland with NVIDIA. If you still run 1.4.x, launch it with:
+
+```bash
+WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 ./anarlog-*.AppImage
+```
+
+The same variables work for the installed `anarlog` command. Current releases don't need them.
+
 ## Get more help
 
 Email [team@fastrepl.com](mailto:team@fastrepl.com), [join Discord](https://discord.gg/Vk882WS3gF), or [open a GitHub issue](https://github.com/fastrepl/anarlog/issues).
