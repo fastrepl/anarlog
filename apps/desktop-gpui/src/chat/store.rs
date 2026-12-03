@@ -358,27 +358,13 @@ async fn provider_config(runtime: &RuntimeHandle, provider: &str) -> Result<Valu
         .await
 }
 
-/// Records the user message's scope, time and mentions like shipping's message metadata.
-pub fn set_metadata(
-    runtime: &RuntimeHandle,
-    message: String,
-    refs: &[ContextRef],
-) -> Result<Reply<()>> {
+/// Serializes the user message's scope, time, and mentions for the atomic user-row insert.
+pub fn user_metadata_json(refs: &[ContextRef]) -> String {
     let mut metadata = json!({"chatScope": "general", "createdAt": Utc::now().timestamp_millis()});
     if !refs.is_empty() {
         metadata["contextRefs"] = Value::Array(refs.iter().map(ContextRef::to_json).collect());
     }
-    runtime.submit(move |services| async move {
-        services
-            .executor
-            .execute(
-                "UPDATE chat_messages SET metadata_json = ? WHERE id = ? AND role = 'user'".into(),
-                vec![json!(metadata.to_string()), json!(message)],
-            )
-            .await
-            .map_err(failure)?;
-        Ok(())
-    })
+    metadata.to_string()
 }
 
 /// Shipping's text contexts for mentioned people, organizations and folders.
