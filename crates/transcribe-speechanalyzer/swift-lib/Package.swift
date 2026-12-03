@@ -9,7 +9,7 @@ let package = Package(
     .library(
       name: "apple-speech-swift",
       type: .static,
-      targets: ["swift-lib"])
+      targets: ["apple-speech-bridge"])
   ],
   dependencies: [
     .package(
@@ -18,7 +18,7 @@ let package = Package(
   ],
   targets: [
     .target(
-      name: "swift-lib",
+      name: "apple-speech-bridge",
       dependencies: [
         .product(name: "SwiftRs", package: "swift-rs")
       ],
