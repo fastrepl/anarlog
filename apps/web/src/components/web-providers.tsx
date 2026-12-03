@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useSyncExternalStore } from "react";
+import { useRef, useSyncExternalStore } from "react";
 
 import { CookieConsentBanner } from "@/components/cookie-consent-banner";
 import { env } from "@/env";
@@ -11,18 +11,23 @@ import {
   type ClarityFunction,
 } from "@/lib/clarity-queue";
 import {
+  applyConsentWithdrawal,
   getCookieConsent,
   getServerCookieConsent,
+  readCookieConsent,
   subscribeCookieConsent,
+  subscribeCookieConsentChange,
 } from "@/lib/cookie-consent";
 import { hasGlobalPrivacyControl } from "@/lib/global-privacy-control";
+import {
+  configureGoogleTag,
+  disableGoogleTag,
+  updateGoogleTagConsent,
+} from "@/lib/google-tag";
 import { runWhenIdle } from "@/lib/run-when-idle";
 import { PostHogProvider } from "@/providers/posthog";
 import { bootstrapBrowserTelemetry, stopBrowserTelemetry } from "@/telemetry";
 
-const GOOGLE_TAG_ID = "google-tag";
-const GOOGLE_ANALYTICS_ID = "G-4CDGPKJ8JB";
-const GOOGLE_ADS_ID = "AW-18481972229";
 const MICROSOFT_CLARITY_SCRIPT_ID = "microsoft-clarity-script";
 const MICROSOFT_CLARITY_TAG_ID = "wcjttoibok";
 const VISITOR_ID_SCRIPT_ID = "visitor-id-script";
@@ -32,13 +37,13 @@ type ClarityWindow = Window &
     clarity?: ClarityFunction;
   };
 
-type AnalyticsWindow = Window &
-  typeof globalThis & {
-    dataLayer?: unknown[];
-    gtag?: (...args: unknown[]) => void;
-  };
-
-function GoogleAnalyticsScript({ adsEnabled }: { adsEnabled: boolean }) {
+function GoogleTagScript({
+  analyticsEnabled,
+  marketingEnabled,
+}: {
+  analyticsEnabled: boolean;
+  marketingEnabled: boolean;
+}) {
   useMountEffect(() => {
     if (
       typeof document === "undefined" ||
@@ -53,53 +58,7 @@ function GoogleAnalyticsScript({ adsEnabled }: { adsEnabled: boolean }) {
       return;
     }
 
-    const analyticsWindow = window as AnalyticsWindow;
-    analyticsWindow.dataLayer = analyticsWindow.dataLayer ?? [];
-    analyticsWindow.gtag =
-      analyticsWindow.gtag ??
-      function gtag() {
-        analyticsWindow.dataLayer?.push(arguments);
-      };
-    const gtag = analyticsWindow.gtag;
-    const adsConsent = adsEnabled ? "granted" : "denied";
-    gtag(
-      "consent",
-      document.getElementById(GOOGLE_TAG_ID) ? "update" : "default",
-      {
-        analytics_storage: "granted",
-        ad_storage: adsConsent,
-        ad_user_data: adsConsent,
-        ad_personalization: adsConsent,
-      },
-    );
-    gtag("js", new Date());
-    gtag("config", GOOGLE_ANALYTICS_ID, {
-      send_page_view: false,
-    });
-    if (adsEnabled) {
-      gtag("config", GOOGLE_ADS_ID, {
-        send_page_view: false,
-      });
-    }
-
-    setGoogleAnalyticsDisabled(false);
-
-    if (!document.getElementById(GOOGLE_TAG_ID)) {
-      gtag("event", "page_view", {
-        page_location: `${window.location.origin}${window.location.pathname}`,
-        page_path: window.location.pathname,
-      });
-
-      const script = document.createElement("script");
-      script.id = GOOGLE_TAG_ID;
-      script.src = `https://www.googletagmanager.com/gtag/js?id=${GOOGLE_ANALYTICS_ID}`;
-      script.async = true;
-      document.head.appendChild(script);
-    }
-
-    return () => {
-      setGoogleAnalyticsDisabled(true);
-    };
+    configureGoogleTag({ analyticsEnabled, marketingEnabled });
   });
 
   return null;
@@ -177,14 +136,15 @@ function VisitorIdentificationScript() {
 
     return () => {
       cancelIdle();
-      // A third-party script cannot be unloaded, so reload into the private
-      // route to keep /app, /oauth, and auth pages free of it.
+      // A third-party script cannot be unloaded, so reload when consent is
+      // withdrawn or when entering a private route.
       if (
         document.getElementById(VISITOR_ID_SCRIPT_ID) &&
-        isTelemetryPrivateLocation(
-          window.location.pathname,
-          window.location.search,
-        )
+        (!readCookieConsent().marketing ||
+          isTelemetryPrivateLocation(
+            window.location.pathname,
+            window.location.search,
+          ))
       ) {
         window.location.reload();
       }
@@ -216,25 +176,56 @@ export function WebProviders({
       <QueryClientProvider client={queryClient}>
         {children}
         {telemetryEnabled && <CookieConsentBanner />}
+        <ConsentWithdrawalGuard telemetryEnabled={telemetryEnabled} />
         <BrowserTelemetryRouteGuard
           key={analyticsEnabled ? "enabled" : "disabled"}
           enabled={analyticsEnabled}
         />
         {analyticsEnabled ? (
-          <>
-            <MicrosoftClarityScript />
-            <GoogleAnalyticsScript
-              key={marketingEnabled ? "ads" : "no-ads"}
-              adsEnabled={marketingEnabled}
-            />
-          </>
+          <MicrosoftClarityScript />
         ) : (
-          <PrivateAnalyticsGuard />
+          <DisableClarityGuard />
+        )}
+        {analyticsEnabled || marketingEnabled ? (
+          <GoogleTagScript
+            key={`${analyticsEnabled ? "a" : "no-a"}-${marketingEnabled ? "m" : "no-m"}`}
+            analyticsEnabled={analyticsEnabled}
+            marketingEnabled={marketingEnabled}
+          />
+        ) : (
+          <DisableGoogleTagGuard />
         )}
         {marketingEnabled && <VisitorIdentificationScript />}
       </QueryClientProvider>
     </PostHogProvider>
   );
+}
+
+function ConsentWithdrawalGuard({
+  telemetryEnabled,
+}: {
+  telemetryEnabled: boolean;
+}) {
+  const telemetryEnabledRef = useRef(telemetryEnabled);
+  telemetryEnabledRef.current = telemetryEnabled;
+
+  useMountEffect(() =>
+    subscribeCookieConsentChange((change) => {
+      if (change.source !== "external") return;
+      applyConsentWithdrawal(change, {
+        analyticsActive: telemetryEnabledRef.current,
+        marketingActive:
+          telemetryEnabledRef.current ||
+          Boolean(document.getElementById(VISITOR_ID_SCRIPT_ID)),
+        stopTelemetry: stopBrowserTelemetry,
+        disableAnalytics: disableMicrosoftClarity,
+        updateGoogleConsent: updateGoogleTagConsent,
+        reload: () => window.location.reload(),
+      });
+    }),
+  );
+
+  return null;
 }
 
 function BrowserTelemetryRouteGuard({ enabled }: { enabled: boolean }) {
@@ -244,30 +235,33 @@ function BrowserTelemetryRouteGuard({ enabled }: { enabled: boolean }) {
       return;
     }
 
-    return runWhenIdle(() => {
+    const cancelIdle = runWhenIdle(() => {
       void bootstrapBrowserTelemetry();
     });
+
+    return () => {
+      cancelIdle();
+      stopBrowserTelemetry();
+    };
   });
 
   return null;
 }
 
-function PrivateAnalyticsGuard() {
+function DisableClarityGuard() {
   useMountEffect(() => {
-    setGoogleAnalyticsDisabled(true);
     disableMicrosoftClarity();
   });
 
   return null;
 }
 
-function setGoogleAnalyticsDisabled(disabled: boolean) {
-  if (typeof window === "undefined") {
-    return;
-  }
-  (window as unknown as Record<string, unknown>)[
-    `ga-disable-${GOOGLE_ANALYTICS_ID}`
-  ] = disabled;
+function DisableGoogleTagGuard() {
+  useMountEffect(() => {
+    disableGoogleTag();
+  });
+
+  return null;
 }
 
 function disableMicrosoftClarity() {

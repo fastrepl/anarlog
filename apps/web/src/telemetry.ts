@@ -1,9 +1,28 @@
-import { env } from "./env";
-import { isTelemetryPrivateLocation } from "./lib/auth-route-privacy";
-import { hasGlobalPrivacyControl } from "./lib/global-privacy-control";
+import { env } from "./env.ts";
+import { isTelemetryPrivateLocation } from "./lib/auth-route-privacy.ts";
+import { readCookieConsent } from "./lib/cookie-consent.ts";
+import { hasGlobalPrivacyControl } from "./lib/global-privacy-control.ts";
 
-type BrowserTelemetrySdk =
-  import("@honeycombio/opentelemetry-web").HoneycombWebSDK;
+type BrowserTelemetrySdk = Pick<
+  import("@honeycombio/opentelemetry-web").HoneycombWebSDK,
+  "start" | "shutdown"
+>;
+type HoneycombWebSdkOptions = ConstructorParameters<
+  typeof import("@honeycombio/opentelemetry-web").HoneycombWebSDK
+>[0];
+type WebAutoInstrumentationsOptions = Parameters<
+  typeof import("@opentelemetry/auto-instrumentations-web").getWebAutoInstrumentations
+>[0];
+type BrowserTelemetryModules = {
+  HoneycombWebSDK: new (options: HoneycombWebSdkOptions) => BrowserTelemetrySdk;
+  getWebAutoInstrumentations: (
+    options: WebAutoInstrumentationsOptions,
+  ) => ReturnType<
+    typeof import("@opentelemetry/auto-instrumentations-web").getWebAutoInstrumentations
+  >;
+};
+
+let telemetryGeneration = 0;
 
 declare global {
   interface Window {
@@ -50,12 +69,16 @@ function getIgnoredUrls(endpoint: string): RegExp[] {
     }
   }
 
-  ignoredUrls.push(buildUrlPrefixPattern(env.VITE_POSTHOG_HOST));
-  ignoredUrls.push(
-    buildUrlPrefixPattern(
-      new URL("/shared-notes/", env.VITE_API_URL).toString(),
-    ),
-  );
+  if (env.VITE_POSTHOG_HOST) {
+    ignoredUrls.push(buildUrlPrefixPattern(env.VITE_POSTHOG_HOST));
+  }
+  if (env.VITE_API_URL) {
+    ignoredUrls.push(
+      buildUrlPrefixPattern(
+        new URL("/shared-notes/", env.VITE_API_URL).toString(),
+      ),
+    );
+  }
 
   return ignoredUrls;
 }
@@ -77,33 +100,50 @@ function getPropagationTargets(): string[] {
   return [...targets];
 }
 
-export async function bootstrapBrowserTelemetry() {
-  if (
-    typeof window === "undefined" ||
-    hasGlobalPrivacyControl() ||
-    isTelemetryPrivateLocation(window.location.pathname, window.location.search)
-  ) {
-    return;
-  }
+function canStartBrowserTelemetry(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    !hasGlobalPrivacyControl() &&
+    readCookieConsent().analytics &&
+    !isTelemetryPrivateLocation(
+      window.location.pathname,
+      window.location.search,
+    )
+  );
+}
 
-  const endpoint = env.VITE_OTEL_EXPORTER_OTLP_ENDPOINT;
-
-  if (!endpoint || window.__anarlogWebOtelSdk) {
-    return;
-  }
-
+async function loadBrowserTelemetryModules(): Promise<BrowserTelemetryModules> {
   const [{ HoneycombWebSDK }, { getWebAutoInstrumentations }] =
     await Promise.all([
       import("@honeycombio/opentelemetry-web"),
       import("@opentelemetry/auto-instrumentations-web"),
     ]);
+  return { HoneycombWebSDK, getWebAutoInstrumentations };
+}
+
+export async function bootstrapBrowserTelemetry(options?: {
+  deploymentEnvironment?: string;
+  endpoint?: string;
+  loadModules?: () => Promise<BrowserTelemetryModules>;
+}) {
+  if (!canStartBrowserTelemetry()) {
+    return;
+  }
+
+  const endpoint = options?.endpoint ?? env.VITE_OTEL_EXPORTER_OTLP_ENDPOINT;
+
+  if (!endpoint || window.__anarlogWebOtelSdk) {
+    return;
+  }
+
+  const generation = telemetryGeneration;
+  const { HoneycombWebSDK, getWebAutoInstrumentations } = await (
+    options?.loadModules ?? loadBrowserTelemetryModules
+  )();
 
   if (
-    hasGlobalPrivacyControl() ||
-    isTelemetryPrivateLocation(
-      window.location.pathname,
-      window.location.search,
-    ) ||
+    generation !== telemetryGeneration ||
+    !canStartBrowserTelemetry() ||
     window.__anarlogWebOtelSdk
   ) {
     return;
@@ -127,9 +167,9 @@ export async function bootstrapBrowserTelemetry() {
       }),
     ],
     resourceAttributes: {
-      "deployment.environment": import.meta.env.DEV
-        ? "development"
-        : "production",
+      "deployment.environment":
+        options?.deploymentEnvironment ??
+        (import.meta.env.DEV ? "development" : "production"),
       "service.namespace": "anarlog",
     },
     sampleRate: env.VITE_OTEL_SAMPLE_RATE,
@@ -143,6 +183,7 @@ export async function bootstrapBrowserTelemetry() {
 }
 
 export function stopBrowserTelemetry() {
+  telemetryGeneration += 1;
   if (typeof window === "undefined" || !window.__anarlogWebOtelSdk) {
     return;
   }

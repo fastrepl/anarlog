@@ -3,7 +3,9 @@ import type * as CookieConsentApi from "vanilla-cookieconsent";
 import { useMountEffect } from "@/hooks/useMountEffect";
 import {
   COOKIE_CONSENT_NAME,
+  clearPostHogStorage,
   refreshCookieConsent,
+  subscribeCookieConsentSync,
 } from "@/lib/cookie-consent";
 import { hasGlobalPrivacyControl } from "@/lib/global-privacy-control";
 import { ANALYTICS_IDENTITY_COOKIE } from "@/lib/private-route-analytics-identity";
@@ -12,14 +14,6 @@ let runningConsent: typeof CookieConsentApi | null = null;
 
 export function openCookiePreferences() {
   runningConsent?.showPreferences();
-}
-
-function clearPostHogStorage() {
-  try {
-    for (const key of Object.keys(window.localStorage)) {
-      if (key.startsWith("ph_")) window.localStorage.removeItem(key);
-    }
-  } catch {}
 }
 
 function buildConfig(
@@ -72,10 +66,11 @@ function buildConfig(
         },
       },
     },
-    onConsent: refreshCookieConsent,
+    onFirstConsent: () => refreshCookieConsent({ broadcast: true }),
+    onConsent: () => refreshCookieConsent(),
     onChange: () => {
       if (!CookieConsent.acceptedCategory("analytics")) clearPostHogStorage();
-      refreshCookieConsent();
+      refreshCookieConsent({ broadcast: true });
     },
     language: {
       default: "en",
@@ -132,6 +127,15 @@ function buildConfig(
 export function CookieConsentBanner() {
   useMountEffect(() => {
     let cancelled = false;
+    const unsubscribeSync = subscribeCookieConsentSync(({ previous, next }) => {
+      if (cancelled || !runningConsent) return;
+      const withdrawn =
+        (previous.analytics && !next.analytics) ||
+        (previous.marketing && !next.marketing);
+      if (withdrawn) return;
+      runningConsent.reset(false);
+      void runningConsent.run(buildConfig(runningConsent)).catch(() => {});
+    });
 
     void Promise.all([
       import("vanilla-cookieconsent"),
@@ -146,6 +150,7 @@ export function CookieConsentBanner() {
 
     return () => {
       cancelled = true;
+      unsubscribeSync();
       runningConsent?.reset(false);
       runningConsent = null;
     };

@@ -70,14 +70,14 @@ export function SiteFooter() {
           <span>© 2026</span>
         </a>
         {user ? (
-          <Link to="/app/account/" className="w-fit hover:text-[#181613]">
+          <Link to="/app/account/" className="hover:text-fg w-fit">
             Account
           </Link>
         ) : (
           <Link
             to="/auth/"
             search={{ flow: "web" }}
-            className="w-fit hover:text-[#181613]"
+            className="hover:text-fg w-fit"
           >
             Get started
           </Link>
@@ -94,7 +94,7 @@ export function SiteFooter() {
                 <Link
                   key={link.label}
                   to={link.to}
-                  className="w-fit hover:text-[#181613]"
+                  className="hover:text-fg w-fit"
                 >
                   {link.label}
                 </Link>
@@ -103,7 +103,7 @@ export function SiteFooter() {
                   key={link.label}
                   type="button"
                   onClick={link.onClick}
-                  className="w-fit cursor-pointer text-left hover:text-[#181613]"
+                  className="hover:text-fg w-fit cursor-pointer text-left"
                 >
                   {link.label}
                 </button>
@@ -111,7 +111,7 @@ export function SiteFooter() {
                 <a
                   key={link.label}
                   href={link.href}
-                  className="w-fit hover:text-[#181613]"
+                  className="hover:text-fg w-fit"
                 >
                   {link.label}
                 </a>
