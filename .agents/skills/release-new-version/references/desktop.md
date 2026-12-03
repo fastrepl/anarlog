@@ -227,9 +227,10 @@ sidecars. It marks the release Latest only when it is the highest stable
 `desktop_v` release. Do not create or edit the GitHub Release by hand.
 
 If that job fails, or a published version is missing its GitHub Release assets,
-dispatch the same workflow from `main` with the version's publish inputs. It
-changes only the GitHub Release and needs the dry run's provenance artifact,
-which `desktop_cd.yaml` keeps for 30 days:
+dispatch the same workflow from `main` with the version's publish inputs,
+including its `include_linux` and `include_windows` values. It changes only the
+GitHub Release and needs the dry run's provenance artifact, which
+`desktop_cd.yaml` keeps for 30 days:
 
 ```bash
 gh workflow run desktop_github_release.yaml \
@@ -237,8 +238,8 @@ gh workflow run desktop_github_release.yaml \
   -f version=<version> \
   -f candidate_sha=<40-character-main-sha> \
   -f dry_run_id=<dry-run-id> \
-  -f include_linux=true \
-  -f include_windows=true
+  -f include_linux=<publish-include-linux> \
+  -f include_windows=<publish-include-windows>
 ```
 
 As soon as CrabNebula publication succeeds, complete the publication
