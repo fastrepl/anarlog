@@ -620,6 +620,7 @@ impl CalendarSidebar {
             return;
         }
         self.opening = Some((provider, flow));
+        self.message.clear();
         if flow != Flow::Disconnect {
             self.sync
                 .update(cx, |sync, cx| sync.watch_for_new_connection(cx));
@@ -630,10 +631,13 @@ impl CalendarSidebar {
             let result = job.await;
             let _ = this.update(cx, |this, cx| {
                 this.opening = None;
-                if result.is_err() {
-                    this.message =
-                        crate::i18n::t("Could not start the integration setup. Try again.", cx)
-                            .into();
+                if let Err(error) = result
+                    && !matches!(error, desktop_runtime::ServiceError::Cancelled)
+                {
+                    if crate::product::integrations::is_pro_required(&error) {
+                        crate::product::account::notify_plan_required(cx);
+                    }
+                    this.message = crate::product::integrations::setup_error_message(&error, cx);
                 }
                 cx.notify();
             });

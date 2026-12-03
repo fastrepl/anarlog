@@ -252,7 +252,19 @@ impl ImportsView {
                     )
                     .await
                 }
-                Err(_) => Err(integrations::failure(integrations::SETUP_ERROR)),
+                Err(ServiceError::Cancelled) => Err(ServiceError::Cancelled),
+                Err(error) => {
+                    let message = cx.update(|cx| {
+                        let message = integrations::setup_error_message(&error, cx);
+                        if integrations::is_pro_required(&error) {
+                            account::notify_plan_required(cx);
+                        } else {
+                            toasts::error(message.clone(), cx);
+                        }
+                        message
+                    });
+                    Err(integrations::failure(message))
+                }
             };
             let _ = this.update(cx, |this, cx| {
                 let row = this.row(provider);
@@ -268,7 +280,10 @@ impl ImportsView {
                         this.sync(provider, cx);
                     }
                     Err(ServiceError::Cancelled) => {}
-                    Err(error) => row.error = Some(error.to_string()),
+                    Err(error) => {
+                        row.open = true;
+                        row.error = Some(error.to_string());
+                    }
                 }
                 cx.notify();
             });
@@ -294,16 +309,17 @@ impl ImportsView {
             let _ = this.update(cx, |this, cx| {
                 let row = this.row(provider);
                 row.disconnecting = false;
-                if result.is_ok() {
-                    row.result = None;
-                    row.warnings.clear();
-                    this.load_connections(cx);
-                } else {
-                    let message = i18n::t_resolved(integrations::SETUP_ERROR, cx);
-                    toasts::show(
-                        toasts::Toast::error(message.text).locale(message.locale),
-                        cx,
-                    );
+                match result {
+                    Ok(()) => {
+                        row.result = None;
+                        row.warnings.clear();
+                        this.load_connections(cx);
+                    }
+                    Err(ServiceError::Cancelled) => {}
+                    Err(error) => {
+                        let message = integrations::setup_error_message(&error, cx);
+                        toasts::error(message, cx);
+                    }
                 }
                 cx.notify();
             });

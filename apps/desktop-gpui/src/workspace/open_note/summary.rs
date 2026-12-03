@@ -92,15 +92,16 @@ pub(super) fn load_model(runtime: &RuntimeHandle) -> Result<desktop_runtime::Rep
         let settings = crate::meeting::config::preferences(&runtime_for_read).await?;
         let provider = settings.text("current_llm_provider");
         let hosted = matches!(provider.as_str(), "anarlog" | "hyprnote");
+        let base_url =
+            settings.provider(crate::meeting::config::ProviderKind::Llm, &provider)["base_url"]
+                .as_str()
+                .unwrap_or_default();
         Ok(ModelState {
             configured: settings.value("intelligence_disabled") != &Value::Bool(true)
                 && !provider.is_empty()
                 && !settings.text("current_llm_model").is_empty(),
             hosted,
-            local: matches!(
-                provider.as_str(),
-                "apple_foundation" | "lmstudio" | "ollama" | "unsloth"
-            ),
+            local: crate::meeting::provider::is_local_provider(&provider, base_url),
         })
     })
 }
@@ -1981,6 +1982,193 @@ mod tests {
                 .as_str()
                 .is_some_and(|body| body.contains("Replacement summary"))
         );
+
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn auto_summary_uses_recurring_series_default_template_and_falls_back_when_deleted(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use futures::StreamExt;
+
+        cx.executor().allow_parking();
+
+        struct StubProvider;
+
+        impl crate::meeting::ai::ProviderAdapter for StubProvider {
+            fn stream(
+                &self,
+                _request: crate::meeting::ai::Request,
+            ) -> futures::future::BoxFuture<
+                'static,
+                Result<
+                    futures::stream::BoxStream<'static, Result<crate::meeting::ai::ProviderEvent>>,
+                >,
+            > {
+                Box::pin(async move {
+                    Ok(futures::stream::once(async {
+                        Ok(crate::meeting::ai::ProviderEvent::Text(
+                            "# Decisions\n\n- Shipped".into(),
+                        ))
+                    })
+                    .boxed())
+                })
+            }
+        }
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = desktop_runtime::RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("auto_summary_series.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+
+        let sql = |query: &'static str, params: Vec<Value>| {
+            let runtime = runtime.clone();
+            futures::executor::block_on(
+                runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(query.into(), params)
+                            .await
+                            .map_err(failure)
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()
+        };
+
+        let transcript = json!(
+            "We agreed to ship the recurring template update after reviewing all details. "
+                .repeat(4)
+                .split_whitespace()
+                .enumerate()
+                .map(|(index, word)| {
+                    let start_ms = index as i64 * 100;
+                    json!({
+                        "id": format!("w-{index}"),
+                        "text": word,
+                        "start_ms": start_ms,
+                        "end_ms": start_ms + 80,
+                        "channel": 0,
+                    })
+                })
+                .collect::<Vec<_>>()
+        )
+        .to_string();
+
+        sql(
+            "INSERT INTO templates(id,title,description,sections_json) VALUES
+             ('tpl-global','Global','Default','[{\"title\":\"Global\"}]'),
+             ('tpl-series','Weekly Standup','Series','[{\"title\":\"Updates\"}]')",
+            vec![],
+        );
+        sql(
+            "INSERT INTO app_settings(id,value_json) VALUES
+             ('current_llm_provider','\"openai\"'),
+             ('current_llm_model','\"gpt-5\"'),
+             ('selected_template_id','\"tpl-global\"'),
+             ('recurring_series_templates','[{\"series_id\":\"weekly-sync\",\"template_id\":\"tpl-series\"}]')",
+            vec![],
+        );
+        sql(
+            "INSERT INTO sessions(id,title,series_id,event_json) VALUES
+             ('s-series','Weekly 1','weekly-sync','{\"recurrence_series_id\":\"weekly-sync\"}'),
+             ('s-deleted-tpl','Weekly 2','weekly-sync','{\"recurrence_series_id\":\"weekly-sync\"}')",
+            vec![],
+        );
+        sql(
+            "INSERT INTO transcripts(id,session_id,words_json) VALUES
+             ('t-1','s-series',?),
+             ('t-2','s-deleted-tpl',?)",
+            vec![json!(transcript), json!(transcript)],
+        );
+
+        let provider: Arc<dyn crate::meeting::ai::ProviderAdapter> = Arc::new(StubProvider);
+        let ai = Arc::new(
+            crate::meeting::ai::AiServices::new(
+                runtime.clone(),
+                Arc::new(move |_| {
+                    let provider = provider.clone();
+                    Box::pin(async move { Ok(provider) })
+                }),
+                Arc::new(|_, _, _| Box::pin(async { Ok(Value::Null) })),
+                Arc::new(|_| false),
+            )
+            .unwrap(),
+        );
+
+        let jobs = cx.update(|cx| {
+            cx.set_global(AiViewServices {
+                ai: ai.clone(),
+                context: context::resolver(runtime.clone()),
+                approvals: crate::meeting::tools::Approvals::default(),
+            });
+            crate::application::toasts::install(cx);
+            SummaryJobs::global(cx)
+        });
+
+        let run_auto = |cx: &mut gpui::TestAppContext, session: &SessionId| {
+            cx.update(|cx| {
+                let uploads = crate::meeting::upload::Uploads::global(cx);
+                uploads.update(cx, |uploads, cx| {
+                    uploads.capture_transcribed(session.clone(), cx);
+                });
+                jobs.update(cx, |jobs, cx| {
+                    jobs.claim_auto_summary(runtime.clone(), session.clone(), cx);
+                });
+            });
+            for _ in 0..1000 {
+                cx.executor().advance_clock(Duration::from_millis(5));
+                cx.run_until_parked();
+                let done = cx.read(|cx| {
+                    if let Some(error) = jobs
+                        .read(cx)
+                        .job(session)
+                        .and_then(|job| job.error.as_deref())
+                    {
+                        panic!("auto-summary failed unexpectedly: {error}");
+                    }
+                    !jobs.read(cx).has_job(session)
+                });
+                let has_doc = !sql(
+                    "SELECT id FROM session_documents WHERE session_id = ? AND kind IN ('summary','template_output')",
+                    vec![json!(session.0)],
+                )
+                .is_empty();
+                if done && has_doc {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            panic!("auto-summary did not finish for {}", session.0);
+        };
+
+        let first = SessionId("s-series".into());
+        run_auto(cx, &first);
+        let first_doc = &sql(
+            "SELECT kind, template_id, title FROM session_documents WHERE session_id = 's-series' AND kind IN ('summary','template_output')",
+            vec![],
+        )[0];
+        assert_eq!(first_doc["kind"], "template_output");
+        assert_eq!(first_doc["template_id"], "tpl-series");
+        assert_eq!(first_doc["title"], "Weekly Standup");
+
+        // After the saved series template is deleted, auto-summary falls back seamlessly to the
+        // standard global default without erroring.
+        sql("DELETE FROM templates WHERE id = 'tpl-series'", vec![]);
+        let second = SessionId("s-deleted-tpl".into());
+        run_auto(cx, &second);
+        let second_doc = &sql(
+            "SELECT kind, template_id, title FROM session_documents WHERE session_id = 's-deleted-tpl' AND kind IN ('summary','template_output')",
+            vec![],
+        )[0];
+        assert_eq!(second_doc["kind"], "template_output");
+        assert_eq!(second_doc["template_id"], "tpl-global");
+        assert_eq!(second_doc["title"], "Global");
 
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }

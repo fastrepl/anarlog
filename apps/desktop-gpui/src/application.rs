@@ -1,3 +1,4 @@
+mod account_refresh;
 pub(crate) mod attachment_sync;
 mod automation;
 mod chrome;
@@ -98,6 +99,7 @@ pub struct ApplicationView {
     floating_pinned_session: Option<SessionId>,
     automation: Entity<crate::meeting::automation::MeetingAutomation>,
     dictation: Option<Entity<crate::dictation::Dictation>>,
+    _recording_shortcut: Entity<crate::recording_shortcut::RecordingShortcut>,
     product: Option<Entity<ProductPane>>,
     pending_product: Option<PendingProduct>,
     startup_error: Option<String>,
@@ -209,6 +211,8 @@ impl ApplicationView {
                     this.main_window_active = active;
                     if active {
                         this.floating_pinned_session = None;
+                    } else if let Some(product) = &this.product {
+                        product.update(cx, |product, cx| product.cancel_shortcut_capture(cx));
                     }
                     this.sync_floating_bar(cx);
                 }
@@ -307,6 +311,8 @@ impl ApplicationView {
         subscriptions.push(lock::install(&runtime, window, cx));
         startup::install(&runtime, cx);
         subscriptions.push(cx.observe_global::<startup::StartupGate>(|_, cx| cx.notify()));
+        let recording_shortcut =
+            crate::recording_shortcut::RecordingShortcut::install(runtime.clone(), cx);
         let dictation = match crate::dictation::Dictation::install(runtime.clone(), cx) {
             Ok(dictation) => {
                 subscriptions.push(cx.subscribe(&dictation, |this, _, failed, cx| {
@@ -653,6 +659,7 @@ impl ApplicationView {
             floating_pinned_session: None,
             automation,
             dictation,
+            _recording_shortcut: recording_shortcut,
             product: None,
             pending_product: None,
             startup_error: None,
@@ -755,6 +762,10 @@ impl ApplicationView {
                         };
                         let calendar = native.local.calendar.clone();
                         let runtime = self.runtime.clone();
+                        let is_calendar = matches!(
+                            callback.integration_id.as_str(),
+                            "google-calendar" | "outlook"
+                        );
                         let return_to = callback.return_to.clone();
                         let job = runtime.clone().service(move |services| async move {
                             calendar
@@ -765,6 +776,11 @@ impl ApplicationView {
                             let result = async { job?.receive().await }.await;
                             let _ = this.update(cx, |this, cx| match result {
                                 Ok(()) => {
+                                    if is_calendar {
+                                        this.workspace.update(cx, |view, cx| {
+                                            view.refresh_calendar_accounts(cx)
+                                        });
+                                    }
                                     if matches!(
                                         return_to.as_deref(),
                                         Some("calendar" | "settings-calendar")
@@ -790,21 +806,19 @@ impl ApplicationView {
                         cx.spawn(async move |this, cx| {
                             let is_auth =
                                 matches!(link, desktop_runtime::deeplink::DeepLink::Auth { .. });
+                            let billing =
+                                matches!(link, desktop_runtime::deeplink::DeepLink::BillingRefresh);
                             let result = match url::Url::parse(&raw) {
                                 Ok(url) if is_auth => cloud.handle_deep_link(url).await.map(|_| ()),
-                                Ok(_) => {
-                                    let billing = matches!(
-                                        link,
-                                        desktop_runtime::deeplink::DeepLink::BillingRefresh
-                                    );
-                                    cloud.refresh(billing).await
-                                }
+                                Ok(_) => cloud.refresh(billing).await,
                                 Err(_) => Err(ServiceError::Failed("Invalid deep link".into())),
                             };
                             let _ = this.update(cx, |this, cx| match result {
                                 Ok(_) => {
                                     if is_auth {
                                         crate::telemetry::track("user_signed_in", &[]);
+                                    } else if !billing {
+                                        cloud.notify_manual_refresh(false);
                                     }
                                     cloud.publish_account(cx);
                                     toasts::success("Account updated.", cx)
@@ -979,8 +993,8 @@ impl ApplicationView {
                 let paused = this
                     .update(cx, |this, _| this.writers_paused || this.closing)
                     .unwrap_or(true);
-                if !paused {
-                    let _ = cloud.refresh(false).await;
+                if !paused && cloud.refresh(false).await.is_ok() {
+                    cloud.notify_manual_refresh(false);
                 }
             })
             .detach();
@@ -1031,6 +1045,7 @@ impl ApplicationView {
         });
         let main_note = self.workspace.read(cx).note().clone();
         let summaries = main_note.update(cx, |note, cx| note.flush_summaries(pause, cx));
+        let transcript = main_note.update(cx, |note, cx| note.flush_transcript(pause, cx));
         let mut dirty_notes = Vec::new();
         if pause {
             if !summaries.is_empty() {
@@ -1095,7 +1110,7 @@ impl ApplicationView {
             {
                 first_error.get_or_insert(error);
             }
-            for summary in summaries {
+            for summary in summaries.into_iter().chain(transcript) {
                 if let Err(error) = summary
                     .await
                     .map_err(|_| ServiceError::Closed)
@@ -1358,31 +1373,7 @@ impl ApplicationView {
             }
         })
         .detach();
-        cx.spawn(async move |this, cx| {
-            loop {
-                let paused = this
-                    .update(cx, |this, _| this.writers_paused || this.closing)
-                    .unwrap_or(true);
-                if !paused {
-                    let result = cloud.refresh(false).await;
-                    let _ = this.update(cx, |_, cx| cloud.publish_account(cx));
-                    if let Err(error) = result
-                        && !matches!(error, ServiceError::Cancelled | ServiceError::Closed)
-                    {
-                        let _ = this.update(cx, |this, cx| {
-                            this.status(&format!("Account refresh: {error}"), cx)
-                        });
-                    }
-                }
-                cx.background_executor()
-                    .timer(Duration::from_secs(60))
-                    .await;
-                if this.upgrade().is_none() {
-                    break;
-                }
-            }
-        })
-        .detach();
+        account_refresh::watch(cloud, cx);
     }
 
     fn save_pins(&mut self, routes: Arc<[Route]>, cx: &mut Context<Self>) {
@@ -1970,7 +1961,8 @@ impl ApplicationView {
             .filter(|editor| editor.read(cx).is_dirty())
             .map(|editor| editor.update(cx, |editor, _| editor.flush()));
         let note = self.workspace.read(cx).note().clone();
-        let summaries = note.update(cx, |note, cx| note.flush_summaries(true, cx));
+        let mut summaries = note.update(cx, |note, cx| note.flush_summaries(true, cx));
+        summaries.extend(note.update(cx, |note, cx| note.flush_transcript(true, cx)));
         let notes = self
             .note_windows
             .values()
@@ -2059,6 +2051,16 @@ impl ApplicationView {
                         cx.notify();
                     } else {
                         cx.notify();
+                    }
+                    if !this.writers_paused {
+                        note.update(cx, |note, cx| {
+                            note.reveal_transcript_conflict(cx);
+                        });
+                        for window in this.note_windows.values() {
+                            let _ = window.update(cx, |view, _, cx| {
+                                view.reveal_transcript_conflict(cx);
+                            });
+                        }
                     }
                     toasts::dismiss("quit", cx);
                     this.status(&format!("Quit paused: {error}"), cx);

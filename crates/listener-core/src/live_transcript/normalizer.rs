@@ -13,6 +13,7 @@ pub(super) enum TranscriptNormalizer {
     Soniqo(SoniqoTranscriptNormalizer),
     AppleSpeech,
     Nari,
+    ElevenLabs,
     #[default]
     Passthrough,
 }
@@ -23,6 +24,7 @@ impl TranscriptNormalizer {
             "soniqo" => Self::Soniqo(SoniqoTranscriptNormalizer::default()),
             "apple-speech" => Self::AppleSpeech,
             "nari" => Self::Nari,
+            "elevenlabs" => Self::ElevenLabs,
             _ => Self::Passthrough,
         }
     }
@@ -30,7 +32,7 @@ impl TranscriptNormalizer {
     pub(super) fn normalize(&mut self, response: &mut StreamResponse) {
         match self {
             Self::Soniqo(normalizer) => normalizer.normalize(response),
-            Self::AppleSpeech | Self::Nari | Self::Passthrough => {}
+            Self::AppleSpeech | Self::Nari | Self::ElevenLabs | Self::Passthrough => {}
         }
     }
 
@@ -39,7 +41,7 @@ impl TranscriptNormalizer {
     }
 
     pub(super) fn flush_partials(&self) -> bool {
-        !matches!(self, Self::AppleSpeech | Self::Nari)
+        !matches!(self, Self::AppleSpeech | Self::Nari | Self::ElevenLabs)
     }
 }
 

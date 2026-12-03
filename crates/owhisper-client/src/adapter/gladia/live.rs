@@ -196,7 +196,7 @@ impl RealtimeSttAdapter for GladiaAdapter {
                 }),
             };
 
-            let client = reqwest::Client::new();
+            let client = crate::http_client::build_reqwest_client();
             let resp = client
                 .post(post_url.as_str())
                 .header("x-gladia-key", key)

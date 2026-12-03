@@ -515,6 +515,16 @@ async fn keyless_deepgram_live_handshake_omits_authorization_header() {
                             "unexpected authorization header".to_string(),
                         )));
                     }
+                    if request
+                        .headers()
+                        .get("user-agent")
+                        .and_then(|value| value.to_str().ok())
+                        != Some("Anarlog")
+                    {
+                        return Err(ErrorResponse::new(Some(
+                            "missing or unexpected user-agent header".to_string(),
+                        )));
+                    }
                     Ok(response)
                 },
             )

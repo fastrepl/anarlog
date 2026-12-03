@@ -1,5 +1,6 @@
 use std::pin::Pin;
 
+use anlg_http::ANARLOG_USER_AGENT;
 use futures_util::{Stream, StreamExt};
 use serde::Deserialize;
 use tokio::time::{Duration, sleep};
@@ -54,6 +55,7 @@ impl Client {
     fn with_request_headers(&self, builder: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
         builder
             .header("Authorization", format!("Bearer {}", self.api_key))
+            .header("User-Agent", ANARLOG_USER_AGENT)
             .header("HTTP-Referer", APP_REFERER)
             .header("X-Title", APP_TITLE)
             .header("X-OpenRouter-Categories", APP_CATEGORIES)

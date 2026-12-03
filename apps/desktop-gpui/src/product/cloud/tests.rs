@@ -18,7 +18,7 @@ use super::{
     ChannelStore, CloudHost, CloudServices, ConflictDecision, SecretNames, ShareCommand,
     auth::{Auth, SecureStore, ShippingSession},
     sharing::validate_document,
-    transport::{CloudConfig, Transport},
+    transport::{CloudConfig, SESSION_EXPIRED, Transport},
 };
 use crate::product::{
     services::{Action, Mutation, ProductServices, RequestGate, Scope, Surface},
@@ -897,6 +897,194 @@ async fn transport_does_not_follow_redirects_with_credentials() {
         .unwrap();
     assert!(Transport::checked(response).is_err());
     assert!(second.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn transport_reports_http_status_instead_of_malformed_json_for_non_json_error_responses() {
+    let server = MockServer::start().await;
+    let transport = Transport::new(config(&server, "transport-errors")).unwrap();
+
+    let error_cases = [
+        (
+            "/err-401-text",
+            401u16,
+            "text/plain",
+            "Unauthorized",
+            SESSION_EXPIRED,
+        ),
+        (
+            "/err-502-html",
+            502,
+            "text/html",
+            "<html><title>502 Bad Gateway</title></html>",
+            "Cloud service returned HTTP 502 Bad Gateway",
+        ),
+        (
+            "/err-503-text",
+            503,
+            "text/plain",
+            "Service Unavailable",
+            "Cloud service returned HTTP 503 Service Unavailable",
+        ),
+        (
+            "/err-404-empty",
+            404,
+            "text/plain",
+            "",
+            "Cloud service returned HTTP 404 Not Found",
+        ),
+        (
+            "/err-403-text",
+            403,
+            "text/plain",
+            "Forbidden",
+            "This account does not have permission",
+        ),
+    ];
+
+    for (route, status, content_type, body, expected) in error_cases {
+        Mock::given(method("GET"))
+            .and(path(route))
+            .respond_with(ResponseTemplate::new(status).set_body_raw(body, content_type))
+            .mount(&server)
+            .await;
+
+        let url = format!("{}{route}", server.uri()).parse().unwrap();
+        let response = transport
+            .send(reqwest::Method::GET, url, None, None, &[])
+            .await
+            .unwrap_or_else(|err| panic!("route {route} should not fail JSON parsing: {err}"));
+        let err = Transport::checked(response).unwrap_err();
+        assert_eq!(err.to_string(), expected, "route {route}");
+        assert_ne!(
+            err.to_string(),
+            "Malformed cloud response",
+            "route {route} must not report malformed JSON"
+        );
+    }
+
+    // Empty 204 and empty 200 success responses resolve cleanly to Value::Null.
+    for (route, status) in [("/ok-204", 204u16), ("/ok-200-empty", 200)] {
+        Mock::given(method("GET"))
+            .and(path(route))
+            .respond_with(ResponseTemplate::new(status))
+            .mount(&server)
+            .await;
+        let url = format!("{}{route}", server.uri()).parse().unwrap();
+        let response = transport
+            .send(reqwest::Method::GET, url, None, None, &[])
+            .await
+            .unwrap();
+        assert_eq!(Transport::checked(response).unwrap(), Value::Null);
+    }
+
+    // A 200 OK response with non-JSON HTML still reports a malformed cloud response.
+    Mock::given(method("GET"))
+        .and(path("/ok-200-html"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_raw("<html>unexpected</html>", "text/html"),
+        )
+        .mount(&server)
+        .await;
+    let url = format!("{}/ok-200-html", server.uri()).parse().unwrap();
+    let err = transport
+        .send(reqwest::Method::GET, url, None, None, &[])
+        .await
+        .err()
+        .expect("200 HTML response must fail JSON parsing");
+    assert_eq!(err.to_string(), "Malformed cloud response");
+}
+
+#[tokio::test]
+async fn transport_preserves_json_error_reasons_and_auth_expiry_codes() {
+    let server = MockServer::start().await;
+    let transport = Transport::new(config(&server, "transport-json-errors")).unwrap();
+
+    let send_get = |route: &str| {
+        let transport = transport.clone();
+        let url: reqwest::Url = format!("{}{route}", server.uri()).parse().unwrap();
+        async move {
+            transport
+                .send(reqwest::Method::GET, url, None, None, &[])
+                .await
+                .unwrap()
+        }
+    };
+
+    Mock::given(method("GET"))
+        .and(path("/rpc-seat-limit"))
+        .respond_with(
+            ResponseTemplate::new(400)
+                .set_body_json(json!({"message": "Workspace seat limit reached"})),
+        )
+        .mount(&server)
+        .await;
+    assert_eq!(
+        Transport::checked_reason(send_get("/rpc-seat-limit").await)
+            .unwrap_err()
+            .to_string(),
+        "Workspace seat limit reached"
+    );
+    assert_eq!(
+        Transport::checked(send_get("/rpc-seat-limit").await)
+            .unwrap_err()
+            .to_string(),
+        "Cloud service returned HTTP 400 Bad Request"
+    );
+
+    Mock::given(method("GET"))
+        .and(path("/rpc-forbidden-reason"))
+        .respond_with(
+            ResponseTemplate::new(403).set_body_json(json!({"message": "Only admins can invite"})),
+        )
+        .mount(&server)
+        .await;
+    assert_eq!(
+        Transport::checked_reason(send_get("/rpc-forbidden-reason").await)
+            .unwrap_err()
+            .to_string(),
+        "Only admins can invite"
+    );
+    assert_eq!(
+        Transport::checked(send_get("/rpc-forbidden-reason").await)
+            .unwrap_err()
+            .to_string(),
+        "This account does not have permission"
+    );
+
+    for (route, status, body) in [
+        (
+            "/auth-invalid-grant",
+            400u16,
+            json!({"error": "invalid_grant", "error_description": "Invalid Refresh Token"}),
+        ),
+        (
+            "/auth-token-not-found",
+            400,
+            json!({"code": 400, "error_code": "refresh_token_not_found", "msg": "Not found"}),
+        ),
+        ("/auth-401-json", 401, json!({"message": "JWT expired"})),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(route))
+            .respond_with(ResponseTemplate::new(status).set_body_json(body))
+            .mount(&server)
+            .await;
+        assert_eq!(
+            Transport::checked(send_get(route).await)
+                .unwrap_err()
+                .to_string(),
+            SESSION_EXPIRED,
+            "checked {route}"
+        );
+        assert_eq!(
+            Transport::checked_reason(send_get(route).await)
+                .unwrap_err()
+                .to_string(),
+            SESSION_EXPIRED,
+            "checked_reason {route}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -6674,5 +6862,203 @@ async fn automation_client_leases_refreshed_tokens_for_same_account_and_stops_af
         client.connections().await,
         Err(ServiceError::Conflict)
     ));
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn open_integration_surfaces_plain_text_auth_and_pro_errors_and_handles_reconnect_fallback() {
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("integration-errors.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let store = Arc::new(MemoryStore::default());
+    store
+        .write(
+            "fixture:session".into(),
+            Zeroizing::new(session(now() + 3600, "fixture-token").to_string()),
+        )
+        .await
+        .unwrap();
+    let opened_urls = Arc::new(Mutex::new(Vec::<reqwest::Url>::new()));
+    struct RecordingHost(Arc<Mutex<Vec<reqwest::Url>>>);
+    impl CloudHost for RecordingHost {
+        fn open_url(&self, url: reqwest::Url) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            let urls = self.0.clone();
+            Box::pin(async move {
+                urls.lock().await.push(url);
+                Ok(())
+            })
+        }
+        fn copy_text(
+            &self,
+            _: Zeroizing<String>,
+        ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn export_recovery(
+            &self,
+            _: Zeroizing<String>,
+        ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn flush_editor(&self, _: SessionId) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+    let cloud = CloudServices::new(
+        runtime.clone(),
+        config(&server, "fixture"),
+        store,
+        Arc::new(RecordingHost(opened_urls.clone())),
+    )
+    .await
+    .unwrap();
+
+    // 1. Plain-text 403 `subscription_required` from auth middleware surfaces Pro requirement.
+    let pro_mock = Mock::given(method("POST"))
+        .and(path("/nango/session"))
+        .respond_with(ResponseTemplate::new(403).set_body_string("subscription_required"))
+        .mount_as_scoped(&server)
+        .await;
+    let err = cloud
+        .open_integration("hubspot".into(), "connect", None, Some("crm"))
+        .await
+        .unwrap_err();
+    assert_eq!(err.to_string(), crate::product::integrations::PRO_REQUIRED);
+    drop(pro_mock);
+
+    // 2. Plain-text 401 `invalid_token` surfaces expired session instead of malformed JSON.
+    let auth_mock = Mock::given(method("POST"))
+        .and(path("/nango/session"))
+        .respond_with(ResponseTemplate::new(401).set_body_string("invalid_token"))
+        .mount_as_scoped(&server)
+        .await;
+    let err = cloud
+        .open_integration("hubspot".into(), "connect", None, Some("crm"))
+        .await
+        .unwrap_err();
+    assert_eq!(err.to_string(), "Your session has expired. Sign in again");
+    drop(auth_mock);
+
+    // 3. Reconnect falling back to `mode: "connect"` omits the stale `connection_id` in the URL.
+    let fallback_mock = Mock::given(method("POST"))
+        .and(path("/nango/session"))
+        .and(body_json(json!({
+            "integration_id": "hubspot",
+            "mode": "reconnect",
+            "connection_id": "stale-conn",
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "token": "fresh-token",
+            "expires_at": "2026-12-03T00:00:00Z",
+            "mode": "connect",
+        })))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    cloud
+        .open_integration(
+            "hubspot".into(),
+            "reconnect",
+            Some("stale-conn".into()),
+            Some("crm"),
+        )
+        .await
+        .unwrap();
+    drop(fallback_mock);
+
+    let urls = opened_urls.lock().await;
+    assert_eq!(urls.len(), 1);
+    let pairs: HashMap<_, _> = urls[0].query_pairs().into_owned().collect();
+    assert_eq!(pairs.get("action").map(String::as_str), Some("connect"));
+    assert_eq!(
+        pairs.get("integration_id").map(String::as_str),
+        Some("hubspot")
+    );
+    assert!(!pairs.contains_key("connection_id"));
+    assert_eq!(urls[0].fragment(), Some("session_token=fresh-token"));
+    drop(urls);
+
+    // 4. Calendar reconnect fallback persists a reconnect-replacement marker; in-place reconnect does not.
+    let calendar_fallback_mock = Mock::given(method("POST"))
+        .and(path("/nango/session"))
+        .and(body_json(json!({
+            "integration_id": "outlook",
+            "mode": "reconnect",
+            "connection_id": "stale-outlook",
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "token": "outlook-fresh-token",
+            "expires_at": "2026-12-03T00:00:00Z",
+            "mode": "connect",
+        })))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    cloud
+        .open_integration(
+            "outlook".into(),
+            "reconnect",
+            Some("stale-outlook".into()),
+            Some("calendar"),
+        )
+        .await
+        .unwrap();
+    drop(calendar_fallback_mock);
+
+    let in_place_mock = Mock::given(method("POST"))
+        .and(path("/nango/session"))
+        .and(body_json(json!({
+            "integration_id": "outlook",
+            "mode": "reconnect",
+            "connection_id": "live-outlook",
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "token": "outlook-reconnect-token",
+            "expires_at": "2026-12-03T00:00:00Z",
+            "mode": "reconnect",
+            "connection_id": "live-outlook",
+        })))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    cloud
+        .open_integration(
+            "outlook".into(),
+            "reconnect",
+            Some("live-outlook".into()),
+            Some("calendar"),
+        )
+        .await
+        .unwrap();
+    drop(in_place_mock);
+
+    let markers = runtime
+        .submit(|services| async move {
+            services
+                .executor
+                .execute(
+                    "SELECT id FROM app_settings WHERE substr(id, 1, length('calendar_reconnect_replacement:')) = 'calendar_reconnect_replacement:' ORDER BY id".into(),
+                    vec![],
+                )
+                .await
+                .map_err(|error| ServiceError::Failed(error.to_string().into()))
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let marker_ids: Vec<&str> = markers
+        .iter()
+        .filter_map(|row| row["id"].as_str())
+        .collect();
+    assert_eq!(
+        marker_ids,
+        ["calendar_reconnect_replacement:outlook:stale-outlook"]
+    );
+
     runtime.shutdown().await.unwrap();
 }

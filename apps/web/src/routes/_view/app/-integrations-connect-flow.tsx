@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 
-import { createSession } from "@anlg/api-client";
+import { createSession, type SessionResponse } from "@anlg/api-client";
 import { createClient } from "@anlg/api-client/client";
 import { CircleNotch } from "@anlg/ui/components/icons";
 
@@ -19,6 +19,7 @@ import {
 } from "@/lib/integration-connection-error";
 import {
   isConnectSessionFailed,
+  resolveConnectSessionRequest,
   usesHeadlessOAuth,
 } from "@/lib/integration-headless-auth";
 
@@ -58,7 +59,13 @@ export function ConnectFlow({ sessionToken }: { sessionToken?: string } = {}) {
       search.action,
       search.connection_id ?? "",
     ],
-    queryFn: async () => {
+    queryFn: async ({ client, queryKey }) => {
+      const previousSession = client.getQueryData<SessionResponse>(queryKey);
+      const sessionRequest = resolveConnectSessionRequest({
+        action: search.action as "connect" | "reconnect",
+        connectionId: search.connection_id,
+        previousSession,
+      });
       const token = await getAccessToken();
       const apiClient = createClient({
         baseUrl: env.VITE_API_URL,
@@ -69,8 +76,7 @@ export function ConnectFlow({ sessionToken }: { sessionToken?: string } = {}) {
         client: apiClient,
         body: {
           integration_id: search.integration_id,
-          mode: search.action as "connect" | "reconnect",
-          connection_id: search.connection_id,
+          ...sessionRequest,
         },
       });
       if (error || !data) {
@@ -83,6 +89,9 @@ export function ConnectFlow({ sessionToken }: { sessionToken?: string } = {}) {
     refetchOnWindowFocus: false,
     retry: 1,
   });
+
+  const effectiveMode =
+    sessionQuery.data?.mode === "connect" ? "connect" : search.action;
 
   const connectSessionToken = sessionToken ?? sessionQuery.data?.token;
   const sessionFailed = isConnectSessionFailed({
@@ -109,7 +118,7 @@ export function ConnectFlow({ sessionToken }: { sessionToken?: string } = {}) {
         operation: "integration_connection_session",
         tags: {
           integration: search.integration_id,
-          mode: search.action,
+          mode: effectiveMode,
         },
       },
     );
@@ -117,7 +126,7 @@ export function ConnectFlow({ sessionToken }: { sessionToken?: string } = {}) {
     updateStatus("error");
     track("integration_connection_failed", {
       integration: search.integration_id,
-      mode: search.action,
+      mode: effectiveMode,
       flow: search.flow,
       failure_stage: "session",
     });
@@ -135,7 +144,7 @@ export function ConnectFlow({ sessionToken }: { sessionToken?: string } = {}) {
           operation: "integration_connection_authorization",
           tags: {
             integration: search.integration_id,
-            mode: search.action,
+            mode: effectiveMode,
             error_type: errorType,
           },
         },
@@ -149,7 +158,7 @@ export function ConnectFlow({ sessionToken }: { sessionToken?: string } = {}) {
     connectUIRef.current?.close();
     track("integration_connection_failed", {
       integration: search.integration_id,
-      mode: search.action,
+      mode: effectiveMode,
       flow: search.flow,
       failure_stage: "authorization",
       error_type: errorType,
@@ -165,7 +174,7 @@ export function ConnectFlow({ sessionToken }: { sessionToken?: string } = {}) {
     updateStatus("success");
     track("integration_connection_succeeded", {
       integration: search.integration_id,
-      mode: search.action,
+      mode: effectiveMode,
       flow: search.flow,
     });
     const callbackSearch =
@@ -220,7 +229,7 @@ export function ConnectFlow({ sessionToken }: { sessionToken?: string } = {}) {
             updateStatus("idle");
             track("integration_connection_failed", {
               integration: search.integration_id,
-              mode: search.action,
+              mode: effectiveMode,
               flow: search.flow,
               failure_stage: "cancelled",
             });
@@ -251,7 +260,7 @@ export function ConnectFlow({ sessionToken }: { sessionToken?: string } = {}) {
     updateStatus("loading");
     track("integration_connection_started", {
       integration: search.integration_id,
-      mode: search.action,
+      mode: effectiveMode,
       flow: search.flow,
     });
 

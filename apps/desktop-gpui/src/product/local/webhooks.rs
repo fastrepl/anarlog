@@ -4,6 +4,7 @@
 
 use std::{sync::Arc, time::Duration};
 
+use anlg_http::ANARLOG_USER_AGENT;
 use desktop_runtime::{Result, RuntimeHandle, SessionId};
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
@@ -234,6 +235,7 @@ async fn deliver(
     delivery_id: &str,
 ) -> WebhookDelivery {
     let client = match reqwest::Client::builder()
+        .user_agent(ANARLOG_USER_AGENT)
         .timeout(Duration::from_secs(10))
         .build()
     {

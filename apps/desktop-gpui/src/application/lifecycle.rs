@@ -3657,6 +3657,7 @@ mod tests {
             on_device: Arc::new(|| Box::pin(async { Default::default() })),
             secret: Arc::new(|_, _| Box::pin(async { Ok(Some("fixture-key".into())) })),
             secret_write: Arc::new(|_, _, _| Box::pin(async { Ok(()) })),
+            subscription_coordinator: Default::default(),
         };
         let storage = Arc::new(super::super::ProfileStorage {
             root: fixture._profile.path().to_path_buf(),
@@ -5341,5 +5342,185 @@ mod tests {
         assert_eq!(delivered.load(Ordering::SeqCst), 1);
 
         let _ = futures::executor::block_on(fixture.runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn hiding_main_window_cancels_shortcut_capture_and_resumes_recording_shortcut(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::{cell::RefCell, rc::Rc, sync::Mutex};
+
+        use crate::{
+            native_events::NativeEvent,
+            platform::shortcuts::{ReplaceOutcome, Shortcut},
+            recording_shortcut::{
+                RecordingPort, RecordingShortcut, RecordingShortcutStatus, ShortcutBackend,
+                ShortcutHub,
+            },
+        };
+
+        type RecordedBindings = Vec<(String, String)>;
+
+        #[derive(Clone, Default)]
+        struct SpyBackend {
+            calls: Arc<Mutex<Vec<RecordedBindings>>>,
+        }
+
+        impl SpyBackend {
+            fn last(&self) -> Option<RecordedBindings> {
+                self.calls.lock().unwrap().last().cloned()
+            }
+        }
+
+        impl ShortcutBackend for SpyBackend {
+            fn replace_with_outcome(
+                &mut self,
+                bindings: &[Shortcut],
+                _force: bool,
+            ) -> desktop_runtime::Result<ReplaceOutcome> {
+                self.calls.lock().unwrap().push(
+                    bindings
+                        .iter()
+                        .map(|b| (b.id.to_string(), b.accelerator.to_string()))
+                        .collect(),
+                );
+                Ok(ReplaceOutcome::Applied { confirmed: None })
+            }
+
+            fn uses_portal(&self) -> bool {
+                false
+            }
+        }
+
+        crate::platform::os::go_headless();
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let _quit_guard = QUIT_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+
+        let profile = tempfile::tempdir().unwrap();
+        let (runtime, ready) = crate::runtime_bridge::start(desktop_runtime::Profile {
+            database: profile.path().join("library.sqlite"),
+        })
+        .unwrap();
+        let mut state = runtime.state();
+        while matches!(
+            *state.borrow_and_update(),
+            desktop_runtime::RuntimeState::Starting
+        ) {
+            futures::executor::block_on(state.changed()).unwrap();
+        }
+        futures::executor::block_on(async {
+            let watch = crate::product::settings::watch(&runtime)
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+            let snapshot =
+                crate::product::settings::decode(&watch.snapshots.borrow().rows).unwrap();
+            let _ = watch.unsubscribe().await;
+            crate::product::settings::save(
+                &runtime,
+                "recording_shortcut".into(),
+                snapshot["recording_shortcut"].clone(),
+                serde_json::json!("Control+Alt+KeyR"),
+            )
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        });
+
+        let rt = runtime.clone();
+        let root_path = profile.path().to_path_buf();
+        let window = cx.add_window(|window, cx| {
+            ApplicationView::new(
+                rt,
+                ready,
+                crate::launch::Storage {
+                    channel: None,
+                    root: root_path.clone(),
+                    database_dir: root_path.clone(),
+                    pointer: Some(root_path.join("storage.json")),
+                },
+                window,
+                cx,
+            )
+        });
+        let main_window: gpui::AnyWindowHandle = window.into();
+        let app = window.update(cx, |_, _, cx| cx.entity()).unwrap();
+
+        wait_until(cx, |cx| {
+            cx.executor().advance_clock(Duration::from_millis(5));
+            cx.read(|cx| app.read(cx).native_ready())
+        });
+
+        let recording_status = cx.read(|cx| RecordingShortcutStatus::global(cx).unwrap());
+        let dictation_status = cx.read(|cx| crate::dictation::DictationStatus::global(cx).unwrap());
+        let backend = SpyBackend::default();
+        let hub = Rc::new(RefCell::new(ShortcutHub::new(backend.clone(), None, None)));
+        let spy_controller = cx.new(|cx| {
+            RecordingShortcut::new(
+                runtime.clone(),
+                Box::new(RecordingPort::new(hub)),
+                None,
+                recording_status.clone(),
+                cx,
+            )
+        });
+        wait_until(cx, |_| {
+            backend.last().as_deref()
+                == Some(&[("record".to_owned(), "Control+Alt+KeyR".to_owned())])
+        });
+
+        // Open Settings -> Meetings and start capturing a new recording shortcut.
+        let _ = cx.update(|cx| {
+            cx.update_window(main_window, |_, window, cx| {
+                app.update(cx, |app, cx| {
+                    app.open_product(crate::contracts::ProductRoute::Settings, window, cx);
+                    if let Some(product) = &app.product {
+                        product.update(cx, |product, cx| {
+                            product.navigate_section("meetings", cx);
+                            product.start_recording_shortcut_capture(cx);
+                        });
+                    }
+                });
+            })
+        });
+        wait_until(cx, |_| backend.last().as_deref() == Some(&[]));
+        cx.read(|cx| {
+            assert!(recording_status.read(cx).capturing_shortcut);
+            assert!(dictation_status.read(cx).capturing_shortcut);
+            let product = app.read(cx).product.as_ref().unwrap().read(cx);
+            assert_eq!(product.active_section(), "meetings");
+            assert!(product.is_capturing_shortcut(cx));
+        });
+
+        // Hiding the main window (tray Hide / close-to-hide) must exit shortcut capture,
+        // resume global shortcuts, and preserve the open Settings section.
+        let _ = cx.update(|cx| {
+            cx.update_window(main_window, |_, window, cx| {
+                app.update(cx, |app, cx| {
+                    app.native_event(NativeEvent::Action(TrayAction::Hide), window, cx);
+                });
+            })
+        });
+        wait_until(cx, |_| {
+            backend.last().as_deref()
+                == Some(&[("record".to_owned(), "Control+Alt+KeyR".to_owned())])
+        });
+        cx.read(|cx| {
+            assert!(!recording_status.read(cx).capturing_shortcut);
+            assert!(!dictation_status.read(cx).capturing_shortcut);
+            let product = app.read(cx).product.as_ref().unwrap().read(cx);
+            assert_eq!(product.active_section(), "meetings");
+            assert!(!product.is_capturing_shortcut(cx));
+        });
+
+        drop(spy_controller);
+        let _ =
+            cx.update(|cx| cx.update_window(main_window, |_, window, _| window.remove_window()));
+        let _ = futures::executor::block_on(runtime.shutdown());
     }
 }

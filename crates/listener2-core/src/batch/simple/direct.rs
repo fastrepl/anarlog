@@ -12,7 +12,7 @@ use owhisper_client::{
     SmallestAIAdapter, SonioxAdapter, SpeechmaticsAdapter, TogetherAdapter, WisprFlowAdapter,
     XaiAdapter, ZaiAdapter,
 };
-use owhisper_interface::batch::{Alternatives, Channel, Response, Results, Word};
+use owhisper_interface::batch::{Alternatives, Channel, Response, Results};
 use tracing::Instrument;
 
 use super::super::upload::{audio_duration, segment_plan, split_batch_upload};
@@ -344,17 +344,11 @@ pub(super) async fn run_channel_split_batch<A: BatchSttAdapter>(
     })
 }
 
-const BLEED_MAX_START_DELTA_SECS: f64 = 1.0;
-const BLEED_OVERLAP_TOLERANCE_SECS: f64 = 0.75;
-const BLEED_MAX_GAP_SECS: f64 = 1.0;
-const BLEED_MIN_MATCHED_WORDS: usize = 2;
-
 /// Combines per-channel responses into one multichannel response. Every word
 /// is moved onto its recorded channel; providers report channel 0 (or the
 /// mixed-capture channel for diarized words) because each upload was mono.
-/// When a stereo recording's remote channel bleeds into the room microphone,
-/// confirmed duplicate sequences on channel 0 are suppressed while distinct
-/// simultaneous speech is preserved.
+/// Cross-channel speaker bleed is suppressed uniformly in `run_batch_inner` so
+/// every multichannel provider runs the same single pass.
 pub(super) fn merge_channel_responses(responses: Vec<Response>) -> Response {
     let mut metadata = serde_json::Value::Null;
     let mut channels = Vec::with_capacity(responses.len());
@@ -389,10 +383,6 @@ pub(super) fn merge_channel_responses(responses: Vec<Response>) -> Response {
         });
     }
 
-    if channels.len() == 2 {
-        suppress_cross_channel_bleed(&mut channels);
-    }
-
     if !metadata.is_object() {
         metadata = serde_json::json!({});
     }
@@ -402,185 +392,6 @@ pub(super) fn merge_channel_responses(responses: Vec<Response>) -> Response {
         metadata,
         results: Results { channels },
     }
-}
-
-fn normalize_bleed_token(word: &Word) -> String {
-    let text = if word.word.trim().is_empty() {
-        word.punctuated_word.as_deref().unwrap_or("")
-    } else {
-        word.word.as_str()
-    };
-    text.chars()
-        .filter(|ch| ch.is_alphanumeric())
-        .flat_map(char::to_lowercase)
-        .collect()
-}
-
-fn words_time_aligned(mic: &Word, remote: &Word) -> bool {
-    let mic_end = mic.end.max(mic.start);
-    let remote_end = remote.end.max(remote.start);
-    (mic.start - remote.start).abs() <= BLEED_MAX_START_DELTA_SECS
-        && mic.start <= remote_end + BLEED_OVERLAP_TOLERANCE_SECS
-        && remote.start <= mic_end + BLEED_OVERLAP_TOLERANCE_SECS
-}
-
-fn word_midpoint(word: &Word) -> f64 {
-    0.5 * (word.start + word.end.max(word.start))
-}
-
-fn word_time_delta(mic: &Word, remote: &Word) -> f64 {
-    (word_midpoint(mic) - word_midpoint(remote)).abs()
-}
-
-/// Suppresses remote call audio that leaked through speakers into the direct
-/// microphone (channel 0) and was transcribed identically alongside channel 1.
-/// Requires a time-aligned monotonic run of at least two matching words so
-/// independent single-word backchannels and distinct overlapping speech stay
-/// intact.
-fn suppress_cross_channel_bleed(channels: &mut [Channel]) {
-    let [mic_channel, remote_channel] = channels else {
-        return;
-    };
-    let (Some(mic_alt), Some(remote_alt)) = (
-        mic_channel.alternatives.first_mut(),
-        remote_channel.alternatives.first(),
-    ) else {
-        return;
-    };
-    if mic_alt.words.is_empty() || remote_alt.words.is_empty() {
-        return;
-    }
-
-    let mic_words = &mic_alt.words;
-    let remote_words = &remote_alt.words;
-    let mic_norm: Vec<String> = mic_words.iter().map(normalize_bleed_token).collect();
-    let remote_norm: Vec<String> = remote_words.iter().map(normalize_bleed_token).collect();
-
-    // Find the longest monotonic 1-to-1 sequence of time-aligned identical
-    // tokens (patience-sorting LIS on remote index).
-    let mut pairs: Vec<(usize, usize)> = Vec::new();
-    let mut prev: Vec<Option<usize>> = Vec::new();
-    let mut tails: Vec<usize> = Vec::new();
-
-    let mut remote_lo = 0usize;
-    for (mi, mic_word) in mic_words.iter().enumerate() {
-        if mic_norm[mi].is_empty() {
-            continue;
-        }
-        let window_start = mic_word.start - BLEED_MAX_START_DELTA_SECS;
-        while remote_lo < remote_words.len() && remote_words[remote_lo].start < window_start {
-            remote_lo += 1;
-        }
-        let mut matching_ris = Vec::new();
-        for ri in remote_lo..remote_words.len() {
-            if remote_words[ri].start > mic_word.start + BLEED_MAX_START_DELTA_SECS {
-                break;
-            }
-            if !remote_norm[ri].is_empty()
-                && mic_norm[mi] == remote_norm[ri]
-                && words_time_aligned(mic_word, &remote_words[ri])
-            {
-                matching_ris.push(ri);
-            }
-        }
-        for ri in matching_ris.into_iter().rev() {
-            let pos = tails.partition_point(|&pair_idx| pairs[pair_idx].1 < ri);
-            // When two microphone words compete for the same remote word at the
-            // same run length, keep the pairing with tighter midpoint timing so
-            // a closer echo is suppressed instead of an immediate human repeat.
-            if let Some(&existing_idx) = tails.get(pos) {
-                let (existing_mi, existing_ri) = pairs[existing_idx];
-                let new_delta = word_time_delta(mic_word, &remote_words[ri]);
-                let existing_delta =
-                    word_time_delta(&mic_words[existing_mi], &remote_words[existing_ri]);
-                if existing_ri == ri
-                    && new_delta.partial_cmp(&existing_delta) != Some(std::cmp::Ordering::Less)
-                {
-                    continue;
-                }
-            }
-            let parent = pos.checked_sub(1).map(|idx| tails[idx]);
-            let pair_idx = pairs.len();
-            pairs.push((mi, ri));
-            prev.push(parent);
-            if pos == tails.len() {
-                tails.push(pair_idx);
-            } else {
-                tails[pos] = pair_idx;
-            }
-        }
-    }
-
-    if tails.len() < BLEED_MIN_MATCHED_WORDS {
-        return;
-    }
-
-    let mut matched = Vec::with_capacity(tails.len());
-    let mut cursor = tails.last().copied();
-    while let Some(pair_idx) = cursor {
-        matched.push(pairs[pair_idx]);
-        cursor = prev[pair_idx];
-    }
-    matched.reverse();
-
-    let mut suppress = vec![false; mic_words.len()];
-    let mut run_start = 0usize;
-    while run_start < matched.len() {
-        let mut run_end = run_start + 1;
-        while run_end < matched.len() {
-            let (prev_mi, prev_ri) = matched[run_end - 1];
-            let (next_mi, next_ri) = matched[run_end];
-            let prev_end = mic_words[prev_mi].end.max(mic_words[prev_mi].start);
-            let gap = mic_words[next_mi].start - prev_end;
-            // Only exact contiguous lexical duplicate runs (allowing standalone
-            // punctuation tokens between matched words) qualify as bleed.
-            let mic_contiguous = ((prev_mi + 1)..next_mi).all(|idx| mic_norm[idx].is_empty());
-            let remote_contiguous = ((prev_ri + 1)..next_ri).all(|idx| remote_norm[idx].is_empty());
-            if mic_contiguous && remote_contiguous && gap <= BLEED_MAX_GAP_SECS {
-                run_end += 1;
-            } else {
-                break;
-            }
-        }
-
-        let run = &matched[run_start..run_end];
-        if run.len() >= BLEED_MIN_MATCHED_WORDS {
-            for &(mi, _) in run {
-                suppress[mi] = true;
-            }
-            for pair in run.windows(2) {
-                let (prev_mi, _) = pair[0];
-                let (next_mi, _) = pair[1];
-                for mid_mi in (prev_mi + 1)..next_mi {
-                    if mic_norm[mid_mi].is_empty() {
-                        suppress[mid_mi] = true;
-                    }
-                }
-            }
-        }
-
-        run_start = run_end;
-    }
-
-    if !suppress.iter().any(|&flag| flag) {
-        return;
-    }
-
-    let mut index = 0usize;
-    mic_alt.words.retain(|_| {
-        let keep = !suppress[index];
-        index += 1;
-        keep
-    });
-    // Rebuild transcript text from surviving words so downstream fallback
-    // tokenization never resurrects suppressed bleed when channel 0 empties.
-    mic_alt.transcript = mic_alt
-        .words
-        .iter()
-        .map(|word| word.punctuated_word.as_deref().unwrap_or(&word.word).trim())
-        .filter(|text| !text.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ");
 }
 
 async fn run_segmented_batch<A: BatchSttAdapter>(

@@ -21,6 +21,7 @@ use owhisper_client::Provider;
 use self::coordinator::{CoordinatorAction, SplitCoordinator, SplitEvent};
 use self::io::{GatedUpstream, relay_client_to_upstreams, relay_upstream_to_events};
 use self::payload::{FinalizeMode, rewrite_split_response};
+use super::append_anarlog_user_agent;
 use super::types::{
     ClientBinaryMessageMapper, ClientMessageFilter, InitialMessage, OnCloseCallback,
     ResponseTransformer, ShutdownSignal, StartupFailoverMode, StartupFailoverState,
@@ -110,6 +111,7 @@ impl ChannelSplitProxy {
             .clone()
             .into_client_request()
             .map_err(|error| crate::ProxyError::InvalidRequest(error.to_string()))?;
+        append_anarlog_user_agent(req.headers_mut());
         anlg_observability::inject_current_trace_context(req.headers_mut());
 
         let result = tokio::time::timeout(timeout, connect_async(req)).await;

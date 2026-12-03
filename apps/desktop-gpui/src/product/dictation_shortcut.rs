@@ -86,6 +86,9 @@ fn code(key: &str) -> Option<String> {
 
 /// The key caps shown for a stored shortcut.
 pub fn labels(shortcut: &str) -> Vec<String> {
+    if shortcut.trim().is_empty() {
+        return Vec::new();
+    }
     let mac = cfg!(target_os = "macos");
     shortcut
         .split('+')
@@ -117,6 +120,13 @@ pub fn labels(shortcut: &str) -> Vec<String> {
                         "⌘"
                     } else {
                         "Super"
+                    }
+                }
+                "CommandOrControl" => {
+                    if mac {
+                        "⌘"
+                    } else {
+                        "Ctrl"
                     }
                 }
                 "Fn" => crate::i18n::t_static(crate::i18n::active_locale(), "Fn / Globe"),
@@ -229,6 +239,15 @@ mod tests {
         assert!(crate::dictation::shortcut::validate("Shift+Super+Space").is_ok());
         assert!(crate::dictation::shortcut::validate("not-a-shortcut").is_err());
         assert_eq!(labels("Control+Alt+KeyD")[2], "D");
+        assert!(labels("").is_empty());
+        assert_eq!(
+            labels("CommandOrControl+Shift+KeyR"),
+            if cfg!(target_os = "macos") {
+                vec!["⌘", "⇧", "R"]
+            } else {
+                vec!["Ctrl", "Shift", "R"]
+            }
+        );
         assert_eq!(portal_labels("Meta+Shift+D"), vec!["Super", "Shift", "D"]);
         assert_eq!(
             portal_labels("<Control><Alt>space"),
