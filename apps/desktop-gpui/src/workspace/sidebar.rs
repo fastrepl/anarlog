@@ -1,15 +1,20 @@
 //! Sidebar chrome ported from `main/sidebar-timeline-chrome.tsx` and
-//! `sidebar/note-filter-menu.tsx`: the timeline header row (toggle, search, new note and the
-//! sort menu) and the toggle that stays visible while the sidebar is collapsed.
+//! `sidebar/note-filter-menu.tsx`: the timeline header row (toggle, search and the sort menu),
+//! the Home / Start recording / New note / Chat entries above the timeline, the Settings entry
+//! at the bottom, and the toggle that stays visible while the sidebar is collapsed.
 
 use gpui::{
     AnyElement, Context, KeyDownEvent, Window, anchored, deferred, div, prelude::*, px, svg,
 };
 
 use super::{
-    shell::WorkspaceView,
+    navigation::Route,
+    shell::{Navigate, WorkspaceView},
     timeline::{Grouping, Ordering, View},
 };
+use crate::chat::state::ChatEvent;
+use crate::contracts::{MeetingIntent, WorkspaceEvent};
+use crate::i18n::LocalizedText;
 use crate::ui::a11y::Accessible;
 use crate::ui::theme::{Theme, radius, theme};
 
@@ -130,6 +135,49 @@ fn chrome_button(
         )
 }
 
+/// A sidebar entry (icon and label) sized like the timeline's rows.
+fn nav_item(
+    id: &'static str,
+    icon: &'static str,
+    label: LocalizedText,
+    active: bool,
+    colors: Theme,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .group(id)
+        .a11y_button(label.text)
+        .a11y_language(label.locale)
+        .w_full()
+        .h(px(32.))
+        .px_3()
+        .rounded(radius::MD)
+        .flex()
+        .items_center()
+        .gap_2()
+        .text_sm()
+        .line_height(px(20.))
+        .text_color(colors.foreground)
+        .cursor_pointer()
+        .when(active, |item| item.bg(colors.accent))
+        .when(!active, |item| {
+            item.hover(|style| style.bg(colors.accent.opacity(0.5)))
+        })
+        .child(
+            svg()
+                .path(icon)
+                .size(px(16.))
+                .flex_shrink_0()
+                .text_color(if active {
+                    colors.foreground
+                } else {
+                    colors.muted_foreground
+                })
+                .group_hover(id, |style| style.text_color(colors.foreground)),
+        )
+        .child(div().flex_1().min_w_0().truncate().child(label.text))
+}
+
 fn menu_item(
     id: impl Into<gpui::ElementId>,
     highlighted: bool,
@@ -181,12 +229,6 @@ impl WorkspaceView {
         let filtered = view != View::default();
         let hide_sidebar = crate::i18n::t_resolved("Hide sidebar", cx);
         let search = crate::i18n::t_resolved("Search", cx);
-        let new_note = crate::i18n::t_resolved("New Note", cx);
-        let new_note_label = if new_note.locale == crate::i18n::SOURCE_LOCALE {
-            "New note"
-        } else {
-            new_note.text
-        };
         let sort_notes = crate::i18n::t_resolved("Sort notes", cx);
         div()
             .min_h(px(36.))
@@ -221,12 +263,6 @@ impl WorkspaceView {
                             ),
                     )
                     .child(
-                        chrome_button("new-note", "NoteEditIcon.svg", 15., false, colors)
-                            .a11y_button(new_note_label)
-                            .a11y_language(new_note.locale)
-                            .on_click(cx.listener(|this, _, _, cx| this.create(false, cx))),
-                    )
-                    .child(
                         chrome_button(
                             "sort-notes",
                             if filtered {
@@ -259,6 +295,129 @@ impl WorkspaceView {
                         }),
                     ),
             )
+    }
+
+    /// The Home / Start recording / New note / Chat entries above the timeline.
+    pub(super) fn sidebar_nav(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
+        let colors = theme(window);
+        let home = self.current_route() == Route::Empty;
+        let chat = self.chat.read(cx).is_open();
+        let new_note = crate::i18n::t_resolved("New Note", cx);
+        let new_note = if new_note.locale == crate::i18n::SOURCE_LOCALE {
+            LocalizedText {
+                text: "New note",
+                ..new_note
+            }
+        } else {
+            new_note
+        };
+        let new_note_keys = if cfg!(target_os = "macos") {
+            "⌘N"
+        } else {
+            "Ctrl N"
+        };
+        let record = if self.recording.is_empty() {
+            nav_item(
+                "sidebar-record",
+                "editor/Mic01Icon.svg",
+                crate::i18n::t_resolved("Start recording", cx),
+                false,
+                colors,
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.create(true, cx)))
+        } else {
+            nav_item(
+                "sidebar-record",
+                "meeting/SquareIcon.svg",
+                crate::i18n::t_resolved("Stop recording", cx),
+                false,
+                colors,
+            )
+            .on_click(
+                cx.listener(|_, _, _, cx| cx.emit(WorkspaceEvent::Meeting(MeetingIntent::Stop))),
+            )
+        };
+        div()
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            // Separates the entries from the timeline's first date heading.
+            .pb_4()
+            .child(
+                nav_item(
+                    "sidebar-home",
+                    "catalog/House01Icon.svg",
+                    crate::i18n::t_resolved("Home", cx),
+                    home,
+                    colors,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.go_home(cx))),
+            )
+            .child(record)
+            .child(
+                nav_item("new-note", "NoteEditIcon.svg", new_note, false, colors)
+                    .aria_keyshortcuts(new_note_keys)
+                    .on_click(cx.listener(|this, _, _, cx| this.create(false, cx)))
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_xs()
+                            .text_color(colors.muted_foreground)
+                            .child(new_note_keys),
+                    ),
+            )
+            .child(
+                nav_item(
+                    "sidebar-chat",
+                    "chat/MessageCircleIcon.svg",
+                    crate::i18n::t_resolved("Chat", cx),
+                    chat,
+                    colors,
+                )
+                .on_click(cx.listener(|this, _, window, cx| {
+                    if !this.chat.read(cx).is_open() {
+                        this.chat
+                            .update(cx, |chat, cx| chat.event(ChatEvent::Open, window, cx));
+                    }
+                })),
+            )
+    }
+
+    /// The Settings entry pinned to the bottom of the sidebar, the same page ⌘, opens.
+    pub(super) fn sidebar_footer(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
+        let colors = theme(window);
+        div()
+            .flex_shrink_0()
+            .py_1()
+            .border_t_1()
+            .border_color(colors.border)
+            .child(
+                nav_item(
+                    "sidebar-settings",
+                    "catalog/Settings02Icon.svg",
+                    crate::i18n::t_resolved("Settings", cx),
+                    false,
+                    colors,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.navigate(Navigate::Open(Route::settings("app"), false), cx)
+                })),
+            )
+    }
+
+    /// Shows the home tab, reusing an open one.
+    fn go_home(&mut self, cx: &mut Context<Self>) {
+        let open = self
+            .navigation
+            .tabs
+            .iter()
+            .find(|tab| tab.route == Route::Empty)
+            .map(|tab| tab.slot);
+        match open {
+            Some(slot) => self.navigate(Navigate::Select(slot), cx),
+            None => self.navigate(Navigate::Open(Route::Empty, false), cx),
+        }
     }
 
     fn sort_menu(

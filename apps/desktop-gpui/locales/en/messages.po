@@ -2968,6 +2968,10 @@ msgstr "History"
 msgid "History {0}/{1}"
 msgstr "History {0}/{1}"
 
+#: src/workspace/sidebar.rs
+msgid "Home"
+msgstr "Home"
+
 #: src/settings/stats/index.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Hours transcribed"
@@ -4139,6 +4143,10 @@ msgstr "note"
 #: src/lock/screen.tsx
 msgid "Note is Locked"
 msgstr "Note is Locked"
+
+#: src/workspace/library.rs
+msgid "Note title"
+msgstr "Note title"
 
 #: src/settings/appearance/app-icon.tsx
 msgid "Notepad"
@@ -5913,6 +5921,10 @@ msgstr "Stop auto-add"
 #: src/sidebar/timeline/item.tsx
 msgid "Stop listening"
 msgstr "Stop listening"
+
+#: src/workspace/sidebar.rs
+msgid "Stop recording"
+msgstr "Stop recording"
 
 #: src/chat/components/input/index.tsx
 msgid "Stop response"

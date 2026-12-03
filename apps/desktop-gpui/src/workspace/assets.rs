@@ -5,6 +5,8 @@ use gpui::{AssetSource, SharedString};
 pub struct Assets;
 
 const ICONS: &[(&str, &[u8])] = &[
+    // `apps/web/public/logo.svg`, filled with `currentColor` to follow the theme.
+    ("AnarlogLogo", include_bytes!("icons/AnarlogLogo.svg")),
     (
         "ArrowLeft02Icon",
         include_bytes!("icons/ArrowLeft02Icon.svg"),

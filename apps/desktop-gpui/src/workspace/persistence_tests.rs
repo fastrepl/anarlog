@@ -1242,6 +1242,43 @@ fn selecting_a_template_for_a_note_keeps_its_memo() {
     });
 }
 
+/// The timeline renames a note it does not have open; a write that moved the note's row since
+/// the timeline loaded it (a live recording, a rename elsewhere) must not make it a conflict.
+#[test]
+fn renaming_a_note_by_id_applies_over_a_newer_stored_row() {
+    block_on(async {
+        let (_directory, runtime) = start().await;
+        let open = runtime
+            .create_note("Quarterly roadmap review".into())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        let id = open.summary.id.clone();
+        runtime
+            .rename_session(desktop_runtime::RenameSession {
+                base: open.summary,
+                title: "Renamed elsewhere".into(),
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        let renamed = notes::rename(&runtime, id.clone(), "  Roadmap review  ".into())
+            .await
+            .unwrap();
+        assert_eq!(renamed.summary.title.as_ref(), "Roadmap review");
+        let stored = execute(
+            &runtime,
+            "SELECT title FROM sessions WHERE id=?",
+            vec![json!(id.0)],
+        )
+        .await;
+        assert_eq!(stored[0]["title"], "Roadmap review");
+        runtime.shutdown().await.unwrap();
+    });
+}
+
 #[test]
 fn folders_and_note_commands_move_nested_paths_and_soft_delete_related_rows() {
     block_on(async {

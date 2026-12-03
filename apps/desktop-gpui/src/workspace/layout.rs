@@ -250,6 +250,7 @@ impl Render for WorkspaceView {
                 .flex_col()
                 .gap_1()
                 .child(self.sidebar_header(window, cx))
+                .child(self.sidebar_nav(window, cx))
                 .child(
                     div()
                         .flex_1()
@@ -257,6 +258,7 @@ impl Render for WorkspaceView {
                         .w_full()
                         .child(self.library.clone()),
                 )
+                .child(self.sidebar_footer(window, cx))
         };
         let surface = div()
             .flex_1()
@@ -313,6 +315,14 @@ impl Render for WorkspaceView {
                                 .flex_col()
                                 .items_center()
                                 .justify_center()
+                                .child(
+                                    gpui::svg()
+                                        .path("workspace/AnarlogLogo.svg")
+                                        .w(px(180.))
+                                        .h(px(50.))
+                                        .mb(px(40.))
+                                        .text_color(colors.foreground),
+                                )
                                 .child(
                                     div()
                                         .min_w(px(280.))

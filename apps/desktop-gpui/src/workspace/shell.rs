@@ -577,6 +577,7 @@ impl WorkspaceView {
                 })
                 .detach();
             }
+            OpenNote::Rename(id, title) => self.rename_note(id.clone(), title.clone(), cx),
             OpenNote::Delete(ids) => self.delete_notes(ids, false, cx),
             OpenNote::DeleteSelected(ids) => self.request_delete_selected(ids.clone(), cx),
             OpenNote::Move {
@@ -765,6 +766,35 @@ impl WorkspaceView {
         {
             self.titles.remove(&oldest);
         }
+    }
+
+    /// The timeline's Rename. The open note renames through its header; any other note is
+    /// renamed against its stored row.
+    fn rename_note(&mut self, id: SessionId, title: Arc<str>, cx: &mut Context<Self>) {
+        if self.note.read(cx).session_id() == Some(&id) {
+            self.note.update(cx, |note, cx| note.rename_to(title, cx));
+            return;
+        }
+        let runtime = self.runtime.clone();
+        cx.spawn(async move |this, cx| {
+            let result = super::notes::rename(&runtime, id.clone(), title).await;
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(session) => {
+                    this.cache_title(id.clone(), session.summary.title.clone());
+                    this.reload(cx);
+                    // Like the header's rename, a shared note republishes its new title.
+                    if let Some(cloud) = cx.try_global::<crate::product::sharing::SharingCloud>() {
+                        cloud.0.schedule_managed_share_auto_publish(
+                            id,
+                            std::time::Duration::from_millis(1000),
+                        );
+                    }
+                    cx.notify();
+                }
+                Err(error) => this.set_status(format!("Could not rename note: {error}"), cx),
+            });
+        })
+        .detach();
     }
 
     pub fn open_session(&mut self, id: SessionId, cx: &mut Context<Self>) {

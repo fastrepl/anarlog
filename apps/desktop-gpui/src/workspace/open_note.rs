@@ -1847,6 +1847,14 @@ impl NoteView {
             && (self.details.event_ended || self.details.has_transcript || self.audio.is_some())
     }
 
+    /// A rename from outside the header, such as the timeline's, saved through the header's
+    /// title so a draft, conflict handling and sharing follow-ups stay in one place.
+    pub(crate) fn rename_to(&mut self, title: Arc<str>, cx: &mut Context<Self>) {
+        self.title
+            .update(cx, |input, cx| input.set_text(title.to_string(), cx));
+        self.rename(cx);
+    }
+
     pub(crate) fn rename(&mut self, cx: &mut Context<Self>) {
         if self.busy {
             self.rename_pending = true;

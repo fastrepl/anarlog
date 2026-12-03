@@ -62,7 +62,16 @@ fn note_editor_and_title_expose_their_text_and_caret() {
 fn sidebar_names_its_controls_and_lists_the_timeline() {
     let app = Harness::start();
     let tree = app.tree();
-    for name in ["Hide sidebar", "Search", "New note", "Sort notes"] {
+    for name in [
+        "Hide sidebar",
+        "Search",
+        "Sort notes",
+        "Home",
+        "Start recording",
+        "New note",
+        "Chat",
+        "Settings",
+    ] {
         assert!(tree.find(Role::Button, name).clickable(), "{name}");
     }
     let timeline = tree.find(Role::List, "Timeline");

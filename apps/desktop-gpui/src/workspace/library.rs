@@ -5,8 +5,9 @@ use chrono::{Datelike, Utc};
 use chrono_tz::Tz;
 use desktop_runtime::{LibraryPage, SessionId};
 use gpui::{
-    Context, EventEmitter, FocusHandle, Hsla, ListAlignment, ListOffset, ListState, Pixels, Render,
-    Window, div, linear_color_stop, linear_gradient, list, prelude::*, px, rgb, svg,
+    Context, Entity, EventEmitter, FocusHandle, Focusable, Hsla, ListAlignment, ListOffset,
+    ListState, Pixels, Render, Subscription, Window, div, linear_color_stop, linear_gradient, list,
+    prelude::*, px, rgb, svg,
 };
 
 pub(super) use super::timeline::folder_label;
@@ -17,9 +18,12 @@ use crate::meeting::{
     live::{LiveState, SessionMode},
     widgets::{dancing_sticks, spinner as spinner_icon},
 };
+use crate::ui::input::{InputEvent, TextInput};
 use crate::ui::theme::{Theme, monospace_font, radius, theme};
 
 const HEADING_HEIGHT: f32 = 28.;
+/// Space above every date heading after the first, separating it from the previous day's notes.
+const HEADING_GAP: f32 = 14.;
 const NOTE_ROW_HEIGHT: f32 = 54.;
 /// More new rows than this replace the list with height estimates instead of splicing them in.
 const BULK_ROWS: usize = 64;
@@ -50,7 +54,15 @@ pub struct LibraryView {
     /// selected-row ref.
     reveal_active: bool,
     now_hovered: bool,
+    /// The row whose title is being edited from the context menu's Rename.
+    renaming: Option<Renaming>,
     _locale_subscription: gpui::Subscription,
+}
+
+struct Renaming {
+    id: SessionId,
+    input: Entity<TextInput>,
+    _subscriptions: [Subscription; 2],
 }
 
 #[derive(Clone)]
@@ -81,6 +93,7 @@ impl NoteMenu {
             )]
         } else {
             vec![
+                crate::i18n::t("Rename", cx).to_owned(),
                 crate::i18n::t("Open in New Window", cx).to_owned(),
                 if cfg!(target_os = "macos") {
                     crate::i18n::t("Show in Finder", cx)
@@ -102,6 +115,8 @@ pub enum OpenNote {
     Current(SessionId),
     Window(SessionId),
     Reveal(SessionId),
+    /// The timeline's inline rename, with the new title.
+    Rename(SessionId, Arc<str>),
     /// Deletes at once with an Undo toast.
     Delete(Arc<[SessionId]>),
     /// A multi-selection's delete, which asks first.
@@ -231,6 +246,7 @@ impl LibraryView {
             centring: None,
             reveal_active: false,
             now_hovered: false,
+            renaming: None,
             _locale_subscription: locale_subscription,
         }
     }
@@ -426,7 +442,7 @@ impl LibraryView {
         }
     }
 
-    fn menu_action(&mut self, index: usize, cx: &mut Context<Self>) {
+    fn menu_action(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(menu) = self.menu.take() else {
             return;
         };
@@ -439,15 +455,70 @@ impl LibraryView {
             }
         } else if !menu.ids.is_empty() {
             match (menu.bulk, index) {
-                (false, 0) => cx.emit(OpenNote::Window(menu.ids[0].clone())),
-                (false, 1) => cx.emit(OpenNote::Reveal(menu.ids[0].clone())),
-                (false, 2) if menu.lock.is_some() => {
+                (false, 0) => self.start_rename(menu.ids[0].clone(), window, cx),
+                (false, 1) => cx.emit(OpenNote::Window(menu.ids[0].clone())),
+                (false, 2) => cx.emit(OpenNote::Reveal(menu.ids[0].clone())),
+                (false, 3) if menu.lock.is_some() => {
                     super::note_lock::toggle_from_menu(menu.ids[0].clone(), cx)
                 }
-                (false, 2 | 3) => cx.emit(OpenNote::Delete(menu.ids)),
+                (false, 3 | 4) => cx.emit(OpenNote::Delete(menu.ids)),
                 (true, 0) => cx.emit(OpenNote::DeleteSelected(menu.ids)),
                 _ => {}
             }
+        }
+        cx.notify();
+    }
+
+    /// Swaps the row's title for a field holding it; Enter or leaving the field saves, Escape
+    /// cancels.
+    fn start_rename(&mut self, id: SessionId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(title) = self
+            .page
+            .items
+            .iter()
+            .find(|item| item.id == id)
+            .map(|item| item.title.to_string())
+        else {
+            return;
+        };
+        let input = cx.new(|cx| {
+            let mut input = TextInput::new(crate::i18n::t("Untitled", cx), cx)
+                .inline()
+                .label(crate::i18n::t("Note title", cx));
+            input.set_text(title, cx);
+            input.select_all(cx);
+            input
+        });
+        let submit = cx.subscribe_in(&input, window, |this, _, event, window, cx| {
+            if matches!(event, InputEvent::Submitted) {
+                this.commit_rename(cx);
+                this.focus.focus(window, cx);
+            }
+        });
+        let blur = cx.on_blur(&input.focus_handle(cx), window, |this, _, cx| {
+            this.commit_rename(cx)
+        });
+        input.focus_handle(cx).focus(window, cx);
+        self.renaming = Some(Renaming {
+            id,
+            input,
+            _subscriptions: [submit, blur],
+        });
+        cx.notify();
+    }
+
+    fn commit_rename(&mut self, cx: &mut Context<Self>) {
+        let Some(renaming) = self.renaming.take() else {
+            return;
+        };
+        let title = renaming.input.read(cx).buffer.text.trim().to_owned();
+        let unchanged = self
+            .page
+            .items
+            .iter()
+            .any(|item| item.id == renaming.id && *item.title == *title);
+        if !title.is_empty() && !unchanged {
+            cx.emit(OpenNote::Rename(renaming.id, title.into()));
         }
         cx.notify();
     }
@@ -541,6 +612,10 @@ impl LibraryView {
             None => div().into_any_element(),
             Some(Row::TopSpacer) => div().h(px(36.)).into_any_element(),
             Some(Row::Heading { label, locale }) => heading(label.clone(), colors)
+                .when(
+                    row > 0 && self.timeline.heading_for(row - 1).is_some(),
+                    |view| view.h(px(HEADING_HEIGHT + HEADING_GAP)).pt(px(HEADING_GAP)),
+                )
                 .id(("timeline-heading", row))
                 .a11y_heading(gpui::SharedString::from(label), 3)
                 .when_some(locale, |heading, locale| heading.a11y_language(locale))
@@ -758,14 +833,12 @@ impl LibraryView {
         .collect::<Vec<_>>()
         .join(", ");
         let cursor = session.is_some() && self.selection.cursor == session;
-        // Shipping's stylesheet never generates the item's `bg-destructive/8`, `bg-destructive/20`
-        // and `text-destructive-foreground/65` classes, so upcoming items have no tint or gauge
-        // track and live metadata stays full white. Match what ships.
-        let secondary = if live {
-            colors.destructive_foreground
-        } else {
-            colors.muted_foreground
-        };
+        let secondary = colors.muted_foreground;
+        let renaming = self
+            .renaming
+            .as_ref()
+            .filter(|renaming| session.as_ref() == Some(&renaming.id))
+            .map(|renaming| renaming.input.clone());
         let content = div()
             .id(id)
             .a11y_row(label, selected)
@@ -784,15 +857,9 @@ impl LibraryView {
             .cursor_pointer()
             .rounded(radius::LG)
             .overflow_hidden()
-            .when(!selected && !live, |view| {
-                view.hover(|style| style.bg(colors.accent.opacity(0.5)))
-            })
-            .when(selected, |view| view.bg(colors.accent))
-            .when(live, |view| {
-                view.bg(colors.destructive)
-                    .text_color(colors.destructive_foreground)
-                    .hover(|style| style.bg(colors.destructive.opacity(0.9)))
-            })
+            // Selection and recording show without a fill: the selected title is semibold and a
+            // recording keeps its red level meter.
+            .hover(|style| style.bg(colors.accent.opacity(0.5)))
             .when(muted && !live && upcoming.is_none(), |view| {
                 view.opacity(0.65)
             })
@@ -910,17 +977,34 @@ impl LibraryView {
                         .child(div().min_w_0().truncate().child(folder)),
                 )
             })
-            .child(
-                div()
+            .child(match renaming {
+                Some(input) => div()
+                    .h(px(20.))
+                    .px_1()
+                    .ml(px(-5.))
+                    .flex()
+                    .items_center()
+                    .rounded(radius::SM)
+                    .border_1()
+                    .border_color(colors.ring)
+                    .bg(colors.background)
+                    .text_sm()
+                    .line_height(px(20.))
+                    .text_color(colors.foreground)
+                    .child(input),
+                None => div()
                     .text_sm()
                     .line_height(px(20.))
                     .truncate()
+                    .when(selected, |view| {
+                        view.font_weight(gpui::FontWeight::SEMIBOLD)
+                    })
                     .child(if title.is_empty() {
                         crate::i18n::t_shared("Untitled", cx)
                     } else {
                         gpui::SharedString::from(title)
                     }),
-            )
+            })
             .when(!time.is_empty(), |view| {
                 view.child(
                     div()
@@ -980,7 +1064,7 @@ impl LibraryView {
                 )
             })
             .when(live, |view| {
-                let white = gpui::white();
+                let meter = colors.destructive;
                 let stop_listening = crate::i18n::t_resolved("Stop listening", cx);
                 view.child(
                     div()
@@ -1000,8 +1084,8 @@ impl LibraryView {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .text_color(white.opacity(0.8))
-                                .hover(|style| style.bg(white.opacity(0.15)).text_color(white))
+                                .text_color(meter)
+                                .hover(|style| style.bg(colors.accent))
                                 .cursor_pointer()
                                 .on_click(cx.listener(|_, _, _, cx| {
                                     cx.stop_propagation();
@@ -1013,7 +1097,7 @@ impl LibraryView {
                                         .child(dancing_sticks(
                                             "sidebar-live",
                                             amplitude,
-                                            white.opacity(0.8),
+                                            meter,
                                             (13., 14.),
                                             (2., 2.),
                                         )),
@@ -1027,7 +1111,7 @@ impl LibraryView {
                                             svg()
                                                 .path("meeting/SquareIcon.svg")
                                                 .size(px(10.))
-                                                .text_color(white),
+                                                .text_color(meter),
                                         ),
                                 ),
                         ),
@@ -1197,10 +1281,17 @@ impl LibraryView {
             return None;
         }
         let viewport = self.scroll.viewport_bounds();
+        // The next bucket pushes this one out when its label, below the heading gap, arrives.
         let shift = end
-            .and_then(|end| self.scroll.bounds_for_item(end))
-            .map_or(px(0.), |bounds| {
-                (bounds.top() - viewport.top() - px(HEADING_HEIGHT)).min(px(0.))
+            .and_then(|end| {
+                let gap = match self.timeline.rows.get(end) {
+                    Some(Row::Heading { .. }) => HEADING_GAP,
+                    _ => 0.,
+                };
+                Some(self.scroll.bounds_for_item(end)?.top() + px(gap))
+            })
+            .map_or(px(0.), |top| {
+                (top - viewport.top() - px(HEADING_HEIGHT)).min(px(0.))
             });
         Some(
             div().absolute().inset_0().overflow_hidden().child(
@@ -1219,12 +1310,14 @@ fn heading(label: Arc<str>, colors: Theme) -> gpui::Div {
     div()
         .h(px(HEADING_HEIGHT))
         .pr_1()
-        .pb_1()
+        .pb(px(6.))
         .pl_3()
+        .flex()
+        .items_end()
         .bg(colors.background)
-        .text_color(colors.foreground)
-        .text_base()
-        .line_height(px(24.))
+        .text_color(colors.muted_foreground)
+        .text_size(px(14.))
+        .line_height(px(18.))
         .font_weight(gpui::FontWeight::BOLD)
         .child(gpui::SharedString::from(label))
 }
@@ -1378,14 +1471,24 @@ impl Render for LibraryView {
             .size_full()
             .relative()
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                // The rename field takes the keys it handles; the rest must not act on the list.
+                if this.renaming.is_some() {
+                    if event.keystroke.key == "escape" {
+                        this.renaming = None;
+                        this.focus.focus(window, cx);
+                        cx.stop_propagation();
+                        cx.notify();
+                    }
+                    return;
+                }
                 if let Some(menu) = &this.menu {
                     let count = menu.labels(cx).len();
                     match event.keystroke.key.as_str() {
                         "escape" => this.menu = None,
                         "down" => this.menu_index = (this.menu_index + 1) % count,
                         "up" => this.menu_index = (this.menu_index + count - 1) % count,
-                        "enter" => this.menu_action(this.menu_index, cx),
+                        "enter" => this.menu_action(this.menu_index, window, cx),
                         _ => return,
                     }
                     cx.notify();
@@ -1501,9 +1604,9 @@ impl Render for LibraryView {
                                             .hover(|style| style.bg(colors.accent))
                                             .a11y_menu_item(label.clone())
                                             .child(label)
-                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                            .on_click(cx.listener(move |this, _, window, cx| {
                                                 cx.stop_propagation();
-                                                this.menu_action(index, cx);
+                                                this.menu_action(index, window, cx);
                                             }))
                                     },
                                 )),
