@@ -23,7 +23,7 @@ use crate::ui::{
 
 use super::{
     controls,
-    settings::{self, Snapshot},
+    settings::{self, Setting, Snapshot},
 };
 use crate::ui::a11y::Accessible;
 
@@ -87,6 +87,8 @@ pub struct PreferencesView {
     snapshot: Option<Arc<Snapshot>>,
     desired: BTreeMap<String, Value>,
     saving: BTreeSet<String>,
+    /// Saves confirmed after the watch took the rows it is decoding, which those rows predate.
+    confirmed: BTreeMap<String, Setting>,
     pub(super) menu: Option<&'static str>,
     pub(super) menu_search: Entity<TextInput>,
     pub(super) dictionary_input: Entity<TextInput>,
@@ -198,6 +200,7 @@ impl PreferencesView {
             snapshot: None,
             desired: BTreeMap::new(),
             saving: BTreeSet::new(),
+            confirmed: BTreeMap::new(),
             menu: None,
             menu_search,
             dictionary_input,
@@ -257,6 +260,9 @@ impl PreferencesView {
                     break;
                 }
                 let rows = watch.snapshots.borrow_and_update().rows.clone();
+                if this.update(cx, |this, _| this.confirmed.clear()).is_err() {
+                    break;
+                }
                 let decoded = cx
                     .background_executor()
                     .spawn(async move { settings::decode(&rows).map(Arc::new) })
@@ -266,7 +272,10 @@ impl PreferencesView {
                 }
                 if this
                     .update(cx, |this, cx| match decoded {
-                        Ok(snapshot) => {
+                        Ok(mut snapshot) => {
+                            for (key, setting) in std::mem::take(&mut this.confirmed) {
+                                Arc::make_mut(&mut snapshot).insert(key, setting);
+                            }
                             this.status = None;
                             this.snapshot = Some(snapshot);
                             cx.notify();
@@ -424,6 +433,7 @@ impl PreferencesView {
                                 );
                             }
                         }
+                        this.confirmed.insert(key.clone(), setting.clone());
                         if let Some(snapshot) = &mut this.snapshot {
                             Arc::make_mut(snapshot).insert(key.clone(), setting);
                         }
