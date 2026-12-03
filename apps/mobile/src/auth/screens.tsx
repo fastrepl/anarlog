@@ -27,7 +27,7 @@ import { captureAnalytics } from "@/lib/analytics";
 import { env } from "@/lib/env";
 import { captureOperationalError } from "@/lib/error-reporting";
 import { useMountEffect } from "@/lib/use-mount-effect";
-import { createStyleHook } from "@/settings/theme-provider";
+import { createStyleHook, LightTheme } from "@/settings/theme-provider";
 
 const signInMethods = [
   {
@@ -111,32 +111,34 @@ export function SignInScreen({
         </Text>
       </View>
 
-      <Button
-        label="Send link to my computer"
-        onPress={() => void shareDesktopDownloadLink()}
-        disabled={busy}
-        size="large"
-        style={styles.cta}
-      />
-      <Button
-        label="I already have an account"
-        variant="secondary"
-        onPress={() => setShowSignInMethods(true)}
-        disabled={busy}
-        loading={busy}
-        size="large"
-        style={styles.cta}
-      />
-      {!requiresPro && (
-        <Text
-          accessibilityRole="button"
+      <LightTheme>
+        <Button
+          label="Send link to my computer"
+          onPress={() => void shareDesktopDownloadLink()}
           disabled={busy}
+          size="large"
+          style={styles.cta}
+        />
+        <Button
+          label="I already have an account"
+          variant="secondary"
           onPress={() => setShowSignInMethods(true)}
-          style={styles.createAccountLink}
-        >
-          Create an account on this phone
-        </Text>
-      )}
+          disabled={busy}
+          loading={busy}
+          size="large"
+          style={styles.cta}
+        />
+        {!requiresPro && (
+          <Text
+            accessibilityRole="button"
+            disabled={busy}
+            onPress={() => setShowSignInMethods(true)}
+            style={styles.createAccountLink}
+          >
+            Create an account on this phone
+          </Text>
+        )}
+      </LightTheme>
 
       <BottomSheet
         isPresented={showSignInMethods}
