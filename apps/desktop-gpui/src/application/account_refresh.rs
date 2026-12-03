@@ -143,6 +143,7 @@ pub(super) fn watch(cloud: CloudServices, cx: &mut Context<ApplicationView>) {
         let mut state = AccountRefreshState::new();
         let mut run_now = true;
         let mut was_signed_in = identities.borrow().account_id.is_some();
+        let mut had_failure = false;
         loop {
             let paused = this
                 .update(cx, |this, _| this.writers_paused || this.closing)
@@ -152,6 +153,7 @@ pub(super) fn watch(cloud: CloudServices, cx: &mut Context<ApplicationView>) {
             let _ = *refresh_signals.borrow_and_update();
             if identity_updated {
                 state.reset();
+                had_failure = false;
                 run_now = true;
             }
 
@@ -164,27 +166,50 @@ pub(super) fn watch(cloud: CloudServices, cx: &mut Context<ApplicationView>) {
                     // Publish account claims even when CloudSync resumption fails (for example,
                     // after Pro lapses or replica credentials return 502) so plan-gated screens
                     // stay aligned with the renewed token.
+                    let recovered = result.is_ok() && had_failure;
                     if should_publish_account(&result, identity_changed) {
-                        let _ = this.update(cx, |_, cx| cloud.publish_account(cx));
+                        let _ = this.update(cx, |this, cx| {
+                            let installed_client =
+                                this.workspace.read(cx).automation_client().is_none()
+                                    && cloud
+                                        .automation_client_for_identity(&identity)
+                                        .ok()
+                                        .map(|client| {
+                                            this.workspace.update(cx, |view, cx| {
+                                                view.set_automation_client(Some(client), cx);
+                                            });
+                                        })
+                                        .is_some();
+                            cloud.publish_account(cx);
+                            if installed_client {
+                                this.refresh_brief_after_account_or_client(true, cx);
+                            } else if recovered {
+                                this.refresh_brief_after_integrations_changed(cx);
+                            }
+                        });
                     }
                     match result {
                         Ok(()) => {
+                            had_failure = false;
                             state.record_success();
                         }
                         Err(ServiceError::Closed) => break,
                         Err(ServiceError::Cancelled) => {}
                         Err(_) if identity_changed => {
+                            had_failure = false;
                             state.reset();
                             run_now = true;
                             continue;
                         }
                         Err(_) if refresh_signals.has_changed().unwrap_or(false) => {
                             let signal = *refresh_signals.borrow_and_update();
+                            had_failure = true;
                             state.reset();
                             run_now = signal.run_immediately;
                             continue;
                         }
                         Err(error) => {
+                            had_failure = true;
                             let outcome = state.record_failure(&error);
                             if let Some(message) = outcome.surface_error {
                                 let _ = this.update(cx, |this, cx| {
@@ -205,6 +230,7 @@ pub(super) fn watch(cloud: CloudServices, cx: &mut Context<ApplicationView>) {
                         let _ = cloud.refresh(false).await;
                         was_signed_in = false;
                     }
+                    had_failure = false;
                     state.reset();
                 }
             }

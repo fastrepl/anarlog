@@ -258,7 +258,10 @@ impl ApplicationView {
                 }
             }),
             // Plan-gated surfaces read the account while rendering.
-            cx.observe_global::<crate::product::account::Account>(|_, cx| cx.notify()),
+            cx.observe_global::<crate::product::account::Account>(|this, cx| {
+                this.refresh_brief_after_account_or_client(false, cx);
+                cx.notify();
+            }),
             // Re-resolve open editor attachments and audio playback when cloud hydration downloads finish.
             cx.observe_global::<crate::product::cloud::attachments::AttachmentsSynced>(
                 |this, cx| {
@@ -710,9 +713,12 @@ impl ApplicationView {
                     && instruction::dismissed_by(&link)
                 {
                     self.instruction.update(cx, |card, cx| card.dismiss(cx));
-                    if matches!(link, desktop_runtime::deeplink::DeepLink::Integration(_)) {
+                    if let desktop_runtime::deeplink::DeepLink::Integration(callback) = &link {
                         self.workspace
                             .update(cx, |view, cx| view.integrations_changed(cx));
+                        if callback.disconnected_connection_id.is_none() {
+                            self.refresh_brief_after_integrations_changed(cx);
+                        }
                     }
                 }
                 match desktop_runtime::deeplink::DeepLink::parse(&raw) {
@@ -975,6 +981,7 @@ impl ApplicationView {
             return;
         }
         self.background_cancel = desktop_runtime::CancellationToken::new();
+        self.refresh_brief_after_account_or_client(false, cx);
         crate::editor::AttachmentService::resume_imports(&self.editor_vault);
         if let Some(editor) = &self.editor {
             editor.update(cx, |editor, cx| editor.set_read_only(false, cx));
@@ -1266,6 +1273,7 @@ impl ApplicationView {
         self.writers_paused = true;
         self.sync_input_blocked(cx);
         self.background_cancel.cancel();
+        self.cancel_brief_schedule();
         cx.notify();
         let drain_imports = crate::editor::AttachmentService::pause_imports(&self.editor_vault);
         let import_drain_timeout = cx.background_executor().timer(Duration::from_secs(10));
@@ -1332,6 +1340,9 @@ impl ApplicationView {
         cx.spawn(async move |this, cx| {
             loop {
                 let identity = identities.borrow_and_update().clone();
+                let client = identity_cloud
+                    .automation_client_for_identity(&identity)
+                    .ok();
                 let _ = this.update(cx, |this, cx| {
                     let status = identity_cloud.clone();
                     this.automation.update(cx, |automation, cx| {
@@ -1343,21 +1354,17 @@ impl ApplicationView {
                     });
                     this.workspace.update(cx, |view, cx| {
                         view.set_viewer(identity.account_id.clone(), cx);
-                        view.set_automation_client(None, cx);
+                        view.set_automation_client(client.clone(), cx);
                     });
                     if let Some(product) = &this.product {
                         product.update(cx, |view, cx| view.set_scope(identity_cloud.scope(), cx));
                     }
                     identity_cloud.publish_account(cx);
+                    if client.is_some() {
+                        this.refresh_brief_after_account_or_client(true, cx);
+                    }
                     cx.notify();
                 });
-                if identity.account_id.is_some() {
-                    let client = identity_cloud.automation_client().await.ok();
-                    let _ = this.update(cx, |this, cx| {
-                        this.workspace
-                            .update(cx, |view, cx| view.set_automation_client(client, cx))
-                    });
-                }
                 if identities.changed().await.is_err() {
                     break;
                 }
@@ -1966,6 +1973,7 @@ impl ApplicationView {
         self.drain_timed_out = false;
         self.sync_input_blocked(cx);
         self.background_cancel.cancel();
+        self.cancel_brief_schedule();
         cx.notify();
         crate::telemetry::track("app_exit_requested", &[]);
         // Undo windows end at quit so deleted notes do not keep their folders.
@@ -2037,6 +2045,7 @@ impl ApplicationView {
                         if let Some(editor) = &this.editor { editor.update(cx, |editor, cx| editor.set_read_only(false, cx)); }
                         note.update(cx, |note, cx| note.resume_summaries(cx));
                         for window in this.note_windows.values() { let _ = window.update(cx, |view, _, cx| view.resume(cx)); }
+                        this.refresh_brief_after_account_or_client(false, cx);
                         cx.notify();
                     } else {
                         cx.notify();
