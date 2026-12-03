@@ -330,7 +330,12 @@ impl PreferencesView {
     }
 
     pub fn writable(&self, key: &str) -> bool {
-        self.loaded() && settings::write_gate(key).is_none()
+        settings::write_gate(key).is_none()
+            && self.snapshot.as_ref().is_some_and(|snapshot| {
+                snapshot
+                    .get(key)
+                    .is_none_or(|setting| setting.source != "Managed")
+            })
     }
 
     pub fn set(&mut self, key: &str, value: Value, cx: &mut Context<Self>) {

@@ -461,9 +461,7 @@ impl ApplicationView {
                     crate::product::settings::decode(&watch.snapshots.borrow().rows).ok();
                 let _ = watch.unsubscribe().await;
                 if let Some(snapshot) = snapshot {
-                    let (telemetry, crash) = crate::telemetry::consent_from_settings(&snapshot);
-                    crate::telemetry::set_telemetry_enabled(telemetry);
-                    crate::telemetry::set_crash_reporting_enabled(crash);
+                    crate::telemetry::apply_consent(&snapshot);
                     crate::telemetry::sync_settings_properties(&snapshot);
                 }
             }
