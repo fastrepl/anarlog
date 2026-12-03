@@ -189,11 +189,12 @@ async fn resolve_name_writeback(
             .get(path)
             .map_err(|e| CrmError::Provider(e.to_string()))?;
         let body = send_json(builder).await?;
-        let raw_records = body["data"].as_array();
-        let raw_len = raw_records.map_or(0, Vec::len);
+        let raw_records = body.get("data").and_then(Value::as_array).ok_or_else(|| {
+            CrmError::Provider("Close search response missing data array".to_string())
+        })?;
+        let raw_len = raw_records.len();
         let records: Vec<(CrmContact, Option<String>)> = raw_records
-            .into_iter()
-            .flatten()
+            .iter()
             .map(|record| (contact_from_record(record, None), text(record, "lead_id")))
             .collect();
         collector.push_page(records, |(c, _)| c);

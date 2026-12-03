@@ -217,11 +217,15 @@ async fn resolve_name_writeback(
             .get(path)
             .map_err(|e| CrmError::Provider(e.to_string()))?;
         let body = send_json(builder).await?;
-        let raw_items = body["data"]["items"].as_array();
-        let raw_len = raw_items.map_or(0, Vec::len);
+        let raw_items = body
+            .pointer("/data/items")
+            .and_then(Value::as_array)
+            .ok_or_else(|| {
+                CrmError::Provider("Pipedrive search response missing data.items array".to_string())
+            })?;
+        let raw_len = raw_items.len();
         let items: Vec<(CrmContact, Option<i64>)> = raw_items
-            .into_iter()
-            .flatten()
+            .iter()
             .filter_map(|hit| hit.get("item"))
             .map(|item| {
                 let org_id = item

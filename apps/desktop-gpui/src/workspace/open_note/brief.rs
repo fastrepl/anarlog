@@ -191,7 +191,27 @@ fn parse_participants(raw: &str) -> Vec<EventParticipant> {
         .collect()
 }
 
+fn brief_event_from_row(row: &Value) -> BriefEvent {
+    BriefEvent {
+        title: text(row, "title"),
+        started_at: text(row, "started_at"),
+        ended_at: text(row, "ended_at"),
+        is_all_day: row["is_all_day"].as_i64().unwrap_or(0) != 0 || row["is_all_day"] == true,
+        location: text(row, "location"),
+        description: text(row, "description"),
+        participants: parse_participants(row["participants_json"].as_str().unwrap_or("[]")),
+    }
+}
+
 pub(super) async fn load(runtime: &RuntimeHandle, session: SessionId) -> Result<Brief> {
+    load_with_event(runtime, session, None).await
+}
+
+async fn load_with_event(
+    runtime: &RuntimeHandle,
+    session: SessionId,
+    event_id: Option<Arc<str>>,
+) -> Result<Brief> {
     runtime
         .read(CancellationToken::new(), move |services| async move {
             let executor = &services.executor;
@@ -205,24 +225,35 @@ pub(super) async fn load(runtime: &RuntimeHandle, session: SessionId) -> Result<
                 .map_err(failure)?;
             let current = rows.first().ok_or(ServiceError::Conflict)?;
             let owner = text(current, "owner_user_id");
-            let event = executor
-                .execute(SESSION_EVENT_SQL.into(), vec![json!(session)])
-                .await
-                .map_err(failure)?
-                .into_iter()
-                .next()
-                .map(|event| BriefEvent {
-                    title: text(&event, "title"),
-                    started_at: text(&event, "started_at"),
-                    ended_at: text(&event, "ended_at"),
-                    is_all_day: event["is_all_day"].as_i64().unwrap_or(0) != 0
-                        || event["is_all_day"] == true,
-                    location: text(&event, "location"),
-                    description: text(&event, "description"),
-                    participants: parse_participants(
-                        event["participants_json"].as_str().unwrap_or("[]"),
-                    ),
-                });
+            let explicit_event = if let Some(ref event_id) = event_id {
+                executor
+                    .execute(
+                        "SELECT title, started_at, ended_at, is_all_day, location, description,
+                                participants_json
+                         FROM events
+                         WHERE id = ? AND deleted_at IS NULL
+                         LIMIT 1"
+                            .into(),
+                        vec![json!(event_id)],
+                    )
+                    .await
+                    .map_err(failure)?
+                    .into_iter()
+                    .next()
+                    .map(|row| brief_event_from_row(&row))
+            } else {
+                None
+            };
+            let event = match explicit_event {
+                Some(event) => Some(event),
+                None => executor
+                    .execute(SESSION_EVENT_SQL.into(), vec![json!(session)])
+                    .await
+                    .map_err(failure)?
+                    .into_iter()
+                    .next()
+                    .map(|row| brief_event_from_row(&row)),
+            };
             let participants = executor
                 .execute(PARTICIPANTS_SQL.into(), vec![])
                 .await
@@ -1832,7 +1863,7 @@ async fn prepare_brief_for_session_inner(
     if crm_filter.requires_crm() && client.is_none() {
         return Ok(BriefOutcome::DeferredMissingClient);
     }
-    let brief = load(runtime, session.clone()).await?;
+    let brief = load_with_event(runtime, session.clone(), event_id.clone()).await?;
     let notes = source_notes(&brief.notes);
     let event = brief.event.as_ref().unwrap_or(&brief.fallback);
     let crm = fetch_crm_context(client, event, crm_filter, &cancellation).await;

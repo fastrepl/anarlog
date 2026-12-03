@@ -3779,6 +3779,532 @@ fn canceled_or_declined_event_during_brief_generation_leaves_zero_orphan_session
 }
 
 #[test]
+fn slack_notion_and_linear_starters_release_reservation_on_pre_dispatch_token_failure() {
+    block_on(async {
+        let (_directory, runtime) = start().await;
+        let create_note_with_summary = |rt: &RuntimeHandle, doc_id: &'static str| {
+            let rt = rt.clone();
+            async move {
+                let session = rt
+                    .create_note(format!("Starter Retry {doc_id}").into())
+                    .unwrap()
+                    .receive()
+                    .await
+                    .unwrap()
+                    .summary
+                    .id;
+                execute(
+                    &rt,
+                    "INSERT INTO session_documents(id,session_id,kind,body_format,body) VALUES (?,?,'summary','markdown','Summary text')",
+                    vec![json!(doc_id), json!(session.0)],
+                )
+                .await;
+                session
+            }
+        };
+        let fail_after = |address: &str, succeed_count: usize| {
+            let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            super::automation_runner::AutomationClient::with_token_provider(
+                address,
+                std::sync::Arc::new(move || {
+                    let n = calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    Box::pin(async move {
+                        if n < succeed_count {
+                            Ok(std::sync::Arc::<str>::from("fixture-token"))
+                        } else {
+                            Err(desktop_runtime::ServiceError::Failed(
+                                "Token lease failed".into(),
+                            ))
+                        }
+                    })
+                }),
+                "me@anarlog.com".into(),
+            )
+            .unwrap()
+        };
+
+        // 1. Slack starter: token failure before POST releases reservation; retry succeeds.
+        execute(
+            &runtime,
+            "INSERT OR REPLACE INTO app_settings(id,value_json) VALUES
+                ('automation_slack_recap_enabled','true'),
+                ('automation_slack_recap_channel',?)",
+            vec![json!(json!(r#"{"id":"C1","name":"eng"}"#).to_string())],
+        )
+        .await;
+        let slack_session = create_note_with_summary(&runtime, "sum-slack-retry").await;
+        let failed = super::automation_runner::run_starters(
+            &runtime,
+            super::automation_runner::Trigger::NoteEnhanced,
+            slack_session.clone(),
+            Some(fail_after("http://127.0.0.1:9", 0)),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+        assert!(failed[0].contains("Token lease failed"), "{failed:?}");
+        let (address, worker) = provider_fixture(vec![(
+            "/messenger/slack/messages",
+            200,
+            json!({"ok": true}),
+        )]);
+        let healthy = super::automation_runner::AutomationClient::new(
+            &address,
+            "fixture-token".into(),
+            "me@anarlog.com".into(),
+        )
+        .unwrap();
+        let retried = super::automation_runner::run_starters(
+            &runtime,
+            super::automation_runner::Trigger::NoteEnhanced,
+            slack_session,
+            Some(healthy),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+        worker.join().unwrap();
+        assert_eq!(retried, ["#eng"]);
+
+        // Post-dispatch 500 retains the Slack reservation so a retry skips the note.
+        let slack_err_session = create_note_with_summary(&runtime, "sum-slack-err").await;
+        let (address, worker) = provider_fixture(vec![(
+            "/messenger/slack/messages",
+            500,
+            json!({"error": "upstream"}),
+        )]);
+        let healthy = super::automation_runner::AutomationClient::new(
+            &address,
+            "fixture-token".into(),
+            "me@anarlog.com".into(),
+        )
+        .unwrap();
+        let err_msgs = super::automation_runner::run_starters(
+            &runtime,
+            super::automation_runner::Trigger::NoteEnhanced,
+            slack_err_session.clone(),
+            Some(healthy),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+        worker.join().unwrap();
+        assert!(err_msgs[0].contains("HTTP 500"), "{err_msgs:?}");
+        assert!(
+            super::automation_runner::run_starters(
+                &runtime,
+                super::automation_runner::Trigger::NoteEnhanced,
+                slack_err_session,
+                None,
+            )
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+            .is_empty(),
+            "post-dispatch failure must keep starter reservation"
+        );
+
+        // 2. Notion starter: connection lookup succeeds, then token failure before POST releases
+        // reservation so retry succeeds.
+        execute(
+            &runtime,
+            "INSERT OR REPLACE INTO app_settings(id,value_json) VALUES
+                ('automation_slack_recap_enabled','false'),
+                ('automation_notion_update_enabled','true'),
+                ('automation_notion_update_page',?)",
+            vec![json!(json!(r#"{"id":"P1","name":"Weekly"}"#).to_string())],
+        )
+        .await;
+        let notion_connections = json!({
+            "connections": [{"integration_id": "notion", "connection_id": "notion-conn-1", "status": "connected"}]
+        });
+        let notion_session = create_note_with_summary(&runtime, "sum-notion-retry").await;
+        let (address, worker) = provider_fixture(vec![(
+            "/nango/connections",
+            200,
+            notion_connections.clone(),
+        )]);
+        let failed = super::automation_runner::run_starters(
+            &runtime,
+            super::automation_runner::Trigger::NoteEnhanced,
+            notion_session.clone(),
+            Some(fail_after(&address, 1)),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+        worker.join().unwrap();
+        assert!(failed[0].contains("Token lease failed"), "{failed:?}");
+        let (address, worker) = provider_fixture(vec![
+            ("/nango/connections", 200, notion_connections),
+            ("/notion/append-update", 200, json!({"ok": true})),
+        ]);
+        let healthy = super::automation_runner::AutomationClient::new(
+            &address,
+            "fixture-token".into(),
+            "me@anarlog.com".into(),
+        )
+        .unwrap();
+        let retried = super::automation_runner::run_starters(
+            &runtime,
+            super::automation_runner::Trigger::NoteEnhanced,
+            notion_session,
+            Some(healthy),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+        worker.join().unwrap();
+        assert_eq!(retried, ["Weekly"]);
+
+        // 3. Linear starter: token failure before first issue releases reservation; token failure
+        // after the first issue succeeds retains reservation to avoid duplicate issues.
+        execute(
+            &runtime,
+            "INSERT OR REPLACE INTO app_settings(id,value_json) VALUES
+                ('automation_notion_update_enabled','false'),
+                ('automation_linear_issues_enabled','true'),
+                ('automation_linear_issues_team',?)",
+            vec![json!(json!(r#"{"id":"T1","name":"Eng"}"#).to_string())],
+        )
+        .await;
+        let linear_connections = json!({
+            "connections": [{"integration_id": "linear", "connection_id": "lin-conn-1", "status": "connected"}]
+        });
+        let linear_retry_session = create_note_with_summary(&runtime, "sum-linear-retry").await;
+        execute(
+            &runtime,
+            "INSERT INTO action_items(id,session_id,text) VALUES ('ai-lin-1',?,'Ship fix'),('ai-lin-2',?,'Add test')",
+            vec![json!(linear_retry_session.0), json!(linear_retry_session.0)],
+        )
+        .await;
+        let (address, worker) = provider_fixture(vec![(
+            "/nango/connections",
+            200,
+            linear_connections.clone(),
+        )]);
+        let failed = super::automation_runner::run_starters(
+            &runtime,
+            super::automation_runner::Trigger::NoteEnhanced,
+            linear_retry_session.clone(),
+            Some(fail_after(&address, 1)),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+        worker.join().unwrap();
+        assert!(failed[0].contains("Token lease failed"), "{failed:?}");
+        let (address, worker) = provider_fixture(vec![
+            ("/nango/connections", 200, linear_connections.clone()),
+            ("/ticket/linear/create-issue", 200, json!({"id": "ISS-1"})),
+            ("/ticket/linear/create-issue", 200, json!({"id": "ISS-2"})),
+        ]);
+        let healthy = super::automation_runner::AutomationClient::new(
+            &address,
+            "fixture-token".into(),
+            "me@anarlog.com".into(),
+        )
+        .unwrap();
+        let retried = super::automation_runner::run_starters(
+            &runtime,
+            super::automation_runner::Trigger::NoteEnhanced,
+            linear_retry_session,
+            Some(healthy),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+        worker.join().unwrap();
+        assert_eq!(retried, ["2 issues in Eng"]);
+
+        // Partial Linear write: connection + issue 1 succeed, token fails before issue 2 ->
+        // reservation stays in place so later runs skip instead of duplicating issue 1.
+        let linear_partial_session = create_note_with_summary(&runtime, "sum-linear-partial").await;
+        execute(
+            &runtime,
+            "INSERT INTO action_items(id,session_id,text) VALUES ('ai-lin-3',?,'Issue one'),('ai-lin-4',?,'Issue two')",
+            vec![json!(linear_partial_session.0), json!(linear_partial_session.0)],
+        )
+        .await;
+        let (address, worker) = provider_fixture(vec![
+            ("/nango/connections", 200, linear_connections),
+            ("/ticket/linear/create-issue", 200, json!({"id": "ISS-3"})),
+        ]);
+        let partial = super::automation_runner::run_starters(
+            &runtime,
+            super::automation_runner::Trigger::NoteEnhanced,
+            linear_partial_session.clone(),
+            Some(fail_after(&address, 2)),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+        worker.join().unwrap();
+        assert!(
+            partial[0].contains("after creating 1 of 2 Linear issues"),
+            "{partial:?}"
+        );
+        assert!(
+            super::automation_runner::run_starters(
+                &runtime,
+                super::automation_runner::Trigger::NoteEnhanced,
+                linear_partial_session,
+                None,
+            )
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+            .is_empty(),
+            "partial Linear write must keep starter reservation"
+        );
+
+        runtime.shutdown().await.unwrap();
+    });
+}
+
+#[test]
+fn recreated_calendar_event_uses_current_attendees_for_crm_brief_enrichment() {
+    use futures::StreamExt;
+    use std::sync::{Arc, Mutex};
+
+    use crate::meeting::ai::{AiServices, Part, ProviderAdapter, ProviderEvent, Request};
+
+    struct PromptCapturingAi {
+        prompts: Arc<Mutex<Vec<String>>>,
+    }
+    impl ProviderAdapter for PromptCapturingAi {
+        fn stream(
+            &self,
+            request: Request,
+        ) -> futures::future::BoxFuture<
+            'static,
+            desktop_runtime::Result<
+                futures::stream::BoxStream<'static, desktop_runtime::Result<ProviderEvent>>,
+            >,
+        > {
+            let combined = request
+                .messages
+                .into_iter()
+                .flat_map(|message| message.parts)
+                .filter_map(|part| match part {
+                    Part::Text { text } => Some(text),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            self.prompts.lock().unwrap().push(combined);
+            let reply =
+                r#"{"opener":"Prepared brief for Grace","bullets":["Enterprise expansion"]}"#;
+            Box::pin(async move {
+                Ok(futures::stream::iter(vec![Ok(ProviderEvent::Text(reply.to_owned()))]).boxed())
+            })
+        }
+    }
+
+    block_on(async {
+        let (_directory, runtime) = start().await;
+        execute(
+            &runtime,
+            "INSERT INTO app_settings(id,value_json) VALUES
+                ('automation_pre_meeting_brief_enabled','true'),
+                ('automation_pre_meeting_brief_config',?)",
+            vec![json!(
+                json!(r#"{"leadMinutes":30,"crmProvider":"hubspot"}"#).to_string()
+            )],
+        )
+        .await;
+
+        let now = chrono::Utc::now();
+        let start_15m = (now + chrono::Duration::minutes(15))
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let end_15m = (now + chrono::Duration::minutes(45))
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let start_15m_ms = chrono::DateTime::parse_from_rfc3339(&start_15m)
+            .unwrap()
+            .timestamp_millis();
+
+        // Simulate calendar reconnect: old local calendar + event soft-deleted, new local calendar
+        // + event recreated with the same stable provider calendar/event IDs and updated attendee.
+        execute(
+            &runtime,
+            "INSERT INTO calendars(id,tracking_id_calendar,name,provider,enabled,deleted_at) VALUES
+                ('cal-old','primary@acme.com','Work','google',1,'2026-12-01T00:00:00Z'),
+                ('cal-new','primary@acme.com','Work','google',1,NULL)",
+            vec![],
+        )
+        .await;
+        execute(
+            &runtime,
+            "INSERT INTO events(id,calendar_id,tracking_id_event,provider,title,started_at,ended_at,is_all_day,participants_json,deleted_at) VALUES
+                ('ev-old','cal-old','g-evt-123','google','Account Review',?,?,0,?,'2026-12-01T00:00:00Z'),
+                ('ev-recreated','cal-new','g-evt-123','google','Account Review (Updated)',?,?,0,?,NULL)",
+            vec![
+                json!(start_15m),
+                json!(end_15m),
+                json!(r#"[{"name":"Stale Attendee","email":"stale@acme.com"}]"#),
+                json!(start_15m),
+                json!(end_15m),
+                json!(r#"[{"name":"Grace Hopper","email":"grace@acme.com"}]"#),
+            ],
+        )
+        .await;
+        let stale_event_json = json!({
+            "tracking_id": "g-evt-123",
+            "calendar_id": "cal-old",
+            "tracking_id_calendar": "primary@acme.com",
+            "title": "Account Review",
+            "started_at": start_15m,
+            "ended_at": end_15m,
+            "is_all_day": false,
+        })
+        .to_string();
+        execute(
+            &runtime,
+            "INSERT INTO sessions(id,title,started_at,ended_at,event_id,external_event_id,external_provider,event_json) VALUES
+                ('sess-reconnect','Account Review',?,?,'ev-old','g-evt-123','google',?)",
+            vec![json!(start_15m), json!(end_15m), json!(stale_event_json)],
+        )
+        .await;
+        execute(
+            &runtime,
+            "INSERT INTO humans(id,name,email) VALUES ('h-stale','Stale Attendee','stale@acme.com')",
+            vec![],
+        )
+        .await;
+        execute(
+            &runtime,
+            "INSERT INTO session_participants(id,session_id,human_id,display_name,email,source) VALUES
+                ('sp-stale','sess-reconnect','h-stale','Stale Attendee','stale@acme.com','auto')",
+            vec![],
+        )
+        .await;
+
+        let (address, worker) = provider_fixture(vec![
+            (
+                "/nango/connections",
+                200,
+                json!({
+                    "connections": [{
+                        "integration_id": "hubspot",
+                        "connection_id": "hs-conn-1",
+                        "status": "connected"
+                    }]
+                }),
+            ),
+            (
+                "/crm/contact-context",
+                200,
+                json!({
+                    "contact": {
+                        "id": "hs-grace",
+                        "name": "Grace Hopper",
+                        "email": "grace@acme.com",
+                        "company_name": "Navy Computing"
+                    },
+                    "deals": [{
+                        "name": "Compiler Expansion",
+                        "stage": "Proposal",
+                        "amount": "$120,000"
+                    }],
+                    "notes": []
+                }),
+            ),
+        ]);
+        let client = super::automation_runner::AutomationClient::new(
+            &address,
+            "fixture-token".into(),
+            "me@anarlog.com".into(),
+        )
+        .unwrap();
+
+        let prompts = Arc::new(Mutex::new(Vec::new()));
+        let prompts_hook = prompts.clone();
+        let ai = Arc::new(
+            AiServices::new(
+                runtime.clone(),
+                Arc::new(move |_| {
+                    let adapter: Arc<dyn ProviderAdapter> = Arc::new(PromptCapturingAi {
+                        prompts: prompts_hook.clone(),
+                    });
+                    Box::pin(async move { Ok(adapter) })
+                }),
+                Arc::new(|_, _, _| Box::pin(async { Ok(json!({})) })),
+                Arc::new(|_| false),
+            )
+            .unwrap(),
+        );
+
+        let outcome = super::automation_runner::run_pre_meeting_briefs_for_event(
+            &runtime,
+            ai,
+            "ev-recreated".into(),
+            None,
+            Some(client),
+            15,
+            Some(start_15m_ms),
+            CancellationToken::new(),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+        assert_eq!(
+            outcome,
+            super::automation_runner::PreMeetingBriefRun::Written
+        );
+
+        let recorded_bodies = worker.join().unwrap();
+        assert_eq!(recorded_bodies.len(), 2);
+        assert_eq!(
+            recorded_bodies[1]["email"], "grace@acme.com",
+            "CRM enrichment must query the recreated event's current attendee, not stale session participants: {recorded_bodies:?}"
+        );
+        let captured = prompts.lock().unwrap().clone();
+        assert_eq!(captured.len(), 1);
+        assert!(
+            captured[0].contains("Compiler Expansion"),
+            "prompt should include CRM deal for Grace Hopper: {}",
+            captured[0]
+        );
+        assert!(
+            !captured[0].contains("stale@acme.com"),
+            "prompt should not use stale attendee from deleted event: {}",
+            captured[0]
+        );
+
+        // Brief must be persisted into the existing resolved session without creating an orphan.
+        let sessions = execute(&runtime, "SELECT id FROM sessions", vec![]).await;
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0]["id"], "sess-reconnect");
+        let docs = execute(
+            &runtime,
+            "SELECT body FROM session_documents WHERE session_id = 'sess-reconnect' AND kind = 'note'",
+            vec![],
+        )
+        .await;
+        assert_eq!(docs.len(), 1);
+        assert!(
+            docs[0]["body"]
+                .as_str()
+                .unwrap()
+                .contains("Prepared brief for Grace")
+        );
+
+        runtime.shutdown().await.unwrap();
+    });
+}
+
+#[test]
 fn selecting_a_template_for_a_note_keeps_its_memo() {
     block_on(async {
         let (_directory, runtime) = start().await;

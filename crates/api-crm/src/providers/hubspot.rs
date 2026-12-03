@@ -264,14 +264,16 @@ async fn resolve_name_writeback(
             )
             .map_err(|e| CrmError::Provider(e.to_string()))?;
         let payload = send_json(builder).await?;
-        let raw_results = payload.get("results").and_then(Value::as_array);
-        let raw_len = raw_results.map_or(0, Vec::len);
+        let raw_results = payload
+            .get("results")
+            .and_then(Value::as_array)
+            .ok_or_else(|| {
+                CrmError::Provider("HubSpot search response missing results array".to_string())
+            })?;
+        let raw_len = raw_results.len();
         scanned += raw_len;
-        let contacts: Vec<CrmContact> = raw_results
-            .into_iter()
-            .flatten()
-            .filter_map(contact_from_result)
-            .collect();
+        let contacts: Vec<CrmContact> =
+            raw_results.iter().filter_map(contact_from_result).collect();
         collector.push_page(contacts, |c| c);
         if collector.is_ambiguous() {
             has_more = false;

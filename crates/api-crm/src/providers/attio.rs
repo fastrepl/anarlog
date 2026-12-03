@@ -278,11 +278,15 @@ async fn resolve_name_writeback(
             )
             .map_err(|e| CrmError::Provider(e.to_string()))?;
         let payload = send_json(builder).await?;
-        let raw_records = payload.get("data").and_then(Value::as_array);
-        let raw_len = raw_records.map_or(0, Vec::len);
+        let raw_records = payload
+            .get("data")
+            .and_then(Value::as_array)
+            .ok_or_else(|| {
+                CrmError::Provider("Attio search response missing data array".to_string())
+            })?;
+        let raw_len = raw_records.len();
         let contacts: Vec<CrmContact> = raw_records
-            .into_iter()
-            .flatten()
+            .iter()
             .filter_map(|record| contact_from_record(record, None))
             .collect();
         collector.push_page(contacts, |c| c);

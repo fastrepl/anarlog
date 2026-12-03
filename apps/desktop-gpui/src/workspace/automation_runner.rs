@@ -195,19 +195,16 @@ impl AutomationClient {
         Ok((status, parsed))
     }
 
-    async fn request_status(
+    async fn request_with_token(
         &self,
         method: Method,
         path: &str,
         body: Option<Value>,
-    ) -> Result<(StatusCode, Value)> {
-        let token = self.acquire_token().await?;
-        self.send_status_with_token(method, path, body, token.as_ref())
-            .await
-    }
-
-    async fn request(&self, method: Method, path: &str, body: Option<Value>) -> Result<Value> {
-        let (status, parsed) = self.request_status(method, path, body).await?;
+        token: &str,
+    ) -> Result<Value> {
+        let (status, parsed) = self
+            .send_status_with_token(method, path, body, token)
+            .await?;
         if !status.is_success() {
             return Err(failure(format!(
                 "Automation API returned HTTP {}",
@@ -215,6 +212,12 @@ impl AutomationClient {
             )));
         }
         Ok(parsed)
+    }
+
+    async fn request(&self, method: Method, path: &str, body: Option<Value>) -> Result<Value> {
+        let token = self.acquire_token().await?;
+        self.request_with_token(method, path, body, token.as_ref())
+            .await
     }
 
     async fn request_crm_with_token(
@@ -769,9 +772,41 @@ async fn reserve_or_abort(
     Ok(())
 }
 
+async fn acquire_token_for_write(
+    client: &AutomationClient,
+    reservation: Option<&StarterReservation>,
+    shutdown_requested: &CancellationToken,
+    shutdown_cutoff: &CancellationToken,
+    writes_started: bool,
+) -> std::result::Result<Arc<str>, StepFailure> {
+    let (cancel, cancel_msg) = if writes_started {
+        (shutdown_cutoff, "Anarlog quit before this step finished")
+    } else {
+        (shutdown_requested, "Anarlog quit before this step")
+    };
+    match cancellable_request(cancel, cancel_msg, client.acquire_token()).await {
+        Ok(token) => Ok(token),
+        Err(error) => {
+            if !writes_started {
+                if let Some(reservation) = reservation
+                    && let Err(release_error) = reservation.release().await
+                {
+                    tracing::warn!(
+                        error = %release_error,
+                        key = reservation.key,
+                        "failed to release starter reservation after pre-dispatch token failure"
+                    );
+                }
+                return Err(StepFailure::retryable(error));
+            }
+            Err(StepFailure::non_retryable(error))
+        }
+    }
+}
+
 /// Runs one step. `reservation` marks a starter's note delivered; it runs after every check that
-/// can fail without reaching the destination, and releases if shutdown stops dispatch before the
-/// first destination request so an unsent run can retry.
+/// can fail without reaching the destination, and releases if shutdown or token acquisition fails
+/// before the first destination request so an unsent run can retry.
 async fn execute_step(
     step: &Value,
     export: &MeetingExport,
@@ -807,14 +842,25 @@ async fn execute_step(
             let suffix = format!("\n\n_Sent by {} via Anarlog_", client.sender);
             let budget = 40000usize.saturating_sub(prefix.chars().count() + suffix.chars().count());
             let body = summary.markdown.chars().take(budget).collect::<String>();
-            reserve_or_abort(reservation.as_ref(), shutdown_requested).await?;
+            reserve_or_abort(reservation.as_ref(), shutdown_requested)
+                .await
+                .map_err(StepFailure::retryable)?;
+            let token = acquire_token_for_write(
+                client,
+                reservation.as_ref(),
+                shutdown_requested,
+                shutdown_cutoff,
+                false,
+            )
+            .await?;
             cancellable_request(
                 shutdown_cutoff,
                 "Anarlog quit before this step finished",
-                client.request(
+                client.request_with_token(
                     Method::POST,
                     "/messenger/slack/messages",
                     Some(json!({"channel":target,"text":format!("{prefix}{body}{suffix}")})),
+                    token.as_ref(),
                 ),
             )
             .await?;
@@ -826,15 +872,27 @@ async fn execute_step(
                 "Anarlog quit before this step",
                 client.connection("notion"),
             )
+            .await
+            .map_err(StepFailure::retryable)?;
+            reserve_or_abort(reservation.as_ref(), shutdown_requested)
+                .await
+                .map_err(StepFailure::retryable)?;
+            let token = acquire_token_for_write(
+                client,
+                reservation.as_ref(),
+                shutdown_requested,
+                shutdown_cutoff,
+                false,
+            )
             .await?;
-            reserve_or_abort(reservation.as_ref(), shutdown_requested).await?;
             cancellable_request(
                 shutdown_cutoff,
                 "Anarlog quit before this step finished",
-                client.request(
+                client.request_with_token(
                     Method::POST,
                     "/notion/append-update",
                     Some(json!({"connection_id":connection,"page_id":target,"heading":format!("{date} — {}",export.meeting.title),"markdown":summary.markdown})),
+                    token.as_ref(),
                 ),
             )
             .await?;
@@ -859,8 +917,11 @@ async fn execute_step(
                 "Anarlog quit before this step",
                 client.connection("linear"),
             )
-            .await?;
-            reserve_or_abort(reservation.as_ref(), shutdown_requested).await?;
+            .await
+            .map_err(StepFailure::retryable)?;
+            reserve_or_abort(reservation.as_ref(), shutdown_requested)
+                .await
+                .map_err(StepFailure::retryable)?;
             for (created, item) in items.iter().enumerate() {
                 if shutdown_requested.is_cancelled() {
                     if created == 0
@@ -873,22 +934,46 @@ async fn execute_step(
                             "failed to release cancelled starter reservation"
                         );
                     }
-                    return Err(StepFailure::non_retryable(failure(if created == 0 {
+                    let err = failure(if created == 0 {
                         "Anarlog quit before this step".to_owned()
                     } else {
                         format!(
                             "Anarlog quit after creating {created} of {} Linear issues",
                             items.len()
                         )
-                    })));
+                    });
+                    return Err(if created == 0 {
+                        StepFailure::retryable(err)
+                    } else {
+                        StepFailure::non_retryable(err)
+                    });
                 }
+                let token = acquire_token_for_write(
+                    client,
+                    reservation.as_ref(),
+                    shutdown_requested,
+                    shutdown_cutoff,
+                    created > 0,
+                )
+                .await
+                .map_err(|mut step_failure| {
+                    if created > 0 {
+                        step_failure.error = failure(format!(
+                            "{} after creating {created} of {} Linear issues",
+                            step_failure.error,
+                            items.len()
+                        ));
+                    }
+                    step_failure
+                })?;
                 cancellable_request(
                     shutdown_cutoff,
                     "Anarlog quit before this step finished",
-                    client.request(
+                    client.request_with_token(
                         Method::POST,
                         "/ticket/linear/create-issue",
                         Some(json!({"connection_id":connection,"team_id":target,"title":item.text,"description":format!("Action item from the Anarlog meeting \"{}\" ({date}).",export.meeting.title)})),
+                        token.as_ref(),
                     ),
                 )
                 .await
@@ -967,40 +1052,23 @@ async fn execute_step(
                         StepFailure::non_retryable(err)
                     });
                 }
-                let token = match cancellable_request(
-                    if logged_count == 0 {
-                        shutdown_requested
-                    } else {
-                        shutdown_cutoff
-                    },
-                    if logged_count == 0 {
-                        "Anarlog quit before this step"
-                    } else {
-                        "Anarlog quit before this step finished"
-                    },
-                    client.acquire_token(),
+                let token = acquire_token_for_write(
+                    client,
+                    reservation.as_ref(),
+                    shutdown_requested,
+                    shutdown_cutoff,
+                    logged_count > 0,
                 )
                 .await
-                {
-                    Ok(token) => token,
-                    Err(error) => {
-                        if logged_count == 0 {
-                            if let Some(reservation) = &reservation
-                                && let Err(release_error) = reservation.release().await
-                            {
-                                tracing::warn!(
-                                    error = %release_error,
-                                    key = reservation.key,
-                                    "failed to release starter reservation after pre-dispatch token failure"
-                                );
-                            }
-                            return Err(StepFailure::retryable(error));
-                        }
-                        return Err(StepFailure::non_retryable(failure(format!(
-                            "{error} after logging notes on {logged_count} contacts in {provider_name}"
-                        ))));
+                .map_err(|mut step_failure| {
+                    if logged_count > 0 {
+                        step_failure.error = failure(format!(
+                            "{} after logging notes on {logged_count} contacts in {provider_name}",
+                            step_failure.error
+                        ));
                     }
-                };
+                    step_failure
+                })?;
                 let attendee_label = name
                     .as_deref()
                     .or(email.as_deref())

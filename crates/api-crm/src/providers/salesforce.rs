@@ -229,10 +229,17 @@ async fn resolve_name_writeback(
             .get(&next_path)
             .map_err(|e| CrmError::Provider(e.to_string()))?;
         let body = send_json(builder).await?;
-        let records: Vec<(CrmContact, Option<String>)> = body["records"]
-            .as_array()
-            .into_iter()
-            .flatten()
+        let raw_records = body
+            .get("records")
+            .and_then(Value::as_array)
+            .ok_or_else(|| {
+                CrmError::Provider("Salesforce query response missing records array".to_string())
+            })?;
+        let done = body.get("done").and_then(Value::as_bool).ok_or_else(|| {
+            CrmError::Provider("Salesforce query response missing done flag".to_string())
+        })?;
+        let records: Vec<(CrmContact, Option<String>)> = raw_records
+            .iter()
             .map(|record| (contact_from_record(record), text(record, "AccountId")))
             .collect();
         collector.push_page(records, |(c, _)| c);
@@ -245,8 +252,7 @@ async fn resolve_name_writeback(
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|url| !url.is_empty());
-        let done = body.get("done").and_then(Value::as_bool);
-        let page_has_more = done == Some(false) || next_records_url.is_some();
+        let page_has_more = !done || next_records_url.is_some();
         if !page_has_more {
             has_more = false;
             break;

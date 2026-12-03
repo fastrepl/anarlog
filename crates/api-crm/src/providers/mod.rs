@@ -1226,4 +1226,204 @@ mod tests {
             .unwrap_err();
         assert!(matches!(err, CrmError::AmbiguousContact(_)));
     }
+
+    #[tokio::test]
+    async fn name_only_writeback_rejects_malformed_search_page_without_posting() {
+        let name_input = || CrmNoteInput {
+            contact_id: None,
+            query: CrmContactQuery {
+                email: None,
+                name: Some("Ann Lee".to_string()),
+            },
+            title: "Sync".to_string(),
+            body: "Summary".to_string(),
+            occurred_at: None,
+        };
+
+        let mut attio_full_page: Vec<Value> = (0..WRITEBACK_PAGE_SIZE - 1)
+            .map(|i| {
+                json!({
+                    "id": {"record_id": format!("other-{i}")},
+                    "values": {"name": [{"full_name": format!("Joann Lee {i}")}]}
+                })
+            })
+            .collect();
+        attio_full_page.push(json!({
+            "id": {"record_id": "rec-1"},
+            "values": {"name": [{"full_name": "Ann Lee"}]}
+        }));
+
+        // 1. Attio: malformed `200 {}` on page 2 fails with Provider error and never posts a note,
+        // while a valid empty `{"data": []}` page 2 cleanly terminates and logs the note.
+        let attio_bad = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/proxy/v2/objects/people/records/query"))
+            .and(body_string_contains("\"offset\":100"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .with_priority(1)
+            .mount(&attio_bad)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/proxy/v2/objects/people/records/query"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({"data": attio_full_page})),
+            )
+            .with_priority(2)
+            .mount(&attio_bad)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/proxy/v2/notes"))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(0)
+            .mount(&attio_bad)
+            .await;
+        let err = (attio::PROVIDER.log_note)(test_http(&attio_bad, "attio"), name_input())
+            .await
+            .unwrap_err();
+        assert!(matches!(err, CrmError::Provider(_)), "got {err:?}");
+
+        let attio_ok = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/proxy/v2/objects/people/records/query"))
+            .and(body_string_contains("\"offset\":100"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": []})))
+            .with_priority(1)
+            .mount(&attio_ok)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/proxy/v2/objects/people/records/query"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({"data": attio_full_page})),
+            )
+            .with_priority(2)
+            .mount(&attio_ok)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/proxy/v2/notes"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": {"id": {"note_id": "n-ok"}}
+            })))
+            .expect(1)
+            .mount(&attio_ok)
+            .await;
+        let logged = (attio::PROVIDER.log_note)(test_http(&attio_ok, "attio"), name_input())
+            .await
+            .unwrap();
+        assert_eq!(logged.contact_id, "rec-1");
+
+        // 2. HubSpot: malformed `200 {}` on page 2 fails with Provider error and never posts.
+        let hs_bad = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/proxy/crm/v3/objects/contacts/search"))
+            .and(body_string_contains("\"after\":\"100\""))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .with_priority(1)
+            .mount(&hs_bad)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/proxy/crm/v3/objects/contacts/search"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "total": 101,
+                "results": [{"id": "1", "properties": {"firstname": "Ann", "lastname": "Lee"}}],
+                "paging": {"next": {"after": "100"}}
+            })))
+            .with_priority(2)
+            .mount(&hs_bad)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/proxy/crm/v3/objects/notes"))
+            .respond_with(ResponseTemplate::new(201))
+            .expect(0)
+            .mount(&hs_bad)
+            .await;
+        let err = (hubspot::PROVIDER.log_note)(test_http(&hs_bad, "hubspot"), name_input())
+            .await
+            .unwrap_err();
+        assert!(matches!(err, CrmError::Provider(_)), "got {err:?}");
+
+        // 3. Close: malformed `200 {}` on page 2 fails with Provider error and never posts.
+        let close_bad = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/proxy/api/v1/contact"))
+            .and(query_param("_skip", "1"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .with_priority(1)
+            .mount(&close_bad)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/proxy/api/v1/contact"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "has_more": true,
+                "data": [{"id": "cont_1", "name": "Ann Lee", "lead_id": "lead_1"}]
+            })))
+            .with_priority(2)
+            .mount(&close_bad)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/proxy/api/v1/activity/note"))
+            .respond_with(ResponseTemplate::new(201))
+            .expect(0)
+            .mount(&close_bad)
+            .await;
+        let err = (close::PROVIDER.log_note)(test_http(&close_bad, "close"), name_input())
+            .await
+            .unwrap_err();
+        assert!(matches!(err, CrmError::Provider(_)), "got {err:?}");
+
+        // 4. Pipedrive: malformed `200 {}` on page 2 fails with Provider error and never posts.
+        let pd_bad = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/proxy/v1/persons/search"))
+            .and(query_param("start", "100"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .with_priority(1)
+            .mount(&pd_bad)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/proxy/v1/persons/search"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": {"items": [{"item": {"id": 1, "name": "Ann Lee"}}]},
+                "additional_data": {"pagination": {"more_items_in_collection": true, "next_start": 100}}
+            })))
+            .with_priority(2)
+            .mount(&pd_bad)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/proxy/v1/notes"))
+            .respond_with(ResponseTemplate::new(201))
+            .expect(0)
+            .mount(&pd_bad)
+            .await;
+        let err = (pipedrive::PROVIDER.log_note)(test_http(&pd_bad, "pipedrive"), name_input())
+            .await
+            .unwrap_err();
+        assert!(matches!(err, CrmError::Provider(_)), "got {err:?}");
+
+        // 5. Salesforce: malformed `200 {}` on page 2 fails with Provider error and never posts.
+        let sf_bad = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/proxy/services/data/v65.0/query/page-2"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .mount(&sf_bad)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/proxy/services/data/v65.0/query"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "done": false,
+                "nextRecordsUrl": "/services/data/v65.0/query/page-2",
+                "records": [{"Id": "0031", "Name": "Ann Lee"}]
+            })))
+            .mount(&sf_bad)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/proxy/services/data/v65.0/sobjects/Task"))
+            .respond_with(ResponseTemplate::new(201))
+            .expect(0)
+            .mount(&sf_bad)
+            .await;
+        let err = (salesforce::PROVIDER.log_note)(test_http(&sf_bad, "salesforce"), name_input())
+            .await
+            .unwrap_err();
+        assert!(matches!(err, CrmError::Provider(_)), "got {err:?}");
+    }
 }
