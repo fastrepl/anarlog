@@ -57,14 +57,10 @@ function startErrorReporting() {
         : sanitizeErrorEvent(event),
     beforeBreadcrumb: (breadcrumb) =>
       sanitizeBreadcrumb(breadcrumb as Breadcrumb),
+    // The native SDKs send their own reports without beforeSend, so those
+    // would reach Sentry without sanitizeErrorEvent.
+    enableNative: false,
     enableAutoSessionTracking: false,
-    sessionTrackingIntervalMillis: 30_000,
-    enableTombstone: true,
-    enableAppHangTracking: true,
-    appHangTimeoutInterval: 5,
-    enableWatchdogTerminationTracking: true,
-    attachScreenshot: false,
-    attachViewHierarchy: false,
     initialScope: {
       tags: {
         "service.name": "mobile",
