@@ -59,10 +59,12 @@ function startErrorReporting() {
       sanitizeBreadcrumb(breadcrumb as Breadcrumb),
     enableAutoSessionTracking: false,
     sessionTrackingIntervalMillis: 30_000,
-    enableTombstone: true,
-    enableAppHangTracking: true,
-    appHangTimeoutInterval: 5,
-    enableWatchdogTerminationTracking: true,
+    // Native crash, tombstone, app hang and watchdog reports skip beforeSend,
+    // so they would reach Sentry without sanitizeErrorEvent.
+    enableNativeCrashHandling: false,
+    enableTombstone: false,
+    enableAppHangTracking: false,
+    enableWatchdogTerminationTracking: false,
     attachScreenshot: false,
     attachViewHierarchy: false,
     initialScope: {
