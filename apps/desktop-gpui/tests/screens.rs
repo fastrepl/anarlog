@@ -661,6 +661,7 @@ fn ai_features(
     capture(cx, window, out, "ai-upload-summary");
     SUMMARY_GATE.store(true, std::sync::atomic::Ordering::Release);
     settle(cx);
+    capture(cx, window, out, "ai-upload-summary-saved");
 
     script(
         runtime,
