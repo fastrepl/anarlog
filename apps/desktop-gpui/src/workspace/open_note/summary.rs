@@ -397,9 +397,12 @@ pub(super) struct TemplatePicker {
     _subscription: gpui::Subscription,
 }
 
-/// Markdown blocks as the summary streams, set like the note's typography.
+/// Markdown blocks as the summary streams, set like the note's typography, with the blank
+/// line the saved summary puts before each heading that follows content.
 fn markdown_blocks(text: &str) -> Vec<(u8, usize, String)> {
-    text.lines()
+    let mut blocks: Vec<(u8, usize, String)> = Vec::new();
+    for block in text
+        .lines()
         .filter(|line| !line.trim().is_empty())
         .map(|line| {
             let indent = line.len() - line.trim_start().len();
@@ -416,7 +419,13 @@ fn markdown_blocks(text: &str) -> Vec<(u8, usize, String)> {
             }
             (0, 0, line.to_owned())
         })
-        .collect()
+    {
+        if block.0 > 0 && blocks.last().is_some_and(|(level, _, _)| *level == 0) {
+            blocks.push((0, 0, String::new()));
+        }
+        blocks.push(block);
+    }
+    blocks
 }
 
 /// `**bold**` runs, set semibold like the editor's bold mark.
@@ -2423,12 +2432,18 @@ mod tests {
     #[test]
     fn streamed_markdown_reads_as_headings_bullets_and_paragraphs() {
         assert_eq!(
-            markdown_blocks("# Decisions\n- Ship it\n  - Soon\n\nDone."),
+            markdown_blocks(
+                "# Decisions\n## Pricing\n- Ship it\n  - Soon\n\nDone.\n## Next steps\n- Call legal"
+            ),
             [
                 (1, 0, "Decisions".into()),
+                (2, 0, "Pricing".into()),
                 (0, 1, "Ship it".into()),
                 (0, 2, "Soon".into()),
-                (0, 0, "Done.".into())
+                (0, 0, "Done.".into()),
+                (0, 0, String::new()),
+                (2, 0, "Next steps".into()),
+                (0, 1, "Call legal".into())
             ]
         );
     }

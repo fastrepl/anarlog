@@ -122,6 +122,14 @@ export function setPrivacyPreference(
   return updatePrivacyPreferences((current) => ({ ...current, [key]: value }));
 }
 
+export function setUsageDataSharing(enabled: boolean): Promise<void> {
+  return updatePrivacyPreferences((current) => ({
+    ...current,
+    analytics: enabled,
+    errorReports: enabled,
+  }));
+}
+
 export function grantAiDataSharingConsent(
   recipientKeys: readonly string[],
 ): Promise<void> {

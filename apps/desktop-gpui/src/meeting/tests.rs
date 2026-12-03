@@ -6637,6 +6637,45 @@ async fn summaries_reject_notes_active_capture_and_stale_targets() {
     fixture.close().await;
 }
 
+#[test]
+fn generated_summaries_leave_a_blank_line_before_each_section_that_follows_content() {
+    let markdown = "# Weekly sync\n## Decisions\n- Ship the pricing page\n\nLegal signs off first.\n### Open questions\n- Reseller terms\n## Action items\n1. Maya sends the copy";
+    let document = super::ai::summary_document(markdown).unwrap();
+    let blocks: Vec<String> = document["content"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(
+            |block| match (block["type"].as_str().unwrap(), block.get("content")) {
+                ("heading", _) => format!("h{}", block["attrs"]["level"]),
+                ("paragraph", None) => "blank".into(),
+                (kind, _) => kind.into(),
+            },
+        )
+        .collect();
+    assert_eq!(
+        blocks,
+        [
+            "h1",
+            "h2",
+            "bulletList",
+            "paragraph",
+            "blank",
+            "h3",
+            "bulletList",
+            "blank",
+            "h2",
+            "orderedList"
+        ]
+    );
+    // Only the editor document carries the spacing: its Markdown reads back as the plain summary.
+    let exported = anlg_tiptap::tiptap_json_to_md(&document).unwrap();
+    assert_eq!(
+        anlg_tiptap::md_to_tiptap_json(&exported).unwrap(),
+        anlg_tiptap::md_to_tiptap_json(markdown).unwrap()
+    );
+}
+
 struct ToolProvider;
 impl ProviderAdapter for ToolProvider {
     fn stream(
