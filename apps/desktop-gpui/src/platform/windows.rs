@@ -248,15 +248,19 @@ const FLOATING_PANEL_STYLE_MASK: usize = 1 << 7;
 /// `CanJoinAllSpaces | Stationary | FullScreenAuxiliary` (`FloatingBarManager.swift`).
 #[cfg(target_os = "macos")]
 const FLOATING_PANEL_COLLECTION_BEHAVIOR: usize = (1 << 0) | (1 << 4) | (1 << 8);
-/// `NSWindowSharingNone` (`0`), excluding floating panels from macOS screen capture and sharing.
+/// `NSWindowSharingNone` (`0`). Legacy CoreGraphics window capture omits the panel; modern
+/// ScreenCaptureKit display capture on macOS 15.4+ can still include it.
 #[cfg(target_os = "macos")]
 const FLOATING_PANEL_SHARING_NONE: usize = 0;
 
 /// Removes native titled panel chrome, backdrop, and shadow on macOS (`FloatingBarManager.swift`)
-/// and hides the panel from screen capture and screen sharing (`NSWindowSharingNone` on macOS,
-/// `WDA_EXCLUDEFROMCAPTURE` on Windows), while preventing clicks or drags from taking focus from
-/// the active app (`NSWindowStyleMaskNonactivatingPanel` on macOS, `WS_EX_NOACTIVATE` +
-/// `MA_NOACTIVATE` on Windows).
+/// and excludes the window from Windows screen capture (`WDA_EXCLUDEFROMCAPTURE`), while
+/// preventing clicks or drags from taking focus from the active app
+/// (`NSWindowStyleMaskNonactivatingPanel` on macOS, `WS_EX_NOACTIVATE` + `MA_NOACTIVATE` on
+/// Windows).
+///
+/// On macOS, `NSWindowSharingNone` omits the panel from legacy CoreGraphics capture (such as
+/// `screencapture`), though ScreenCaptureKit on macOS 15.4+ does not guarantee exclusion.
 pub fn configure_floating_panel(window: &Window) {
     #[cfg(target_os = "macos")]
     macos::configure_floating_panel(window);
