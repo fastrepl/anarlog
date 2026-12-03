@@ -16,7 +16,7 @@ use crate::i18n;
 use crate::ui::a11y::Accessible;
 use crate::{
     product::{
-        controls::{dropdown, icon, menu_panel},
+        controls::{dropdown, icon, menu_panel, switch},
         onboarding::{
             Access, PRO_TRIAL_DAYS, Permission, Section, Step, TrialPhase, login_completed_title,
             section,
@@ -1352,6 +1352,47 @@ impl OnboardingView {
             .into_any_element()
     }
 
+    /// Settings → Privacy's "Share usage data", so the opt-out shows from the first step.
+    fn usage_sharing(&self, colors: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let label = i18n::t_resolved("Share usage data", cx);
+        div()
+            .relative()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap_3()
+            .px_12()
+            .py_4()
+            .child(
+                switch(
+                    "onboarding-share-usage-data",
+                    !self.state.usage_sharing_off,
+                    !self.state.usage_sharing_locked,
+                    colors,
+                    cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_usage_sharing(cx)),
+                )
+                .aria_label(label.text)
+                .a11y_language(label.locale),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        text(13., 18.)
+                            .font_weight(crate::ui::theme::MEDIUM)
+                            .text_color(colors.foreground)
+                            .child(label.text),
+                    )
+                    .child(text(12., 16.).text_color(colors.muted_foreground).child(i18n::t(
+                        "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
+                        cx,
+                    ))),
+            )
+            .into_any_element()
+    }
+
     /// The video layer and its fades. The frame covers the window from the bottom like
     /// `object-cover object-bottom`; its blur is baked into the image.
     fn backdrop(&self, window: &Window, colors: &Theme) -> Div {
@@ -1566,5 +1607,6 @@ impl Render for OnboardingView {
                     .pb_16()
                     .children(sections.into_iter().flatten()),
             )
+            .child(self.usage_sharing(&colors, cx))
     }
 }

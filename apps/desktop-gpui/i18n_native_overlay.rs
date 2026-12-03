@@ -77,6 +77,10 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Remove attachment from cloud backup",
                 "클라우드 백업에서 첨부 파일 제거",
             ),
+            (
+                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
+                "사용 이벤트와 민감한 정보를 제거한 오류 보고서가 포함됩니다. 나중에 설정 → 개인정보 보호에서 변경할 수 있습니다.",
+            ),
         ],
     ),
     (
@@ -153,6 +157,10 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             (
                 "Remove attachment from cloud backup",
                 "クラウドバックアップから添付ファイルを削除",
+            ),
+            (
+                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
+                "利用状況イベントと、機密情報を取り除いたエラーレポートが含まれます。後から「設定」→「プライバシー」で変更できます。",
             ),
         ],
     ),
@@ -237,6 +245,10 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Remove attachment from cloud backup",
                 "Quitar adjunto de la copia de seguridad en la nube",
             ),
+            (
+                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
+                "Incluye eventos de uso e informes de errores sin datos sensibles. Puedes cambiarlo más tarde en Ajustes → Privacidad.",
+            ),
         ],
     ),
     (
@@ -320,6 +332,10 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Remove attachment from cloud backup",
                 "Retirer la pièce jointe de la sauvegarde cloud",
             ),
+            (
+                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
+                "Comprend les événements d'utilisation et les rapports d'erreur expurgés. Vous pourrez modifier ce choix plus tard dans Réglages → Confidentialité.",
+            ),
         ],
     ),
     (
@@ -400,6 +416,10 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Remove attachment from cloud backup",
                 "Anhang aus Cloud-Backup entfernen",
             ),
+            (
+                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
+                "Umfasst Nutzungsereignisse und bereinigte Fehlerberichte. Sie können dies später unter Einstellungen → Datenschutz ändern.",
+            ),
         ],
     ),
     (
@@ -470,6 +490,10 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             (
                 "Remove attachment from cloud backup",
                 "从云端备份中移除附件",
+            ),
+            (
+                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
+                "包括使用事件和已去除敏感信息的错误报告。您可以稍后在“设置”→“隐私”中更改。",
             ),
         ],
     ),
@@ -554,6 +578,10 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Remove attachment from cloud backup",
                 "Remover anexo do backup na nuvem",
             ),
+            (
+                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
+                "Inclui eventos de uso e relatórios de erros sem dados sensíveis. Você pode alterar isso depois em Configurações → Privacidade.",
+            ),
         ],
     ),
     (
@@ -637,6 +665,10 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Remove attachment from cloud backup",
                 "Rimuovi allegato dal backup cloud",
             ),
+            (
+                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
+                "Include eventi di utilizzo e segnalazioni di errore prive di dati sensibili. Puoi modificarlo in seguito in Impostazioni → Privacy.",
+            ),
         ],
     ),
     (
@@ -714,6 +746,10 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Remove attachment from cloud backup",
                 "Удалить вложение из облачной копии",
             ),
+            (
+                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
+                "Включает события использования и очищенные от личных данных отчёты об ошибках. Это можно изменить позже в разделе Настройки → Конфиденциальность.",
+            ),
         ],
     ),
     (
@@ -787,6 +823,10 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             (
                 "Remove attachment from cloud backup",
                 "إزالة المرفق من النسخ الاحتياطي السحابي",
+            ),
+            (
+                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
+                "يشمل أحداث الاستخدام وتقارير الأخطاء بعد إزالة البيانات الحساسة. يمكنك تغيير ذلك لاحقًا من الإعدادات ← الخصوصية.",
             ),
         ],
     ),
@@ -868,6 +908,10 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Remove attachment from cloud backup",
                 "Verwijder bijlage uit cloudback-up",
             ),
+            (
+                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
+                "Omvat gebruiksgebeurtenissen en opgeschoonde foutrapporten. Je kunt dit later wijzigen in Instellingen → Privacy.",
+            ),
         ],
     ),
     (
@@ -948,6 +992,10 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Remove attachment from cloud backup",
                 "Usuń załącznik z kopii w chmurze",
             ),
+            (
+                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
+                "Obejmuje zdarzenia użytkowania i raporty o błędach pozbawione danych wrażliwych. Można to później zmienić w Ustawienia → Prywatność.",
+            ),
         ],
     ),
     (
@@ -1027,6 +1075,10 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             (
                 "Remove attachment from cloud backup",
                 "Eki bulut yedeklemesinden kaldır",
+            ),
+            (
+                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
+                "Kullanım olaylarını ve hassas verilerden arındırılmış hata raporlarını kapsar. Bunu daha sonra Ayarlar → Gizlilik bölümünden değiştirebilirsiniz.",
             ),
         ],
     ),
@@ -1111,6 +1163,10 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Remove attachment from cloud backup",
                 "Xóa tệp đính kèm khỏi bản sao lưu đám mây",
             ),
+            (
+                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
+                "Bao gồm sự kiện sử dụng và báo cáo lỗi đã loại bỏ dữ liệu nhạy cảm. Bạn có thể thay đổi sau trong Cài đặt → Quyền riêng tư.",
+            ),
         ],
     ),
     (
@@ -1191,6 +1247,10 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Remove attachment from cloud backup",
                 "Ta bort bilaga från molnsäkerhetskopia",
             ),
+            (
+                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
+                "Omfattar användningshändelser och rensade felrapporter. Du kan ändra detta senare under Inställningar → Integritet.",
+            ),
         ],
     ),
     (
@@ -1264,6 +1324,10 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             (
                 "Remove attachment from cloud backup",
                 "Видалити вкладення з хмарної копії",
+            ),
+            (
+                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
+                "Охоплює події використання та звіти про помилки без чутливих даних. Це можна змінити пізніше в розділі Налаштування → Конфіденційність.",
             ),
         ],
     ),
@@ -1342,6 +1406,10 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Remove attachment from cloud backup",
                 "Hapus lampiran dari cadangan cloud",
             ),
+            (
+                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
+                "Mencakup peristiwa penggunaan dan laporan kesalahan yang sudah dibersihkan dari data sensitif. Anda dapat mengubahnya nanti di Pengaturan → Privasi.",
+            ),
         ],
     ),
     (
@@ -1416,6 +1484,10 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Remove attachment from cloud backup",
                 "ลบไฟล์แนบออกจากการสำรองบนคลาวด์",
             ),
+            (
+                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
+                "รวมเหตุการณ์การใช้งานและรายงานข้อผิดพลาดที่ลบข้อมูลอ่อนไหวแล้ว คุณเปลี่ยนได้ภายหลังที่ การตั้งค่า → ความเป็นส่วนตัว",
+            ),
         ],
     ),
     (
@@ -1486,6 +1558,10 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             (
                 "Remove attachment from cloud backup",
                 "क्लाउड बैकअप से अटैचमेंट हटाएँ",
+            ),
+            (
+                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
+                "इसमें उपयोग इवेंट और संवेदनशील जानकारी हटाई गई त्रुटि रिपोर्ट शामिल हैं। आप इसे बाद में सेटिंग्स → गोपनीयता में बदल सकते हैं।",
             ),
         ],
     ),
