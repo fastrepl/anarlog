@@ -841,9 +841,7 @@ mod tests {
 
     #[test]
     fn events_tracked_right_after_share_usage_data_is_turned_off_are_not_sent() {
-        let _consent = super::super::CONSENT_TEST_LOCK
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
+        let _consent = super::super::consent_test_guard();
         let rt = runtime();
         let server = rt.block_on(MockServer::start());
         rt.block_on(async {
@@ -877,9 +875,7 @@ mod tests {
                 .unwrap();
             let snapshot =
                 crate::product::settings::decode(&watch.snapshots.borrow().rows).unwrap();
-            let (telemetry, crash) = super::super::consent_from_settings(&snapshot);
-            super::super::set_telemetry_enabled(telemetry);
-            super::super::set_crash_reporting_enabled(crash);
+            super::super::apply_consent(&snapshot);
             assert!(core.track("before_opt_out".into(), &[]));
 
             let saved = crate::product::settings::save(

@@ -684,9 +684,7 @@ mod tests {
 
     #[test]
     fn operational_error_respects_consent_and_filters_user_errors() {
-        let _consent = super::super::CONSENT_TEST_LOCK
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
+        let _consent = super::super::consent_test_guard();
         let captured = Arc::new(std::sync::Mutex::new(Vec::new()));
         let sink = captured.clone();
         let _guard = ::sentry::init((
@@ -754,9 +752,7 @@ mod tests {
 
     #[test]
     fn share_usage_data_off_stops_error_reports_while_their_consent_is_default() {
-        let _consent = super::super::CONSENT_TEST_LOCK
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
+        let _consent = super::super::consent_test_guard();
         let captured = Arc::new(std::sync::Mutex::new(Vec::new()));
         let sink = captured.clone();
         let _guard = ::sentry::init((
@@ -792,13 +788,8 @@ mod tests {
                 watch.unsubscribe().await.unwrap();
                 snapshot
             };
-            let apply = |snapshot: &crate::product::settings::Snapshot| {
-                let (telemetry, crash) = super::super::consent_from_settings(snapshot);
-                super::super::set_telemetry_enabled(telemetry);
-                super::super::set_crash_reporting_enabled(crash);
-            };
             let snapshot = read().await;
-            apply(&snapshot);
+            super::super::apply_consent(&snapshot);
             ::sentry::capture_message("before_opt_out", ::sentry::Level::Error);
 
             let saved = crate::product::settings::save(
@@ -814,7 +805,7 @@ mod tests {
 
             let stored = read().await;
             assert_eq!(stored["crash_reporting_consent"].source, "Default");
-            apply(&stored);
+            super::super::apply_consent(&stored);
             capture_operational_error("cloud_sync_manual", Some("push"), "timeout", None, None);
             settings.shutdown().await.unwrap();
         });

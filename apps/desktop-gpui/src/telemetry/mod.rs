@@ -13,6 +13,9 @@ use crate::product::settings::{self, Snapshot};
 
 static CRASH_REPORTING_ENABLED: AtomicBool = AtomicBool::new(false);
 static TELEMETRY_ENABLED: AtomicBool = AtomicBool::new(false);
+/// Consents turned off whose write no settings snapshot has shown yet.
+static TELEMETRY_REVOKED: AtomicBool = AtomicBool::new(false);
+static CRASH_REPORTING_REVOKED: AtomicBool = AtomicBool::new(false);
 
 pub fn set_telemetry_enabled(enabled: bool) {
     TELEMETRY_ENABLED.store(enabled, Ordering::SeqCst);
@@ -26,27 +29,68 @@ pub fn set_crash_reporting_enabled(enabled: bool) {
     CRASH_REPORTING_ENABLED.store(enabled, Ordering::SeqCst);
 }
 
-/// Applies a consent revocation as its setting is written rather than when the settings watch
-/// reports it, so nothing is sent in between. Error reports follow usage data until set on
-/// their own, so both stop; the next settings snapshot re-applies the stored pair, including
-/// after a failed write.
-pub fn revoke_consent(key: &str, value: &Value) {
-    if *value != Value::Bool(false) {
+/// Called as a consent setting is written. Turning a consent off applies at once, before the
+/// settings watch reports the write, and holds until a snapshot stores it off, so a snapshot
+/// read earlier cannot turn it back on; if the write fails it holds until the consent is turned
+/// on again. Error reports follow usage data while their own consent is at its default.
+pub fn consent_saving(key: &str, value: &Value) {
+    let Some(enabled) = value.as_bool() else {
         return;
-    }
+    };
     match key {
         "telemetry_consent" => {
-            set_telemetry_enabled(false);
-            set_crash_reporting_enabled(false);
+            TELEMETRY_REVOKED.store(!enabled, Ordering::SeqCst);
+            if !enabled {
+                set_telemetry_enabled(false);
+                set_crash_reporting_enabled(false);
+            }
         }
-        "crash_reporting_consent" => set_crash_reporting_enabled(false),
+        "crash_reporting_consent" => {
+            CRASH_REPORTING_REVOKED.store(!enabled, Ordering::SeqCst);
+            if !enabled {
+                set_crash_reporting_enabled(false);
+            }
+        }
         _ => {}
     }
 }
 
-/// Serializes tests that flip the process-wide consent flags or the global Sentry client.
+/// Applies the consent a settings snapshot stores, keeping revocations it does not show yet.
+pub fn apply_consent(snapshot: &Snapshot) {
+    let stored_off = |key: &str| {
+        snapshot
+            .get(key)
+            .is_some_and(|setting| setting.value == Value::Bool(false))
+    };
+    if stored_off("telemetry_consent") {
+        TELEMETRY_REVOKED.store(false, Ordering::SeqCst);
+    }
+    if stored_off("crash_reporting_consent") {
+        CRASH_REPORTING_REVOKED.store(false, Ordering::SeqCst);
+    }
+    let telemetry_revoked = TELEMETRY_REVOKED.load(Ordering::SeqCst);
+    let crash_follows_telemetry = snapshot
+        .get("crash_reporting_consent")
+        .is_none_or(|setting| setting.source == "Default");
+    let (telemetry, crash) = consent_from_settings(snapshot);
+    set_telemetry_enabled(telemetry && !telemetry_revoked);
+    set_crash_reporting_enabled(
+        crash
+            && !(telemetry_revoked && crash_follows_telemetry)
+            && !CRASH_REPORTING_REVOKED.load(Ordering::SeqCst),
+    );
+}
+
+/// Serializes tests that flip the process-wide consent flags or the global Sentry client, and
+/// clears revocations an earlier test left behind.
 #[cfg(test)]
-static CONSENT_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+fn consent_test_guard() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let guard = LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
+    TELEMETRY_REVOKED.store(false, Ordering::SeqCst);
+    CRASH_REPORTING_REVOKED.store(false, Ordering::SeqCst);
+    guard
+}
 
 pub fn telemetry_enabled() -> bool {
     TELEMETRY_ENABLED.load(Ordering::SeqCst)
@@ -296,6 +340,33 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(consent_from_settings(&direct_override), (true, false));
+    }
+
+    #[test]
+    fn a_snapshot_read_before_an_opt_out_is_stored_does_not_undo_it() {
+        let _consent = consent_test_guard();
+        let earlier = crate::product::settings::decode(&[]).unwrap();
+        let stored_off =
+            crate::product::settings::decode(&[row("telemetry_consent", "false")]).unwrap();
+        apply_consent(&earlier);
+        assert!(telemetry_enabled() && crash_reporting_enabled());
+
+        consent_saving("telemetry_consent", &json!(false));
+        apply_consent(&earlier);
+        assert!(!telemetry_enabled() && !crash_reporting_enabled());
+        apply_consent(&stored_off);
+        assert!(!telemetry_enabled() && !crash_reporting_enabled());
+
+        consent_saving("telemetry_consent", &json!(true));
+        apply_consent(&earlier);
+        assert!(telemetry_enabled() && crash_reporting_enabled());
+
+        consent_saving("crash_reporting_consent", &json!(false));
+        apply_consent(&earlier);
+        assert!(telemetry_enabled() && !crash_reporting_enabled());
+        consent_saving("crash_reporting_consent", &json!(true));
+        apply_consent(&earlier);
+        assert!(crash_reporting_enabled());
     }
 
     #[test]

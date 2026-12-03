@@ -358,7 +358,7 @@ pub fn save(
     }
     let value = normalize(def, value, true)
         .ok_or_else(|| ServiceError::Failed("Invalid preference value".into()))?;
-    crate::telemetry::revoke_consent(&key, &value);
+    crate::telemetry::consent_saving(&key, &value);
     runtime.submit(move |services| async move {
         let serialized = value.to_string();
         if serialized.len() > MAX_VALUE_BYTES {
