@@ -100,8 +100,8 @@ const PAID_KEYS: [&str; 4] = [
 
 enum Paid {
     Done,
-    /// `device` is false when managed settings lock a provider, so this computer cannot take
-    /// over processing.
+    /// `device` is false when a provider the user or managed settings chose stays active, so
+    /// this computer would not take over all processing.
     Ask {
         device: bool,
     },
@@ -114,7 +114,7 @@ async fn configure_paid(
     os_in_eu: bool,
 ) -> Result<Paid> {
     use super::processing::{DEVICE_AVAILABLE, ProcessingRegion, pin};
-    let (statements, locked) = paid_defaults(services).await?;
+    let (statements, unset) = paid_defaults(services).await?;
     if statements.is_empty() {
         return Ok(Paid::Done);
     }
@@ -127,7 +127,7 @@ async fn configure_paid(
         Some(ProcessingRegion::Us) => {}
         Some(ProcessingRegion::Pending) => {
             return Ok(Paid::Ask {
-                device: DEVICE_AVAILABLE && !locked,
+                device: DEVICE_AVAILABLE && unset,
             });
         }
         _ => return Ok(Paid::Done),
@@ -151,7 +151,8 @@ async fn configure_paid(
 /// Each applies only while its setting still holds the value read here, so a choice saved in
 /// between wins and the whole fallback rolls back. A kind with a setting locked by
 /// `managed_settings.json` keeps the managed choice.
-/// Also returns whether managed settings lock either kind.
+/// Also returns whether both kinds get defaults; otherwise a provider the user or managed
+/// settings chose stays active.
 async fn paid_defaults(services: &ProviderServices) -> Result<(Vec<TransactionStatement>, bool)> {
     // Read before deciding: a save landing after this read fails the comparison below.
     let (stored, managed) = services
@@ -192,13 +193,15 @@ async fn paid_defaults(services: &ProviderServices) -> Result<(Vec<TransactionSt
     };
     let preferences = crate::meeting::config::preferences(&services.runtime).await?;
     let mut values = Vec::new();
-    if unmanaged("stt") && preferences.text("current_stt_provider").is_empty() {
+    let stt = unmanaged("stt") && preferences.text("current_stt_provider").is_empty();
+    if stt {
         values.extend([
             ("current_stt_provider", "anarlog"),
             ("current_stt_model", "cloud"),
         ]);
     }
-    if unmanaged("llm") && uses_hosted_llm(services, &preferences).await {
+    let llm = unmanaged("llm") && uses_hosted_llm(services, &preferences).await;
+    if llm {
         values.extend([
             ("current_llm_provider", "anarlog"),
             ("current_llm_model", "Auto"),
@@ -211,7 +214,7 @@ async fn paid_defaults(services: &ProviderServices) -> Result<(Vec<TransactionSt
                 compare_and_set(key, &json!(value), stored.get(key).map(String::as_str))
             })
             .collect(),
-        !unmanaged("stt") || !unmanaged("llm"),
+        stt && llm,
     ))
 }
 
@@ -5028,16 +5031,38 @@ mod tests {
         fixture.shutdown();
     }
 
+    /// Whether the paid defaults set both kinds, which lets the EU choice offer "This device".
+    fn unset(fixture: &Fixture) -> bool {
+        let services = fixture.services.clone();
+        futures::executor::block_on(
+            fixture
+                .runtime
+                .service(move |_| async move { paid_defaults(&services).await })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap()
+        .1
+    }
+
     /// With transcription locked to a cloud provider, "This device" would not keep meetings on
     /// this computer, so the EU choice offers the user's own provider instead.
     #[gpui::test]
     fn a_locked_provider_keeps_this_device_out_of_the_eu_choice(cx: &mut TestAppContext) {
         let fixture = fixture(cx);
+        assert!(unset(&fixture));
         lock(&fixture, "current_stt_provider", "\"deepgram\"");
-        let services = fixture.services.clone();
-        let _watch = cx.update(|cx| configure_when_paid(services, true, cx));
-        set_paid(cx);
-        assert_eq!(asked(cx).map(|question| question.device), Some(false));
+        assert!(!unset(&fixture));
+        fixture.shutdown();
+    }
+
+    /// A transcription provider the user already chose stays active after "This device", so
+    /// the EU choice offers the user's own provider instead.
+    #[gpui::test]
+    fn a_chosen_provider_keeps_this_device_out_of_the_eu_choice(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        fixture.pick("deepgram", cx);
+        assert!(!unset(&fixture));
         fixture.shutdown();
     }
 
