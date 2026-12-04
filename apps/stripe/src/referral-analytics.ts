@@ -26,7 +26,7 @@ export async function sendReferralOutcome({
   const uuid = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
   // A confirmed HTTP response lets the durable audit row track delivery. SDK
   // queue acceptance alone cannot prove an event reached PostHog.
-  const response = await fetcher("https://us.i.posthog.com/capture/", {
+  const response = await fetcher("https://eu.i.posthog.com/capture/", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     signal: AbortSignal.timeout(2000),

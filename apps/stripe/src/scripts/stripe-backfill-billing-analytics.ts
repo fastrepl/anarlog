@@ -28,7 +28,7 @@ const stripe = new Stripe(STRIPE_SECRET_KEY, {
 });
 const posthog = apply
   ? new PostHog(POSTHOG_API_KEY, {
-      host: "https://us.i.posthog.com",
+      host: "https://eu.i.posthog.com",
       flushAt: 100,
       flushInterval: 0,
     })
