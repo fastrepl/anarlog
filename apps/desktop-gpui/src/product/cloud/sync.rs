@@ -985,7 +985,13 @@ impl Sync {
             run_cancellable(lease, services, &ticket.cancel, self.enabled(services)).await?;
         ticket.check(self)?;
         if !enabled {
-            self.pause(owner).await;
+            let approving = matches!(
+                &self.lock_lifecycle().phase,
+                SyncPhase::Blocked(state) if state.account == owner && is_approval(&state.block)
+            );
+            if !approving {
+                self.pause(owner).await;
+            }
             return Ok(());
         }
         if !force && self.session_fresh(lease)? {

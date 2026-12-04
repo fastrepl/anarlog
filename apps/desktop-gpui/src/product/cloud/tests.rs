@@ -3752,6 +3752,12 @@ async fn a_fresh_desktop_asks_another_device_for_approval_and_turns_sync_on_once
         (Some(SyncBlock::ApprovalPending), false)
     );
     assert_eq!(received(&server, "/device-enrollments").await.len(), 1);
+    // A background refresh while sync is still off keeps the request waiting.
+    cloud.refresh(false).await.unwrap();
+    assert_eq!(
+        cloud.sync_state().await.unwrap().block,
+        Some(SyncBlock::ApprovalPending)
+    );
     let key = store
         .read(format!("fixture:{ACCOUNT}:enrollment"))
         .await
