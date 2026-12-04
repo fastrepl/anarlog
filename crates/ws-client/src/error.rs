@@ -184,7 +184,12 @@ impl Error {
         }
     }
 
-    pub fn proxy_refused(attempt: usize, max_attempts: usize, status: u16) -> Self {
+    pub fn proxy_refused(
+        attempt: usize,
+        max_attempts: usize,
+        status: u16,
+        retry_after_secs: Option<u64>,
+    ) -> Self {
         Self::ConnectFailed {
             attempt,
             max_attempts,
@@ -192,7 +197,7 @@ impl Error {
             is_auth: false,
             status_code: None,
             retryable: is_retryable_http_status(status),
-            retry_after_secs: None,
+            retry_after_secs: retry_after_secs.map(clamp_retry_after),
         }
     }
 
@@ -261,9 +266,13 @@ fn extract_retry_after(error: &tokio_tungstenite::tungstenite::Error) -> Option<
             .get("retry-after")
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.parse::<u64>().ok())
-            .map(|seconds| seconds.clamp(1, MAX_RETRY_AFTER_SECONDS));
+            .map(clamp_retry_after);
     }
     None
+}
+
+fn clamp_retry_after(seconds: u64) -> u64 {
+    seconds.clamp(1, MAX_RETRY_AFTER_SECONDS)
 }
 
 fn is_retryable_handshake_error(error: &tokio_tungstenite::tungstenite::Error) -> bool {

@@ -157,11 +157,16 @@ async fn try_connect(
         let Some(proxy) = &tunnel else {
             return connect_async(req).await.map_err(failed);
         };
-        let (stream, status) = open_tunnel(proxy, req.uri())
+        let (stream, status, retry_after_secs) = open_tunnel(proxy, req.uri())
             .await
             .map_err(|error| failed(error.into()))?;
         if !(200..300).contains(&status) {
-            return Err(crate::Error::proxy_refused(attempt, max_attempts, status));
+            return Err(crate::Error::proxy_refused(
+                attempt,
+                max_attempts,
+                status,
+                retry_after_secs,
+            ));
         }
         client_async_tls(req, stream).await.map_err(failed)
     };
@@ -190,14 +195,25 @@ fn tunnel_proxy(proxy: &Matcher, uri: &Uri) -> Option<Intercept> {
         return None;
     }
     let host = uri.host()?;
-    // Local speech servers stay direct, as browsers never send loopback traffic to a proxy.
-    let is_loopback = host == "localhost"
+    // Local and LAN speech servers stay direct, since a corporate proxy usually can't reach them.
+    let is_local = host.eq_ignore_ascii_case("localhost")
         || host
+            .rsplit_once('.')
+            .is_some_and(|(_, tld)| tld.eq_ignore_ascii_case("local"))
+        || match host
             .trim_start_matches('[')
             .trim_end_matches(']')
             .parse::<std::net::IpAddr>()
-            .is_ok_and(|ip| ip.is_loopback());
-    if is_loopback {
+        {
+            Ok(std::net::IpAddr::V4(ip)) => {
+                ip.is_loopback() || ip.is_private() || ip.is_link_local()
+            }
+            Ok(std::net::IpAddr::V6(ip)) => {
+                ip.is_loopback() || ip.is_unique_local() || ip.is_unicast_link_local()
+            }
+            Err(_) => false,
+        };
+    if is_local {
         return None;
     }
 
@@ -213,7 +229,10 @@ fn tunnel_proxy(proxy: &Matcher, uri: &Uri) -> Option<Intercept> {
         .filter(|intercept| intercept.uri().scheme_str() == Some("http"))
 }
 
-async fn open_tunnel(proxy: &Intercept, uri: &Uri) -> std::io::Result<(TcpStream, u16)> {
+async fn open_tunnel(
+    proxy: &Intercept,
+    uri: &Uri,
+) -> std::io::Result<(TcpStream, u16, Option<u64>)> {
     let proxy_host = proxy.uri().host().unwrap_or_default();
     let mut stream = TcpStream::connect((
         proxy_host.trim_start_matches('[').trim_end_matches(']'),
@@ -244,18 +263,27 @@ async fn open_tunnel(proxy: &Intercept, uri: &Uri) -> std::io::Result<(TcpStream
         }
         response.push(stream.read_u8().await?);
     }
-    let status = response
-        .split(|byte| *byte == b' ')
-        .nth(1)
-        .and_then(|status| std::str::from_utf8(status).ok()?.parse::<u16>().ok())
+    let response = String::from_utf8_lossy(&response);
+    let mut lines = response.split("\r\n");
+    let status = lines
+        .next()
+        .and_then(|status_line| status_line.split(' ').nth(1))
+        .and_then(|status| status.parse::<u16>().ok())
         .ok_or_else(|| {
             std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
                 "invalid proxy CONNECT response",
             )
         })?;
+    let retry_after_secs = lines.find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        if !name.trim().eq_ignore_ascii_case("retry-after") {
+            return None;
+        }
+        value.trim().parse::<u64>().ok()
+    });
 
-    Ok((stream, status))
+    Ok((stream, status, retry_after_secs))
 }
 
 struct RedactedRequest<'a>(&'a tokio_tungstenite::tungstenite::handshake::client::Request);
@@ -358,9 +386,12 @@ mod tests {
         http::{HeaderMap, HeaderValue},
     };
 
-    use super::{RedactedHeaders, RedactedRequest, redact_header_value, tunnel_proxy};
+    use super::{RedactedHeaders, RedactedRequest, open_tunnel, redact_header_value, tunnel_proxy};
+    use futures_util::{SinkExt, StreamExt};
     use hyper_util::client::proxy::matcher::Matcher;
-    use tokio_tungstenite::tungstenite::http::Uri;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional};
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio_tungstenite::tungstenite::{Message, http::Uri};
 
     #[test]
     fn redacted_headers_redacts_sensitive_values() {
@@ -430,7 +461,7 @@ mod tests {
     }
 
     #[test]
-    fn tunnel_proxy_skips_plain_ws_no_proxy_hosts_loopback_and_proxies_it_cannot_speak() {
+    fn tunnel_proxy_skips_plain_ws_no_proxy_local_hosts_and_proxies_it_cannot_speak() {
         let http = Matcher::builder()
             .all("http://proxy.corp:3128")
             .no("internal.corp")
@@ -446,8 +477,19 @@ mod tests {
             ),
             (&http, "ws://stt.example.test/listen", None),
             (&http, "wss://stt.internal.corp/listen", None),
+            (
+                &http,
+                "wss://203.0.113.10/v1",
+                Some("http://proxy.corp:3128/"),
+            ),
             (&http, "wss://localhost:50060/v1", None),
+            (&http, "wss://LOCALHOST:50060/v1", None),
             (&http, "wss://[::1]:8080/", None),
+            (&http, "wss://192.168.1.2:8443/v1", None),
+            (&http, "wss://169.254.10.1/v1", None),
+            (&http, "wss://[fd00::1]:8443/v1", None),
+            (&http, "wss://[fe80::1]/v1", None),
+            (&http, "wss://stt.local/v1", None),
             (&socks, "wss://stt.example.test/listen", None),
             (&tls, "wss://stt.example.test/listen", None),
         ] {
@@ -458,6 +500,61 @@ mod tests {
                 "{url}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn open_tunnel_hands_over_a_clean_stream_after_the_proxy_answers() {
+        let speech = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let speech_addr = speech.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (stream, _) = speech.accept().await.unwrap();
+            let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+            while let Some(Ok(message)) = socket.next().await {
+                if message.is_text() {
+                    socket.send(message).await.unwrap();
+                }
+            }
+        });
+
+        let proxy = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy_addr = proxy.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut client, _) = proxy.accept().await.unwrap();
+            let mut head = Vec::new();
+            while !head.ends_with(b"\r\n\r\n") {
+                head.push(client.read_u8().await.unwrap());
+            }
+            client
+                .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                .await
+                .unwrap();
+            let mut upstream = TcpStream::connect(speech_addr).await.unwrap();
+            let _ = copy_bidirectional(&mut client, &mut upstream).await;
+        });
+
+        let proxy = Matcher::builder()
+            .https(format!("http://{proxy_addr}"))
+            .build()
+            .intercept(&Uri::from_static("https://stt.example.test/"))
+            .unwrap();
+        let uri = format!("wss://{speech_addr}/listen")
+            .parse::<Uri>()
+            .unwrap();
+        let (stream, status, _) = open_tunnel(&proxy, &uri).await.unwrap();
+        let (mut socket, _) =
+            tokio_tungstenite::client_async(format!("ws://{speech_addr}/listen"), stream)
+                .await
+                .unwrap();
+        socket
+            .send(Message::text("through the tunnel"))
+            .await
+            .unwrap();
+
+        assert_eq!(status, 200);
+        assert_eq!(
+            socket.next().await.unwrap().unwrap(),
+            Message::text("through the tunnel")
+        );
     }
 
     #[test]

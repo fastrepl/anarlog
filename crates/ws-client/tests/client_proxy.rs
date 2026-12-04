@@ -154,3 +154,33 @@ async fn proxy_gateway_error_is_retried() {
     );
     assert_eq!(requests.lock().unwrap().len(), 3);
 }
+
+#[tokio::test]
+async fn proxy_retry_after_is_kept_and_capped() {
+    let (proxy, _requests) = connect_proxy(
+        "503 Service Unavailable\r\nretry-after: 120",
+        "127.0.0.1:9".parse().unwrap(),
+    )
+    .await;
+    let client = remote_client(
+        "wss://stt.example.test/listen",
+        Matcher::builder().https(format!("http://{proxy}")).build(),
+        1,
+    );
+
+    let Err(error) = start_test_client(client, message_stream("busy")).await else {
+        panic!("503 from the proxy should fail the connection");
+    };
+
+    assert!(
+        matches!(
+            error,
+            ws_client::Error::ConnectFailed {
+                retryable: true,
+                retry_after_secs: Some(30),
+                ..
+            }
+        ),
+        "{error:?}"
+    );
+}
