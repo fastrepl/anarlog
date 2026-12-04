@@ -92,41 +92,55 @@ async fn configure_paid(services: &ProviderServices) -> Result<()> {
 
 /// The writes that give a paid account Anarlog's hosted models where it has no usable choice.
 /// Each applies only while its setting still holds the value read here, so a choice saved in
-/// between wins and the whole fallback rolls back.
+/// between wins and the whole fallback rolls back. A kind with a setting locked by
+/// `managed_settings.json` keeps the managed choice.
 async fn paid_defaults(services: &ProviderServices) -> Result<Vec<TransactionStatement>> {
     // Read before deciding: a save landing after this read fails the comparison below.
-    let stored = services
+    let (stored, managed) = services
         .runtime
         .submit(|services| async move {
-            let rows = services
-                .executor
-                .execute(
-                    "SELECT id, value_json FROM app_settings WHERE id IN (?,?,?,?)".into(),
-                    PAID_KEYS.iter().map(|key| json!(key)).collect(),
-                )
+            let read = |sql: &str| {
+                services
+                    .executor
+                    .execute(sql.into(), PAID_KEYS.iter().map(|key| json!(key)).collect())
+            };
+            let rows = read("SELECT id, value_json FROM app_settings WHERE id IN (?,?,?,?)")
                 .await
                 .map_err(failure)?;
-            Ok(rows
-                .iter()
-                .filter_map(|row| {
-                    Some((
-                        row["id"].as_str()?.to_owned(),
-                        row["value_json"].as_str()?.to_owned(),
-                    ))
-                })
-                .collect::<BTreeMap<_, _>>())
+            let managed = read("SELECT id FROM managed_app_settings WHERE id IN (?,?,?,?)")
+                .await
+                .map_err(failure)?;
+            Ok((
+                rows.iter()
+                    .filter_map(|row| {
+                        Some((
+                            row["id"].as_str()?.to_owned(),
+                            row["value_json"].as_str()?.to_owned(),
+                        ))
+                    })
+                    .collect::<BTreeMap<_, _>>(),
+                managed
+                    .iter()
+                    .filter_map(|row| Some(row["id"].as_str()?.to_owned()))
+                    .collect::<std::collections::BTreeSet<_>>(),
+            ))
         })?
         .receive()
         .await?;
+    let unmanaged = |kind: &str| {
+        !["provider", "model"]
+            .iter()
+            .any(|field| managed.contains(&format!("current_{kind}_{field}")))
+    };
     let preferences = crate::meeting::config::preferences(&services.runtime).await?;
     let mut values = Vec::new();
-    if preferences.text("current_stt_provider").is_empty() {
+    if unmanaged("stt") && preferences.text("current_stt_provider").is_empty() {
         values.extend([
             ("current_stt_provider", "anarlog"),
             ("current_stt_model", "cloud"),
         ]);
     }
-    if uses_hosted_llm(services, &preferences).await {
+    if unmanaged("llm") && uses_hosted_llm(services, &preferences).await {
         values.extend([
             ("current_llm_provider", "anarlog"),
             ("current_llm_model", "Auto"),
@@ -4845,6 +4859,52 @@ mod tests {
         assert_eq!(fixture.setting("current_stt_model").unwrap(), "cloud");
         assert_eq!(fixture.setting("current_llm_provider").unwrap(), "anarlog");
         assert_eq!(fixture.setting("current_llm_model").unwrap(), "Auto");
+        fixture.shutdown();
+    }
+
+    /// A language model locked by managed_settings.json failed the whole paid-defaults
+    /// transaction, so a missing transcription provider was never saved either. The managed
+    /// kind now keeps its value and the other one still gets Anarlog's hosted model.
+    #[gpui::test]
+    fn paid_defaults_leave_managed_provider_settings_alone(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        futures::executor::block_on(
+            fixture
+                .runtime
+                .submit(|services| async move {
+                    services
+                        .executor
+                        .execute(
+                            "INSERT INTO app_settings (id, value_json) VALUES ('current_llm_provider', '\"\"')".into(),
+                            vec![],
+                        )
+                        .await
+                        .map_err(failure)?;
+                    services
+                        .executor
+                        .execute(
+                            "INSERT INTO managed_app_settings (id, value_json) VALUES ('current_llm_provider', '\"\"')".into(),
+                            vec![],
+                        )
+                        .await
+                        .map_err(failure)
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let services = fixture.services.clone();
+        futures::executor::block_on(
+            fixture
+                .runtime
+                .service(move |_| async move { configure_paid(&services).await })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        assert_eq!(fixture.setting("current_stt_provider").unwrap(), "anarlog");
+        assert_eq!(fixture.setting("current_llm_provider").unwrap(), "");
+        assert_eq!(fixture.setting("current_llm_model"), None);
         fixture.shutdown();
     }
 
