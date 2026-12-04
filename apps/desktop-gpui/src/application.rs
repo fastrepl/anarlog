@@ -2112,6 +2112,7 @@ impl ApplicationView {
                             let update = services.capture.take_update(u64::MAX);
                             match update.phase {
                                 Phase::Idle => break,
+                                Phase::Failed if matches!(update.error, Some(ServiceError::Cancelled)) => break,
                                 Phase::Failed => return Err(update.error.unwrap_or(ServiceError::Closed)),
                                 _ if std::time::Instant::now() >= deadline => finalized = false,
                                 _ => { cx.background_executor().timer(Duration::from_millis(50)).await; }
