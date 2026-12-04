@@ -9,9 +9,15 @@ use std::{collections::HashMap, time::Duration};
 use anlg_notification_interface::{Notification, NotificationActionVariant, NotificationIcon};
 use desktop_runtime::SessionId;
 
-use super::apps::{Inspection, MeetingPlatform, MicApp, is_browser, is_meeting_capable};
+use super::apps::{
+    Inspection, MeetingPlatform, MicApp, is_browser, is_meeting_capable, is_native_call_app,
+};
+use crate::meeting::automation::apps::is_own;
 
 pub const CONFIRM_DELAY: Duration = Duration::from_secs(5);
+/// How long the microphone must stay free before a recording without trigger apps asks
+/// whether its meeting ended.
+pub const FALLBACK_CONFIRM_DELAY: Duration = Duration::from_secs(15);
 pub const ACCESSIBILITY_TIMEOUT: Duration = Duration::from_secs(10);
 pub const PROMPT_SECONDS: u64 = 30;
 pub const PROMPT_PREFIX: &str = "auto-stop-ended:";
@@ -92,6 +98,10 @@ pub struct Pending {
     pub stopped: Vec<MicApp>,
     /// No trigger app itself went quiet, so only a microphone snapshot can confirm.
     pub require_mic_snapshot: bool,
+    /// The recording has no trigger apps (detection never saw its call): a native calling app
+    /// released the microphone. It only ever asks, never stops silently, and only once every
+    /// other app has released the microphone and the app's window shows no call.
+    pub fallback: bool,
 }
 
 /// After the microphone snapshot.
@@ -115,6 +125,9 @@ impl Pending {
         stopped: &[MicApp],
         current: Option<&Pending>,
     ) -> Option<Self> {
+        if triggers.is_empty() {
+            return Self::fallback(session, stopped, current);
+        }
         let candidates = candidates(triggers, stopped);
         if candidates.is_empty() {
             return None;
@@ -131,7 +144,51 @@ impl Pending {
             candidates,
             stopped: stopped.to_vec(),
             require_mic_snapshot,
+            fallback: false,
         })
+    }
+
+    fn fallback(session: SessionId, stopped: &[MicApp], current: Option<&Pending>) -> Option<Self> {
+        if current.is_some_and(|pending| !pending.fallback) {
+            return None;
+        }
+        let mut candidates: Vec<String> = Vec::new();
+        for app in stopped {
+            if is_native_call_app(app)
+                && !UNRELIABLE_APP_IDS.contains(&app.id.as_str())
+                && !candidates.contains(&app.id)
+            {
+                candidates.push(app.id.clone());
+            }
+        }
+        if candidates.is_empty() {
+            return None;
+        }
+        Some(Self {
+            session,
+            candidates,
+            stopped: stopped.to_vec(),
+            require_mic_snapshot: true,
+            fallback: true,
+        })
+    }
+
+    /// How long to wait before confirming.
+    pub fn delay(&self) -> Duration {
+        if self.fallback {
+            FALLBACK_CONFIRM_DELAY
+        } else {
+            CONFIRM_DELAY
+        }
+    }
+
+    /// Whether the confirmation still applies to the capture's current triggers.
+    pub fn applies(&self, triggers: &[String]) -> bool {
+        if self.fallback {
+            triggers.is_empty()
+        } else {
+            self.candidates.iter().any(|id| triggers.contains(id))
+        }
     }
 
     fn active_check(&self, triggers: &[String]) -> Vec<String> {
@@ -139,6 +196,14 @@ impl Pending {
     }
 
     pub fn check_mic(&self, triggers: &[String], mic: Result<&[MicApp], ()>) -> MicCheck {
+        if self.fallback {
+            return match mic {
+                // Anything besides Anarlog on the microphone may still be the call.
+                Ok(mic) if mic.iter().any(|app| !is_own(app)) => MicCheck::StillActive,
+                Ok(_) => MicCheck::Inspect,
+                Err(()) => MicCheck::Unconfirmed,
+            };
+        }
         let active_check = self.active_check(triggers);
         match mic {
             Ok(mic) => {
@@ -173,6 +238,9 @@ impl Pending {
 
     /// After the accessibility inspection (`None` when it failed or timed out).
     pub fn decide(&self, triggers: &[String], inspections: Option<&[Inspection]>) -> Verdict {
+        if self.fallback {
+            return self.decide_fallback(inspections);
+        }
         match inspections {
             Some(inspections)
                 if shows_active_meeting(inspections, &self.active_check(triggers)) =>
@@ -182,6 +250,34 @@ impl Pending {
             // A browser tab closing does not prove the call ended, so ask first.
             Some(_) if !self.candidates.iter().any(|id| is_browser(id)) => Verdict::Stop,
             _ => Verdict::Prompt,
+        }
+    }
+
+    /// The app's windows must be readable: an untrusted or uncertain inspection keeps
+    /// recording; no window at all means the app quit, so the call is over.
+    fn decide_fallback(&self, inspections: Option<&[Inspection]>) -> Verdict {
+        let Some(inspections) = inspections else {
+            return Verdict::Keep;
+        };
+        if shows_active_meeting(inspections, &self.candidates) {
+            return Verdict::Recheck;
+        }
+        let unreadable = inspections.iter().any(|inspection| {
+            self.candidates.contains(&inspection.app.id)
+                && (inspection.active_call
+                    || !inspection.accessibility_trusted
+                    || inspection.platform == MeetingPlatform::Unknown
+                    || inspection.warnings.iter().any(|warning| {
+                        let warning = warning.to_lowercase();
+                        warning.contains("ambiguous")
+                            || warning.contains("incomplete")
+                            || warning.contains("no uniquely validated")
+                    }))
+        });
+        if unreadable {
+            Verdict::Keep
+        } else {
+            Verdict::Prompt
         }
     }
 
@@ -202,6 +298,8 @@ pub enum Verdict {
     Recheck,
     Prompt,
     Stop,
+    /// The end of the call cannot be confirmed: keep recording.
+    Keep,
 }
 
 /// One live "Did your meeting end?" key per session; a new trigger or a new recording
@@ -351,6 +449,52 @@ mod tests {
             Some(&pending),
         );
         assert_eq!(weaker, None);
+    }
+
+    #[test]
+    fn a_recording_without_triggers_asks_once_a_native_call_app_left_the_call() {
+        let teams = MicApp::new("com.microsoft.teams2", "Microsoft Teams");
+        let anarlog = MicApp::new("com.hyprnote.stable", "Anarlog");
+        // Browsers and unknown apps never start the fallback.
+        assert_eq!(Pending::after_stop(session(), &[], &[chrome()], None), None);
+        assert_eq!(
+            Pending::after_stop(session(), &[], &[MicApp::new("x", "X")], None),
+            None
+        );
+        let pending =
+            Pending::after_stop(session(), &[], std::slice::from_ref(&teams), None).unwrap();
+        assert!(pending.fallback && pending.require_mic_snapshot);
+        assert_eq!(pending.delay(), FALLBACK_CONFIRM_DELAY);
+        assert!(pending.applies(&[]));
+        assert!(!pending.applies(std::slice::from_ref(&teams.id)));
+        // Any other app on the microphone, even an unrelated one, keeps recording.
+        assert_eq!(
+            pending.check_mic(&[], Ok(&[anarlog.clone(), MicApp::new("x", "X")])),
+            MicCheck::StillActive
+        );
+        assert_eq!(pending.check_mic(&[], Err(())), MicCheck::Unconfirmed);
+        assert_eq!(pending.check_mic(&[], Ok(&[anarlog])), MicCheck::Inspect);
+        let mut window = inspection(&teams, false);
+        window.platform = MeetingPlatform::MicrosoftTeams;
+        assert_eq!(
+            pending.decide(&[], Some(std::slice::from_ref(&window))),
+            Verdict::Prompt
+        );
+        // Teams quit: no window left to show a call.
+        assert_eq!(pending.decide(&[], Some(&[])), Verdict::Prompt);
+        assert_eq!(pending.decide(&[], None), Verdict::Keep);
+        let mut in_call = window.clone();
+        in_call.active_call = true;
+        assert_eq!(pending.decide(&[], Some(&[in_call])), Verdict::Recheck);
+        let mut untrusted = window;
+        untrusted.accessibility_trusted = false;
+        assert_eq!(pending.decide(&[], Some(&[untrusted])), Verdict::Keep);
+        // A trigger-backed stop is never replaced by the fallback.
+        let triggered = Pending::after_stop(session(), &[zoom().id], &[zoom()], None).unwrap();
+        assert_eq!(
+            Pending::after_stop(session(), &[], &[teams], Some(&triggered)),
+            None
+        );
     }
 
     #[test]

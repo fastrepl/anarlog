@@ -756,6 +756,7 @@ impl ApplicationView {
             // A new recording invalidates any earlier "Did your meeting end?" countdown.
             self.schedule.prompts.cancel(&session);
             self.schedule.triggers.clear();
+            self.capture_start_triggers(session.clone(), cx);
             self.start_meeting_capture(session, cx);
         }
         if self.schedule.started {
@@ -904,6 +905,45 @@ impl ApplicationView {
             .and_then(|cloud| cloud.scope().account_id)
     }
 
+    /// However the recording started (sidebar, note, prompt, schedule), the apps already holding
+    /// the microphone are the call it belongs to: detection never reports an app again while it
+    /// keeps the microphone, so without this a recording started by hand has no triggers and
+    /// nothing stops it when the call ends.
+    fn capture_start_triggers(&mut self, session: SessionId, cx: &mut Context<Self>) {
+        let Some(apps) = self.meeting_apps(cx) else {
+            return;
+        };
+        let runtime = self.runtime.clone();
+        cx.spawn(async move |this, cx| {
+            let mic = match apps.mic_apps().await {
+                Ok(mic) => mic,
+                Err(error) => {
+                    tracing::warn!(%error, "failed to read microphone usage at capture start");
+                    return;
+                }
+            };
+            let _ = this.update(cx, |this, cx| {
+                if !this.listening(&session) {
+                    return;
+                }
+                let policy =
+                    crate::meeting::automation::notify::Prefs(this.schedule.preferences.as_deref())
+                        .detection();
+                let found = crate::meeting::automation::apps::capture_start_triggers(&mic, &policy);
+                if found.is_empty() {
+                    return;
+                }
+                this.meeting_mic_started(&found, cx);
+                if let Err(error) =
+                    crate::meeting::automation::apps::record_source_apps(&runtime, session, found)
+                {
+                    tracing::warn!(%error, "meeting apps at capture start not recorded");
+                }
+            });
+        })
+        .detach();
+    }
+
     /// Entry point for meeting detection: apps that started using the microphone. While a
     /// meeting is listening they become its triggers (shipping's `captureTriggerApps`).
     pub fn meeting_mic_started(&mut self, apps: &[MicApp], cx: &mut Context<Self>) {
@@ -911,7 +951,13 @@ impl ApplicationView {
         if !matches!(phase, Phase::Listening | Phase::Loading) {
             return;
         }
-        if apps.iter().any(|app| self.triggers(cx).contains(&app.id)) {
+        // A fallback stop waits for every app to leave the microphone.
+        let fallback = self
+            .schedule
+            .pending
+            .as_ref()
+            .is_some_and(|pending| pending.fallback);
+        if fallback || apps.iter().any(|app| self.triggers(cx).contains(&app.id)) {
             self.schedule.pending = None;
             self.schedule.pending_task = None;
             if let Some(session) = &session {
@@ -944,7 +990,7 @@ impl ApplicationView {
             apps,
             self.schedule.pending.as_ref(),
         ) {
-            self.confirm_auto_stop(auto_stop::CONFIRM_DELAY, pending, cx);
+            self.confirm_auto_stop(pending.delay(), pending, cx);
         }
     }
 
@@ -959,10 +1005,7 @@ impl ApplicationView {
                 this.schedule.flag("auto_stop_meetings", true)
                     && this.schedule.pending.as_ref() == Some(&pending)
                     && this.live_phase() == (Phase::Listening, Some(pending.session.clone()))
-                    && pending
-                        .candidates
-                        .iter()
-                        .any(|id| this.triggers(cx).contains(id))
+                    && pending.applies(&this.triggers(cx))
             };
             if !this
                 .update(cx, |this, cx| current(this, cx))
@@ -1000,11 +1043,10 @@ impl ApplicationView {
                             return;
                         }
                         match pending.decide(&this.triggers(cx), inspections.as_deref()) {
-                            Verdict::Recheck => this.confirm_auto_stop(
-                                auto_stop::CONFIRM_DELAY,
-                                pending.clone(),
-                                cx,
-                            ),
+                            Verdict::Recheck => {
+                                this.confirm_auto_stop(pending.delay(), pending.clone(), cx)
+                            }
+                            Verdict::Keep => this.schedule.pending = None,
                             Verdict::Prompt => {
                                 this.schedule.pending = None;
                                 this.show_meeting_ended_prompt(&pending, cx);
