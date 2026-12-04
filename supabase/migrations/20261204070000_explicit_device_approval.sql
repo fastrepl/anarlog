@@ -79,6 +79,11 @@ AS $$
     0::bigint;
 $$;
 
+REVOKE ALL ON FUNCTION public.register_e2ee_device_enrollment(uuid, text, text, text, text)
+  FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.register_e2ee_device_enrollment(uuid, text, text, text, text)
+  TO service_role;
+
 CREATE FUNCTION public.register_e2ee_device_enrollment(
   p_actor_user_id uuid,
   p_device_fingerprint text,
