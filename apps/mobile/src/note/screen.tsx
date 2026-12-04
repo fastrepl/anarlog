@@ -8,6 +8,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 
 import { endMobileCapture } from "@/audio/capture-lifecycle";
 import { useSessionRecorder } from "@/audio/use-session-recorder";
+import { proLocked } from "@/auth/companion";
 import { useAuth } from "@/auth/context";
 import { FolderPickerSheet } from "@/components/folder-picker-sheet";
 import { ListeningSheet } from "@/components/listening-sheet";
@@ -55,6 +56,7 @@ export function NoteScreen({
   const Colors = useColors();
   const router = useRouter();
   const auth = useAuth();
+  const locked = proLocked(auth);
   const { data, isLoading } = useSessionDetail(id);
   const noteAttachments = useNoteAttachments(id);
   const transcriptState = useSessionHasTranscript(id);
@@ -94,6 +96,7 @@ export function NoteScreen({
   });
   const showMemos = current.type === "raw";
   const showEmptyNoteCta =
+    !locked &&
     !active &&
     !editorFocused &&
     !audio.isLoading &&
@@ -110,7 +113,8 @@ export function NoteScreen({
     mode: NoteAutoListenMode = "prompt",
     releaseCaptureIfUnstarted = false,
   ): Promise<boolean> => {
-    if (!mountedRef.current || listeningRequestRef.current) return false;
+    if (locked || !mountedRef.current || listeningRequestRef.current)
+      return false;
     listeningRequestRef.current = true;
     try {
       return await runRecordingConsentStart({
@@ -414,6 +418,7 @@ export function NoteScreen({
       )}
 
       <NoteActionsSheet
+        canRecord={!locked}
         hasRecordingHistory={hasRecordingHistory}
         listening={active}
         onClose={() => closeSheet("actions")}

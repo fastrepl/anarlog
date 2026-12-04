@@ -19,6 +19,7 @@ import {
 } from "react-native-safe-area-context";
 import { scheduleOnRN } from "react-native-worklets";
 
+import { proLocked } from "@/auth/companion";
 import { useAuth } from "@/auth/context";
 import { ActionButtonCard } from "@/components/action-button-card";
 import { SearchPalette } from "@/components/search-palette";
@@ -53,6 +54,7 @@ export default function HomeScreen() {
   const Colors = useColors();
   const router = useRouter();
   const auth = useAuth();
+  const locked = proLocked(auth);
   const { items, isLoading, error, hasMore, loadMore, retry } =
     useTimelineSessions();
   const sidebarPreferences = useSidebarItemPreferences();
@@ -62,6 +64,7 @@ export default function HomeScreen() {
   const refresh = useMutation({ mutationFn: syncMobileNow });
   const actionButtonSetup = useActionButtonSetup();
   const showActionButtonCard =
+    !locked &&
     deviceHasActionButton &&
     actionButtonSetup.data !== undefined &&
     !actionButtonSetup.data.cardDismissed;
@@ -249,7 +252,9 @@ export default function HomeScreen() {
               </Text>
               {!isLoading && !error && (
                 <Text style={styles.emptyBody}>
-                  Start listening or create a new note.
+                  {locked
+                    ? "Create a new note."
+                    : "Start listening or create a new note."}
                 </Text>
               )}
             </View>
@@ -295,7 +300,10 @@ export default function HomeScreen() {
             buttonHidden ? "no-hide-descendants" : "auto"
           }
         >
-          <StartListeningButton onPress={() => void createAndOpen(true)} />
+          <StartListeningButton
+            locked={locked}
+            onPress={() => void createAndOpen(true)}
+          />
         </Animated.View>
       </View>
       {searching && (

@@ -12,9 +12,9 @@ import {
   subscribeMobileCapture,
 } from "@/audio/capture-lifecycle";
 import { recoverInterruptedRecordings } from "@/audio/recover-recordings";
-import { requiresPro } from "@/auth/companion";
+import { proLocked } from "@/auth/companion";
 import { AuthProvider, useAuth } from "@/auth/context";
-import { ProRequiredScreen, SignInScreen } from "@/auth/screens";
+import { SignInScreen } from "@/auth/screens";
 import { useTrial } from "@/auth/use-trial";
 import { AiConsentHost } from "@/components/ai-consent-sheet";
 import { BrandLoadingView } from "@/components/brand-loading-view";
@@ -73,7 +73,13 @@ function AnalyticsLifecycle() {
   return null;
 }
 
-function Screens({ accountUserId }: { accountUserId: string | null }) {
+function Screens({
+  accountUserId,
+  locked,
+}: {
+  accountUserId: string | null;
+  locked: boolean;
+}) {
   const Colors = useColors();
   useMountEffect(() => {
     void recoverInterruptedRecordings(accountUserId).catch((error) => {
@@ -87,7 +93,7 @@ function Screens({ accountUserId }: { accountUserId: string | null }) {
 
   return (
     <>
-      <QuickActionLifecycle accountUserId={accountUserId} />
+      <QuickActionLifecycle accountUserId={accountUserId} locked={locked} />
       <Stack
         screenOptions={{
           headerShown: false,
@@ -109,7 +115,7 @@ function Gate() {
   const signIn = useMutation({ mutationFn: auth.signIn });
   const cloudSyncEnabled = useCloudSyncOptIn(auth.session?.user.id ?? null);
 
-  if (auth.bypass) return <Screens accountUserId={null} />;
+  if (auth.bypass) return <Screens accountUserId={null} locked={false} />;
 
   if (
     !captureActive &&
@@ -131,21 +137,6 @@ function Gate() {
 
   const session = auth.session;
 
-  if (
-    requiresPro &&
-    !captureActive &&
-    auth.status === "signed_in" &&
-    !auth.billing.isPro
-  ) {
-    return (
-      <ProRequiredScreen
-        email={session?.user.email ?? ""}
-        onRefreshBilling={auth.refreshBilling}
-        onSignOut={auth.signOut}
-      />
-    );
-  }
-
   return (
     <>
       {session && auth.billing.isPro && (
@@ -156,7 +147,10 @@ function Gate() {
           syncEnabled={cloudSyncEnabled}
         />
       )}
-      <Screens accountUserId={session?.user.id ?? null} />
+      <Screens
+        accountUserId={session?.user.id ?? null}
+        locked={proLocked(auth)}
+      />
     </>
   );
 }

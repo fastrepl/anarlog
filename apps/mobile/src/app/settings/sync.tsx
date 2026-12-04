@@ -64,7 +64,9 @@ export default function SyncSettings() {
           }
           description={
             !auth.billing.isPro
-              ? "Cloud sync is available during your Pro trial and with a Pro subscription. Your local notes and recordings are still available."
+              ? requiresPro
+                ? "Cloud sync requires Anarlog Pro. Notes on this device are still available."
+                : "Cloud sync is available during your Pro trial and with a Pro subscription. Your local notes and recordings are still available."
               : optedOut
                 ? "Your notes stay on this device. Turn on cloud sync to keep them end-to-end encrypted across your devices."
                 : presentation.description

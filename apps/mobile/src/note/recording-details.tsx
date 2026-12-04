@@ -1,6 +1,7 @@
 import { useRouter } from "expo-router";
 import { Pressable, Text, View } from "react-native";
 
+import { proLocked } from "@/auth/companion";
 import { useAuth } from "@/auth/context";
 import { AudioChip } from "@/components/audio-chip";
 import { RecordingSyncCard } from "@/components/recording-sync-card";
@@ -70,6 +71,10 @@ export function RecordingDetails({
           audio.data.transcriptStatus === "processing") &&
         (transcription === "running" ? (
           <Text style={styles.transcribeStatus}>Transcribing…</Text>
+        ) : proLocked(auth) ? (
+          <Text style={styles.transcribeStatus}>
+            Transcription requires Anarlog Pro.
+          </Text>
         ) : (
           <Pressable
             hitSlop={4}
