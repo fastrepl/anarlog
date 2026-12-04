@@ -1,0 +1,176 @@
+---
+meta_title: "AI Notetaker Security Review: What IT Should Check (2026)"
+display_title: "AI Notetaker Security Review: What IT Should Check Before Approving One"
+meta_description: "A practical IT security questionnaire for AI notetakers: data location, training, bots, MDM, DPA, and what Anarlog does and does not offer."
+author:
+  - "John Jeong"
+featured: false
+category: "Guides"
+date: "2026-12-02"
+---
+
+IT teams that blocked Fireflies, Otter, Granola, or meeting bots are not being stubborn. They are reacting to a real architecture: cloud-first notetakers and Big Tech meeting AI (Microsoft Copilot in Teams, Google Gemini in Meet, Zoom Workplace AI) centralize meeting audio and transcripts in vendor clouds, then ask legal to sign a DPA around that fact.
+
+A security review should not start with a vendor's badge page. It should start with data flow, storage location, retention, training, subprocessors, US CLOUD Act exposure versus EU residency under GDPR, meeting-bot consent, MDM and device policy, and whether you can leave. This guide is a questionnaire you can run against **any** notetaker, then an honest map of how [Anarlog](/) answers each item, including what it does not offer.
+
+I co-founded Anarlog, an MIT-licensed local-first meeting notetaker built by Fastrepl, so the bias toward endpoint ownership is explicit. Primary sources were checked on December 2, 2026. Nothing here is legal advice; run it with security, DPO, and counsel.
+
+For GDPR, Works Councils, and EU residency in more depth, use the [GDPR-compliant AI notetaker guide](/blog/gdpr-compliant-ai-notetaker/). For capture methods, use [bot-free AI meeting assistants](/blog/bot-free-ai-meeting-assistants/). Vendor-specific diligence: [Is Granola AI safe?](/blog/is-granola-ai-safe/), [Is Otter AI safe?](/blog/is-otter-ai-safe/), [Is Fireflies AI safe?](/blog/is-fireflies-ai-safe/). HIPAA is a separate contract question in the [HIPAA notetaker guide](/blog/hipaa-compliant-ai-notetaker/).
+
+## Why do IT teams block Fireflies, Otter, Granola, and meeting bots?
+
+They block them because meeting speech becomes a vendor-hosted archive, often under US jurisdiction, sometimes used for model training, and frequently captured by a bot or a silent desktop recorder that other participants never approved.
+
+Those are different failure modes. Treat them separately:
+
+- **Meeting bots.** Fireflies documents a notetaker that can join Zoom, Google Meet, or Microsoft Teams. Otter documents OtterPilot / Otter Notetaker that can join from a connected calendar, plus a [desktop app that records without a participant](https://help.otter.ai/hc/en-us/articles/35973988280215-Otter-Desktop-App-Mac-Windows) and still uploads to Otter's cloud. A bot on the roster is a consent, procurement, and lobby problem. Removing the bot does not remove the cloud archive. See [bot-free assistants](/blog/bot-free-ai-meeting-assistants/).
+- **Silent or default-on desktop capture.** [Granola](https://docs.granola.ai/help-center/consent-security-privacy/security-privacy-data-faqs) captures microphone and system audio on the device with no extra attendee. That avoids the bot. It does not keep the canonical transcript on the laptop: Granola stores notes on AWS in the United States. The [Chamberlain v. Granola, Inc. complaint](https://storage.courtlistener.com/recap/gov.uscourts.cand.475308/gov.uscourts.cand.475308.1.0.pdf) (N.D. Cal., filed July 30, 2026) challenges defaults that keep in-meeting notification off. Granola's own docs put consent on the user.
+- **Training and labeling.** [Otter's privacy policy](https://otter.ai/privacy-policy) (effective June 16, 2026) lists "training our proprietary AI technology on de-identified audio recordings and on transcriptions (which may contain Personal Information)" and discloses [data-labeling providers](https://otter.ai/privacy-policy). [Granola's model-training page](https://docs.granola.ai/help-center/consent-security-privacy/model-training) uses anonymized data to improve Granola by default on Basic and Business; Enterprise workspaces are opted out by default. Fireflies states it [does not train on meeting data](https://guide.fireflies.ai/articles/2154538358-policy-on-keeping-information-safe) and bars vendors from doing so. "We do not train" is not the same as "we do not store."
+- **US cloud plus a bot lawsuit pattern.** Otter is a Delaware company hosting on [Amazon Web Services in the United States](https://otter.ai/privacy-policy). [In re Otter.AI Privacy Litigation](https://www.courtlistener.com/docket/71118721/brewer-v-otterai-inc/), No. 5:25-cv-06911 (N.D. Cal.), alleges calendar auto-join without all-party consent. On August 13, 2026 the court [granted Otter's motion to dismiss in part and denied it in other respects](https://www.govinfo.gov/content/pkg/USCOURTS-cand-5_25-cv-06911/pdf/USCOURTS-cand-5_25-cv-06911-1.pdf); the case remains pending. That is a live diligence item, not a verdict.
+
+Do not treat a named "Company X banned Granola" anecdote as evidence. Use the vendor's storage, training, and capture docs, plus your own acceptable-use policy. Employees who need an exception should bring this questionnaire, not a screenshot of a competitor's SOC 2 badge.
+
+## Where do cloud notetakers and Big Tech meeting AI store audio and transcripts?
+
+They store the working copy in a vendor-controlled cloud (or in Microsoft 365 / Google Workspace / Zoom), which is a different question from where a marketing page says the disk sits.
+
+| Tool | Data location (canonical record) | Bots | Training policy | Retention control | Open source |
+| --- | --- | --- | --- | --- | --- |
+| **Fireflies** | Default: US AWS and GCP. Enterprise Private Storage / BYOS: bucket you choose, [processing still in the US](https://guide.fireflies.ai/articles/9596505232-learn-about-data-storage-and-transfer). Managed Private Storage default described as [Google Cloud US West (Los Angeles)](https://guide.fireflies.ai/articles/3687416644-learn-about-private-storage). | Yes (plus desktop / Meet SDK paths that still use Fireflies cloud) | [No training on meeting data](https://guide.fireflies.ai/articles/2154538358-policy-on-keeping-information-safe); vendor ZDR is not workspace deletion | [Auto-delete is Enterprise-only and applies to future meetings](https://guide.fireflies.ai/articles/7870593373-learn-about-the-auto-delete-meeting-feature) | No |
+| **Otter** | [AWS S3, United States](https://otter.ai/privacy-security); desktop "botless" capture [uploads for transcription](https://help.otter.ai/hc/en-us/articles/35973988280215-Otter-Desktop-App-Mac-Windows) | Otter Notetaker / OtterPilot can join; desktop app can record without a participant | [Trains proprietary models on de-identified audio and transcripts](https://otter.ai/privacy-security); third-party AI providers contractually barred from training | Until you delete; trash emptied after 30 days per Otter's security FAQ | No |
+| **Granola** | [AWS in the United States only](https://docs.granola.ai/help-center/consent-security-privacy/security-privacy-data-faqs); no EU/UK/AU residency. Audio deleted after transcription; notes cached locally for offline edit | No | Anonymized training **on by default** for Basic and Business; [Enterprise opted out by default](https://docs.granola.ai/help-center/consent-security-privacy/model-training) | Per-user auto-deletion on non-Enterprise; [workspace-wide on Enterprise](https://www.granola.ai/pricing). Basic visible history 30 days | No |
+| **Microsoft Copilot / Teams** | Microsoft 365 tenant; [EU Data Boundary](https://learn.microsoft.com/en-us/privacy/eudb/eu-data-boundary-learn) with documented exceptions (Flex Routing, Anthropic models, DevOps remote access). Recordings/transcripts scatter across OneDrive, SharePoint, Exchange, Loop, Purview | Native meeting AI, not a third-party bot | [Prompts, responses, and Graph data not used to train foundation LLMs](https://learn.microsoft.com/en-us/copilot/plan/microsoft-365-copilot-privacy) | Varies by Microsoft 365 / Purview retention policies | No |
+| **Google Gemini in Meet** | Notes saved as a [Google Doc in the organizer's Drive](https://support.google.com/meet/answer/14754931). [Fundamental Data Regions](https://knowledge.workspace.google.com/admin/compliance/data-covered-by-data-regions) cover storage at rest; processing in-region needs Enterprise Plus, Frontline Plus, Enterprise Essentials Plus, or the Enterprise Data Regions add-on | Native Meet feature | Workspace [does not train Gemini on customer data without permission](https://knowledge.workspace.google.com/admin/generative-ai/generative-ai-in-google-workspace-privacy-hub) | Follows the organization's Meet / Drive retention policy | No |
+| **Zoom Workplace AI** | Transcripts, summaries, and recordings stay in the Zoom account. Zoom routes across [Zoom and third-party models](https://support.zoom.com/hc/en/article?id=zm_kb&sysparm_article=KB0057861) | Native Zoom AI, not a third-party bot | Zoom says it does not train on communications-like customer content; third-party zero-retention has trust-and-safety exceptions | Varies by Zoom account retention settings | No |
+| **Anarlog** | Local SQLite (`app.db`) on the device by default. Fastrepl-operated cloud (accounts, optional E2EE CloudSync ciphertext, sharing, hosted AI) runs in the **United States**; there is no certified EU cloud SKU | No on the default desktop app. Optional Enterprise capture workers are a separate, disclosed path (Meet worker joins as a visible participant) | [Fastrepl does not train](https://anarlog.so/security) on notes, transcripts, audio, or calendar data. Hosted/BYOK providers follow **their** terms | User or MDM-locked audio retention (`none` to `forever`); cloud copies deleted within 30 days of account deletion | MIT community app; commercial `enterprise/` |
+
+"Varies by plan" is doing real work in that table. Fireflies auto-delete, Granola org-wide training off, Granola HIPAA, Fireflies HIPAA/Private Storage, and Google regional **processing** are Enterprise (or equivalent) gates. A pilot on the cheap tier is not the review artifact.
+
+### US CLOUD Act versus a Frankfurt bucket
+
+[18 U.S.C. section 2713](https://www.law.cornell.edu/uscode/text/18/2713) (CLOUD Act) requires a US provider of electronic communication or remote computing services to preserve or disclose customer records in its "possession, custody, or control, regardless of whether such communication, record, or other information is located within or outside of the United States." GDPR [Chapter V](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng) restricts transfers out of the EEA unless equivalent safeguards hold in practice. [Article 48](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng) says a third-country court or administrative order is only recognized if based on an international agreement such as an MLAT.
+
+On June 10, 2025, Anton Carniaux, Director of Public and Legal Affairs at Microsoft France, was asked under oath whether he could guarantee that French citizen data entrusted to Microsoft would never be transmitted under a US government order without explicit French authorization. Per the [French Senate commission record](https://www.senat.fr/compte-rendu-commissions/20250609/ce_commande_publique.html), he answered: "Non, je ne peux pas le garantir" ("No, I cannot guarantee it"), adding that such a transmission had not yet occurred.
+
+That is the residency slide's limit. EU disks do not sever US corporate control. Fireflies says it in one sentence: even with an EU bucket, ["Your data will be stored in the EU, but processed in the US."](https://guide.fireflies.ai/articles/9596505232-learn-about-data-storage-and-transfer) Granola currently offers [no EU residency at all](https://docs.granola.ai/help-center/consent-security-privacy/security-privacy-data-faqs).
+
+### Big Tech meeting AI is still a cloud archive
+
+Microsoft's [Flex routing](https://learn.microsoft.com/en-us/copilot/manage/copilot-flex-routing) lets EU/EFTA LLM inferencing run in the United States, Canada, or Australia during peak demand. It is **on by default for eligible tenants created after March 25, 2026**. [Anthropic models](https://learn.microsoft.com/en-us/copilot/plan/microsoft-365-copilot-privacy) used as a Copilot subprocessor are excluded from the EU Data Boundary. Microsoft's [continuing EUDB transfers doc](https://learn.microsoft.com/en-us/privacy/eudb/eu-data-boundary-transfers-for-all-services) describes global DevOps remote access to EU-stored customer data. Copilot interaction history is stored for Purview, eDiscovery, and admin search. Tenant data not being used to train foundation models does not make the transcript local.
+
+Google splits [Workspace Data Regions](https://knowledge.workspace.google.com/admin/compliance/data-covered-by-data-regions) by edition. Business Standard, Business Plus, Enterprise Standard, and several others include only Fundamental Data Regions (data at rest). Meet recordings, transcripts, and "Take notes for me" docs still live in Google's hosted Workspace. Native capture is Google Meet (and Meet in-person), not Zoom or Teams. See [Google Meet Gemini notes](/blog/google-gemini-meeting-notes/).
+
+Zoom's [AI data-handling article](https://support.zoom.com/hc/en/article?id=zm_kb&sysparm_article=KB0057861) is explicit that features send speech-to-text data to Zoom and third-party models, and that summaries and transcripts remain in the Zoom workspace. Third-party zero retention is not deletion of your Zoom account history. Zoom Communications, Inc. is a US-headquartered provider. See the [Zoom AI review](/blog/zoom-ai-companion-review/) for product packaging; confirm current SKUs on Zoom's pricing pages rather than a blog snapshot.
+
+Vendor lock-in follows the archive. Notes in Fireflies, Otter, Granola, OneDrive, Google Drive, or Zoom are not a file you own on disk. Export exists in various forms. The working copy, search index, sharing graph, and admin eDiscovery trail stay with the platform.
+
+## What should an AI notetaker security questionnaire actually ask?
+
+Ask the same twelve questions of every vendor, including us, and reject answers that describe a plan you are not buying or a setting employees can flip back on.
+
+Copy this into your SIG Lite / CAIQ / custom questionnaire. Anarlog's pre-answered version lives in the [enterprise security questionnaire](https://docs.anarlog.so/enterprise/security-questionnaire).
+
+1. **Data flow.** What leaves the device, for which feature, in which direction? Separate capture, transcription, summarization, sync, sharing, analytics, crash reporting, and software update checks. A "local app" that uploads audio is a cloud product with a desktop installer.
+2. **Storage location and jurisdiction.** Where is the canonical transcript stored (not the CDN, not a cache)? Which legal entity is the processor? If the parent is subject to 18 U.S.C. section 2713, what happens to EU-hosted content? "EU region" that still processes in the US fails this question.
+3. **Retention and deletion.** Can IT set a maximum retention for audio **and** transcripts? Does auto-delete apply to history already in the workspace, or only to future meetings (Fireflies' documented behavior)? Is "zero data retention" a promise about **vendor APIs** or about **your** archive?
+4. **Model training.** Default on or off? Per-user toggle or org-wide? Does opt-out apply retroactively? Who are the labeling vendors? "Anonymized" meeting text can still be the only copy of a deal, a diagnosis, or an HR conversation.
+5. **Subprocessors.** Named STT, LLM, storage, analytics, support-access, and web-search providers. Do they receive audio, transcripts, or only metadata? Is the list contractual or a marketing page?
+6. **Encryption.** TLS in transit is table stakes. At rest: who holds the keys? If the vendor can read notes to generate a share link or to serve an API, that path is not end-to-end encrypted even if sync ciphertext is.
+7. **SSO and identity.** SAML / OIDC, mandatory SSO, SCIM deprovisioning, and whether MFA is native or delegated to the IdP. Confirm the **plan gate** (Granola SSO is [Enterprise, 50+ seats](https://www.granola.ai/pricing)).
+8. **MDM and device policy.** Can IT deploy the app **and** lock cloud sync, telemetry, training, and allowed AI endpoints so a user cannot reopen them? Installer MDM (Otter [documents desktop MDM deployment](https://help.otter.ai/hc/en-us/articles/35973988280215-Otter-Desktop-App-Mac-Windows)) is not the same as fail-closed data-path policy.
+9. **Recording consent.** Who is responsible for notice? Are in-meeting banners / chat posts / watermarks **on** by default? Does calendar auto-join bypass the host? Bot-free capture still records other people's voices.
+10. **DPA, DPIA, SCCs.** Will the vendor sign a DPA with EU Standard Contractual Clauses? Do you need an Article 35 DPIA because this is systematic processing of speech? Employee "consent" is rarely freely given under EDPB guidance; name the lawful basis.
+11. **Works council / Betriebsrat.** In Germany, [section 87(1) No. 6 BetrVG](https://www.gesetze-im-internet.de/betrvg/__87.html) gives the Works Council co-determination over technical systems **designed to** monitor behavior or performance. Central, searchable transcript archives and talk-time analytics trigger this even if HR promises not to look.
+12. **Exportability, lock-in, and code audit.** Can you export notes, transcripts, and audio in open formats and keep working if the vendor disappears? Can your security team read the client? Community MIT code and a commercial enterprise folder are different licenses; do not mix them up.
+
+If a vendor answers with "SOC 2" to question 2, they did not answer question 2. Certifications describe the vendor's control environment. They do not move the transcript onto your laptop.
+
+## Can a native desktop app with MDM pass a review that banned meeting bots?
+
+Yes, when three things are true at once: no extra participant in the call, the canonical record stays on managed endpoints (or in a cloud you contract for separately), and IT can lock the cloud paths closed at startup.
+
+That is the query behind "IT security blocked Fireflies and Otter bots, what runs as a native desktop app with MDM." A desktop binary is not enough. Otter's Mac/Windows app is a native recorder that [still uploads](https://help.otter.ai/hc/en-us/articles/35973988280215-Otter-Desktop-App-Mac-Windows) when the network returns ("Otter will automatically start uploading and transcribing the file once a connection is detected"). Granola is a native recorder that stores the workspace on [AWS US](https://docs.granola.ai/help-center/consent-security-privacy/security-privacy-data-faqs). Both can be pushed by device management. Neither is a local system of record.
+
+What to require in the MDM packet:
+
+- **Policy file next to the database, not a hidden UI toggle.** Anarlog deploys [`managed_settings.json`](https://docs.anarlog.so/enterprise/managed-deployment) beside `app.db`. Locked keys are written at startup and protected by SQLite triggers. If the file is unreadable, malformed, larger than 64 KiB, uses the wrong `schema_version`, or contains unknown keys, the app **refuses to launch**. Removing the file unlocks settings on the next start, so pair it with OS-level read-only permissions. Native macOS `.plist` / Windows Registry GPO ingestion is **forthcoming**; today the artifact is the JSON file.
+- **Fail-closed cloud off.** Lock `cloud_sync_enabled: false`, `telemetry_consent: false`, `crash_reporting_consent: false`. Stay signed out of optional Anarlog Cloud if the requirement is zero Fastrepl meeting-content egress: signed-in desktop sessions refresh auth tokens against Fastrepl's US auth servers even when CloudSync is unused. Note sharing, Cloud API & Connectors, and Pro automations are **not** `managed_settings.json` keys. Sharing and Cloud API stay unreachable while signed out. Slack, Notion, and Linear automations still send meeting content through Anarlog's integration API if someone enables them. Google Drive export is shown in the Automations UI but the native desktop runner currently rejects it.
+- **Pinned AI endpoints, no silent cloud fallback.** Lock `current_stt_provider` / `current_llm_provider` to on-device, EU, or internal HTTPS gateways, and lock the matching `ai_provider:stt:<id>` / `ai_provider:llm:<id>` HTTPS `base_url` when the provider is configurable. Provider-name locks alone leave the endpoint URL editable. Policy files reject plaintext API keys (`api_key` must be `""`). If a configured local model is unreachable, Anarlog errors; it does not fail open to Fastrepl-hosted STT.
+- **Audio retention as policy.** `audio_retention` (`none`, `oneDay`, `threeDays`, `oneWeek`, `oneMonth`, `forever`) and `save_recordings`. `"none"` deletes audio after transcription and requires a live-streaming STT path. Notes and transcripts stay until the user deletes them; there is no MDM maximum age for local text. This is endpoint audio minimization, not a vendor's "we delete our copy after 30 days" clause that leaves the SaaS workspace intact.
+- **Updates and air-gap.** `automatic_updates: false` stops automatic download and install only. Direct-distribution builds still check the hosted update feed (version/platform metadata, not meeting content) even with that lock. Air-gapped fleets must also block Anarlog's update endpoint at egress. Do not claim "the laptop never talks to the network" unless you enforced that.
+
+Windows and Linux desktop builds are **beta**. macOS is the mature endpoint. On-device speech (Soniqo Parakeet, Apple Speech, whisper.cpp `.bin`) is **Apple Silicon only**. Windows, Linux, and Intel Macs use a Deepgram-compatible local server, an IT-approved BYOK/HTTPS gateway, or hosted STT. Do not write "on-device STT on Linux" into the architecture decision record.
+
+For fleet recipes and schema, use [Managed deployment and MDM](https://docs.anarlog.so/enterprise/managed-deployment). For a broader enterprise comparison that is not this questionnaire, see [enterprise AI notetaking tools](/blog/enterprise-ai-notetaking-tools/).
+
+## Does bot-free capture remove recording-consent, DPA, or Works Council duties?
+
+No. A missing participant named "Fireflies.ai Notetaker" is a capture-method improvement. It is not notice, not consent, not a DPA, and not a substitute for German co-determination.
+
+In Germany, [section 201 StGB](https://www.gesetze-im-internet.de/stgb/__201.html) makes it a criminal offense (up to three years' imprisonment or a fine) to record the non-public spoken word of another person without authorization, or to use or share that recording. GDPR still applies to identifiable voices on a laptop that never phones home: Article 6 lawful basis, Articles 13/14 notice, Article 5 minimization, Article 25 by design, Article 35 DPIA for high-risk systematic monitoring. Parallel wiretap rules exist in other EU states and in US all-party-consent jurisdictions. See [Is AI note-taking legal?](/blog/is-ai-notetaking-legal/).
+
+Works Councils block tools under [section 87(1) No. 6 BetrVG](https://www.gesetze-im-internet.de/betrvg/__87.html) when the system is **objectively capable** of monitoring behavior or performance. A central transcript search, talk-time dashboard, or attendance graph is the exhibit. A local SQLite file on the employee's disk with metadata-only admin counters is a narrower profile. Company-managed software on corporate laptops can still require consultation. Do not tell the Betriebsrat that "it is just a notepad."
+
+Anarlog's [EU GDPR packet](https://docs.anarlog.so/enterprise/eu-gdpr-packet) is explicit that bot-free local capture still records participant voices. Disclosure features today: a local recording indicator, optional macOS Anarlog Camera badge on the video feed, and Slack Huddle chat disclosure on macOS (off by default). Automatic chat disclosure in Zoom, Google Meet, Microsoft Teams, and Webex is **forthcoming**. Central workspace disclosure policy is **forthcoming**. The person recording remains responsible under Anarlog's [terms](/terms/).
+
+If the organization needs a DPA with EU SCCs for Fastrepl-operated cloud features, request it for an Enterprise evaluation via [Anarlog Enterprise](/enterprise/) (`team@fastrepl.com`). Local-only mode while signed out, with MDM locks, is a different processor footprint: Fastrepl is not in the meeting-content path. That is an architecture choice, not a certificate.
+
+## How does Anarlog answer each review item, and what does it not offer?
+
+Anarlog answers with local SQLite as the source of truth, bot-free desktop capture, fail-closed MDM, and an explicit split between on-device, EU/internal BYOK, and optional US-hosted Fastrepl cloud. It does not answer with SOC 2, ISO 27001, HIPAA, or a certified EU region.
+
+![Anarlog Settings -> Intelligence with configurable AI providers](anarlog/blog/library/products/anarlog/desktop/2026-09-23-settings-intelligence-providers.png)
+
+*Transcription and Intelligence are independent settings. A local speech model with a cloud summary model is a mixed data path.*
+
+The packet for reviewers is the [security page](https://anarlog.so/security), [data, privacy, and retention](https://docs.anarlog.so/data-and-privacy), [Cloud Sync](https://docs.anarlog.so/sync), [offline setup](https://docs.anarlog.so/offline), and the MIT-licensed client on [GitHub](https://github.com/fastrepl/anarlog).
+
+| Questionnaire item | Anarlog today | What it does **not** offer |
+| --- | --- | --- |
+| Data flow | Capture is local mic + system audio. Content leaves the device only for a feature you enable: hosted STT, hosted LLM, calendar, CloudSync ciphertext, sharing, Cloud API, Chat web search, Pro [automations](https://docs.anarlog.so/automations) that the native desktop runner actually executes (Slack recap, Notion update, Linear issues; these use Anarlog's integration API and do not require CloudSync), telemetry, crash reporting | "Data never leaves the device" as a universal claim. Signed-in sessions refresh US auth tokens. Chat `web_search` hits a hosted research endpoint (currently Exa) with no separate toggle. Automations are not `managed_settings.json` keys. Google Drive export is documented and appears in the Automations UI, but the native desktop runner currently rejects it ("not available in this app yet") |
+| Storage location | Canonical notes/transcripts in `app.db` (`~/Library/Application Support/anarlog/` on macOS, `%APPDATA%\anarlog\` on Windows, `~/.local/share/anarlog/` on Linux). Audio as separate local files | Certified EU Fastrepl cloud. Hosted accounts, CloudSync ciphertext, sharing, and managed AI gateways are US-hosted |
+| Retention | Desktop **audio** only: Don't save / 1 day / 3 days / 1 week / 1 month / Forever, lockable via MDM. Notes and transcripts stay on the device until the user deletes them; audio retention does not expire text. Cloud copies Fastrepl controls: deleted within 30 days of account deletion; cloud STT audio deleted when the job finishes | An MDM maximum age for local transcripts or notes. A vendor-operated long-term compliance archive. If the laptop dies without backups, local notes die with it |
+| Training | Fastrepl does not train on notes, transcripts, audio, or connected calendar data | Control over a BYOK provider's training policy. Review Mistral, Azure OpenAI, OpenAI, etc. yourself |
+| Subprocessors | Listed on the [security page](https://anarlog.so/security) and privacy policy. In local-only / EU BYOK while signed out with MDM locks, Fastrepl subprocessors do not receive meeting content | A promise that every employee's unmanaged install stays in that mode |
+| Encryption | HTTPS/TLS in transit. Local data relies on FileVault/BitLocker. CloudSync is E2EE; recovery keys stay in the OS keychain and never reach Fastrepl. API keys live in the OS credential store and do not sync | Vendor-held backup of the CloudSync recovery key. Lost key plus lost devices means Fastrepl cannot restore ciphertext |
+| SSO | Enterprise: domain SAML 2.0 (Okta, Entra ID, Google Workspace, JumpCloud), server-enforced mandatory SSO, SCIM 2.0 | Self-serve IdP XML upload (forthcoming). In-app TOTP / WebAuthn (forthcoming). MFA is enforced in your IdP |
+| MDM | Fail-closed `managed_settings.json` (`schema_version: 1`) | Native `.plist` / Registry GPO ingestion (forthcoming). Cryptographic tamper detection of the policy file (rely on OS ACLs) |
+| Consent | User/org responsibility. Local indicator; optional macOS camera badge; Slack Huddle chat disclosure | Automatic Zoom/Meet/Teams chat notice (forthcoming). Verbal-consent detection. A compliance guarantee |
+| DPA / DPIA | Standard DPA with EU SCCs on request for Enterprise. DPIA facts in the [EU packet](https://docs.anarlog.so/enterprise/eu-gdpr-packet) | A finished DPIA you can rubber-stamp. You still assess lawful basis and Works Council process |
+| Works council | Metadata-only admin counters (members, seats, devices, 30-day share count). Admins cannot read private notes | A legal opinion that section 87(1) No. 6 BetrVG never applies to managed desktop software |
+| Export / lock-in | Local SQLite plus Markdown, JSON, PDF, CLI, and MCP export. Community app is MIT | A hosted team knowledge base that survives wiping every laptop |
+| Code audit | Community desktop, mobile, CLI, MCP: MIT on GitHub | Open-sourcing `enterprise/` (commercial). Named customer case studies (not published without partner approval) |
+| Certifications | None claimed. ISO 27001 and SOC 2 Type II are planned for Fastrepl-operated cloud once evidence exists | SOC 2, ISO 27001, HIPAA/BAA, or AIUC-1 today. A hosted Vanta/Oneleet trust center (comes after those programs) |
+| Self-host | Local/VPC AI on every plan. Customer-hosted capture data plane (Compose / Helm) for Enterprise partners | Self-hosted CloudSync and auth backend (**forthcoming**). Do not treat Docker sync as shipped. Amazon Bedrock EU is not a Fastrepl SKU; you may point BYOK at a gateway you already run |
+
+EU sovereignty paths that **are** shipped, documented on [anarlog.so/eu](/eu/) and the [self-hosting page](https://docs.anarlog.so/enterprise/self-hosting):
+
+1. **Local-only.** Apple Silicon on-device STT (Soniqo Parakeet: 25 European languages) plus Ollama, LM Studio, Unsloth, or eligible Apple Intelligence. Stay signed out. MDM-lock CloudSync, telemetry, and crash reporting. Avoid Chat web search or lock `intelligence_disabled: true`.
+2. **EU BYOK / internal gateway.** Desktop talks HTTPS directly to Mistral, Gladia, Speechmatics, Azure OpenAI/Speech in an EU geography, or an internal LiteLLM / Bifrost gateway. Notes stay in local SQLite. Fastrepl is not in the inference path when CloudSync is off.
+3. **Customer-hosted capture.** Commercially licensed control plane in your VPC. Google Meet worker joins as a **visible** participant; Zoom uses RTMS; Teams uses a Windows Server Meeting SDK sidecar. This is not the default desktop product. Self-hosted E2EE sync/auth remains forthcoming.
+4. **Optional Anarlog Cloud.** US-hosted, DPA/SCCs on request. Use it only if that jurisdiction is acceptable.
+
+![Anarlog local meeting summary view](anarlog/blog/library/products/anarlog/desktop/2026-08-20-meeting-summary.jpg)
+
+*Sessions, notes, and transcripts stay together in local SQLite. Markdown is an export format, not the database.*
+
+**Pricing, without badge theater:** [Anarlog Free](/pricing/) covers unlimited on-device transcription on supported hardware, BYOK, local SQLite, exports, and local CLI/MCP. Provider usage can be billed by the provider. Pro is $14/person/month or $140/person/year and adds hosted transcription, cloud AI, and optional E2EE CloudSync. Enterprise is custom (SSO/SCIM, org policies, customer-hosted capture evaluations, DPA). Community code is MIT; `enterprise/` is commercial. Anarlog is not Char (char.com is a different product).
+
+For teams that want a server they run themselves rather than a desktop app, compare deployment models in [self-hosted AI notetakers](/blog/selfhosted-ai-notetakers/) rather than assuming Anarlog Desktop is a multi-tenant web appliance.
+
+## Which Granola alternative actually fits a strict enterprise security and DPA review?
+
+The one that changes **where the transcript lives**, **who can train on it**, and **whether IT can lock the device**, not the one that copies Granola's bot-free capture into another US SaaS workspace.
+
+Granola is a strong product for people who want a cloud notepad with no extra attendee. It is a weak fit when the review requires EU residency (Granola stores on [AWS US only](https://docs.granola.ai/help-center/consent-security-privacy/security-privacy-data-faqs)), org-wide training off without an Enterprise contract, auditable client code, or a canonical record that is not Granola's workspace. SOC 2 Type II ([Granola Trust Center](https://trust.granola.ai/)) does not move those facts. ISO 27001 is [not available](https://docs.granola.ai/help-center/consent-security-privacy/security-privacy-data-faqs) as of this check. HIPAA, per Granola's current docs, is Enterprise with a BAA, not Basic or Business.
+
+If the blocker was Fireflies or Otter **bots**, also test whether the replacement still creates a vendor archive (Otter desktop does; Fireflies desktop/SDK does). If the blocker was **training**, read the default, not the Enterprise PDF. If the blocker was **DPA / CLOUD Act / Works Council**, local-only or EU BYOK with MDM is the path; US-hosted Copilot, Gemini, Zoom AI, and Fastrepl Cloud are not EU-sovereign by another name.
+
+Bring the twelve questions, the comparison table, and the "does not offer" column to the review. Approve a configuration, not a logo.
+
+<CtaCard
+  href="/download/"
+  title="Review a notetaker whose client you can read"
+  description="Download Anarlog (MIT-licensed) for bot-free desktop capture, local SQLite, fail-closed MDM, and on-device or EU BYOK AI. Windows and Linux are beta."
+  cta="Download Anarlog"
+/>

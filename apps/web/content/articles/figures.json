@@ -2,6 +2,7 @@
   "grok-bot-vs-dots-vs-muse-meetings": [],
   "ai-meeting-notes-without-bot": [],
   "ai-meeting-summary-tools": [],
+  "ai-notetaker-security-review": [],
   "anthropic-data-retention-policy": [
     {
       "filename": "claude-data-paths.png",
