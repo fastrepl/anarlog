@@ -37,8 +37,10 @@ pub struct E2eeDeviceEnrollmentPackage {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RegisterE2eeDeviceEnrollmentRequest {
     public_key: String,
-    /// Commitment to the requesting device's verification nonce. Clients without one predate
-    /// explicit approval and must update.
+    /// Commitment to the requesting device's verification nonce, sent together with
+    /// `pickupToken`. Clients that omit both predate explicit approval: they can still set up an
+    /// account's first device (409 `e2ee_enrollment_requires_existing_key`), and get 426
+    /// `cloudsync_upgrade_required` once the account has a recovery key.
     commitment: Option<String>,
     pickup_token: Option<String>,
     platform: Option<String>,
