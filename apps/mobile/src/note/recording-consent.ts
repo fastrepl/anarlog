@@ -2,6 +2,7 @@ import { endMobileCapture } from "@/audio/capture-lifecycle";
 import { captureOperationalError } from "@/lib/error-reporting";
 import {
   requestAiDataSharingConsent,
+  resolveActiveAiRecipients,
   type AiConsentDecision,
 } from "@/settings/ai-consent";
 
@@ -42,6 +43,17 @@ export async function resolveRecordingStart({
 }): Promise<RecordingStartResolution> {
   if (mode === "local") {
     return { start: true, localOnly: true, skipAutoSummary: true };
+  }
+  const transcription = await resolveActiveAiRecipients(accountId, ["stt"], {
+    hasPro,
+    bypass,
+  });
+  if (transcription.length === 0) {
+    return {
+      start: true,
+      localOnly: true,
+      skipAutoSummary: mode === "without_summaries",
+    };
   }
   const decision = await requestAiDataSharingConsent({
     accountId,

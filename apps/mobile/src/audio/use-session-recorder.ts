@@ -269,7 +269,7 @@ export function useSessionRecorder(
       stateRef.current.runId === runId;
 
     const localOnly = localOnlyRef.current;
-    const noAutoSummary = localOnly || skipAutoSummaryRef.current;
+    const noAutoSummary = skipAutoSummaryRef.current;
     completionTrackedRef.current = false;
     durationRef.current = 0;
     setDurationMs(0);
@@ -643,7 +643,7 @@ export function useSessionRecorder(
       }
       writer.finalize();
       const localOnly = localOnlyRef.current;
-      const noAutoSummary = localOnly || skipAutoSummaryRef.current;
+      const noAutoSummary = skipAutoSummaryRef.current;
       const transcribedOffset = transcribedOffsetRef.current;
       const continuation =
         transcribedOffset && transcribedOffset.offsetBytes > WAV_HEADER_BYTES

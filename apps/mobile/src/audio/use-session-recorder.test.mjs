@@ -399,6 +399,17 @@ test("local-only recording saves audio without starting live transcription, batc
   assert.equal(fixture.published.at(-1).skipAutoSummary, true);
   assert.equal(getMobileCaptureActive(), false);
 
+  // A local take that keeps summaries skips only automatic transcription, so a later manual transcription still summarizes.
+  await recorder.start({ localOnly: true, skipAutoSummary: false });
+  fixture.send();
+  assert.equal(await recorder.stop(), "saved");
+  assert.equal(fixture.captureStarts.at(-1).capture.localOnly, true);
+  assert.equal(fixture.captureStarts.at(-1).capture.skipAutoSummary, undefined);
+  assert.equal(fixture.published.at(-1).skipAutoTranscription, true);
+  assert.equal(fixture.published.at(-1).skipAutoSummary, undefined);
+  assert.equal(fixture.liveCaptures.length, liveBefore);
+  assert.equal(fixture.summaries.length, summariesBefore);
+
   // Recording without summaries persists skipAutoSummary and suppresses live automatic summary.
   await recorder.start({ localOnly: false, skipAutoSummary: true });
   fixture.send();

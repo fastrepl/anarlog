@@ -330,6 +330,51 @@ test("inaccessible Anarlog Cloud providers do not prompt free Android users", as
   assert.equal(getAiConsentPrompt(), null);
 });
 
+test("free accounts record locally when Anarlog Cloud is their transcription provider, and use their own provider after consent", async () => {
+  assert.deepEqual(
+    await resolveRecordingStart({
+      mode: "prompt",
+      accountId: "account-a",
+      hasPro: false,
+      bypass: false,
+    }),
+    { start: true, localOnly: true, skipAutoSummary: false },
+  );
+  assert.deepEqual(
+    await resolveRecordingStart({
+      mode: "without_summaries",
+      accountId: "account-a",
+      hasPro: false,
+      bypass: false,
+    }),
+    { start: true, localOnly: true, skipAutoSummary: true },
+  );
+  assert.equal(getAiConsentPrompt(), null);
+
+  fixture.providers.stt = {
+    provider: "deepgram",
+    baseUrl: "https://api.deepgram.com/v1",
+    model: "nova-3",
+  };
+  const ownProvider = resolveRecordingStart({
+    mode: "prompt",
+    accountId: "account-a",
+    hasPro: false,
+    bypass: false,
+  });
+  await new Promise(setImmediate);
+  assert.deepEqual(
+    getAiConsentPrompt()?.recipients.map((item) => item.key),
+    ["stt:deepgram"],
+  );
+  await resolveAiConsentPrompt("allowed");
+  assert.deepEqual(await ownProvider, {
+    start: true,
+    localOnly: false,
+    skipAutoSummary: false,
+  });
+});
+
 test("on-device transcription sends nothing to an AI provider, so it never asks for consent", async () => {
   fixture.providers.stt = {
     provider: "apple_speech",
