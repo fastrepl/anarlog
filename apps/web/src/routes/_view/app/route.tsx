@@ -3,7 +3,6 @@ import { createFileRoute, Outlet, redirect } from "@tanstack/react-router";
 import { fetchUser } from "@/functions/auth";
 import { useMountEffect } from "@/hooks/useMountEffect";
 import { setErrorReportingUser } from "@/lib/error-reporting";
-import { isDesktopIntegrationHandoff } from "@/lib/integration-handoff";
 import { signInRedirectSearch } from "@/lib/sign-in-redirect";
 
 export const Route = createFileRoute("/_view/app")({
@@ -12,14 +11,6 @@ export const Route = createFileRoute("/_view/app")({
   }),
   beforeLoad: async ({ location }) => {
     if (location.pathname.replace(/\/$/, "") === "/app/google-drive-picker") {
-      return { user: null };
-    }
-    if (
-      isDesktopIntegrationHandoff({
-        pathname: location.pathname,
-        search: location.search as Record<string, unknown>,
-      })
-    ) {
       return { user: null };
     }
 
