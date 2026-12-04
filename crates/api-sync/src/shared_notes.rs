@@ -176,13 +176,8 @@ pub struct WorkspaceInvitationEmailRequest {
 }
 
 #[derive(Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MeetingRecapEmailRequest {
     recipients: Vec<String>,
-    sender_name: String,
-    note_title: String,
-    note_body: String,
-    delivery_id: String,
 }
 
 #[derive(Deserialize)]
