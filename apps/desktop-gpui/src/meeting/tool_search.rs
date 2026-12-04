@@ -10,7 +10,7 @@ use desktop_runtime::{
 };
 use serde_json::{Value, json};
 
-use super::{config::CloudResolver, model::failure};
+use super::{config::ProviderServices, model::failure};
 use crate::chat::search::{normalize, session_timestamp};
 
 pub(crate) const DEFAULT_MEETINGS_LIMIT: u32 = 5;
@@ -729,8 +729,7 @@ pub async fn calendar_events(
 /// The signed-in account's API access for Anarlog's research endpoint.
 #[derive(Clone)]
 pub struct WebAccess {
-    pub api_url: String,
-    pub cloud: CloudResolver,
+    pub providers: ProviderServices,
 }
 
 /// Shipping's `runWebSearch`: `POST /research/search` with the account's token.
@@ -742,10 +741,16 @@ pub async fn web_search(web: Option<&WebAccess>, body: Value) -> Result<Value> {
     let Some(web) = web else {
         return error("Sign in to use web search.".into());
     };
-    let Ok(access) = (web.cloud)().await else {
+    let Ok(access) = (web.providers.cloud)().await else {
         return error("Sign in to use web search.".into());
     };
-    let url = format!("{}/research/search", web.api_url.trim_end_matches('/'));
+    let url = format!(
+        "{}/research/search",
+        web.providers
+            .hosted_api_url(&access.user_id)
+            .await?
+            .trim_end_matches('/')
+    );
     let response = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(60))
         .build()

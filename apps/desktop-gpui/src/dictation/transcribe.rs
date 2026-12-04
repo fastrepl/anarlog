@@ -177,7 +177,13 @@ pub(crate) async fn target(services: &ProviderServices, request: &Request) -> Re
         Some(access) => Some(Target {
             provider: BatchProvider::Anarlog,
             model: "cloud".into(),
-            base_url: format!("{}/stt", services.api_url.trim_end_matches('/')),
+            base_url: format!(
+                "{}/stt",
+                services
+                    .hosted_api_url(&access.user_id)
+                    .await?
+                    .trim_end_matches('/')
+            ),
             api_key: access.access_token,
             replaced: None,
         }),

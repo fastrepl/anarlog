@@ -60,6 +60,8 @@ pub type SecretResolver =
 pub struct ProviderServices {
     pub runtime: RuntimeHandle,
     pub api_url: String,
+    /// Anarlog's EU deployment, for accounts whose processing region is the EU.
+    pub eu_api_url: String,
     pub device_fingerprint: String,
     pub cloud: CloudResolver,
     pub local: LocalResolver,
@@ -149,6 +151,16 @@ pub async fn preferences(runtime: &RuntimeHandle) -> Result<Preferences> {
 }
 
 impl ProviderServices {
+    /// Anarlog's API for the account's processing region. A failed read fails the request
+    /// rather than sending an EU account's audio to the US deployment.
+    pub async fn hosted_api_url(&self, account: &str) -> Result<&str> {
+        use crate::product::processing::{ProcessingRegion, stored};
+        Ok(match stored(&self.runtime, account).await? {
+            Some(ProcessingRegion::Eu) => &self.eu_api_url,
+            _ => &self.api_url,
+        })
+    }
+
     pub fn ai_services(
         &self,
         capture_active: super::ai::CaptureActivity,
@@ -162,8 +174,7 @@ impl ProviderServices {
                     self.runtime.clone(),
                     approvals.clone(),
                     Some(super::tools::WebAccess {
-                        api_url: self.api_url.clone(),
-                        cloud: self.cloud.clone(),
+                        providers: self.clone(),
                     }),
                 ),
                 capture_active,
@@ -245,7 +256,13 @@ impl ProviderServices {
                 return Err(failure("Anarlog AI requires an active paid plan or trial."));
             }
             // Hosted credentials only travel to the configured first-party API.
-            connection.base_url = format!("{}/{}", self.api_url.trim_end_matches('/'), kind.key());
+            connection.base_url = format!(
+                "{}/{}",
+                self.hosted_api_url(&access.user_id)
+                    .await?
+                    .trim_end_matches('/'),
+                kind.key()
+            );
             connection.api_key = access.access_token;
             connection.self_human_id = Some(access.user_id);
             connection.device_fingerprint = self.device_fingerprint.clone();
