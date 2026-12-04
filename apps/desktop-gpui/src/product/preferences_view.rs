@@ -23,7 +23,7 @@ use crate::ui::{
 
 use super::{
     controls,
-    settings::{self, Snapshot},
+    settings::{self, Setting, Snapshot},
 };
 use crate::ui::a11y::Accessible;
 
@@ -87,6 +87,8 @@ pub struct PreferencesView {
     snapshot: Option<Arc<Snapshot>>,
     desired: BTreeMap<String, Value>,
     saving: BTreeSet<String>,
+    /// Saves confirmed after the watch took the rows it is decoding, which those rows predate.
+    confirmed: BTreeMap<String, Setting>,
     pub(super) menu: Option<&'static str>,
     pub(super) menu_search: Entity<TextInput>,
     pub(super) dictionary_input: Entity<TextInput>,
@@ -108,6 +110,8 @@ pub struct PreferencesView {
     pub(super) dictation_copied: Option<SharedString>,
     pub(super) ticket: super::ticket::Ticket,
     camera_state: Option<CameraWatermarkState>,
+    /// Bumped by each camera state load, so a refresh from a superseded load is dropped.
+    camera_load: u64,
     camera_adding: bool,
     camera_error: Option<String>,
     _subscriptions: Vec<Subscription>,
@@ -198,6 +202,7 @@ impl PreferencesView {
             snapshot: None,
             desired: BTreeMap::new(),
             saving: BTreeSet::new(),
+            confirmed: BTreeMap::new(),
             menu: None,
             menu_search,
             dictionary_input,
@@ -218,6 +223,7 @@ impl PreferencesView {
             dictation_copied: None,
             ticket,
             camera_state: None,
+            camera_load: 0,
             camera_adding: false,
             camera_error: None,
             _subscriptions: subscriptions,
@@ -257,6 +263,9 @@ impl PreferencesView {
                     break;
                 }
                 let rows = watch.snapshots.borrow_and_update().rows.clone();
+                if this.update(cx, |this, _| this.confirmed.clear()).is_err() {
+                    break;
+                }
                 let decoded = cx
                     .background_executor()
                     .spawn(async move { settings::decode(&rows).map(Arc::new) })
@@ -266,7 +275,10 @@ impl PreferencesView {
                 }
                 if this
                     .update(cx, |this, cx| match decoded {
-                        Ok(snapshot) => {
+                        Ok(mut snapshot) => {
+                            for (key, setting) in std::mem::take(&mut this.confirmed) {
+                                Arc::make_mut(&mut snapshot).insert(key, setting);
+                            }
                             this.status = None;
                             this.snapshot = Some(snapshot);
                             cx.notify();
@@ -330,7 +342,12 @@ impl PreferencesView {
     }
 
     pub fn writable(&self, key: &str) -> bool {
-        self.loaded() && settings::write_gate(key).is_none()
+        settings::write_gate(key).is_none()
+            && self.snapshot.as_ref().is_some_and(|snapshot| {
+                snapshot
+                    .get(key)
+                    .is_none_or(|setting| setting.source != "Managed")
+            })
     }
 
     pub fn set(&mut self, key: &str, value: Value, cx: &mut Context<Self>) {
@@ -419,6 +436,7 @@ impl PreferencesView {
                                 );
                             }
                         }
+                        this.confirmed.insert(key.clone(), setting.clone());
                         if let Some(snapshot) = &mut this.snapshot {
                             Arc::make_mut(snapshot).insert(key.clone(), setting);
                         }
@@ -525,6 +543,8 @@ impl PreferencesView {
     }
 
     fn load_camera_state(&mut self, cx: &mut Context<Self>) {
+        self.camera_load += 1;
+        let load = self.camera_load;
         let Some(camera) = crate::meeting::camera::CameraService::installed(cx) else {
             self.camera_state = None;
             return;
@@ -540,8 +560,10 @@ impl PreferencesView {
         cx.spawn(async move |this, cx| {
             if let Ok(state) = reply.receive().await {
                 let _ = this.update(cx, |this, cx| {
-                    this.camera_state = Some(state);
-                    cx.notify();
+                    if this.camera_load == load {
+                        this.camera_state = Some(state);
+                        cx.notify();
+                    }
                 });
             }
         })

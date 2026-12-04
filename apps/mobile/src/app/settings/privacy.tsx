@@ -181,8 +181,8 @@ export default function PrivacySettings() {
         />
         <FieldGroup.SectionFooter>
           <Text>
-            Share anonymous usage and sanitized error reports. Notes,
-            transcripts, recordings, and API keys are excluded.
+            Covers usage events and error reports. Notes, transcripts,
+            recordings, and API keys are excluded.
           </Text>
         </FieldGroup.SectionFooter>
         <SettingsError error={save.error || security.error} />

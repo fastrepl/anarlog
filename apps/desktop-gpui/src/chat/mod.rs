@@ -671,6 +671,7 @@ impl ChatView {
             let mut saved = !created;
             let result = async {
                 if created {
+                    let _write_guard = services.ai.try_enter_chat_write()?;
                     store::create_group(&runtime, group.clone(), title)?
                         .receive()
                         .await?;
@@ -695,13 +696,7 @@ impl ChatView {
                 }
                 let sent =
                     session.queue_send_with(request, messages, previous, observer, tool_context)?;
-                // The user row exists once the session starts streaming; its metadata keeps
-                // the mentions for later turns and reloads.
-                let reply = sent.await.map_err(failure)?;
-                if let Ok(metadata) = store::set_metadata(&runtime, user.id.clone(), &user.refs) {
-                    let _ = metadata.receive().await;
-                }
-                reply
+                sent.await.map_err(failure)?
             }
             .await;
             let _ = this.update(cx, |this, cx| this.finish(run, group, saved, result, cx));
@@ -740,6 +735,7 @@ impl ChatView {
             review: Some(Arc::new(move |id| {
                 let _ = reviews.unbounded_send(id);
             })),
+            user_metadata_json: Some(store::user_metadata_json(&user.refs)),
         }
     }
 
@@ -2147,6 +2143,223 @@ mod tests {
             .advance_clock(crate::ui::selectable_text::platform_double_click_interval());
         cx.run_until_parked();
         assert_eq!(cx.opened_url(), None);
+
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn workspace_chat_persists_mentions_before_pause_and_preserves_metadata_on_regenerate(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::sync::{Mutex, mpsc};
+
+        use futures::StreamExt;
+        use serde_json::Value;
+
+        struct PausingWorkspaceChatProvider {
+            first_started: Mutex<Option<mpsc::Sender<CancellationToken>>>,
+            first_release: Mutex<Option<futures::channel::oneshot::Receiver<()>>>,
+        }
+
+        impl crate::meeting::ai::ProviderAdapter for PausingWorkspaceChatProvider {
+            fn stream(
+                &self,
+                request: crate::meeting::ai::Request,
+            ) -> futures::future::BoxFuture<
+                'static,
+                desktop_runtime::Result<
+                    futures::stream::BoxStream<
+                        'static,
+                        desktop_runtime::Result<crate::meeting::ai::ProviderEvent>,
+                    >,
+                >,
+            > {
+                if let Some(tx) = self.first_started.lock().unwrap().take() {
+                    let _ = tx.send(request.cancellation);
+                    let release = self.first_release.lock().unwrap().take();
+                    return Box::pin(async move {
+                        let stream = futures::stream::once(async move {
+                            if let Some(release) = release {
+                                let _ = release.await;
+                            }
+                            Ok(crate::meeting::ai::ProviderEvent::Text(
+                                "Cancelled reply".into(),
+                            ))
+                        })
+                        .boxed();
+                        Ok(stream)
+                    });
+                }
+                Box::pin(async move {
+                    let stream = futures::stream::once(async move {
+                        Ok(crate::meeting::ai::ProviderEvent::Text(
+                            "Regenerated answer".into(),
+                        ))
+                    })
+                    .boxed();
+                    Ok(stream)
+                })
+            }
+        }
+
+        cx.executor().allow_parking();
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: dir.path().join("chat-metadata-pause.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+
+        let sql = |query: &'static str, params: Vec<Value>| {
+            let runtime = runtime.clone();
+            futures::executor::block_on(
+                runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(query.into(), params)
+                            .await
+                            .map_err(failure)
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()
+        };
+
+        let (started_tx, started_rx) = mpsc::channel::<CancellationToken>();
+        let (release_tx, release_rx) = futures::channel::oneshot::channel::<()>();
+        let provider: Arc<dyn crate::meeting::ai::ProviderAdapter> =
+            Arc::new(PausingWorkspaceChatProvider {
+                first_started: Mutex::new(Some(started_tx)),
+                first_release: Mutex::new(Some(release_rx)),
+            });
+        let ai = Arc::new(
+            crate::meeting::ai::AiServices::new(
+                runtime.clone(),
+                Arc::new(move |_| {
+                    let provider = provider.clone();
+                    Box::pin(async move { Ok(provider) })
+                }),
+                Arc::new(|_, _, _| Box::pin(async { Ok(Value::Null) })),
+                Arc::new(|_| false),
+            )
+            .unwrap(),
+        );
+
+        cx.update(|cx| {
+            crate::ui::theme::UiFonts::init(cx);
+            cx.set_global(AiViewServices {
+                ai: ai.clone(),
+                context: crate::meeting::context::resolver(runtime.clone()),
+                approvals: crate::meeting::tools::Approvals::default(),
+            });
+        });
+        let runtime_view = runtime.clone();
+        let (chat, cx) =
+            cx.add_window_view(|_, cx| ChatView::new(runtime_view, WeakEntity::new_invalid(), cx));
+
+        let mention = ContextRef {
+            kind: MentionKind::Folder,
+            id: "folder-q1".into(),
+        };
+        let prompt = ChatMessage {
+            id: "u-meta-1".into(),
+            user: true,
+            parts: vec![Display::Text("Summarize Q1 goals".into())],
+            created_at: None,
+            refs: vec![mention],
+        };
+        chat.update(cx, |chat, cx| {
+            chat.entries.push(Entry::new(prompt.clone()));
+            chat.start(prompt, None, cx);
+        });
+
+        let cancel_token = {
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            loop {
+                cx.run_until_parked();
+                if let Ok(token) = started_rx.try_recv() {
+                    break token;
+                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "workspace chat provider should start streaming"
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+
+        // Pause chat while the reply is streaming: `pause_chat` must cancel the stream and
+        // already have both the user row and its folder mention persisted in SQLite.
+        futures::executor::block_on(ai.pause_chat());
+        assert!(cancel_token.is_cancelled());
+
+        let rows = sql(
+            "SELECT role, metadata_json FROM chat_messages WHERE id = 'u-meta-1'",
+            vec![],
+        );
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["role"].as_str(), Some("user"));
+        let original_metadata = rows[0]["metadata_json"].as_str().unwrap().to_owned();
+        let parsed: Value = serde_json::from_str(&original_metadata).unwrap();
+        assert_eq!(parsed["chatScope"].as_str(), Some("general"));
+        assert_eq!(
+            parsed["contextRefs"][0]["folderId"].as_str(),
+            Some("folder-q1"),
+            "folder mention metadata must already be persisted when writer pause returns"
+        );
+        assert!(
+            sql(
+                "SELECT id FROM chat_messages WHERE role = 'assistant'",
+                vec![],
+            )
+            .is_empty(),
+            "paused stream must not persist an assistant row"
+        );
+
+        // Release the cancelled stream, let the chat return to Idle, resume writers, and
+        // regenerate the same prompt: original user metadata must remain intact.
+        let _ = release_tx.send(());
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            cx.run_until_parked();
+            if !chat.read_with(cx, |chat, _| chat.busy()) {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        ai.resume_chat();
+        std::thread::sleep(Duration::from_millis(5));
+        chat.update(cx, |chat, cx| chat.regenerate(cx));
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            cx.run_until_parked();
+            let done = !chat.read_with(cx, |chat, _| chat.busy())
+                && !sql(
+                    "SELECT id FROM chat_messages WHERE role = 'assistant'",
+                    vec![],
+                )
+                .is_empty();
+            if done {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "regenerated workspace chat should complete after resume"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let after_regen = sql(
+            "SELECT metadata_json FROM chat_messages WHERE id = 'u-meta-1'",
+            vec![],
+        );
+        assert_eq!(
+            after_regen[0]["metadata_json"].as_str(),
+            Some(original_metadata.as_str()),
+            "regenerating an existing prompt must preserve its original metadata_json"
+        );
 
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }

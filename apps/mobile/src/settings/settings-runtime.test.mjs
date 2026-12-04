@@ -1523,6 +1523,14 @@ test("turning off error reports disables the native SDK and privacy writes prese
   );
 });
 
+test("native SDK reports that skip the error scrubber stay off", async () => {
+  globalThis.__DEV__ = false;
+  const { initializeErrorReporting } =
+    await import("../lib/error-reporting.ts");
+  await initializeErrorReporting();
+  assert.equal(fixture.sentry.client.getOptions().enableNative, false);
+});
+
 test("analytics opt-out aborts in-flight requests and prevents subsequent events", async () => {
   globalThis.__DEV__ = false;
   const { captureAnalytics } = await import("../lib/analytics.ts");
@@ -1552,6 +1560,66 @@ test("analytics opt-out aborts in-flight requests and prevents subsequent events
     await new Promise(setImmediate);
     assert.equal(calls, 1);
   } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("first-run usage data opt-out stops analytics and error reports in one write", async () => {
+  globalThis.__DEV__ = false;
+  const { captureAnalytics } = await import("../lib/analytics.ts");
+  const { initializeErrorReporting } =
+    await import("../lib/error-reporting.ts");
+  const {
+    getPrivacyPreferences,
+    setUsageDataSharing,
+    subscribePrivacyPreferences,
+  } = await import("./privacy-store.ts");
+  const sharing = ({ analytics, errorReports }) => ({
+    analytics,
+    errorReports,
+  });
+  const stored = () =>
+    sharing(JSON.parse(fixture.storage.get("anarlog:device-privacy")));
+  await initializeErrorReporting();
+  await setUsageDataSharing(true);
+  await new Promise(setImmediate);
+  assert.deepEqual(stored(), { analytics: true, errorReports: true });
+  assert.equal(fixture.sentry.nativeEnabled, true);
+
+  const originalFetch = globalThis.fetch;
+  let signal;
+  let calls = 0;
+  let started;
+  const requestStarted = new Promise((resolve) => {
+    started = resolve;
+  });
+  globalThis.fetch = async (_url, options) => {
+    calls++;
+    signal = options.signal;
+    started();
+    return new Promise((_resolve, reject) =>
+      signal.addEventListener("abort", () => reject(new Error("aborted"))),
+    );
+  };
+  const published = [];
+  const unsubscribe = subscribePrivacyPreferences(() =>
+    published.push(sharing(getPrivacyPreferences())),
+  );
+  try {
+    captureAnalytics("first_run_test");
+    await requestStarted;
+    await setUsageDataSharing(false);
+    assert.deepEqual(published, [{ analytics: false, errorReports: false }]);
+    assert.deepEqual(stored(), { analytics: false, errorReports: false });
+    assert.equal(signal.aborted, true);
+    assert.equal(fixture.sentry.client.getOptions().enabled, false);
+    assert.equal(fixture.sentry.client.getOptions().beforeSend({}), null);
+    captureAnalytics("must_not_send");
+    await new Promise(setImmediate);
+    assert.equal(calls, 1);
+    assert.equal(fixture.sentry.nativeEnabled, false);
+  } finally {
+    unsubscribe();
     globalThis.fetch = originalFetch;
   }
 });

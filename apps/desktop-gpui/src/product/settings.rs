@@ -292,7 +292,12 @@ pub fn decode(rows: &[Value]) -> Result<Snapshot> {
         } else {
             legacy(def, &settings, &main).and_then(|value| normalize(def, value, false))
         };
-        let source = if direct.is_some() {
+        let managed = rows
+            .iter()
+            .any(|row| row["id"] == def.key.as_str() && row["source_rank"] == 2);
+        let source = if managed {
+            "Managed"
+        } else if direct.is_some() {
             if synced.is_some() { "Synced" } else { "Device" }
         } else if inherited.is_some() {
             "Legacy"
@@ -327,6 +332,8 @@ pub fn watch(runtime: &RuntimeHandle) -> Result<Reply<QueryWatch>> {
              SELECT id, CASE WHEN length(CAST(value_json AS BLOB)) <= {MAX_VALUE_BYTES} THEN value_json END,
              length(CAST(value_json AS BLOB)) > {MAX_VALUE_BYTES}, 1
              FROM synced_preferences WHERE id IN (SELECT value FROM json_each(?1))
+             UNION ALL
+             SELECT id, NULL, 0, 2 FROM managed_app_settings WHERE id IN (SELECT value FROM json_each(?1))
              ORDER BY id, source_rank"
         ),
         vec![json!(json!(keys).to_string())],
@@ -351,6 +358,7 @@ pub fn save(
     }
     let value = normalize(def, value, true)
         .ok_or_else(|| ServiceError::Failed("Invalid preference value".into()))?;
+    crate::telemetry::consent_saving(&key, &value);
     runtime.submit(move |services| async move {
         let serialized = value.to_string();
         if serialized.len() > MAX_VALUE_BYTES {
