@@ -142,7 +142,8 @@ export async function catalogSessionAudio(
   const transferJobId = id();
   const now = nowIso();
   const skipAutoTranscription = file.skipAutoTranscription === true;
-  const skipAutoSummary = file.skipAutoSummary === true;
+  const skipAutoSummary =
+    skipAutoTranscription || file.skipAutoSummary === true;
   const policyPatchJson = JSON.stringify({
     skip_auto_transcription: skipAutoTranscription ? true : null,
     skip_auto_summary: skipAutoSummary ? true : null,

@@ -165,7 +165,7 @@ jobs:
           }
 
           $packageUrl = "https://cdn.crabnebula.app/asset/$assetId"
-          Invoke-WebRequest -Uri $packageUrl -OutFile "anarlog-windows-x86_64-setup.exe"
+          Invoke-WebRequest -Uri $packageUrl -OutFile "anarlog-windows-x86_64-setup.exe" -MaximumRetryCount 5 -RetryIntervalSec 10
 
           $signature = Get-AuthenticodeSignature "anarlog-windows-x86_64-setup.exe"
           if ($signature.Status -ne "Valid") {

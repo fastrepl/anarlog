@@ -47,25 +47,16 @@ export async function resolveRecordingStart({
   hasPro?: boolean;
   bypass?: boolean;
 }): Promise<RecordingStartResolution> {
-  if (mode === "local") {
-    return { start: true, localOnly: true, skipAutoSummary: true };
-  }
-  const transcription = await resolveActiveAiRecipients(accountId, ["stt"], {
-    hasPro,
-    bypass,
-  });
   if (
-    transcription.length === 0 &&
-    activeTranscriptionConfig(await readProviderConfig(accountId, "stt"), {
-      canUseAnarlog: Boolean(hasPro || bypass),
-      onDeviceAvailable: isOnDeviceTranscriptionAvailable(),
-    }).provider !== ON_DEVICE_TRANSCRIPTION_PROVIDER
+    mode === "local" ||
+    ((await resolveActiveAiRecipients(accountId, ["stt"], { hasPro, bypass }))
+      .length === 0 &&
+      activeTranscriptionConfig(await readProviderConfig(accountId, "stt"), {
+        canUseAnarlog: Boolean(hasPro || bypass),
+        onDeviceAvailable: isOnDeviceTranscriptionAvailable(),
+      }).provider !== ON_DEVICE_TRANSCRIPTION_PROVIDER)
   ) {
-    return {
-      start: true,
-      localOnly: true,
-      skipAutoSummary: mode === "without_summaries",
-    };
+    return { start: true, localOnly: true, skipAutoSummary: true };
   }
   const decision = await requestAiDataSharingConsent({
     accountId,

@@ -874,28 +874,3 @@ test("crash recovery preserves local-only and no-summary policies without auto-t
   );
   assert.equal(metadataOf("crash-no-summary").skip_auto_summary, true);
 });
-
-test("a local take that keeps summaries persists only the transcription opt-out", async () => {
-  const { wavHeader } = await import("../audio/pcm-wav.ts");
-  db.exec("INSERT INTO sessions (id) VALUES ('fallback-local')");
-  putFixtureWav(
-    "/fixture/sessions/fallback-local/audio.wav",
-    wavHeader(0, 16000, 1),
-    new Uint8Array(3200).fill(5),
-  );
-  await catalogSessionAudio("fallback-local", {
-    source: "recording",
-    filename: "audio.wav",
-    contentType: "audio/wav",
-    skipAutoTranscription: true,
-  });
-  const metadata = JSON.parse(
-    db
-      .prepare(
-        "SELECT metadata_json FROM session_attachments WHERE session_id = ?",
-      )
-      .get("fallback-local").metadata_json,
-  );
-  assert.equal(metadata.skip_auto_transcription, true);
-  assert.equal(metadata.skip_auto_summary, undefined);
-});

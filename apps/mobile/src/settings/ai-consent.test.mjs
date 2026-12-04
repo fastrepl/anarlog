@@ -340,15 +340,6 @@ test("free accounts record locally when Anarlog Cloud is their transcription pro
       hasPro: false,
       bypass: false,
     }),
-    { start: true, localOnly: true, skipAutoSummary: false },
-  );
-  assert.deepEqual(
-    await resolveRecordingStart({
-      mode: "without_summaries",
-      accountId: "account-a",
-      hasPro: false,
-      bypass: false,
-    }),
     { start: true, localOnly: true, skipAutoSummary: true },
   );
   assert.equal(getAiConsentPrompt(), null);
