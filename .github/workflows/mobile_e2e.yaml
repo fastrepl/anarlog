@@ -1,0 +1,143 @@
+name: mobile_e2e
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - test/mobile-maestro-e2e
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CI: "1"
+  EXPO_NO_GIT_STATUS: "1"
+  SENTRY_DISABLE_AUTO_UPLOAD: "true"
+  MAESTRO_VERSION: 2.13.0
+  MAESTRO_SHA256: ccc536679ed35e3a84b7e9e5c364f2371204c291fb331fec8c00e3e496dda5ff
+
+jobs:
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Use the e2e build profile
+        run: jq -r '.build.e2e.env | to_entries[] | "\(.key)=\(.value)"' apps/mobile/eas.json >> "$GITHUB_ENV"
+      - uses: ./.github/actions/pnpm_install
+      - uses: ./.github/actions/rust_install
+        with:
+          platform: ios
+      - run: cargo xtask mobile-bridge ios
+      - name: Boot an iPhone simulator
+        run: |
+          udid=$(xcrun simctl list devices available --json | jq -r '[.devices | to_entries | sort_by(.key)[] | select(.key | test("iOS-26-")) | .value[] | select(.name == "iPhone 17")] | last | .udid')
+          test -n "$udid" && test "$udid" != null
+          xcrun simctl boot "$udid"
+          xcrun simctl bootstatus "$udid" -b
+          echo "SIMULATOR_UDID=$udid" >> "$GITHUB_ENV"
+      - name: Build and install the app
+        run: |
+          pnpm -F @anlg/mobile exec expo run:ios \
+            --configuration Release \
+            --device "$SIMULATOR_UDID" \
+            --no-bundler
+      - name: Install Maestro
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/maestro.zip" "https://github.com/mobile-dev-inc/maestro/releases/download/cli-$MAESTRO_VERSION/maestro.zip"
+          echo "$MAESTRO_SHA256  $RUNNER_TEMP/maestro.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/maestro.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/maestro/bin" >> "$GITHUB_PATH"
+      - name: Start the mock backend
+        run: node apps/mobile/.maestro/mock-backend.mjs > "$RUNNER_TEMP/mock-backend.log" 2>&1 &
+      - name: Run Maestro flows
+        run: |
+          maestro --device "$SIMULATOR_UDID" test apps/mobile/.maestro \
+            --format junit \
+            --output "$RUNNER_TEMP/e2e/report.xml" \
+            --test-output-dir "$RUNNER_TEMP/e2e" \
+            --debug-output "$RUNNER_TEMP/e2e/debug"
+      - name: Show mock backend requests
+        if: always()
+        run: cat "$RUNNER_TEMP/mock-backend.log" || true
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mobile-e2e-ios
+          path: ${{ runner.temp }}/e2e
+          if-no-files-found: ignore
+          retention-days: 14
+
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/powershell 2> /dev/null || true
+          df -h /
+      - name: Use the e2e build profile
+        run: jq -r '.build.e2e.env | to_entries[] | "\(.key)=\(.value)"' apps/mobile/eas.json >> "$GITHUB_ENV"
+      - uses: ./.github/actions/pnpm_install
+      - uses: ./.github/actions/rust_install
+        with:
+          platform: android
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - run: cargo install cargo-ndk --version 4.1.2 --locked
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          log-accepted-android-sdk-licenses: false
+          packages: platform-tools
+      - name: Select the Android NDK
+        run: |
+          # @sentry/react-native builds native code without setting ndkVersion, so AGP falls back to its default NDK (27.0.12077973).
+          sdkmanager "ndk;27.1.12297006" "ndk;27.0.12077973"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.1.12297006" >> "$GITHUB_ENV"
+      - run: cargo xtask mobile-bridge android
+      - run: pnpm -F @anlg/mobile exec expo prebuild --platform android --no-install
+      - name: Build the x86_64 APK
+        run: |
+          ./gradlew :app:assembleRelease \
+            --no-daemon \
+            -PreactNativeArchitectures=x86_64 \
+            -Dorg.gradle.jvmargs="-Xmx6g -XX:MaxMetaspaceSize=1g"
+        working-directory: apps/mobile/android
+      - name: Install Maestro
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/maestro.zip" "https://github.com/mobile-dev-inc/maestro/releases/download/cli-$MAESTRO_VERSION/maestro.zip"
+          echo "$MAESTRO_SHA256  $RUNNER_TEMP/maestro.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/maestro.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/maestro/bin" >> "$GITHUB_PATH"
+      - name: Enable KVM for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run Maestro flows
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          profile: pixel_7
+          script: |
+            adb install -r apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+            maestro test apps/mobile/.maestro --exclude-tags ios --format junit --output "$RUNNER_TEMP/e2e/report.xml" --test-output-dir "$RUNNER_TEMP/e2e" --debug-output "$RUNNER_TEMP/e2e/debug"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mobile-e2e-android
+          path: ${{ runner.temp }}/e2e
+          if-no-files-found: ignore
+          retention-days: 14
