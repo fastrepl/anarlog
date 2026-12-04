@@ -4166,7 +4166,7 @@ msgstr "Список заметок"
 #: src/folders/folder-editor.tsx
 #: src/sidebar/folder-materials.tsx
 msgid "Notes stay in All notes. Materials in this folder will be deleted."
-msgstr "Заметки останутся в разделе «Все заметки». Материалы в этой папке будут удалены."
+msgstr "Заметки останутся в разделе «Все заметки». Эта папка, все вложенные папки и их материалы будут удалены."
 
 #: src/settings/general/index.tsx
 #: src/sidebar/settings-nav-groups.ts
