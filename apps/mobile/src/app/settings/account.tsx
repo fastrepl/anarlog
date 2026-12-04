@@ -71,6 +71,7 @@ export default function AccountSettings() {
         />
         <SettingsRow
           title="Plan"
+          testID="account-plan"
           value={
             auth.bypass
               ? "Local dev"
@@ -89,10 +90,11 @@ export default function AccountSettings() {
               <SettingsRow
                 title="Explore Anarlog Pro"
                 onPress={() => router.push("/settings/pro")}
+                testID="explore-pro"
               />
             )}
           <FieldGroup.SectionFooter>
-            <Text>
+            <Text testID="account-plan-footer">
               {iosCompanion
                 ? auth.billing.isPro
                   ? "Your plan includes cloud sync and Anarlog models."

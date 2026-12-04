@@ -15,6 +15,7 @@ export function StartListeningButton({ onPress }: { onPress: () => void }) {
     <Pressable
       accessibilityRole="button"
       onPress={onPress}
+      testID="start-listening"
       style={({ pressed }) => [styles.button, pressed && styles.buttonPressed]}
     >
       <View style={styles.dot} />

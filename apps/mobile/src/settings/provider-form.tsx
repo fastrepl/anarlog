@@ -201,6 +201,7 @@ function ProviderForm({
         )}
         <FieldGroup.SectionFooter>
           <Text
+            testID="provider-footer"
             textStyle={
               select.error instanceof Error
                 ? { color: Colors.destructive }

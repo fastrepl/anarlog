@@ -158,6 +158,7 @@ export function NoteActionsSheet({
           <Pressable
             accessibilityRole="button"
             onPress={() => select("selectFolder")}
+            testID="note-action-selectFolder"
             style={({ pressed }) => [
               styles.action,
               pressed && styles.actionPressed,
@@ -170,6 +171,7 @@ export function NoteActionsSheet({
           <Pressable
             accessibilityRole="button"
             onPress={() => select("export")}
+            testID="note-action-export"
             style={({ pressed }) => [
               styles.action,
               pressed && styles.actionPressed,
@@ -181,6 +183,7 @@ export function NoteActionsSheet({
           <Pressable
             accessibilityRole="button"
             onPress={() => select("versionHistory")}
+            testID="note-action-versionHistory"
             style={({ pressed }) => [
               styles.action,
               pressed && styles.actionPressed,
@@ -193,6 +196,7 @@ export function NoteActionsSheet({
             <Pressable
               accessibilityRole="button"
               onPress={() => select("importRecording")}
+              testID="note-action-importRecording"
               style={({ pressed }) => [
                 styles.action,
                 pressed && styles.actionPressed,
@@ -211,6 +215,11 @@ export function NoteActionsSheet({
             onPress={() =>
               select(listening ? "stopListening" : "startListening")
             }
+            testID={
+              listening
+                ? "note-action-stopListening"
+                : "note-action-startListening"
+            }
             style={({ pressed }) => [
               styles.action,
               pressed && styles.actionPressed,
@@ -227,6 +236,7 @@ export function NoteActionsSheet({
           <Pressable
             accessibilityRole="button"
             onPress={() => select("delete")}
+            testID="note-action-delete"
             style={({ pressed }) => [
               styles.action,
               pressed && styles.destructivePressed,

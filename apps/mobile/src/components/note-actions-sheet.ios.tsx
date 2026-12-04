@@ -146,6 +146,7 @@ export function NoteActionsSheet({
                 <Button
                   role={destructive ? "destructive" : "default"}
                   modifiers={[buttonStyle("plain")]}
+                  testID={`note-action-${action.key}`}
                   onPress={() => {
                     if (!visible || pendingAction.current) return;
                     pendingAction.current = action.key;

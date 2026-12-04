@@ -53,6 +53,7 @@ export default function SyncSettings() {
     <SettingsPage title="Sync & storage">
       <FieldGroup.Section>
         <SettingsRow
+          testID="sync-status"
           title={
             !auth.billing.isPro
               ? "Saved on this device"
@@ -84,6 +85,7 @@ export default function SyncSettings() {
           <SettingsRow
             title="Explore Anarlog Pro"
             onPress={() => router.push("/settings/pro")}
+            testID="explore-pro"
           />
         )}
         {auth.billing.isPro && presentation.detail && (

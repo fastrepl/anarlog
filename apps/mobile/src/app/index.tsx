@@ -182,6 +182,7 @@ export default function HomeScreen() {
         <UserAvatarButton
           accessibilityLabel="Open settings"
           onPress={() => router.push("/settings")}
+          testID="open-settings"
           user={auth.session?.user ?? null}
         />
         <View style={styles.headerActions}>
@@ -189,17 +190,20 @@ export default function HomeScreen() {
             accessibilityLabel="Create new note"
             icon="new-note"
             onPress={() => void createAndOpen()}
+            testID="new-note"
           />
           <IconButton
             accessibilityLabel="Search meetings"
             icon="search"
             onPress={() => setSearching(true)}
+            testID="search-notes"
           />
         </View>
       </View>
 
       <View style={styles.timeline}>
         <Animated.FlatList
+          testID="note-list"
           data={items}
           keyExtractor={(item) => item.key}
           initialNumToRender={12}
@@ -239,7 +243,7 @@ export default function HomeScreen() {
             ) : null
           }
           ListEmptyComponent={
-            <View style={styles.empty}>
+            <View style={styles.empty} testID="note-list-empty">
               <Text style={styles.emptyTitle}>
                 {isLoading
                   ? "Loading meetings…"
