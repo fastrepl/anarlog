@@ -52,6 +52,7 @@ import { Route as ViewDownloadIndexRouteImport } from './routes/_view/download/i
 import { Route as ViewDownloadAppleIntelRouteImport } from './routes/_view/download/apple-intel'
 import { Route as ViewDownloadAppleSiliconRouteImport } from './routes/_view/download/apple-silicon'
 import { Route as ApiCronJobRouteImport } from './routes/api/cron/$job'
+import { Route as ApiDesktopAuthTokenRouteImport } from './routes/api/desktop-auth/token'
 import { Route as ApiTweetIdRouteImport } from './routes/api/tweet.$id'
 import { Route as ApiWebhooksCompanyVisitRouteImport } from './routes/api/webhooks/company-visit'
 import { Route as ChangelogStreamVersionRouteImport } from './routes/changelog/$stream.$version'
@@ -282,6 +283,11 @@ const ApiCronJobRoute = ApiCronJobRouteImport.update({
   path: '/api/cron/$job',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiDesktopAuthTokenRoute = ApiDesktopAuthTokenRouteImport.update({
+  id: '/api/desktop-auth/token',
+  path: '/api/desktop-auth/token',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiTweetIdRoute = ApiTweetIdRouteImport.update({
   id: '/api/tweet/$id',
   path: '/api/tweet/$id',
@@ -392,6 +398,7 @@ export interface FileRoutesByFullPath {
   '/download/apple-intel': typeof ViewDownloadAppleIntelRoute
   '/download/apple-silicon': typeof ViewDownloadAppleSiliconRoute
   '/api/cron/$job': typeof ApiCronJobRoute
+  '/api/desktop-auth/token': typeof ApiDesktopAuthTokenRoute
   '/api/tweet/$id': typeof ApiTweetIdRoute
   '/api/webhooks/company-visit': typeof ApiWebhooksCompanyVisitRoute
   '/changelog/$stream/$version': typeof ChangelogStreamVersionRoute
@@ -448,6 +455,7 @@ export interface FileRoutesByTo {
   '/download/apple-intel': typeof ViewDownloadAppleIntelRoute
   '/download/apple-silicon': typeof ViewDownloadAppleSiliconRoute
   '/api/cron/$job': typeof ApiCronJobRoute
+  '/api/desktop-auth/token': typeof ApiDesktopAuthTokenRoute
   '/api/tweet/$id': typeof ApiTweetIdRoute
   '/api/webhooks/company-visit': typeof ApiWebhooksCompanyVisitRoute
   '/changelog/$stream/$version': typeof ChangelogStreamVersionRoute
@@ -507,6 +515,7 @@ export interface FileRoutesById {
   '/_view/download/apple-intel': typeof ViewDownloadAppleIntelRoute
   '/_view/download/apple-silicon': typeof ViewDownloadAppleSiliconRoute
   '/api/cron/$job': typeof ApiCronJobRoute
+  '/api/desktop-auth/token': typeof ApiDesktopAuthTokenRoute
   '/api/tweet/$id': typeof ApiTweetIdRoute
   '/api/webhooks/company-visit': typeof ApiWebhooksCompanyVisitRoute
   '/changelog/$stream/$version': typeof ChangelogStreamVersionRoute
@@ -566,6 +575,7 @@ export interface FileRouteTypes {
     | '/download/apple-intel'
     | '/download/apple-silicon'
     | '/api/cron/$job'
+    | '/api/desktop-auth/token'
     | '/api/tweet/$id'
     | '/api/webhooks/company-visit'
     | '/changelog/$stream/$version'
@@ -622,6 +632,7 @@ export interface FileRouteTypes {
     | '/download/apple-intel'
     | '/download/apple-silicon'
     | '/api/cron/$job'
+    | '/api/desktop-auth/token'
     | '/api/tweet/$id'
     | '/api/webhooks/company-visit'
     | '/changelog/$stream/$version'
@@ -680,6 +691,7 @@ export interface FileRouteTypes {
     | '/_view/download/apple-intel'
     | '/_view/download/apple-silicon'
     | '/api/cron/$job'
+    | '/api/desktop-auth/token'
     | '/api/tweet/$id'
     | '/api/webhooks/company-visit'
     | '/changelog/$stream/$version'
@@ -725,6 +737,7 @@ export interface RootRouteChildren {
   PricingIndexRoute: typeof PricingIndexRoute
   YcIndexRoute: typeof YcIndexRoute
   ApiCronJobRoute: typeof ApiCronJobRoute
+  ApiDesktopAuthTokenRoute: typeof ApiDesktopAuthTokenRoute
   ApiTweetIdRoute: typeof ApiTweetIdRoute
   ApiWebhooksCompanyVisitRoute: typeof ApiWebhooksCompanyVisitRoute
   ChangelogStreamVersionRoute: typeof ChangelogStreamVersionRoute
@@ -1042,6 +1055,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiCronJobRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/desktop-auth/token': {
+      id: '/api/desktop-auth/token'
+      path: '/api/desktop-auth/token'
+      fullPath: '/api/desktop-auth/token'
+      preLoaderRoute: typeof ApiDesktopAuthTokenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/tweet/$id': {
       id: '/api/tweet/$id'
       path: '/api/tweet/$id'
@@ -1218,6 +1238,7 @@ const rootRouteChildren: RootRouteChildren = {
   PricingIndexRoute: PricingIndexRoute,
   YcIndexRoute: YcIndexRoute,
   ApiCronJobRoute: ApiCronJobRoute,
+  ApiDesktopAuthTokenRoute: ApiDesktopAuthTokenRoute,
   ApiTweetIdRoute: ApiTweetIdRoute,
   ApiWebhooksCompanyVisitRoute: ApiWebhooksCompanyVisitRoute,
   ChangelogStreamVersionRoute: ChangelogStreamVersionRoute,

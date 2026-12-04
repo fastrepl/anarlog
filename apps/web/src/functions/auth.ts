@@ -7,6 +7,7 @@ import { rememberLastSignInMethod } from "@/functions/auth-last-used";
 import { mintDesktopSessionForAuthenticatedUser } from "@/functions/auth-session";
 import {
   desktopAuthStateSchema,
+  desktopCodeChallengeSchema,
   desktopSchemeSchema,
 } from "@/functions/desktop-flow";
 import { ensureNewAccountTrial } from "@/functions/new-account-trial";
@@ -48,6 +49,7 @@ const shared = z.object({
   flow: z.enum(["desktop", "web"]).default("desktop"),
   scheme: desktopSchemeSchema.optional(),
   desktop_state: desktopAuthStateSchema.optional(),
+  code_challenge: desktopCodeChallengeSchema.optional(),
   redirect: z.string().optional(),
 });
 
@@ -160,6 +162,7 @@ function buildAuthCallbackParams(
     flow: Flow;
     scheme?: string;
     desktop_state?: string;
+    code_challenge?: string;
     redirect?: string;
   },
   method?: AuthSignInMethod,
@@ -167,6 +170,7 @@ function buildAuthCallbackParams(
   const params = new URLSearchParams({ flow: data.flow });
   if (data.scheme) params.set("scheme", data.scheme);
   if (data.desktop_state) params.set("desktop_state", data.desktop_state);
+  if (data.code_challenge) params.set("code_challenge", data.code_challenge);
   if (data.redirect) {
     params.set("redirect", sanitizeInternalReturnPath(data.redirect));
   }
@@ -682,6 +686,7 @@ export const doPasswordResetRequest = createServerFn({ method: "POST" })
       flow: z.enum(["desktop", "web"]).default("web"),
       scheme: desktopSchemeSchema.optional(),
       desktop_state: desktopAuthStateSchema.optional(),
+      code_challenge: desktopCodeChallengeSchema.optional(),
       redirect: z.string().optional(),
       captchaToken: z.string().min(1).max(4096).optional(),
     }),

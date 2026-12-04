@@ -1,0 +1,81 @@
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 18 * * *"
+  push:
+    branches:
+      - main
+    paths:
+      - .cargo/config.toml
+      - .github/actions/install_desktop_deps/**
+      - .github/actions/rust_install/**
+      - .github/workflows/aec_ci.yaml
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - crates/aec/**
+      - crates/audacity/**
+      - crates/audio/**
+      - crates/audio-actual/**
+      - crates/audio-device/**
+      - crates/audio-interface/**
+      - crates/audio-mime/**
+      - crates/audio-snapshot/**
+      - crates/audio-sync/**
+      - crates/audio-utils/**
+      - crates/data/**
+      - crates/language/**
+      - crates/onnx/**
+      - crates/owhisper-interface/**
+      - crates/resampler/**
+      - crates/whisper/**
+  pull_request:
+    paths:
+      - .cargo/config.toml
+      - .github/actions/install_desktop_deps/**
+      - .github/actions/rust_install/**
+      - .github/workflows/aec_ci.yaml
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - crates/aec/**
+      - crates/audacity/**
+      - crates/audio/**
+      - crates/audio-actual/**
+      - crates/audio-device/**
+      - crates/audio-interface/**
+      - crates/audio-mime/**
+      - crates/audio-snapshot/**
+      - crates/audio-sync/**
+      - crates/audio-utils/**
+      - crates/data/**
+      - crates/language/**
+      - crates/onnx/**
+      - crates/owhisper-interface/**
+      - crates/resampler/**
+      - crates/whisper/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The echo canceller's tests are pure, but they ran only in the daily macOS job and the
+  # model's snapshot tests ran nowhere. The path list is aec's and audio-actual's path deps.
+  aec_ci:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/install_desktop_deps
+        with:
+          target: linux
+      - uses: $/.github/actions/rust_install
+        with:
+          platform: linux
+      - run: cargo test --locked -p aec -p audio-actual

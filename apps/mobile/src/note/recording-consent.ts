@@ -1,10 +1,16 @@
 import { endMobileCapture } from "@/audio/capture-lifecycle";
+import { isOnDeviceTranscriptionAvailable } from "@/data/on-device-transcription";
 import { captureOperationalError } from "@/lib/error-reporting";
 import {
   requestAiDataSharingConsent,
   resolveActiveAiRecipients,
   type AiConsentDecision,
 } from "@/settings/ai-consent";
+import { readProviderConfig } from "@/settings/providers";
+import {
+  activeTranscriptionConfig,
+  ON_DEVICE_TRANSCRIPTION_PROVIDER,
+} from "@/settings/providers-model";
 
 export type NoteAutoListenMode = "prompt" | "local" | "without_summaries";
 
@@ -43,8 +49,12 @@ export async function resolveRecordingStart({
 }): Promise<RecordingStartResolution> {
   if (
     mode === "local" ||
-    (await resolveActiveAiRecipients(accountId, ["stt"], { hasPro, bypass }))
-      .length === 0
+    ((await resolveActiveAiRecipients(accountId, ["stt"], { hasPro, bypass }))
+      .length === 0 &&
+      activeTranscriptionConfig(await readProviderConfig(accountId, "stt"), {
+        canUseAnarlog: Boolean(hasPro || bypass),
+        onDeviceAvailable: isOnDeviceTranscriptionAvailable(),
+      }).provider !== ON_DEVICE_TRANSCRIPTION_PROVIDER)
   ) {
     return { start: true, localOnly: true, skipAutoSummary: true };
   }

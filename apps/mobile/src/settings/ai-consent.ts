@@ -9,7 +9,10 @@ import {
   loadPrivacyPreferences,
 } from "./privacy-store";
 import { readProviderConfig } from "./providers";
-import type { ProviderKind } from "./providers-model";
+import {
+  ON_DEVICE_TRANSCRIPTION_PROVIDER,
+  type ProviderKind,
+} from "./providers-model";
 
 export type AiConsentEntryPoint =
   | "recording"
@@ -77,6 +80,7 @@ export async function resolveActiveAiRecipients(
   const recipients: AiConsentRecipient[] = [];
   for (const { kind, config } of configs) {
     if (config.provider === "anarlog" && !canUseAnarlog) continue;
+    if (config.provider === ON_DEVICE_TRANSCRIPTION_PROVIDER) continue;
     recipients.push(describeAiRecipient(kind, config));
   }
   return recipients;

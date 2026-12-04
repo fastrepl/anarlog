@@ -435,6 +435,10 @@ impl ApplicationView {
         })
         .detach();
         let vault = editor_vault.clone();
+        #[cfg(debug_assertions)]
+        let test_capture = cx
+            .try_global::<crate::meeting::capture::TestCapture>()
+            .cloned();
         let startup = cx.background_executor().spawn(async move {
             let mut state = startup_runtime.state();
             loop {
@@ -508,12 +512,14 @@ impl ApplicationView {
             };
             // Spawn CaptureService after startup recovery inspects SQLite retention markers so
             // RootActor's startup janitor cannot race ahead of recovery.
-            let capture = CaptureService::spawn(
-                startup_runtime.clone(),
+            let (audio, resolver): (Arc<dyn anlg_audio::AudioProvider>, _) = (
                 Arc::new(anlg_audio_actual::ActualAudio),
-                storage,
                 native.providers.start_resolver(),
-            )?;
+            );
+            #[cfg(debug_assertions)]
+            let (audio, resolver) =
+                test_capture.map_or((audio, resolver), |test| test.wire(&native.providers));
+            let capture = CaptureService::spawn(startup_runtime.clone(), audio, storage, resolver)?;
             let services = MeetingServices {
                 capture,
                 playback: Playback::spawn()?,
@@ -716,11 +722,20 @@ impl ApplicationView {
             NativeEvent::Quit => self.quit_now(window, cx),
             NativeEvent::Action(action) => self.lifecycle_action(action, window, cx),
             NativeEvent::DeepLink { raw, .. } => {
-                if let Ok(link) = desktop_runtime::deeplink::DeepLink::parse(&raw)
-                    && instruction::dismissed_by(&link)
+                let link = desktop_runtime::deeplink::DeepLink::parse(&raw);
+                if let Ok(desktop_runtime::deeplink::DeepLink::Integration(callback)) = &link
+                    && !crate::product::cloud::accept_integration_callback(callback)
+                {
+                    tracing::warn!(
+                        "Ignored an integration callback for a page this app did not open"
+                    );
+                    return;
+                }
+                if let Ok(link) = &link
+                    && instruction::dismissed_by(link)
                 {
                     self.instruction.update(cx, |card, cx| card.dismiss(cx));
-                    if let desktop_runtime::deeplink::DeepLink::Integration(callback) = &link {
+                    if let desktop_runtime::deeplink::DeepLink::Integration(callback) = link {
                         self.workspace
                             .update(cx, |view, cx| view.integrations_changed(cx));
                         if callback.disconnected_connection_id.is_none() {
@@ -728,7 +743,7 @@ impl ApplicationView {
                         }
                     }
                 }
-                match desktop_runtime::deeplink::DeepLink::parse(&raw) {
+                match link {
                     Ok(desktop_runtime::deeplink::DeepLink::ShareAccount { share_id }) => {
                         self.open_shared(share_id, false, cx)
                     }

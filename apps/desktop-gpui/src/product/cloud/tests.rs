@@ -563,6 +563,16 @@ async fn failed_publication_retries_the_identical_mutation_then_publishes_later_
         .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
         .mount(&server)
         .await;
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/list_session_share_recap_recipients"))
+        .and(body_json(
+            json!({"p_share_id":SHARE,"p_emails":["lee@northwind.example"]}),
+        ))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!([{"email":"lee@northwind.example"}])),
+        )
+        .mount(&server)
+        .await;
     restored
         .share_command(
             scope,
@@ -785,30 +795,70 @@ async fn concurrent_expired_leases_refresh_once_and_persist_rotation() {
 }
 
 #[tokio::test]
-async fn sign_in_handoff_checks_state_before_exchange_and_rejects_replayed_callback() {
+async fn sign_in_handoff_redeems_only_a_code_with_its_pkce_verifier_and_rejects_replay() {
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+    use sha2::{Digest, Sha256};
+
     let server = MockServer::start().await;
+    let store = Arc::new(MemoryStore::default());
     let auth = Auth::new(
         Transport::new(config(&server, "handoff")).unwrap(),
-        Arc::new(MemoryStore::default()),
+        store.clone(),
     )
     .await
     .unwrap();
+    let callback = |pairs: &[(&str, &str)]| -> reqwest::Url {
+        let mut url: reqwest::Url = "anarlog-dev://auth/callback".parse().unwrap();
+        url.query_pairs_mut().extend_pairs(pairs);
+        url
+    };
+    store
+        .write(
+            "handoff:pending-sign-in".into(),
+            Zeroizing::new(json!({"state": "legacy", "started": now()}).to_string()),
+        )
+        .await
+        .unwrap();
+    assert!(
+        auth.deep_link(callback(&[("code", "fixture-code"), ("state", "legacy")]))
+            .await
+            .is_err()
+    );
+
     let login = auth.begin_sign_in().await.unwrap();
     assert_eq!(login.path(), "/auth");
     let pairs = login.query_pairs().collect::<HashMap<_, _>>();
     assert_eq!(pairs["flow"], "desktop");
     assert_eq!(pairs["scheme"], "anarlog-dev");
+    for secret in ["access_token", "refresh_token", "code_verifier"] {
+        assert!(!pairs.contains_key(secret), "{secret}");
+    }
     let state = pairs["desktop_state"].to_string();
-    let callback = |state: &str| -> reqwest::Url {
-        let mut url: reqwest::Url = "anarlog-dev://auth/callback".parse().unwrap();
-        url.query_pairs_mut()
-            .append_pair("access_token", "handed-off")
-            .append_pair("refresh_token", "fixture-refresh")
-            .append_pair("state", state);
-        url
-    };
-    assert!(auth.deep_link(callback("wrong")).await.is_err());
+    let challenge = pairs["code_challenge"].to_string();
+    assert!(
+        auth.deep_link(callback(&[("code", "fixture-code"), ("state", "wrong")]))
+            .await
+            .is_err()
+    );
+    assert!(
+        auth.deep_link(callback(&[
+            ("access_token", "handed-off"),
+            ("refresh_token", "fixture-refresh"),
+            ("state", &state),
+        ]))
+        .await
+        .is_err()
+    );
     assert!(server.received_requests().await.unwrap().is_empty());
+    Mock::given(method("POST"))
+        .and(path("/api/desktop-auth/token"))
+        .and(body_partial_json(json!({"code": "fixture-code"})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            json!({"access_token": "handed-off", "refresh_token": "fixture-refresh"}),
+        ))
+        .expect(1)
+        .mount(&server)
+        .await;
     Mock::given(method("POST"))
         .and(path("/auth/v1/token"))
         .and(query_param("grant_type", "refresh_token"))
@@ -819,15 +869,75 @@ async fn sign_in_handoff_checks_state_before_exchange_and_rejects_replayed_callb
         .expect(1)
         .mount(&server)
         .await;
+    let redeem = callback(&[("code", "fixture-code"), ("state", &state)]);
     assert_eq!(
-        auth.deep_link(callback(&state))
+        auth.deep_link(redeem.clone())
             .await
             .unwrap()
             .account_id
             .as_deref(),
         Some(ACCOUNT)
     );
-    assert!(auth.deep_link(callback(&state)).await.is_err());
+    let requests = server.received_requests().await.unwrap();
+    let exchange = requests
+        .iter()
+        .find(|request| request.url.path() == "/api/desktop-auth/token")
+        .unwrap();
+    let verifier = serde_json::from_slice::<Value>(&exchange.body).unwrap()["code_verifier"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes())),
+        challenge
+    );
+    assert!(!login.as_str().contains(&verifier));
+    assert!(auth.deep_link(redeem).await.is_err());
+}
+
+#[tokio::test]
+async fn rejected_sign_in_code_exchange_stores_no_session() {
+    let server = MockServer::start().await;
+    let store = Arc::new(MemoryStore::default());
+    let auth = Auth::new(
+        Transport::new(config(&server, "rejected")).unwrap(),
+        store.clone(),
+    )
+    .await
+    .unwrap();
+    let login = auth.begin_sign_in().await.unwrap();
+    let state = login
+        .query_pairs()
+        .find(|(key, _)| key == "desktop_state")
+        .unwrap()
+        .1
+        .to_string();
+    Mock::given(method("POST"))
+        .and(path("/api/desktop-auth/token"))
+        .respond_with(ResponseTemplate::new(400).set_body_json(json!({"error": "invalid_grant"})))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/auth/v1/token"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(session(now() + 3600, "fixture-token")),
+        )
+        .mount(&server)
+        .await;
+    let mut callback: reqwest::Url = "anarlog-dev://auth/callback".parse().unwrap();
+    callback
+        .query_pairs_mut()
+        .append_pair("code", "burned-code")
+        .append_pair("state", &state);
+    assert!(auth.deep_link(callback).await.is_err());
+    assert!(auth.identity().account_id.is_none());
+    assert!(
+        store
+            .read("rejected:session".into())
+            .await
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[tokio::test]
@@ -1960,6 +2070,16 @@ async fn share_popover_publishes_later_edits_before_sharing_or_emailing_them() {
     // The recap email carries the published note as Markdown. It was sent once, so a failed
     // read-back of the share afterwards doesn't report it as failed and invite a second send.
     Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/list_session_share_recap_recipients"))
+        .and(body_json(
+            json!({"p_share_id":SHARE,"p_emails":["lee@northwind.example"]}),
+        ))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!([{"email":"lee@northwind.example"}])),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
         .and(path(format!("/shared-notes/{SHARE}/recap/email")))
         .and(body_partial_json(
             json!({"recipients": ["lee@northwind.example"],
@@ -1983,6 +2103,336 @@ async fn share_popover_publishes_later_edits_before_sharing_or_emailing_them() {
         .await
         .unwrap();
     assert!(refreshed.is_err());
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn recap_invites_only_recipients_the_api_wont_email_and_stops_if_an_invite_fails() {
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("cloud.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server, Arc::new(MemoryStore::default())).await;
+    let document = json!({"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Decisions"}]}]});
+    let scope = seed_summary(&runtime, document.clone()).await;
+    create_share_rpc(&server).await;
+    Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE}/snapshot")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(snapshot(1, document)))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/get_session_share_management"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!([{"share_id":SHARE,
+            "general_scope":"restricted","general_workspace_id":null,"has_active_link":false}])),
+        )
+        .mount(&server)
+        .await;
+    // A grant, a pending invitation and a workspace admin who manages the share can be emailed.
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/list_session_share_access"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/list_session_share_recap_recipients"))
+        .and(body_json(json!({"p_share_id":SHARE,"p_emails":[
+            "maya@northwind.example","jordan@contoso.example","admin@lumen.example",
+            "sam@contoso.example","lee@northwind.example"]})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            {"email":"maya@northwind.example"},
+            {"email":"jordan@contoso.example"},
+            {"email":"admin@lumen.example"}])))
+        .mount(&server)
+        .await;
+    let recipients: Vec<String> = [
+        "Fixture@Example.invalid",
+        "MAYA@northwind.example",
+        "jordan@contoso.example",
+        "Admin@Lumen.example",
+        "sam@contoso.example",
+        "lee@northwind.example",
+    ]
+    .map(Into::into)
+    .into();
+    let failed_invite = Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/create_session_access_invitation"))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    let no_recap = Mock::given(method("POST"))
+        .and(path(format!("/shared-notes/{SHARE}/recap/email")))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(0)
+        .mount_as_scoped(&server)
+        .await;
+    let error = cloud
+        .share_command(scope.clone(), ShareCommand::EmailRecap(recipients.clone()))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&error, ServiceError::Failed(message)
+            if message.as_ref() == "Could not invite everyone, so the meeting notes were not sent."),
+        "{error}"
+    );
+    drop(failed_invite);
+    drop(no_recap);
+
+    let sam = uuid::Uuid::new_v4().to_string();
+    let lee = uuid::Uuid::new_v4().to_string();
+    for (email, invitation) in [
+        ("sam@contoso.example", &sam),
+        ("lee@northwind.example", &lee),
+    ] {
+        Mock::given(method("POST"))
+            .and(path("/rest/v1/rpc/create_session_access_invitation"))
+            .and(body_json(
+                json!({"p_share_id":SHARE,"p_invitee_email":email,"p_capability":"viewer"}),
+            ))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(
+                    json!([{"invitation_id":invitation,"invite_token":"a".repeat(43)}]),
+                ),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path(format!(
+                "/shared-notes/invitations/{invitation}/email"
+            )))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(1)
+            .mount(&server)
+            .await;
+    }
+    Mock::given(method("POST"))
+        .and(path(format!("/shared-notes/{SHARE}/recap/email")))
+        .and(body_partial_json(json!({"recipients": recipients})))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let before = server.received_requests().await.unwrap().len();
+    cloud
+        .share_command(scope, ShareCommand::EmailRecap(recipients))
+        .await
+        .unwrap()
+        .unwrap();
+    let sent: Vec<String> = server.received_requests().await.unwrap()[before..]
+        .iter()
+        .map(|request| request.url.path().to_owned())
+        .filter(|path| path.contains("invitation") || path.ends_with("/recap/email"))
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            "/rest/v1/rpc/create_session_access_invitation".to_owned(),
+            format!("/shared-notes/invitations/{sam}/email"),
+            "/rest/v1/rpc/create_session_access_invitation".to_owned(),
+            format!("/shared-notes/invitations/{lee}/email"),
+            format!("/shared-notes/{SHARE}/recap/email"),
+        ]
+    );
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn recap_rejections_explain_missing_access_and_the_daily_email_limit() {
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("cloud.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server, Arc::new(MemoryStore::default())).await;
+    let document = json!({"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Decisions"}]}]});
+    let scope = seed_summary(&runtime, document.clone()).await;
+    create_share_rpc(&server).await;
+    Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE}/snapshot")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(snapshot(1, document)))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/list_session_share_recap_recipients"))
+        .and(body_json(
+            json!({"p_share_id":SHARE,"p_emails":["lee@northwind.example"]}),
+        ))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!([{"email":"lee@northwind.example"}])),
+        )
+        .mount(&server)
+        .await;
+    for (status, code, message) in [
+        (
+            400,
+            "shared_note_recap_recipient_not_invited",
+            "Some recipients don't have access to this note yet. Invite them, then email the notes.",
+        ),
+        (
+            429,
+            "email_quota_exceeded",
+            "You've reached today's email limit. Try again tomorrow.",
+        ),
+    ] {
+        let rejected = Mock::given(method("POST"))
+            .and(path(format!("/shared-notes/{SHARE}/recap/email")))
+            .respond_with(
+                ResponseTemplate::new(status)
+                    .set_body_json(json!({"error": {"code": code, "message": "Rejected"}})),
+            )
+            .expect(1)
+            .mount_as_scoped(&server)
+            .await;
+        let error = cloud
+            .share_command(
+                scope.clone(),
+                ShareCommand::EmailRecap(vec!["lee@northwind.example".into()]),
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&error, ServiceError::Failed(text) if text.as_ref() == message),
+            "{code}: {error}"
+        );
+        drop(rejected);
+    }
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn recap_invites_nobody_when_the_api_predates_recap_recipients() {
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("cloud.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server, Arc::new(MemoryStore::default())).await;
+    let document = json!({"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Decisions"}]}]});
+    let scope = seed_summary(&runtime, document.clone()).await;
+    create_share_rpc(&server).await;
+    Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE}/snapshot")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(snapshot(1, document)))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/get_session_share_management"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!([{"share_id":SHARE,
+            "general_scope":"restricted","general_workspace_id":null,"has_active_link":false}])),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/list_session_share_access"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/list_session_share_recap_recipients"))
+        .and(body_json(
+            json!({"p_share_id":SHARE,"p_emails":["lee@northwind.example"]}),
+        ))
+        .respond_with(ResponseTemplate::new(404).set_body_json(json!({"code":"PGRST202",
+            "message":"Could not find the function public.list_session_share_recap_recipients(p_emails, p_share_id) in the schema cache"})))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/create_session_access_invitation"))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(0)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(format!("/shared-notes/{SHARE}/recap/email")))
+        .and(body_partial_json(
+            json!({"recipients": ["lee@northwind.example"]}),
+        ))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server)
+        .await;
+    cloud
+        .share_command(
+            scope.clone(),
+            ShareCommand::EmailRecap(vec!["lee@northwind.example".into()]),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        cloud
+            .recap_recipients(scope, vec!["lee@northwind.example".into()])
+            .await
+            .unwrap(),
+        None
+    );
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn recap_of_a_note_that_cannot_be_emailed_invites_nobody() {
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("cloud.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server, Arc::new(MemoryStore::default())).await;
+    let document = json!({"type":"doc","content":[{"type":"paragraph"}]});
+    let scope = seed_summary(&runtime, document.clone()).await;
+    create_share_rpc(&server).await;
+    Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE}/snapshot")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(snapshot(1, document)))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/list_session_share_access"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/list_session_share_recap_recipients"))
+        .and(body_json(
+            json!({"p_share_id":SHARE,"p_emails":["lee@northwind.example"]}),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/create_session_access_invitation"))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(0)
+        .mount(&server)
+        .await;
+    let error = cloud
+        .share_command(
+            scope,
+            ShareCommand::EmailRecap(vec!["lee@northwind.example".into()]),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&error, ServiceError::Failed(message)
+            if message.as_ref() == "The published note cannot be emailed"),
+        "{error}"
+    );
     runtime.shutdown().await.unwrap();
 }
 
@@ -3174,8 +3624,16 @@ async fn channel_sign_in_keeps_the_session_in_shippings_store_and_no_sandbox_nam
         .1
         .to_string();
     Mock::given(method("POST"))
+        .and(path("/api/desktop-auth/token"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            json!({"access_token": "handed-off", "refresh_token": "fixture-refresh"}),
+        ))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
         .and(path("/auth/v1/token"))
         .and(query_param("grant_type", "refresh_token"))
+        .and(body_json(json!({"refresh_token": "fixture-refresh"})))
         .respond_with(
             ResponseTemplate::new(200).set_body_json(session(now() + 3600, "fixture-token")),
         )
@@ -3185,8 +3643,7 @@ async fn channel_sign_in_keeps_the_session_in_shippings_store_and_no_sandbox_nam
     let mut callback: reqwest::Url = "anarlog://auth/callback".parse().unwrap();
     callback
         .query_pairs_mut()
-        .append_pair("access_token", "handed-off")
-        .append_pair("refresh_token", "fixture-refresh")
+        .append_pair("code", "fixture-code")
         .append_pair("state", &state);
     auth.deep_link(callback).await.unwrap();
 
@@ -3616,6 +4073,151 @@ async fn sync_stop_wipes_all_decrypted_workspace_keys_without_recaching() {
 }
 
 #[tokio::test]
+async fn sign_out_removes_the_enrollment_key_and_keeps_recovery_keys_unless_asked() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/auth/v1/logout"))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(&server)
+        .await;
+    let keys = ["recovery", "candidate-recovery", "enrollment"]
+        .map(|key| format!("fixture:{ACCOUNT}:{key}"));
+    for remove_recovery_key in [false, true] {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("sign-out-keys.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let store = Arc::new(MemoryStore::default());
+        store
+            .write(
+                "fixture:session".into(),
+                Zeroizing::new(session_for_account(ACCOUNT, now() + 3600, "token-a").to_string()),
+            )
+            .await
+            .unwrap();
+        for key in &keys {
+            store
+                .write(key.clone(), Zeroizing::new("key".into()))
+                .await
+                .unwrap();
+        }
+        let cloud = CloudServices::new(
+            runtime.clone(),
+            config(&server, "fixture"),
+            store.clone(),
+            Arc::new(FixtureHost),
+        )
+        .await
+        .unwrap();
+        let fields: Vec<(Arc<str>, Arc<str>)> = if remove_recovery_key {
+            vec![("remove_recovery_key".into(), "true".into())]
+        } else {
+            Vec::new()
+        };
+        cloud
+            .perform(
+                Surface::Account,
+                RequestGate::default().next(cloud.scope()),
+                Mutation {
+                    operation: super::panels::operation(Action::SignOut, "Sign out"),
+                    fields: fields.into(),
+                },
+            )
+            .await
+            .unwrap();
+        let mut kept = Vec::new();
+        for key in &keys {
+            kept.push(store.read(key.clone()).await.unwrap().is_some());
+        }
+        assert_eq!(kept, [!remove_recovery_key, !remove_recovery_key, false]);
+        cloud.shutdown().await.unwrap();
+        runtime.shutdown().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_recovery_key_whose_claim_lost_its_response_survives_sign_out() {
+    use super::calls::{CloudCalls, SyncCommand};
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/auth/v1/logout"))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(&server)
+        .await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("lost-claim.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let store = Arc::new(MemoryStore::default());
+    let cloud = fixture_cloud(&runtime, &server, store.clone()).await;
+    let shown = cloud
+        .sync(SyncCommand::CreateRecoveryKey)
+        .await
+        .unwrap()
+        .unwrap();
+    let key = anlg_e2ee::RecoveryKey::parse(&shown).unwrap();
+    // The server records the claim, but its response never reaches this device.
+    Mock::given(method("PUT"))
+        .and(path("/sync/e2ee/identity"))
+        .respond_with(ResponseTemplate::new(502))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    assert!(
+        cloud
+            .sync(SyncCommand::UseRecoveryKey(shown.clone()))
+            .await
+            .is_err()
+    );
+    cloud
+        .perform(
+            Surface::Account,
+            RequestGate::default().next(cloud.scope()),
+            Mutation {
+                operation: super::panels::operation(Action::SignOut, "Sign out"),
+                fields: Arc::from([]),
+            },
+        )
+        .await
+        .unwrap();
+    cloud.shutdown().await.unwrap();
+
+    // Signed in again, setup shows the same key, and the server accepts it as the one it holds.
+    let cloud = fixture_cloud(&runtime, &server, store.clone()).await;
+    let again = cloud
+        .sync(SyncCommand::CreateRecoveryKey)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(again.as_str(), shown.as_str());
+    Mock::given(method("PUT"))
+        .and(path("/sync/e2ee/identity"))
+        .and(body_json(json!({"keyId": key.key_id()})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"keyId": key.key_id()})))
+        .mount(&server)
+        .await;
+    cloud
+        .sync(SyncCommand::UseRecoveryKey(again.clone()))
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .read(format!("fixture:{ACCOUNT}:recovery"))
+            .await
+            .unwrap()
+            .unwrap()
+            .as_str(),
+        shown.as_str()
+    );
+    cloud.shutdown().await.unwrap();
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn update_required_block_on_account_a_does_not_lock_out_account_b_after_account_switch() {
     use super::calls::{CloudCalls, SyncBlock};
 
@@ -3700,8 +4302,17 @@ async fn update_required_block_on_account_a_does_not_lock_out_account_b_after_ac
         .unwrap()
         .to_owned();
     Mock::given(method("POST"))
+        .and(path("/api/desktop-auth/token"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"access_token": "hand-off", "refresh_token": "refresh-b"})),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
         .and(path("/auth/v1/token"))
         .and(query_param("grant_type", "refresh_token"))
+        .and(body_json(json!({"refresh_token": "refresh-b"})))
         .respond_with(
             ResponseTemplate::new(200).set_body_json(session_for_account(
                 ACCOUNT_B,
@@ -3712,11 +4323,10 @@ async fn update_required_block_on_account_a_does_not_lock_out_account_b_after_ac
         .expect(1)
         .mount(&server)
         .await;
-    let callback: reqwest::Url = format!(
-        "anarlog-dev://auth/callback?state={pending_state}&access_token=hand-off&refresh_token=refresh-b"
-    )
-    .parse()
-    .unwrap();
+    let callback: reqwest::Url =
+        format!("anarlog-dev://auth/callback?code=fixture-code&state={pending_state}")
+            .parse()
+            .unwrap();
     let identity_b = cloud.handle_deep_link(callback).await.unwrap();
     assert_eq!(identity_b.account_id.as_deref(), Some(ACCOUNT_B));
 
@@ -6979,8 +7589,31 @@ async fn open_integration_surfaces_plain_text_auth_and_pro_errors_and_handles_re
         Some("hubspot")
     );
     assert!(!pairs.contains_key("connection_id"));
-    assert_eq!(urls[0].fragment(), Some("session_token=fresh-token"));
+    assert!(!pairs.contains_key("handoff"));
+    assert_eq!(urls[0].fragment(), None);
+    assert_eq!(pairs.get("account_id").map(String::as_str), Some(ACCOUNT));
+    let state = pairs["state"].clone();
     drop(urls);
+
+    // The page's callback counts only once, and only with the state this app sent.
+    let callback = |query: &str| match desktop_runtime::deeplink::DeepLink::parse(&format!(
+        "anarlog://integration/callback?integration_id=hubspot&status=success{query}"
+    ))
+    .unwrap()
+    {
+        desktop_runtime::deeplink::DeepLink::Integration(callback) => callback,
+        _ => unreachable!(),
+    };
+    assert!(!super::accept_integration_callback(&callback("")));
+    assert!(!super::accept_integration_callback(&callback(
+        "&state=not-the-state"
+    )));
+    assert!(super::accept_integration_callback(&callback(&format!(
+        "&state={state}"
+    ))));
+    assert!(!super::accept_integration_callback(&callback(&format!(
+        "&state={state}"
+    ))));
 
     // 4. Calendar reconnect fallback persists a reconnect-replacement marker; in-place reconnect does not.
     let calendar_fallback_mock = Mock::given(method("POST"))

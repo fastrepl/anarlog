@@ -108,6 +108,10 @@ fn main() {
         chat_edits(&mut cx, window, &runtime, &out);
         return;
     }
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("account") {
+        account_states(&mut cx, window, &out);
+        return;
+    }
     if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("ai-features") {
         ai_features(&mut cx, window, &runtime, profile.path(), &out);
         return;
@@ -118,6 +122,10 @@ fn main() {
     }
     if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("processing-choice") {
         processing_choice(&mut cx, window, &runtime, &out);
+        return;
+    }
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("teams") {
+        teams_and_sync(&mut cx, window, &out);
         return;
     }
 
@@ -1082,9 +1090,22 @@ impl desktop_gpui::meeting::ai::ProviderAdapter for EditingModel {
             .iter()
             .flat_map(|message| &message.parts)
             .any(|part| matches!(part, Part::Tool { .. }));
+        let correction = request
+            .messages
+            .iter()
+            .flat_map(|message| &message.parts)
+            .any(|part| matches!(part, Part::Text { text } if text.contains("critique notes")));
         Box::pin(async move {
-            let event = if decided {
+            let event = if decided && correction {
+                ProviderEvent::Text("I fixed Mina's name in **Design critique**.".into())
+            } else if decided {
                 ProviderEvent::Text("I shortened the **Design critique** summary.".into())
+            } else if correction {
+                ProviderEvent::Tool {
+                    call_id: "call-live-correction".into(),
+                    name: "apply_session_correction".into(),
+                    input: serde_json::json!({"sessionId": "s-critique", "target": "summary", "oldText": "Mina", "newText": "Mina Park", "dictionaryTerms": ["Mina Park"]}),
+                }
             } else {
                 ProviderEvent::Tool {
                     call_id: "call-live-summary".into(),
@@ -1192,6 +1213,41 @@ fn chat_edits(
         chat.event(ChatEvent::Open, window, cx)
     });
     capture(cx, window, out, "chat-edit-applied");
+    chat(cx, window, |chat, window, cx| {
+        chat.event(ChatEvent::Close, window, cx)
+    });
+
+    // A correction to another note waits in the review tab until it's applied.
+    open(cx, window, Route::Session(SessionId("s-sync".into())));
+    chat(cx, window, |chat, window, cx| {
+        chat.new_chat(cx);
+        chat.event(ChatEvent::Open, window, cx)
+    });
+    write(cx, window, "Fix Mina's name in the design critique notes");
+    type_text(cx, window, &["enter"]);
+    capture(cx, window, out, "chat-correction-pending");
+    chat(cx, window, |chat, window, cx| {
+        chat.event(ChatEvent::Close, window, cx)
+    });
+    capture(cx, window, out, "edit-review-correction");
+    cx.update(|cx| {
+        let workspace = window
+            .update(cx, |root, _, _| root.workspace().downgrade())
+            .unwrap();
+        desktop_gpui::workspace::edit_review::decide(
+            runtime.clone(),
+            workspace,
+            "call-live-correction".into(),
+            true,
+            cx,
+        )
+        .detach();
+    });
+    settle(cx);
+    chat(cx, window, |chat, window, cx| {
+        chat.event(ChatEvent::Open, window, cx)
+    });
+    capture(cx, window, out, "chat-correction-applied");
     chat(cx, window, |chat, window, cx| {
         chat.event(ChatEvent::Close, window, cx)
     });
@@ -1982,8 +2038,16 @@ fn account_states(
     capture(cx, window, out, "settings-plan-required");
     cx.update(|cx| account::set(free, cx));
     open(cx, window, Route::Settings("account".into()));
-    click(cx, window, 850., 100.);
+    click(cx, window, 842., 148.);
     capture(cx, window, out, "settings-account-sign-out");
+    click(cx, window, 400., 338.);
+    capture(
+        cx,
+        window,
+        out,
+        "settings-account-sign-out-remove-recovery-key",
+    );
+    click(cx, window, 383., 392.);
     cx.update(|cx| account::set(Account::default(), cx));
 }
 
@@ -3629,6 +3693,29 @@ fn teams_and_sync(
         }
         capture(cx, window, out, &format!("settings-team-{name}"));
     }
+    // Verifying an email domain shows the DNS TXT record to publish, then its verified state.
+    let verify = format!("POST /subscription/workspaces/{northwind}/domains/verify");
+    let claim = |status: &str| {
+        serde_json::json!({"domain": "northwind.example", "status": status,
+            "txt_record_name": "_anarlog-challenge.northwind.example",
+            "txt_record_value": "anarlog-domain-verification=3f9c2a7d41e85b06c1d7e2a9b4f60c38"})
+    };
+    fake.set(&verify, claim("unverified"));
+    team(cx);
+    scroll_content(cx, window, -TEAMS_DOMAIN.0);
+    click(cx, window, TEAMS_DOMAIN.1.0, TEAMS_DOMAIN.1.1);
+    type_text(
+        cx,
+        window,
+        &[
+            "n", "o", "r", "t", "h", "w", "i", "n", "d", ".", "e", "x", "a", "m", "p", "l", "e",
+        ],
+    );
+    click(cx, window, TEAMS_DOMAIN.2.0, TEAMS_DOMAIN.2.1);
+    capture(cx, window, out, "settings-team-domain-record");
+    fake.set(&verify, claim("verified"));
+    click(cx, window, TEAMS_DOMAIN.2.0, TEAMS_DOMAIN.2.1);
+    capture(cx, window, out, "settings-team-domain-verified");
 
     // Another workspace where the viewer is a member: read-only roles and Leave.
     team(cx);
@@ -3710,6 +3797,8 @@ const TEAMS_CLICKS: [(&str, f32, Point, Option<Point>); 6] = [
     ("cancel-invitation", 560., (853., 232.), Some((773., 304.))),
 ];
 const TEAMS_CONTOSO_TAB: Point = (435., 110.);
+/// Scroll, then the email domain field and its Verify domain button.
+const TEAMS_DOMAIN: (f32, Point, Point) = (1120., (387., 165.), (281., 205.));
 /// Sync interactions from the synced page: capture name and click.
 const SYNC_CLICKS: [(&str, Point); 3] = [
     ("log", (550., 227.)),

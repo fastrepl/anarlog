@@ -572,6 +572,8 @@ export type Document = {
     updated_at: string;
 };
 
+export type DomainStatus = 'unverified' | 'pending_review' | 'verified';
+
 export type DriveConnectionRequest = {
     connection_id: string;
 };
@@ -1306,11 +1308,7 @@ export type MeetingPage = {
 };
 
 export type MeetingRecapEmailRequest = {
-    deliveryId: string;
-    noteBody: string;
-    noteTitle: string;
     recipients: Array<string>;
-    senderName: string;
 };
 
 export type Message = {
@@ -2098,6 +2096,17 @@ export type TrialOffer = 'referral' | 'work_email' | 'personal_email';
 
 export type UpdateSettingsBody = {
     enabled: boolean;
+};
+
+export type VerifyDomainRequest = {
+    domain: string;
+};
+
+export type VerifyDomainResponse = {
+    domain: string;
+    status: DomainStatus;
+    txt_record_name: string;
+    txt_record_value: string;
 };
 
 export type Visibility = 'default' | 'public' | 'private' | 'confidential' | 'unknown';
@@ -3634,6 +3643,10 @@ export type SendSharedNoteInvitationEmailErrors = {
      */
     404: unknown;
     /**
+     * Daily email limit reached
+     */
+    429: unknown;
+    /**
      * Invitation email service unavailable
      */
     502: unknown;
@@ -4102,7 +4115,7 @@ export type SendSharedNoteRecapEmailData = {
 
 export type SendSharedNoteRecapEmailErrors = {
     /**
-     * Invalid recap email request
+     * Invalid recap email request or a recipient without access to the note
      */
     400: unknown;
     /**
@@ -4113,6 +4126,10 @@ export type SendSharedNoteRecapEmailErrors = {
      * Shared note unavailable
      */
     404: unknown;
+    /**
+     * Daily email limit reached
+     */
+    429: unknown;
     /**
      * Recap email service unavailable
      */
@@ -4382,6 +4399,54 @@ export type StartTrialResponses = {
 };
 
 export type StartTrialResponse2 = StartTrialResponses[keyof StartTrialResponses];
+
+export type VerifyDomainData = {
+    body: VerifyDomainRequest;
+    path: {
+        /**
+         * Workspace ID
+         */
+        workspace_id: string;
+    };
+    query?: never;
+    url: '/subscription/workspaces/{workspace_id}/domains/verify';
+};
+
+export type VerifyDomainErrors = {
+    /**
+     * The domain cannot be claimed
+     */
+    400: unknown;
+    /**
+     * Unauthorized
+     */
+    401: unknown;
+    /**
+     * Not allowed to manage this workspace's domains
+     */
+    403: unknown;
+    /**
+     * Another workspace already verified this domain
+     */
+    409: unknown;
+    /**
+     * Directory service unavailable
+     */
+    502: unknown;
+    /**
+     * DNS lookup failed; retry later
+     */
+    503: unknown;
+};
+
+export type VerifyDomainResponses = {
+    /**
+     * Current verification state of the domain claim
+     */
+    200: VerifyDomainResponse;
+};
+
+export type VerifyDomainResponse2 = VerifyDomainResponses[keyof VerifyDomainResponses];
 
 export type DeleteAttachmentBackupData = {
     body: DeleteAttachmentBackupRequest;
@@ -6342,6 +6407,10 @@ export type SendWorkspaceInvitationEmailErrors = {
      * Invitation unavailable
      */
     404: unknown;
+    /**
+     * Daily email limit reached
+     */
+    429: unknown;
     /**
      * Invitation email service unavailable
      */

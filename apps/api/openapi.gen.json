@@ -1833,6 +1833,9 @@
           "404": {
             "description": "Invitation unavailable"
           },
+          "429": {
+            "description": "Daily email limit reached"
+          },
           "502": {
             "description": "Invitation email service unavailable"
           }
@@ -2428,13 +2431,16 @@
             "description": "Meeting recap email sent"
           },
           "400": {
-            "description": "Invalid recap email request"
+            "description": "Invalid recap email request or a recipient without access to the note"
           },
           "401": {
             "description": "Authentication required"
           },
           "404": {
             "description": "Shared note unavailable"
+          },
+          "429": {
+            "description": "Daily email limit reached"
           },
           "502": {
             "description": "Recap email service unavailable"
@@ -2848,6 +2854,70 @@
           },
           "500": {
             "description": "Internal server error"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/subscription/workspaces/{workspace_id}/domains/verify": {
+      "post": {
+        "tags": [
+          "subscription"
+        ],
+        "operationId": "verify_domain",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "description": "Workspace ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyDomainRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Current verification state of the domain claim",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VerifyDomainResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The domain cannot be claimed"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Not allowed to manage this workspace's domains"
+          },
+          "409": {
+            "description": "Another workspace already verified this domain"
+          },
+          "502": {
+            "description": "Directory service unavailable"
+          },
+          "503": {
+            "description": "DNS lookup failed; retry later"
           }
         },
         "security": [
@@ -5844,6 +5914,9 @@
           "404": {
             "description": "Invitation unavailable"
           },
+          "429": {
+            "description": "Daily email limit reached"
+          },
           "502": {
             "description": "Invitation email service unavailable"
           }
@@ -8143,6 +8216,14 @@
             "type": "string"
           }
         }
+      },
+      "DomainStatus": {
+        "type": "string",
+        "enum": [
+          "unverified",
+          "pending_review",
+          "verified"
+        ]
       },
       "DriveConnectionRequest": {
         "type": "object",
@@ -10821,33 +10902,16 @@
       "MeetingRecapEmailRequest": {
         "type": "object",
         "required": [
-          "recipients",
-          "senderName",
-          "noteTitle",
-          "noteBody",
-          "deliveryId"
+          "recipients"
         ],
         "properties": {
-          "deliveryId": {
-            "type": "string"
-          },
-          "noteBody": {
-            "type": "string"
-          },
-          "noteTitle": {
-            "type": "string"
-          },
           "recipients": {
             "type": "array",
             "items": {
               "type": "string"
             }
-          },
-          "senderName": {
-            "type": "string"
           }
-        },
-        "additionalProperties": false
+        }
       },
       "Message": {
         "type": "object",
@@ -13875,6 +13939,40 @@
         "properties": {
           "enabled": {
             "type": "boolean"
+          }
+        }
+      },
+      "VerifyDomainRequest": {
+        "type": "object",
+        "required": [
+          "domain"
+        ],
+        "properties": {
+          "domain": {
+            "type": "string"
+          }
+        }
+      },
+      "VerifyDomainResponse": {
+        "type": "object",
+        "required": [
+          "domain",
+          "status",
+          "txt_record_name",
+          "txt_record_value"
+        ],
+        "properties": {
+          "domain": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/DomainStatus"
+          },
+          "txt_record_name": {
+            "type": "string"
+          },
+          "txt_record_value": {
+            "type": "string"
           }
         }
       },

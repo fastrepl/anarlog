@@ -5,6 +5,7 @@ export function rememberAuthFlowContext(
     flow: "desktop" | "web";
     scheme?: string;
     desktop_state?: string;
+    code_challenge?: string;
     redirect?: string;
   },
   now = Date.now(),
@@ -70,6 +71,8 @@ export function redirectRootAuthReturn(now = Date.now()) {
         )
       )
         params.set("desktop_state", context.desktop_state);
+      if (/^[A-Za-z0-9_-]{43}$/.test(context.code_challenge ?? ""))
+        params.set("code_challenge", context.code_challenge);
       if (typeof context.redirect === "string" && !params.has("redirect"))
         params.set("redirect", context.redirect);
     }
@@ -82,7 +85,7 @@ export function redirectRootAuthReturn(now = Date.now()) {
   retry.set("flow", flow);
   const scheme = params.get("scheme");
   if (scheme || flow === "desktop") retry.set("scheme", scheme || "anarlog");
-  for (const key of ["desktop_state", "redirect"]) {
+  for (const key of ["desktop_state", "code_challenge", "redirect"]) {
     const value = params.get(key);
     if (value) retry.set(key, value);
   }

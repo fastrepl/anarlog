@@ -10,7 +10,12 @@ export const authSearchSchema = flowSearchSchema({
   account: z.literal("switch").optional(),
   // The iOS app sells nothing, so its sign-in page shows no trial offer.
   client: z.literal("ios").optional(),
-});
+}).refine(
+  (search) =>
+    search.flow !== "desktop" ||
+    search.desktop_state !== undefined ||
+    search.code_challenge !== undefined,
+);
 
 export function invalidAuthSearchResponse(
   request: Request,

@@ -272,6 +272,25 @@ select results_eq(
   'Enterprise inherits Team and adds every Admin capability'
 );
 
+select public.claim_workspace_domain(
+  (select workspace_id from workspace_capability_test_state),
+  'example.com'
+);
+
+select tests.clear_authentication();
+select tests.authenticate_as_service_role();
+
+select public.mark_workspace_domain_verified(
+  claimed.workspace_id,
+  claimed.domain,
+  claimed.verification_token
+)
+from public.workspace_verified_domains as claimed
+where claimed.workspace_id = (select workspace_id from workspace_capability_test_state);
+
+select tests.clear_authentication();
+select tests.authenticate_as('capability_owner');
+
 select lives_ok(
   $$
     select * from public.claim_workspace_domain(
