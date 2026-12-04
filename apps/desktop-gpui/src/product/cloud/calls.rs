@@ -124,6 +124,8 @@ pub const REQUEST_CHANGED: &str = "This request changed. Start again on the new 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeviceRequest {
     pub request_id: Arc<str>,
+    /// Changes when the new device restarts its request under the same ID.
+    pub commitment: Arc<str>,
     pub name: Option<Arc<str>>,
     pub platform: Option<&'static str>,
     pub created_at: Option<DateTime<Utc>>,
@@ -134,6 +136,7 @@ impl DeviceRequest {
     pub fn parse(row: &Value) -> Option<Self> {
         Some(Self {
             request_id: row["requestId"].as_str()?.into(),
+            commitment: row["commitment"].as_str()?.into(),
             name: row["deviceName"]
                 .as_str()
                 .filter(|name| !name.is_empty())

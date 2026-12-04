@@ -15,7 +15,7 @@ use gpui::{
 use zeroize::Zeroizing;
 
 use super::{
-    calls::{self, CloudCalls, DeviceRequest, REQUEST_CHANGED, SyncCommand, UNVERIFIED_DEVICE},
+    calls::{self, CloudCalls, DeviceRequest, SyncCommand, UNVERIFIED_DEVICE},
     sync_view::grouped,
     teams_view::{Variant, button, spinner},
 };
@@ -50,8 +50,9 @@ struct Prompt {
 #[derive(Default)]
 pub struct DeviceApproval {
     prompt: Option<Prompt>,
-    /// Requests the user answered or put off in this session.
-    dismissed: HashSet<Arc<str>>,
+    /// Requests the user answered or put off in this session, by ID and commitment: a request
+    /// the new device restarted asks again.
+    dismissed: HashSet<(Arc<str>, Arc<str>)>,
     use_24_hour_time: bool,
     timezone: Option<Tz>,
 }
@@ -70,10 +71,11 @@ pub fn install(cx: &mut App) -> Entity<DeviceApproval> {
 /// Asks about the first request the user hasn't answered or put off in this session.
 pub fn ask(requests: Vec<DeviceRequest>, cx: &mut App) {
     update(cx, |this, cx| {
-        if let Some(request) = requests
-            .into_iter()
-            .find(|request| !this.dismissed.contains(&request.request_id))
-        {
+        if let Some(request) = requests.into_iter().find(|request| {
+            !this
+                .dismissed
+                .contains(&(request.request_id.clone(), request.commitment.clone()))
+        }) {
             this.open(request, cx);
         }
     });
@@ -116,7 +118,8 @@ impl DeviceApproval {
 
     fn close(&mut self, cx: &mut Context<Self>) {
         if let Some(prompt) = self.prompt.take() {
-            self.dismissed.insert(prompt.request.request_id);
+            self.dismissed
+                .insert((prompt.request.request_id, prompt.request.commitment));
         }
         cx.notify();
     }
@@ -204,17 +207,12 @@ impl DeviceApproval {
                                 }
                                 false
                             }
-                            Err(error)
-                                if matches!(
-                                    error.to_string().as_str(),
-                                    UNVERIFIED_DEVICE | REQUEST_CHANGED
-                                ) =>
-                            {
+                            // Not revealed yet, or a failed check that the next one retries.
+                            Ok(None) => true,
+                            Err(error) => {
                                 this.fail(error);
                                 false
                             }
-                            // Not revealed yet, or a failed check that the next one retries.
-                            _ => true,
                         }
                     })
                     .unwrap_or(false);
