@@ -34,12 +34,12 @@ pub async fn handler(
 ) -> Response {
     if state.config.eu_residency {
         if params.get_first("callback").is_some() {
-            return eu_unavailable_response(
+            return super::eu_unavailable_response(
                 "async transcription stores audio in the US and is not available in the EU region",
             );
         }
         if !should_use_anarlog_routing(params.get_first("provider")) {
-            return eu_unavailable_response(super::EU_ANARLOG_ROUTING_ONLY);
+            return super::eu_unavailable_response(super::EU_ANARLOG_ROUTING_ONLY);
         }
     }
 
@@ -166,17 +166,6 @@ pub(super) fn bounded_json_response<T: serde::Serialize>(
     (
         [(axum::http::header::CONTENT_TYPE, "application/json")],
         body,
-    )
-        .into_response()
-}
-
-fn eu_unavailable_response(detail: &str) -> Response {
-    (
-        StatusCode::BAD_REQUEST,
-        Json(serde_json::json!({
-            "error": "unavailable_in_eu_region",
-            "detail": detail
-        })),
     )
         .into_response()
 }

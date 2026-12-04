@@ -961,6 +961,10 @@ async fn eu_region_verifies_us_tokens_and_serves_only_eu_routes() {
     ] {
         let response = app.clone().oneshot(request(method, uri)).await.unwrap();
         assert_eq!(response.status(), expected, "{uri}");
+        if expected == StatusCode::BAD_REQUEST {
+            let body: Value = serde_json::from_slice(&response_bytes(response).await).unwrap();
+            assert_eq!(body["error"], "unavailable_in_eu_region", "{uri}");
+        }
     }
 }
 

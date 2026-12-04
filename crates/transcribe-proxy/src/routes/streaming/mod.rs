@@ -557,7 +557,7 @@ pub async fn handler(
     if state.config.eu_residency && !is_anarlog_routing {
         return record_selection_failure(
             &span,
-            (StatusCode::BAD_REQUEST, super::EU_ANARLOG_ROUTING_ONLY).into_response(),
+            super::eu_unavailable_response(super::EU_ANARLOG_ROUTING_ONLY),
         );
     }
 
