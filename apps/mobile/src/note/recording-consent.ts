@@ -41,19 +41,12 @@ export async function resolveRecordingStart({
   hasPro?: boolean;
   bypass?: boolean;
 }): Promise<RecordingStartResolution> {
-  if (mode === "local") {
+  if (
+    mode === "local" ||
+    (await resolveActiveAiRecipients(accountId, ["stt"], { hasPro, bypass }))
+      .length === 0
+  ) {
     return { start: true, localOnly: true, skipAutoSummary: true };
-  }
-  const transcription = await resolveActiveAiRecipients(accountId, ["stt"], {
-    hasPro,
-    bypass,
-  });
-  if (transcription.length === 0) {
-    return {
-      start: true,
-      localOnly: true,
-      skipAutoSummary: mode === "without_summaries",
-    };
   }
   const decision = await requestAiDataSharingConsent({
     accountId,
