@@ -3442,6 +3442,53 @@ async fn a_fresh_desktop_asks_another_device_for_approval_and_turns_sync_on_once
 }
 
 #[tokio::test]
+async fn cancelling_during_a_background_refresh_keeps_the_device_from_asking_again() {
+    use super::calls::{CloudCalls, SyncBlock, SyncCommand};
+    let device = WaitingDevice::new(None).await;
+    // The next refresh is registering the request again when the user cancels.
+    let (arrived, mut in_flight) = tokio::sync::mpsc::unbounded_channel();
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let held = std::sync::Mutex::new(held);
+    let response = device.response.clone();
+    Mock::given(method("POST"))
+        .and(path("/sync/e2ee/device-enrollments"))
+        .respond_with(move |_: &wiremock::Request| {
+            let _ = arrived.send(());
+            let _ = held
+                .lock()
+                .unwrap()
+                .recv_timeout(std::time::Duration::from_secs(10));
+            ResponseTemplate::new(200).set_body_json(response.lock().unwrap().clone())
+        })
+        .with_priority(1)
+        .up_to_n_times(1)
+        .mount(&device.server)
+        .await;
+    let _ = tokio::join!(device.cloud.refresh(false), async {
+        in_flight.recv().await.unwrap();
+        device
+            .cloud
+            .sync(SyncCommand::CancelApproval)
+            .await
+            .unwrap();
+        release.send(()).unwrap();
+    });
+    let registrations = received(&device.server, "/device-enrollments").await.len();
+
+    let _ = device.cloud.refresh(false).await;
+
+    assert_eq!(
+        received(&device.server, "/device-enrollments").await.len(),
+        registrations
+    );
+    assert_eq!(
+        device.state().await.block,
+        Some(SyncBlock::ApprovalCancelled)
+    );
+    device.runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn reviewing_device_keeps_its_approver_key_through_a_failed_check() {
     use super::calls::{CloudCalls, SyncCommand};
     let server = MockServer::start().await;

@@ -1122,7 +1122,15 @@ impl Sync {
                 self.record("INFO", "encrypted sync started");
             }
             Err(ServiceError::Cancelled) => {
-                self.stop().await;
+                // A transition that cancelled this configure, such as the block a cancelled
+                // approval sets, already chose the phase; stopping would undo it.
+                let replaced = !matches!(
+                    &self.lock_lifecycle().phase,
+                    SyncPhase::Configuring(cfg) if cfg.generation == session.generation
+                );
+                if !replaced {
+                    self.stop().await;
+                }
             }
             Err(error) => {
                 let block = block_for(error);
