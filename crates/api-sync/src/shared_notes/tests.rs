@@ -279,29 +279,13 @@ fn recap_app(server: &MockServer) -> Router {
 
 async fn mount_recap_access(server: &MockServer, expected_calls: u64) {
     Mock::given(method("POST"))
-        .and(path("/rest/v1/rpc/list_session_share_access"))
+        .and(path("/rest/v1/rpc/list_session_share_recap_recipients"))
         .and(header("apikey", "service-role-key"))
         .and(header("authorization", "Bearer user-token"))
         .and(body_partial_json(json!({ "p_share_id": SHARE_ID })))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!([
-            {
-                "entry_type": "grant",
-                "entry_id": LINK_ID,
-                "user_email": "one@example.com",
-                "status": "active"
-            },
-            {
-                "entry_type": "invitation",
-                "entry_id": INVITATION_ID,
-                "user_email": "two@example.com",
-                "status": "pending"
-            },
-            {
-                "entry_type": "request",
-                "entry_id": HANDOFF_ID,
-                "user_email": "requester@example.com",
-                "status": "pending"
-            }
+            { "email": "one@example.com" },
+            { "email": "two@example.com" }
         ])))
         .expect(expected_calls)
         .mount(server)
@@ -430,7 +414,7 @@ async fn authorizes_and_sends_a_meeting_recap_to_each_recipient() {
             .unwrap()
     };
     assert!(
-        first("read_my_session_share_snapshot_v2") < first("list_session_share_access"),
+        first("read_my_session_share_snapshot_v2") < first("list_session_share_recap_recipients"),
         "recipients must be authorized after the emailed revision is read"
     );
 }

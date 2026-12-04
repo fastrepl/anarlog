@@ -234,21 +234,12 @@ pub(super) async fn send_shared_note_recap_email(
         .ok_or(SyncError::RecapEmailUnavailable)?;
 
     let snapshot = read_published_snapshot_as_user(&state, &auth, &share_id).await?;
-    let access = list_session_share_access_as_user(&state, &auth, &share_id)
-        .await
-        .map_err(|error| match error {
-            SyncError::SharedNoteNotFound => error,
-            _ => SyncError::RecapEmailUnavailable,
-        })?;
+    let allowed = list_recap_recipients_as_user(&state, &auth, &share_id).await?;
     let has_access = |recipient: &str| {
         recipient.eq_ignore_ascii_case(owner_email)
-            || access.iter().any(|row| {
-                matches!(row.entry_type.as_str(), "grant" | "invitation")
-                    && row
-                        .user_email
-                        .as_deref()
-                        .is_some_and(|email| email.eq_ignore_ascii_case(recipient))
-            })
+            || allowed
+                .iter()
+                .any(|row| row.email.eq_ignore_ascii_case(recipient))
     };
     if !recipients.iter().all(|recipient| has_access(recipient)) {
         return Err(SyncError::RecapRecipientNotInvited);
@@ -509,6 +500,54 @@ struct ReserveEmailRequest<'a> {
 #[derive(serde::Deserialize)]
 struct PostgrestError {
     code: String,
+}
+
+/// Addresses the caller may email a recap to without inviting them first.
+async fn list_recap_recipients_as_user(
+    state: &SharedNotesState,
+    auth: &AuthContext,
+    share_id: &str,
+) -> Result<Vec<RecapRecipientRow>> {
+    let mut response = state
+        .client
+        .post(format!(
+            "{}/rest/v1/rpc/list_session_share_recap_recipients",
+            state.config.supabase_url
+        ))
+        .header("apikey", &state.config.supabase_service_role_key)
+        .bearer_auth(&auth.token)
+        .json(&ListSessionShareAccessRequest {
+            p_share_id: share_id,
+        })
+        .send()
+        .await
+        .map_err(|error| {
+            tracing::warn!(%error, "recap recipient lookup failed");
+            SyncError::RecapEmailUnavailable
+        })?;
+    let status = response.status();
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|error| {
+        tracing::warn!(%error, "recap recipient response failed");
+        SyncError::RecapEmailUnavailable
+    })? {
+        if bytes.len().saturating_add(chunk.len()) > MAX_ACCESS_LIST_RESPONSE_BYTES {
+            return Err(SyncError::RecapEmailUnavailable);
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    if !status.is_success() {
+        return Err(SyncError::SharedNoteNotFound);
+    }
+    serde_json::from_slice(&bytes).map_err(|error| {
+        tracing::warn!(%error, "recap recipient response was invalid");
+        SyncError::RecapEmailUnavailable
+    })
+}
+
+#[derive(serde::Deserialize)]
+struct RecapRecipientRow {
+    email: String,
 }
 
 async fn list_session_share_access_as_user(
