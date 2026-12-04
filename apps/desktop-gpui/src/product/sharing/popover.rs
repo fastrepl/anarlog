@@ -135,6 +135,10 @@ pub struct SharePopover {
     /// The answer for `recap_lookup` has landed; Send waits for it so the line under the picker
     /// names everyone Send invites.
     recap_answered: bool,
+    /// The lookup failed; Send waits until Try again gets an answer.
+    recap_failed: bool,
+    /// Counts lookups and resets, so only the latest lookup's answer is kept.
+    recap_generation: u64,
     paywall_viewed: bool,
     areas: Areas,
     focus: FocusHandle,
@@ -212,6 +216,8 @@ impl SharePopover {
             recap_lookup: None,
             recap_recipients: None,
             recap_answered: false,
+            recap_failed: false,
+            recap_generation: 0,
             paywall_viewed: false,
             areas: Areas::default(),
             focus,
@@ -402,11 +408,14 @@ impl SharePopover {
         self.invite.excluded = excluded;
     }
 
-    /// Asks which of the recap's chips can already open the note. An answer for a
-    /// selection that has since changed is dropped.
+    /// Asks which of the recap's chips can already open the note. Only the latest lookup's
+    /// answer is kept.
     fn look_up_recap_recipients(&mut self, selected: Vec<String>, cx: &mut Context<Self>) {
         self.recap_lookup = Some(selected.clone());
         self.recap_answered = false;
+        self.recap_failed = false;
+        self.recap_generation += 1;
+        let generation = self.recap_generation;
         let account = account::current(cx);
         let Some(cloud) = cx
             .try_global::<SharingCloud>()
@@ -424,19 +433,32 @@ impl SharePopover {
         };
         let cancel = self.cancel.clone();
         cx.spawn(async move |this, cx| {
-            let result = cloud.recap_recipients(scope, selected.clone()).await;
+            let result = cloud.recap_recipients(scope, selected).await;
             if cancel.is_cancelled() {
                 return;
             }
             let _ = this.update(cx, |this, cx| {
-                if this.recap_lookup.as_ref() == Some(&selected) {
-                    this.recap_recipients = result.ok().flatten().map(Arc::from);
-                    this.recap_answered = true;
-                    cx.notify();
+                if this.recap_generation != generation {
+                    return;
                 }
+                match result {
+                    Ok(recipients) => {
+                        this.recap_recipients = recipients.map(Arc::from);
+                        this.recap_answered = true;
+                    }
+                    Err(_) => this.recap_failed = true,
+                }
+                cx.notify();
             });
         })
         .detach();
+    }
+
+    /// Drops the recap lookup and any answer still on its way, so the picker asks again.
+    fn forget_recap_lookup(&mut self) {
+        self.recap_lookup = None;
+        self.recap_recipients = None;
+        self.recap_generation += 1;
     }
 
     /// The trigger the popover hangs from; clicks on it toggle instead of dismissing.
@@ -558,8 +580,7 @@ impl SharePopover {
                     let _ = this.update(cx, |this, cx| {
                         this.pending = None;
                         this.optimistic = None;
-                        this.recap_lookup = None;
-                        this.recap_recipients = None;
+                        this.forget_recap_lookup();
                         match result {
                             Ok(refreshed) => {
                                 if let ShareCommand::Invite(emails) = &cloud_command {
@@ -1183,7 +1204,13 @@ impl SharePopover {
             .flex_col()
             .gap_2()
             .when(self.load_failed && share.is_none() && !gated, |view| {
-                view.child(self.load_error(colors, cx))
+                view.child(self.retry_banner(
+                    "share-retry",
+                    i18n::t("Access settings could not be loaded.", cx),
+                    Self::load,
+                    colors,
+                    cx,
+                ))
             })
             .when(share.as_ref().is_some_and(|share| share.conflict), |view| {
                 view.child(self.conflict_banner(paid, colors, window, cx))
@@ -1289,7 +1316,15 @@ impl SharePopover {
             )
     }
 
-    fn load_error(&self, colors: Theme, cx: &mut Context<Self>) -> impl IntoElement {
+    /// A failed read and its Try again button.
+    fn retry_banner(
+        &self,
+        id: &'static str,
+        message: &'static str,
+        retry: fn(&mut Self, &mut Context<Self>),
+        colors: Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let try_again = i18n::t_resolved("Try again", cx);
         div()
             .px(px(10.))
@@ -1304,16 +1339,18 @@ impl SharePopover {
             .bg(colors.destructive.opacity(0.05))
             .child(
                 div()
+                    .flex_1()
+                    .min_w_0()
                     .text_xs()
                     .line_height(px(16.))
                     .text_color(colors.muted_foreground)
-                    .child(i18n::t("Access settings could not be loaded.", cx)),
+                    .child(message),
             )
             .child(
-                button("share-retry", false, true, colors)
+                button(id, false, true, colors)
                     .a11y_button(try_again.text)
                     .a11y_language(try_again.locale)
-                    .on_click(cx.listener(|this, _, _, cx| this.load(cx)))
+                    .on_click(cx.listener(move |this, _, _, cx| retry(this, cx)))
                     .child(icon("sharing/RefreshIcon.svg", 16., colors.foreground))
                     .child(try_again.text),
             )
@@ -2072,6 +2109,18 @@ impl SharePopover {
                         )),
                 )
             })
+            .when(self.recap_failed, |view| {
+                view.child(self.retry_banner(
+                    "share-recap-retry",
+                    i18n::t("Could not check who will get access to this note.", cx),
+                    |this, cx| {
+                        this.forget_recap_lookup();
+                        cx.notify();
+                    },
+                    colors,
+                    cx,
+                ))
+            })
     }
 
     fn footer(
@@ -2383,8 +2432,7 @@ impl SharePopover {
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.mode = Mode::Email;
                             this.menu = None;
-                            this.recap_lookup = None;
-                            this.recap_recipients = None;
+                            this.forget_recap_lookup();
                             cx.notify();
                         })),
                     ),
@@ -2586,13 +2634,16 @@ mod tests {
         }
     }
 
-    /// Answers a recap lookup, after a delay, with the asked addresses the share reaches now.
-    struct Reaches(Arc<Mutex<Vec<&'static str>>>);
+    /// Answers a recap lookup, after a delay, with the asked addresses the share reaches now,
+    /// or fails while that is `None`.
+    struct Reaches(Arc<Mutex<Option<Vec<&'static str>>>>);
 
     impl Respond for Reaches {
         fn respond(&self, request: &Request) -> ResponseTemplate {
             let asked: Value = serde_json::from_slice(&request.body).unwrap();
-            let reaches = self.0.lock().unwrap();
+            let Some(reaches) = self.0.lock().unwrap().clone() else {
+                return ResponseTemplate::new(500).set_body_json(json!({"message": "unavailable"}));
+            };
             let rows = asked["p_emails"]
                 .as_array()
                 .unwrap()
@@ -2624,6 +2675,14 @@ mod tests {
         panic!("share popover did not settle");
     }
 
+    /// Lets any request the last change started land.
+    fn idle(cx: &mut gpui::VisualTestContext) {
+        for _ in 0..40 {
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     fn management(scope: &str, workspace: Option<&str>) -> Mock {
         Mock::given(method("POST"))
             .and(path("/rest/v1/rpc/get_session_share_management"))
@@ -2634,7 +2693,7 @@ mod tests {
     struct Fixture {
         rt: tokio::runtime::Runtime,
         server: MockServer,
-        reaches: Arc<Mutex<Vec<&'static str>>>,
+        reaches: Arc<Mutex<Option<Vec<&'static str>>>>,
         management: MockGuard,
         _directory: tempfile::TempDir,
     }
@@ -2742,7 +2801,7 @@ mod tests {
         )
         .unwrap();
 
-        let reaches = Arc::new(Mutex::new(reaches.to_vec()));
+        let reaches = Arc::new(Mutex::new(Some(reaches.to_vec())));
         let management = rt.block_on(management(general.0, general.1).mount_as_scoped(&server));
         rt.block_on(async {
             Mock::given(method("POST"))
@@ -2831,7 +2890,7 @@ mod tests {
         );
 
         // Restricting the note takes Priya's access away while she stays selected.
-        fixture.reaches.lock().unwrap().clear();
+        *fixture.reaches.lock().unwrap() = Some(Vec::new());
         fixture.management = fixture
             .rt
             .block_on(management("restricted", None).mount_as_scoped(&fixture.server));
@@ -2876,10 +2935,7 @@ mod tests {
                     .update(cx, |q, cx| q.set_text(text.into(), cx));
                 cx.notify();
             });
-            for _ in 0..40 {
-                cx.run_until_parked();
-                std::thread::sleep(Duration::from_millis(5));
-            }
+            idle(cx);
         };
 
         // A typed address, even a complete one, stays on the device.
@@ -2917,6 +2973,86 @@ mod tests {
                 json!({"p_share_id": SHARE, "p_emails": [LEE]}),
                 json!({"p_share_id": SHARE, "p_emails": [LEE, SAM]}),
             ]
+        );
+    }
+
+    #[gpui::test]
+    fn recap_picker_ignores_an_answer_from_before_a_share_change(cx: &mut gpui::TestAppContext) {
+        // Priya is a member of the workspace the note is shared with.
+        let (mut fixture, popover, cx) = open_email(cx, ("workspace", Some(WORKSPACE)), &[PRIYA]);
+        popover.update(cx, |p, cx| {
+            p.email.commit(PRIYA);
+            cx.notify();
+        });
+        settle(cx, |_| fixture.lookups().len() == 1);
+
+        // The note is restricted while that lookup's answer is still on its way.
+        *fixture.reaches.lock().unwrap() = Some(Vec::new());
+        fixture.management = fixture
+            .rt
+            .block_on(management("restricted", None).mount_as_scoped(&fixture.server));
+        let set_scope = fixture.rt.block_on(
+            Mock::given(method("POST"))
+                .and(path("/rest/v1/rpc/set_session_share_scope"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+                .expect(1)
+                .mount_as_scoped(&fixture.server),
+        );
+        popover.update(cx, |p, cx| {
+            p.run(
+                Pending::Access,
+                ShareCommand::Access(GeneralAccess::Restricted),
+                cx,
+            )
+        });
+        settle(cx, |cx| answered(&popover, cx, &[PRIYA]));
+        drop(set_scope);
+        assert_eq!(fixture.lookups().len(), 2);
+        assert_eq!(
+            popover.read_with(cx, |p, _| p.recap_recipients.clone()),
+            Some(Arc::from([])),
+            "the answer from before the change is dropped, so Priya is named"
+        );
+    }
+
+    #[gpui::test]
+    fn recap_picker_waits_for_a_failed_lookup_to_be_retried(cx: &mut gpui::TestAppContext) {
+        let (fixture, popover, cx) = open_email(cx, ("restricted", None), &[]);
+        *fixture.reaches.lock().unwrap() = None;
+        popover.update(cx, |p, cx| {
+            p.email.commit(LEE);
+            cx.notify();
+        });
+        settle(cx, |_| fixture.lookups().len() == 1);
+        idle(cx);
+        assert!(
+            !answered(&popover, cx, &[LEE]),
+            "Send waits after a failed lookup"
+        );
+        assert_eq!(
+            popover.read_with(cx, |p, _| p.recap_recipients.clone()),
+            None
+        );
+        assert!(
+            popover.read_with(cx, |p, _| p.recap_failed),
+            "the picker offers Try again"
+        );
+
+        // Try again asks once more, and its answer names Lee.
+        *fixture.reaches.lock().unwrap() = Some(Vec::new());
+        popover.update(cx, |p, cx| {
+            p.forget_recap_lookup();
+            cx.notify();
+        });
+        settle(cx, |cx| answered(&popover, cx, &[LEE]));
+        assert!(!popover.read_with(cx, |p, _| p.recap_failed));
+        assert_eq!(
+            popover.read_with(cx, |p, _| p.recap_recipients.clone()),
+            Some(Arc::from([]))
+        );
+        assert_eq!(
+            fixture.lookups(),
+            vec![json!({"p_share_id": SHARE, "p_emails": [LEE]}); 2]
         );
     }
 }
