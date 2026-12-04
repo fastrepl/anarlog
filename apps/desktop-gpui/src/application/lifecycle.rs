@@ -5192,6 +5192,38 @@ mod tests {
     }
 
     #[gpui::test]
+    fn quit_right_after_typing_drains_instead_of_refusing_on_a_stale_dirty_flag(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let fixture = open_app_with_detached_note(cx);
+        assert!(try_edit(
+            fixture.main_window,
+            &fixture.main_memo,
+            " typed right before quitting",
+            cx
+        ));
+        cx.update(|cx| {
+            fixture
+                .app_entity
+                .update(cx, |app, cx| app.request_quit(cx));
+        });
+        wait_until(cx, |cx| {
+            cx.read(|cx| {
+                let app = fixture.app_entity.read(cx);
+                app.drained || !app.closing
+            })
+        });
+        assert!(
+            cx.read(|cx| fixture.app_entity.read(cx).drained),
+            "quit must drain once the typed edit is saved instead of refusing on a stale dirty flag"
+        );
+        let _ = cx.update(|cx| {
+            cx.update_window(fixture.main_window, |_, window, _| window.remove_window())
+        });
+        let _ = futures::executor::block_on(fixture.runtime.shutdown());
+    }
+
+    #[gpui::test]
     fn note_editor_manual_generate_summary_dispatches_note_enhanced(cx: &mut gpui::TestAppContext) {
         use std::sync::atomic::{AtomicUsize, Ordering};
 

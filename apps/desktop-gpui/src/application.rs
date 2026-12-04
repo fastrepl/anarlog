@@ -2098,7 +2098,9 @@ impl ApplicationView {
                     }
                 }
                 let runtime = this.update(cx, |this, cx| {
-                    if !this.workspace.update(cx, |workspace, cx| workspace.can_close(cx)) {
+                    // The mounted editor's flush finished above; its dirty flag can lag that save.
+                    let mounted = this.editor.as_ref().map(|editor| editor.read(cx).init.session_id.clone());
+                    if !this.workspace.update(cx, |workspace, cx| workspace.can_flush_to_close(mounted.as_ref(), cx)) {
                         return Err(ServiceError::Failed("Save or restore the title and finish pending work before quitting.".into()));
                     }
                     Ok(this.runtime.clone())
