@@ -233,6 +233,7 @@ impl SharePopover {
     fn load(&mut self, cx: &mut Context<Self>) {
         self.cancel.cancel();
         self.cancel = CancellationToken::new();
+        self.forget_recap_lookup();
         let account = account::current(cx);
         let user = account.user.as_ref().map(|user| user.id.clone());
         let owner = account
@@ -3054,5 +3055,24 @@ mod tests {
             fixture.lookups(),
             vec![json!({"p_share_id": SHARE, "p_emails": [LEE]}); 2]
         );
+    }
+
+    #[gpui::test]
+    fn recap_picker_asks_again_when_a_reload_cancels_its_lookup(cx: &mut gpui::TestAppContext) {
+        let (fixture, popover, cx) = open_email(cx, ("restricted", None), &[]);
+        popover.update(cx, |p, cx| {
+            p.email.commit(LEE);
+            cx.notify();
+        });
+        settle(cx, |_| fixture.lookups().len() == 1);
+
+        // An account refresh reloads the popover while that lookup's answer is on its way.
+        popover.update(cx, |p, cx| p.load(cx));
+        settle(cx, |cx| answered(&popover, cx, &[LEE]));
+        assert_eq!(
+            popover.read_with(cx, |p, _| p.recap_recipients.clone()),
+            Some(Arc::from([]))
+        );
+        assert_eq!(fixture.lookups().len(), 2);
     }
 }
