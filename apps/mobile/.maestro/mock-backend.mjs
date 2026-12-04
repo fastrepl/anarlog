@@ -1,4 +1,4 @@
-import { createHmac, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 
 // Stands in for the web sign-in page and Supabase Auth so the flows can sign
@@ -13,6 +13,8 @@ const user = {
   user_metadata: {},
   created_at: "2026-01-01T00:00:00Z",
 };
+
+const challenges = new Map();
 
 const encode = (value) =>
   Buffer.from(JSON.stringify(value)).toString("base64url");
@@ -54,12 +56,12 @@ createServer((request, response) => {
   console.log(`${request.method} ${url.pathname}`);
 
   if (request.method === "GET" && url.pathname === "/auth") {
-    const session = freeSession();
+    const code = randomBytes(32).toString("base64url");
+    challenges.set(code, url.searchParams.get("code_challenge"));
     const callback = new URL(
       `${url.searchParams.get("scheme")}://auth/callback`,
     );
-    callback.searchParams.set("access_token", session.access_token);
-    callback.searchParams.set("refresh_token", session.refresh_token);
+    callback.searchParams.set("code", code);
     callback.searchParams.set(
       "state",
       url.searchParams.get("desktop_state") ?? "",
@@ -70,6 +72,29 @@ createServer((request, response) => {
     );
     response.writeHead(302, { location: callback.toString() });
     response.end();
+    return;
+  }
+  if (request.method === "POST" && url.pathname === "/api/desktop-auth/token") {
+    let body = "";
+    request.on("data", (chunk) => (body += chunk));
+    request.on("end", () => {
+      const { code, code_verifier } = JSON.parse(body);
+      const challenge = challenges.get(code);
+      challenges.delete(code);
+      const verified =
+        challenge &&
+        createHash("sha256").update(code_verifier).digest("base64url") ===
+          challenge;
+      if (!verified) {
+        json(response, 400, { error: "invalid_grant" });
+        return;
+      }
+      const session = freeSession();
+      json(response, 200, {
+        access_token: session.access_token,
+        refresh_token: session.refresh_token,
+      });
+    });
     return;
   }
   if (request.method === "GET" && url.pathname === "/auth/v1/user") {
