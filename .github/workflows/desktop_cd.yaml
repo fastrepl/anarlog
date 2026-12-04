@@ -263,7 +263,7 @@ jobs:
         id: infisical
         uses: $/.github/actions/infisical_oidc_login
         with:
-          identity-id: d780b592-9968-4105-b7a3-669892f26576
+          identity-id: ${{ vars.INFISICAL_CI_SENTRY_IDENTITY_ID }}
       - if: ${{ inputs.channel != 'staging' }}
         name: Upload macOS debug symbols to Sentry
         env:
@@ -443,7 +443,7 @@ jobs:
         id: infisical
         uses: $/.github/actions/infisical_oidc_login
         with:
-          identity-id: d780b592-9968-4105-b7a3-669892f26576
+          identity-id: ${{ vars.INFISICAL_CI_SENTRY_IDENTITY_ID }}
       - if: ${{ inputs.channel != 'staging' }}
         name: Upload Linux debug symbols to Sentry
         env:
@@ -770,7 +770,7 @@ jobs:
         id: infisical
         uses: $/.github/actions/infisical_oidc_login
         with:
-          identity-id: d780b592-9968-4105-b7a3-669892f26576
+          identity-id: ${{ vars.INFISICAL_CI_SENTRY_IDENTITY_ID }}
       - if: ${{ inputs.channel != 'staging' }}
         name: Upload Windows debug symbols to Sentry
         shell: bash
