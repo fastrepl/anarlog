@@ -217,6 +217,7 @@ pub(super) async fn send_shared_note_recap_email(
         .filter(|email| is_valid_invitation_email(email))
         .ok_or(SyncError::RecapEmailUnavailable)?;
 
+    let snapshot = read_published_snapshot_as_user(&state, &auth, &share_id).await?;
     let access = list_session_share_access_as_user(&state, &auth, &share_id)
         .await
         .map_err(|error| match error {
@@ -239,7 +240,6 @@ pub(super) async fn send_shared_note_recap_email(
         ));
     }
 
-    let snapshot = read_published_snapshot_as_user(&state, &auth, &share_id).await?;
     let note_title = invitation_note_title(&snapshot.title)?;
     let note_body = anlg_tiptap::tiptap_json_to_md(&snapshot.body_json).map_err(|error| {
         tracing::warn!(%error, share_id, "published note could not be rendered for email");

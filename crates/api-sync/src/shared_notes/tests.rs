@@ -390,12 +390,23 @@ async fn authorizes_and_sends_a_meeting_recap_to_each_recipient() {
     assert_eq!(sent_keys.len(), 2);
     assert_eq!(sent_keys[0], sent_keys[1]);
     assert_eq!(reserved_keys, sent_keys);
+    let first = |rpc: &str| {
+        requests
+            .iter()
+            .position(|request| request.url.path() == format!("/rest/v1/rpc/{rpc}"))
+            .unwrap()
+    };
+    assert!(
+        first("read_my_session_share_snapshot_v2") < first("list_session_share_access"),
+        "recipients must be authorized after the emailed revision is read"
+    );
 }
 
 #[tokio::test]
 async fn rejects_recap_recipients_without_access_to_the_note() {
     let server = MockServer::start().await;
     mount_recap_access(&server, 2).await;
+    mount_recap_snapshot(&server, 2).await;
     Mock::given(method("POST"))
         .and(path("/rest/v1/rpc/reserve_shared_note_recap_email"))
         .respond_with(ResponseTemplate::new(204))
