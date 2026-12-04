@@ -3616,6 +3616,71 @@ async fn sync_stop_wipes_all_decrypted_workspace_keys_without_recaching() {
 }
 
 #[tokio::test]
+async fn sign_out_removes_device_keys_and_keeps_the_recovery_key_unless_asked() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/auth/v1/logout"))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(&server)
+        .await;
+    let keys = ["recovery", "candidate-recovery", "enrollment"]
+        .map(|key| format!("fixture:{ACCOUNT}:{key}"));
+    for remove_recovery_key in [false, true] {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("sign-out-keys.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let store = Arc::new(MemoryStore::default());
+        store
+            .write(
+                "fixture:session".into(),
+                Zeroizing::new(session_for_account(ACCOUNT, now() + 3600, "token-a").to_string()),
+            )
+            .await
+            .unwrap();
+        for key in &keys {
+            store
+                .write(key.clone(), Zeroizing::new("key".into()))
+                .await
+                .unwrap();
+        }
+        let cloud = CloudServices::new(
+            runtime.clone(),
+            config(&server, "fixture"),
+            store.clone(),
+            Arc::new(FixtureHost),
+        )
+        .await
+        .unwrap();
+        let fields: Vec<(Arc<str>, Arc<str>)> = if remove_recovery_key {
+            vec![("remove_recovery_key".into(), "true".into())]
+        } else {
+            Vec::new()
+        };
+        cloud
+            .perform(
+                Surface::Account,
+                RequestGate::default().next(cloud.scope()),
+                Mutation {
+                    operation: super::panels::operation(Action::SignOut, "Sign out"),
+                    fields: fields.into(),
+                },
+            )
+            .await
+            .unwrap();
+        let mut kept = Vec::new();
+        for key in &keys {
+            kept.push(store.read(key.clone()).await.unwrap().is_some());
+        }
+        assert_eq!(kept, [!remove_recovery_key, false, false]);
+        cloud.shutdown().await.unwrap();
+        runtime.shutdown().await.unwrap();
+    }
+}
+
+#[tokio::test]
 async fn update_required_block_on_account_a_does_not_lock_out_account_b_after_account_switch() {
     use super::calls::{CloudCalls, SyncBlock};
 

@@ -528,6 +528,23 @@ impl Auth {
         Ok(self.identity())
     }
 
+    /// Removes this device's end-to-end encryption keys for the account: the pending recovery
+    /// key and the enrollment key always, the recovery key only when asked.
+    pub async fn remove_device_keys(&self, account: &str, recovery: bool) -> Result<()> {
+        let secrets = self.secrets();
+        let mut slots = vec![
+            secrets.pending_recovery(account)?,
+            secrets.enrollment(account)?,
+        ];
+        if recovery {
+            slots.push(secrets.recovery(account)?);
+        }
+        for slot in slots {
+            self.store.remove(slot).await?;
+        }
+        Ok(())
+    }
+
     pub async fn sign_out(&self) -> Result<()> {
         let mut state = self.state.lock().await;
         let old = state.session.take();
