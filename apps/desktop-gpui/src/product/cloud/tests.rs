@@ -3616,7 +3616,7 @@ async fn sync_stop_wipes_all_decrypted_workspace_keys_without_recaching() {
 }
 
 #[tokio::test]
-async fn sign_out_removes_device_keys_and_keeps_the_recovery_key_unless_asked() {
+async fn sign_out_removes_the_enrollment_key_and_keeps_recovery_keys_unless_asked() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/auth/v1/logout"))
@@ -3674,10 +3674,90 @@ async fn sign_out_removes_device_keys_and_keeps_the_recovery_key_unless_asked() 
         for key in &keys {
             kept.push(store.read(key.clone()).await.unwrap().is_some());
         }
-        assert_eq!(kept, [!remove_recovery_key, false, false]);
+        assert_eq!(kept, [!remove_recovery_key, !remove_recovery_key, false]);
         cloud.shutdown().await.unwrap();
         runtime.shutdown().await.unwrap();
     }
+}
+
+#[tokio::test]
+async fn a_recovery_key_whose_claim_lost_its_response_survives_sign_out() {
+    use super::calls::{CloudCalls, SyncCommand};
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/auth/v1/logout"))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(&server)
+        .await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("lost-claim.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let store = Arc::new(MemoryStore::default());
+    let cloud = fixture_cloud(&runtime, &server, store.clone()).await;
+    let shown = cloud
+        .sync(SyncCommand::CreateRecoveryKey)
+        .await
+        .unwrap()
+        .unwrap();
+    let key = anlg_e2ee::RecoveryKey::parse(&shown).unwrap();
+    // The server records the claim, but its response never reaches this device.
+    Mock::given(method("PUT"))
+        .and(path("/sync/e2ee/identity"))
+        .respond_with(ResponseTemplate::new(502))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    assert!(
+        cloud
+            .sync(SyncCommand::UseRecoveryKey(shown.clone()))
+            .await
+            .is_err()
+    );
+    cloud
+        .perform(
+            Surface::Account,
+            RequestGate::default().next(cloud.scope()),
+            Mutation {
+                operation: super::panels::operation(Action::SignOut, "Sign out"),
+                fields: Arc::from([]),
+            },
+        )
+        .await
+        .unwrap();
+    cloud.shutdown().await.unwrap();
+
+    // Signed in again, setup shows the same key, and the server accepts it as the one it holds.
+    let cloud = fixture_cloud(&runtime, &server, store.clone()).await;
+    let again = cloud
+        .sync(SyncCommand::CreateRecoveryKey)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(again.as_str(), shown.as_str());
+    Mock::given(method("PUT"))
+        .and(path("/sync/e2ee/identity"))
+        .and(body_json(json!({"keyId": key.key_id()})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"keyId": key.key_id()})))
+        .mount(&server)
+        .await;
+    cloud
+        .sync(SyncCommand::UseRecoveryKey(again.clone()))
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .read(format!("fixture:{ACCOUNT}:recovery"))
+            .await
+            .unwrap()
+            .unwrap()
+            .as_str(),
+        shown.as_str()
+    );
+    cloud.shutdown().await.unwrap();
+    runtime.shutdown().await.unwrap();
 }
 
 #[tokio::test]
