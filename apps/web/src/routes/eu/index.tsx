@@ -95,15 +95,15 @@ function EuPage() {
               Where your data goes, by deployment mode
             </h2>
             <p className="text-fg-secondary mt-5 text-base leading-7">
-              For EU accounts, audio is transcribed and AI notes are generated
-              in the EU, on our providers' EU infrastructure. Your account,
-              billing and end-to-end-encrypted sync data are hosted in the US.
-              Notes you share by link or publish to the Cloud API are stored in
-              the US. Other Fastrepl-operated cloud services run in the United
-              States, and we do not offer a certified EU cloud SKU today.
-              European teams that require zero US data transfer choose
-              Local-Only, EU BYOK / internal gateway, or customer-hosted
-              capture.
+              For EU accounts using the Anarlog desktop app, audio is
+              transcribed and AI notes are generated in the EU, on our
+              providers' EU infrastructure. Your account, billing and
+              end-to-end-encrypted sync data are hosted in the US. Notes you
+              share by link or publish to the Cloud API are stored in the US.
+              Other Fastrepl-operated cloud services run in the United States,
+              and we do not offer a certified EU cloud SKU today. European teams
+              that require zero US data transfer choose Local-Only, EU BYOK /
+              internal gateway, or customer-hosted capture.
             </p>
             <div className="relative left-1/2 mt-6 w-screen max-w-[1040px] -translate-x-1/2 px-5 md:px-8">
               <div className="border-border-subtle overflow-x-auto border">
