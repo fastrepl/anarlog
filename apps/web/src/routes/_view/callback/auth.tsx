@@ -1,3 +1,4 @@
+import { useMutation } from "@tanstack/react-query";
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { useState } from "react";
 import { z } from "zod";
@@ -12,10 +13,12 @@ import {
 } from "@/components/auth-shell";
 import { finishAccountIdentity } from "@/functions/account-identities";
 import { exchangeOAuthCode } from "@/functions/auth";
+import { createDesktopAuthCode } from "@/functions/desktop-auth-code";
 import {
   DEFAULT_DESKTOP_SCHEME,
   desktopSchemeSchema,
   desktopAuthStateSchema,
+  desktopCodeChallengeSchema,
 } from "@/functions/desktop-flow";
 import { identityLinkReturnSearch } from "@/functions/identity-link";
 import { useMountEffect } from "@/hooks/useMountEffect";
@@ -30,6 +33,7 @@ import {
   prepareAuthRoutePrivacy,
 } from "@/lib/auth-route-privacy";
 import {
+  buildDesktopAuthCodeDeeplink,
   buildDesktopAuthDeeplink,
   getDesktopAppOpenLinkProps,
   useDesktopAppAutoOpen,
@@ -59,6 +63,7 @@ const validateSearch = z.object({
   flow: z.enum(["desktop", "web"]).default("web"),
   scheme: desktopSchemeSchema.catch(DEFAULT_DESKTOP_SCHEME),
   desktop_state: desktopAuthStateSchema.optional(),
+  code_challenge: desktopCodeChallengeSchema.optional(),
   redirect: z.string().optional(),
   access_token: z.string().optional(),
   refresh_token: z.string().optional(),
@@ -128,6 +133,7 @@ export const Route = createFileRoute("/_view/callback/auth")({
           flow: search.flow,
           scheme: search.scheme,
           desktop_state: search.desktop_state,
+          code_challenge: search.code_challenge,
           redirect: search.redirect,
           method: search.method,
         },
@@ -147,15 +153,41 @@ function Component() {
   const [storedHandoff, setStoredHandoff] =
     useState<ReturnType<typeof consumeDesktopAuthHandoff>>(null);
 
+  const codeMutation = useMutation({
+    mutationFn: (handoff: {
+      accessToken: string;
+      refreshToken: string;
+      codeChallenge: string;
+    }) =>
+      createDesktopAuthCode({
+        data: {
+          access_token: handoff.accessToken,
+          refresh_token: handoff.refreshToken,
+          code_challenge: handoff.codeChallenge,
+        },
+      }),
+  });
+
   const accessToken = search.access_token ?? storedHandoff?.accessToken;
   const refreshToken = search.refresh_token ?? storedHandoff?.refreshToken;
-  const deeplink = buildDesktopAuthDeeplink(
-    search.scheme,
-    accessToken,
-    refreshToken,
-    search.method,
-    search.desktop_state,
-  );
+  const deeplink = search.code_challenge
+    ? codeMutation.data
+      ? buildDesktopAuthCodeDeeplink(
+          search.scheme,
+          codeMutation.data.code,
+          search.method,
+          search.desktop_state,
+        )
+      : null
+    : buildDesktopAuthDeeplink(
+        search.scheme,
+        accessToken,
+        refreshToken,
+        search.method,
+        search.desktop_state,
+      );
+  const codeFailed =
+    codeMutation.isError || (codeMutation.isSuccess && !codeMutation.data);
 
   useMountEffect(() => {
     prepareAuthRoutePrivacy();
@@ -167,17 +199,24 @@ function Component() {
         Date.now(),
         search.desktop_state,
       );
-      if (handoff) {
+      if (handoff && search.code_challenge) {
+        codeMutation.mutate({
+          ...handoff,
+          codeChallenge: search.code_challenge,
+        });
+      } else if (handoff) {
         setStoredHandoff(handoff);
       }
     }
   });
 
-  if (search.error) {
+  if (search.error || codeFailed) {
     const retrySearch = toAuthFlowSearch(resolveAuthFlowContext(search));
     const retryParams = new URLSearchParams({ flow: retrySearch.flow });
     if (retrySearch.desktop_state)
       retryParams.set("desktop_state", retrySearch.desktop_state);
+    if (retrySearch.code_challenge)
+      retryParams.set("code_challenge", retrySearch.code_challenge);
     if (retrySearch.scheme) retryParams.set("scheme", retrySearch.scheme);
     if (retrySearch.redirect) retryParams.set("redirect", retrySearch.redirect);
 
@@ -205,13 +244,11 @@ function Component() {
   }
 
   if (search.flow === "desktop") {
-    const hasTokens = accessToken && refreshToken;
-
     return (
       <AuthShell
-        title={hasTokens ? "You’re signed in" : "Finishing sign-in"}
+        title={deeplink ? "You’re signed in" : "Finishing sign-in"}
         description={
-          hasTokens
+          deeplink
             ? search.scheme.startsWith("anarlog-dev") ||
               search.scheme === "anarlog"
               ? "Return to the Anarlog app to keep going."
@@ -222,7 +259,7 @@ function Component() {
         <div className="flex flex-col gap-4">
           {deeplink && <DesktopAuthHandoffActions deeplink={deeplink} />}
 
-          {!hasTokens && (
+          {!deeplink && (
             <div className={authNoticeClassName}>
               <p className="text-sm font-medium text-[#4f4940]">
                 Connecting your account...
