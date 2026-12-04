@@ -442,12 +442,6 @@ export class MobileSyncController {
       return;
     }
     this.lifecycle.stage = stage;
-    if (stage === "committing_enrollment" && this.snapshot.verification) {
-      this.update({
-        ...this.snapshot,
-        verification: { ...this.snapshot.verification, finishing: true },
-      });
-    }
   }
 
   private async runSyncNow(): Promise<void> {
@@ -561,6 +555,13 @@ export class MobileSyncController {
           if (generation !== this.generation) return;
           generatedIdentity = true;
           this.setStartingStage(generation, "committing_enrollment");
+          if (this.snapshot.verification) {
+            this.update({
+              ...this.snapshot,
+              phase: "starting",
+              verification: null,
+            });
+          }
           recoveryKey = await this.dependencies.generateRecoveryKey();
           if (generation !== this.generation) return;
           const identity =
@@ -584,6 +585,12 @@ export class MobileSyncController {
           const activeForAccount = this.activeSessionFor(accountUserId);
           if (!activeForAccount || attempt.cancelled) return;
           this.setStartingStage(generation, "committing_enrollment");
+          if (generation === this.generation && this.snapshot.verification) {
+            this.update({
+              ...this.snapshot,
+              verification: { ...this.snapshot.verification, finishing: true },
+            });
+          }
           recoveryKey = enrollment.recoveryKey;
           const identity =
             await this.dependencies.inspectRecoveryKey(recoveryKey);

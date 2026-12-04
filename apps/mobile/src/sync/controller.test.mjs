@@ -430,6 +430,60 @@ test("reports finishing while committing the approved key and never offers cance
   assert.equal(enrollCalls, 2);
 });
 
+test("never says another device approved this one when the server answers first device", async () => {
+  let enrollCalls = 0;
+  let resolveClaim;
+  let storedKey = null;
+  const controller = new MobileSyncController(
+    dependencies({
+      readRecoveryKey: async () => storedKey,
+      saveRecoveryKey: async (_accountUserId, recoveryKey) => {
+        storedKey = recoveryKey;
+      },
+      enrollDevice: async (_session, _device, attempt) => {
+        enrollCalls += 1;
+        if (enrollCalls > 1) return { status: "first_device" };
+        attempt.approval = {
+          requestId: "request-1",
+          approverPublicKey: "P".repeat(43),
+          code: "123456",
+          confirmed: false,
+        };
+        return {
+          status: "pending",
+          verification: { code: "123456", confirmed: false },
+        };
+      },
+      claimIdentity: () =>
+        new Promise((resolve) => {
+          resolveClaim = resolve;
+        }),
+    }),
+    0,
+    0,
+    undefined,
+    instantSettle,
+    0,
+  );
+  const verifications = [];
+  controller.subscribe(() => {
+    verifications.push(controller.getSnapshot().verification);
+  });
+  controller.activate(session);
+  await waitFor(() => controller.getSnapshot().phase === "approval_pending");
+
+  controller.confirmEnrollmentCode("123456");
+  await waitFor(() => resolveClaim !== undefined);
+  assert.equal(controller.getSnapshot().phase, "starting");
+  assert.equal(controller.getSnapshot().verification, null);
+
+  resolveClaim();
+  await waitFor(() => controller.getSnapshot().phase === "ready");
+  assert.equal(storedKey, "generated-recovery-key");
+  assert.ok(verifications.some((verification) => verification !== null));
+  assert.ok(verifications.every((verification) => !verification?.finishing));
+});
+
 test("does not leave a stale poll interval after re-activation", async () => {
   let nextTimerId = 0;
   const intervals = new Map();
