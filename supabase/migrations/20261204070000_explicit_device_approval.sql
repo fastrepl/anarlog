@@ -33,7 +33,51 @@ ALTER TABLE public.e2ee_device_enrollment_requests
     AND (denied_at IS NULL OR (sealed_at IS NULL AND consumed_at IS NULL))
   );
 
-DROP FUNCTION public.register_e2ee_device_enrollment(uuid, text, text, text, text);
+-- The Sync API version deployed before this one calls the old signature. It
+-- keeps first-device setup working and registers no request for an account
+-- that already has a recovery key, so nothing joins without explicit approval.
+-- Drop it once no deployed or rollback API calls it.
+CREATE OR REPLACE FUNCTION public.register_e2ee_device_enrollment(
+  p_actor_user_id uuid,
+  p_device_fingerprint text,
+  p_device_name text,
+  p_recipient_public_key text,
+  p_replace_device_fingerprint text DEFAULT NULL
+)
+RETURNS TABLE (
+  allowed boolean,
+  requires_existing_key boolean,
+  request_id uuid,
+  expires_at timestamptz,
+  enrollment_status text,
+  ephemeral_public_key text,
+  nonce text,
+  ciphertext text,
+  device_count bigint
+)
+LANGUAGE sql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+  SELECT
+    false,
+    NOT EXISTS (
+      SELECT 1
+      FROM public.workspaces AS workspace
+      WHERE workspace.id = p_actor_user_id
+        AND workspace.owner_user_id = p_actor_user_id
+        AND workspace.kind = 'personal'
+        AND workspace.deleted_at IS NULL
+        AND workspace.e2ee_key_id IS NOT NULL
+    ),
+    NULL::uuid,
+    NULL::timestamptz,
+    NULL::text,
+    NULL::text,
+    NULL::text,
+    NULL::text,
+    0::bigint;
+$$;
 
 CREATE FUNCTION public.register_e2ee_device_enrollment(
   p_actor_user_id uuid,
