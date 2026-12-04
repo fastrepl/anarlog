@@ -536,6 +536,7 @@ impl ApplicationView {
                     this.subscriptions
                         .push(crate::product::providers::configure_when_paid(
                             native.providers.clone(),
+                            crate::product::processing::os_in_eu(),
                             cx,
                         ));
                     if let Some(dictation) = &this.dictation {
@@ -609,6 +610,14 @@ impl ApplicationView {
             |this, _, _: &crate::product::trial::ReferFriend, cx| {
                 this.workspace.update(cx, |workspace, cx| {
                     workspace.open_route(Route::settings("referrals"), true, cx)
+                })
+            },
+        ));
+        subscriptions.push(cx.subscribe(
+            &trial_dialogs,
+            |this, _, _: &crate::product::trial::OpenProviderSettings, cx| {
+                this.workspace.update(cx, |workspace, cx| {
+                    workspace.open_route(Route::settings("transcription"), true, cx)
                 })
             },
         ));

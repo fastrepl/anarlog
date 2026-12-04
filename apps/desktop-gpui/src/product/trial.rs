@@ -3,6 +3,8 @@
 //! per account; shipping keeps that in localStorage, the native app in `app_settings`. A channel
 //! run also counts the dialogs shipping showed, from its bridge release's mirror.
 //! The reminder ends with shipping's referral nudge when the account can still refer friends.
+//! An EU account that just turned paid also chooses here where its meetings are processed
+//! (FAS-78, `processing`).
 
 use std::collections::BTreeSet;
 
@@ -20,6 +22,7 @@ use crate::ui::theme::{Theme, radius, theme};
 use super::{
     account::{self, Account},
     cloud::{CloudServices, Referrals},
+    processing::{self, ProcessingRegion},
 };
 use crate::ui::a11y::Accessible;
 
@@ -28,9 +31,18 @@ const PRO_TRIAL_DAYS: i64 = super::onboarding::PRO_TRIAL_DAYS as i64;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Dialog {
-    Started { days: i64, has_payment_method: bool },
-    Reminder { days: i64 },
+    Started {
+        days: i64,
+        has_payment_method: bool,
+    },
+    Reminder {
+        days: i64,
+    },
     Ended,
+    /// Where the account's meetings are processed; it has no close button.
+    Processing {
+        account: std::sync::Arc<str>,
+    },
 }
 
 /// Shipping's `canShowPersonalTrialDialogs`: signed in, account loaded, and every workspace
@@ -111,6 +123,9 @@ pub fn can_refer(referrals: &Referrals) -> bool {
 /// The reminder's "Invite friends" link; the host opens Settings › Invite friends in a new tab.
 pub struct ReferFriend;
 
+/// A processing choice other than Anarlog Cloud; the host opens Settings › Transcription.
+pub struct OpenProviderSettings;
+
 pub struct TrialDialogs {
     runtime: RuntimeHandle,
     cloud: Option<CloudServices>,
@@ -118,9 +133,11 @@ pub struct TrialDialogs {
     open: Option<Dialog>,
     can_refer: bool,
     _account: gpui::Subscription,
+    _ask: gpui::Subscription,
 }
 
 impl EventEmitter<ReferFriend> for TrialDialogs {}
+impl EventEmitter<OpenProviderSettings> for TrialDialogs {}
 
 impl TrialDialogs {
     /// `shipping`: the bridge release's mirror, in a channel run.
@@ -130,6 +147,7 @@ impl TrialDialogs {
         cx: &mut Context<Self>,
     ) -> Self {
         let account = cx.observe_global::<Account>(|this, cx| this.evaluate(cx));
+        let ask = cx.observe_global::<processing::Ask>(|this, cx| this.evaluate(cx));
         let this = Self {
             runtime: runtime.clone(),
             cloud: None,
@@ -137,6 +155,7 @@ impl TrialDialogs {
             open: None,
             can_refer: false,
             _account: account,
+            _ask: ask,
         };
         cx.spawn(async move |this, cx| {
             // Before the runtime is ready, reads fail as busy and every dialog would show again; a
@@ -181,12 +200,23 @@ impl TrialDialogs {
     }
 
     fn evaluate(&mut self, cx: &mut Context<Self>) {
-        let Some(seen) = &mut self.seen else {
-            return;
-        };
         if self.open.is_some() {
             return;
         }
+        if let Some(asked) = cx
+            .try_global::<processing::Ask>()
+            .and_then(|ask| ask.0.clone())
+            && account::current(cx)
+                .user
+                .is_some_and(|user| user.id == asked)
+        {
+            self.open = Some(Dialog::Processing { account: asked });
+            cx.notify();
+            return;
+        }
+        let Some(seen) = &mut self.seen else {
+            return;
+        };
         let Some((dialog, key)) = next(&account::current(cx), account::now(), seen) else {
             return;
         };
@@ -212,7 +242,7 @@ impl TrialDialogs {
                     ],
                 );
             }
-            Dialog::Started { .. } => {}
+            Dialog::Started { .. } | Dialog::Processing { .. } => {}
         }
         self.open = Some(dialog);
         let write = self.runtime.submit(move |services| async move {
@@ -270,6 +300,35 @@ impl TrialDialogs {
         self.open = None;
         cx.notify();
         self.evaluate(cx);
+    }
+
+    /// Saves the answer; only Anarlog Cloud (US) then saves the paid defaults, and the other
+    /// choice opens the provider settings instead.
+    fn choose(&mut self, region: ProcessingRegion, cx: &mut Context<Self>) {
+        let Some(Dialog::Processing { account }) = self.open.clone() else {
+            return;
+        };
+        cx.set_global(processing::Ask(None));
+        let runtime = self.runtime.clone();
+        let services = cx
+            .try_global::<crate::meeting::config::ProviderServices>()
+            .cloned();
+        cx.spawn(async move |_, cx| {
+            if let Err(error) = processing::choose(&runtime, &account, region).await {
+                tracing::warn!(%error, "processing choice was not saved");
+                return;
+            }
+            if region == ProcessingRegion::Us
+                && let Some(services) = services
+            {
+                cx.update(|cx| super::providers::configure(services, account, false, cx));
+            }
+        })
+        .detach();
+        if region != ProcessingRegion::Us {
+            cx.emit(OpenProviderSettings);
+        }
+        self.close(cx);
     }
 
     fn open_web(
@@ -330,6 +389,47 @@ fn button(
             .shadow_xs()
             .hover(move |style| style.bg(hover))
     }
+}
+
+/// One processing choice. Both look the same so neither reads as the default.
+fn choice(
+    id: &'static str,
+    title: crate::i18n::LocalizedText,
+    description: &'static str,
+    colors: &Theme,
+) -> gpui::Stateful<gpui::Div> {
+    let hover = colors.muted.opacity(0.6);
+    div()
+        .id(id)
+        .a11y_button(title.text)
+        .a11y_language(title.locale)
+        .aria_description(description)
+        .w_full()
+        .px_3()
+        .py_2p5()
+        .flex()
+        .flex_col()
+        .gap_0p5()
+        .rounded(radius::LG)
+        .border_1()
+        .border_color(colors.border.opacity(0.7))
+        .bg(colors.background.opacity(0.5))
+        .cursor_pointer()
+        .hover(move |style| style.bg(hover))
+        .child(
+            div()
+                .text_size(px(13.))
+                .line_height(px(18.))
+                .font_weight(crate::ui::theme::MEDIUM)
+                .child(title.text),
+        )
+        .child(
+            div()
+                .text_xs()
+                .line_height(px(16.5))
+                .text_color(colors.muted_foreground)
+                .child(description),
+        )
 }
 
 /// `TrialDialogIcon`: the app icon, warm for an active trial and dimmed once it ended.
@@ -412,6 +512,16 @@ impl Render for TrialDialogs {
                 .to_owned();
                 (false, (heading.text.to_owned(), heading.locale), desc)
             }
+            Dialog::Processing { .. } => {
+                let heading =
+                    crate::i18n::t_resolved("Where should your meetings be processed?", cx);
+                let desc = crate::i18n::t(
+                    "Pro includes transcription and summaries on Anarlog Cloud, which runs in the United States. Nothing is sent there unless you choose it.",
+                    cx,
+                )
+                .to_owned();
+                (true, (heading.text.to_owned(), heading.locale), desc)
+            }
         };
         let reminder_days = match &dialog {
             Dialog::Reminder { days } => Some(*days),
@@ -471,7 +581,60 @@ impl Render for TrialDialogs {
                         .child(invite_friends.text),
                 )
         });
+        let processing = matches!(dialog, Dialog::Processing { .. });
         let footer = match dialog {
+            Dialog::Processing { .. } => {
+                let (second, id, title, description) = if processing::DEVICE_AVAILABLE {
+                    (
+                        ProcessingRegion::Device,
+                        "processing-device",
+                        "This device",
+                        "Transcription and summaries run on this Mac, so nothing is sent out for processing. You pick and download the on-device models next.",
+                    )
+                } else {
+                    (
+                        ProcessingRegion::OwnProvider,
+                        "processing-own-provider",
+                        "Use my own provider",
+                        "Pick a transcription and AI provider in Settings, including ones that process data in the EU.",
+                    )
+                };
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        choice(
+                            "processing-us",
+                            crate::i18n::t_resolved("Anarlog Cloud (US)", cx),
+                            crate::i18n::t(
+                                "Audio and transcripts are processed on Anarlog's servers in the US and by its AI providers.",
+                                cx,
+                            ),
+                            &colors,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.choose(ProcessingRegion::Us, cx)
+                        })),
+                    )
+                    .child(
+                        choice(
+                            id,
+                            crate::i18n::t_resolved(title, cx),
+                            crate::i18n::t(description, cx),
+                            &colors,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| this.choose(second, cx))),
+                    )
+                    .child(
+                        div()
+                            .pt_1()
+                            .text_xs()
+                            .text_center()
+                            .text_color(colors.muted_foreground)
+                            .child(crate::i18n::t("You can change this later in Settings.", cx)),
+                    )
+            }
             Dialog::Started { .. } => div().child(
                 button(
                     "trial-got-it",
@@ -567,13 +730,17 @@ impl Render for TrialDialogs {
                         .justify_center()
                         .bg(gpui::black().opacity(0.4))
                         .occlude()
-                        .on_click(cx.listener(|this, _, _, cx| this.close(cx)))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if !processing {
+                                this.close(cx)
+                            }
+                        }))
                         .child(
                             div()
                                 .id("trial-dialog")
                                 .a11y_dialog_language(title.clone(), title_locale)
                                 .aria_description(description.clone())
-                                .w(px(320.))
+                                .w(px(if processing { 360. } else { 320. }))
                                 .p_5()
                                 .flex()
                                 .flex_col()

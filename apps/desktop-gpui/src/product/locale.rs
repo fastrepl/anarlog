@@ -167,14 +167,7 @@ pub fn week_start_for_locale(locale: Option<&str>) -> &'static str {
         "NI", "NP", "OM", "PA", "PE", "PH", "PK", "PR", "PT", "PY", "QA", "SA", "SD", "SG", "SV",
         "SY", "TH", "TT", "TW", "UM", "US", "VE", "VI", "WS", "YE", "ZA", "ZW",
     ];
-    let region = locale
-        .map(|tag| tag.split(['.', '@']).next().unwrap_or_default())
-        .and_then(|tag| {
-            tag.split(['_', '-'])
-                .skip(1)
-                .find(|part| part.len() == 2 && part.bytes().all(|byte| byte.is_ascii_alphabetic()))
-        });
-    match region {
+    match locale.and_then(locale_region) {
         Some(region)
             if !NON_MONDAY
                 .iter()
@@ -184,6 +177,18 @@ pub fn week_start_for_locale(locale: Option<&str>) -> &'static str {
         }
         _ => "sunday",
     }
+}
+
+/// The two-letter region of a BCP 47 or POSIX locale: `GB` in `en-GB`, `de_DE.UTF-8@euro` gives
+/// `DE` and `zh-Hant-TW` gives `TW`.
+pub fn locale_region(locale: &str) -> Option<&str> {
+    locale
+        .split(['.', '@'])
+        .next()
+        .unwrap_or_default()
+        .split(['_', '-'])
+        .skip(1)
+        .find(|part| part.len() == 2 && part.bytes().all(|byte| byte.is_ascii_alphabetic()))
 }
 
 fn resolve_time_locale(
