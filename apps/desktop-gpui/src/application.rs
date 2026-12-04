@@ -435,6 +435,10 @@ impl ApplicationView {
         })
         .detach();
         let vault = editor_vault.clone();
+        #[cfg(debug_assertions)]
+        let test_capture = cx
+            .try_global::<crate::meeting::capture::TestCapture>()
+            .cloned();
         let startup = cx.background_executor().spawn(async move {
             let mut state = startup_runtime.state();
             loop {
@@ -508,12 +512,14 @@ impl ApplicationView {
             };
             // Spawn CaptureService after startup recovery inspects SQLite retention markers so
             // RootActor's startup janitor cannot race ahead of recovery.
-            let capture = CaptureService::spawn(
-                startup_runtime.clone(),
+            let (audio, resolver): (Arc<dyn anlg_audio::AudioProvider>, _) = (
                 Arc::new(anlg_audio_actual::ActualAudio),
-                storage,
                 native.providers.start_resolver(),
-            )?;
+            );
+            #[cfg(debug_assertions)]
+            let (audio, resolver) =
+                test_capture.map_or((audio, resolver), |test| test.wire(&native.providers));
+            let capture = CaptureService::spawn(startup_runtime.clone(), audio, storage, resolver)?;
             let services = MeetingServices {
                 capture,
                 playback: Playback::spawn()?,
