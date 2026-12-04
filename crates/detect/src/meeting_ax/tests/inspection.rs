@@ -218,3 +218,56 @@ fn test_remote_screen_share_ignores_own_share_and_share_controls() {
         assert!(!label_indicates_remote_screen_share(label), "{label}");
     }
 }
+
+/// The share stage of a new-Teams call as Accessibility reports it, trimmed to the nodes that
+/// matter.
+fn teams_share_stage(take_control: bool, stage_label: &str) -> Vec<AxNode> {
+    let mut nodes = vec![
+        fixture_node(0, "AXToolbar", "Meeting controls", &[0]),
+        fixture_node(1, "AXButton", "Unmute mic", &[0, 0]),
+        fixture_node(2, "AXButton", "Share", &[0, 1]),
+        fixture_node(3, "AXButton", "Annotate", &[0, 2]),
+        fixture_node(4, "AXGroup", "Calling controls", &[1]),
+        fixture_node(5, "AXButton", "Leave", &[1, 0]),
+        fixture_node(6, "AXGroup", "Shared content view", &[2]),
+        fixture_node(7, "AXMenuItem", stage_label, &[2, 0]),
+        fixture_node(8, "AXStaticText", "Jordan Lee", &[2, 0, 0]),
+    ];
+    if take_control {
+        nodes.push(fixture_node(9, "AXButton", "Take control", &[0, 3]));
+    }
+    nodes
+}
+
+#[test]
+fn test_new_teams_share_stage_is_a_remote_share() {
+    let stage = teams_share_stage(true, "Content shared by Jordan Lee");
+    assert!(scoped_meeting_is_active(
+        &MeetingPlatform::MicrosoftTeams,
+        &stage,
+        true,
+    ));
+    assert!(nodes_show_remote_screen_share(&stage));
+    // Either signal is enough on its own.
+    assert!(nodes_show_remote_screen_share(&teams_share_stage(
+        false,
+        "Content shared by Jordan Lee",
+    )));
+    assert!(nodes_show_remote_screen_share(&teams_share_stage(
+        true,
+        "Jordan Lee, muted",
+    )));
+    // Our own share keeps the stage but has no "Take control" and no other sharer.
+    assert!(!nodes_show_remote_screen_share(&teams_share_stage(
+        false,
+        "Content shared by you",
+    )));
+    let mut disabled = teams_share_stage(true, "Jordan Lee, muted");
+    disabled.last_mut().unwrap().enabled = Some(false);
+    assert!(!nodes_show_remote_screen_share(&disabled));
+    for label in ["Give control", "Stop sharing", "Annotate"] {
+        let mut nodes = teams_share_stage(false, "Jordan Lee, muted");
+        nodes.push(fixture_node(10, "AXButton", label, &[0, 4]));
+        assert!(!nodes_show_remote_screen_share(&nodes), "{label}");
+    }
+}
