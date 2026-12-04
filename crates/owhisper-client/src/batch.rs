@@ -172,6 +172,12 @@ mod tests {
             .build();
         assert!(client.api_base.contains("provider=hyprnote"));
 
+        let client = BatchClient::<AnarlogAdapter>::builder()
+            .api_base("https://api.eu.anarlog.so/stt")
+            .api_key("test")
+            .build();
+        assert!(client.api_base.contains("provider=hyprnote"));
+
         let client = BatchClient::<OpenAIAdapter>::builder()
             .api_base("https://api.openai.com/v1")
             .api_key("test")

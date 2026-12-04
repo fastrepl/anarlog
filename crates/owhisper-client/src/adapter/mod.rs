@@ -359,10 +359,10 @@ pub(crate) fn host_matches(base_url: &str, predicate: impl Fn(&str) -> bool) -> 
         .unwrap_or(false)
 }
 
-const ANARLOG_PROXY_HOST: &str = "api.anarlog.so";
+const ANARLOG_PROXY_HOSTS: [&str; 2] = ["api.anarlog.so", "api.eu.anarlog.so"];
 
 fn is_anarlog_cloud_host(host: &str) -> bool {
-    host == ANARLOG_PROXY_HOST
+    ANARLOG_PROXY_HOSTS.contains(&host)
 }
 
 fn is_anarlog_cloud(base_url: &str) -> bool {
