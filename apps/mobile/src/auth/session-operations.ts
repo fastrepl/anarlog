@@ -90,11 +90,18 @@ export class AuthSessionOperations {
     return task;
   }
 
+  signOutEpoch(): number {
+    return this.machine.getSignOutEpoch();
+  }
+
   async installDeepLinkSession(
     accessToken: string,
     refreshToken: string,
+    signOutEpochAtStart = this.machine.getSignOutEpoch(),
   ): Promise<boolean> {
-    const signOutEpochAtStart = this.machine.getSignOutEpoch();
+    if (this.machine.getSignOutEpoch() !== signOutEpochAtStart) {
+      return false;
+    }
     while (this.pendingSignOut) {
       await this.pendingSignOut;
       if (this.machine.getSignOutEpoch() !== signOutEpochAtStart) {

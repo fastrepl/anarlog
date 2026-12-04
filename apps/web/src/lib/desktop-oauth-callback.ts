@@ -20,6 +20,7 @@ export async function completeOAuthCallback({
     flow: "desktop" | "web";
     scheme: DesktopScheme;
     desktop_state?: string;
+    code_challenge?: string;
     redirect?: string;
   };
   exchangeOAuthCode: (
@@ -80,6 +81,9 @@ export async function completeOAuthCallback({
       scheme: search.scheme,
       method: search.method,
       desktop_state: search.desktop_state,
+      ...(search.code_challenge
+        ? { code_challenge: search.code_challenge }
+        : {}),
     },
   });
 }
@@ -109,6 +113,7 @@ function redirectToExchangeError(
     scheme: DesktopScheme;
     redirect?: string;
     desktop_state?: string;
+    code_challenge?: string;
   },
   error: string,
 ) {
@@ -118,6 +123,9 @@ function redirectToExchangeError(
       flow: search.flow,
       scheme: search.scheme,
       desktop_state: search.desktop_state,
+      ...(search.code_challenge
+        ? { code_challenge: search.code_challenge }
+        : {}),
       redirect: search.redirect,
       error: "exchange_failed",
       error_description: error,

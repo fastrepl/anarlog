@@ -27,7 +27,7 @@ anarlog auth status
 anarlog auth logout
 ```
 
-`auth login` prints a URL that can be opened in any browser, including one on another device. Sign in, choose **Copy URL** on the completion page, then paste the `anarlog://auth/callback` link into the hidden CLI prompt. The CLI verifies the session with Anarlog before saving it in the same local auth store as the desktop app.
+`auth login` prints a URL that can be opened in any browser, including one on another device. Sign in, choose **Copy URL** on the completion page, then paste the `anarlog://auth/callback` link into the hidden CLI prompt within five minutes. The link carries a one-time code that only the CLI that started the login can redeem. The CLI redeems it with Anarlog and verifies the session before saving it in the same local auth store as the desktop app.
 
 With `--json`, the login URL and instructions are printed to stderr. The callback URL is read from stdin. JSON appears on stdout only after login completes.
 

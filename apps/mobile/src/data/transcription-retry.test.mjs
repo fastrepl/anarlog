@@ -28,6 +28,8 @@ const fixture = (globalThis.transcriptionRetryFixture = {
   uploadWait: null,
   lastUploadSignal: null,
   storage: new Map(),
+  finishedOnDevice: [],
+  appState: "active",
 });
 const mocks = {
   "@react-native-async-storage/async-storage": `const f = globalThis.transcriptionRetryFixture;
@@ -92,13 +94,23 @@ const mocks = {
       }
     }`,
   "expo/fetch": `export function fetch() { throw new Error('Unexpected hosted request'); }`,
-  "react-native": `export const Platform = {OS: 'ios'};`,
+  "react-native": `export const Platform = {OS: 'ios'};
+    export const AppState = { get currentState() { return globalThis.transcriptionRetryFixture.appState; } };`,
+  "../../modules/speech-transcriber": `const f = globalThis.transcriptionRetryFixture;
+    export default {
+      isAvailable: () => f.onDevice?.available === true,
+      transcribeFile: (uri, language) => f.onDevice.transcribe(uri, language),
+      finishTranscription: (job) => {
+        f.finishedOnDevice.push({ job, transactions: f.transactions.length });
+      },
+    };`,
   "@/auth/billing": `export class ProRequiredError extends Error {}`,
   "@/db": `const f = globalThis.transcriptionRetryFixture;
     export async function execute(sql, params) {
       if (f.db) return f.db.prepare(sql).all(...params);
       if (!f.pending) return [];
-      if (sql.includes('SELECT attachment.session_id')) return [{session_id: f.sessionId}];
+      if (sql.includes('SELECT attachment.session_id'))
+        return JSON.parse(params.at(-1)).includes(f.sessionId) ? [] : [{session_id: f.sessionId}];
       return [{content_type: 'audio/wav', size_bytes: 1024, local_relative_path: 'audio.wav', capture_started_at_ms: f.captureStartedAt}];
     }
     export async function executeTransaction(statements) {
@@ -121,7 +133,7 @@ const mocks = {
   "@/settings/preferences": `export async function readPreferences() {
     const f = globalThis.transcriptionRetryFixture;
     if (f.preferencesWait) await f.preferencesWait;
-    return {ai_language: 'en', spoken_languages: [], personalization_dictionary_terms: []};
+    return {ai_language: f.language ?? 'en', spoken_languages: [], personalization_dictionary_terms: []};
   }`,
   "@/lib/ids": `import {randomUUID} from 'node:crypto'; export const id = randomUUID; export const nowIso = () => new Date().toISOString();`,
   "@/lib/env": `export const env = {apiUrl: 'https://api.anarlog.test'};`,
@@ -171,8 +183,12 @@ registerHooks({
   },
 });
 
-const { retryPendingTranscriptions, transcribeSession } =
-  await import("./transcribe.ts");
+const {
+  getTranscriptionSetupFailure,
+  retryPendingOnDeviceTranscriptions,
+  retryPendingTranscriptions,
+  transcribeSession,
+} = await import("./transcribe.ts");
 const { beginMobileCapture, endMobileCapture } =
   await import("../audio/capture-lifecycle.ts");
 const { grantAiDataSharingConsent, revokeAiDataSharingConsent } =
@@ -878,4 +894,435 @@ test("retryPendingTranscriptions skips local-only audio while manual transcripti
       .get(),
     undefined,
   );
+});
+
+test("on-device transcription stores Apple's words without AI consent or a network request, and keeps background runtime until they're saved", async (t) => {
+  await revokeAiDataSharingConsent();
+  t.after(() => grantAiDataSharingConsent(["stt:anarlog", "stt:openai"]));
+  fixture.sessionId = "on-device-recording";
+  fixture.pending = true;
+  fixture.provider = {
+    provider: "apple_speech",
+    baseUrl: "",
+    model: "apple-speech",
+    apiKey: "",
+  };
+  const calls = [];
+  fixture.onDevice = {
+    available: true,
+    transcribe: async (uri, language) => {
+      calls.push({ uri, language });
+      return JSON.stringify({
+        locale: "en-US",
+        durationSeconds: 2,
+        text: "Hello there.",
+        words: [
+          { text: "Hello", start: 0.1, end: 0.5 },
+          { text: "there.", start: 0.6, end: 1 },
+        ],
+      });
+    },
+  };
+  const requests = fixture.requests;
+  const failures = fixture.failures.length;
+
+  await transcribeSession(fixture.sessionId);
+
+  assert.equal(fixture.requests, requests);
+  assert.equal(fixture.failures.length, failures);
+  assert.deepEqual(calls, [
+    {
+      uri: "file:///synthetic/sessions/on-device-recording/audio.wav",
+      language: "en",
+    },
+  ]);
+  assert.equal(fixture.pending, false);
+  const transcript = fixture.transactions
+    .at(-1)
+    .find(({ sql }) => sql.includes("INSERT INTO transcripts"));
+  assert.equal(transcript.params[1], "apple_speech");
+  assert.equal(transcript.params[2], "apple-speech");
+  assert.deepEqual(
+    JSON.parse(transcript.params[5]).map(({ text, start_ms, end_ms }) => ({
+      text,
+      start_ms,
+      end_ms,
+    })),
+    [
+      { text: "Hello", start_ms: 100, end_ms: 500 },
+      { text: "there.", start_ms: 600, end_ms: 1000 },
+    ],
+  );
+  assert.ok(fixture.summaries.includes(fixture.sessionId));
+  assert.deepEqual(fixture.finishedOnDevice.at(-1), {
+    job: fixture.sessionId,
+    transactions: fixture.transactions.length,
+  });
+});
+
+test("on-device setup failures explain themselves without error reports; an unsupported language stops automatic retries until it changes", async (t) => {
+  t.after(() => {
+    fixture.language = undefined;
+  });
+  fixture.provider = {
+    provider: "apple_speech",
+    baseUrl: "",
+    model: "apple-speech",
+    apiKey: "",
+  };
+  const failures = fixture.failures.length;
+  let attempts = 0;
+  const attempt = (code) => async () => {
+    attempts++;
+    throw Object.assign(new Error(code), { code });
+  };
+
+  fixture.sessionId = "on-device-unsupported";
+  fixture.pending = true;
+  fixture.onDevice = {
+    available: true,
+    transcribe: attempt("on_device_language_unsupported"),
+  };
+  await transcribeSession(fixture.sessionId);
+  assert.equal(
+    getTranscriptionSetupFailure(fixture.sessionId),
+    "on_device_language_unsupported",
+  );
+  await retryPendingOnDeviceTranscriptions();
+  assert.equal(attempts, 1);
+  fixture.language = "ko";
+  await retryPendingOnDeviceTranscriptions();
+  assert.equal(attempts, 2);
+  await retryPendingOnDeviceTranscriptions();
+  assert.equal(attempts, 2);
+
+  fixture.sessionId = "on-device-missing-model";
+  fixture.onDevice.transcribe = attempt("on_device_assets_missing");
+  await transcribeSession(fixture.sessionId);
+  assert.equal(
+    getTranscriptionSetupFailure(fixture.sessionId),
+    "on_device_assets_missing",
+  );
+  await retryPendingOnDeviceTranscriptions();
+  assert.equal(attempts, 4);
+
+  fixture.sessionId = "on-device-unavailable";
+  fixture.onDevice.available = false;
+  await transcribeSession(fixture.sessionId);
+  assert.equal(
+    getTranscriptionSetupFailure(fixture.sessionId),
+    "on_device_unavailable",
+  );
+  assert.equal(attempts, 4);
+  assert.equal(fixture.pending, true);
+  assert.equal(fixture.failures.length, failures);
+});
+
+test("an on-device run stopped in the background resumes on the next pass, which runs only for the on-device provider", async () => {
+  fixture.sessionId = "on-device-interrupted";
+  fixture.pending = true;
+  fixture.provider = {
+    provider: "apple_speech",
+    baseUrl: "",
+    model: "apple-speech",
+    apiKey: "",
+  };
+  const failures = fixture.failures.length;
+  let attempts = 0;
+  fixture.onDevice = {
+    available: true,
+    transcribe: async () => {
+      attempts++;
+      if (attempts === 1)
+        throw Object.assign(new Error("Stopped"), {
+          code: "on_device_cancelled",
+        });
+      return JSON.stringify({
+        locale: "en-US",
+        durationSeconds: 1,
+        text: "Resumed",
+        words: [{ text: "Resumed", start: 0, end: 0.4 }],
+      });
+    },
+  };
+  await transcribeSession(fixture.sessionId, { automatic: true });
+  assert.equal(getTranscriptionSetupFailure(fixture.sessionId), null);
+  assert.equal(fixture.pending, true);
+  assert.equal(fixture.failures.length, failures);
+
+  const provider = fixture.provider;
+  fixture.provider = { provider: "openai", model: "whisper-1", apiKey: "k" };
+  await retryPendingOnDeviceTranscriptions();
+  assert.equal(attempts, 1);
+
+  fixture.provider = provider;
+  await retryPendingOnDeviceTranscriptions();
+  assert.equal(attempts, 2);
+  assert.equal(fixture.pending, false);
+});
+
+const onDeviceProvider = {
+  provider: "apple_speech",
+  baseUrl: "",
+  model: "apple-speech",
+  apiKey: "",
+};
+const onDeviceResult = (text) =>
+  JSON.stringify({
+    locale: "en-US",
+    durationSeconds: 1,
+    text,
+    words: [{ text, start: 0, end: 0.4 }],
+  });
+
+test("a retry requested while a pass runs scans again once that pass settles", async () => {
+  fixture.db = null;
+  fixture.files.clear();
+  fixture.sessionId = "on-device-stopped-mid-pass";
+  fixture.pending = true;
+  fixture.provider = onDeviceProvider;
+  let stop;
+  const stopped = new Promise((resolve) => {
+    stop = resolve;
+  });
+  let attempts = 0;
+  fixture.onDevice = {
+    available: true,
+    transcribe: async () => {
+      attempts++;
+      if (attempts > 1) return onDeviceResult("Resumed");
+      await stopped;
+      throw Object.assign(new Error("Stopped"), {
+        code: "on_device_cancelled",
+      });
+    },
+  };
+
+  const pass = retryPendingTranscriptions();
+  for (let tick = 0; attempts === 0 && tick < 100; tick++)
+    await new Promise(setImmediate);
+  assert.equal(attempts, 1);
+  const requested = retryPendingTranscriptions();
+  stop();
+  await Promise.all([pass, requested]);
+
+  assert.equal(attempts, 2);
+  assert.equal(fixture.pending, false);
+});
+
+test("an on-device run stopped in the background isn't restarted by a pass queued before the stop, and resumes in the foreground", async (t) => {
+  t.after(() => {
+    fixture.appState = "active";
+  });
+  fixture.db = null;
+  fixture.files.clear();
+  fixture.sessionId = "on-device-cancelled-from-live-activity";
+  fixture.pending = true;
+  fixture.provider = onDeviceProvider;
+  let stop;
+  const stopped = new Promise((resolve) => {
+    stop = resolve;
+  });
+  let attempts = 0;
+  fixture.onDevice = {
+    available: true,
+    transcribe: async () => {
+      attempts++;
+      if (attempts > 1) return onDeviceResult("Resumed");
+      await stopped;
+      throw Object.assign(new Error("Stopped"), {
+        code: "on_device_cancelled",
+      });
+    },
+  };
+
+  const pass = retryPendingTranscriptions();
+  for (let tick = 0; attempts === 0 && tick < 100; tick++)
+    await new Promise(setImmediate);
+  const queued = retryPendingTranscriptions();
+  fixture.appState = "background";
+  stop();
+  await Promise.all([pass, queued]);
+  assert.equal(attempts, 1);
+  assert.equal(fixture.pending, true);
+
+  fixture.appState = "active";
+  await retryPendingTranscriptions();
+  assert.equal(attempts, 2);
+  assert.equal(fixture.pending, false);
+});
+
+test("a retry pass waits for a run already in flight and resumes the recording if that run stopped", async () => {
+  fixture.db = null;
+  fixture.files.clear();
+  fixture.sessionId = "on-device-settling-during-pass";
+  fixture.pending = true;
+  fixture.provider = onDeviceProvider;
+  let stop;
+  const stopped = new Promise((resolve) => {
+    stop = resolve;
+  });
+  let attempts = 0;
+  fixture.onDevice = {
+    available: true,
+    transcribe: async () => {
+      attempts++;
+      if (attempts > 1) return onDeviceResult("Resumed");
+      await stopped;
+      throw Object.assign(new Error("Stopped"), {
+        code: "on_device_cancelled",
+      });
+    },
+  };
+
+  const run = transcribeSession(fixture.sessionId);
+  for (let tick = 0; attempts === 0 && tick < 100; tick++)
+    await new Promise(setImmediate);
+  const pass = retryPendingTranscriptions();
+  for (let tick = 0; tick < 3; tick++) await new Promise(setImmediate);
+  stop();
+  await Promise.all([run, pass]);
+
+  assert.equal(attempts, 2);
+  assert.equal(fixture.pending, false);
+});
+
+test("an automatic run of a stopped recording doesn't start while the app is in the background", async (t) => {
+  t.after(() => {
+    fixture.appState = "active";
+  });
+  fixture.db = null;
+  fixture.files.clear();
+  fixture.sessionId = "on-device-stopped-then-queued";
+  fixture.pending = true;
+  fixture.provider = onDeviceProvider;
+  let attempts = 0;
+  fixture.onDevice = {
+    available: true,
+    transcribe: async () => {
+      attempts++;
+      if (attempts > 1) return onDeviceResult("Resumed");
+      throw Object.assign(new Error("Stopped"), {
+        code: "on_device_cancelled",
+      });
+    },
+  };
+  await transcribeSession(fixture.sessionId, { automatic: true });
+
+  fixture.appState = "background";
+  await transcribeSession(fixture.sessionId, { automatic: true });
+  assert.equal(attempts, 1);
+  assert.equal(fixture.pending, true);
+
+  fixture.appState = "active";
+  await transcribeSession(fixture.sessionId, { automatic: true });
+  assert.equal(attempts, 2);
+  assert.equal(fixture.pending, false);
+});
+
+test("an on-device language block no longer holds back automatic retries once a cloud provider is chosen", async () => {
+  await grantAiDataSharingConsent(["stt:openai"]);
+  fixture.db = null;
+  fixture.files.clear();
+  fixture.sessionId = "on-device-language-then-cloud";
+  fixture.pending = true;
+  fixture.provider = onDeviceProvider;
+  let attempts = 0;
+  fixture.onDevice = {
+    available: true,
+    transcribe: async () => {
+      attempts++;
+      throw Object.assign(new Error("Unsupported"), {
+        code: "on_device_language_unsupported",
+      });
+    },
+  };
+  await transcribeSession(fixture.sessionId);
+  await retryPendingTranscriptions();
+  assert.equal(attempts, 1);
+
+  fixture.provider = {
+    provider: "openai",
+    model: "whisper-1",
+    apiKey: "synthetic-key",
+  };
+  fixture.responseBody = JSON.stringify({ text: "Transcribed in the cloud" });
+  const requests = fixture.requests;
+  await retryPendingTranscriptions();
+
+  assert.equal(fixture.requests, requests + 1);
+  assert.equal(fixture.pending, false);
+});
+
+test("a retry pass works through the whole backlog, and blocked recordings don't hold back the ones behind them", async (t) => {
+  const { wavHeader } = await import("../audio/pcm-wav.ts");
+  const db = new DatabaseSync(":memory:");
+  t.after(() => {
+    fixture.db = null;
+    fixture.files.clear();
+    db.close();
+  });
+  for (const name of [
+    "20260710223922_canonical_data_model.sql",
+    "20260717140000_attachment_local_state.sql",
+  ]) {
+    db.exec(
+      readFileSync(
+        new URL(
+          `../../../../crates/db-app/migrations/${name}`,
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    );
+  }
+  const wav = new Uint8Array(44 + 3200);
+  wav.set(wavHeader(3200, 16000, 1), 0);
+  const addRecordings = (ids) => {
+    for (const id of ids)
+      fixture.files.set(`/synthetic/sessions/${id}/audio.wav`, wav);
+    const values = (row) => ids.map(row).join(", ");
+    db.exec(`
+      INSERT INTO sessions (id) VALUES ${values((id) => `('${id}')`)};
+      INSERT INTO session_attachments (
+        id, session_id, filename, relative_path, content_type, size_bytes,
+        source_type, source_id, metadata_json
+      ) VALUES ${values((id) => `('session-audio:${id}', '${id}', 'audio.wav', 'audio.wav', 'audio/wav', 3244, 'session_audio', 'primary', '{"transcript_status":"processing","capture_started_at_ms":1000}')`)};
+      INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability)
+      VALUES ${values((id) => `('session-audio:${id}', '${id}', 'audio.wav', 'present')`)};
+    `);
+  };
+  const backlog = (from, to) =>
+    Array.from(
+      { length: to - from },
+      (_, index) => `backlog-${String(from + index).padStart(2, "0")}`,
+    );
+  const completed = () =>
+    db
+      .prepare(
+        "SELECT session_id FROM session_attachments WHERE json_extract(metadata_json, '$.transcript_status') = 'complete' ORDER BY session_id",
+      )
+      .all()
+      .map((row) => row.session_id);
+  fixture.db = db;
+  fixture.provider = onDeviceProvider;
+  const blocked = new Set(backlog(0, 8));
+  fixture.onDevice = {
+    available: true,
+    transcribe: async (uri) => {
+      if ([...blocked].some((id) => uri.includes(`/${id}/`)))
+        throw Object.assign(new Error("Unsupported"), {
+          code: "on_device_language_unsupported",
+        });
+      return onDeviceResult("Transcribed");
+    },
+  };
+
+  addRecordings(backlog(0, 10));
+  await retryPendingTranscriptions();
+  assert.deepEqual(completed(), backlog(8, 10));
+
+  addRecordings(backlog(10, 12));
+  await retryPendingTranscriptions();
+  assert.deepEqual(completed(), backlog(8, 12));
 });
