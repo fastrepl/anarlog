@@ -95,10 +95,10 @@ export const exchangeDesktopAuthCode = createServerOnlyFn(
         { status: 400, headers: NO_STORE_HEADERS },
       );
 
+    const contentLength = Number(request.headers.get("content-length") ?? NaN);
     if (
       !request.headers.get("content-type")?.startsWith("application/json") ||
-      Number(request.headers.get("content-length") ?? 0) >
-        MAX_EXCHANGE_BODY_BYTES
+      !(contentLength <= MAX_EXCHANGE_BODY_BYTES)
     ) {
       return invalidGrant();
     }
