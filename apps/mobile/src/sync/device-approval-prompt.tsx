@@ -59,8 +59,9 @@ export function DeviceApprovalPrompt({
     reviewing ??
     (syncing
       ? pending.data?.find(
-          ({ requestId, approverPublicKey }) =>
-            approverPublicKey === null && !dismissed.has(requestId),
+          ({ requestId, commitment, approverPublicKey }) =>
+            approverPublicKey === null &&
+            !dismissed.has(`${requestId}:${commitment}`),
         )
       : undefined);
   if (!device) return null;
@@ -72,7 +73,9 @@ export function DeviceApprovalPrompt({
       accountUserId={accountUserId}
       onReview={() => setReviewing(device)}
       onClose={() => {
-        setDismissed((current) => new Set(current).add(device.requestId));
+        setDismissed((current) =>
+          new Set(current).add(`${device.requestId}:${device.commitment}`),
+        );
         setReviewing(null);
       }}
     />
