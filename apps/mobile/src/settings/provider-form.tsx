@@ -48,6 +48,7 @@ import { useColors } from "./theme-provider";
 export function ProviderSettings({ kind }: { kind: ProviderKind }) {
   const auth = useAuth();
   const account = auth.session?.user.id ?? null;
+  const canUseAnarlog = auth.billing.isPro || auth.bypass;
   const config = useQuery({
     queryKey: ["provider", account, kind],
     queryFn: () => readProviderConfig(account, kind),
@@ -62,9 +63,10 @@ export function ProviderSettings({ kind }: { kind: ProviderKind }) {
         <Button label="Try again" onPress={() => void config.refetch()} />
       ) : (
         <ProviderForm
-          key={`${account}:${kind}`}
+          key={`${account}:${kind}:${canUseAnarlog}`}
           kind={kind}
           account={account}
+          canUseAnarlog={canUseAnarlog}
           config={config.data}
         />
       )}
@@ -72,20 +74,22 @@ export function ProviderSettings({ kind }: { kind: ProviderKind }) {
   );
 }
 
+// The form keeps the picked provider in state, so Pro access is part of its key:
+// losing or gaining Pro changes the effective transcription provider.
 function ProviderForm({
   kind,
   account,
+  canUseAnarlog,
   config,
 }: {
   kind: ProviderKind;
   account: string | null;
+  canUseAnarlog: boolean;
   config: ProviderConfig;
 }) {
   const Colors = useColors();
-  const auth = useAuth();
   const router = useRouter();
   const queryClient = useQueryClient();
-  const canUseAnarlog = auth.billing.isPro || auth.bypass;
   const onDeviceAvailable =
     kind === "stt" && isOnDeviceTranscriptionAvailable();
   const activeProvider =
