@@ -90,10 +90,25 @@ select ok(
 
 select ok(
   not has_function_privilege(
-    'authenticated',
+    'anon',
     'public.register_e2ee_device_enrollment(uuid, text, text, text, text)',
     'EXECUTE'
   )
+    and not has_function_privilege(
+      'authenticated',
+      'public.register_e2ee_device_enrollment(uuid, text, text, text, text)',
+      'EXECUTE'
+    )
+    and not exists (
+      select 1
+      from pg_proc as proc
+      cross join lateral aclexplode(
+        coalesce(proc.proacl, acldefault('f', proc.proowner))
+      ) as acl
+      where proc.oid = 'public.register_e2ee_device_enrollment(uuid, text, text, text, text)'::regprocedure
+        and acl.grantee = 0
+        and acl.privilege_type = 'EXECUTE'
+    )
     and has_function_privilege(
       'service_role',
       'public.register_e2ee_device_enrollment(uuid, text, text, text, text)',
