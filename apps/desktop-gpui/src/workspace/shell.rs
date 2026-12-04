@@ -885,6 +885,16 @@ impl WorkspaceView {
             );
             return false;
         }
+        self.can_flush_drafts_to_close(mounted_editor, cx)
+    }
+
+    /// `can_flush_to_close` without its recording check, for a quit that leaves a recording
+    /// still finalizing to the next launch's recovery.
+    pub fn can_flush_drafts_to_close(
+        &mut self,
+        mounted_editor: Option<&SessionId>,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let note = self.note.read(cx);
         if self.creating
             || note.is_busy()

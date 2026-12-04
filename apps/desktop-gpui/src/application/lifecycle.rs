@@ -352,6 +352,10 @@ pub(super) struct Lifecycle {
     /// The release the last check found, which Download and Retry fetch.
     release: Option<(Arc<NativeUpdater>, ResolvedRelease)>,
     ready: Option<VerifiedUpdate>,
+    /// The "Stop recording and quit?" alert while it is open.
+    quit_confirm: Option<Task<()>>,
+    /// Quit hid every window while a recording finalizes.
+    pub(super) quit_hidden: bool,
 }
 
 impl Lifecycle {
@@ -368,6 +372,8 @@ impl Lifecycle {
             installing: false,
             release: None,
             ready: None,
+            quit_confirm: None,
+            quit_hidden: false,
         }
     }
 }
@@ -385,6 +391,12 @@ impl ApplicationView {
     /// Restart was chosen and the install is running.
     pub(super) fn update_installing(&self) -> bool {
         self.lifecycle.installing
+    }
+
+    /// Capture is starting or live.
+    pub(super) fn recording_in_progress(&self) -> bool {
+        self.capture_phase()
+            .is_some_and(|(phase, ..)| matches!(phase, Phase::Loading | Phase::Listening))
     }
 
     /// Capture is starting, live or finalizing.
@@ -452,6 +464,66 @@ impl ApplicationView {
         cx.activate(true);
         window.activate_window();
         super::lock::main_shown(cx);
+    }
+
+    /// Quitting stops an active recording, so it asks first, unless no dialog can be seen to
+    /// answer it.
+    pub(super) fn confirm_quit_while_recording(&mut self, cx: &mut Context<Self>) {
+        if self.lifecycle.quit_confirm.is_some() {
+            return;
+        }
+        if !crate::platform::os::message_dialogs_available() {
+            self.request_quit_inner(false, cx);
+            return;
+        }
+        let title = crate::i18n::t("A recording is in progress", cx);
+        let message = crate::i18n::t("Stop recording and quit? What was recorded is saved.", cx);
+        let stop = crate::i18n::t("Stop and Quit", cx);
+        let keep = crate::i18n::t("Keep Recording", cx);
+        self.lifecycle.quit_confirm = Some(cx.spawn(async move |this, cx| {
+            let confirmed = alert(title, message, Some((stop, keep))).await;
+            let _ = this.update(cx, |this, cx| {
+                this.lifecycle.quit_confirm = None;
+                if confirmed {
+                    this.request_quit_inner(false, cx);
+                }
+            });
+        }));
+    }
+
+    /// While a recording finalizes, quit shows no windows rather than a frozen one.
+    pub(super) fn hide_windows_for_quit(&mut self, cx: &mut Context<Self>) {
+        self.lifecycle.quit_hidden = true;
+        cx.defer(|cx| {
+            for window in cx.windows() {
+                let _ = window.update(cx, |_, window, cx| {
+                    crate::platform::windows::hide_main(window, cx)
+                });
+            }
+        });
+    }
+
+    /// Brings back the windows a quit hid when that quit stops, so its reason shows.
+    pub(super) fn show_windows_after_quit_stopped(&mut self, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.lifecycle.quit_hidden) {
+            return;
+        }
+        self.sync_floating_bar(cx);
+        let main = self.window;
+        let app = cx.entity();
+        cx.defer(move |cx| {
+            for window in cx.windows().into_iter().filter(|window| *window != main) {
+                let _ = window.update(cx, |_, window, cx| {
+                    if let Err(error) = crate::platform::windows::show_main(window, cx) {
+                        tracing::warn!(%error, "Could not show a window after quit stopped");
+                    }
+                    window.activate_window();
+                });
+            }
+            let _ = main.update(cx, |_, window, cx| {
+                app.update(cx, |app, cx| app.show_main(window, cx));
+            });
+        });
     }
 
     /// A real quit. When a draft or pending save holds it back, the main window shows why.
@@ -5180,11 +5252,255 @@ mod tests {
                 }),
                 "quit must start draining immediately without a confirmation dialog"
             );
+            assert!(
+                !cx.read(|cx| crate::application::toasts::is_showing("quit", cx)),
+                "a routine quit must not show a progress toast"
+            );
             wait_until(cx, |cx| cx.read(|cx| app.read(cx).drained));
             let _ = cx
                 .update(|cx| cx.update_window(main_window, |_, window, _| window.remove_window()));
             let _ = futures::executor::block_on(runtime.shutdown());
         }
+    }
+
+    #[gpui::test]
+    fn quit_right_after_typing_drains_instead_of_refusing_on_a_stale_dirty_flag(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let fixture = open_app_with_detached_note(cx);
+        assert!(try_edit(
+            fixture.main_window,
+            &fixture.main_memo,
+            " typed right before quitting",
+            cx
+        ));
+        cx.update(|cx| {
+            fixture
+                .app_entity
+                .update(cx, |app, cx| app.request_quit(cx));
+        });
+        wait_until(cx, |cx| {
+            cx.read(|cx| {
+                let app = fixture.app_entity.read(cx);
+                app.drained || !app.closing
+            })
+        });
+        assert!(
+            cx.read(|cx| fixture.app_entity.read(cx).drained),
+            "quit must drain once the typed edit is saved instead of refusing on a stale dirty flag"
+        );
+        let _ = cx.update(|cx| {
+            cx.update_window(fixture.main_window, |_, window, _| window.remove_window())
+        });
+        let _ = futures::executor::block_on(fixture.runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn quit_during_a_recording_keeps_it_unless_stopping_it_is_confirmed(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let fixture = open_app_with_detached_note(cx);
+        let mut gated = install_gated_capture(&fixture, cx);
+        let _start = gated.capture.start(fixture.session_id.clone()).unwrap();
+        wait_until(cx, |_| {
+            gated
+                .resolver_started_rx
+                .try_recv()
+                .ok()
+                .flatten()
+                .is_some()
+        });
+        wait_until(cx, |cx| {
+            cx.read(|cx| fixture.app_entity.read(cx).recording_in_progress())
+        });
+
+        // Headless, the confirmation answers "Keep Recording".
+        cx.update(|cx| {
+            fixture
+                .app_entity
+                .update(cx, |app, cx| app.request_quit(cx));
+        });
+        wait_until(cx, |cx| {
+            cx.read(|cx| fixture.app_entity.read(cx).lifecycle.quit_confirm.is_none())
+        });
+        cx.read(|cx| {
+            let app = fixture.app_entity.read(cx);
+            assert!(
+                !app.closing && !app.drained,
+                "keeping the recording must not start quitting"
+            );
+            assert!(
+                app.recording_in_progress(),
+                "keeping the recording must leave it running"
+            );
+        });
+
+        // "Stop and Quit" stops the recording, then quits.
+        cx.update(|cx| {
+            fixture
+                .app_entity
+                .update(cx, |app, cx| app.request_quit_inner(false, cx));
+        });
+        if let Some(release) = gated.resolver_release_tx.take() {
+            let _ = release.send(());
+        }
+        wait_until(cx, |cx| cx.read(|cx| fixture.app_entity.read(cx).drained));
+        assert!(!cx.read(|cx| fixture.app_entity.read(cx).meeting_live()));
+        let _ = cx.update(|cx| {
+            cx.update_window(fixture.main_window, |_, window, _| window.remove_window())
+        });
+        let _ = futures::executor::block_on(fixture.runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn floating_bar_stays_closed_while_quit_hides_windows(cx: &mut gpui::TestAppContext) {
+        let fixture = open_app_with_detached_note(cx);
+        let activate = |window: gpui::AnyWindowHandle, cx: &mut gpui::TestAppContext| {
+            let _ = cx.update(|cx| cx.update_window(window, |_, win, _| win.activate_window()));
+            cx.run_until_parked();
+        };
+        activate(fixture.main_window, cx);
+        cx.update(|cx| {
+            let live = fixture.app_entity.read(cx).meeting_host.live().clone();
+            live.update(cx, |state, cx| {
+                state.set(
+                    Some(crate::meeting::live::LiveMeeting::new(
+                        fixture.session_id.clone(),
+                        crate::meeting::live::SessionMode::Active,
+                    )),
+                    cx,
+                );
+            });
+        });
+        cx.run_until_parked();
+
+        cx.update(|cx| {
+            fixture
+                .app_entity
+                .update(cx, |app, cx| app.hide_windows_for_quit(cx));
+        });
+        activate(fixture.detached_window, cx);
+        cx.read(|cx| {
+            let app = fixture.app_entity.read(cx);
+            assert!(!app.main_window_active);
+            assert!(
+                !app.meeting_host.floating_open(),
+                "quit keeps the floating bar closed while it hides windows"
+            );
+        });
+
+        cx.update(|cx| {
+            fixture
+                .app_entity
+                .update(cx, |app, cx| app.show_windows_after_quit_stopped(cx));
+        });
+        activate(fixture.detached_window, cx);
+        cx.read(|cx| assert!(fixture.app_entity.read(cx).meeting_host.floating_open()));
+        let _ = cx.update(|cx| {
+            cx.update_window(fixture.main_window, |_, window, _| window.remove_window())
+        });
+        let _ = futures::executor::block_on(fixture.runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn quit_drain_timing_out_before_the_runtime_reports_draining_keeps_quitting(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use futures::channel::oneshot;
+
+        let fixture = open_app_with_detached_note(cx);
+        let (started_tx, started_rx) = oneshot::channel::<()>();
+        let (release_tx, release_rx) = oneshot::channel::<()>();
+        let held = fixture
+            .runtime
+            .submit(move |_| async move {
+                let _ = started_tx.send(());
+                let _ = release_rx.await;
+                Ok(())
+            })
+            .unwrap();
+        futures::executor::block_on(started_rx).unwrap();
+
+        cx.update(|cx| {
+            fixture
+                .app_entity
+                .update(cx, |app, cx| app.request_quit_inner(false, cx));
+        });
+        wait_until(cx, |cx| {
+            cx.executor().advance_clock(Duration::from_secs(1));
+            cx.read(|cx| fixture.app_entity.read(cx).drain_timed_out)
+        });
+        cx.read(|cx| {
+            let app = fixture.app_entity.read(cx);
+            assert!(
+                !app.shutdown_begun(),
+                "the runtime still reports Ready while its queue finishes an operation"
+            );
+            assert!(app.closing, "a started drain must not hand editing back");
+        });
+
+        let _ = release_tx.send(());
+        futures::executor::block_on(held.receive()).unwrap();
+        wait_until(cx, |cx| cx.read(|cx| fixture.app_entity.read(cx).drained));
+        let _ = cx.update(|cx| {
+            cx.update_window(fixture.main_window, |_, window, _| window.remove_window())
+        });
+        let _ = futures::executor::block_on(fixture.runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn quit_past_the_capture_cap_still_keeps_an_unsaved_title(cx: &mut gpui::TestAppContext) {
+        let fixture = open_app_with_detached_note(cx);
+        let mut gated = install_gated_capture(&fixture, cx);
+        let _start = gated.capture.start(fixture.session_id.clone()).unwrap();
+        wait_until(cx, |cx| {
+            cx.read(|cx| fixture.app_entity.read(cx).recording_in_progress())
+        });
+        let note = cx.read(|cx| {
+            fixture
+                .app_entity
+                .read(cx)
+                .workspace
+                .read(cx)
+                .note()
+                .clone()
+        });
+        cx.update(|cx| {
+            note.update(cx, |note, cx| {
+                note.edit_title_draft("Unsaved title".into(), cx)
+            });
+        });
+
+        // The capture never finishes stopping, so quit reaches its cap.
+        cx.update(|cx| {
+            fixture
+                .app_entity
+                .update(cx, |app, cx| app.request_quit_inner(false, cx));
+        });
+        wait_until(cx, |cx| {
+            cx.executor().advance_clock(Duration::from_secs(1));
+            cx.read(|cx| !fixture.app_entity.read(cx).closing)
+        });
+        cx.read(|cx| {
+            let app = fixture.app_entity.read(cx);
+            assert!(!app.drained, "an unsaved title must stop the quit");
+            assert!(
+                !app.lifecycle.quit_hidden,
+                "a stopped quit must show its windows again"
+            );
+            assert!(note.read(cx).has_unsaved_title(cx));
+        });
+
+        if let Some(release) = gated.resolver_release_tx.take() {
+            let _ = release.send(());
+        }
+        wait_until(cx, |cx| {
+            !cx.read(|cx| fixture.app_entity.read(cx).meeting_live())
+        });
+        let _ = cx.update(|cx| {
+            cx.update_window(fixture.main_window, |_, window, _| window.remove_window())
+        });
+        let _ = futures::executor::block_on(fixture.runtime.shutdown());
     }
 
     #[gpui::test]

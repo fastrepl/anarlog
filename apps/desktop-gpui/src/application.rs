@@ -1732,7 +1732,8 @@ impl ApplicationView {
         if active_session != self.floating_pinned_session.as_ref() {
             self.floating_pinned_session = None;
         }
-        let enabled = self.notifications.floating_bar_enabled()
+        let enabled = !self.lifecycle.quit_hidden
+            && self.notifications.floating_bar_enabled()
             && (!self.main_window_active
                 || (active_session.is_some()
                     && active_session == self.floating_pinned_session.as_ref()));
@@ -1963,6 +1964,10 @@ impl ApplicationView {
     }
 
     pub fn request_quit(&mut self, cx: &mut Context<Self>) {
+        if !self.closing && !self.drained && self.recording_in_progress() {
+            self.confirm_quit_while_recording(cx);
+            return;
+        }
         self.request_quit_inner(false, cx);
     }
 
@@ -2050,12 +2055,15 @@ impl ApplicationView {
                 editor.lock_read_only(crate::editor::EditorReadOnlyReason::WritersPaused, cx);
             });
         }
-        toasts::show(
-            toasts::Toast::loading("Finishing saves and capture before quitting…").id("quit"),
-            cx,
-        );
+        toasts::dismiss("quit", cx);
+        if self.meeting_live() {
+            self.hide_windows_for_quit(cx);
+        }
         let services = self.services.clone();
         cx.spawn(async move |this, cx| {
+            // A recording still finalizing at the cap is left to the next launch's recovery.
+            let mut finalized = true;
+            let mut draining = false;
             let result: desktop_runtime::Result<()> = async {
                 // Every started save finishes before any error (including a summary/chat drain
                 // timeout) stops the quit: dropping the template save would cancel it, and its
@@ -2093,26 +2101,42 @@ impl ApplicationView {
                     services.playback.send(playback::Command::Pause)?;
                     let update = services.capture.take_update(u64::MAX);
                     if matches!(update.phase, Phase::Loading | Phase::Listening | Phase::Finalizing) {
-                        services.capture.stop()?.await.map_err(|_| ServiceError::Closed)??;
                         let deadline = std::time::Instant::now() + Duration::from_secs(30);
-                        loop {
+                        let stop = services.capture.stop()?;
+                        let cap = std::pin::pin!(cx.background_executor().timer(Duration::from_secs(30)));
+                        match futures::future::select(stop, cap).await {
+                            futures::future::Either::Left((stopped, _)) => stopped.map_err(|_| ServiceError::Closed)??,
+                            futures::future::Either::Right(_) => finalized = false,
+                        }
+                        while finalized {
                             let update = services.capture.take_update(u64::MAX);
                             match update.phase {
                                 Phase::Idle => break,
+                                Phase::Failed if matches!(update.error, Some(ServiceError::Cancelled)) => break,
                                 Phase::Failed => return Err(update.error.unwrap_or(ServiceError::Closed)),
-                                _ if std::time::Instant::now() >= deadline => return Err(ServiceError::Failed("Capture is still finalizing; retry after it completes.".into())),
+                                _ if std::time::Instant::now() >= deadline => finalized = false,
                                 _ => { cx.background_executor().timer(Duration::from_millis(50)).await; }
                             }
                         }
                     }
                 }
                 let runtime = this.update(cx, |this, cx| {
-                    if !this.workspace.update(cx, |workspace, cx| workspace.can_close(cx)) {
+                    // The mounted editor's flush finished above; its dirty flag can lag that save.
+                    let mounted = this.editor.as_ref().map(|editor| editor.read(cx).init.session_id.clone());
+                    let can_close = this.workspace.update(cx, |workspace, cx| {
+                        if finalized {
+                            workspace.can_flush_to_close(mounted.as_ref(), cx)
+                        } else {
+                            workspace.can_flush_drafts_to_close(mounted.as_ref(), cx)
+                        }
+                    });
+                    if !can_close {
                         return Err(ServiceError::Failed("Save or restore the title and finish pending work before quitting.".into()));
                     }
                     Ok(this.runtime.clone())
                 }).map_err(|_| ServiceError::Closed)??;
                 let drain = cx.update(|cx| runtime_bridge::drain_before_quit(runtime, cx));
+                draining = true;
                 drain.await
             }.await;
             let _ = this.update(cx, |this, cx| match result {
@@ -2124,8 +2148,28 @@ impl ApplicationView {
                     toasts::dismiss("quit", cx);
                     quit_drained(cx);
                 }
-                Err(error) if this.shutdown_begun() => this.finish_drain(error, cx),
+                Err(error) if draining && !finalized => {
+                    tracing::warn!(%error, "quit before the recording finalized; the next launch recovers it");
+                    this.drain_timed_out = true;
+                    let runtime = this.runtime.clone();
+                    cx.spawn(async move |this, cx| {
+                        if let Err(error) = runtime.shutdown().await {
+                            tracing::warn!(%error, "shutdown drain ended with an error");
+                        }
+                        let _ = this.update(cx, |this, cx| {
+                            if !this.drained {
+                                this.force_quit_after_drain(cx);
+                            }
+                        });
+                    })
+                    .detach();
+                }
+                Err(error) if draining || this.shutdown_begun() => {
+                    this.show_windows_after_quit_stopped(cx);
+                    this.finish_drain(error, cx);
+                }
                 Err(error) => {
+                    this.show_windows_after_quit_stopped(cx);
                     this.closing = false;
                     this.drain_timed_out = false;
                     this.sync_input_blocked(cx);
@@ -2629,7 +2673,6 @@ fn interrupted_recovery_toast(
 /// Quits after the drain, starting a requested restart first on macOS, where quitting ends
 /// the process before `main` regains control.
 fn quit_drained(cx: &mut gpui::App) {
-    crate::telemetry::flush(Duration::from_secs(2));
     #[cfg(target_os = "macos")]
     if let Err(error) = crate::platform::windows::run_requested_restart() {
         crate::telemetry::capture_operational_error(

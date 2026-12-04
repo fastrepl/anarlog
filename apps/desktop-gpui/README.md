@@ -116,10 +116,14 @@ Pinned tabs are restored and saved with CAS: a sandbox profile through
 `desktop.PinnedTabs`. Malformed persisted pin data disables pin writes.
 Title/editor/product drafts gate navigation and quit. Closing the main window
 hides it and the app keeps running in the tray; Quit (⌘Q / Ctrl+Q, the app
-menu, or the tray) quits immediately through the drain: it flushes all note
-windows, stops/finalizes capture and awaits runtime drain. Failed saves retain
-drafts and keep windows open. OS-forced termination remains outside this
-guarantee; GPUI's generic shutdown callback has a 100 ms timeout.
+menu, or the tray) quits immediately through the drain, without progress UI: it
+flushes all note windows, stops/finalizes capture and awaits runtime drain.
+Quitting during a recording asks first (on Linux, only when zenity can show the
+question); once confirmed, the windows hide while capture finalizes for up to
+30 s, and the next launch recovers anything still unfinalized. Failed saves
+retain drafts and keep (or bring back) windows.
+OS-forced termination remains outside this guarantee; GPUI's generic shutdown
+callback has a 100 ms timeout.
 
 GPUI is pinned to an upstream `zed-industries/zed` revision without a fork or patch;
 crates.io `gpui` 0.2.2 predates upstream's accessibility integration. On Linux, GPUI needs
