@@ -1,7 +1,7 @@
 import { File, FileMode, Paths } from "expo-file-system";
 import { fetch } from "expo/fetch";
 import { useSyncExternalStore } from "react";
-import { Platform } from "react-native";
+import { AppState, Platform } from "react-native";
 
 import { retainSessionAudioReader } from "@/audio/audio-file-readers";
 import { isMobileSessionCaptureActive } from "@/audio/capture-lifecycle";
@@ -79,6 +79,9 @@ const automaticRetryBlocked = new Set<string>();
 // The main language each recording failed with on device. Automatic retries
 // skip it while On device is the provider and that language is still selected.
 const onDeviceLanguageBlocks = new Map<string, string>();
+// Recordings whose on-device run was stopped by the person or by iOS. They
+// resume only while the app is in the foreground.
+const stoppedOnDevice = new Set<string>();
 const listeners = new Set<() => void>();
 const MAX_RETAINED_FAILED_STATES = 100;
 const transcriptionAdmission = new TranscriptionAdmission(2, 32);
@@ -1008,6 +1011,7 @@ export function transcribeSession(
         });
         automaticRetryBlocked.delete(sessionId);
         onDeviceLanguageBlocks.delete(sessionId);
+        stoppedOnDevice.delete(sessionId);
         clearStateSilently(sessionId);
       })
       .catch((error: unknown) => {
@@ -1019,6 +1023,8 @@ export function transcribeSession(
           return;
         }
         const setupFailure = transcriptionSetupFailure(error);
+        if (errorCode(error) === "on_device_cancelled")
+          stoppedOnDevice.add(sessionId);
         if (setupFailure || errorCode(error) === "on_device_cancelled") {
           if (isPermanentTranscriptionFailure(error)) {
             automaticRetryBlocked.add(sessionId);
@@ -1123,6 +1129,7 @@ async function retryPendingPass(): Promise<void> {
           ...automaticRetryBlocked,
           ...inflight.keys(),
           ...(onDevice ? languageBlocked : []),
+          ...(AppState.currentState === "active" ? [] : stoppedOnDevice),
         ]),
       ],
     );

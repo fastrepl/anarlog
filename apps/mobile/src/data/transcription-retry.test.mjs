@@ -29,6 +29,7 @@ const fixture = (globalThis.transcriptionRetryFixture = {
   lastUploadSignal: null,
   storage: new Map(),
   finishedOnDevice: [],
+  appState: "active",
 });
 const mocks = {
   "@react-native-async-storage/async-storage": `const f = globalThis.transcriptionRetryFixture;
@@ -93,7 +94,8 @@ const mocks = {
       }
     }`,
   "expo/fetch": `export function fetch() { throw new Error('Unexpected hosted request'); }`,
-  "react-native": `export const Platform = {OS: 'ios'};`,
+  "react-native": `export const Platform = {OS: 'ios'};
+    export const AppState = { get currentState() { return globalThis.transcriptionRetryFixture.appState; } };`,
   "../../modules/speech-transcriber": `const f = globalThis.transcriptionRetryFixture;
     export default {
       isAvailable: () => f.onDevice?.available === true,
@@ -1104,6 +1106,48 @@ test("a retry requested while a pass runs scans again once that pass settles", a
   stop();
   await Promise.all([pass, requested]);
 
+  assert.equal(attempts, 2);
+  assert.equal(fixture.pending, false);
+});
+
+test("an on-device run stopped in the background isn't restarted by a pass queued before the stop, and resumes in the foreground", async (t) => {
+  t.after(() => {
+    fixture.appState = "active";
+  });
+  fixture.db = null;
+  fixture.files.clear();
+  fixture.sessionId = "on-device-cancelled-from-live-activity";
+  fixture.pending = true;
+  fixture.provider = onDeviceProvider;
+  let stop;
+  const stopped = new Promise((resolve) => {
+    stop = resolve;
+  });
+  let attempts = 0;
+  fixture.onDevice = {
+    available: true,
+    transcribe: async () => {
+      attempts++;
+      if (attempts > 1) return onDeviceResult("Resumed");
+      await stopped;
+      throw Object.assign(new Error("Stopped"), {
+        code: "on_device_cancelled",
+      });
+    },
+  };
+
+  const pass = retryPendingTranscriptions();
+  for (let tick = 0; attempts === 0 && tick < 100; tick++)
+    await new Promise(setImmediate);
+  const queued = retryPendingTranscriptions();
+  fixture.appState = "background";
+  stop();
+  await Promise.all([pass, queued]);
+  assert.equal(attempts, 1);
+  assert.equal(fixture.pending, true);
+
+  fixture.appState = "active";
+  await retryPendingTranscriptions();
   assert.equal(attempts, 2);
   assert.equal(fixture.pending, false);
 });
