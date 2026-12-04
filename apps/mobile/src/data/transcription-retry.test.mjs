@@ -1187,6 +1187,39 @@ test("a retry pass waits for a run already in flight and resumes the recording i
   assert.equal(fixture.pending, false);
 });
 
+test("an automatic run of a stopped recording doesn't start while the app is in the background", async (t) => {
+  t.after(() => {
+    fixture.appState = "active";
+  });
+  fixture.db = null;
+  fixture.files.clear();
+  fixture.sessionId = "on-device-stopped-then-queued";
+  fixture.pending = true;
+  fixture.provider = onDeviceProvider;
+  let attempts = 0;
+  fixture.onDevice = {
+    available: true,
+    transcribe: async () => {
+      attempts++;
+      if (attempts > 1) return onDeviceResult("Resumed");
+      throw Object.assign(new Error("Stopped"), {
+        code: "on_device_cancelled",
+      });
+    },
+  };
+  await transcribeSession(fixture.sessionId, { automatic: true });
+
+  fixture.appState = "background";
+  await transcribeSession(fixture.sessionId, { automatic: true });
+  assert.equal(attempts, 1);
+  assert.equal(fixture.pending, true);
+
+  fixture.appState = "active";
+  await transcribeSession(fixture.sessionId, { automatic: true });
+  assert.equal(attempts, 2);
+  assert.equal(fixture.pending, false);
+});
+
 test("an on-device language block no longer holds back automatic retries once a cloud provider is chosen", async () => {
   await grantAiDataSharingConsent(["stt:openai"]);
   fixture.db = null;

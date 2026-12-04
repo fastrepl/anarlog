@@ -719,6 +719,12 @@ async function runTranscription(
 ): Promise<boolean> {
   const replaceAll = options?.replaceAll === true;
   const automatic = options?.automatic === true;
+  if (
+    automatic &&
+    stoppedOnDevice.has(sessionId) &&
+    AppState.currentState !== "active"
+  )
+    return false;
   const rows = await execute<{
     content_type: string;
     size_bytes: number;
@@ -1128,7 +1134,6 @@ async function retryPendingPass(): Promise<void> {
           ...attempted,
           ...automaticRetryBlocked,
           ...(onDevice ? languageBlocked : []),
-          ...(AppState.currentState === "active" ? [] : stoppedOnDevice),
         ]),
       ],
     );
