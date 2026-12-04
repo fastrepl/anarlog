@@ -33,6 +33,7 @@ use crate::{
                 SharedNoteConflictRecovery, SharedNoteDraft, SharedNoteSaveSnapshot,
                 SharedNoteSaveUpdate, WebEditBase, WebEditOutcome, hash_share_projection,
             },
+            recap_invitees,
         },
     },
 };
@@ -1977,9 +1978,16 @@ pub enum ShareCommand {
     KeepDesktop,
     /// Opens the shared note's web copy in the browser.
     OpenWebCopy,
-    /// Emails the published summary to each address (`deliverSessionShareRecapEmail`).
+    /// Invites each address that has no access yet as a viewer, then emails the published
+    /// summary to every address (`deliverSessionShareRecapEmail`).
     EmailRecap(Vec<String>),
 }
+
+pub const RECAP_INVITE_FAILED: &str =
+    "Could not invite everyone, so the meeting notes were not sent.";
+pub const RECAP_RECIPIENT_NOT_INVITED: &str =
+    "Some recipients don't have access to this note yet. Invite them, then email the notes.";
+pub const EMAIL_QUOTA_EXCEEDED: &str = "You've reached today's email limit. Try again tomorrow.";
 
 impl CloudServices {
     /// Starts browser sign-in, as the share surfaces' Sign in buttons do.
@@ -2250,9 +2258,12 @@ impl Core {
         let Some(publication) = self.share_state(services, lease, session).await? else {
             return Ok(None);
         };
-        let share = json!({"p_share_id": publication.share_id});
         let management = self
-            .rpc(lease, "get_session_share_management", share.clone())
+            .rpc(
+                lease,
+                "get_session_share_management",
+                json!({"p_share_id": publication.share_id}),
+            )
             .await?;
         let management = first(&management)?;
         let general = GeneralAccess::parse(
@@ -2260,14 +2271,7 @@ impl Core {
             management["general_workspace_id"].as_str(),
         )
         .ok_or_else(|| failure("Invalid share access"))?;
-        let access = self.rpc(lease, "list_session_share_access", share).await?;
-        let access = access
-            .as_array()
-            .ok_or_else(|| failure("Invalid share access list"))?
-            .iter()
-            .map(AccessEntry::parse)
-            .collect::<Option<Vec<_>>>()
-            .ok_or_else(|| failure("Invalid share access entry"))?;
+        let access = self.share_access(lease, &publication.share_id).await?;
         Ok(Some(ManagedShare {
             share_id: publication.share_id.as_str().into(),
             general,
@@ -2275,6 +2279,23 @@ impl Core {
             access: access.into(),
             conflict: publication.conflict.is_some(),
         }))
+    }
+
+    async fn share_access(&self, lease: &AuthLease, share: &str) -> Result<Vec<AccessEntry>> {
+        let access = self
+            .rpc(
+                lease,
+                "list_session_share_access",
+                json!({"p_share_id": share}),
+            )
+            .await?;
+        access
+            .as_array()
+            .ok_or_else(|| failure("Invalid share access list"))?
+            .iter()
+            .map(AccessEntry::parse)
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| failure("Invalid share access entry"))
     }
 
     async fn share_command<'a>(
@@ -2376,45 +2397,28 @@ impl Core {
                 if emails.is_empty() || emails.len() > 32 {
                     return Err(failure("Invite between 1 and 32 people at a time"));
                 }
-                let title = self
-                    .share_source_for_summary(
-                        services,
-                        lease,
-                        scope,
-                        publication.summary_id.as_deref(),
-                        flush,
-                    )
-                    .await?
-                    .title;
-                for email in emails {
-                    let delivery_method = self
-                        .invite_to_share(
-                            services,
-                            lease,
-                            scope,
-                            share,
-                            publication.summary_id.as_deref(),
-                            Some(&title),
-                            &run(
-                                Action::InviteToShare,
-                                None,
-                                &[("email", &email), ("role", "viewer")],
-                            ),
-                            flush,
-                        )
-                        .await?;
-                    crate::telemetry::track(
-                        "share_invitation_sent",
-                        &[
-                            ("delivery_method", serde_json::json!(delivery_method)),
-                            ("capability", serde_json::json!("viewer")),
-                        ],
-                    );
-                }
-                return Ok(());
+                return self
+                    .invite_viewers(services, lease, scope, &publication, &emails, flush)
+                    .await;
             }
             ShareCommand::CopyLink => return self.copy_share_url(lease, share).await,
             ShareCommand::EmailRecap(recipients) => {
+                if recipients.is_empty() || recipients.len() > 20 {
+                    return Err(failure("Email between 1 and 20 people at a time"));
+                }
+                // The API only emails people who can open the note, so the rest are invited
+                // first and nothing is sent when an invitation fails.
+                let owner = lease.identity.email.as_deref().unwrap_or_default();
+                let access = self.share_access(lease, share).await?;
+                let invitees = recap_invitees(&recipients, owner, &access);
+                if !invitees.is_empty() {
+                    self.invite_viewers(services, lease, scope, &publication, &invitees, flush)
+                        .await
+                        .map_err(|error| match error {
+                            ServiceError::Failed(_) => failure(RECAP_INVITE_FAILED),
+                            error => error,
+                        })?;
+                }
                 let count = recipients.len();
                 self.email_recap(services, lease, share, &recipients)
                     .await?;
@@ -2529,8 +2533,55 @@ impl Core {
             .await
     }
 
+    /// Invites each address as a viewer and emails them the invitation.
+    async fn invite_viewers(
+        &self,
+        services: &Services,
+        lease: &AuthLease,
+        scope: &Scope,
+        publication: &Publication,
+        emails: &[String],
+        flush: &mut EditorFlush,
+    ) -> Result<()> {
+        let summary = publication.summary_id.as_deref();
+        let title = self
+            .share_source_for_summary(services, lease, scope, summary, flush)
+            .await?
+            .title;
+        for email in emails {
+            let invite = Mutation {
+                operation: super::panels::operation(Action::InviteToShare, "Share"),
+                fields: Arc::from([
+                    (Arc::from("email"), Arc::from(email.as_str())),
+                    (Arc::from("role"), Arc::from("viewer")),
+                ]),
+            };
+            let delivery_method = self
+                .invite_to_share(
+                    services,
+                    lease,
+                    scope,
+                    &publication.share_id,
+                    summary,
+                    Some(&title),
+                    &invite,
+                    flush,
+                )
+                .await?;
+            crate::telemetry::track(
+                "share_invitation_sent",
+                &[
+                    ("delivery_method", serde_json::json!(delivery_method)),
+                    ("capability", serde_json::json!("viewer")),
+                ],
+            );
+        }
+        Ok(())
+    }
+
     /// `deliverSessionShareRecapEmail`: the published title and summary, as Markdown, sent by
-    /// the API from the account's address.
+    /// the API from the account's address. Newer APIs build the email from the published note
+    /// and ignore the content fields.
     async fn email_recap(
         &self,
         services: &Services,
@@ -2538,9 +2589,6 @@ impl Core {
         share: &str,
         recipients: &[String],
     ) -> Result<()> {
-        if recipients.is_empty() || recipients.len() > 20 {
-            return Err(failure("Email between 1 and 20 people at a time"));
-        }
         let (title, body): (String, String) = sqlx::query_as(
             "SELECT title, body_json FROM shared_session_cache WHERE viewer_user_id = ? AND share_id = ?",
         )
@@ -2558,16 +2606,23 @@ impl Core {
         if body.is_empty() || body.len() > 100 * 1024 {
             return Err(failure("The published note cannot be emailed"));
         }
-        self.api(
-            lease,
-            Method::POST,
-            &format!("/shared-notes/{share}/recap/email"),
-            Some(&json!({"recipients": recipients,
+        let response = self
+            .api_response(
+                lease,
+                Method::POST,
+                &format!("/shared-notes/{share}/recap/email"),
+                Some(&json!({"recipients": recipients,
                 "senderName": lease.identity.email.as_deref().unwrap_or("An Anarlog user"),
                 "noteTitle": title, "noteBody": body, "deliveryId": uuid::Uuid::new_v4().to_string()})),
-        )
-        .await?;
-        Ok(())
+            )
+            .await?;
+        match response.body["error"]["code"].as_str() {
+            Some("shared_note_recap_recipient_not_invited") => {
+                Err(failure(RECAP_RECIPIENT_NOT_INVITED))
+            }
+            Some("email_quota_exceeded") => Err(failure(EMAIL_QUOTA_EXCEEDED)),
+            _ => Transport::checked(response).map(drop),
+        }
     }
 
     /// `copySessionShareUrl`: the account URL people with access open.

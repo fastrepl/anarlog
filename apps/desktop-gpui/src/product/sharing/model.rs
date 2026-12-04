@@ -286,6 +286,22 @@ pub fn remember(session: SessionId, share: Option<ManagedShare>, cx: &mut App) {
     };
 }
 
+/// Recap recipients who can't open the note yet: not the owner, and with no grant or pending
+/// invitation. Emailing the notes invites them as viewers first.
+pub fn recap_invitees(recipients: &[String], owner: &str, access: &[AccessEntry]) -> Vec<String> {
+    recipients
+        .iter()
+        .filter(|recipient| {
+            let same = |email: &str| email.trim().eq_ignore_ascii_case(recipient.trim());
+            !same(owner)
+                && !access.iter().any(|entry| {
+                    entry.kind != EntryKind::Request && entry.email.as_deref().is_some_and(same)
+                })
+        })
+        .cloned()
+        .collect()
+}
+
 /// `isInviteEmail`: `^[^\s@]+@[^\s@]+\.[^\s@]+$`, at most 320 characters, no control characters.
 pub fn is_invite_email(value: &str) -> bool {
     let value = value.trim();

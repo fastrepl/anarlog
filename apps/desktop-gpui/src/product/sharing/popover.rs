@@ -19,7 +19,8 @@ use super::{
     model::{
         AccessEntry, Capability, EntryKind, GeneralAccess, Invite, ManagedShare, Recipient,
         ShareAttachmentItem, ShareCommand as PopoverShareCommand, ShareWorkspace,
-        default_general_access, is_invite_email, managed, remember, share_audio_item,
+        default_general_access, is_invite_email, managed, recap_invitees, remember,
+        share_audio_item,
     },
 };
 use crate::i18n;
@@ -29,7 +30,7 @@ use crate::{
     product::{
         account,
         cloud::{
-            ShareCommand,
+            EMAIL_QUOTA_EXCEEDED, RECAP_INVITE_FAILED, RECAP_RECIPIENT_NOT_INVITED, ShareCommand,
             shared_attachments::{load_published_session_audio_id, load_session_share_attachments},
             shared_view::{SharedNoteAttachment, parse_attachments},
         },
@@ -540,8 +541,10 @@ impl SharePopover {
                                 }
                                 this.exclude_invited(cx);
                             }
-                            Err(_) => {
-                                this.error = Some(i18n::t_shared(failure_message(&command), cx))
+                            Err(error) => {
+                                let message = recap_failure(&error)
+                                    .unwrap_or_else(|| failure_message(&command));
+                                this.error = Some(i18n::t_shared(message, cx))
                             }
                         }
                         cx.notify();
@@ -592,6 +595,20 @@ impl SharePopover {
         self.email.commit(&typed);
         self.run(Pending::Email, ShareCommand::EmailRecap(emails), cx);
     }
+}
+
+/// A recap failure that says what to do next, shown instead of the generic one.
+fn recap_failure(error: &ServiceError) -> Option<&'static str> {
+    let ServiceError::Failed(message) = error else {
+        return None;
+    };
+    [
+        RECAP_INVITE_FAILED,
+        RECAP_RECIPIENT_NOT_INVITED,
+        EMAIL_QUOTA_EXCEEDED,
+    ]
+    .into_iter()
+    .find(|known| *known == message.as_ref())
 }
 
 fn failure_message(command: &PopoverShareCommand) -> &'static str {
@@ -1119,7 +1136,13 @@ impl SharePopover {
                     .when_some(audio_item, |view, audio| {
                         view.child(self.audio_section(audio, can_publish && !busy, colors, cx))
                     }),
-                Mode::Email => view.child(self.email_section(!can_publish || busy, colors, cx)),
+                Mode::Email => view.child(self.email_section(
+                    share.as_ref(),
+                    owner_email.as_deref().unwrap_or_default(),
+                    !can_publish || busy,
+                    colors,
+                    cx,
+                )),
             })
             .when_some(self.error.clone(), |view, error| {
                 view.child(
@@ -1904,6 +1927,8 @@ impl SharePopover {
 
     fn email_section(
         &mut self,
+        share: Option<&ManagedShare>,
+        owner_email: &str,
         disabled: bool,
         colors: Theme,
         cx: &mut Context<Self>,
@@ -1911,6 +1936,17 @@ impl SharePopover {
         let recipients = self.email.recipients();
         let typed = self.email_query.read(cx).buffer.text.clone();
         let suggestions = self.suggestions(&self.email, &typed);
+        let access = share.map_or(&[][..], |share| &share.access[..]);
+        let invitees = recap_invitees(&self.email.emails(&typed), owner_email, access)
+            .into_iter()
+            .map(|email| {
+                recipients
+                    .iter()
+                    .find(|recipient| recipient.email.eq_ignore_ascii_case(&email))
+                    .filter(|recipient| !recipient.name.is_empty())
+                    .map_or(email.clone(), |recipient| recipient.name.to_string())
+            })
+            .collect::<Vec<_>>();
         div()
             .flex()
             .flex_col()
@@ -1945,6 +1981,20 @@ impl SharePopover {
             )
             .when(!recipients.is_empty(), |view| {
                 view.child(self.recipient_rows(&recipients, true, disabled, None, colors, cx))
+            })
+            .when(!invitees.is_empty(), |view| {
+                view.child(
+                    div()
+                        .px(px(6.))
+                        .text_size(px(11.))
+                        .line_height(px(16.))
+                        .text_color(colors.muted_foreground)
+                        .child(i18n::tf(
+                            "These people will get access to this note: {names}",
+                            &[("names", &invitees.join(", "))],
+                            cx,
+                        )),
+                )
             })
     }
 
