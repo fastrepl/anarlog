@@ -100,8 +100,8 @@ const PAID_KEYS: [&str; 4] = [
 
 enum Paid {
     Done,
-    /// `device` is false when a provider the user or managed settings chose stays active, so
-    /// this computer would not take over all processing.
+    /// `device` is false when a remote provider the user or managed settings chose stays
+    /// active, so this computer would not take over all processing.
     Ask {
         device: bool,
     },
@@ -114,7 +114,7 @@ async fn configure_paid(
     os_in_eu: bool,
 ) -> Result<Paid> {
     use super::processing::{DEVICE_AVAILABLE, ProcessingRegion, pin};
-    let (statements, unset) = paid_defaults(services).await?;
+    let (statements, local) = paid_defaults(services).await?;
     if statements.is_empty() {
         return Ok(Paid::Done);
     }
@@ -127,7 +127,7 @@ async fn configure_paid(
         Some(ProcessingRegion::Us) => {}
         Some(ProcessingRegion::Pending) => {
             return Ok(Paid::Ask {
-                device: DEVICE_AVAILABLE && unset,
+                device: DEVICE_AVAILABLE && local,
             });
         }
         _ => return Ok(Paid::Done),
@@ -151,8 +151,8 @@ async fn configure_paid(
 /// Each applies only while its setting still holds the value read here, so a choice saved in
 /// between wins and the whole fallback rolls back. A kind with a setting locked by
 /// `managed_settings.json` keeps the managed choice.
-/// Also returns whether both kinds get defaults; otherwise a provider the user or managed
-/// settings chose stays active.
+/// Also returns whether no remote provider the user or managed settings chose stays active:
+/// each kind either gets a default or already runs on this computer.
 async fn paid_defaults(services: &ProviderServices) -> Result<(Vec<TransactionStatement>, bool)> {
     // Read before deciding: a save landing after this read fails the comparison below.
     let (stored, managed) = services
@@ -214,7 +214,10 @@ async fn paid_defaults(services: &ProviderServices) -> Result<(Vec<TransactionSt
                 compare_and_set(key, &json!(value), stored.get(key).map(String::as_str))
             })
             .collect(),
-        stt && llm,
+        (stt || crate::meeting::config::is_local(
+            &preferences.text("current_stt_provider"),
+            &preferences.text("current_stt_model"),
+        )) && (llm || preferences.text("current_llm_provider") == "apple_foundation"),
     ))
 }
 
@@ -5031,8 +5034,8 @@ mod tests {
         fixture.shutdown();
     }
 
-    /// Whether the paid defaults set both kinds, which lets the EU choice offer "This device".
-    fn unset(fixture: &Fixture) -> bool {
+    /// Whether no remote provider stays active, which lets the EU choice offer "This device".
+    fn local(fixture: &Fixture) -> bool {
         let services = fixture.services.clone();
         futures::executor::block_on(
             fixture
@@ -5050,19 +5053,29 @@ mod tests {
     #[gpui::test]
     fn a_locked_provider_keeps_this_device_out_of_the_eu_choice(cx: &mut TestAppContext) {
         let fixture = fixture(cx);
-        assert!(unset(&fixture));
+        assert!(local(&fixture));
         lock(&fixture, "current_stt_provider", "\"deepgram\"");
-        assert!(!unset(&fixture));
+        assert!(!local(&fixture));
         fixture.shutdown();
     }
 
-    /// A transcription provider the user already chose stays active after "This device", so
-    /// the EU choice offers the user's own provider instead.
+    /// A cloud transcription provider the user already chose stays active after "This device",
+    /// so the EU choice offers the user's own provider instead.
     #[gpui::test]
     fn a_chosen_provider_keeps_this_device_out_of_the_eu_choice(cx: &mut TestAppContext) {
         let fixture = fixture(cx);
         fixture.pick("deepgram", cx);
-        assert!(!unset(&fixture));
+        assert!(!local(&fixture));
+        fixture.shutdown();
+    }
+
+    /// An on-device transcription provider the user already chose keeps meetings on this
+    /// computer, so "This device" stays on offer.
+    #[gpui::test]
+    fn an_on_device_provider_keeps_this_device_in_the_eu_choice(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        fixture.pick("soniqo", cx);
+        assert!(local(&fixture));
         fixture.shutdown();
     }
 
