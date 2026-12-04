@@ -84,11 +84,37 @@ pub fn in_eu(ip_country: Option<&str>, locale: Option<&str>, timezone: &str) -> 
 
 /// This computer's regional format and timezone, read from settings the OS already exposes.
 pub fn os_in_eu() -> bool {
+    #[cfg(target_os = "windows")]
+    if windows_zone_in_eu() {
+        return true;
+    }
     in_eu(
         None,
         super::locale::system_time_locale().as_deref(),
         &super::locale::system_timezone(),
     )
+}
+
+/// The Windows zones (CLDR `windowsZones`) of [`COUNTRIES`] in Europe, where Windows does not
+/// report an IANA zone. Zones that mostly cover other continents are left to the other signals.
+#[cfg(target_os = "windows")]
+const WINDOWS_ZONES: &[&str] = &[
+    "Azores Standard Time",
+    "Central Europe Standard Time",
+    "Central European Standard Time",
+    "FLE Standard Time",
+    "GMT Standard Time",
+    "GTB Standard Time",
+    "Romance Standard Time",
+    "W. Europe Standard Time",
+];
+
+#[cfg(target_os = "windows")]
+fn windows_zone_in_eu() -> bool {
+    windows_registry::LOCAL_MACHINE
+        .open(r"SYSTEM\CurrentControlSet\Control\TimeZoneInformation")
+        .and_then(|key| key.get_string("TimeZoneKeyName"))
+        .is_ok_and(|zone| WINDOWS_ZONES.contains(&zone.trim_end_matches('\0')))
 }
 
 /// Where a paid account's meetings are processed when it has no provider of its own, stored
