@@ -9,6 +9,7 @@ from prepare_api_service_secrets import (
     AI,
     BILLING,
     CORE,
+    EU_AI,
     SHARED,
     SYNC,
     select,
@@ -46,6 +47,25 @@ class ServiceSecretsTests(unittest.TestCase):
             select("billing", [], [])
         with self.assertRaisesRegex(ValueError, "Conflicting secret: SUPABASE_URL"):
             select("billing", self.api, [{"key": "SUPABASE_URL", "value": "different"}])
+
+    def test_eu_ai_receives_only_eu_routable_credentials(self):
+        result = select("eu-ai", self.api, [])
+        self.assertLessEqual(result.keys(), SHARED | EU_AI | {"API_BASE_URL"})
+        self.assertEqual(result["API_BASE_URL"], "https://anarlog-eu-inference.fly.dev")
+        for key in ["EXA_API_KEY", "JINA_API_KEY", "OPENAI_API_KEY", "CALLBACK_SECRET"]:
+            self.assertNotIn(key, result)
+        without_eu_stt = [
+            secret
+            for secret in self.api
+            if secret["key"] not in {"SONIOX_API_KEY", "DEEPGRAM_API_KEY"}
+        ]
+        with self.assertRaisesRegex(ValueError, "transcription provider"):
+            select("eu-ai", without_eu_stt, [])
+        without_posthog = [
+            secret for secret in self.api if secret["key"] != "POSTHOG_API_KEY"
+        ]
+        with self.assertRaisesRegex(ValueError, "POSTHOG_API_KEY"):
+            select("eu-ai", without_posthog, [])
 
     def test_callback_origin_belongs_to_ai_service(self):
         self.assertEqual(

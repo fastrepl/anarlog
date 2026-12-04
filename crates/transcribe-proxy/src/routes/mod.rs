@@ -30,6 +30,19 @@ pub(crate) use error::{RouteError, parse_async_provider};
 const MAX_BATCH_AUDIO_BODY_BYTES: usize = 512 * 1024 * 1024;
 const MAX_BATCH_CALLBACK_BODY_BYTES: usize = 64 * 1024;
 const MAX_CONCURRENT_BATCH_REQUESTS: usize = 4;
+pub(crate) const EU_ANARLOG_ROUTING_ONLY: &str =
+    "only provider=anarlog is available in the EU region";
+
+fn eu_unavailable_response(detail: &str) -> Response {
+    (
+        StatusCode::BAD_REQUEST,
+        axum::Json(serde_json::json!({
+            "error": "unavailable_in_eu_region",
+            "detail": detail
+        })),
+    )
+        .into_response()
+}
 
 static BATCH_REQUEST_SLOTS: LazyLock<Arc<Semaphore>> =
     LazyLock::new(|| Arc::new(Semaphore::new(MAX_CONCURRENT_BATCH_REQUESTS)));
@@ -182,16 +195,18 @@ pub fn router(config: SttProxyConfig) -> Router {
 
 pub fn router_with_session_gate(config: SttProxyConfig, session_gate: SessionGate) -> Router {
     let state = make_state(config, session_gate);
+    let router = Router::new()
+        .route("/", get(streaming::handler))
+        .route("/", post(batch::handler))
+        .route("/listen", get(streaming::handler))
+        .route("/listen", post(batch::handler));
+    let router = if state.config.eu_residency {
+        router
+    } else {
+        router.route("/status/{pipeline_id}", get(status::handler))
+    };
 
-    with_common_layers(
-        Router::new()
-            .route("/", get(streaming::handler))
-            .route("/", post(batch::handler))
-            .route("/listen", get(streaming::handler))
-            .route("/listen", post(batch::handler))
-            .route("/status/{pipeline_id}", get(status::handler))
-            .with_state(state),
-    )
+    with_common_layers(router.with_state(state))
 }
 
 pub fn listen_router(config: SttProxyConfig) -> Router {
@@ -213,6 +228,9 @@ pub fn listen_router_with_session_gate(
 }
 
 pub fn callback_router(config: SttProxyConfig) -> Router {
+    if config.eu_residency {
+        return Router::new();
+    }
     let state = make_state(config, SessionGate::new());
 
     Router::new()
@@ -281,6 +299,35 @@ mod tests {
             response.headers().get("fly-replay").unwrap(),
             "elsewhere=true"
         );
+    }
+
+    #[tokio::test]
+    async fn eu_residency_rejects_direct_provider_streams_with_the_eu_error() {
+        let mut env = Env::default();
+        env.stt.deepgram_api_key = Some("deepgram-key".to_string());
+        let supabase = anlg_api_env::SupabaseEnv {
+            supabase_url: String::new(),
+            supabase_anon_key: String::new(),
+            supabase_service_role_key: String::new(),
+        };
+        let config = SttProxyConfig::new(&env, &supabase)
+            .with_anarlog_routing(Default::default())
+            .with_eu_residency();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(axum::serve(listener, router(config)).into_future());
+
+        let error =
+            tokio_tungstenite::connect_async(format!("ws://{addr}/listen?provider=deepgram"))
+                .await
+                .unwrap_err();
+        let tokio_tungstenite::tungstenite::Error::Http(response) = error else {
+            panic!("expected an HTTP rejection, got {error}");
+        };
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let body: serde_json::Value =
+            serde_json::from_slice(response.body().as_deref().unwrap()).unwrap();
+        assert_eq!(body["error"], "unavailable_in_eu_region");
     }
 
     #[test]

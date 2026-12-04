@@ -106,3 +106,26 @@ adoption requires independent verification that the exact image handles SIGUSR1;
 health alone does not establish that capability. Secrets are filtered by the
 selected runtime before staging. Core's checked-in profile enables cleanup so
 routine deployments preserve worker ownership.
+
+## EU AI processing
+
+`fly.eu-ai.toml` (`anarlog-eu-inference`, Fly `fra`) runs the `ai` role with
+`ANARLOG_REGION=eu`, which only `ai` accepts. Clients reach it directly at
+`api.eu.anarlog.so`, never through the US gateway, and it verifies the US
+Supabase project's JWTs through its JWKS. `api_cd.yaml` deploys it as `eu-ai`
+with secrets from `/anarlog/eu-ai`: the EU OpenRouter organization's key and the
+Soniox EU project's key. Its health check is `/health/ready/eu-ai`, which only an
+EU-region `ai` runtime passes, so an image without EU routing never goes live
+there.
+
+In the EU region:
+
+- Transcription serves only Anarlog routing (`provider=anarlog`) and only to
+  providers with an EU endpoint (`Provider::eu_api_base`), on that endpoint.
+  Direct provider requests and async jobs are refused, and job status and
+  provider callbacks are not routed, because async jobs store audio in Supabase.
+- LLM requests go to `eu.openrouter.ai`, which rejects `~…-latest` aliases, so
+  selectable ids map to concrete EU slugs and `/llm/models` lists only models
+  with an EU endpoint. Bump the slugs when a model generation ships.
+- Research is off.
+- Fly keeps stdout logs in the US, so never log meeting content.

@@ -4,7 +4,7 @@ on:
       service:
         type: choice
         default: gateway
-        options: [ai, sync, core, billing, gateway]
+        options: [ai, eu-ai, sync, core, billing, gateway]
       image:
         description: Existing image digest for a verified rollback or shared build
         type: string
@@ -69,8 +69,10 @@ jobs:
           persist-credentials: false
       - run: |
           set -euo pipefail
+          secrets=/anarlog/ai
           case "$SERVICE" in
             ai) app=anarlog-inference; config=apps/api/fly.ai.toml; health=/health/ready/ai ;;
+            eu-ai) app=anarlog-eu-inference; config=apps/api/fly.eu-ai.toml; health=/health/ready/eu-ai; secrets=/anarlog/eu-ai ;;
             sync) app=anarlog-sync; config=apps/api/fly.sync.toml; health=/health/ready/sync ;;
             core) app=anarlog-core; config=apps/api/fly.core.toml; health=/health/ready/core ;;
             billing) app=anarlog-billing-api; config=apps/api/fly.billing.toml; health=/health/ready/billing-unified ;;
@@ -80,6 +82,7 @@ jobs:
           echo "FLY_APP=$app" >> "$GITHUB_ENV"
           echo "FLY_CONFIG=$config" >> "$GITHUB_ENV"
           echo "HEALTH_PATH=$health" >> "$GITHUB_ENV"
+          echo "API_SECRETS_PATH=$secrets" >> "$GITHUB_ENV"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: "3.12"
@@ -141,7 +144,7 @@ jobs:
             --token="$INFISICAL_TOKEN" \
             --env="$INFISICAL_ENV" \
             --projectId="$INFISICAL_PROJECT_ID" \
-            --path="/anarlog/ai" \
+            --path="$API_SECRETS_PATH" \
             --format=json \
             --output-file="$ai_secrets_json"
 

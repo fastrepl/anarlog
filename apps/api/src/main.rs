@@ -33,7 +33,7 @@ use tower_http::{
 #[cfg(test)]
 use auth::AuthState;
 use env::env;
-use service::Service;
+use service::{Region, Service};
 
 #[cfg(test)]
 use routes::build_sync_routes;
@@ -132,6 +132,7 @@ async fn app_with_session_gate(
     }
     let subsystem_health_state = SubsystemHealthState {
         service,
+        region: env.anarlog_region,
         integrations_configured: env.nango.is_some(),
         billing_configured: env.subscription.is_some(),
         billing_webhooks: env.anarlog_billing_webhooks,
@@ -479,6 +480,7 @@ fn main() -> std::io::Result<()> {
 #[derive(Clone)]
 struct SubsystemHealthState {
     service: Service,
+    region: Region,
     integrations_configured: bool,
     billing_configured: bool,
     billing_webhooks: bool,
@@ -573,7 +575,8 @@ async fn service_readiness(
     let expected_role = expected == state.service.name()
         || (expected == "billing-unified"
             && state.service == Service::Billing
-            && state.billing_webhooks);
+            && state.billing_webhooks)
+        || (expected == "eu-ai" && state.service == Service::Ai && state.region == Region::Eu);
     let phase = state.session_gate.phase();
     let readiness = ServiceReadiness::evaluate(expected_role, configured, webhook_ready, phase);
     let ready = readiness.is_ready();

@@ -265,6 +265,7 @@ fn subsystem_health_app(
         .route("/health/llm", get(llm_health))
         .with_state(SubsystemHealthState {
             service: Service::All,
+            region: Region::Us,
             integrations_configured: false,
             billing_configured: false,
             billing_webhooks: false,
@@ -889,6 +890,144 @@ async fn llm_models_bypasses_completion_rate_limit() {
 }
 
 #[tokio::test]
+async fn eu_region_verifies_us_tokens_and_serves_only_eu_routes() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/auth/v1/.well-known/jwks.json"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "keys": [{
+                "kty": "EC",
+                "use": "sig",
+                "crv": "P-256",
+                "kid": TEST_KEY_ID,
+                "x": "w7JAoU_gJbZJvV-zCOvU9yFJq0FNC_edCMRM78P8eQQ",
+                "y": "wQg1EytcsEmGrM70Gb53oluoDbVhCZ3Uq3hHMslHVb4",
+                "alg": "ES256"
+            }]
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/get_llm_spend_today"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(1_000.0))
+        .mount(&server)
+        .await;
+
+    let mut env = deserialize_api_env([
+        ("ANARLOG_SERVICE", "ai"),
+        ("ANARLOG_REGION", "eu"),
+        ("DEEPGRAM_API_KEY", "deepgram-key"),
+        ("EXA_API_KEY", "exa-key"),
+        ("JINA_API_KEY", "jina-key"),
+    ]);
+    env.supabase.supabase_url = server.uri();
+    let config = crate::env::RuntimeConfig::resolve(env).unwrap();
+    let app = routes::build_ai_routes(
+        &config,
+        anlg_transcribe_proxy::SessionGate::new(),
+        build_analytics_client(&config),
+        routes::llm_rate_limit_builder().build(),
+    );
+    let token = token_with_entitlements(&["hyprnote_pro"]);
+    let request = |method: Method, uri: &str| {
+        Request::builder()
+            .method(method)
+            .uri(uri)
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .body(Body::empty())
+            .unwrap()
+    };
+
+    let models = app
+        .clone()
+        .oneshot(request(Method::GET, "/llm/models"))
+        .await
+        .unwrap();
+    assert_eq!(models.status(), StatusCode::OK);
+    let models: Value = serde_json::from_slice(&response_bytes(models).await).unwrap();
+    let ids: Vec<_> = models["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|model| model["id"].as_str().unwrap())
+        .collect();
+    assert!(ids.contains(&"~anthropic/claude-sonnet-latest"));
+    assert!(!ids.contains(&"~x-ai/grok-latest"));
+
+    let trial = token_with_billing(json!({
+        "entitlements": ["hyprnote_pro"],
+        "subscription_status": "trialing",
+        "trial_end": SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 86_400,
+    }));
+    let trial_models = app
+        .clone()
+        .oneshot(
+            Request::get("/llm/models")
+                .header(header::AUTHORIZATION, format!("Bearer {trial}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let trial_models: Value = serde_json::from_slice(&response_bytes(trial_models).await).unwrap();
+    let trial_ids: Vec<_> = trial_models["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|model| model["id"].as_str().unwrap())
+        .collect();
+    assert!(trial_ids.contains(&"google/gemini-4-hydrogen"));
+    assert!(!trial_ids.contains(&"google/gemini-4-neon"));
+    assert!(!trial_ids.contains(&"~anthropic/claude-opus-latest"));
+
+    let exhausted = app
+        .clone()
+        .oneshot(
+            Request::post("/llm/chat/completions")
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    r#"{"messages":[{"role":"user","content":"hi"}]}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(exhausted.status(), StatusCode::TOO_MANY_REQUESTS);
+
+    for (method, uri, expected) in [
+        (
+            Method::POST,
+            "/listen?provider=deepgram",
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            Method::POST,
+            "/listen?provider=hyprnote&callback=https://example.com",
+            StatusCode::BAD_REQUEST,
+        ),
+        (Method::GET, "/stt/status/pipeline", StatusCode::NOT_FOUND),
+        (
+            Method::POST,
+            "/stt/callback/deepgram/job",
+            StatusCode::NOT_FOUND,
+        ),
+        (Method::POST, "/search", StatusCode::NOT_FOUND),
+    ] {
+        let response = app.clone().oneshot(request(method, uri)).await.unwrap();
+        assert_eq!(response.status(), expected, "{uri}");
+        if expected == StatusCode::BAD_REQUEST {
+            let body: Value = serde_json::from_slice(&response_bytes(response).await).unwrap();
+            assert_eq!(body["error"], "unavailable_in_eu_region", "{uri}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn llm_routes_apply_the_callers_plan_and_shared_daily_budget() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
@@ -999,6 +1138,7 @@ async fn readiness_requires_the_expected_role_configuration_and_accepting_state(
         let gate = anlg_transcribe_proxy::SessionGate::new();
         let state = SubsystemHealthState {
             service,
+            region: Region::Us,
             integrations_configured: true,
             billing_configured: true,
             billing_webhooks: false,
@@ -1026,6 +1166,20 @@ async fn readiness_requires_the_expected_role_configuration_and_accepting_state(
             request_status(&app, Method::GET, "/health/ready/billing-unified").await,
             StatusCode::SERVICE_UNAVAILABLE
         );
+        assert_eq!(
+            request_status(&app, Method::GET, "/health/ready/eu-ai").await,
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+        if service == Service::Ai {
+            let eu = router(SubsystemHealthState {
+                region: Region::Eu,
+                ..state.clone()
+            });
+            assert_eq!(
+                request_status(&eu, Method::GET, "/health/ready/eu-ai").await,
+                StatusCode::OK
+            );
+        }
         let mut incomplete = state;
         match service {
             Service::Ai | Service::All => incomplete.transcription_configured = false,
