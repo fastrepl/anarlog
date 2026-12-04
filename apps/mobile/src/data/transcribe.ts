@@ -77,7 +77,7 @@ const setupFailures = new Map<string, TranscriptionSetupFailure>();
 const inflight = new Map<string, Promise<void>>();
 const automaticRetryBlocked = new Set<string>();
 // The main language each recording failed with on device. Automatic retries
-// skip it until the main language changes.
+// skip it while On device is the provider and that language is still selected.
 const onDeviceLanguageBlocks = new Map<string, string>();
 const listeners = new Set<() => void>();
 const MAX_RETAINED_FAILED_STATES = 100;
@@ -1109,6 +1109,10 @@ async function retryPendingPass(): Promise<void> {
       ([sessionId, language]) =>
         language === preferences.ai_language ? [sessionId] : [],
     );
+    const onDevice =
+      languageBlocked.length > 0 &&
+      (await resolveProvider("stt").catch(() => null))?.provider ===
+        ON_DEVICE_TRANSCRIPTION_PROVIDER;
     const rows = await execute<{ session_id: string }>(
       PENDING_TRANSCRIPTION_RETRY_SQL,
       [
@@ -1118,7 +1122,7 @@ async function retryPendingPass(): Promise<void> {
           ...attempted,
           ...automaticRetryBlocked,
           ...inflight.keys(),
-          ...languageBlocked,
+          ...(onDevice ? languageBlocked : []),
         ]),
       ],
     );

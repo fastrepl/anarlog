@@ -1108,6 +1108,40 @@ test("a retry requested while a pass runs scans again once that pass settles", a
   assert.equal(fixture.pending, false);
 });
 
+test("an on-device language block no longer holds back automatic retries once a cloud provider is chosen", async () => {
+  await grantAiDataSharingConsent(["stt:openai"]);
+  fixture.db = null;
+  fixture.files.clear();
+  fixture.sessionId = "on-device-language-then-cloud";
+  fixture.pending = true;
+  fixture.provider = onDeviceProvider;
+  let attempts = 0;
+  fixture.onDevice = {
+    available: true,
+    transcribe: async () => {
+      attempts++;
+      throw Object.assign(new Error("Unsupported"), {
+        code: "on_device_language_unsupported",
+      });
+    },
+  };
+  await transcribeSession(fixture.sessionId);
+  await retryPendingTranscriptions();
+  assert.equal(attempts, 1);
+
+  fixture.provider = {
+    provider: "openai",
+    model: "whisper-1",
+    apiKey: "synthetic-key",
+  };
+  fixture.responseBody = JSON.stringify({ text: "Transcribed in the cloud" });
+  const requests = fixture.requests;
+  await retryPendingTranscriptions();
+
+  assert.equal(fixture.requests, requests + 1);
+  assert.equal(fixture.pending, false);
+});
+
 test("a retry pass works through the whole backlog, and blocked recordings don't hold back the ones behind them", async (t) => {
   const { wavHeader } = await import("../audio/pcm-wav.ts");
   const db = new DatabaseSync(":memory:");
