@@ -26,7 +26,7 @@ export default async () => {
     },
   );
   const projectToken = requireEnvironmentVariable("VITE_POSTHOG_API_KEY");
-  const host = process.env.VITE_POSTHOG_HOST ?? "https://us.i.posthog.com";
+  const host = process.env.VITE_POSTHOG_HOST ?? "https://eu.i.posthog.com";
 
   const { data: reconciliation, error: reconciliationError } =
     await supabase.rpc("reconcile_account_analytics_events");
