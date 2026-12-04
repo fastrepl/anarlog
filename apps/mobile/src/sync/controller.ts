@@ -28,7 +28,7 @@ export type MobileSyncSnapshot = {
   lastSyncAtMs: number | null;
   errorMessage: string | null;
   consecutiveFailures: number;
-  verification: DeviceEnrollmentVerification | null;
+  verification: (DeviceEnrollmentVerification & { finishing: boolean }) | null;
 };
 
 export type MobileSyncSession = {
@@ -361,7 +361,10 @@ export class MobileSyncController {
       return;
     }
     approval.confirmed = true;
-    this.update({ ...this.snapshot, verification: { code, confirmed: true } });
+    this.update({
+      ...this.snapshot,
+      verification: { code, confirmed: true, finishing: false },
+    });
     if (this.lifecycle.state === "approval_pending") {
       this.startAttempt(
         this.lifecycle.activationOwner,
@@ -433,10 +436,18 @@ export class MobileSyncController {
 
   private setStartingStage(generation: number, stage: StartingStage): void {
     if (
-      this.lifecycle.state === "starting" &&
-      this.lifecycle.generation === generation
+      this.lifecycle.state !== "starting" ||
+      this.lifecycle.generation !== generation
     ) {
-      this.lifecycle.stage = stage;
+      return;
+    }
+    this.lifecycle.stage = stage;
+    // Cancellation stops here, so the code screen must stop offering it.
+    if (stage === "committing_enrollment" && this.snapshot.verification) {
+      this.update({
+        ...this.snapshot,
+        verification: { ...this.snapshot.verification, finishing: true },
+      });
     }
   }
 
@@ -881,7 +892,7 @@ export class MobileSyncController {
       ...initialSnapshot,
       phase: "approval_pending",
       accountUserId: session.accountUserId,
-      verification,
+      verification: verification && { ...verification, finishing: false },
     });
     if (this.approvalPollMs <= 0) return;
     this.retryTimer = this.timers.setTimeout(() => {

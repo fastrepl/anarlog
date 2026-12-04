@@ -107,19 +107,25 @@ export default function SyncSettings() {
             >
               {formatDeviceEnrollmentCode(verification.code)}
             </Text>
-            {!verification.confirmed && (
-              <Button
-                label="Codes match"
-                onPress={() =>
-                  confirmMobileSyncEnrollmentCode(verification.code)
-                }
-              />
+            {verification.finishing ? (
+              <Text>Finishing setup…</Text>
+            ) : (
+              <>
+                {!verification.confirmed && (
+                  <Button
+                    label="Codes match"
+                    onPress={() =>
+                      confirmMobileSyncEnrollmentCode(verification.code)
+                    }
+                  />
+                )}
+                <Button
+                  label="Cancel"
+                  variant="outlined"
+                  onPress={cancelMobileSyncEnrollment}
+                />
+              </>
             )}
-            <Button
-              label="Cancel"
-              variant="outlined"
-              onPress={cancelMobileSyncEnrollment}
-            />
           </>
         )}
         {showOptIn && cloudSyncEnabled && (
