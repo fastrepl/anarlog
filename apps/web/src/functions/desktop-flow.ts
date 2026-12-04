@@ -1,16 +1,12 @@
 import { z } from "zod";
 
+// Only the callback schemes current apps request. The desktop app still registers older
+// schemes so old links open it, but no supported build asks the web to call back on them.
 export const DESKTOP_SCHEMES = [
   "anarlog",
   "anarlog-staging",
   "anarlog-nightly",
   "anarlog-dev",
-  "hypr",
-  "hyprnote",
-  "hyprnote-staging",
-  "hyprnote-nightly",
-  "char",
-  "char-staging",
 ] as const;
 
 export const DEFAULT_DESKTOP_SCHEME = "anarlog";

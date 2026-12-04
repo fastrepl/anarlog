@@ -13,6 +13,7 @@ pub(crate) mod navigation;
 pub mod onboarding;
 mod pages;
 mod preferences_view;
+pub mod processing;
 mod profile;
 pub(crate) mod provider_catalog;
 mod provider_models;
