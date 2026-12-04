@@ -1371,8 +1371,8 @@ fn processing_choice(
     capture(cx, window, out, "processing-trial-started");
     click(cx, window, 455., 371.);
     capture(cx, window, out, "processing-choice");
-    // Keyboard only: Tab twice reaches the second choice and Enter picks it.
-    type_text(cx, window, &["tab", "tab"]);
+    // Keyboard only: Tab three times reaches the third choice and Enter picks it.
+    type_text(cx, window, &["tab", "tab", "tab"]);
     capture(cx, window, out, "processing-choice-keyboard");
     let enter = gpui::Keystroke::parse("enter").unwrap();
     cx.update_window(window.into(), |_, window, cx| {
