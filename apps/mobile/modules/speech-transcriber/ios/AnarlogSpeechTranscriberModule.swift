@@ -120,6 +120,11 @@ private final class ContinuedTranscription {
   func begin(_ job: String, cancel: @escaping () -> Void) {
     jobs[job] = (0, cancel)
     reportProgress()
+    // Submit while the app is still in the foreground. The resign-active
+    // observer can run before this job begins, and it retries a failed submit.
+    if #available(iOS 26.0, *), UIApplication.shared.applicationState != .background {
+      submit()
+    }
   }
 
   func update(_ job: String, fraction: Double) {
