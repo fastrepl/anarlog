@@ -1,0 +1,330 @@
+# Throwaway hosted-runner canary for the desktop E2E plan (FAS-175). Not for merge.
+# It answers which virtual-audio, TCC and accessibility recipes work on GitHub-hosted runners.
+# A head commit message with [probes-only] skips the app builds; [apps-only] skips the probes.
+name: E2E runner canary
+
+on:
+  push:
+    branches:
+      - test/e2e-runner-canary
+
+permissions:
+  contents: read
+
+jobs:
+  macos_probes:
+    if: ${{ !contains(github.event.head_commit.message, '[apps-only]') }}
+    name: macOS probes (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-26, xcode-27]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    env:
+      CANARY_RUNNER: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: S0 build the probe and the meeting-capture helper
+        continue-on-error: true
+        run: bash .github/e2e-canary/macos.sh build
+      - name: P1 SIP, OS and Xcode
+        continue-on-error: true
+        run: bash .github/e2e-canary/macos.sh info
+      - name: P2a TCC rows before any write
+        continue-on-error: true
+        run: bash .github/e2e-canary/macos.sh tcc_before
+      - name: P3 BlackHole and coreaudiod restart
+        continue-on-error: true
+        run: bash .github/e2e-canary/macos.sh blackhole
+      - name: P4a process tap without an AudioCapture row
+        continue-on-error: true
+        run: bash .github/e2e-canary/macos.sh tap "(no AudioCapture row yet)"
+      - name: P2b TCC insert and read-back
+        continue-on-error: true
+        run: bash .github/e2e-canary/macos.sh grant
+      - name: P2c grants take (preflight)
+        continue-on-error: true
+        run: bash .github/e2e-canary/macos.sh takes
+      - name: P2d microphone capture
+        continue-on-error: true
+        run: bash .github/e2e-canary/macos.sh mic
+      - name: P4b process tap with an AudioCapture row
+        continue-on-error: true
+        run: bash .github/e2e-canary/macos.sh tap "(after AudioCapture row)"
+      - name: P4c meeting-capture helper
+        continue-on-error: true
+        run: bash .github/e2e-canary/macos.sh helper
+      - name: P2e tccd log
+        continue-on-error: true
+        run: bash .github/e2e-canary/macos.sh tcc_log
+      - name: Summary
+        if: always()
+        run: source .github/e2e-canary/lib.sh && summarize
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: canary-macos-probes-${{ matrix.runner }}
+          path: ${{ runner.temp }}/canary
+          if-no-files-found: warn
+
+  linux_probes:
+    if: ${{ !contains(github.event.head_commit.message, '[apps-only]') }}
+    name: Linux probes (ubuntu-24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CANARY_RUNNER: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: P5a PipeWire by default
+        continue-on-error: true
+        run: bash .github/e2e-canary/linux.sh pipewire
+      - run: sudo apt-get update
+      - name: P5b PulseAudio null sink and remap source
+        continue-on-error: true
+        run: bash .github/e2e-canary/linux.sh pulse
+      - name: P5c module-pipe-source
+        continue-on-error: true
+        run: bash .github/e2e-canary/linux.sh pipe_source
+      - name: P5d ALSA through the pulse plugin
+        continue-on-error: true
+        run: bash .github/e2e-canary/linux.sh alsa
+      - name: P6 AT-SPI IsEnabled
+        continue-on-error: true
+        run: bash .github/e2e-canary/linux.sh atspi
+      - name: Summary
+        if: always()
+        run: source .github/e2e-canary/lib.sh && summarize
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: canary-linux-probes
+          path: ${{ runner.temp }}/canary
+          if-no-files-found: warn
+
+  windows_probes:
+    if: ${{ !contains(github.event.head_commit.message, '[apps-only]') }}
+    name: Windows probes (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      CANARY_RUNNER: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: false
+      - name: Python with sounddevice
+        run: |
+          venv="$(cygpath -u "$RUNNER_TEMP")/venv"
+          uv venv "$venv" --python 3.12
+          uv pip install --python "$venv/Scripts/python.exe" sounddevice
+          echo "XA11Y_PYTHON=$venv/Scripts/python.exe" >> "$GITHUB_ENV"
+      - name: W0 session and UIA root
+        continue-on-error: true
+        run: bash .github/e2e-canary/windows.sh session
+      - name: P7 Windows audio services and endpoints
+        continue-on-error: true
+        run: bash .github/e2e-canary/windows.sh audio
+      - name: P8 VB-CABLE (licence check only)
+        continue-on-error: true
+        run: bash .github/e2e-canary/windows.sh vbcable
+      - name: Summary
+        if: always()
+        run: source .github/e2e-canary/lib.sh && summarize
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: canary-windows-probes
+          path: ${{ runner.temp }}/canary
+          if-no-files-found: warn
+
+  # Same job id, prefix and env as desktop_ci's gpui_macos, so main's warm cache restores here.
+  gpui_macos:
+    if: ${{ !contains(github.event.head_commit.message, '[probes-only]') }}
+    name: Build desktop-gpui debug (macos-26)
+    runs-on: macos-26
+    timeout-minutes: 90
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    defaults:
+      run:
+        working-directory: apps/desktop-gpui
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - run: rustup show
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: apps/desktop-gpui
+          prefix-key: v0-gpui-macos
+          save-if: false
+      - run: cargo build --locked
+      - run: otool -L target/debug/desktop-gpui
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-gpui-macos-debug
+          path: apps/desktop-gpui/target/debug/desktop-gpui
+          if-no-files-found: error
+          retention-days: 3
+
+  macos_app:
+    needs: gpui_macos
+    name: App tree (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-26]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    env:
+      CANARY_RUNNER: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: desktop-gpui-macos-debug
+          path: ${{ runner.temp }}/app
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: false
+      - name: Python with xa11y
+        run: |
+          uv venv "$RUNNER_TEMP/venv" --python 3.12
+          uv pip install --python "$RUNNER_TEMP/venv/bin/python" xa11y
+          echo "XA11Y_PYTHON=$RUNNER_TEMP/venv/bin/python" >> "$GITHUB_ENV"
+          echo "XA11Y_PYTHON_REAL=$("$RUNNER_TEMP/venv/bin/python" -c 'import os, sys; print(os.path.realpath(sys.executable))')" >> "$GITHUB_ENV"
+      - name: P9 app launch and xa11y tree
+        continue-on-error: true
+        run: bash .github/e2e-canary/macos.sh app "$RUNNER_TEMP/app/desktop-gpui"
+      - name: Summary
+        if: always()
+        run: source .github/e2e-canary/lib.sh && summarize
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: canary-macos-app-${{ matrix.runner }}
+          path: ${{ runner.temp }}/canary
+          if-no-files-found: warn
+
+  # Same job id, prefix and env as desktop_ci's gpui_linux, so main's warm cache restores here.
+  gpui_linux:
+    if: ${{ !contains(github.event.head_commit.message, '[probes-only]') }}
+    name: Build desktop-gpui debug + app tree (ubuntu-24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CANARY_RUNNER: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: apps/desktop-gpui
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - working-directory: .
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang libclang-dev cmake ninja-build pkg-config \
+            libasound2-dev libudev-dev libpulse-dev libpipewire-0.3-dev libssl-dev \
+            libfontconfig1-dev libfreetype6-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libx11-dev libxcb1-dev libgtk-3-dev libayatana-appindicator3-dev libxdo-dev
+          sudo apt-get install -y --no-install-recommends xvfb fluxbox at-spi2-core dbus-x11 x11-utils \
+            imagemagick mesa-vulkan-drivers libvulkan1 vulkan-tools libgl1-mesa-dri libegl1
+      - run: rustup show
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: apps/desktop-gpui
+          prefix-key: v0-gpui-linux
+          save-if: false
+      - run: cargo build --locked
+        continue-on-error: true
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: false
+      - name: Python with xa11y
+        working-directory: .
+        run: |
+          uv venv "$RUNNER_TEMP/venv" --python 3.12
+          uv pip install --python "$RUNNER_TEMP/venv/bin/python" xa11y
+          echo "XA11Y_PYTHON=$RUNNER_TEMP/venv/bin/python" >> "$GITHUB_ENV"
+      - name: P9 app launch and xa11y tree
+        continue-on-error: true
+        working-directory: .
+        run: bash .github/e2e-canary/linux.sh app "$GITHUB_WORKSPACE/apps/desktop-gpui/target/debug/desktop-gpui"
+      - name: Summary
+        if: always()
+        working-directory: .
+        run: source .github/e2e-canary/lib.sh && summarize
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: canary-linux-app
+          path: ${{ runner.temp }}/canary
+          if-no-files-found: warn
+
+  # No CI job builds the app on Windows today; this mirrors desktop_cd's Windows toolchain steps.
+  windows_app:
+    if: ${{ !contains(github.event.head_commit.message, '[probes-only]') }}
+    name: Build desktop-gpui debug + app tree (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 150
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CANARY_RUNNER: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - working-directory: apps/desktop-gpui
+        run: rustup show
+      - working-directory: apps/desktop-gpui
+        run: cargo build --locked
+        continue-on-error: true
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: false
+      - name: Python with xa11y
+        run: |
+          venv="$(cygpath -u "$RUNNER_TEMP")/venv"
+          uv venv "$venv" --python 3.12
+          uv pip install --python "$venv/Scripts/python.exe" xa11y
+          echo "XA11Y_PYTHON=$venv/Scripts/python.exe" >> "$GITHUB_ENV"
+      - name: P9 app launch and xa11y tree
+        continue-on-error: true
+        run: bash .github/e2e-canary/windows.sh app "$(cygpath -u "$GITHUB_WORKSPACE")/apps/desktop-gpui/target/debug/desktop-gpui.exe"
+      - name: Summary
+        if: always()
+        run: source .github/e2e-canary/lib.sh && summarize
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: canary-windows-app
+          path: ${{ runner.temp }}/canary
+          if-no-files-found: warn

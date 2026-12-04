@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key>
+  <string>so.anarlog.e2e-canary-probe</string>
+  <key>CFBundleName</key>
+  <string>Anarlog E2E canary probe</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>The CI canary measures microphone capture from a virtual device.</string>
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>The CI canary measures a Core Audio process tap.</string>
+</dict>
+</plist>
