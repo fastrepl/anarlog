@@ -283,10 +283,17 @@ async fn mount_recap_access(server: &MockServer, expected_calls: u64) {
         .and(header("apikey", "service-role-key"))
         .and(header("authorization", "Bearer user-token"))
         .and(body_partial_json(json!({ "p_share_id": SHARE_ID })))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
-            { "email": "one@example.com" },
-            { "email": "two@example.com" }
-        ])))
+        .respond_with(|request: &wiremock::Request| {
+            let body = request.body_json::<Value>().unwrap();
+            let allowed = body["p_emails"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|email| *email == "one@example.com" || *email == "two@example.com")
+                .map(|email| json!({ "email": email }))
+                .collect::<Vec<_>>();
+            ResponseTemplate::new(200).set_body_json(allowed)
+        })
         .expect(expected_calls)
         .mount(server)
         .await;
@@ -407,6 +414,15 @@ async fn authorizes_and_sends_a_meeting_recap_to_each_recipient() {
     assert_eq!(sent_keys.len(), 2);
     assert_eq!(sent_keys[0], sent_keys[1]);
     assert_eq!(reserved_keys, sent_keys);
+    let checked_recipients = requests
+        .iter()
+        .filter(|request| request.url.path() == "/rest/v1/rpc/list_session_share_recap_recipients")
+        .map(|request| request.body_json::<Value>().unwrap()["p_emails"].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        checked_recipients,
+        vec![json!(["one@example.com", "two@example.com"]); 2]
+    );
     let first = |rpc: &str| {
         requests
             .iter()

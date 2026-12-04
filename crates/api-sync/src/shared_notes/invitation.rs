@@ -234,7 +234,7 @@ pub(super) async fn send_shared_note_recap_email(
         .ok_or(SyncError::RecapEmailUnavailable)?;
 
     let snapshot = read_published_snapshot_as_user(&state, &auth, &share_id).await?;
-    let allowed = list_recap_recipients_as_user(&state, &auth, &share_id).await?;
+    let allowed = list_recap_recipients_as_user(&state, &auth, &share_id, &recipients).await?;
     let has_access = |recipient: &str| {
         recipient.eq_ignore_ascii_case(owner_email)
             || allowed
@@ -502,11 +502,12 @@ struct PostgrestError {
     code: String,
 }
 
-/// Addresses the caller may email a recap to without inviting them first.
+/// The given addresses the caller may email a recap to without inviting them first.
 async fn list_recap_recipients_as_user(
     state: &SharedNotesState,
     auth: &AuthContext,
     share_id: &str,
+    recipients: &[String],
 ) -> Result<Vec<RecapRecipientRow>> {
     let mut response = state
         .client
@@ -516,8 +517,9 @@ async fn list_recap_recipients_as_user(
         ))
         .header("apikey", &state.config.supabase_service_role_key)
         .bearer_auth(&auth.token)
-        .json(&ListSessionShareAccessRequest {
+        .json(&ListRecapRecipientsRequest {
             p_share_id: share_id,
+            p_emails: recipients,
         })
         .send()
         .await
@@ -543,6 +545,12 @@ async fn list_recap_recipients_as_user(
         tracing::warn!(%error, "recap recipient response was invalid");
         SyncError::RecapEmailUnavailable
     })
+}
+
+#[derive(serde::Serialize)]
+struct ListRecapRecipientsRequest<'a> {
+    p_share_id: &'a str,
+    p_emails: &'a [String],
 }
 
 #[derive(serde::Deserialize)]

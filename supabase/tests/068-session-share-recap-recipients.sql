@@ -1,5 +1,5 @@
 begin;
-select plan(5);
+select plan(8);
 
 select tests.create_supabase_user('recap_owner', 'recap-owner@example.com');
 select tests.create_supabase_user('recap_admin', 'recap-admin@example.com');
@@ -77,15 +77,23 @@ cross join (values
 ) as invitation (email, expires_at, revoked_at)
 where state.name = 'share';
 
+create temporary table recap_recipients_input (emails text[] not null);
+grant all on recap_recipients_input to anon, authenticated, service_role;
+insert into recap_recipients_input values (array['pending@example.com', 'expired@example.com', 'revoked@example.com',
+      'recap-owner@example.com', ' Recap-Admin@example.com', 'recap-member@example.com',
+      'recap-granted@example.com', 'recap-revoked@example.com',
+      'recap-team-peer@example.com', 'recap-unconfirmed@example.com', 'stranger@example.com']);
+
 select tests.authenticate_as('recap_owner');
 
 select results_eq(
   $$select email from public.list_session_share_recap_recipients(
-    (select id from recap_recipients_state where name = 'share')
+    (select id from recap_recipients_state where name = 'share'),
+    (select emails from recap_recipients_input)
   ) order by email$$,
   $$values ('pending@example.com'), ('recap-admin@example.com'),
     ('recap-granted@example.com'), ('recap-owner@example.com')$$,
-  'A restricted note lists grants, pending invitations and confirmed share managers'
+  'A restricted note accepts grants, pending invitations and confirmed share managers'
 );
 
 select tests.authenticate_as_service_role();
@@ -99,34 +107,76 @@ select tests.authenticate_as('recap_admin');
 
 select results_eq(
   $$select email from public.list_session_share_recap_recipients(
-    (select id from recap_recipients_state where name = 'share')
+    (select id from recap_recipients_state where name = 'share'),
+    (select emails from recap_recipients_input)
+  ) order by email$$,
+  $$values ('pending@example.com'), ('recap-admin@example.com'),
+    ('recap-granted@example.com'), ('recap-owner@example.com')$$,
+  'Members of the workspace a note is shared with stay hidden from managers outside it'
+);
+
+select tests.authenticate_as_service_role();
+
+insert into public.workspace_memberships (workspace_id, user_id, role)
+select id, tests.get_supabase_uid('recap_admin'), 'member'
+from recap_recipients_state
+where name = 'team';
+
+select tests.authenticate_as('recap_admin');
+
+select results_eq(
+  $$select email from public.list_session_share_recap_recipients(
+    (select id from recap_recipients_state where name = 'share'),
+    (select emails from recap_recipients_input)
   ) order by email$$,
   $$values ('pending@example.com'), ('recap-admin@example.com'),
     ('recap-granted@example.com'), ('recap-owner@example.com'),
     ('recap-team-peer@example.com')$$,
-  'A note shared with a workspace also lists that workspace''s members'
+  'Managers in the workspace a note is shared with can email its members'
+);
+
+select throws_ok(
+  $$select email from public.list_session_share_recap_recipients(
+    (select id from recap_recipients_state where name = 'share'),
+    '{}'::text[]
+  ) order by email$$,
+  '22023',
+  'provide between 1 and 20 recipients',
+  'An empty address list is rejected'
+);
+
+select throws_ok(
+  $$select email from public.list_session_share_recap_recipients(
+    (select id from recap_recipients_state where name = 'share'),
+    array(select 'person' || n || '@example.com' from generate_series(1, 21) as n)
+  ) order by email$$,
+  '22023',
+  'provide between 1 and 20 recipients',
+  'More than 20 addresses are rejected'
 );
 
 select tests.authenticate_as('recap_member');
 
 select throws_ok(
-  $$select * from public.list_session_share_recap_recipients(
-    (select id from recap_recipients_state where name = 'share')
-  )$$,
+  $$select email from public.list_session_share_recap_recipients(
+    (select id from recap_recipients_state where name = 'share'),
+    (select emails from recap_recipients_input)
+  ) order by email$$,
   '42501',
   'session access operation not permitted',
-  'Only share managers can list recap recipients'
+  'Only share managers can check recap recipients'
 );
 
 select tests.clear_authentication();
 
 select throws_ok(
-  $$select * from public.list_session_share_recap_recipients(
-    (select id from recap_recipients_state where name = 'share')
-  )$$,
+  $$select email from public.list_session_share_recap_recipients(
+    (select id from recap_recipients_state where name = 'share'),
+    (select emails from recap_recipients_input)
+  ) order by email$$,
   '42501',
   null,
-  'Anonymous callers cannot list recap recipients'
+  'Anonymous callers cannot check recap recipients'
 );
 
 reset role;
@@ -134,7 +184,7 @@ reset role;
 select ok(
   not has_function_privilege(
     'anon',
-    'private.list_session_share_recap_recipients(uuid)',
+    'private.list_session_share_recap_recipients(uuid, text[])',
     'execute'
   ),
   'Anonymous callers cannot run the private function'
