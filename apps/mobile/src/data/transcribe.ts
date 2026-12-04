@@ -76,6 +76,9 @@ const states = new Map<string, TranscriptionState>();
 const setupFailures = new Map<string, TranscriptionSetupFailure>();
 const inflight = new Map<string, Promise<void>>();
 const automaticRetryBlocked = new Set<string>();
+// The main language each recording failed with on device. Automatic retries
+// skip it until the main language changes.
+const onDeviceLanguageBlocks = new Map<string, string>();
 const listeners = new Set<() => void>();
 const MAX_RETAINED_FAILED_STATES = 100;
 const transcriptionAdmission = new TranscriptionAdmission(2, 32);
@@ -479,7 +482,6 @@ function isPermanentTranscriptionFailure(error: unknown): boolean {
     "stt_response_too_large",
     "stt_live_only",
     "on_device_unavailable",
-    "on_device_language_unsupported",
   ].includes(errorCode(error));
 }
 
@@ -831,11 +833,14 @@ async function runTranscription(
       }
     }
     if (!recipient) {
+      const language = preferences.ai_language;
       payload = await transcribeOnDevice(
         uploadFile.uri,
-        preferences.ai_language,
+        language,
         sessionId,
       ).catch((error) => {
+        if (errorCode(error) === "on_device_language_unsupported")
+          onDeviceLanguageBlocks.set(sessionId, language);
         throw withTranscriptionStage(error, "request");
       });
     } else {
@@ -1001,6 +1006,7 @@ export function transcribeSession(
           entry_point: "mobile_audio",
         });
         automaticRetryBlocked.delete(sessionId);
+        onDeviceLanguageBlocks.delete(sessionId);
         clearStateSilently(sessionId);
       })
       .catch((error: unknown) => {
@@ -1074,17 +1080,23 @@ let pendingRetryPass: Promise<void> | null = null;
 export function retryPendingTranscriptions(): Promise<void> {
   if (pendingRetryPass) return pendingRetryPass;
 
-  const pass = execute<{ session_id: string }>(
-    PENDING_TRANSCRIPTION_RETRY_SQL,
-    [MAX_TRANSCRIPTION_AUDIO_BYTES, MAX_TRANSCRIPTION_AUDIO_BYTES],
-  )
-    .then((rows) =>
+  const pass = Promise.all([
+    execute<{ session_id: string }>(PENDING_TRANSCRIPTION_RETRY_SQL, [
+      MAX_TRANSCRIPTION_AUDIO_BYTES,
+      MAX_TRANSCRIPTION_AUDIO_BYTES,
+    ]),
+    readPreferences(),
+  ])
+    .then(([rows, preferences]) =>
       Promise.all(
         rows
           .map((row) => row.session_id)
           .filter(
             (sessionId) =>
-              !automaticRetryBlocked.has(sessionId) && !inflight.has(sessionId),
+              !automaticRetryBlocked.has(sessionId) &&
+              onDeviceLanguageBlocks.get(sessionId) !==
+                preferences.ai_language &&
+              !inflight.has(sessionId),
           )
           .map((sessionId) =>
             transcribeSession(sessionId, { automatic: true }),

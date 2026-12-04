@@ -130,7 +130,7 @@ const mocks = {
   "@/settings/preferences": `export async function readPreferences() {
     const f = globalThis.transcriptionRetryFixture;
     if (f.preferencesWait) await f.preferencesWait;
-    return {ai_language: 'en', spoken_languages: [], personalization_dictionary_terms: []};
+    return {ai_language: f.language ?? 'en', spoken_languages: [], personalization_dictionary_terms: []};
   }`,
   "@/lib/ids": `import {randomUUID} from 'node:crypto'; export const id = randomUUID; export const nowIso = () => new Date().toISOString();`,
   "@/lib/env": `export const env = {apiUrl: 'https://api.anarlog.test'};`,
@@ -957,7 +957,10 @@ test("on-device transcription stores Apple's words without AI consent or a netwo
   });
 });
 
-test("on-device setup failures explain themselves without error reports; only unsupported languages stop automatic retries", async () => {
+test("on-device setup failures explain themselves without error reports; an unsupported language stops automatic retries until it changes", async (t) => {
+  t.after(() => {
+    fixture.language = undefined;
+  });
   fixture.provider = {
     provider: "apple_speech",
     baseUrl: "",
@@ -984,6 +987,11 @@ test("on-device setup failures explain themselves without error reports; only un
   );
   await retryPendingOnDeviceTranscriptions();
   assert.equal(attempts, 1);
+  fixture.language = "ko";
+  await retryPendingOnDeviceTranscriptions();
+  assert.equal(attempts, 2);
+  await retryPendingOnDeviceTranscriptions();
+  assert.equal(attempts, 2);
 
   fixture.sessionId = "on-device-missing-model";
   fixture.onDevice.transcribe = attempt("on_device_assets_missing");
@@ -993,7 +1001,7 @@ test("on-device setup failures explain themselves without error reports; only un
     "on_device_assets_missing",
   );
   await retryPendingOnDeviceTranscriptions();
-  assert.equal(attempts, 3);
+  assert.equal(attempts, 4);
 
   fixture.sessionId = "on-device-unavailable";
   fixture.onDevice.available = false;
@@ -1002,7 +1010,7 @@ test("on-device setup failures explain themselves without error reports; only un
     getTranscriptionSetupFailure(fixture.sessionId),
     "on_device_unavailable",
   );
-  assert.equal(attempts, 3);
+  assert.equal(attempts, 4);
   assert.equal(fixture.pending, true);
   assert.equal(fixture.failures.length, failures);
 });
