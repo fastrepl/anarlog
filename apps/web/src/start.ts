@@ -2,14 +2,14 @@ import { createMiddleware, createStart } from "@tanstack/react-start";
 
 import { invalidAuthSearchResponse } from "./functions/auth-search";
 import { prepareDrivePickerHandoff } from "./lib/drive-picker";
-import { prepareNangoSessionHandoff } from "./lib/integration-handoff";
+import { prepareIntegrationRoutePrivacy } from "./lib/integration-handoff";
 import { prepareShareRoutePrivacy } from "./lib/share-route-privacy";
 import { trailingSlashMiddleware } from "./middleware/trailing-slash";
 import { workspaceShareHostMiddleware } from "./middleware/workspace-share-host";
 
 prepareDrivePickerHandoff();
 prepareShareRoutePrivacy();
-prepareNangoSessionHandoff();
+prepareIntegrationRoutePrivacy();
 
 export const startInstance = createStart(() => {
   return {

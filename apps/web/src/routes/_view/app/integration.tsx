@@ -1,15 +1,20 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
 
+import { signOutFn } from "@/functions/auth";
 import {
   DEFAULT_DESKTOP_SCHEME,
   flowSearchSchema,
 } from "@/functions/desktop-flow";
 import { useBilling } from "@/hooks/use-billing";
+import { captureOperationalError } from "@/lib/error-reporting";
 import { getIntegrationBillingGate } from "@/lib/integration-billing-gate";
-import { callbackPortSchema } from "@/lib/integration-desktop-return";
-import { useNangoSessionHandoffToken } from "@/lib/integration-handoff";
+import {
+  callbackPortSchema,
+  integrationStateSchema,
+} from "@/lib/integration-desktop-return";
+import { resetPrivateRouteAnalyticsIdentity } from "@/lib/private-route-analytics";
 
 import { IntegrationButton, IntegrationPageLayout } from "./-integration-ui";
 import { ConnectFlow } from "./-integrations-connect-flow";
@@ -22,7 +27,8 @@ const commonSearch = {
   connection_id: z.string().optional(),
   action: z.enum(["connect", "reconnect", "disconnect"]).default("connect"),
   return_to: z.string().optional(),
-  handoff: z.literal("nango").optional(),
+  state: integrationStateSchema,
+  account_id: z.string().optional(),
 };
 
 const validateSearch = flowSearchSchema(commonSearch);
@@ -139,48 +145,78 @@ export const Route = createFileRoute("/_view/app/integration")({
   }),
 });
 
+// Signs out and reloads, so the app route sends the visitor to sign in and back here.
+export function useSwitchAccount() {
+  return useMutation({
+    mutationFn: async () => {
+      const res = await signOutFn();
+      if (!res.success) {
+        throw new Error(res.message);
+      }
+    },
+    onSuccess: () => {
+      resetPrivateRouteAnalyticsIdentity();
+      window.location.reload();
+    },
+    onError: (error) => {
+      captureOperationalError(error, {
+        operation: "integration_switch_account",
+      });
+    },
+  });
+}
+
 function Component() {
   const search = Route.useSearch();
-  const isDesktopHandoff =
-    search.flow === "desktop" &&
-    search.handoff === "nango" &&
-    (search.action === "connect" || search.action === "reconnect");
+  const { user } = Route.useRouteContext();
 
-  if (isDesktopHandoff) {
-    return <DesktopHandoffConnect />;
+  if (!user) {
+    return null;
   }
 
-  return <BrowserAuthorizedIntegration />;
+  if (search.account_id !== undefined && search.account_id !== user.id) {
+    return <DesktopAccountMismatch email={user.email} />;
+  }
+
+  return <BrowserAuthorizedIntegration account={user} />;
 }
 
-function DesktopHandoffConnect() {
-  const desktopSessionToken = useNangoSessionHandoffToken();
+function DesktopAccountMismatch({ email }: { email: string }) {
+  const switchAccount = useSwitchAccount();
 
-  if (desktopSessionToken === undefined) {
-    return (
-      <IntegrationPageLayout>
-        <p className="text-neutral-500">Loading...</p>
-      </IntegrationPageLayout>
-    );
-  }
-
-  if (!desktopSessionToken) {
-    return (
-      <IntegrationPageLayout>
-        <div className="flex flex-col gap-4">
-          <p className="text-neutral-600">
-            This connection link is invalid or expired. Return to Anarlog and
-            try again.
+  return (
+    <IntegrationPageLayout>
+      <div className="flex flex-col gap-3">
+        <h1 className="font-sans text-3xl tracking-tight text-stone-700">
+          Use your desktop account
+        </h1>
+        <p className="text-neutral-600">
+          You’re signed in as {email}, but the Anarlog desktop app uses a
+          different account. Sign in with that account to continue.
+        </p>
+      </div>
+      <div className="flex flex-col gap-3">
+        <IntegrationButton
+          disabled={switchAccount.isPending}
+          onClick={() => switchAccount.mutate()}
+        >
+          Sign in with a different account
+        </IntegrationButton>
+        {switchAccount.isError && (
+          <p className="text-sm text-red-600">
+            Could not sign out. Please try again.
           </p>
-        </div>
-      </IntegrationPageLayout>
-    );
-  }
-
-  return <ConnectFlow sessionToken={desktopSessionToken} />;
+        )}
+      </div>
+    </IntegrationPageLayout>
+  );
 }
 
-function BrowserAuthorizedIntegration() {
+function BrowserAuthorizedIntegration({
+  account,
+}: {
+  account: { id: string; email: string };
+}) {
   const search = Route.useSearch();
   const billing = useBilling();
   const billingVerification = useQuery({
@@ -245,5 +281,5 @@ function BrowserAuthorizedIntegration() {
     );
   }
 
-  return <ConnectFlow />;
+  return <ConnectFlow account={account} />;
 }

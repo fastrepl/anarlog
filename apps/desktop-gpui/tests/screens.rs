@@ -120,6 +120,10 @@ fn main() {
         processing_choice(&mut cx, window, &runtime, &out);
         return;
     }
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("teams") {
+        teams_and_sync(&mut cx, window, &out);
+        return;
+    }
 
     capture(&mut cx, window, &out, "main");
     // The open-note dialog before any note was opened: fresh, filtered, and without a match.
@@ -3629,6 +3633,29 @@ fn teams_and_sync(
         }
         capture(cx, window, out, &format!("settings-team-{name}"));
     }
+    // Verifying an email domain shows the DNS TXT record to publish, then its verified state.
+    let verify = format!("POST /subscription/workspaces/{northwind}/domains/verify");
+    let claim = |status: &str| {
+        serde_json::json!({"domain": "northwind.example", "status": status,
+            "txt_record_name": "_anarlog-challenge.northwind.example",
+            "txt_record_value": "anarlog-domain-verification=3f9c2a7d41e85b06c1d7e2a9b4f60c38"})
+    };
+    fake.set(&verify, claim("unverified"));
+    team(cx);
+    scroll_content(cx, window, -TEAMS_DOMAIN.0);
+    click(cx, window, TEAMS_DOMAIN.1.0, TEAMS_DOMAIN.1.1);
+    type_text(
+        cx,
+        window,
+        &[
+            "n", "o", "r", "t", "h", "w", "i", "n", "d", ".", "e", "x", "a", "m", "p", "l", "e",
+        ],
+    );
+    click(cx, window, TEAMS_DOMAIN.2.0, TEAMS_DOMAIN.2.1);
+    capture(cx, window, out, "settings-team-domain-record");
+    fake.set(&verify, claim("verified"));
+    click(cx, window, TEAMS_DOMAIN.2.0, TEAMS_DOMAIN.2.1);
+    capture(cx, window, out, "settings-team-domain-verified");
 
     // Another workspace where the viewer is a member: read-only roles and Leave.
     team(cx);
@@ -3710,6 +3737,8 @@ const TEAMS_CLICKS: [(&str, f32, Point, Option<Point>); 6] = [
     ("cancel-invitation", 560., (853., 232.), Some((773., 304.))),
 ];
 const TEAMS_CONTOSO_TAB: Point = (435., 110.);
+/// Scroll, then the email domain field and its Verify domain button.
+const TEAMS_DOMAIN: (f32, Point, Point) = (1120., (387., 165.), (281., 205.));
 /// Sync interactions from the synced page: capture name and click.
 const SYNC_CLICKS: [(&str, Point); 3] = [
     ("log", (550., 227.)),

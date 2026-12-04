@@ -18,6 +18,7 @@ import {
   validateProviderConfig,
   normalizeTranscriptionResponse,
   providersFor,
+  isBuiltInProvider,
   isSubscriptionProvider,
 } from "./providers-model.ts";
 
@@ -95,6 +96,7 @@ const modules = {
     removeItem: async key => { globalThis.mobileSettingsFixture.storage.delete(key); }
   };`,
   "expo-constants": `export default {expoConfig: {version: 'test'}};`,
+  "../../modules/speech-transcriber": `export default { isAvailable: () => globalThis.mobileSettingsFixture.onDeviceAvailable === true };`,
   "expo-crypto": `export { randomUUID } from 'node:crypto';`,
   "react-native": `export const Platform = {OS: 'ios'}; export const AppState = { currentState: 'active', addEventListener: () => ({ remove() {} }) };`,
   "@sentry/react-native": `const state = globalThis.mobileSettingsFixture.sentry;
@@ -1238,6 +1240,62 @@ test("active trials use hosted models; expired trials cannot send STT or summary
   );
 });
 
+test("accounts without Pro transcribe on a capable iPhone for free; Pro keeps Anarlog unless it picks On device", async (t) => {
+  t.after(() => {
+    fixture.onDeviceAvailable = false;
+  });
+  const onDevice = {
+    provider: "apple_speech",
+    baseUrl: "",
+    model: "apple-speech",
+    apiKey: "",
+  };
+  const expired = {
+    subscription_status: "trialing",
+    trial_end: Date.now() / 1000 - 1,
+    entitlements: ["hyprnote_pro"],
+  };
+  signedInWith(expired);
+  await assert.rejects(
+    resolveProvider("stt"),
+    /active Pro trial or subscription/,
+  );
+
+  fixture.onDeviceAvailable = true;
+  assert.deepEqual(await resolveProvider("stt"), onDevice);
+  await assert.rejects(
+    resolveProvider("llm"),
+    /active Pro trial or subscription/,
+  );
+  Platform.OS = "android";
+  await assert.rejects(
+    resolveProvider("stt"),
+    /active Pro trial or subscription/,
+  );
+  Platform.OS = "ios";
+
+  signedInWith({
+    subscription_status: "active",
+    entitlements: ["hyprnote_pro"],
+  });
+  assert.equal((await resolveProvider("stt")).provider, "anarlog");
+  await saveProviderConfig(
+    "account-a",
+    "stt",
+    defaultProviderConfig("stt", "apple_speech"),
+  );
+  assert.deepEqual(await resolveProvider("stt"), onDevice);
+  assert.equal(fixture.keys.size, 0);
+  assert.equal(fixture.requests.length, 0);
+
+  signedInWith(expired);
+  assert.deepEqual(await resolveProvider("stt"), onDevice);
+  fixture.onDeviceAvailable = false;
+  await assert.rejects(resolveProvider("stt"), {
+    code: "on_device_unavailable",
+  });
+});
+
 test("expired trial users can keep using their own transcription and summary keys", async () => {
   createNote();
   signedInWith({
@@ -1627,7 +1685,7 @@ test("first-run usage data opt-out stops analytics and error reports in one writ
 test("every provider keeps its key on this device and restores its own setup", async () => {
   for (const kind of ["stt", "llm"]) {
     for (const definition of providersFor(kind).filter(
-      ({ id }) => id !== "anarlog" && !isSubscriptionProvider(id),
+      ({ id }) => !isBuiltInProvider(id) && !isSubscriptionProvider(id),
     )) {
       const tag = `${kind}/${definition.id}`;
       fixture.db.exec("DELETE FROM app_settings");

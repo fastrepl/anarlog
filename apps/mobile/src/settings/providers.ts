@@ -9,11 +9,15 @@ import {
   ProRequiredError,
 } from "@/auth/billing";
 import { supabase } from "@/auth/client";
+import { isOnDeviceTranscriptionAvailable } from "@/data/on-device-transcription";
 import { execute, executeTransaction } from "@/db";
 
 import {
+  activeTranscriptionConfig,
   defaultProviderConfig,
+  isBuiltInProvider,
   isOAuthSubscriptionProvider,
+  ON_DEVICE_TRANSCRIPTION_PROVIDER,
   providerStorageKey,
   validateProviderApiKey,
   validateProviderConfig,
@@ -50,7 +54,7 @@ export async function readProviderKey(
   kind: ProviderKind,
   provider: string,
 ): Promise<string | null> {
-  if (provider === "anarlog") return null;
+  if (isBuiltInProvider(provider)) return null;
   return SecureStore.getItemAsync(
     providerStorageKey(accountId, kind, provider),
     secureOptions,
@@ -187,7 +191,7 @@ async function persistProviderConfig(
     : validateProviderConfig(kind, config);
   if (isOAuthSubscriptionProvider(normalized.provider)) {
     await resolveSubscriptionCredential(accountId, normalized.provider);
-  } else if (normalized.provider !== "anarlog") {
+  } else if (!isBuiltInProvider(normalized.provider)) {
     const key = validateProviderApiKey(
       apiKey?.trim() ||
         (await readProviderKey(accountId, kind, normalized.provider)) ||
@@ -256,7 +260,29 @@ export async function resolveProvider(kind: ProviderKind) {
   const auth = await supabase?.auth?.getSession();
   if (auth?.error) throw new Error("Sign in again to continue.");
   const session = auth?.data.session;
-  const config = await readProviderConfig(session?.user.id ?? null, kind);
+  const saved = await readProviderConfig(session?.user.id ?? null, kind);
+  const hasPro = Boolean(
+    saved.provider === "anarlog" &&
+    session?.access_token &&
+    deriveBillingInfo(decodeJwtPayload(session.access_token)).isPro,
+  );
+  const config =
+    kind === "stt"
+      ? activeTranscriptionConfig(saved, {
+          canUseAnarlog: hasPro || !supabase,
+          onDeviceAvailable: isOnDeviceTranscriptionAvailable(),
+        })
+      : saved;
+  if (config.provider === ON_DEVICE_TRANSCRIPTION_PROVIDER) {
+    if (!isOnDeviceTranscriptionAvailable())
+      throw Object.assign(
+        new Error(
+          "On-device transcription isn't available on this device. Choose another transcription provider in Settings.",
+        ),
+        { code: "on_device_unavailable" },
+      );
+    return { ...config, apiKey: "" };
+  }
   if (isOAuthSubscriptionProvider(config.provider)) {
     const credential = await resolveSubscriptionCredential(
       session?.user.id ?? null,
@@ -270,8 +296,7 @@ export async function resolveProvider(kind: ProviderKind) {
   }
   if (config.provider === "anarlog") {
     if (session?.access_token) {
-      if (!deriveBillingInfo(decodeJwtPayload(session.access_token)).isPro)
-        throw new ProRequiredError();
+      if (!hasPro) throw new ProRequiredError();
       return { ...config, apiKey: session.access_token };
     }
     if (!supabase) return { ...config, apiKey: "" };
