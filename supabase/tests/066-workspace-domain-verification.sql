@@ -1,5 +1,5 @@
 begin;
-select plan(25);
+select plan(27);
 
 select tests.create_supabase_user('domain_owner', 'owner@acme.test');
 select tests.create_supabase_user('domain_rival', 'owner@rival.test');
@@ -382,6 +382,32 @@ select throws_ok(
   'P0002',
   'scim user not found',
   'SCIM cannot deprovision an account outside the directory by id'
+);
+
+select throws_ok(
+  $$
+    select * from public.scim_apply_user_id(
+      'scim-token-wrong-0123456789abcdef0123456789',
+      tests.get_supabase_uid('domain_outsider'),
+      false
+    )
+  $$,
+  '42501',
+  'invalid scim token',
+  'An invalid SCIM token is rejected for an existing account id'
+);
+
+select throws_ok(
+  $$
+    select * from public.scim_apply_user_id(
+      'scim-token-wrong-0123456789abcdef0123456789',
+      '00000000-0000-4000-8000-00000000dead',
+      false
+    )
+  $$,
+  '42501',
+  'invalid scim token',
+  'An invalid SCIM token is rejected the same way for an unknown id'
 );
 
 select lives_ok(

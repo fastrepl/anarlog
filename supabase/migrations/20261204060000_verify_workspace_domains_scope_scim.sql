@@ -642,4 +642,34 @@ BEGIN
 END;
 $$;
 
+-- The token is checked before the account, so callers without a valid token
+-- get the same answer for every id.
+CREATE OR REPLACE FUNCTION public.scim_apply_user_id(
+  p_token text,
+  p_user_id uuid,
+  p_active boolean
+)
+RETURNS TABLE (
+  user_id uuid,
+  workspace_id uuid,
+  active boolean
+)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_email text;
+BEGIN
+  SELECT users.email
+  INTO v_email
+  FROM auth.users AS users
+  WHERE users.id = p_user_id;
+
+  RETURN QUERY
+  SELECT applied.user_id, applied.workspace_id, applied.active
+  FROM public.scim_apply_user(p_token, v_email, p_active) AS applied;
+END;
+$$;
+
 COMMIT;
