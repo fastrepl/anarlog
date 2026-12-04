@@ -281,11 +281,7 @@ impl CloudServices {
 
     pub fn handle_deep_link(&self, url: Url) -> BoxFuture<'static, Result<Identity>> {
         let this = self.clone();
-        // The sign-in page's IP country, from its host's geo header (FAS-78).
-        let country = url
-            .query_pairs()
-            .find(|(key, _)| key == "country")
-            .map(|(_, value)| value.into_owned());
+        let country = crate::product::processing::sign_in_country(&url);
         Box::pin(async move {
             let runtime = this.runtime.clone();
             let identity = this

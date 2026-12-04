@@ -139,6 +139,20 @@ pub struct Ask(pub Option<Question>);
 
 impl gpui::Global for Ask {}
 
+/// Whether this session's latest sign-in came from an EU IP country. It is set before the
+/// sign-in completes, so a plan that loads first cannot pin Anarlog Cloud (US) for the account.
+#[derive(Clone, Copy, Default)]
+pub struct SignedInFromEu(pub bool);
+
+impl gpui::Global for SignedInFromEu {}
+
+/// The sign-in page's IP country, carried on the desktop auth link.
+pub fn sign_in_country(url: &url::Url) -> Option<String> {
+    url.query_pairs()
+        .find(|(key, _)| key == "country")
+        .map(|(_, value)| value.into_owned())
+}
+
 fn key(account: &str) -> String {
     format!("processing_region:{account}")
 }

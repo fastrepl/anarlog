@@ -35,7 +35,7 @@ impl gpui::Global for ProviderServices {}
 /// hosted model and a missing or unusable language model becomes Anarlog's "Auto". The
 /// choices are saved, so meetings, summaries, chat and the provider notices all use them.
 /// An EU account (FAS-78) is asked where its meetings are processed instead; `os_in_eu` is
-/// this computer's region signal.
+/// this computer's region signal, and a sign-in from an EU IP country counts too.
 pub fn configure_when_paid(
     services: ProviderServices,
     os_in_eu: bool,
@@ -51,7 +51,11 @@ pub fn configure_when_paid(
                 .try_global::<super::account::Account>()
                 .and_then(|account| account.user.clone())
         {
-            configure(services.clone(), user.id, os_in_eu, cx);
+            let in_eu = os_in_eu
+                || cx
+                    .try_global::<super::processing::SignedInFromEu>()
+                    .is_some_and(|signed_in| signed_in.0);
+            configure(services.clone(), user.id, in_eu, cx);
         }
         paid = now;
     };
@@ -5001,6 +5005,26 @@ mod tests {
         assert!(matches!(answer(ProcessingRegion::Us), Paid::Done));
         assert_eq!(fixture.setting("current_stt_provider").unwrap(), "anarlog");
         assert_eq!(fixture.setting("current_llm_provider").unwrap(), "anarlog");
+        fixture.shutdown();
+    }
+
+    /// The plan can load before the sign-in pins the account's EU region. The sign-in country
+    /// still keeps the paid defaults from switching it to Anarlog Cloud (US).
+    #[gpui::test]
+    fn an_eu_sign_in_is_asked_even_when_the_plan_loads_before_its_region_is_pinned(
+        cx: &mut TestAppContext,
+    ) {
+        let fixture = fixture(cx);
+        let services = fixture.services.clone();
+        cx.update(|cx| cx.set_global(super::super::processing::SignedInFromEu(true)));
+        let _watch = cx.update(|cx| configure_when_paid(services, false, cx));
+        set_paid(cx);
+        assert_eq!(
+            asked(cx).map(|question| question.account).as_deref(),
+            Some("user")
+        );
+        assert_eq!(fixture.setting("current_stt_provider"), None);
+        assert_eq!(fixture.setting("current_llm_provider"), None);
         fixture.shutdown();
     }
 

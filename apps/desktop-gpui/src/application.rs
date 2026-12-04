@@ -819,7 +819,15 @@ impl ApplicationView {
                             let billing =
                                 matches!(link, desktop_runtime::deeplink::DeepLink::BillingRefresh);
                             let result = match url::Url::parse(&raw) {
-                                Ok(url) if is_auth => cloud.handle_deep_link(url).await.map(|_| ()),
+                                Ok(url) if is_auth => {
+                                    use crate::product::processing;
+                                    let in_eu = processing::sign_in_country(&url)
+                                        .is_some_and(|country| processing::is_eu_country(&country));
+                                    cx.update(|cx| {
+                                        cx.set_global(processing::SignedInFromEu(in_eu))
+                                    });
+                                    cloud.handle_deep_link(url).await.map(|_| ())
+                                }
                                 Ok(_) => cloud.refresh(billing).await,
                                 Err(_) => Err(ServiceError::Failed("Invalid deep link".into())),
                             };
