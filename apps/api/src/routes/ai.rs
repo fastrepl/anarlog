@@ -2,6 +2,7 @@ use crate::{PAID_ENTITLEMENTS, proxy, rate_limit};
 use crate::{
     auth::{self, AuthState},
     env::RuntimeConfig,
+    service::Region,
 };
 use axum::{
     Router,
@@ -61,15 +62,19 @@ pub(crate) fn build_ai_routes(
     analytics: Arc<anlg_analytics::AnalyticsClient>,
     llm_rate_limit: rate_limit::RateLimitState,
 ) -> Router {
-    let llm_config =
+    let mut llm_config =
         anlg_llm_proxy::LlmProxyConfig::new(env.llm.as_ref().expect("AI configuration resolved"))
             .with_analytics(analytics.clone());
-    let stt_config = anlg_transcribe_proxy::SttProxyConfig::new(
+    let mut stt_config = anlg_transcribe_proxy::SttProxyConfig::new(
         env.stt.as_ref().expect("AI configuration resolved"),
         &env.supabase,
     )
     .with_anarlog_routing(anlg_transcribe_proxy::AnarlogRoutingConfig::default())
     .with_analytics(analytics.clone());
+    if env.anarlog_region == Region::Eu {
+        llm_config = llm_config.with_eu_residency();
+        stt_config = stt_config.with_eu_residency();
+    }
 
     let stt_rate_limit = rate_limit::RateLimitState::builder()
         .pro(
