@@ -79,7 +79,8 @@ pub(crate) async fn connect_with_retry(
             ..
         } = e
         {
-            Some(std::time::Duration::from_secs(*secs))
+            // Retry-After may replace a scheduled delay, but never adds an attempt past the limit.
+            dur.map(|_| std::time::Duration::from_secs(*secs))
         } else {
             dur
         }
