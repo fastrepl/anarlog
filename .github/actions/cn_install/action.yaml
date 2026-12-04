@@ -81,6 +81,8 @@ runs:
             --location \
             --proto "=https" \
             --proto-redir "=https" \
+            --retry 5 \
+            --retry-delay 10 \
             --show-error \
             --silent \
             --tlsv1.2 \
