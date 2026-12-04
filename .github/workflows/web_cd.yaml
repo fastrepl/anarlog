@@ -38,6 +38,8 @@ jobs:
 
   deploy:
     needs: compute-version
+    if: github.ref == 'refs/heads/main'
+    environment: production
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
