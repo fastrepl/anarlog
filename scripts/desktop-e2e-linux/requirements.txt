@@ -1,0 +1,3 @@
+# The accessibility client the journey drives the app with. --require-hashes pins the exact wheel.
+xa11y==0.16.2 \
+    --hash=sha256:b58af776b3db15223ae8587be4eba6d179e1e501aa843055aa44b17e3d4fb862

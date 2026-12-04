@@ -29,7 +29,9 @@ mod transport;
 pub mod view;
 pub use review::{ConflictDecision, ConflictReview};
 pub use secrets::{ChannelStore, SecretNames};
-pub use sharing::ShareCommand;
+pub use sharing::{
+    EMAIL_QUOTA_EXCEEDED, RECAP_INVITE_FAILED, RECAP_RECIPIENT_NOT_INVITED, ShareCommand,
+};
 
 use std::{path::PathBuf, sync::Arc};
 
@@ -912,6 +914,11 @@ impl Core {
             let _ =
                 shared_attachments::clear_preview_attachment_scopes(&self.download_control, &paths)
                     .await;
+            if let Some(account) = self.auth.identity().account_id {
+                let recovery = *action == Action::SignOut
+                    && optional_field(&mutation, "remove_recovery_key") == Some("true");
+                self.auth.remove_device_keys(&account, recovery).await?;
+            }
             self.auth.sign_out().await?;
             return Ok(Outcome::IdentityChanged(Scope::default()));
         }

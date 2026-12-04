@@ -1,0 +1,66 @@
+# Nightly OS-level journey on Linux: the debug desktop app records a meeting under Xvfb, driven
+# through its accessibility tree, against local fake transcription and language-model providers.
+# It is informational and gates nothing.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 18 * * *"
+  pull_request:
+    paths:
+      - .github/workflows/desktop_e2e_linux.yaml
+      - scripts/desktop-e2e-linux/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  recording_journey:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y clang libclang-dev cmake ninja-build pkg-config \
+            libasound2-dev libudev-dev libpulse-dev libpipewire-0.3-dev libssl-dev \
+            libfontconfig1-dev libfreetype6-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libx11-dev libxcb1-dev libgtk-3-dev libayatana-appindicator3-dev libxdo-dev \
+            xvfb x11-utils fluxbox dbus-daemon at-spi2-core gnome-keyring \
+            pulseaudio pulseaudio-utils libasound2-plugins libegl-mesa0 libgl1-mesa-dri \
+            ffmpeg imagemagick python3-venv
+      - working-directory: apps/desktop-gpui
+        run: rustup show
+      # Restores desktop_ci's gpui_linux cache when main still has one, and never saves, so this
+      # lane can't evict it. Without that cache the build takes about 25 minutes.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: apps/desktop-gpui
+          prefix-key: v0-gpui-linux
+          shared-key: gpui_linux
+          save-if: false
+      - working-directory: apps/desktop-gpui
+        run: cargo build --locked
+      - run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --require-hashes -r scripts/desktop-e2e-linux/requirements.txt
+      - run: |
+          scripts/desktop-e2e-linux/session.sh "$RUNNER_TEMP/e2e" \
+            "$RUNNER_TEMP/venv/bin/python" scripts/desktop-e2e-linux/journey.py \
+            --app apps/desktop-gpui/target/debug/desktop-gpui \
+            --fixture crates/data/src/english_10 \
+            --out "$RUNNER_TEMP/e2e"
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-e2e-linux
+          path: ${{ runner.temp }}/e2e
+          retention-days: 14
