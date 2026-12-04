@@ -92,7 +92,10 @@ jobs:
         run: python3 -m unittest discover -s apps/desktop-gpui/packaging
       - run: cargo test --locked --workspace
       - run: cargo clippy --locked --workspace --all-targets --no-deps -- -D warnings
-      - run: cargo build --locked
+      # cargo test already links the real app binary, which the package's integration tests need,
+      # but with dev-dependency features on (gpui test-support, hyper full). Check the shipping
+      # feature set without compiling the app a second time.
+      - run: cargo check --locked
 
   gpui_linux:
     if: ${{ !startsWith(github.head_ref || '', 'blog/') }}
