@@ -299,7 +299,10 @@ async fn canonical_context_http_stream_and_tool_approval_persist() {
     let context = super::ai::ToolContext {
         call_id: "call-memo".into(),
         session: Some(fixture.session.0.to_string()),
-        review: Some(Arc::new(move |id| reviews.lock().unwrap().push(id))),
+        review: Some(Arc::new(move |id| {
+            reviews.lock().unwrap().push(id);
+            true
+        })),
         ..Default::default()
     };
     let execute = super::tools::executor(fixture.runtime.clone(), views.approvals.clone(), None);

@@ -41,6 +41,9 @@ anlg-audio-utils = { workspace = true }
 anlg-data = { workspace = true }
 anlg-resampler = { workspace = true }
 hound = { workspace = true }
+realfft = { workspace = true }
 rodio = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
 serial_test = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }

@@ -732,9 +732,7 @@ impl ChatView {
                 .map(|reference| reference.id.clone())
                 .collect(),
             pro: crate::product::account::is_pro(cx),
-            review: Some(Arc::new(move |id| {
-                let _ = reviews.unbounded_send(id);
-            })),
+            review: Some(Arc::new(move |id| reviews.unbounded_send(id).is_ok())),
             user_metadata_json: Some(store::user_metadata_json(&user.refs)),
         }
     }

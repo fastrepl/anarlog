@@ -161,8 +161,9 @@ impl MeetingTool {
     }
 }
 
-/// Opens the review tab for a pending edit, like shipping's `openEditTab`.
-pub type ReviewOpener = Arc<dyn Fn(Arc<str>) + Send + Sync>;
+/// Opens the review tab for a pending edit, like shipping's `openEditTab`. Returns false when
+/// the review can't open, for example after its chat window closed.
+pub type ReviewOpener = Arc<dyn Fn(Arc<str>) -> bool + Send + Sync>;
 
 /// What shipping's tools read from the chat at call time: the tool call (a proposal's id),
 /// the note attached to the message, the shown summary, mentioned folders, Pro access, and

@@ -286,6 +286,20 @@ pub fn remember(session: SessionId, share: Option<ManagedShare>, cx: &mut App) {
     };
 }
 
+/// Recap recipients the API won't email yet: neither the owner nor one of the addresses
+/// `list_session_share_recap_recipients` returns. Emailing the notes invites them as viewers
+/// first.
+pub fn recap_invitees(recipients: &[String], owner: &str, eligible: &[String]) -> Vec<String> {
+    recipients
+        .iter()
+        .filter(|recipient| {
+            let same = |email: &str| email.trim().eq_ignore_ascii_case(recipient.trim());
+            !same(owner) && !eligible.iter().any(|email| same(email))
+        })
+        .cloned()
+        .collect()
+}
+
 /// `isInviteEmail`: `^[^\s@]+@[^\s@]+\.[^\s@]+$`, at most 320 characters, no control characters.
 pub fn is_invite_email(value: &str) -> bool {
     let value = value.trim();
