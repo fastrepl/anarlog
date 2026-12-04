@@ -132,6 +132,9 @@ pub struct SharePopover {
     /// The part of a looked-up selection a recap reaches without an invitation. `None` until an
     /// answer lands, or when the API doesn't say, so nobody is named as getting access.
     recap_recipients: Option<Arc<[String]>>,
+    /// The answer for `recap_lookup` has landed; Send waits for it so the line under the picker
+    /// names everyone Send invites.
+    recap_answered: bool,
     paywall_viewed: bool,
     areas: Areas,
     focus: FocusHandle,
@@ -208,6 +211,7 @@ impl SharePopover {
             optimistic: None,
             recap_lookup: None,
             recap_recipients: None,
+            recap_answered: false,
             paywall_viewed: false,
             areas: Areas::default(),
             focus,
@@ -402,6 +406,7 @@ impl SharePopover {
     /// selection that has since changed is dropped.
     fn look_up_recap_recipients(&mut self, selected: Vec<String>, cx: &mut Context<Self>) {
         self.recap_lookup = Some(selected.clone());
+        self.recap_answered = false;
         let account = account::current(cx);
         let Some(cloud) = cx
             .try_global::<SharingCloud>()
@@ -409,6 +414,7 @@ impl SharePopover {
             .filter(|_| account.signed_in())
         else {
             self.recap_recipients = None;
+            self.recap_answered = true;
             return;
         };
         let scope = Scope {
@@ -425,6 +431,7 @@ impl SharePopover {
             let _ = this.update(cx, |this, cx| {
                 if this.recap_lookup.as_ref() == Some(&selected) {
                     this.recap_recipients = result.ok().flatten().map(Arc::from);
+                    this.recap_answered = true;
                     cx.notify();
                 }
             });
@@ -551,6 +558,8 @@ impl SharePopover {
                     let _ = this.update(cx, |this, cx| {
                         this.pending = None;
                         this.optimistic = None;
+                        this.recap_lookup = None;
+                        this.recap_recipients = None;
                         match result {
                             Ok(refreshed) => {
                                 if let ShareCommand::Invite(emails) = &cloud_command {
@@ -1325,6 +1334,7 @@ impl SharePopover {
                 &typed,
                 &self.invite,
                 disabled,
+                true,
                 pending,
                 "Invite",
                 colors,
@@ -1486,6 +1496,7 @@ impl SharePopover {
         typed: &str,
         invite: &Invite,
         disabled: bool,
+        ready: bool,
         pending: bool,
         label: &'static str,
         colors: Theme,
@@ -1493,7 +1504,7 @@ impl SharePopover {
         cx: &App,
     ) -> impl IntoElement {
         let emails = invite.emails(typed);
-        let enabled = !disabled && invite.can_submit(typed);
+        let enabled = !disabled && ready && invite.can_submit(typed);
         let resolved = i18n::t_resolved(label, cx);
         div()
             .flex()
@@ -2025,6 +2036,7 @@ impl SharePopover {
                         &typed,
                         &self.email,
                         disabled,
+                        self.recap_answered,
                         self.pending == Some(Pending::Email),
                         "Send",
                         colors,
@@ -2364,6 +2376,7 @@ impl SharePopover {
                             this.mode = Mode::Email;
                             this.menu = None;
                             this.recap_lookup = None;
+                            this.recap_recipients = None;
                             cx.notify();
                         })),
                     ),
@@ -2484,5 +2497,308 @@ impl SharePopover {
                             ),
                     ),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        collections::HashMap,
+        sync::Mutex,
+        time::{Duration, SystemTime, UNIX_EPOCH},
+    };
+
+    use desktop_runtime::Profile;
+    use futures::{executor::block_on, future::BoxFuture};
+    use serde_json::{Value, json};
+    use wiremock::{
+        Mock, MockServer, Request, Respond, ResponseTemplate,
+        matchers::{method, path},
+    };
+    use zeroize::Zeroizing;
+
+    use super::*;
+    use crate::product::{
+        account::{Account, Claims, User},
+        cloud::{CloudConfig, CloudHost, CloudServices, SecretNames, auth::SecureStore},
+    };
+
+    const ACCOUNT: &str = "180dc97e-633a-4766-9184-799f89db530b";
+    const SHARE: &str = "73d1e15a-9117-4260-8c78-5081a0c5012e";
+    const WORKSPACE: &str = "5d8f2c1a-7b3e-4f6a-9c2d-1e0b7a6f5c4d";
+    const PRIYA: &str = "priya@northwind.example";
+
+    #[derive(Clone, Default)]
+    struct MemoryStore(Arc<Mutex<HashMap<String, Zeroizing<String>>>>);
+
+    impl SecureStore for MemoryStore {
+        fn read(
+            &self,
+            key: String,
+        ) -> BoxFuture<'static, desktop_runtime::Result<Option<Zeroizing<String>>>> {
+            let value = self.0.lock().unwrap().get(&key).cloned();
+            Box::pin(async move { Ok(value) })
+        }
+        fn write(
+            &self,
+            key: String,
+            value: Zeroizing<String>,
+        ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            self.0.lock().unwrap().insert(key, value);
+            Box::pin(async { Ok(()) })
+        }
+        fn remove(&self, key: String) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            self.0.lock().unwrap().remove(&key);
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    struct NoopHost;
+
+    impl CloudHost for NoopHost {
+        fn open_url(&self, _: reqwest::Url) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn copy_text(
+            &self,
+            _: Zeroizing<String>,
+        ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn export_recovery(
+            &self,
+            _: Zeroizing<String>,
+        ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn flush_editor(&self, _: SessionId) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    /// Answers a recap lookup, after a delay, with the asked addresses the share reaches now.
+    struct Reaches(Arc<Mutex<Vec<&'static str>>>);
+
+    impl Respond for Reaches {
+        fn respond(&self, request: &Request) -> ResponseTemplate {
+            let asked: Value = serde_json::from_slice(&request.body).unwrap();
+            let reaches = self.0.lock().unwrap();
+            let rows = asked["p_emails"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|email| {
+                    reaches
+                        .iter()
+                        .any(|reached| email.as_str() == Some(reached))
+                })
+                .map(|email| json!({"email": email}))
+                .collect::<Vec<_>>();
+            ResponseTemplate::new(200)
+                .set_body_json(rows)
+                .set_delay(Duration::from_millis(500))
+        }
+    }
+
+    fn settle(
+        cx: &mut gpui::VisualTestContext,
+        done: impl Fn(&mut gpui::VisualTestContext) -> bool,
+    ) {
+        for _ in 0..800 {
+            cx.run_until_parked();
+            if done(cx) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("share popover did not settle");
+    }
+
+    fn management(scope: &str, workspace: Option<&str>) -> Mock {
+        Mock::given(method("POST"))
+            .and(path("/rest/v1/rpc/get_session_share_management"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([{"share_id": SHARE,
+                "general_scope": scope, "general_workspace_id": workspace, "has_active_link": false}])))
+    }
+
+    #[gpui::test]
+    fn recap_picker_asks_again_after_general_access_changes(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let server = rt.block_on(MockServer::start());
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("share_popover.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+
+        let store = Arc::new(MemoryStore::default());
+        let expiry = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 3600;
+        let session = json!({
+            "access_token": "fixture-token",
+            "refresh_token": "fixture-refresh",
+            "token_type": "bearer",
+            "expires_at": expiry,
+            "expires_in": 3600,
+            "user": {
+                "id": ACCOUNT,
+                "email": "fixture@example.invalid",
+                "is_anonymous": false,
+                "aud": "authenticated",
+                "role": "authenticated",
+                "app_metadata": {},
+                "user_metadata": {},
+                "created_at": "2026-01-01T00:00:00Z"
+            }
+        });
+        block_on(store.write(
+            "fixture:session".into(),
+            Zeroizing::new(session.to_string()),
+        ))
+        .unwrap();
+        let cloud = block_on(CloudServices::new(
+            runtime.clone(),
+            CloudConfig {
+                supabase: server.uri().parse().unwrap(),
+                api: server.uri().parse().unwrap(),
+                web: server.uri().parse().unwrap(),
+                anon_key: "fixture-anon".into(),
+                callback: "anarlog-dev://auth/callback".parse().unwrap(),
+                secrets: SecretNames::Sandbox("fixture".into()),
+                device_fingerprint: "fixture-device".into(),
+                device_name: "Fixture device".into(),
+            },
+            store,
+            Arc::new(NoopHost),
+        ))
+        .unwrap();
+        let journal = json!({"share_id": SHARE, "workspace_id": WORKSPACE, "revision": 1,
+            "pending": null, "conflict": null})
+        .to_string();
+        block_on(
+            runtime
+                .service(move |services| async move {
+                    sqlx::query("INSERT INTO app_settings (id, value_json) VALUES (?, ?)")
+                        .bind(format!("gpui.share.{ACCOUNT}.s-recap"))
+                        .bind(journal)
+                        .execute(services.db.pool())
+                        .await
+                        .unwrap();
+                    Ok(())
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+
+        // Priya is a member of the workspace the note is shared with.
+        let reaches = Arc::new(Mutex::new(vec![PRIYA]));
+        let workspace_scope =
+            rt.block_on(management("workspace", Some(WORKSPACE)).mount_as_scoped(&server));
+        rt.block_on(async {
+            Mock::given(method("POST"))
+                .and(path("/rest/v1/rpc/list_session_share_access"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+                .mount(&server)
+                .await;
+            Mock::given(method("POST"))
+                .and(path("/rest/v1/rpc/list_session_share_recap_recipients"))
+                .respond_with(Reaches(reaches.clone()))
+                .mount(&server)
+                .await;
+        });
+        cx.update(|cx| {
+            account::set(
+                Account {
+                    user: Some(User {
+                        id: ACCOUNT.into(),
+                        email: Some("fixture@example.invalid".into()),
+                        created_at: None,
+                    }),
+                    claims: Some(Claims {
+                        entitlements: vec!["hyprnote_pro".into()],
+                        subscription_status: Some("active".into()),
+                        current_period_end: Some(account::now() + 86_400),
+                        ..Claims::default()
+                    }),
+                    ..Account::default()
+                },
+                cx,
+            );
+            cx.set_global(SharingCloud(cloud));
+        });
+        let (popover, cx) = cx.add_window_view(|window, cx| {
+            SharePopover::new(SessionId("s-recap".into()), runtime.clone(), window, cx)
+        });
+        settle(cx, |cx| popover.read_with(cx, |p, _| !p.loading));
+        popover.update(cx, |p, cx| {
+            p.mode = Mode::Email;
+            p.email.commit(PRIYA);
+            cx.notify();
+        });
+        let answered = |cx: &mut gpui::VisualTestContext| {
+            popover.read_with(cx, |p, _| {
+                p.recap_answered && p.recap_lookup.as_deref() == Some(&[PRIYA.to_string()][..])
+            })
+        };
+        settle(cx, answered);
+        assert_eq!(
+            popover.read_with(cx, |p, _| p.recap_recipients.clone()),
+            Some(Arc::from([PRIYA.to_string()])),
+            "a workspace member gets the recap without an invitation"
+        );
+
+        // Restricting the note takes Priya's access away while she stays selected.
+        reaches.lock().unwrap().clear();
+        drop(workspace_scope);
+        rt.block_on(management("restricted", None).mount(&server));
+        let set_scope = rt.block_on(
+            Mock::given(method("POST"))
+                .and(path("/rest/v1/rpc/set_session_share_scope"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+                .expect(1)
+                .mount_as_scoped(&server),
+        );
+        popover.update(cx, |p, cx| {
+            p.run(
+                Pending::Access,
+                ShareCommand::Access(GeneralAccess::Restricted),
+                cx,
+            )
+        });
+        settle(cx, |cx| popover.read_with(cx, |p, _| p.pending.is_none()));
+        drop(set_scope);
+        assert!(
+            !answered(cx),
+            "Send waits for the picker to ask again after the access change"
+        );
+        settle(cx, answered);
+        assert_eq!(
+            popover.read_with(cx, |p, _| p.recap_recipients.clone()),
+            Some(Arc::from([])),
+            "the picker names Priya as getting access"
+        );
+        let lookups = rt
+            .block_on(server.received_requests())
+            .unwrap()
+            .into_iter()
+            .filter(|request| {
+                request
+                    .url
+                    .path()
+                    .ends_with("list_session_share_recap_recipients")
+            })
+            .map(|request| serde_json::from_slice::<Value>(&request.body).unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            lookups,
+            vec![json!({"p_share_id": SHARE, "p_emails": [PRIYA]}); 2]
+        );
     }
 }
