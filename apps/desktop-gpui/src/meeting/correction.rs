@@ -508,7 +508,18 @@ pub async fn apply(
             sections.insert(0, (format!("Title: {title}"), format!("Title: {next}")));
         }
         if !transcript_changes.is_empty() {
-            sections.push((format!("Transcript: {old}"), format!("Transcript: {new}")));
+            let stored = if transcript_updates
+                .iter()
+                .any(|(_, words, _, next_words, _)| words != next_words)
+            {
+                replacement_tokens(&new).join(" ")
+            } else {
+                new.clone()
+            };
+            sections.push((
+                format!("Transcript: {old}"),
+                format!("Transcript: {stored}"),
+            ));
         }
         let terms = keywords(request.dictionary_terms.clone());
         if !terms.is_empty() {
@@ -652,21 +663,32 @@ fn note_has_content(markdown: &str) -> bool {
     !trimmed.is_empty() && trimmed != "&nbsp;"
 }
 
-/// Shipping's `moveSessionContents`, for meetings without a recording file: transcripts,
-/// summaries, notes and action items move onto an empty target meeting once the user approves
-/// the target's before and after view.
-pub async fn move_contents(
+/// What a move does, read from both meetings: the target note before and after, as the review
+/// shows it, and what the move transaction writes.
+struct MovePlan {
+    current: String,
+    proposed: String,
+    source_title: String,
+    target_title: String,
+    source_notes: bool,
+    next_note: Option<String>,
+    source_note_id: Option<String>,
+    target_note_id: Option<String>,
+}
+
+/// Reads both meetings and checks that the move can run, or returns the tool's result saying
+/// why not.
+async fn plan_move(
     runtime: &RuntimeHandle,
-    source: String,
-    target: String,
-    review: Review<'_>,
-) -> Result<Value> {
+    source: &str,
+    target: &str,
+) -> Result<std::result::Result<MovePlan, Value>> {
     let ids = json!({"sourceMeetingId": source, "targetMeetingId": target});
     let error = |message: &str| {
         let mut value = ids.clone();
         value["status"] = json!("error");
         value["message"] = json!(message);
-        Ok(value)
+        Ok(Err(value))
     };
     if source.is_empty() || target.is_empty() {
         return error("Both the source and target meetings are required.");
@@ -674,13 +696,14 @@ pub async fn move_contents(
     if source == target {
         return error("Choose two different meetings.");
     }
-    let load = |id: String| async move {
-        super::tools::load_meeting(runtime, &id, &CancellationToken::new()).await
+    let load = |id: &str| {
+        let id = id.to_owned();
+        async move { super::tools::load_meeting(runtime, &id, &CancellationToken::new()).await }
     };
-    let Some(source_meeting) = load(source.clone()).await? else {
+    let Some(source_meeting) = load(source).await? else {
         return error("The source meeting could not be loaded.");
     };
-    let Some(target_meeting) = load(target.clone()).await? else {
+    let Some(target_meeting) = load(target).await? else {
         return error("The target meeting could not be loaded.");
     };
     let counts = rows(
@@ -711,7 +734,7 @@ pub async fn move_contents(
         value["status"] = json!("nothing_to_move");
         value["message"] =
             json!("The source meeting has no recording, transcript, or notes to move.");
-        return Ok(value);
+        return Ok(Err(value));
     }
     if count("target_audio") > 0 || count("target_transcripts") > 0 {
         return error(
@@ -751,17 +774,63 @@ pub async fn move_contents(
         None if current.is_empty() => moved,
         None => format!("{current}\n\n{moved}"),
     };
-    if !review.approve(&target, current, proposed).await? {
-        let mut value = ids.clone();
-        value["status"] = json!("declined");
-        return Ok(value);
+    Ok(Ok(MovePlan {
+        current,
+        proposed,
+        source_title: source_meeting.title,
+        target_title: target_meeting.title,
+        source_notes,
+        next_note,
+        source_note_id: source_meeting.note.map(|note| note.id),
+        target_note_id: target_meeting.note.map(|note| note.id),
+    }))
+}
+
+/// Shipping's `moveSessionContents`, for meetings without a recording file: transcripts,
+/// summaries, notes and action items move onto an empty target meeting once the user approves
+/// the target's before and after view, and only if both meetings still match that view.
+pub async fn move_contents(
+    runtime: &RuntimeHandle,
+    source: String,
+    target: String,
+    review: Review<'_>,
+) -> Result<Value> {
+    let reviewed = match plan_move(runtime, &source, &target).await? {
+        Ok(plan) => plan,
+        Err(result) => return Ok(result),
+    };
+    let mut result = json!({"sourceMeetingId": source, "targetMeetingId": target});
+    if !review
+        .approve(&target, reviewed.current.clone(), reviewed.proposed.clone())
+        .await?
+    {
+        result["status"] = json!("declined");
+        return Ok(result);
+    }
+    let plan = match plan_move(runtime, &source, &target).await? {
+        Ok(plan) => plan,
+        Err(result) => return Ok(result),
+    };
+    if (&plan.current, &plan.proposed) != (&reviewed.current, &reviewed.proposed) {
+        result["status"] = json!("error");
+        result["message"] = json!(
+            "The meetings changed while the move waited for review, so nothing was moved. Read them again before asking to move."
+        );
+        return Ok(result);
     }
     let empty_note = anlg_tiptap::md_to_tiptap_json("")
         .map_err(failure)?
         .to_string();
     let (from, to) = (source.clone(), target.clone());
-    let source_note_id = source_meeting.note.as_ref().map(|note| note.id.clone());
-    let target_note_id = target_meeting.note.as_ref().map(|note| note.id.clone());
+    let MovePlan {
+        source_title,
+        target_title,
+        source_notes,
+        next_note,
+        source_note_id,
+        target_note_id,
+        ..
+    } = plan;
     let moved = runtime
         .submit(move |services| async move {
             let now = chrono::Utc::now()
@@ -841,8 +910,8 @@ pub async fn move_contents(
             "status": "moved",
             "sourceMeetingId": source,
             "targetMeetingId": target,
-            "sourceTitle": source_meeting.title,
-            "targetTitle": target_meeting.title,
+            "sourceTitle": source_title,
+            "targetTitle": target_title,
             "moved": {
                 "recording": false,
                 "transcripts": transcripts,
@@ -851,7 +920,11 @@ pub async fn move_contents(
                 "actionItems": action_items,
             },
         })),
-        Err(failure) => error(&failure.to_string()),
+        Err(failure) => {
+            result["status"] = json!("error");
+            result["message"] = json!(failure.to_string());
+            Ok(result)
+        }
     }
 }
 
@@ -973,7 +1046,7 @@ mod tests {
             "INSERT INTO sessions (id, title) VALUES ('open', 'Open'), ('other', 'Other'), ('empty', 'Empty')",
         )
         .await;
-        sql(&runtime, r#"INSERT INTO session_documents (id, session_id, kind, title, body) VALUES ('open-summary', 'open', 'summary', 'Summary', '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Kickoff approved"}]}]}'), ('summary', 'other', 'summary', 'Summary', '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Budget approved"}]}]}')"#).await;
+        sql(&runtime, r#"INSERT INTO session_documents (id, session_id, kind, title, body) VALUES ('open-summary', 'open', 'summary', 'Summary', '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Kickoff approved"}]}]}'), ('summary', 'other', 'summary', 'Summary', '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Budget approved"}]}]}'), ('other', 'other', 'note', '', '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Agenda"}]}]}'), ('empty', 'empty', 'note', '', '{"type":"doc","content":[{"type":"paragraph"}]}')"#).await;
         let approvals = Approvals::default();
         let execute = crate::meeting::tools::executor(runtime.clone(), approvals.clone(), None);
         let opened = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
@@ -983,7 +1056,8 @@ mod tests {
                 call_id: call.into(),
                 session: Some("open".into()),
                 review: Some(std::sync::Arc::new(move |id| {
-                    opened.lock().unwrap().push(id.to_string())
+                    opened.lock().unwrap().push(id.to_string());
+                    true
                 })),
                 ..Default::default()
             }
@@ -1035,6 +1109,22 @@ mod tests {
         assert_eq!(declined.await.unwrap().unwrap()["status"], "declined");
         assert!(summary(&runtime).await.1.contains("Budget approved"));
 
+        let unopened = execute(
+            correct(Some("other"), "Budget approved", "Budget rejected"),
+            ToolContext {
+                call_id: "call-unopened".into(),
+                session: Some("open".into()),
+                review: Some(std::sync::Arc::new(|_| false)),
+                ..Default::default()
+            },
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(unopened["status"], "declined", "{unopened}");
+        assert!(!approvals.is_pending("call-unopened"));
+        assert!(summary(&runtime).await.1.contains("Budget approved"));
+
         let applied = tokio::spawn(execute(
             correct(Some("other"), "Budget approved", "Budget rejected"),
             context("call-apply"),
@@ -1062,6 +1152,18 @@ mod tests {
         assert_eq!(declined.await.unwrap().unwrap()["status"], "declined");
         assert_eq!(summary(&runtime).await.0, "other");
 
+        let stale = tokio::spawn(execute(
+            move_other(),
+            context("call-move-stale"),
+            CancellationToken::new(),
+        ));
+        pending(&approvals, "call-move-stale").await;
+        sql(&runtime, r#"UPDATE session_documents SET body = '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Agenda, edited during review"}]}]}' WHERE id = 'other'"#).await;
+        assert!(approvals.resolve("call-move-stale", true));
+        let stale = stale.await.unwrap().unwrap();
+        assert_eq!(stale["status"], "error", "{stale}");
+        assert_eq!(summary(&runtime).await.0, "other");
+
         let moved = tokio::spawn(execute(
             move_other(),
             context("call-move"),
@@ -1078,6 +1180,7 @@ mod tests {
                 "call-decline",
                 "call-apply",
                 "call-move-decline",
+                "call-move-stale",
                 "call-move"
             ]
         );

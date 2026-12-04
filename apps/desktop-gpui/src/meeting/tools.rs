@@ -93,7 +93,8 @@ impl Approvals {
     }
 
     /// Registers the edit, opens its review and waits. A stopped chat forgets the edit; its
-    /// proposal stays pending for the note's banner.
+    /// proposal stays pending for the note's banner. A change with no stored proposal is
+    /// declined at once when its review can't open, since nothing else could answer it.
     async fn wait(
         &self,
         edit: PendingEdit,
@@ -101,10 +102,13 @@ impl Approvals {
         cancel: &CancellationToken,
     ) -> Result<bool> {
         let id = edit.id.clone();
+        let stored = edit.target != EditTarget::Changes;
         let (reply, receive) = oneshot::channel();
         self.waiting().push(Waiting { edit, reply });
-        if let Some(review) = review {
-            review(id.clone());
+        let opened = review.is_some_and(|review| review(id.clone()));
+        if !opened && !stored {
+            self.waiting().retain(|waiting| waiting.edit.id != id);
+            return Ok(false);
         }
         tokio::select! {
             _ = cancel.cancelled() => {
