@@ -1,0 +1,217 @@
+name: Desktop Linux Packages
+
+# Refreshes the in-repo Arch PKGBUILD (packaging/aur/anarlog-bin) and the
+# signed APT metadata (apps/web/public/apt) from the .deb assets on the GitHub
+# Release desktop_v<version>, then opens a pull request for review. It never
+# merges: merging that pull request deploys the APT metadata with the web app.
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: "Stable desktop version whose GitHub Release carries the Linux .deb assets (e.g., 2.0.7)"
+        required: true
+        type: string
+    secrets:
+      APT_REPOSITORY_GPG_PRIVATE_KEY:
+        required: true
+      REPO_GITHUB_TOKEN:
+        required: true
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Stable desktop version whose GitHub Release carries the Linux .deb assets (e.g., 2.0.7)"
+        required: true
+        type: string
+
+concurrency:
+  group: desktop-linux-packages
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  linux-packages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [[ ! "$INPUT_VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::Version must be a canonical semantic version such as 2.0.7"
+            exit 1
+          fi
+          if (( ${INPUT_VERSION%%.*} < 2 )); then
+            echo "::error::$INPUT_VERSION predates GPUI 2.x, whose .deb payload the PKGBUILD extracts"
+            exit 1
+          fi
+          current=$(awk '$1 == "Version:" { print $2 }' apps/web/public/apt/dists/stable/Release)
+          if [[ "$(printf '%s\n' "$current" "$INPUT_VERSION" | sort -V | head -n 1)" != "$current" ]]; then
+            echo "::error::$INPUT_VERSION is older than $current, which APT already serves"
+            exit 1
+          fi
+          echo "version=$INPUT_VERSION" >> "$GITHUB_OUTPUT"
+      - id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          TAG="desktop_v$VERSION"
+          if ! assets=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name'); then
+            echo "::error::GitHub Release $TAG does not exist"
+            exit 1
+          fi
+
+          missing=()
+          for asset in anarlog-linux-{x86_64,aarch64}.deb{,.sha256}; do
+            grep -Fxq "$asset" <<< "$assets" || missing+=("$asset")
+          done
+          if (( ${#missing[@]} > 0 )); then
+            echo "::error::GitHub Release $TAG is missing ${missing[*]}. Upload the Linux .deb assets and their .sha256 sidecars to the release first."
+            exit 1
+          fi
+
+          package_dir="$RUNNER_TEMP/linux-packages"
+          mkdir -p "$package_dir"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern "anarlog-linux-*.deb" \
+            --pattern "anarlog-linux-*.deb.sha256" \
+            --dir "$package_dir"
+          for arch in x86_64 aarch64; do
+            deb="anarlog-linux-$arch.deb"
+            expected=$(awk 'NR == 1 { print $1 }' "$package_dir/$deb.sha256")
+            actual=$(sha256sum "$package_dir/$deb" | cut -d ' ' -f 1)
+            if [[ ! "$expected" =~ ^[0-9a-f]{64}$ || "$actual" != "$expected" ]]; then
+              echo "::error::$deb from $TAG has sha256 $actual, but its .sha256 sidecar says '$expected'"
+              exit 1
+            fi
+            echo "sha256_$arch=$actual" >> "$GITHUB_OUTPUT"
+          done
+
+          published_at=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --json publishedAt \
+            --jq .publishedAt)
+          echo "package_dir=$package_dir" >> "$GITHUB_OUTPUT"
+          echo "published_at=$published_at" >> "$GITHUB_OUTPUT"
+      - env:
+          SHA256_AARCH64: ${{ steps.release.outputs.sha256_aarch64 }}
+          SHA256_X86_64: ${{ steps.release.outputs.sha256_x86_64 }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          node scripts/update-aur-pkgbuild.mjs \
+            --version "$VERSION" \
+            --sha-x86_64 "$SHA256_X86_64" \
+            --sha-aarch64 "$SHA256_AARCH64"
+      - env:
+          APT_REPOSITORY_GPG_FINGERPRINT: ${{ vars.APT_REPOSITORY_GPG_FINGERPRINT }}
+          APT_REPOSITORY_GPG_PRIVATE_KEY: ${{ secrets.APT_REPOSITORY_GPG_PRIVATE_KEY }}
+          PACKAGE_DIR: ${{ steps.release.outputs.package_dir }}
+          PUBLISHED_AT: ${{ steps.release.outputs.published_at }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if [[ -z "$APT_REPOSITORY_GPG_PRIVATE_KEY" || -z "$APT_REPOSITORY_GPG_FINGERPRINT" ]]; then
+            echo "::error::APT repository signing configuration is missing"
+            exit 1
+          fi
+
+          export GNUPGHOME="$RUNNER_TEMP/apt-gnupg"
+          mkdir -m 700 "$GNUPGHOME"
+          printf '%s' "$APT_REPOSITORY_GPG_PRIVATE_KEY" | gpg --batch --import
+          if ! gpg --batch --list-secret-keys "$APT_REPOSITORY_GPG_FINGERPRINT" > /dev/null; then
+            echo "::error::Imported APT signing key does not match $APT_REPOSITORY_GPG_FINGERPRINT"
+            exit 1
+          fi
+          public_fingerprint=$(gpg --batch --with-colons --show-keys \
+            apps/web/public/apt/anarlog-archive-keyring.asc \
+            | awk -F: '$1 == "fpr" { print $10; exit }')
+          if [[ "$public_fingerprint" != "$APT_REPOSITORY_GPG_FINGERPRINT" ]]; then
+            echo "::error::Published APT key $public_fingerprint does not match $APT_REPOSITORY_GPG_FINGERPRINT"
+            exit 1
+          fi
+
+          release_dir="apps/web/public/apt/dists/stable"
+          cp -R "$release_dir" "$RUNNER_TEMP/previous-apt"
+          node scripts/update-apt-repository.mjs \
+            --version "$VERSION" \
+            --amd64 "$PACKAGE_DIR/anarlog-linux-x86_64.deb" \
+            --arm64 "$PACKAGE_DIR/anarlog-linux-aarch64.deb" \
+            --date "$PUBLISHED_AT"
+
+          if cmp -s "$release_dir/Release" "$RUNNER_TEMP/previous-apt/Release"; then
+            cp "$RUNNER_TEMP/previous-apt/"{InRelease,Release.gpg} "$release_dir/"
+          else
+            gpg --batch --yes --armor \
+              --local-user "$APT_REPOSITORY_GPG_FINGERPRINT" \
+              --output "$release_dir/InRelease" \
+              --clearsign "$release_dir/Release"
+            gpg --batch --yes --armor --detach-sign \
+              --local-user "$APT_REPOSITORY_GPG_FINGERPRINT" \
+              --output "$release_dir/Release.gpg" \
+              "$release_dir/Release"
+          fi
+          gpg --batch --verify "$release_dir/InRelease"
+          gpg --batch --verify "$release_dir/Release.gpg" "$release_dir/Release"
+      - env:
+          GH_TOKEN: ${{ secrets.REPO_GITHUB_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          : "${GH_TOKEN:?Missing REPO_GITHUB_TOKEN repository secret}"
+          if git diff --quiet -- packaging/aur/anarlog-bin apps/web/public/apt; then
+            echo "Linux package metadata on main already tracks $VERSION." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          BRANCH="chore/linux-packages-$VERSION"
+          gh auth setup-git
+          remote_sha=$(git ls-remote --heads origin "$BRANCH" | cut -f 1)
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$BRANCH"
+          git add packaging/aur/anarlog-bin apps/web/public/apt
+          git commit -m "chore(packaging): publish Linux packages for $VERSION" \
+            -m "Refresh the Arch PKGBUILD and signed APT repository metadata for the desktop_v$VERSION release."
+          git push --force-with-lease="refs/heads/$BRANCH:$remote_sha" origin "$BRANCH"
+
+          pr_url=$(gh pr list --state open --head "$BRANCH" --base main --json url --jq '.[0].url // empty')
+          if [[ -z "$pr_url" ]]; then
+            printf '%s\n' \
+              "## Summary" \
+              "" \
+              "Refresh the Arch PKGBUILD and the signed APT metadata for desktop_v$VERSION from the GitHub Release .deb assets, after checking them against their .sha256 sidecars. The workflow verified both APT signatures against the published keyring." \
+              "" \
+              "Merging deploys apps/web, which serves the APT metadata at https://anarlog.so/apt/." \
+              "" \
+              "## Demo" \
+              "" \
+              "N/A: package metadata only." \
+              "" \
+              "## Verification" \
+              "" \
+              "After the web deployment finishes, verify the live repository from an up-to-date main checkout:" \
+              "" \
+              '```bash' \
+              "node scripts/verify-apt-repository.mjs --version $VERSION" \
+              '```' \
+              > "$RUNNER_TEMP/linux-package-pr.md"
+
+            pr_url=$(gh pr create \
+              --base main \
+              --head "$BRANCH" \
+              --title "chore(packaging): publish Linux packages for $VERSION" \
+              --body-file "$RUNNER_TEMP/linux-package-pr.md")
+          fi
+
+          {
+            echo "## Linux packages for $VERSION"
+            echo "- Pull request: $pr_url (review and merge it; this workflow does not merge)"
+            echo "- After the web deployment: \`node scripts/verify-apt-repository.mjs --version $VERSION\`"
+          } >> "$GITHUB_STEP_SUMMARY"

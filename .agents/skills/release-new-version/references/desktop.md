@@ -248,5 +248,28 @@ publish job alone does not complete the release.
 
 While the 1.4.36 Vercel bridge gate (`GPUI_BRIDGE_VERSION` in `apps/web/vercel-build-config.ts`)
 controls cutover, `desktop_publish.yaml` intentionally leaves `fastrepl/hyprnote2` untouched
-and does not publish APT/AUR bumps or Microsoft Store submissions automatically. Track any
-separate store or Linux package publication work explicitly.
+and does not publish Microsoft Store submissions automatically. Track any separate store
+publication work explicitly.
+
+## Publish Linux Packages
+
+APT (`https://anarlog.so/apt`) and the in-repo Arch PKGBUILD (`packaging/aur/anarlog-bin`)
+serve the `.deb` assets of the GitHub Release `desktop_v<version>`. After publication, once
+that release carries `anarlog-linux-x86_64.deb`, `anarlog-linux-aarch64.deb`, and their
+`.sha256` sidecars, dispatch:
+
+```bash
+gh workflow run desktop_linux_packages.yaml --ref main -f version=<version>
+```
+
+The workflow refuses versions before 2.0.0 or older than the version APT already serves, and
+fails when any of those assets is missing or does not match its sidecar. It
+refreshes the PKGBUILD and `.SRCINFO`, regenerates and signs the APT metadata with the key
+published in `apps/web/public/apt/anarlog-archive-keyring.asc`, verifies both signatures, and
+opens a `chore/linux-packages-<version>` pull request. It never merges: review and merge that
+pull request through the merge queue, which deploys `apps/web` through `web_ci.yaml`. After that
+deployment succeeds, verify the live repository from an up-to-date `main` checkout:
+
+```bash
+node scripts/verify-apt-repository.mjs --version <version>
+```

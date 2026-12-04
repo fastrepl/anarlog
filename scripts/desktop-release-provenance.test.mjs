@@ -346,6 +346,204 @@ test("desktop release workflows do not submit to the Mac App Store", async () =>
   assert.doesNotMatch(storeWorkflow, /APPSTORE_/);
 });
 
+function runWorkflowStep(workflow, id, { cwd, env, values }) {
+  const step = workflow.split(`      - id: ${id}\n`)[1].split("\n      - ")[0];
+  const [configuration, run] = step.split("        run: |\n");
+  const stepEnv = { ...env };
+  for (const line of configuration.split("\n")) {
+    const assignment = line.match(/^          ([A-Z_]+): \$\{\{ (.+) \}\}$/);
+    if (assignment) stepEnv[assignment[1]] = values[assignment[2]];
+  }
+  return spawnSync(
+    "bash",
+    ["-eo", "pipefail", "-c", run.replace(/^          /gm, "")],
+    { cwd, env: stepEnv, encoding: "utf8" },
+  );
+}
+
+test("Linux package workflow opens a pull request for review and never merges it", async () => {
+  const workflow = await readFile(
+    ".github/workflows/desktop_linux_packages.yaml",
+    "utf8",
+  );
+  const workflowCode = workflow.replace(/^\s*#.*$/gm, "");
+
+  assert.match(workflow, /\n  workflow_call:\n    inputs:\n      version:\n/);
+  assert.match(
+    workflow,
+    /\n  workflow_dispatch:\n    inputs:\n      version:\n/,
+  );
+  for (const forbidden of [
+    /gh pr merge/,
+    /--auto\b/,
+    /web_cd\.yaml/,
+    /contents:\s*write/,
+  ]) {
+    assert.doesNotMatch(workflowCode, forbidden);
+  }
+  assert.match(
+    workflowCode,
+    /GH_TOKEN: \$\{\{ secrets\.REPO_GITHUB_TOKEN \}\}[\s\S]*gh pr create/,
+  );
+  const checkouts = [...workflow.matchAll(/uses:\s*actions\/checkout@/g)];
+  assert.equal(
+    [...workflow.matchAll(/persist-credentials:\s*false/g)].length,
+    checkouts.length,
+  );
+  assert.match(
+    workflowCode,
+    /--show-keys \\\n\s+apps\/web\/public\/apt\/anarlog-archive-keyring\.asc/,
+  );
+  assert.match(workflowCode, /gpg --batch --verify "\$release_dir\/InRelease"/);
+  assert.match(
+    workflowCode,
+    /gpg --batch --verify "\$release_dir\/Release\.gpg" "\$release_dir\/Release"/,
+  );
+});
+
+test("Linux package workflow stops when the GitHub Release lacks verified .deb assets", async (t) => {
+  const workflow = await readFile(
+    ".github/workflows/desktop_linux_packages.yaml",
+    "utf8",
+  );
+  const root = await mkdtemp(path.join(os.tmpdir(), "linux-packages-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const bin = path.join(root, "bin");
+  await mkdir(bin);
+  await writeFile(
+    path.join(bin, "gh"),
+    `#!/usr/bin/env bash
+set -euo pipefail
+if [[ "$1 $2 $3" != "release view desktop_v2.0.7" && "$1 $2 $3" != "release download desktop_v2.0.7" ]]; then
+  echo "unexpected gh $*" >&2
+  exit 1
+fi
+if [[ "$2" == "download" ]]; then
+  while (( $# > 0 )); do
+    [[ "$1" == "--dir" ]] && cp "$ASSET_DIR"/* "$2"/
+    shift
+  done
+elif [[ " $* " == *" publishedAt "* ]]; then
+  echo 2026-12-03T13:50:41Z
+else
+  ls "$ASSET_DIR"
+fi
+`,
+  );
+  await chmod(path.join(bin, "gh"), 0o755);
+
+  const sha256 = (contents) =>
+    createHash("sha256").update(contents).digest("hex");
+  const runStep = async (name, assets) => {
+    const directory = path.join(root, name);
+    const assetDir = path.join(directory, "release");
+    const runnerTemp = path.join(directory, "runner");
+    await mkdir(assetDir, { recursive: true });
+    await mkdir(runnerTemp);
+    for (const [asset, contents] of Object.entries(assets)) {
+      await writeFile(path.join(assetDir, asset), contents);
+    }
+    const outputPath = path.join(directory, "output");
+    const result = runWorkflowStep(workflow, "release", {
+      cwd: directory,
+      env: {
+        PATH: `${bin}:${process.env.PATH}`,
+        ASSET_DIR: assetDir,
+        GITHUB_OUTPUT: outputPath,
+        GITHUB_REPOSITORY: "fastrepl/anarlog",
+        RUNNER_TEMP: runnerTemp,
+      },
+      values: {
+        "github.token": "token",
+        "steps.version.outputs.version": "2.0.7",
+      },
+    });
+    const output = await readFile(outputPath, "utf8").catch(() => "");
+    return { ...result, output };
+  };
+
+  const x86 = "amd64 package";
+  const arm = "arm64 package";
+  const complete = {
+    "anarlog-linux-x86_64.deb": x86,
+    "anarlog-linux-x86_64.deb.sha256": `${sha256(x86)}  anarlog-linux-x86_64.deb\n`,
+    "anarlog-linux-aarch64.deb": arm,
+    "anarlog-linux-aarch64.deb.sha256": `${sha256(arm)}  anarlog-linux-aarch64.deb\n`,
+  };
+
+  const missing = await runStep("missing", {
+    "anarlog-linux-x86_64.deb": x86,
+    "anarlog-linux-x86_64.deb.sha256":
+      complete["anarlog-linux-x86_64.deb.sha256"],
+  });
+  assert.notEqual(missing.status, 0);
+  assert.match(
+    missing.stdout,
+    /::error::GitHub Release desktop_v2\.0\.7 is missing anarlog-linux-aarch64\.deb anarlog-linux-aarch64\.deb\.sha256\./,
+  );
+  assert.equal(missing.output, "");
+
+  const altered = await runStep("altered", {
+    ...complete,
+    "anarlog-linux-aarch64.deb": "replaced package",
+  });
+  assert.notEqual(altered.status, 0);
+  assert.match(
+    altered.stdout,
+    /::error::anarlog-linux-aarch64\.deb from desktop_v2\.0\.7 has sha256 [0-9a-f]{64}, but its \.sha256 sidecar says/,
+  );
+  assert.doesNotMatch(altered.output, /sha256_aarch64=/);
+
+  const verified = await runStep("verified", complete);
+  assert.equal(verified.status, 0, verified.stderr);
+  assert.match(
+    verified.output,
+    new RegExp(`^sha256_x86_64=${sha256(x86)}$`, "m"),
+  );
+  assert.match(
+    verified.output,
+    new RegExp(`^sha256_aarch64=${sha256(arm)}$`, "m"),
+  );
+  assert.match(verified.output, /^published_at=2026-12-03T13:50:41Z$/m);
+});
+
+test("Linux package workflow refuses pre-GPUI versions and APT downgrades", async (t) => {
+  const workflow = await readFile(
+    ".github/workflows/desktop_linux_packages.yaml",
+    "utf8",
+  );
+  const root = await mkdtemp(path.join(os.tmpdir(), "linux-packages-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const releaseDir = path.join(root, "apps/web/public/apt/dists/stable");
+  await mkdir(releaseDir, { recursive: true });
+  await writeFile(
+    path.join(releaseDir, "Release"),
+    "Origin: Anarlog\nVersion: 2.0.7\n",
+  );
+
+  for (const [version, error] of [
+    ["1.4.37", /1\.4\.37 predates GPUI 2\.x/],
+    ["2.0.6", /2\.0\.6 is older than 2\.0\.7/],
+    ["2.0.7", null],
+    ["2.0.10", null],
+  ]) {
+    const result = runWorkflowStep(workflow, "version", {
+      cwd: root,
+      env: {
+        PATH: process.env.PATH,
+        GITHUB_OUTPUT: path.join(root, "output"),
+      },
+      values: { "inputs.version": version },
+    });
+    if (error) {
+      assert.notEqual(result.status, 0, version);
+      assert.match(result.stdout, error);
+    } else {
+      assert.equal(result.status, 0, result.stdout + result.stderr);
+    }
+  }
+});
+
 const provenance = {
   version: "1.4.0",
   candidateSha,
