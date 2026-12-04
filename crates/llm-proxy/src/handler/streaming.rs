@@ -50,7 +50,8 @@ pub(super) async fn handle_stream_response(
     let (client, mut client_chunks) = tokio::sync::mpsc::channel(CLIENT_BUFFER_CHUNKS);
 
     // The upstream is read to the end even after the client goes away, so the final usage
-    // frame is always seen and metered.
+    // frame is always seen and metered. The client's stream ends only once the spend is
+    // recorded, so a follow-up request is checked against it.
     let pump = async move {
         let provider = state.config.provider.clone();
         let mut accumulator = crate::provider::StreamAccumulator::new();
@@ -79,7 +80,6 @@ pub(super) async fn handle_stream_response(
                 }
             }
         }
-        drop(client);
 
         provider.finish_stream(&mut accumulator);
 
@@ -107,6 +107,7 @@ pub(super) async fn handle_stream_response(
             };
             settle(&state, spender.as_deref(), event).await;
         }
+        drop(client);
     };
     tokio::spawn(pump.instrument(span));
 

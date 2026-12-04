@@ -1,7 +1,7 @@
 #[allow(dead_code)]
 mod common;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::Extension;
 use axum::http::StatusCode;
@@ -46,6 +46,34 @@ async fn wait_for_request(server: &MockServer, rpc_path: &str) -> Request {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     panic!("{rpc_path} was never called");
+}
+
+async fn ledger(spent_today: ResponseTemplate, recorded: ResponseTemplate) -> MockServer {
+    let ledger = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/get_llm_spend_today"))
+        .respond_with(spent_today)
+        .mount(&ledger)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/record_llm_spend"))
+        .respond_with(recorded)
+        .mount(&ledger)
+        .await;
+    ledger
+}
+
+fn priced_completion() -> Value {
+    json!({
+        "id": "gen-priced",
+        "model": "openai/gpt-4.1-nano",
+        "choices": [{
+            "index": 0,
+            "message": {"role": "assistant", "content": "ok"},
+            "finish_reason": "stop"
+        }],
+        "usage": {"prompt_tokens": 10, "completion_tokens": 1, "cost": 0.25}
+    })
 }
 
 #[tokio::test]
@@ -172,4 +200,83 @@ async fn daily_budget_blocks_spent_accounts_and_meters_streams_the_client_abando
         serde_json::from_slice::<Value>(&recorded.body).unwrap(),
         json!({ "p_user_id": "user-1", "p_cost_usd": 0.0042 })
     );
+}
+
+#[tokio::test]
+async fn completions_finish_only_after_their_spend_is_recorded() {
+    const RECORD_DELAY: Duration = Duration::from_millis(500);
+    for stream in [false, true] {
+        let harness = TestHarness::new().await;
+        if stream {
+            harness
+                .mount_stream_response(&[
+                    r#"data: {"id":"gen-priced","model":"openai/gpt-4.1-nano","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":1,"cost":0.25}}"#,
+                    "data: [DONE]",
+                ])
+                .await;
+        } else {
+            harness.mount_json_response(priced_completion()).await;
+        }
+        let ledger = ledger(
+            ResponseTemplate::new(200).set_body_json(0.5),
+            ResponseTemplate::new(204).set_delay(RECORD_DELAY),
+        )
+        .await;
+
+        let started = Instant::now();
+        let response = router(
+            harness
+                .config()
+                .with_spend_ledger(SpendLedger::new(ledger.uri(), "service-role")),
+        )
+        .layer(account("user-1", LlmPlan::Paid))
+        .oneshot(build_request(json!({
+            "messages": [{"role": "user", "content": "hi"}],
+            "stream": stream
+        })))
+        .await
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+
+        assert!(
+            started.elapsed() >= RECORD_DELAY,
+            "stream={stream} finished before its spend was recorded"
+        );
+        let recorded = wait_for_request(&ledger, "/rest/v1/rpc/record_llm_spend").await;
+        assert_eq!(
+            serde_json::from_slice::<Value>(&recorded.body).unwrap(),
+            json!({ "p_user_id": "user-1", "p_cost_usd": 0.25 })
+        );
+    }
+}
+
+#[tokio::test]
+async fn stalled_spend_lookups_let_completions_through() {
+    let harness = TestHarness::new().await;
+    harness.mount_json_response(priced_completion()).await;
+    let ledger = ledger(
+        ResponseTemplate::new(200)
+            .set_body_json(0.5)
+            .set_delay(Duration::from_secs(60)),
+        ResponseTemplate::new(204),
+    )
+    .await;
+
+    let completion = router(
+        harness
+            .config()
+            .with_spend_ledger(SpendLedger::new(ledger.uri(), "service-role")),
+    )
+    .layer(account("user-1", LlmPlan::Paid))
+    .oneshot(build_request(json!({
+        "messages": [{"role": "user", "content": "hi"}]
+    })));
+    let response = tokio::time::timeout(Duration::from_secs(10), completion)
+        .await
+        .expect("a stalled spend lookup held the completion")
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
 }

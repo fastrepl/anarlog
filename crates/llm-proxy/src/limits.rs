@@ -1,4 +1,4 @@
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::model::MODEL_LATEST_SONNET;
 use crate::types::ChatCompletionRequest;
@@ -34,6 +34,9 @@ const TRIAL_MODELS: &[&str] = &[
     "~z-ai/glm-latest",
     "~z-ai/glm-flash-latest",
 ];
+
+/// Bounds each ledger call, so a stalled database delays a completion by at most this long.
+const LEDGER_TIMEOUT: Duration = Duration::from_secs(2);
 
 // Charged when the provider reports no cost, at the most expensive selectable model's rates.
 const FALLBACK_INPUT_USD_PER_TOKEN: f64 = 8.0 / 1_000_000.0;
@@ -116,7 +119,10 @@ pub struct SpendLedger {
 impl SpendLedger {
     pub fn new(supabase_url: impl Into<String>, service_role_key: impl Into<String>) -> Self {
         Self {
-            client: reqwest::Client::new(),
+            client: reqwest::Client::builder()
+                .timeout(LEDGER_TIMEOUT)
+                .build()
+                .expect("valid ledger client"),
             supabase_url: supabase_url.into().trim_end_matches('/').to_string(),
             service_role_key: service_role_key.into(),
         }

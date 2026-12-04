@@ -19,6 +19,7 @@ use backon::{ExponentialBuilder, Retryable};
 use reqwest::Client;
 use sentry::SentryFutureExt;
 use serde::Serialize;
+use tracing::Instrument;
 use utoipa::ToSchema;
 
 use crate::analytics::GenerationEvent;
@@ -56,7 +57,8 @@ fn provider_endpoint(base_url: &str) -> (Option<String>, Option<u16>) {
     (host, port)
 }
 
-/// Records a finished generation against the caller's daily budget and reports it to analytics.
+/// Records a finished generation against the caller's daily budget, then reports it to analytics
+/// in the background.
 async fn settle(state: &AppState, spender: Option<&str>, mut event: GenerationEvent) {
     let ledger = state.config.spend_ledger.as_ref().zip(spender);
     if ledger.is_none() && state.config.analytics.is_none() {
@@ -81,13 +83,9 @@ async fn settle(state: &AppState, spender: Option<&str>, mut event: GenerationEv
             );
         }
     }
-    if let Some(analytics) = &state.config.analytics {
-        analytics.report_generation(event).await;
+    if let Some(analytics) = state.config.analytics.clone() {
+        tokio::spawn(async move { analytics.report_generation(event).await }.in_current_span());
     }
-}
-
-pub(super) fn spawn_settle(state: AppState, spender: Option<String>, event: GenerationEvent) {
-    tokio::spawn(async move { settle(&state, spender.as_deref(), event).await });
 }
 
 /// Rejects the request when the caller's shared daily budget is spent. Ledger errors let the

@@ -8,7 +8,7 @@ use axum::{
 
 use crate::analytics::GenerationEvent;
 
-use super::{AnalyticsContext, AppState, ProxyError, spawn_settle};
+use super::{AnalyticsContext, AppState, ProxyError, settle};
 
 pub(super) async fn handle_non_stream_response(
     state: AppState,
@@ -83,7 +83,7 @@ pub(super) async fn handle_non_stream_response(
             base_url: state.config.provider.base_url().to_string(),
         };
 
-        spawn_settle(state, spender, event);
+        settle(&state, spender.as_deref(), event).await;
     }
 
     Response::builder()
