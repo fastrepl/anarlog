@@ -8,7 +8,8 @@ set -uo pipefail
 SYSTEM_DB="/Library/Application Support/com.apple.TCC/TCC.db"
 USER_DB="$HOME/Library/Application Support/com.apple.TCC/TCC.db"
 if ! sudo test -e "$USER_DB"; then
-  found=$(sudo find "$HOME/Library" /private/var/db -name 'TCC.db' 2> /dev/null | head -1 || true)
+  found=$(sudo lsof -a -c tccd -u "$(id -un)" -Fn 2> /dev/null | sed -n 's/^n//p' | grep -E '\.db$' | grep -v REG.db | head -1 || true)
+  [ -n "$found" ] || found=$(sudo find "$HOME/Library" /private/var/db -name 'TCC.db' 2> /dev/null | head -1 || true)
   [ -n "$found" ] && USER_DB="$found"
 fi
 DATABASES=("$SYSTEM_DB" "$USER_DB")

@@ -12,8 +12,9 @@ sleep 1
 registry=$!
 trap 'kill "$registry" "$launcher" 2> /dev/null || true' EXIT
 sleep 1
-dbus-send --session --dest=org.a11y.Bus /org/a11y/bus org.freedesktop.DBus.Properties.Set \
-  string:org.a11y.Status string:IsEnabled variant:boolean:true
+# --print-reply matters: without it dbus-send flags the call no-reply and the launcher drops the Set.
+dbus-send --session --print-reply --dest=org.a11y.Bus /org/a11y/bus org.freedesktop.DBus.Properties.Set \
+  string:org.a11y.Status string:IsEnabled variant:boolean:true > /dev/null
 enabled=$(dbus-send --session --print-reply --dest=org.a11y.Bus /org/a11y/bus \
   org.freedesktop.DBus.Properties.Get string:org.a11y.Status string:IsEnabled | awk '/boolean/ { print $3 }')
 echo "is-enabled=$enabled"

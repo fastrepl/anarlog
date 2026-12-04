@@ -132,8 +132,8 @@ app_inner() {
   fi
   xwininfo -root -tree | grep -vE 'has no name|^\s*$' | head -30 || true
   import -window root "$CANARY_DIR/trees/linux-screen.png" 2>&1 || true
-  # IsEnabled was already true when the app started. Run 1 showed accesskit never activating
-  # then, so read once as-is, then flip IsEnabled off and on, then nudge a repaint.
+  # IsEnabled is true when the app starts. Read once as-is; if accesskit stays inactive,
+  # flip IsEnabled off and on, then nudge a repaint.
   attempt() {
     dump=$("$XA11Y_PYTHON" -I "$here/dump_tree.py" "$pid" "$CANARY_DIR/trees/linux-tree-$1.json" "$2" 2>&1) || true
     echo "$dump"
@@ -145,8 +145,8 @@ app_inner() {
   how="IsEnabled=true set before launch"
   if [ "$nodes" -le 1 ]; then
     for value in false true; do
-      dbus-send --session --dest=org.a11y.Bus /org/a11y/bus org.freedesktop.DBus.Properties.Set \
-        string:org.a11y.Status string:IsEnabled variant:boolean:$value
+      dbus-send --session --print-reply --dest=org.a11y.Bus /org/a11y/bus org.freedesktop.DBus.Properties.Set \
+        string:org.a11y.Status string:IsEnabled variant:boolean:$value > /dev/null
       sleep 2
     done
     attempt after-toggle 60

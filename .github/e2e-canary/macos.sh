@@ -7,6 +7,8 @@ PROBE="$CANARY_DIR/bin/canary-probe"
 HELPER="$CANARY_DIR/bin/anarlog-meeting-capture"
 CLIENTS="$CANARY_DIR/tcc-clients.txt"
 SERVICES=(kTCCServiceAccessibility kTCCServiceMicrophone kTCCServiceAudioCapture kTCCServiceScreenCapture)
+# tccd's AUTHREQ_ATTRIBUTION names this as the responsible process for everything a job runs.
+RESPONSIBLE=/opt/hca/hosted-compute-agent
 export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1
 
 loud() { awk -v value="$1" 'BEGIN { exit !(value != "-inf" && value + 0 > -60) }'; }
@@ -87,25 +89,9 @@ tcc_locate() {
   found=$(sudo find "$HOME/Library" /Library /private/var/db -name 'TCC*.db' 2> /dev/null | sort | tr '\n' ' ')
   echo "$found"
   sudo ls -la "$HOME/Library/Application Support/com.apple.TCC/" 2>&1 || true
-  finish "✅" "TCC databases found: ${found:-none}"
-}
-
-# Input Monitoring is a system-DB service the image does not seed, so it shows whether a
-# system-DB write is honoured at all (the image's own rows already cover AX, mic and screen).
-listen_event() {
-  begin "P2f system-DB write takes for an unseeded service (ListenEvent → hosted agent)"
-  before=$(field 'kTCCServiceListenEvent' "$("$PROBE" preflight | sed 's/tcc-preflight //')")
-  ancestors | tail -1 > "$CANARY_DIR/tcc-listen.txt"
-  status=0
-  out=$(TCC_SYSTEM_ONLY=1 bash "$here/tcc.sh" grant "$CANARY_DIR/tcc-listen.txt" kTCCServiceListenEvent 2>&1) || status=$?
-  echo "$out"
-  after=$(field 'kTCCServiceListenEvent' "$("$PROBE" preflight | sed 's/tcc-preflight //')")
-  detail="write+read-back: $([ "$status" -eq 0 ] && echo ok || echo failed); preflight before=$before after=$after (0 granted, 1 denied, 2 unknown)"
-  if [ "$status" -eq 0 ] && [ "$after" = "0" ]; then
-    finish "✅" "$detail"
-  else
-    finish "❌" "$detail"
-  fi
+  open=$(sudo lsof -c tccd -Fn 2> /dev/null | sed -n 's/^n//p' | grep -E '\.db$' | sort -u | tr '\n' ' ')
+  echo "opened by tccd: $open"
+  finish "✅" "TCC databases found: ${found:-none}; opened by tccd: ${open:-none}"
 }
 
 blackhole() {
@@ -158,12 +144,14 @@ tap() {
 grant_audio() {
   case "$1" in
     probe) client="$PROBE" ;;
-    responsible) client=$(ancestors | tail -1) ;;
+    responsible*) client="$RESPONSIBLE" ;;
   esac
-  begin "P2b-$1 AudioCapture row for $client only"
+  system_only="" scope="system and user DB"
+  [ "$1" = responsible-system ] && system_only=1 scope="system DB"
+  begin "P2b-$1 AudioCapture row for $client ($scope)"
   echo "$client" > "$CANARY_DIR/tcc-$1.txt"
   status=0
-  out=$(bash "$here/tcc.sh" grant "$CANARY_DIR/tcc-$1.txt" kTCCServiceAudioCapture 2>&1) || status=$?
+  out=$(TCC_SYSTEM_ONLY=$system_only bash "$here/tcc.sh" grant "$CANARY_DIR/tcc-$1.txt" kTCCServiceAudioCapture 2>&1) || status=$?
   echo "$out"
   if [ "$status" -eq 0 ]; then
     finish "✅" "$(grep 'tcc-writes' <<<"$out")"

@@ -57,21 +57,24 @@ jobs:
       - name: P4 process tap with the probe-only row
         continue-on-error: true
         run: bash .github/e2e-canary/macos.sh tap "(AudioCapture row for the probe binary only)"
-      - name: P2b AudioCapture row for the responsible process only
+      - name: P2b AudioCapture row for the responsible process, system DB
+        continue-on-error: true
+        run: bash .github/e2e-canary/macos.sh grant_audio responsible-system
+      - name: P4 process tap with the responsible-process system-DB row
+        continue-on-error: true
+        run: bash .github/e2e-canary/macos.sh tap "(+ responsible-process row, system DB)"
+      - name: P2b AudioCapture row for the responsible process, both DBs
         continue-on-error: true
         run: bash .github/e2e-canary/macos.sh grant_audio responsible
-      - name: P4 process tap with the responsible-process row
+      - name: P4 process tap with the responsible-process row in both DBs
         continue-on-error: true
-        run: bash .github/e2e-canary/macos.sh tap "(AudioCapture row for the responsible process only)"
+        run: bash .github/e2e-canary/macos.sh tap "(+ responsible-process row, user DB too)"
       - name: P2b TCC insert and read-back
         continue-on-error: true
         run: bash .github/e2e-canary/macos.sh grant
       - name: P2c grants take (preflight)
         continue-on-error: true
         run: bash .github/e2e-canary/macos.sh takes "(after all writes)"
-      - name: P2f system-DB write for an unseeded service
-        continue-on-error: true
-        run: bash .github/e2e-canary/macos.sh listen_event
       - name: P2d microphone capture
         continue-on-error: true
         run: bash .github/e2e-canary/macos.sh mic
