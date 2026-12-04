@@ -28,8 +28,8 @@ jobs:
           persist-credentials: false
       - name: Use the e2e build profile
         run: jq -r '.build.e2e.env | to_entries[] | "\(.key)=\(.value)"' apps/mobile/eas.json >> "$GITHUB_ENV"
-      - uses: ./.github/actions/pnpm_install
-      - uses: ./.github/actions/rust_install
+      - uses: $/.github/actions/pnpm_install
+      - uses: $/.github/actions/rust_install
         with:
           platform: ios
       - run: cargo xtask mobile-bridge ios
@@ -98,8 +98,8 @@ jobs:
           df -h /
       - name: Use the e2e build profile
         run: jq -r '.build.e2e.env | to_entries[] | "\(.key)=\(.value)"' apps/mobile/eas.json >> "$GITHUB_ENV"
-      - uses: ./.github/actions/pnpm_install
-      - uses: ./.github/actions/rust_install
+      - uses: $/.github/actions/pnpm_install
+      - uses: $/.github/actions/rust_install
         with:
           platform: android
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
