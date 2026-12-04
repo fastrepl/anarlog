@@ -3062,6 +3062,59 @@ async fn waiting_device_refuses_a_recovery_key_sealed_by_another_approver_key() 
 }
 
 #[tokio::test]
+async fn waiting_device_never_opens_a_package_that_arrives_after_cancel() {
+    use super::calls::{CloudCalls, SyncBlock, SyncCommand};
+    let approver = anlg_e2ee::DeviceEnrollmentApprover::generate().unwrap();
+    let device = WaitingDevice::new(Some(approver.public_key())).await;
+    let shown = device.state().await.approval.unwrap();
+    device
+        .cloud
+        .sync(SyncCommand::ConfirmCode(shown.code.to_string()))
+        .await
+        .unwrap();
+    device.seal(&approver.public_key(), &approver);
+    // The check that brings the sealed package is still in flight when the user cancels.
+    let (arrived, mut in_flight) = tokio::sync::mpsc::unbounded_channel();
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let held = std::sync::Mutex::new(held);
+    let response = device.response.clone();
+    Mock::given(method("POST"))
+        .and(path("/sync/e2ee/device-enrollments"))
+        .respond_with(move |_: &wiremock::Request| {
+            let _ = arrived.send(());
+            let _ = held
+                .lock()
+                .unwrap()
+                .recv_timeout(std::time::Duration::from_secs(10));
+            ResponseTemplate::new(200).set_body_json(response.lock().unwrap().clone())
+        })
+        .with_priority(1)
+        .up_to_n_times(1)
+        .mount(&device.server)
+        .await;
+
+    let (polled, ()) = tokio::join!(device.cloud.poll_enrollment(), async {
+        in_flight.recv().await.unwrap();
+        device
+            .cloud
+            .sync(SyncCommand::CancelApproval)
+            .await
+            .unwrap();
+        release.send(()).unwrap();
+    });
+    polled.unwrap();
+    device.cloud.poll_enrollment().await.unwrap();
+
+    assert_eq!(device.saved_recovery().await, None);
+    assert!(received(&device.server, "/consume").await.is_empty());
+    assert_eq!(
+        device.state().await.block,
+        Some(SyncBlock::ApprovalCancelled)
+    );
+    device.runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn sync_setup_claims_the_recovery_key_it_showed_and_enabling_without_one_asks_for_setup() {
     use super::calls::{CloudCalls, SyncBlock, SyncCommand};
     let server = MockServer::start().await;
