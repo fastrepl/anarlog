@@ -66,3 +66,22 @@ test("reports healthy/pending/retrying flags without claiming success early", ()
     { healthy: false, pending: true, retrying: false },
   );
 });
+
+test("describes each step of code verification", () => {
+  const waiting = { ...ready, phase: "approval_pending", running: false };
+  const title = (verification) =>
+    syncStatusPresentation({ ...waiting, verification }).title;
+
+  assert.equal(
+    title({ code: "123456", confirmed: false, finishing: false }),
+    "Confirm the code",
+  );
+  assert.equal(
+    title({ code: "123456", confirmed: true, finishing: false }),
+    "Finishing approval",
+  );
+  assert.equal(
+    title({ code: "123456", confirmed: true, finishing: true }),
+    "Finishing setup",
+  );
+});

@@ -442,7 +442,6 @@ export class MobileSyncController {
       return;
     }
     this.lifecycle.stage = stage;
-    // Cancellation stops here, so the code screen must stop offering it.
     if (stage === "committing_enrollment" && this.snapshot.verification) {
       this.update({
         ...this.snapshot,

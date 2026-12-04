@@ -132,17 +132,23 @@ export function syncStatusPresentation(
                   "Your notes are saved on this device and waiting to sync.",
               }
             : snapshot.phase === "approval_pending" && snapshot.verification
-              ? snapshot.verification.confirmed
+              ? snapshot.verification.finishing
                 ? {
-                    title: "Finishing approval",
+                    title: "Finishing setup",
                     description:
-                      "Approve this device on your other device to finish connecting.",
+                      "Your other device approved this one. Finishing setup on this device.",
                   }
-                : {
-                    title: "Confirm the code",
-                    description:
-                      "Check that your other device shows the same code. Only continue if the codes match.",
-                  }
+                : snapshot.verification.confirmed
+                  ? {
+                      title: "Finishing approval",
+                      description:
+                        "Approve this device on your other device to finish connecting.",
+                    }
+                  : {
+                      title: "Confirm the code",
+                      description:
+                        "Check that your other device shows the same code. Only continue if the codes match.",
+                    }
               : phaseCopy[snapshot.phase];
 
   const detail =
