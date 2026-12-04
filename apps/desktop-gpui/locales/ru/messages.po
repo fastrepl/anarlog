@@ -69,17 +69,17 @@ msgstr "{0} открыл(а)"
 #. placeholder {0}: proposals.length
 #: src/session/components/pending-proposals-banner.tsx
 msgid "{0} pending edits"
-msgstr "{0, plural, one {# правка ожидает проверки} few {# правки ожидают проверки} many {# правок ожидают проверки} other {# правки ожидают проверки}}"
+msgstr "Правок на проверке — {0}"
 
 #. placeholder {0}: parked.tooLarge
 #: src/settings/sync/health.tsx
 msgid "{0} records are too large to apply"
-msgstr "{0, plural, one {# запись слишком велика для применения} few {# записи слишком велики для применения} many {# записей слишком велики для применения} other {# записи слишком велики для применения}}"
+msgstr "Слишком большие записи для применения ({0})"
 
 #. placeholder {0}: parked.pendingUpdate
 #: src/settings/sync/health.tsx
 msgid "{0} records are waiting for an app update"
-msgstr "{0, plural, one {# запись ожидает обновления приложения} few {# записи ожидают обновления приложения} many {# записей ожидают обновления приложения} other {# записи ожидают обновления приложения}}"
+msgstr "Записей в ожидании обновления приложения — {0}"
 
 #. placeholder {0}: seconds(item)
 #: src/dictation/recovery.tsx
@@ -93,11 +93,11 @@ msgstr "Выполнено {0}%"
 
 #: src/sidebar/timeline/utils/index.ts
 msgid "{absDays} days ago"
-msgstr "{absDays, plural, one {# день назад} few {# дня назад} many {# дней назад} other {# дня назад}}"
+msgstr "{absDays} дн. назад"
 
 #: src/settings/sync/health.tsx
 msgid "{conflictedNotes} notes have a version from another device"
-msgstr "{conflictedNotes, plural, one {У # заметки есть версия с другого устройства} few {У # заметок есть версии с другого устройства} many {У # заметок есть версии с другого устройства} other {У # заметки есть версия с другого устройства}}"
+msgstr "Заметок с версией с другого устройства — {conflictedNotes}"
 
 #: src/settings/stats/badge-collection.tsx
 msgid "{count} of {total} collected"
@@ -122,7 +122,7 @@ msgstr "Модель {model} не может распознавать все в�
 
 #: src/sidebar/timeline/utils/index.ts
 msgid "{months} months ago"
-msgstr "{months, plural, one {# месяц назад} few {# месяца назад} many {# месяцев назад} other {# месяца назад}}"
+msgstr "{months} мес. назад"
 
 #: src/settings/stats/insights.tsx
 msgid "{peakCount} of {total} conversations ({share}) started on this weekday in the selected period."
@@ -134,7 +134,7 @@ msgstr "{primaryModifier} ↩ — отправить"
 
 #: src/settings/general/billing.tsx
 msgid "{remaining} days left"
-msgstr "{remaining, plural, one {Остался # день} few {Осталось # дня} many {Осталось # дней} other {Осталось # дня}}"
+msgstr "Осталось дней — {remaining}"
 
 #: src/sidebar/toast/undo-delete-toast.tsx
 msgid "{title} deleted"
@@ -142,11 +142,11 @@ msgstr "«{title}» удалено"
 
 #: src/settings/general/billing.tsx
 msgid "{trialDaysRemaining} day left"
-msgstr "{trialDaysRemaining, plural, one {Остался # день} few {Осталось # дня} many {Осталось # дней} other {Осталось # дня}}"
+msgstr "Остался {trialDaysRemaining} день"
 
 #: src/settings/general/billing.tsx
 msgid "{trialDaysRemaining} days left"
-msgstr "{trialDaysRemaining, plural, one {Остался # день} few {Осталось # дня} many {Осталось # дней} other {Осталось # дня}}"
+msgstr "Осталось дней — {trialDaysRemaining}"
 
 #: src/settings/stats/badge-collection.tsx
 msgid "{value} / {target} active weeks"
@@ -158,7 +158,7 @@ msgstr "{value} / {target} разговоров"
 
 #: src/sidebar/timeline/utils/index.ts
 msgid "{weeks} weeks ago"
-msgstr "{weeks, plural, one {# неделю назад} few {# недели назад} many {# недель назад} other {# недели назад}}"
+msgstr "{weeks} нед. назад"
 
 #. placeholder {0}: proPrice.monthly
 #: src/settings/general/billing.tsx
@@ -1377,7 +1377,7 @@ msgstr "Облачный API отключён, читаемые копии уд�
 
 #: src/settings/developers/cloud-api.tsx
 msgid "Cloud API enabled — {uploaded} meetings uploaded"
-msgstr "{uploaded, plural, one {Облачный API включён — загружена # встреча} few {Облачный API включён — загружены # встречи} many {Облачный API включён — загружено # встреч} other {Облачный API включён — загружено # встречи}}"
+msgstr "Cloud API включён. Загружено встреч — {uploaded}"
 
 #: src/settings/developers/cloud-api.tsx
 msgid "Cloud API enabled — 1 meeting uploaded"
@@ -2164,7 +2164,7 @@ msgstr "Удалить"
 
 #: src/sidebar/timeline/index.tsx
 msgid "Delete {pendingDeleteCount} selected notes?"
-msgstr "{pendingDeleteCount, plural, one {Удалить # выбранную заметку?} few {Удалить # выбранные заметки?} many {Удалить # выбранных заметок?} other {Удалить # выбранной заметки?}}"
+msgstr "Удалить выбранные заметки ({pendingDeleteCount})?"
 
 #: src/settings/team/index.tsx
 msgid "Delete {workspaceName} for everyone?"
@@ -3040,7 +3040,7 @@ msgstr "Улучшить по примерам"
 
 #: src/sidebar/timeline/utils/index.ts
 msgid "in {absDays} days"
-msgstr "{absDays, plural, one {через # день} few {через # дня} many {через # дней} other {через # дня}}"
+msgstr "через {absDays} дн."
 
 #: src/sidebar/timeline/upcoming-meeting.ts
 msgid "In {minutes}m {seconds}s"
@@ -3048,7 +3048,7 @@ msgstr "Через {minutes} мин {seconds} с"
 
 #: src/sidebar/timeline/utils/index.ts
 msgid "in {months} months"
-msgstr "{months, plural, one {через # месяц} few {через # месяца} many {через # месяцев} other {через # месяца}}"
+msgstr "через {months} мес."
 
 #: src/sidebar/timeline/upcoming-meeting.ts
 msgid "In {totalSeconds}s"
@@ -3056,7 +3056,7 @@ msgstr "Через {totalSeconds} с"
 
 #: src/sidebar/timeline/utils/index.ts
 msgid "in {weeks} weeks"
-msgstr "{weeks, plural, one {через # неделю} few {через # недели} many {через # недель} other {через # недели}}"
+msgstr "через {weeks} нед."
 
 #: src/session/components/outer-header/overflow/export-modal.tsx
 #: src/settings/automations/markdown-export-options.tsx
@@ -5866,7 +5866,7 @@ msgstr "Запуск"
 
 #: src/services/event-notification/index.ts
 msgid "Starting in {minutesUntil} minutes"
-msgstr "{minutesUntil, plural, one {Начнётся через # минуту} few {Начнётся через # минуты} many {Начнётся через # минут} other {Начнётся через # минуты}}"
+msgstr "Начало через {minutesUntil} мин."
 
 #: src/services/event-notification/index.ts
 msgid "Starting in 1 minute"
@@ -6991,7 +6991,7 @@ msgstr "Достигнут лимит синхронизируемых устр�
 
 #: src/billing/trial-payment-reminder-dialog.tsx
 msgid "Your Pro trial ends in {daysRemaining} days"
-msgstr "{daysRemaining, plural, one {Ваш пробный период Pro закончится через # день} few {Ваш пробный период Pro закончится через # дня} many {Ваш пробный период Pro закончится через # дней} other {Ваш пробный период Pro закончится через # дня}}"
+msgstr "До конца пробного периода Pro осталось {daysRemaining} дн."
 
 #: src/billing/trial-payment-reminder-dialog.tsx
 msgid "Your Pro trial ends in 1 day"
