@@ -5,7 +5,11 @@ SET LOCAL lock_timeout = '30s';
 -- A device now receives the recovery key only after the user approves its
 -- request on a device that already syncs and both devices show the same
 -- verification code. Requests made before this carry no verification data,
--- so they are dropped; their devices register again after updating.
+-- so they are dropped; their devices register again after updating. The
+-- previous API keeps registering while this runs, so lock first: no request
+-- can land between the cleanup and the new NOT NULL columns.
+LOCK TABLE public.e2ee_device_enrollment_requests IN ACCESS EXCLUSIVE MODE;
+
 DELETE FROM public.e2ee_device_enrollment_requests;
 
 ALTER TABLE public.e2ee_device_enrollment_requests
