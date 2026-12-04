@@ -147,17 +147,18 @@ pub async fn verify_domain(
         Ok(rows) => rows.into_iter().next(),
         Err(error) => {
             let message = error.to_string();
-            if message.contains("42501") {
+            let code = |code: &str| message.contains(&format!("\"code\":\"{code}\""));
+            if code("42501") {
                 return error_response(
                     StatusCode::FORBIDDEN,
                     "forbidden",
                     "not allowed to manage this workspace's domains",
                 );
             }
-            if message.contains("23505") {
+            if code("23505") {
                 return domain_in_use();
             }
-            if message.contains("22023") || message.contains("23514") {
+            if code("22023") || code("23514") {
                 return error_response(
                     StatusCode::BAD_REQUEST,
                     "invalid_domain",
@@ -440,6 +441,25 @@ mod tests {
 
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(body["error"]["code"], "dns_unavailable");
+    }
+
+    #[tokio::test]
+    async fn rejects_malformed_domains_whatever_they_contain() {
+        let server = MockServer::start().await;
+        mount_claim(
+            &server,
+            ResponseTemplate::new(400).set_body_json(json!({
+                "code": "23514",
+                "details": "Failing row contains (acme-23505.example)",
+                "message": "new row violates check constraint",
+            })),
+        )
+        .await;
+
+        let (status, body) = verify(app(&server, &[])).await;
+
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body["error"]["code"], "invalid_domain");
     }
 
     #[tokio::test]
