@@ -309,8 +309,8 @@ roots, split-pane dividers, edge-to-edge banners, and hairlines sharp. Single-li
 controls (buttons, icon buttons, single-line inputs/search, selects, segmented controls,
 chips/badges) and single-line nav/menu rows use `radius::FULL` (pills/circles), while
 containers (cards, popovers, dialogs, textareas, multi-line rows) keep calibrated
-rounded-rectangle radii (`SM`–`XL`). The floating chat bar has one shape collapsed and open: a
-pill whose corners stay at half its one-line height as the draft grows, in a panel whose
+rounded-rectangle radii (`SM`–`XL`). The chat input has one shape collapsed, open and docked: a
+pill whose corners stay at half its one-line height as the draft grows, and the floating panel's
 corners add its inset so the two stay concentric. `clippy.toml` disallows GPUI's uncalibrated
 Tailwind rounding shortcuts (`rounded_sm`, `rounded_md`, etc.) so rounded surfaces go through
 `ui::theme::radius`. Motion remains near-instant: functional transitions, such as a toast

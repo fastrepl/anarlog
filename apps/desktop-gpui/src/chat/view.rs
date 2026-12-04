@@ -22,8 +22,9 @@ use crate::{
 
 const FLOATING_MAX_WIDTH: f32 = 650.;
 const CTA_MAX_WIDTH: f32 = 640.;
-/// The chat bar's one-line height. Its corners stay at half of it as a draft grows, so the bar
-/// is the same pill collapsed and open, and a multi-line draft keeps clear of its corners.
+/// The chat input's one-line height. Its corners stay at half of it as a draft grows, so the
+/// input is the same pill collapsed, open and docked, and a multi-line draft keeps clear of its
+/// corners.
 const FIELD_HEIGHT: f32 = 40.;
 /// The floating panel's border and padding around its composer, keeping their corners concentric.
 const PANEL_INSET: f32 = 5.;
@@ -47,8 +48,8 @@ fn shadow(y: f32, blur: f32, alpha: f32) -> BoxShadow {
     }
 }
 
-/// The chat bar's field, shared by the collapsed bar and the floating composer so opening the
-/// chat keeps its shape.
+/// The chat input's field, shared by the collapsed bar and the floating and docked composers so
+/// every chat input has one shape.
 fn field(window: &Window) -> Div {
     let colors = theme(window);
     div()
@@ -1408,8 +1409,7 @@ impl ChatView {
             let total = total.to_string();
             div()
                 .pb_1()
-                .when(right, |view| view.px_2())
-                .when(!right, |view| view.px_4())
+                .px_4()
                 .text_size(px(11.))
                 .line_height(px(11.))
                 .text_color(colors.muted_foreground.opacity(0.8))
@@ -1438,31 +1438,23 @@ impl ChatView {
             composer.paragraph_gap = if right { 4. } else { 0. };
         });
         let surface = if right {
-            div()
+            field(window)
                 .flex()
                 .flex_col()
-                .rounded(radius::LG)
-                .border_1()
-                .border_color(colors.border)
-                .bg(colors.card)
+                .pt_3()
+                .pb_2()
+                .pr(px(6.))
                 .text_color(colors.card_foreground)
                 .child(
                     div()
-                        .flex()
-                        .flex_col()
-                        .px_2()
-                        .pt_3()
-                        .pb_2()
-                        .child(
-                            div()
-                                .mb_1()
-                                .min_h_0()
-                                .text_sm()
-                                .line_height(px(20.))
-                                .child(self.composer.clone()),
-                        )
-                        .child(div().flex().justify_end().child(actions)),
+                        .mb_1()
+                        .min_h_0()
+                        .pr(px(10.))
+                        .text_sm()
+                        .line_height(px(20.))
+                        .child(self.composer.clone()),
                 )
+                .child(div().flex().justify_end().child(actions))
         } else {
             field(window)
                 .flex()
