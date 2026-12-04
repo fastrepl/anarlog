@@ -1400,7 +1400,7 @@ fn domain_record(claim: &client::DomainClaim, colors: &Theme, cx: &App) -> Div {
         .border_1()
         .border_color(colors.border)
         .child(note(i18n::tf(
-            "Add this TXT record to the DNS for {0}, then select Verify domain again. Require SSO and automatic membership start once the domain is verified.",
+            "Add this TXT record to the DNS for {0}, then select Verify domain again. Once it's verified, new sign-ups on {0} join this team and you can turn on Require SSO.",
             &[("0", &claim.domain)],
             cx,
         )))
