@@ -67,6 +67,7 @@ DECLARE
   v_enrollment public.e2ee_device_enrollment_requests%ROWTYPE;
   v_pickup_verifier text;
   v_reuses_active_slot boolean;
+  v_restarts boolean;
 BEGIN
   IF p_actor_user_id IS NULL
     OR p_device_fingerprint IS NULL
@@ -181,29 +182,20 @@ BEGIN
 
   IF FOUND AND v_enrollment.consumed_at IS NULL THEN
     -- A new commitment means the device restarted its verification, so an
-    -- approval in progress starts over.
+    -- approval in progress or a package it hasn't opened starts over.
+    v_restarts := v_enrollment.denied_at IS NULL
+      AND v_enrollment.commitment <> p_commitment;
+
     UPDATE public.e2ee_device_enrollment_requests AS enrollment
     SET device_name = COALESCE(NULLIF(TRIM(p_device_name), ''), enrollment.device_name),
         platform = COALESCE(p_platform, enrollment.platform),
-        commitment = CASE
-          WHEN enrollment.sealed_at IS NULL AND enrollment.denied_at IS NULL
-            THEN p_commitment
-          ELSE enrollment.commitment
-        END,
-        approver_public_key = CASE
-          WHEN enrollment.sealed_at IS NULL
-            AND enrollment.denied_at IS NULL
-            AND enrollment.commitment <> p_commitment
-            THEN NULL
-          ELSE enrollment.approver_public_key
-        END,
-        reveal_nonce = CASE
-          WHEN enrollment.sealed_at IS NULL
-            AND enrollment.denied_at IS NULL
-            AND enrollment.commitment <> p_commitment
-            THEN NULL
-          ELSE enrollment.reveal_nonce
-        END
+        commitment = CASE WHEN v_restarts THEN p_commitment ELSE enrollment.commitment END,
+        approver_public_key = CASE WHEN v_restarts THEN NULL ELSE enrollment.approver_public_key END,
+        reveal_nonce = CASE WHEN v_restarts THEN NULL ELSE enrollment.reveal_nonce END,
+        sealed_at = CASE WHEN v_restarts THEN NULL ELSE enrollment.sealed_at END,
+        ephemeral_public_key = CASE WHEN v_restarts THEN NULL ELSE enrollment.ephemeral_public_key END,
+        nonce = CASE WHEN v_restarts THEN NULL ELSE enrollment.nonce END,
+        ciphertext = CASE WHEN v_restarts THEN NULL ELSE enrollment.ciphertext END
     WHERE enrollment.id = v_enrollment.id
     RETURNING enrollment.*
     INTO v_enrollment;

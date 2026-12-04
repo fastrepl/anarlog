@@ -1,5 +1,5 @@
 begin;
-select plan(48);
+select plan(49);
 
 select tests.create_supabase_user('enrollment_owner', 'enrollment-owner@example.com');
 select tests.create_supabase_user('enrollment_other', 'enrollment-other@example.com');
@@ -761,6 +761,44 @@ select is(
   ),
   'pending',
   'A denied device can ask again with a new enrollment key'
+);
+
+create temporary table sealed_restart_state as
+select request_id
+from pg_temp.register('device-0091', rpad('G', 43, 'G'), rpad('K', 43, 'K'), rpad('W', 43, 'W'))
+  as (allowed boolean, requires_existing_key boolean, conflict boolean, request_id uuid,
+    enrollment_status text, approver_public_key text, ephemeral_public_key text, nonce text,
+    ciphertext text, device_count bigint);
+
+select public.start_e2ee_device_enrollment_approval(
+  tests.get_supabase_uid('enrollment_owner'),
+  (select request_id from sealed_restart_state),
+  rpad('P', 43, 'P')
+);
+select public.reveal_e2ee_device_enrollment_nonce(
+  tests.get_supabase_uid('enrollment_owner'),
+  (select request_id from sealed_restart_state),
+  rpad('W', 43, 'W'),
+  rpad('R', 43, 'R')
+);
+select public.seal_e2ee_device_enrollment(
+  tests.get_supabase_uid('enrollment_owner'),
+  (select request_id from sealed_restart_state),
+  rpad('P', 43, 'P'),
+  rpad('N', 32, 'N'),
+  rpad('C', 100, 'C')
+);
+
+select results_eq(
+  $$
+    select request_id, enrollment_status, approver_public_key, ciphertext
+    from pg_temp.register('device-0091', rpad('G', 43, 'G'), rpad('L', 43, 'L'), rpad('W', 43, 'W'))
+    as (allowed boolean, requires_existing_key boolean, conflict boolean, request_id uuid,
+      enrollment_status text, approver_public_key text, ephemeral_public_key text, nonce text,
+      ciphertext text, device_count bigint)
+  $$,
+  $$select request_id, 'pending'::text, null::text, null::text from sealed_restart_state$$,
+  'A new commitment discards a package the requesting device has not opened'
 );
 
 select * from finish();
