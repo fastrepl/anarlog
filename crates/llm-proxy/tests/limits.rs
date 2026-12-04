@@ -338,6 +338,7 @@ async fn accounts_run_a_bounded_number_of_completions_at_once() {
 
 #[tokio::test]
 async fn stalled_upstream_streams_end_and_settle() {
+    const RECORD_DELAY: Duration = Duration::from_secs(1);
     let frame = r#"data: {"id":"gen-stalled","model":"openai/gpt-4.1-nano","choices":[{"index":0,"delta":{"content":"ok"}}],"usage":{"prompt_tokens":10,"completion_tokens":1,"cost":0.25}}"#;
     let response = format!(
         "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n{:x}\r\n{frame}\n\n\r\n",
@@ -353,7 +354,7 @@ async fn stalled_upstream_streams_end_and_settle() {
     });
     let ledger = ledger(
         ResponseTemplate::new(200).set_body_json(0.5),
-        ResponseTemplate::new(204),
+        ResponseTemplate::new(204).set_delay(RECORD_DELAY),
     )
     .await;
     let config = LlmProxyConfig::new("test-api-key")
@@ -361,6 +362,7 @@ async fn stalled_upstream_streams_end_and_settle() {
         .with_timeout(Duration::from_millis(500))
         .with_spend_ledger(SpendLedger::new(ledger.uri(), "service-role"));
 
+    let started = Instant::now();
     let response = router(config)
         .layer(account("user-1", LlmPlan::Paid))
         .oneshot(build_request(json!({
@@ -370,12 +372,16 @@ async fn stalled_upstream_streams_end_and_settle() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
-    tokio::time::timeout(
-        Duration::from_secs(10),
-        response.into_body().into_data_stream().count(),
-    )
+    let mut body = response.into_body().into_data_stream();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while let Some(Ok(_)) = body.next().await {}
+    })
     .await
     .expect("a stalled upstream held the stream open");
+    assert!(
+        started.elapsed() >= RECORD_DELAY,
+        "the stream failed before its spend was recorded"
+    );
 
     let recorded = wait_for_request(&ledger, "/rest/v1/rpc/record_llm_spend").await;
     assert_eq!(

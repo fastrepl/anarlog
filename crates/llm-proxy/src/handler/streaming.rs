@@ -51,12 +51,13 @@ pub(super) async fn handle_stream_response(
     let (client, mut client_chunks) = tokio::sync::mpsc::channel(CLIENT_BUFFER_CHUNKS);
 
     // The upstream is read to the end even after the client goes away, so the final usage
-    // frame is always seen and metered. The client's stream ends only once the spend is
-    // recorded, so a follow-up request is checked against it.
+    // frame is always seen and metered. The client's stream ends, with or without an
+    // error, only once the spend is recorded, so a follow-up request is checked against it.
     let pump = async move {
         let provider = state.config.provider.clone();
         let mut accumulator = crate::provider::StreamAccumulator::new();
         let mut client_connected = true;
+        let mut upstream_failed = false;
 
         futures_util::pin_mut!(upstream);
 
@@ -74,9 +75,7 @@ pub(super) async fn handle_stream_response(
                         error.type = "upstream_stream_failed",
                         "llm_completion_stream_failed"
                     );
-                    let _ = client
-                        .send(Err(std::io::Error::other("upstream stream failed")))
-                        .await;
+                    upstream_failed = true;
                     break;
                 }
             }
@@ -109,6 +108,11 @@ pub(super) async fn handle_stream_response(
             settle(&state, spender.as_ref(), event).await;
         }
         drop(spender);
+        if upstream_failed {
+            let _ = client
+                .send(Err(std::io::Error::other("upstream stream failed")))
+                .await;
+        }
         drop(client);
     };
     tokio::spawn(pump.instrument(span));
