@@ -15,6 +15,7 @@ export const gpuiArtifactSpecs = {
       {
         suffix: ".dmg",
         publicPlatform: "dmg-aarch64",
+        githubAsset: "anarlog-macos-aarch64.dmg",
         updatePlatform: null,
         signed: false,
         hasSha256Sidecar: false,
@@ -22,6 +23,7 @@ export const gpuiArtifactSpecs = {
       {
         suffix: ".app.tar.gz",
         publicPlatform: null,
+        githubAsset: null,
         updatePlatform: "darwin-aarch64",
         signed: true,
         hasSha256Sidecar: false,
@@ -34,6 +36,7 @@ export const gpuiArtifactSpecs = {
       {
         suffix: ".dmg",
         publicPlatform: "dmg-x86_64",
+        githubAsset: "anarlog-macos-x86_64.dmg",
         updatePlatform: null,
         signed: false,
         hasSha256Sidecar: false,
@@ -41,6 +44,7 @@ export const gpuiArtifactSpecs = {
       {
         suffix: ".app.tar.gz",
         publicPlatform: null,
+        githubAsset: null,
         updatePlatform: "darwin-x86_64",
         signed: true,
         hasSha256Sidecar: false,
@@ -53,6 +57,7 @@ export const gpuiArtifactSpecs = {
       {
         suffix: ".AppImage",
         publicPlatform: "appimage-x86_64",
+        githubAsset: "anarlog-linux-x86_64.AppImage",
         updatePlatform: "linux-x86_64-appimage",
         signed: true,
         hasSha256Sidecar: true,
@@ -60,6 +65,7 @@ export const gpuiArtifactSpecs = {
       {
         suffix: ".deb",
         publicPlatform: "debian-x86_64",
+        githubAsset: "anarlog-linux-x86_64.deb",
         updatePlatform: "linux-x86_64-deb",
         signed: true,
         hasSha256Sidecar: true,
@@ -72,6 +78,7 @@ export const gpuiArtifactSpecs = {
       {
         suffix: ".AppImage",
         publicPlatform: "appimage-aarch64",
+        githubAsset: "anarlog-linux-aarch64.AppImage",
         updatePlatform: "linux-aarch64-appimage",
         signed: true,
         hasSha256Sidecar: true,
@@ -79,6 +86,7 @@ export const gpuiArtifactSpecs = {
       {
         suffix: ".deb",
         publicPlatform: "debian-aarch64",
+        githubAsset: "anarlog-linux-aarch64.deb",
         updatePlatform: "linux-aarch64-deb",
         signed: true,
         hasSha256Sidecar: true,
@@ -91,6 +99,7 @@ export const gpuiArtifactSpecs = {
       {
         suffix: "-setup.exe",
         publicPlatform: "nsis-x86_64",
+        githubAsset: "anarlog-windows-x86_64-setup.exe",
         updatePlatform: "windows-x86_64-nsis",
         signed: true,
         hasSha256Sidecar: true,
@@ -762,22 +771,23 @@ function selectedGpuiArtifactNames({
     .map(([name]) => name);
 }
 
-export async function verifyGpuiArtifacts({
+async function readUpdaterPubkey(configPath) {
+  const desktopConfig = await readJson(configPath);
+  const pubkeyBase64 =
+    desktopConfig?.updater?.pubkey ?? desktopConfig?.plugins?.updater?.pubkey;
+  invariant(
+    typeof pubkeyBase64 === "string" && pubkeyBase64.trim().length > 0,
+    "Desktop config is missing updater.pubkey",
+  );
+  return pubkeyBase64;
+}
+
+function normalizeGpuiManifest({
   manifest,
-  artifactDir,
   version,
   candidateSha,
   workflowRunId,
-  desktopConfigPath,
-  tauriConfigPath,
-  includeLinux = true,
-  includeWindows = true,
-  artifactFilter = null,
-  planOutput = null,
 }) {
-  const configPath = desktopConfigPath ?? tauriConfigPath;
-  invariant(artifactDir, "Missing GPUI artifact directory");
-  invariant(configPath, "Missing desktop config path");
   invariant(
     manifest?.schemaVersion === 1,
     "Unsupported GPUI provenance manifest schema",
@@ -839,6 +849,31 @@ export async function verifyGpuiArtifacts({
       sha256,
     });
   }
+  return normalizedEntries;
+}
+
+export async function verifyGpuiArtifacts({
+  manifest,
+  artifactDir,
+  version,
+  candidateSha,
+  workflowRunId,
+  desktopConfigPath,
+  tauriConfigPath,
+  includeLinux = true,
+  includeWindows = true,
+  artifactFilter = null,
+  planOutput = null,
+}) {
+  const configPath = desktopConfigPath ?? tauriConfigPath;
+  invariant(artifactDir, "Missing GPUI artifact directory");
+  invariant(configPath, "Missing desktop config path");
+  const normalizedEntries = normalizeGpuiManifest({
+    manifest,
+    version,
+    candidateSha,
+    workflowRunId,
+  });
 
   const expectedEntries = new Map();
   if (artifactFilter) {
@@ -885,13 +920,7 @@ export async function verifyGpuiArtifacts({
     diskEntry.sha256 = actual.sha256;
   }
 
-  const desktopConfig = await readJson(configPath);
-  const pubkeyBase64 =
-    desktopConfig?.updater?.pubkey ?? desktopConfig?.plugins?.updater?.pubkey;
-  invariant(
-    typeof pubkeyBase64 === "string" && pubkeyBase64.trim().length > 0,
-    "Desktop config is missing updater.pubkey",
-  );
+  const pubkeyBase64 = await readUpdaterPubkey(configPath);
 
   const selectedArtifacts = selectedGpuiArtifactNames({
     includeLinux,
@@ -1011,7 +1040,7 @@ export async function verifyGpuiArtifacts({
     schemaVersion: 1,
     app: "gpui",
     version,
-    candidateSha: normalizedSha,
+    candidateSha: normalizeSha(candidateSha),
     workflowRunId: normalizeRunId(workflowRunId),
     includeLinux,
     includeWindows,
@@ -1102,6 +1131,97 @@ export async function verifyGpuiRelease({
   }
 }
 
+// Binds the legacy-named GitHub Release installers to the GPUI provenance of the
+// CD run that built them. CrabNebula supplies the updater signatures; DMGs are
+// not minisign-signed, so the provenance SHA-256 is their only check.
+export async function verifyGpuiGithubAssets({
+  manifest,
+  release,
+  assetDir,
+  version,
+  candidateSha,
+  workflowRunId,
+  desktopConfigPath,
+  includeLinux = true,
+  includeWindows = true,
+}) {
+  invariant(assetDir, "Missing GitHub release asset directory");
+  invariant(desktopConfigPath, "Missing desktop config path");
+  const entries = [
+    ...normalizeGpuiManifest({
+      manifest,
+      version,
+      candidateSha,
+      workflowRunId,
+    }).values(),
+  ];
+  const pubkeyBase64 = await readUpdaterPubkey(desktopConfigPath);
+  invariant(
+    release?.version === version,
+    `Release version is ${release?.version}, expected ${version}`,
+  );
+  invariant(
+    String(release.status ?? "").toLowerCase() === "published",
+    `CrabNebula release ${version} must be published before its GitHub release`,
+  );
+  const releaseAssets = normalizeAssets(release);
+
+  const verified = [];
+  for (const artifactName of selectedGpuiArtifactNames({
+    includeLinux,
+    includeWindows,
+  })) {
+    for (const spec of gpuiArtifactSpecs[artifactName].files) {
+      if (!spec.githubAsset) {
+        continue;
+      }
+
+      const recorded = entries.filter(
+        (entry) =>
+          entry.artifact === artifactName && entry.name.endsWith(spec.suffix),
+      );
+      invariant(
+        recorded.length === 1,
+        `Expected one ${spec.suffix} file for ${artifactName} in GPUI provenance, found ${recorded.length}`,
+      );
+      const filePath = path.join(assetDir, spec.githubAsset);
+      const actual = await hashStream(createReadStream(filePath));
+      invariant(
+        actual.size === recorded[0].size,
+        `${spec.githubAsset} has size ${actual.size}, expected ${recorded[0].size}`,
+      );
+      invariant(
+        actual.sha256 === recorded[0].sha256,
+        `${spec.githubAsset} SHA-256 does not match GPUI provenance`,
+      );
+
+      if (spec.signed) {
+        const published = releaseAssets.filter(
+          (asset) => asset.publicPlatform === spec.publicPlatform,
+        );
+        invariant(
+          published.length === 1 && published[0].signature,
+          `Expected one signed CrabNebula ${spec.publicPlatform} asset`,
+        );
+        await verifyMinisignSignature({
+          filePath,
+          signatureText: published[0].signature,
+          pubkeyBase64,
+        });
+      }
+
+      verified.push({
+        name: spec.githubAsset,
+        publicPlatform: spec.publicPlatform,
+        size: actual.size,
+        sha256: actual.sha256,
+        signed: spec.signed,
+      });
+    }
+  }
+  return verified;
+}
+
 async function main() {
   const { command, args } = parseArgs(process.argv.slice(2));
   invariant(
@@ -1110,8 +1230,9 @@ async function main() {
       command === "verify-assets" ||
       command === "verify-platforms" ||
       command === "verify-gpui" ||
-      command === "verify-gpui-release",
-    "Expected create, verify, verify-assets, verify-platforms, verify-gpui, or verify-gpui-release command",
+      command === "verify-gpui-release" ||
+      command === "verify-gpui-github-assets",
+    "Expected create, verify, verify-assets, verify-platforms, verify-gpui, verify-gpui-release, or verify-gpui-github-assets command",
   );
 
   const common = {
@@ -1196,6 +1317,34 @@ async function main() {
       assetDir: args["asset-dir"],
     });
     console.log("CrabNebula GPUI release assets match verified provenance");
+    return;
+  }
+
+  if (command === "verify-gpui-github-assets") {
+    invariant(args.manifest, "Missing --manifest");
+    invariant(args.release, "Missing --release");
+    const verified = await verifyGpuiGithubAssets({
+      manifest: await readJson(args.manifest),
+      release: await readJson(args.release),
+      assetDir: args["asset-dir"],
+      version: args.version,
+      candidateSha: args["candidate-sha"],
+      workflowRunId: args["run-id"],
+      desktopConfigPath: args["desktop-config"],
+      includeLinux: normalizeBoolean(
+        args["include-linux"] ?? "true",
+        "include-linux",
+      ),
+      includeWindows: normalizeBoolean(
+        args["include-windows"] ?? "true",
+        "include-windows",
+      ),
+    });
+    for (const asset of verified) {
+      console.log(
+        `Verified ${asset.name} (${asset.publicPlatform}): ${asset.size} bytes, sha256 ${asset.sha256}, ${asset.signed ? "minisign signature valid" : "not minisign-signed"}`,
+      );
+    }
     return;
   }
 

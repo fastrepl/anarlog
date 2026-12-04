@@ -330,6 +330,28 @@ fn side_effect_preferences_never_claim_persistence_without_platform_services() {
 }
 
 #[test]
+fn settings_locked_by_managed_settings_report_a_managed_source() {
+    block_on(async {
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::write(
+            directory.path().join("managed_settings.json"),
+            br#"{"schema_version":1,"settings":{"telemetry_consent":false}}"#,
+        )
+        .unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let fixture = Fixture { directory, runtime };
+        let snapshot = fixture.snapshot().await;
+        assert_eq!(snapshot["telemetry_consent"].value, false);
+        assert_eq!(snapshot["telemetry_consent"].source, "Managed");
+        assert_eq!(snapshot["crash_reporting_consent"].source, "Default");
+    });
+}
+
+#[test]
 fn settings_watch_omits_unrelated_and_secret_rows() {
     block_on(async {
         let fixture = Fixture::start().await;

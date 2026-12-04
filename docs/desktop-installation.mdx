@@ -76,19 +76,7 @@ chmod +x ./anarlog-*.AppImage
 ./anarlog-*.AppImage
 ```
 
-On Wayland with an NVIDIA GPU, if the window is black or only audio plays, launch with:
-
-```bash
-WEBKIT_DISABLE_DMABUF_RENDERER=1 ./anarlog-*.AppImage
-```
-
-If the window is still black, also disable compositing:
-
-```bash
-WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 ./anarlog-*.AppImage
-```
-
-Current builds apply the DMA-BUF workaround automatically. Set the variables yourself only if a black window remains.
+Anarlog draws its window with Vulkan, or with EGL and OpenGL when no Vulkan driver is installed. The DEB recommends `libvulkan1` and `mesa-vulkan-drivers`; with the AppImage, install your distribution's Vulkan driver if the window stays black.
 
 ### Arch Linux
 

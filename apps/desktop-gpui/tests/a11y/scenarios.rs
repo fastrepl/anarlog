@@ -420,6 +420,28 @@ fn onboarding_steps_have_headings_and_named_actions() {
     );
     app.settle();
     app.tree().find(Role::CheckBox, "Work");
+    // A managed lock shows as a disabled usage-data switch that still says what it covers.
+    preview(
+        Step::Login,
+        State {
+            usage_sharing_off: true,
+            usage_sharing_locked: true,
+            ..granted
+        },
+    );
+    app.settle();
+    let tree = app.tree();
+    let usage = tree.find(Role::Switch, "Share usage data");
+    assert!(usage.disabled(), "{}", tree.outline());
+    assert_eq!(usage.toggled(), Some(gpui::Toggled::False));
+    assert!(
+        tree.find(Role::Group, "Share usage data")
+            .raw()
+            .description()
+            .is_some_and(|description| description.contains("Settings → Privacy")),
+        "{}",
+        tree.outline()
+    );
 }
 
 #[test]
