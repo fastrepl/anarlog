@@ -251,6 +251,21 @@ controls cutover, `desktop_publish.yaml` intentionally leaves `fastrepl/hyprnote
 and does not publish Microsoft Store submissions automatically. Track any separate store
 publication work explicitly.
 
+After the stable GitHub Release `desktop_v<version>` is published, submit the same signed
+Windows installer to the Microsoft Store. The workflow reads the release from CrabNebula
+`fastrepl/anarlog` and checks its Authenticode signature before submitting:
+
+```bash
+gh workflow run desktop_store_publish.yaml \
+  --ref main \
+  -f version=<version> \
+  -f candidate_sha=<40-character-main-sha> \
+  -f submit_to_stores=true
+```
+
+Certification is asynchronous; check it with `desktop_store_status.yaml` and the submission ID
+from the run log.
+
 ## Publish Linux Packages
 
 APT (`https://anarlog.so/apt`) and the in-repo Arch PKGBUILD (`packaging/aur/anarlog-bin`)
