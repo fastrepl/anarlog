@@ -18,8 +18,8 @@ jobs:
     steps:
       - shell: pwsh
         env:
-          AZURE_AD_APPLICATION_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
-          AZURE_AD_APPLICATION_SECRET: ${{ secrets.AZURE_AD_APPLICATION_SECRET }}
+          PARTNER_CENTER_CLIENT_ID: ${{ vars.PARTNER_CENTER_CLIENT_ID }}
+          PARTNER_CENTER_CLIENT_SECRET: ${{ secrets.PARTNER_CENTER_CLIENT_SECRET }}
           AZURE_AD_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
           MICROSOFT_STORE_PRODUCT_ID: ${{ vars.MICROSOFT_STORE_PRODUCT_ID }}
           SELLER_ID: ${{ secrets.SELLER_ID }}
@@ -36,8 +36,8 @@ jobs:
             -Uri "https://login.microsoftonline.com/$tenantId/oauth2/v2.0/token" `
             -Body @{
               grant_type = "client_credentials"
-              client_id = $env:AZURE_AD_APPLICATION_CLIENT_ID
-              client_secret = $env:AZURE_AD_APPLICATION_SECRET
+              client_id = $env:PARTNER_CENTER_CLIENT_ID
+              client_secret = $env:PARTNER_CENTER_CLIENT_SECRET
               scope = "https://api.store.microsoft.com/.default"
             }
           if (-not $token.access_token) {
