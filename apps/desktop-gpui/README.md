@@ -118,9 +118,10 @@ Title/editor/product drafts gate navigation and quit. Closing the main window
 hides it and the app keeps running in the tray; Quit (⌘Q / Ctrl+Q, the app
 menu, or the tray) quits immediately through the drain, without progress UI: it
 flushes all note windows, stops/finalizes capture and awaits runtime drain.
-Quitting during a recording asks first; once confirmed, the windows hide while
-capture finalizes for up to 30 s, and the next launch recovers anything still
-unfinalized. Failed saves retain drafts and keep (or bring back) windows.
+Quitting during a recording asks first (on Linux, only when zenity can show the
+question); once confirmed, the windows hide while capture finalizes for up to
+30 s, and the next launch recovers anything still unfinalized. Failed saves
+retain drafts and keep (or bring back) windows.
 OS-forced termination remains outside this guarantee; GPUI's generic shutdown
 callback has a 100 ms timeout.
 

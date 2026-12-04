@@ -466,9 +466,14 @@ impl ApplicationView {
         super::lock::main_shown(cx);
     }
 
-    /// Quitting stops an active recording, so it asks first.
+    /// Quitting stops an active recording, so it asks first, unless no dialog can be seen to
+    /// answer it.
     pub(super) fn confirm_quit_while_recording(&mut self, cx: &mut Context<Self>) {
         if self.lifecycle.quit_confirm.is_some() {
+            return;
+        }
+        if !crate::platform::os::message_dialogs_available() {
+            self.request_quit_inner(false, cx);
             return;
         }
         let title = crate::i18n::t("A recording is in progress", cx);
