@@ -217,7 +217,8 @@ actor SpeechTranscriberEngine {
     do {
       file = try AVAudioFile(forReading: url)
     } catch {
-      throw SpeechTranscriberEngineError.failed("The recording couldn't be opened for transcription.")
+      throw SpeechTranscriberEngineError.failed(
+        "The recording couldn't be opened for transcription.")
     }
     let duration = Double(file.length) / file.processingFormat.sampleRate
     let analyzer = SpeechAnalyzer(modules: [transcriber])

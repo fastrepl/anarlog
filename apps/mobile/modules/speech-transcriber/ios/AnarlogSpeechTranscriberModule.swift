@@ -43,7 +43,8 @@ public class AnarlogSpeechTranscriberModule: Module {
       let url = uri.hasPrefix("file://") ? URL(string: uri) : URL(fileURLWithPath: uri)
       guard let url else {
         throw SpeechTranscriberException(
-          SpeechTranscriberEngineError.failed("The recording couldn't be opened for transcription."))
+          SpeechTranscriberEngineError.failed("The recording couldn't be opened for transcription.")
+        )
       }
       let job = UUID()
       let task = Task {
