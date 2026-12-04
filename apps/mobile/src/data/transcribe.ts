@@ -1127,18 +1127,19 @@ async function retryPendingPass(): Promise<void> {
         JSON.stringify([
           ...attempted,
           ...automaticRetryBlocked,
-          ...inflight.keys(),
           ...(onDevice ? languageBlocked : []),
           ...(AppState.currentState === "active" ? [] : stoppedOnDevice),
         ]),
       ],
     );
     if (rows.length === 0) return;
-    for (const { session_id } of rows) attempted.add(session_id);
     await Promise.all(
-      rows.map(({ session_id }) =>
-        transcribeSession(session_id, { automatic: true }),
-      ),
+      rows.map(({ session_id }) => {
+        // A run already in flight is awaited, then tried again if the
+        // recording is still pending.
+        if (!inflight.has(session_id)) attempted.add(session_id);
+        return transcribeSession(session_id, { automatic: true });
+      }),
     );
   }
 }
