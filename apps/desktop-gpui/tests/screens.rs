@@ -3752,7 +3752,7 @@ const SYNC_CLICKS: [(&str, Point); 3] = [
     ("add-device", (833., 303.)),
 ];
 const SYNC_SWITCH: Point = (864., 105.);
-const SYNC_SETUP_CREATE: Point = (455., 340.);
+const SYNC_SETUP_CREATE: Point = (455., 320.);
 
 /// Device approval: the prompt another device's request raises on a syncing device (over the
 /// notes, not the Sync page), its code step, the Sync page's Review entry, and the new
@@ -3889,11 +3889,28 @@ fn device_approval(
         block: Some(SyncBlock::ApprovalDenied),
         status: SyncStatus::default(),
         fingerprint: "fp-iphone-0003".into(),
-        ..synced
+        ..synced.clone()
     };
     open(cx, window, Route::Settings("app".into()));
     open(cx, window, Route::Settings("sync".into()));
     capture(cx, window, out, "desktop-07-new-device-denied");
+    // A new desktop on an account that already has a key can ask another device from setup.
+    *fake.sync.lock().unwrap() = SyncState {
+        enabled: false,
+        block: Some(SyncBlock::SetupRequired),
+        status: SyncStatus::default(),
+        fingerprint: "fp-iphone-0003".into(),
+        ..synced
+    };
+    open(cx, window, Route::Settings("app".into()));
+    open(cx, window, Route::Settings("sync".into()));
+    click(
+        cx,
+        window,
+        DEVICE_APPROVAL_SYNC_SWITCH.0,
+        DEVICE_APPROVAL_SYNC_SWITCH.1,
+    );
+    capture(cx, window, out, "desktop-08-new-device-setup");
 
     cx.update(|cx| {
         cx.remove_global::<AccountCloud>();
@@ -3904,6 +3921,7 @@ fn device_approval(
 
 const DEVICE_APPROVAL_CONTINUE: Point = (576., 354.);
 const DEVICE_APPROVAL_NOT_NOW: Point = (485., 382.);
+const DEVICE_APPROVAL_SYNC_SWITCH: Point = (864., 142.);
 
 /// Scrolls the settings content; negative deltas move the content up.
 fn scroll_content(cx: &mut HeadlessAppContext, window: WindowHandle<ApplicationView>, y: f32) {

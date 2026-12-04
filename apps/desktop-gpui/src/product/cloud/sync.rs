@@ -1851,7 +1851,11 @@ impl Sync {
             return Ok(());
         }
         match self.enroll(core, lease, None).await {
-            Ok(()) => self.start(core, services, lease).await,
+            Ok(()) => {
+                // Like entering the recovery key, finishing the approval turns sync on.
+                self.set_enabled(services, true).await?;
+                self.start(core, services, lease).await
+            }
             Err(error) => match block_for(&error) {
                 SyncBlock::ApprovalPending => Ok(()),
                 block if is_approval(&block) => {

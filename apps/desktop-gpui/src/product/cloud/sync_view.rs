@@ -558,6 +558,7 @@ impl SyncView {
         setup.pending = true;
         setup.error = None;
         let ready = matches!(command, SyncCommand::UseRecoveryKey(_));
+        let approval = matches!(command, SyncCommand::RequestApproval);
         let work = self.calls.sync(command);
         cx.spawn(async move |this, cx| {
             let result = work.await;
@@ -572,6 +573,12 @@ impl SyncView {
                         // `onReady`: close, then turn sync on.
                         this.setup = None;
                         this.set_enabled(true, cx);
+                    }
+                    // The Sync page shows the code; sync turns on once the approval completes.
+                    Ok(None) if approval => {
+                        this.setup = None;
+                        this.load_state(cx);
+                        this.load_devices(cx);
                     }
                     Ok(None) => {}
                     Err(error) => setup.error = Some(error.to_string()),
@@ -1620,6 +1627,20 @@ impl SyncView {
                     .when(!pending, |view| {
                         view.on_click(cx.listener(|this, _, _, cx| {
                             this.setup_command(SyncCommand::CreateRecoveryKey, cx)
+                        }))
+                    }),
+                )
+                .child(
+                    pill(
+                        "approve-from-another-device",
+                        "Approve from another device",
+                        Variant::Outline,
+                        None,
+                        !pending,
+                    )
+                    .when(!pending, |view| {
+                        view.on_click(cx.listener(|this, _, _, cx| {
+                            this.setup_command(SyncCommand::RequestApproval, cx)
                         }))
                     }),
                 )
