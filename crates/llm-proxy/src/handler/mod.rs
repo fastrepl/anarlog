@@ -23,7 +23,7 @@ use utoipa::ToSchema;
 
 use crate::analytics::{AnalyticsReporter, GenerationEvent};
 use crate::config::LlmProxyConfig;
-use crate::model::{ANARLOG_MODELS, CharTask, ModelContext, SelectableModel};
+use crate::model::{CharTask, ModelContext, SelectableModel};
 use crate::types::{ChatCompletionRequest, ToolChoice, has_audio_content};
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -32,10 +32,10 @@ pub struct ModelsResponse {
     pub data: Vec<SelectableModel>,
 }
 
-async fn models_handler() -> Json<ModelsResponse> {
+async fn models_handler(State(state): State<AppState>) -> Json<ModelsResponse> {
     Json(ModelsResponse {
         object: "list",
-        data: ANARLOG_MODELS.to_vec(),
+        data: state.config.models.clone(),
     })
 }
 
