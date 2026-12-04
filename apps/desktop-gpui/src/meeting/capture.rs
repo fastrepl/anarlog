@@ -4169,6 +4169,32 @@ struct UrgentStop {
     reply: Option<oneshot::Sender<Result<bool>>>,
 }
 
+/// What in-process tests record meetings with: `audio` instead of this computer's microphone
+/// and speakers, and provider keys from settings alone instead of the OS keychain. Set before the
+/// main window opens; debug builds only, so shipping always uses the real devices and keychain.
+#[cfg(debug_assertions)]
+#[derive(Clone)]
+pub struct TestCapture {
+    pub audio: Arc<dyn AudioProvider>,
+}
+
+#[cfg(debug_assertions)]
+impl gpui::Global for TestCapture {}
+
+#[cfg(debug_assertions)]
+impl TestCapture {
+    pub(crate) fn wire(
+        &self,
+        providers: &super::config::ProviderServices,
+    ) -> (Arc<dyn AudioProvider>, StartResolver) {
+        let providers = super::config::ProviderServices {
+            secret: Arc::new(|_, _| Box::pin(async { Ok(None) })),
+            ..providers.clone()
+        };
+        (self.audio.clone(), providers.start_resolver())
+    }
+}
+
 #[derive(Clone)]
 pub struct CaptureService {
     sender: mpsc::Sender<Command>,

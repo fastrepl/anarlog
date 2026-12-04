@@ -563,6 +563,16 @@ async fn failed_publication_retries_the_identical_mutation_then_publishes_later_
         .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
         .mount(&server)
         .await;
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/list_session_share_recap_recipients"))
+        .and(body_json(
+            json!({"p_share_id":SHARE,"p_emails":["lee@northwind.example"]}),
+        ))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!([{"email":"lee@northwind.example"}])),
+        )
+        .mount(&server)
+        .await;
     restored
         .share_command(
             scope,
@@ -2060,6 +2070,16 @@ async fn share_popover_publishes_later_edits_before_sharing_or_emailing_them() {
     // The recap email carries the published note as Markdown. It was sent once, so a failed
     // read-back of the share afterwards doesn't report it as failed and invite a second send.
     Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/list_session_share_recap_recipients"))
+        .and(body_json(
+            json!({"p_share_id":SHARE,"p_emails":["lee@northwind.example"]}),
+        ))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!([{"email":"lee@northwind.example"}])),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
         .and(path(format!("/shared-notes/{SHARE}/recap/email")))
         .and(body_partial_json(
             json!({"recipients": ["lee@northwind.example"],
@@ -2083,6 +2103,336 @@ async fn share_popover_publishes_later_edits_before_sharing_or_emailing_them() {
         .await
         .unwrap();
     assert!(refreshed.is_err());
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn recap_invites_only_recipients_the_api_wont_email_and_stops_if_an_invite_fails() {
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("cloud.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server, Arc::new(MemoryStore::default())).await;
+    let document = json!({"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Decisions"}]}]});
+    let scope = seed_summary(&runtime, document.clone()).await;
+    create_share_rpc(&server).await;
+    Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE}/snapshot")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(snapshot(1, document)))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/get_session_share_management"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!([{"share_id":SHARE,
+            "general_scope":"restricted","general_workspace_id":null,"has_active_link":false}])),
+        )
+        .mount(&server)
+        .await;
+    // A grant, a pending invitation and a workspace admin who manages the share can be emailed.
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/list_session_share_access"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/list_session_share_recap_recipients"))
+        .and(body_json(json!({"p_share_id":SHARE,"p_emails":[
+            "maya@northwind.example","jordan@contoso.example","admin@lumen.example",
+            "sam@contoso.example","lee@northwind.example"]})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            {"email":"maya@northwind.example"},
+            {"email":"jordan@contoso.example"},
+            {"email":"admin@lumen.example"}])))
+        .mount(&server)
+        .await;
+    let recipients: Vec<String> = [
+        "Fixture@Example.invalid",
+        "MAYA@northwind.example",
+        "jordan@contoso.example",
+        "Admin@Lumen.example",
+        "sam@contoso.example",
+        "lee@northwind.example",
+    ]
+    .map(Into::into)
+    .into();
+    let failed_invite = Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/create_session_access_invitation"))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    let no_recap = Mock::given(method("POST"))
+        .and(path(format!("/shared-notes/{SHARE}/recap/email")))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(0)
+        .mount_as_scoped(&server)
+        .await;
+    let error = cloud
+        .share_command(scope.clone(), ShareCommand::EmailRecap(recipients.clone()))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&error, ServiceError::Failed(message)
+            if message.as_ref() == "Could not invite everyone, so the meeting notes were not sent."),
+        "{error}"
+    );
+    drop(failed_invite);
+    drop(no_recap);
+
+    let sam = uuid::Uuid::new_v4().to_string();
+    let lee = uuid::Uuid::new_v4().to_string();
+    for (email, invitation) in [
+        ("sam@contoso.example", &sam),
+        ("lee@northwind.example", &lee),
+    ] {
+        Mock::given(method("POST"))
+            .and(path("/rest/v1/rpc/create_session_access_invitation"))
+            .and(body_json(
+                json!({"p_share_id":SHARE,"p_invitee_email":email,"p_capability":"viewer"}),
+            ))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(
+                    json!([{"invitation_id":invitation,"invite_token":"a".repeat(43)}]),
+                ),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path(format!(
+                "/shared-notes/invitations/{invitation}/email"
+            )))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(1)
+            .mount(&server)
+            .await;
+    }
+    Mock::given(method("POST"))
+        .and(path(format!("/shared-notes/{SHARE}/recap/email")))
+        .and(body_partial_json(json!({"recipients": recipients})))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let before = server.received_requests().await.unwrap().len();
+    cloud
+        .share_command(scope, ShareCommand::EmailRecap(recipients))
+        .await
+        .unwrap()
+        .unwrap();
+    let sent: Vec<String> = server.received_requests().await.unwrap()[before..]
+        .iter()
+        .map(|request| request.url.path().to_owned())
+        .filter(|path| path.contains("invitation") || path.ends_with("/recap/email"))
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            "/rest/v1/rpc/create_session_access_invitation".to_owned(),
+            format!("/shared-notes/invitations/{sam}/email"),
+            "/rest/v1/rpc/create_session_access_invitation".to_owned(),
+            format!("/shared-notes/invitations/{lee}/email"),
+            format!("/shared-notes/{SHARE}/recap/email"),
+        ]
+    );
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn recap_rejections_explain_missing_access_and_the_daily_email_limit() {
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("cloud.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server, Arc::new(MemoryStore::default())).await;
+    let document = json!({"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Decisions"}]}]});
+    let scope = seed_summary(&runtime, document.clone()).await;
+    create_share_rpc(&server).await;
+    Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE}/snapshot")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(snapshot(1, document)))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/list_session_share_recap_recipients"))
+        .and(body_json(
+            json!({"p_share_id":SHARE,"p_emails":["lee@northwind.example"]}),
+        ))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!([{"email":"lee@northwind.example"}])),
+        )
+        .mount(&server)
+        .await;
+    for (status, code, message) in [
+        (
+            400,
+            "shared_note_recap_recipient_not_invited",
+            "Some recipients don't have access to this note yet. Invite them, then email the notes.",
+        ),
+        (
+            429,
+            "email_quota_exceeded",
+            "You've reached today's email limit. Try again tomorrow.",
+        ),
+    ] {
+        let rejected = Mock::given(method("POST"))
+            .and(path(format!("/shared-notes/{SHARE}/recap/email")))
+            .respond_with(
+                ResponseTemplate::new(status)
+                    .set_body_json(json!({"error": {"code": code, "message": "Rejected"}})),
+            )
+            .expect(1)
+            .mount_as_scoped(&server)
+            .await;
+        let error = cloud
+            .share_command(
+                scope.clone(),
+                ShareCommand::EmailRecap(vec!["lee@northwind.example".into()]),
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&error, ServiceError::Failed(text) if text.as_ref() == message),
+            "{code}: {error}"
+        );
+        drop(rejected);
+    }
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn recap_invites_nobody_when_the_api_predates_recap_recipients() {
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("cloud.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server, Arc::new(MemoryStore::default())).await;
+    let document = json!({"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Decisions"}]}]});
+    let scope = seed_summary(&runtime, document.clone()).await;
+    create_share_rpc(&server).await;
+    Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE}/snapshot")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(snapshot(1, document)))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/get_session_share_management"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!([{"share_id":SHARE,
+            "general_scope":"restricted","general_workspace_id":null,"has_active_link":false}])),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/list_session_share_access"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/list_session_share_recap_recipients"))
+        .and(body_json(
+            json!({"p_share_id":SHARE,"p_emails":["lee@northwind.example"]}),
+        ))
+        .respond_with(ResponseTemplate::new(404).set_body_json(json!({"code":"PGRST202",
+            "message":"Could not find the function public.list_session_share_recap_recipients(p_emails, p_share_id) in the schema cache"})))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/create_session_access_invitation"))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(0)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(format!("/shared-notes/{SHARE}/recap/email")))
+        .and(body_partial_json(
+            json!({"recipients": ["lee@northwind.example"]}),
+        ))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server)
+        .await;
+    cloud
+        .share_command(
+            scope.clone(),
+            ShareCommand::EmailRecap(vec!["lee@northwind.example".into()]),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        cloud
+            .recap_recipients(scope, vec!["lee@northwind.example".into()])
+            .await
+            .unwrap(),
+        None
+    );
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn recap_of_a_note_that_cannot_be_emailed_invites_nobody() {
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("cloud.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server, Arc::new(MemoryStore::default())).await;
+    let document = json!({"type":"doc","content":[{"type":"paragraph"}]});
+    let scope = seed_summary(&runtime, document.clone()).await;
+    create_share_rpc(&server).await;
+    Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE}/snapshot")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(snapshot(1, document)))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/list_session_share_access"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/list_session_share_recap_recipients"))
+        .and(body_json(
+            json!({"p_share_id":SHARE,"p_emails":["lee@northwind.example"]}),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/create_session_access_invitation"))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(0)
+        .mount(&server)
+        .await;
+    let error = cloud
+        .share_command(
+            scope,
+            ShareCommand::EmailRecap(vec!["lee@northwind.example".into()]),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&error, ServiceError::Failed(message)
+            if message.as_ref() == "The published note cannot be emailed"),
+        "{error}"
+    );
     runtime.shutdown().await.unwrap();
 }
 
@@ -3719,6 +4069,151 @@ async fn sync_stop_wipes_all_decrypted_workspace_keys_without_recaching() {
             .workspace_key(Some(ACCOUNT), SHARED_WS)
             .is_none()
     );
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn sign_out_removes_the_enrollment_key_and_keeps_recovery_keys_unless_asked() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/auth/v1/logout"))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(&server)
+        .await;
+    let keys = ["recovery", "candidate-recovery", "enrollment"]
+        .map(|key| format!("fixture:{ACCOUNT}:{key}"));
+    for remove_recovery_key in [false, true] {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("sign-out-keys.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let store = Arc::new(MemoryStore::default());
+        store
+            .write(
+                "fixture:session".into(),
+                Zeroizing::new(session_for_account(ACCOUNT, now() + 3600, "token-a").to_string()),
+            )
+            .await
+            .unwrap();
+        for key in &keys {
+            store
+                .write(key.clone(), Zeroizing::new("key".into()))
+                .await
+                .unwrap();
+        }
+        let cloud = CloudServices::new(
+            runtime.clone(),
+            config(&server, "fixture"),
+            store.clone(),
+            Arc::new(FixtureHost),
+        )
+        .await
+        .unwrap();
+        let fields: Vec<(Arc<str>, Arc<str>)> = if remove_recovery_key {
+            vec![("remove_recovery_key".into(), "true".into())]
+        } else {
+            Vec::new()
+        };
+        cloud
+            .perform(
+                Surface::Account,
+                RequestGate::default().next(cloud.scope()),
+                Mutation {
+                    operation: super::panels::operation(Action::SignOut, "Sign out"),
+                    fields: fields.into(),
+                },
+            )
+            .await
+            .unwrap();
+        let mut kept = Vec::new();
+        for key in &keys {
+            kept.push(store.read(key.clone()).await.unwrap().is_some());
+        }
+        assert_eq!(kept, [!remove_recovery_key, !remove_recovery_key, false]);
+        cloud.shutdown().await.unwrap();
+        runtime.shutdown().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_recovery_key_whose_claim_lost_its_response_survives_sign_out() {
+    use super::calls::{CloudCalls, SyncCommand};
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/auth/v1/logout"))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(&server)
+        .await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("lost-claim.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let store = Arc::new(MemoryStore::default());
+    let cloud = fixture_cloud(&runtime, &server, store.clone()).await;
+    let shown = cloud
+        .sync(SyncCommand::CreateRecoveryKey)
+        .await
+        .unwrap()
+        .unwrap();
+    let key = anlg_e2ee::RecoveryKey::parse(&shown).unwrap();
+    // The server records the claim, but its response never reaches this device.
+    Mock::given(method("PUT"))
+        .and(path("/sync/e2ee/identity"))
+        .respond_with(ResponseTemplate::new(502))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    assert!(
+        cloud
+            .sync(SyncCommand::UseRecoveryKey(shown.clone()))
+            .await
+            .is_err()
+    );
+    cloud
+        .perform(
+            Surface::Account,
+            RequestGate::default().next(cloud.scope()),
+            Mutation {
+                operation: super::panels::operation(Action::SignOut, "Sign out"),
+                fields: Arc::from([]),
+            },
+        )
+        .await
+        .unwrap();
+    cloud.shutdown().await.unwrap();
+
+    // Signed in again, setup shows the same key, and the server accepts it as the one it holds.
+    let cloud = fixture_cloud(&runtime, &server, store.clone()).await;
+    let again = cloud
+        .sync(SyncCommand::CreateRecoveryKey)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(again.as_str(), shown.as_str());
+    Mock::given(method("PUT"))
+        .and(path("/sync/e2ee/identity"))
+        .and(body_json(json!({"keyId": key.key_id()})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"keyId": key.key_id()})))
+        .mount(&server)
+        .await;
+    cloud
+        .sync(SyncCommand::UseRecoveryKey(again.clone()))
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .read(format!("fixture:{ACCOUNT}:recovery"))
+            .await
+            .unwrap()
+            .unwrap()
+            .as_str(),
+        shown.as_str()
+    );
+    cloud.shutdown().await.unwrap();
     runtime.shutdown().await.unwrap();
 }
 

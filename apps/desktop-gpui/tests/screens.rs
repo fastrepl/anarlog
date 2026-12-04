@@ -108,6 +108,10 @@ fn main() {
         chat_edits(&mut cx, window, &runtime, &out);
         return;
     }
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("account") {
+        account_states(&mut cx, window, &out);
+        return;
+    }
     if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("ai-features") {
         ai_features(&mut cx, window, &runtime, profile.path(), &out);
         return;
@@ -2034,8 +2038,16 @@ fn account_states(
     capture(cx, window, out, "settings-plan-required");
     cx.update(|cx| account::set(free, cx));
     open(cx, window, Route::Settings("account".into()));
-    click(cx, window, 850., 100.);
+    click(cx, window, 842., 148.);
     capture(cx, window, out, "settings-account-sign-out");
+    click(cx, window, 400., 338.);
+    capture(
+        cx,
+        window,
+        out,
+        "settings-account-sign-out-remove-recovery-key",
+    );
+    click(cx, window, 383., 392.);
     cx.update(|cx| account::set(Account::default(), cx));
 }
 

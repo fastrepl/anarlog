@@ -1308,11 +1308,7 @@ export type MeetingPage = {
 };
 
 export type MeetingRecapEmailRequest = {
-    deliveryId: string;
-    noteBody: string;
-    noteTitle: string;
     recipients: Array<string>;
-    senderName: string;
 };
 
 export type Message = {
@@ -3647,6 +3643,10 @@ export type SendSharedNoteInvitationEmailErrors = {
      */
     404: unknown;
     /**
+     * Daily email limit reached
+     */
+    429: unknown;
+    /**
      * Invitation email service unavailable
      */
     502: unknown;
@@ -4115,7 +4115,7 @@ export type SendSharedNoteRecapEmailData = {
 
 export type SendSharedNoteRecapEmailErrors = {
     /**
-     * Invalid recap email request
+     * Invalid recap email request or a recipient without access to the note
      */
     400: unknown;
     /**
@@ -4126,6 +4126,10 @@ export type SendSharedNoteRecapEmailErrors = {
      * Shared note unavailable
      */
     404: unknown;
+    /**
+     * Daily email limit reached
+     */
+    429: unknown;
     /**
      * Recap email service unavailable
      */
@@ -6403,6 +6407,10 @@ export type SendWorkspaceInvitationEmailErrors = {
      * Invitation unavailable
      */
     404: unknown;
+    /**
+     * Daily email limit reached
+     */
+    429: unknown;
     /**
      * Invitation email service unavailable
      */

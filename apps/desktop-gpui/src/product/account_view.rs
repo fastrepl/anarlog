@@ -29,6 +29,7 @@ const PRO_YEARLY: u32 = 140;
 pub struct AccountUi {
     pub signing_in: bool,
     pub confirm_sign_out: bool,
+    pub remove_recovery_key: bool,
     pub signing_out: bool,
     pub busy: bool,
     pub yearly: bool,
@@ -803,6 +804,11 @@ impl ProductPane {
             "You'll need to sign in again to use cloud sync and account features.",
             cx,
         );
+        let remove = self.account_ui.remove_recovery_key;
+        let remove_label = crate::i18n::t_resolved(
+            "Also remove this device's recovery key. You'll need it, or another signed-in device, to sync again.",
+            cx,
+        );
         let cancel_label = crate::i18n::t_resolved("Cancel", cx);
         let confirm_label = crate::i18n::t_resolved(
             if pending {
@@ -854,6 +860,52 @@ impl ProductPane {
                         )
                         .child(
                             div()
+                                .id("sign-out-remove-recovery-key")
+                                .a11y_checkbox(remove_label.text, remove)
+                                .a11y_disabled_language(pending, remove_label.locale)
+                                .flex()
+                                .items_start()
+                                .gap_2()
+                                .text_xs()
+                                .line_height(px(16.))
+                                .text_color(colors.muted_foreground)
+                                .when(pending, |row| row.opacity(0.5))
+                                .when(!pending, |row| {
+                                    row.cursor_pointer().on_click(cx.listener(|this, _, _, cx| {
+                                        this.account_ui.remove_recovery_key =
+                                            !this.account_ui.remove_recovery_key;
+                                        cx.notify();
+                                    }))
+                                })
+                                .child(
+                                    div()
+                                        .mt(px(1.5))
+                                        .size(px(13.))
+                                        .flex_shrink_0()
+                                        .rounded(radius::SM)
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .map(|control| {
+                                            if remove {
+                                                control.bg(colors.primary).child(
+                                                    gpui::svg()
+                                                        .path("editor/CheckIcon.svg")
+                                                        .size(px(11.))
+                                                        .text_color(colors.primary_foreground),
+                                                )
+                                            } else {
+                                                control
+                                                    .border_1()
+                                                    .border_color(colors.input)
+                                                    .bg(colors.background)
+                                            }
+                                        }),
+                                )
+                                .child(div().flex_1().min_w_0().child(remove_label.text)),
+                        )
+                        .child(
+                            div()
                                 .grid()
                                 .grid_cols(2)
                                 .gap_2()
@@ -879,6 +931,7 @@ impl ProductPane {
                                                 .hover(move |style| style.bg(cancel_hover))
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.account_ui.confirm_sign_out = false;
+                                                    this.account_ui.remove_recovery_key = false;
                                                     cx.notify();
                                                 }))
                                         })
@@ -905,10 +958,18 @@ impl ProductPane {
                                                 .hover(move |style| style.bg(confirm_hover))
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.account_ui.signing_out = true;
+                                                    let fields = this
+                                                        .account_ui
+                                                        .remove_recovery_key
+                                                        .then(|| {
+                                                            ("remove_recovery_key", "true".into())
+                                                        })
+                                                        .into_iter()
+                                                        .collect();
                                                     this.account_action(
                                                         Surface::Account,
                                                         Action::SignOut,
-                                                        vec![],
+                                                        fields,
                                                         cx,
                                                     );
                                                 }))
