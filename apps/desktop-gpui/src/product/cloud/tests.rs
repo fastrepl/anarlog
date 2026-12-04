@@ -3115,6 +3115,77 @@ async fn waiting_device_never_opens_a_package_that_arrives_after_cancel() {
 }
 
 #[tokio::test]
+async fn reviewing_device_keeps_its_approver_key_through_a_failed_check() {
+    use super::calls::{CloudCalls, SyncCommand};
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("cloud.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server, Arc::new(MemoryStore::default())).await;
+    let id = uuid::Uuid::new_v4().to_string();
+    let requester = anlg_e2ee::DeviceEnrollmentKey::generate().unwrap();
+    let nonce = anlg_e2ee::DeviceEnrollmentNonce::generate().unwrap();
+    let commitment = requester.commitment(&nonce);
+    let list = |approver: Option<&str>, revealed: Option<&str>| {
+        ResponseTemplate::new(200).set_body_json(json!({"devices": [], "maxDevices": 3,
+            "pendingDevices": [{"requestId": id, "deviceFingerprint": "new-device",
+            "deviceName": null, "platform": "linux", "publicKey": requester.public_key(),
+            "commitment": commitment, "approverPublicKey": approver, "revealedNonce": revealed,
+            "createdAt": "2026-12-04T03:00:00Z", "expiresAt": "2099-01-01T00:00:00Z",
+            "status": "pending"}]}))
+    };
+    let listing = Arc::new(std::sync::Mutex::new(list(None, None)));
+    let served = listing.clone();
+    Mock::given(method("GET"))
+        .and(path("/sync/devices"))
+        .respond_with(move |_: &wiremock::Request| served.lock().unwrap().clone())
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(format!("/sync/e2ee/device-enrollments/{id}/approval")))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let serve = |response: ResponseTemplate| *listing.lock().unwrap() = response;
+    let code = || cloud.sync(SyncCommand::DeviceCode(id.clone()));
+    cloud
+        .sync(SyncCommand::ReviewDevice(id.clone()))
+        .await
+        .unwrap();
+    let approver = received(&server, "/approval").await[0]["approverPublicKey"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    serve(ResponseTemplate::new(503));
+    assert!(code().await.unwrap().is_none());
+    serve(list(Some(&approver), Some(&nonce.encode())));
+    let expected = anlg_e2ee::device_enrollment_code(
+        ACCOUNT,
+        &id,
+        &requester.public_key(),
+        &commitment,
+        &approver,
+        &nonce.encode(),
+    )
+    .unwrap();
+    assert_eq!(
+        code().await.unwrap().map(|code| code.to_string()),
+        Some(expected)
+    );
+    serve(ResponseTemplate::new(401));
+    assert_eq!(
+        code().await.unwrap_err().to_string(),
+        super::SESSION_EXPIRED
+    );
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn sync_setup_claims_the_recovery_key_it_showed_and_enabling_without_one_asks_for_setup() {
     use super::calls::{CloudCalls, SyncBlock, SyncCommand};
     let server = MockServer::start().await;

@@ -1721,7 +1721,19 @@ impl Sync {
                 }
             }
             SyncCommand::DeviceCode(id) => {
-                let list = devices(core, lease).await?;
+                // The API keeps this device's approver key on the request, so no other device
+                // takes the review over while a check fails: the next one retries with that key.
+                let response = match devices_response(core, lease).await {
+                    Ok(response)
+                        if !response.status.is_server_error()
+                            && response.status != reqwest::StatusCode::TOO_MANY_REQUESTS =>
+                    {
+                        response
+                    }
+                    Ok(_) | Err(ServiceError::Failed(_)) => return Ok(None),
+                    Err(error) => return Err(error),
+                };
+                let list = Transport::checked(response)?;
                 let mut reviews = self.lock_reviews();
                 let review = reviews
                     .get_mut(id.as_str())
@@ -2372,6 +2384,10 @@ fn block_for(error: &desktop_runtime::ServiceError) -> SyncBlock {
 
 /// `GET /sync/devices` from a client that approves new devices only explicitly.
 pub(super) async fn devices(core: &Core, lease: &AuthLease) -> Result<Value> {
+    Transport::checked(devices_response(core, lease).await?)
+}
+
+async fn devices_response(core: &Core, lease: &AuthLease) -> Result<super::transport::Response> {
     let config = &core.auth.transport.config;
     let response = core
         .auth
@@ -2392,7 +2408,7 @@ pub(super) async fn devices(core: &Core, lease: &AuthLease) -> Result<Value> {
         )
         .await?;
     lease.check()?;
-    Transport::checked(response)
+    Ok(response)
 }
 
 fn pending_row<'a>(list: &'a Value, id: &str) -> Option<&'a Value> {

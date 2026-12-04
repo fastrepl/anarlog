@@ -15,7 +15,7 @@ use gpui::{
 use zeroize::Zeroizing;
 
 use super::{
-    calls::{self, CloudCalls, DeviceRequest, REQUEST_CHANGED, SyncCommand, UNVERIFIED_DEVICE},
+    calls::{self, CloudCalls, DeviceRequest, SyncCommand, UNVERIFIED_DEVICE},
     sync_view::grouped,
     teams_view::{Variant, button, spinner},
 };
@@ -207,17 +207,12 @@ impl DeviceApproval {
                                 }
                                 false
                             }
-                            Err(error)
-                                if matches!(
-                                    error.to_string().as_str(),
-                                    UNVERIFIED_DEVICE | REQUEST_CHANGED
-                                ) =>
-                            {
+                            // Not revealed yet, or a failed check that the next one retries.
+                            Ok(None) => true,
+                            Err(error) => {
                                 this.fail(error);
                                 false
                             }
-                            // Not revealed yet, or a failed check that the next one retries.
-                            _ => true,
                         }
                     })
                     .unwrap_or(false);
