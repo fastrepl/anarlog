@@ -2,9 +2,6 @@ name: mobile_e2e
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - test/mobile-maestro-e2e
 
 permissions:
   contents: read
