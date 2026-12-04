@@ -202,10 +202,8 @@ export class MobileSyncController {
   private nextActivationOwner = 0;
   private generation = 0;
   private lifecycle: ControllerLifecycle = { state: "inactive", generation: 0 };
-  private enrollmentAttempt: DeviceEnrollmentAttempt = {
-    nonce: null,
-    approval: null,
-  };
+  private enrollmentAttempt: DeviceEnrollmentAttempt & { cancelled: boolean } =
+    { nonce: null, approval: null, cancelled: false };
   private operationQueue: Promise<void> = Promise.resolve();
   private activeSync: Promise<void> | null = null;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
@@ -250,7 +248,7 @@ export class MobileSyncController {
   activate(session: MobileSyncSession): () => void {
     this.nextActivationOwner += 1;
     const activationOwner = this.nextActivationOwner;
-    this.enrollmentAttempt = { nonce: null, approval: null };
+    this.enrollmentAttempt = { nonce: null, approval: null, cancelled: false };
     this.startAttempt(activationOwner, session);
     return () => {
       if (
@@ -344,7 +342,11 @@ export class MobileSyncController {
 
   retry(): void {
     if (this.lifecycle.state !== "inactive") {
-      this.enrollmentAttempt = { nonce: null, approval: null };
+      this.enrollmentAttempt = {
+        nonce: null,
+        approval: null,
+        cancelled: false,
+      };
       this.startAttempt(this.lifecycle.activationOwner, this.lifecycle.session);
     }
   }
@@ -374,10 +376,13 @@ export class MobileSyncController {
   cancelEnrollment(): void {
     if (
       this.lifecycle.state === "inactive" ||
-      this.snapshot.phase !== "approval_pending"
+      this.snapshot.phase !== "approval_pending" ||
+      (this.lifecycle.state === "starting" &&
+        this.lifecycle.stage === "committing_enrollment")
     ) {
       return;
     }
+    this.enrollmentAttempt.cancelled = true;
     this.generation += 1;
     this.clearTimers();
     this.lifecycle = {
@@ -507,10 +512,11 @@ export class MobileSyncController {
         this.setStartingStage(generation, "enrolling");
         lastUsedSession =
           this.activeSessionFor(accountUserId) ?? lastUsedSession;
+        const attempt = this.enrollmentAttempt;
         const enrollment = await this.dependencies.enrollDevice(
           lastUsedSession,
           device,
-          this.enrollmentAttempt,
+          attempt,
         );
         if (enrollment.status === "pending") {
           if (generation !== this.generation) return;
@@ -564,9 +570,9 @@ export class MobileSyncController {
           // request was in flight, finish persisting, claiming, and consuming
           // it with the latest same-account token before yielding the queue so
           // the next generation reads the saved key instead of racing a second
-          // enrollment.
+          // enrollment. A cancelled attempt never installs the key.
           const activeForAccount = this.activeSessionFor(accountUserId);
-          if (!activeForAccount) return;
+          if (!activeForAccount || attempt.cancelled) return;
           this.setStartingStage(generation, "committing_enrollment");
           recoveryKey = enrollment.recoveryKey;
           const identity =

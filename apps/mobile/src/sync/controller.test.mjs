@@ -296,6 +296,69 @@ test("keeps a recovered enrollment reusable until identity claim succeeds", asyn
   assert.equal(enrollmentCompleted, false);
 });
 
+test("cancelling after the codes match never installs the sealed key", async () => {
+  let saved = null;
+  let claimCount = 0;
+  let consumed = false;
+  let enrollCalls = 0;
+  let resolveSealed;
+  const controller = new MobileSyncController(
+    dependencies({
+      readRecoveryKey: async () => saved,
+      saveRecoveryKey: async (_accountUserId, recoveryKey) => {
+        saved = recoveryKey;
+      },
+      claimIdentity: async () => {
+        claimCount += 1;
+      },
+      enrollDevice: async (_session, _device, attempt) => {
+        enrollCalls += 1;
+        if (enrollCalls === 1) {
+          attempt.approval = {
+            requestId: "request-1",
+            approverPublicKey: "P".repeat(43),
+            code: "123456",
+            confirmed: false,
+          };
+          return {
+            status: "pending",
+            verification: { code: "123456", confirmed: false },
+          };
+        }
+        return await new Promise((resolve) => {
+          resolveSealed = resolve;
+        });
+      },
+    }),
+    0,
+    0,
+    undefined,
+    instantSettle,
+    0,
+  );
+  controller.activate(session);
+  await waitFor(() => controller.getSnapshot().phase === "approval_pending");
+
+  controller.confirmEnrollmentCode("123456");
+  await waitFor(() => resolveSealed !== undefined);
+  controller.cancelEnrollment();
+  resolveSealed({
+    status: "recovered",
+    recoveryKey: "approved-recovery-key",
+    completeEnrollment: async () => {
+      consumed = true;
+    },
+  });
+  for (let tick = 0; tick < 5; tick += 1) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+
+  assert.equal(controller.getSnapshot().phase, "approval_cancelled");
+  assert.equal(saved, null);
+  assert.equal(claimCount, 0);
+  assert.equal(consumed, false);
+});
+
 test("does not leave a stale poll interval after re-activation", async () => {
   let nextTimerId = 0;
   const intervals = new Map();
