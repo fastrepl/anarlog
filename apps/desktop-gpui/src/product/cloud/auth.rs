@@ -7,13 +7,13 @@ use std::{
 use anlg_supabase_auth::{Claims, session::Session};
 use desktop_runtime::{CancellationToken, Result, ServiceError};
 use futures::future::BoxFuture;
-use reqwest::{Method, Url};
+use reqwest::{Method, StatusCode, Url};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::sync::{Mutex, watch};
 use zeroize::Zeroizing;
 
-use super::transport::{Transport, failure};
+use super::transport::{Transport, failure, text};
 
 pub(crate) const SIGN_IN_TO_CONTINUE: &str = "Sign in to continue";
 pub(crate) const SIGN_IN_TO_RENEW: &str = "Sign in again to renew this session";
@@ -273,6 +273,7 @@ struct State {
 struct PendingLogin {
     state: String,
     started: u64,
+    verifier: String,
 }
 
 pub(crate) struct Auth {
@@ -434,7 +435,7 @@ impl Auth {
     }
 
     /// Shipping's browser hand-off: the web `/auth` page signs in and returns to the app with
-    /// tokens and this request's `state`.
+    /// a one-time code and this request's `state`; the code is redeemed with the PKCE verifier.
     pub async fn begin_sign_in(&self) -> Result<Url> {
         self.begin_sign_in_with(false).await
     }
@@ -443,9 +444,11 @@ impl Auth {
     /// switching from a personal email to a work email during onboarding.
     pub async fn begin_sign_in_with(&self, switch_account: bool) -> Result<Url> {
         let _state = self.state.lock().await;
+        let pkce = crate::meeting::subscription::create_pkce();
         let pending = PendingLogin {
             state: uuid::Uuid::new_v4().to_string(),
             started: now(),
+            verifier: pkce.verifier,
         };
         self.store
             .write(
@@ -460,6 +463,7 @@ impl Auth {
         {
             let mut pairs = url.query_pairs_mut();
             pairs.append_pair("desktop_state", &pending.state);
+            pairs.append_pair("code_challenge", &pkce.challenge);
             if switch_account {
                 pairs.append_pair("account", "switch");
             }
@@ -483,8 +487,9 @@ impl Auth {
             .read(self.secrets().pending_sign_in())
             .await?
             .ok_or_else(|| failure("No sign-in request is pending"))?;
-        let pending: PendingLogin =
-            serde_json::from_str(&pending).map_err(|_| failure("Invalid pending login"))?;
+        // A request saved by a build without PKCE has no verifier and can't be completed.
+        let pending: PendingLogin = serde_json::from_str(&pending)
+            .map_err(|_| failure("Sign-in request is no longer valid. Start sign-in again"))?;
         let pairs = url.query_pairs().collect::<Vec<_>>();
         let parameter = |name| -> Result<String> {
             let values = pairs
@@ -501,8 +506,27 @@ impl Auth {
                 "Sign-in request expired or belongs to another device",
             ));
         }
-        parameter("access_token")?;
-        // Exchanging the handed-off refresh token proves it and returns the account.
+        let exchange = self
+            .transport
+            .send(
+                Method::POST,
+                self.transport
+                    .config
+                    .web
+                    .join("/api/desktop-auth/token")
+                    .map_err(|_| failure("Invalid auth endpoint"))?,
+                None,
+                Some(&json!({"code": parameter("code")?, "code_verifier": pending.verifier})),
+                &[],
+            )
+            .await?;
+        if exchange.status == StatusCode::BAD_REQUEST {
+            return Err(failure(
+                "Sign-in code expired or was already used. Start sign-in again",
+            ));
+        }
+        let exchange = Transport::checked(exchange)?;
+        // Exchanging the redeemed refresh token proves it and returns the account.
         let response = self
             .transport
             .send(
@@ -513,7 +537,7 @@ impl Auth {
                     .join("/auth/v1/token?grant_type=refresh_token")
                     .map_err(|_| failure("Invalid auth endpoint"))?,
                 None,
-                Some(&json!({"refresh_token": parameter("refresh_token")?})),
+                Some(&json!({"refresh_token": text(&exchange, "refresh_token")?})),
                 &[("apikey", self.transport.config.anon_key.clone())],
             )
             .await?;
