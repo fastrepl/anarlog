@@ -26,6 +26,7 @@ const LIVE_ONLY_PROVIDERS = new Set([
 ]);
 
 const BATCH_ONLY_PROVIDERS = new Set([
+  "apple_speech",
   "openrouter",
   "zai",
   "siliconflow",

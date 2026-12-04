@@ -330,6 +330,23 @@ test("inaccessible Anarlog Cloud providers do not prompt free Android users", as
   assert.equal(getAiConsentPrompt(), null);
 });
 
+test("on-device transcription sends nothing to an AI provider, so it never asks for consent", async () => {
+  fixture.providers.stt = {
+    provider: "apple_speech",
+    baseUrl: "",
+    model: "apple-speech",
+  };
+  const decision = await requestAiDataSharingConsent({
+    accountId: "account-a",
+    kinds: ["stt"],
+    entryPoint: "recording",
+    hasPro: true,
+    bypass: false,
+  });
+  assert.equal(decision, "allowed");
+  assert.equal(getAiConsentPrompt(), null);
+});
+
 test("changing endpoints on configurable-host providers does not inherit prior AI consent", async () => {
   const cases = [
     [

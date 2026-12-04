@@ -24,6 +24,7 @@ import {
   usePrivacyPreferences,
 } from "@/settings/privacy-store";
 import { readProviderConfig } from "@/settings/providers";
+import { ON_DEVICE_TRANSCRIPTION_PROVIDER } from "@/settings/providers-model";
 
 export default function PrivacySettings() {
   const auth = useAuth();
@@ -44,6 +45,7 @@ export default function PrivacySettings() {
   const canUseAnarlog = auth.bypass || auth.billing.isPro;
   const activeRecipients = [
     ...(sttProvider.data &&
+    sttProvider.data.provider !== ON_DEVICE_TRANSCRIPTION_PROVIDER &&
     (sttProvider.data.provider !== "anarlog" || canUseAnarlog)
       ? [describeAiRecipient("stt", sttProvider.data)]
       : []),

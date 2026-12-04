@@ -21,6 +21,7 @@ import {
   subscribePrivacyPreferences,
 } from "@/settings/privacy-store";
 import { readProviderConfig, readProviderKey } from "@/settings/providers";
+import { ON_DEVICE_TRANSCRIPTION_PROVIDER } from "@/settings/providers-model";
 import { supportsLiveTranscription } from "@/settings/transcription-mode";
 
 import { clearTranscriptionContinuationStatement } from "./audio-catalog-model";
@@ -210,6 +211,10 @@ export class SessionLiveTranscription {
       );
       this.provider = provider.provider;
       this.model = provider.model;
+      if (provider.provider === ON_DEVICE_TRANSCRIPTION_PROVIDER) {
+        this.fallBack();
+        return;
+      }
       const { consented, recipient } = await checkAiDataSharingConsent(
         "stt",
         provider,

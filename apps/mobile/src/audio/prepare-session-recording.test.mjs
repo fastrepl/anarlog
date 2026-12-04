@@ -96,6 +96,7 @@ const mocks = {
     }`,
   "expo/fetch": `export function fetch() { throw new Error('Unexpected hosted fetch'); }`,
   "react-native": `export const Platform = { OS: 'ios' };`,
+  "../../modules/speech-transcriber": `export default null;`,
   "@/auth/billing": `export class ProRequiredError extends Error {}`,
   "@/attachment-sync/upload-runner": `export function requestMobileAttachmentUploads() {}`,
   "@/attachment-sync/upload-store": `export function requeueMobileAttachmentUpload() {}`,
