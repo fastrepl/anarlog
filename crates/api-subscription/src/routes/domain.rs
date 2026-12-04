@@ -146,6 +146,9 @@ pub async fn verify_domain(
                     "not allowed to manage this workspace's domains",
                 );
             }
+            if message.contains("23505") {
+                return domain_in_use();
+            }
             if message.contains("22023") || message.contains("23514") {
                 return error_response(
                     StatusCode::BAD_REQUEST,
@@ -189,13 +192,7 @@ pub async fn verify_domain(
                     status = row.status;
                 }
             }
-            Err(error) if error.to_string().contains("23505") => {
-                return error_response(
-                    StatusCode::CONFLICT,
-                    "domain_in_use",
-                    "another workspace already verified this domain",
-                );
-            }
+            Err(error) if error.to_string().contains("23505") => return domain_in_use(),
             Err(error) => {
                 tracing::warn!(%error, "workspace_domain_verification_failed");
                 return directory_unavailable();
@@ -210,6 +207,14 @@ pub async fn verify_domain(
         txt_record_value,
     })
     .into_response()
+}
+
+fn domain_in_use() -> Response {
+    error_response(
+        StatusCode::CONFLICT,
+        "domain_in_use",
+        "another workspace already verified this domain",
+    )
 }
 
 fn directory_unavailable() -> Response {
@@ -393,5 +398,23 @@ mod tests {
 
         assert_eq!(status, StatusCode::BAD_REQUEST);
         assert_eq!(body["error"]["code"], "invalid_domain");
+    }
+
+    #[tokio::test]
+    async fn reports_a_domain_another_workspace_verified() {
+        let server = MockServer::start().await;
+        mount_claim(
+            &server,
+            ResponseTemplate::new(409).set_body_json(json!({
+                "code": "23505",
+                "message": "email domain is already used by another workspace",
+            })),
+        )
+        .await;
+
+        let (status, body) = verify(app(&server, &[])).await;
+
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body["error"]["code"], "domain_in_use");
     }
 }

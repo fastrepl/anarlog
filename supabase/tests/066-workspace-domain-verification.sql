@@ -1,5 +1,5 @@
 begin;
-select plan(27);
+select plan(29);
 
 select tests.create_supabase_user('domain_owner', 'owner@acme.test');
 select tests.create_supabase_user('domain_rival', 'owner@rival.test');
@@ -281,6 +281,18 @@ select tests.enable_workspace_plan(
 
 select tests.authenticate_as_hyprnote_pro('domain_rival');
 
+select throws_ok(
+  $$
+    select * from public.claim_workspace_domain(
+      (select workspace_id from domain_test_state where name = 'rival'),
+      'acme.test'
+    )
+  $$,
+  '23505',
+  'email domain is already used by another workspace',
+  'A domain another workspace verified cannot be claimed'
+);
+
 update domain_test_state
 set token = claimed.verification_token
 from public.claim_workspace_domain(
@@ -317,6 +329,24 @@ select results_eq(
     where name = 'rival'
   $$,
   'Proven ownership replaces the unproven claim'
+);
+
+select tests.clear_authentication();
+select tests.authenticate_as_hyprnote_pro('domain_owner');
+
+select lives_ok(
+  $$
+    select * from public.set_workspace_policy(
+      (select workspace_id from domain_test_state where name = 'legacy'),
+      array['restricted', 'workspace']::text[],
+      'restricted',
+      null,
+      true,
+      true,
+      true
+    )
+  $$,
+  'Policy edits keep working after the workspace loses its domain claim'
 );
 
 select tests.clear_authentication();

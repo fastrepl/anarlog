@@ -102,7 +102,7 @@ BEGIN
       AND claimed.status = 'verified'
   ) THEN
     RAISE EXCEPTION 'email domain is already used by another workspace'
-      USING ERRCODE = '22023';
+      USING ERRCODE = '23505';
   END IF;
 
   INSERT INTO public.workspace_verified_domains (
@@ -386,6 +386,7 @@ BEGIN
   END IF;
 
   IF COALESCE(p_require_sso, false)
+    AND NOT COALESCE(v_existing.require_sso, false)
     AND NOT EXISTS (
       SELECT 1
       FROM public.workspace_verified_domains AS claimed
