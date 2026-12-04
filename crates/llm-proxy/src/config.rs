@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use crate::analytics::AnalyticsReporter;
 use crate::env::ApiKey;
+use crate::limits::SpendLedger;
 use crate::model::{
     ANARLOG_MODELS, ModelContext, ModelResolver, SelectableModel, StaticModelResolver,
     anarlog_eu_models,
@@ -35,6 +36,7 @@ pub struct LlmProxyConfig {
     resolver: Arc<dyn ModelResolver>,
     pub(crate) models: Vec<SelectableModel>,
     pub analytics: Option<Arc<dyn AnalyticsReporter>>,
+    pub spend_ledger: Option<SpendLedger>,
     pub provider: Arc<dyn Provider>,
     pub retry_config: RetryConfig,
 }
@@ -47,6 +49,7 @@ impl LlmProxyConfig {
             resolver: Arc::new(StaticModelResolver::default()),
             models: ANARLOG_MODELS.to_vec(),
             analytics: None,
+            spend_ledger: None,
             provider: Arc::new(OpenRouterProvider::default()),
             retry_config: RetryConfig::default(),
         }
@@ -68,6 +71,11 @@ impl LlmProxyConfig {
 
     pub fn with_analytics(mut self, reporter: Arc<dyn AnalyticsReporter>) -> Self {
         self.analytics = Some(reporter);
+        self
+    }
+
+    pub fn with_spend_ledger(mut self, ledger: SpendLedger) -> Self {
+        self.spend_ledger = Some(ledger);
         self
     }
 

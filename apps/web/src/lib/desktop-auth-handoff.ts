@@ -19,6 +19,7 @@ export function buildDesktopAuthDeeplink(
   refreshToken: string | undefined,
   method?: AuthSignInMethod,
   desktopState?: string,
+  country?: string | null,
 ) {
   if (!accessToken || !refreshToken) {
     return null;
@@ -32,6 +33,7 @@ export function buildDesktopAuthDeeplink(
     params.set("method", method);
   }
   if (desktopState) params.set("state", desktopState);
+  if (country) params.set("country", country);
   return `${scheme}://auth/callback?${params.toString()}`;
 }
 

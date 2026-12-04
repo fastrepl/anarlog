@@ -2,7 +2,10 @@
 //! draft panel, signed-out gate, Pro upsell and management panel, the invite form, general
 //! access select and copy-link split button.
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, LazyLock},
+    time::Duration,
+};
 
 use desktop_runtime::{CancellationToken, RuntimeHandle, ServiceError, SessionId};
 use gpui::{
@@ -53,10 +56,15 @@ const WORKSPACES_SQL: &str = "SELECT w.id, w.name FROM workspaces w
     JOIN workspace_memberships m ON m.workspace_id = w.id AND m.user_id = ? AND m.deleted_at IS NULL
     WHERE w.kind = 'shared' AND w.deleted_at IS NULL
     ORDER BY w.name COLLATE NOCASE, w.id";
-const DEFAULT_ACCESS_SQL: &str = "SELECT COALESCE(
+static DEFAULT_ACCESS_SQL: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "SELECT COALESCE(
       (SELECT value_json FROM app_settings WHERE id = 'default_meeting_share_access'),
-      (SELECT value_json FROM synced_preferences WHERE id = 'default_meeting_share_access')
-    ) AS value_json";
+      (SELECT value_json FROM synced_preferences WHERE id = 'default_meeting_share_access' AND {})
+    ) AS value_json",
+        crate::product::settings::OWN_SYNCED_PREFERENCES
+    )
+});
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -282,7 +290,7 @@ impl SharePopover {
                 .await
                 .ok()
                 .flatten();
-                let access = run(DEFAULT_ACCESS_SQL, Vec::new())
+                let access = run(&DEFAULT_ACCESS_SQL, Vec::new())
                     .await?
                     .first()
                     .and_then(|row| row["value_json"].as_str())

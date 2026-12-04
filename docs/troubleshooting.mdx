@@ -107,15 +107,17 @@ For Debian or Ubuntu, install the DEB with `sudo apt install ./anarlog-*.deb` so
 
 ## Linux opens a black window and plays music
 
-First launch opens the setup screen and plays quiet background music. A black window with loud or looping audio usually means WebKitGTK failed to paint, most often on Wayland with NVIDIA.
+First launch opens the setup screen and plays quiet background music. A black window with the music playing means Anarlog could not draw its window.
 
-Current builds disable the WebKit DMA-BUF renderer automatically. If the window is still black, launch with:
+Anarlog draws with Vulkan, or with EGL and OpenGL when no Vulkan driver is installed. Install your GPU's Vulkan driver (on Debian or Ubuntu, `libvulkan1` and `mesa-vulkan-drivers` cover AMD and Intel GPUs), then open Anarlog again. If the window is still black, report it with your GPU, driver, and whether you use X11 or Wayland. See [Install the desktop app](/desktop-installation).
+
+Anarlog 1.4.x drew its window with WebKitGTK instead, most often failing on Wayland with NVIDIA. If you still run 1.4.x, launch it with:
 
 ```bash
 WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 ./anarlog-*.AppImage
 ```
 
-The same variables work for the installed `anarlog` command. See [Install the desktop app](/desktop-installation).
+The same variables work for the installed `anarlog` command. Current releases don't need them.
 
 ## Get more help
 

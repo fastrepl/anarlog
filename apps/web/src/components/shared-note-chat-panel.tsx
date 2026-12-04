@@ -25,6 +25,7 @@ import {
   MAX_SHARED_NOTE_CHAT_MESSAGE_CHARS,
   SharedNoteChatError,
   type SharedNoteChatMessage,
+  sharedNoteChatMarkdownComponents,
   streamSharedNoteChat,
 } from "@/lib/shared-note-chat";
 import type { SharedNoteSnapshot } from "@/lib/shared-notes";
@@ -250,7 +251,12 @@ function ChatBody({
             </div>
           ) : (
             <div key={index} className="text-color min-w-0 text-sm leading-6">
-              <Streamdown icons={streamdownIcons}>{message.content}</Streamdown>
+              <Streamdown
+                components={sharedNoteChatMarkdownComponents}
+                icons={streamdownIcons}
+              >
+                {message.content}
+              </Streamdown>
             </div>
           ),
         )}
@@ -262,7 +268,12 @@ function ChatBody({
             </p>
           ) : (
             <div className="text-color min-w-0 text-sm leading-6">
-              <Streamdown icons={streamdownIcons}>{streaming}</Streamdown>
+              <Streamdown
+                components={sharedNoteChatMarkdownComponents}
+                icons={streamdownIcons}
+              >
+                {streaming}
+              </Streamdown>
             </div>
           ))}
         {errorMessage && (

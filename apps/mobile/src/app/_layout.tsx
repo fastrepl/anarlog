@@ -12,9 +12,8 @@ import {
   subscribeMobileCapture,
 } from "@/audio/capture-lifecycle";
 import { recoverInterruptedRecordings } from "@/audio/recover-recordings";
-import { requiresPro } from "@/auth/companion";
 import { AuthProvider, useAuth } from "@/auth/context";
-import { ProRequiredScreen, SignInScreen } from "@/auth/screens";
+import { SignInScreen } from "@/auth/screens";
 import { useTrial } from "@/auth/use-trial";
 import { AiConsentHost } from "@/components/ai-consent-sheet";
 import { BrandLoadingView } from "@/components/brand-loading-view";
@@ -130,21 +129,6 @@ function Gate() {
   }
 
   const session = auth.session;
-
-  if (
-    requiresPro &&
-    !captureActive &&
-    auth.status === "signed_in" &&
-    !auth.billing.isPro
-  ) {
-    return (
-      <ProRequiredScreen
-        email={session?.user.email ?? ""}
-        onRefreshBilling={auth.refreshBilling}
-        onSignOut={auth.signOut}
-      />
-    );
-  }
 
   return (
     <>

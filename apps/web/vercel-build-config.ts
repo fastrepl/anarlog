@@ -126,7 +126,7 @@ const routes = [
     ],
     status: 302,
     headers: {
-      Location: "https://cdn.crabnebula.app/download/fastrepl/hyprnote2/$1",
+      Location: `https://cdn.crabnebula.app/download/${GPUI_CRABNEBULA_APP}/$1`,
     },
   },
   {

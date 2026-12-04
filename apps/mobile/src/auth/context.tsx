@@ -29,7 +29,7 @@ import {
 } from "@/auth/billing";
 import { refreshBillingEntitlement as retryBillingEntitlement } from "@/auth/billing-handoff";
 import { authStorageKey, supabase } from "@/auth/client";
-import { requiresPro } from "@/auth/companion";
+import { iosCompanion } from "@/auth/companion";
 import {
   AuthSessionMachine,
   type AuthSessionState,
@@ -422,7 +422,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             signInMethod,
             env.appScheme,
             state,
-            requiresPro ? "ios" : undefined,
+            iosCompanion ? "ios" : undefined,
           ),
           `${env.appScheme}://auth/callback`,
         );

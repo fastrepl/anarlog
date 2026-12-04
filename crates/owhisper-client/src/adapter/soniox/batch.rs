@@ -6,7 +6,7 @@ use owhisper_interface::batch::{
     Results as BatchResults, Word as BatchWord,
 };
 
-use super::{SonioxAdapter, words};
+use super::{SonioxAdapter, language, words};
 use crate::adapter::parsing::ms_to_secs_opt;
 use crate::adapter::{BatchFuture, BatchSttAdapter, ClientWithMiddleware, MIXED_CAPTURE_CHANNEL};
 use crate::error::Error;
@@ -59,11 +59,7 @@ impl SonioxAdapter {
             "enable_language_identification": true,
         });
 
-        let language_hints: Vec<String> = params
-            .languages
-            .iter()
-            .map(|lang| lang.iso639().code().to_string())
-            .collect();
+        let language_hints = language::language_hints(&params.languages);
         if !language_hints.is_empty() {
             body["language_hints"] = serde_json::json!(language_hints);
         }

@@ -112,6 +112,10 @@ kHmPRiazukxPLb6ilpRAewjW8nihRANCAATDskChT+Altkm9X7MI69T3IUmrQU0L\n\
 -----END PRIVATE KEY-----";
 
 fn token_with_entitlements(entitlements: &[&str]) -> String {
+    token_with_billing(json!({ "entitlements": entitlements }))
+}
+
+fn token_with_billing(billing: serde_json::Value) -> String {
     let mut header = Header::new(Algorithm::ES256);
     header.kid = Some(TEST_KEY_ID.to_string());
     let expires_at = SystemTime::now()
@@ -120,14 +124,18 @@ fn token_with_entitlements(entitlements: &[&str]) -> String {
         .as_secs()
         + 3_600;
 
+    let mut claims = json!({
+        "sub": "editor-user",
+        "aud": "authenticated",
+        "exp": expires_at,
+    });
+    claims
+        .as_object_mut()
+        .unwrap()
+        .extend(billing.as_object().unwrap().clone());
     encode(
         &header,
-        &json!({
-            "sub": "editor-user",
-            "aud": "authenticated",
-            "exp": expires_at,
-            "entitlements": entitlements
-        }),
+        &claims,
         &EncodingKey::from_ec_pem(TEST_PRIVATE_KEY.as_bytes()).unwrap(),
     )
     .unwrap()
@@ -967,6 +975,105 @@ async fn eu_region_verifies_us_tokens_and_serves_only_eu_routes() {
             assert_eq!(body["error"], "unavailable_in_eu_region", "{uri}");
         }
     }
+}
+
+#[tokio::test]
+async fn llm_routes_apply_the_callers_plan_and_shared_daily_budget() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/auth/v1/.well-known/jwks.json"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "keys": [{
+                "kty": "EC",
+                "use": "sig",
+                "crv": "P-256",
+                "kid": TEST_KEY_ID,
+                "x": "w7JAoU_gJbZJvV-zCOvU9yFJq0FNC_edCMRM78P8eQQ",
+                "y": "wQg1EytcsEmGrM70Gb53oluoDbVhCZ3Uq3hHMslHVb4",
+                "alg": "ES256"
+            }]
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/get_llm_spend_today"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(1_000.0))
+        .mount(&server)
+        .await;
+
+    let mut env = deserialize_api_env([("ANARLOG_SERVICE", "ai")]);
+    env.supabase.supabase_url = server.uri();
+    let config = crate::env::RuntimeConfig::resolve(env).unwrap();
+    let app = routes::build_ai_routes(
+        &config,
+        anlg_transcribe_proxy::SessionGate::new(),
+        build_analytics_client(&config),
+        routes::llm_rate_limit_builder().build(),
+    );
+    let trial_end = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        + 86_400;
+    let free = token_with_entitlements(&[]);
+    let trial = token_with_billing(json!({
+        "entitlements": ["hyprnote_pro"],
+        "subscription_status": "trialing",
+        "trial_end": trial_end,
+    }));
+    let paid = token_with_billing(json!({
+        "entitlements": ["hyprnote_pro"],
+        "subscription_status": "active",
+    }));
+
+    for (token, offers_sonnet, offers_opus) in [
+        (&free, false, false),
+        (&trial, true, false),
+        (&paid, true, true),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::get("/llm/models")
+                    .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        let ids: Vec<_> = body["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|model| model["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids[0], "Auto");
+        assert_eq!(
+            ids.contains(&"~anthropic/claude-sonnet-latest"),
+            offers_sonnet
+        );
+        assert_eq!(ids.contains(&"~anthropic/claude-opus-latest"), offers_opus);
+    }
+
+    let exhausted = app
+        .oneshot(
+            Request::post("/llm/chat/completions")
+                .header(header::AUTHORIZATION, format!("Bearer {paid}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    r#"{"messages":[{"role":"user","content":"hi"}]}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(exhausted.status(), StatusCode::TOO_MANY_REQUESTS);
 }
 
 #[tokio::test]

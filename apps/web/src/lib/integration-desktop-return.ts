@@ -7,6 +7,12 @@ export const callbackPortSchema = z.coerce
   .max(65535)
   .optional();
 
+// The desktop app accepts an integration callback only with the state it sent.
+export const integrationStateSchema = z
+  .string()
+  .regex(/^[\w-]{22,128}$/)
+  .optional();
+
 export function integrationReturnUrl(deeplink: string, port?: number) {
   const url = new URL(deeplink);
   if (port === undefined || url.protocol !== "anarlog-dev:") return deeplink;

@@ -8,6 +8,9 @@ pub mod cloud_api;
 pub mod enterprise_capture;
 pub mod host;
 mod integration;
+pub use integration::accept_integration_callback;
+#[cfg(test)]
+pub(crate) use integration::begin_integration_flow;
 mod management;
 mod panels;
 pub mod shared_attachments;
@@ -281,8 +284,11 @@ impl CloudServices {
 
     pub fn handle_deep_link(&self, url: Url) -> BoxFuture<'static, Result<Identity>> {
         let this = self.clone();
+        let country = crate::product::processing::sign_in_country(&url);
         Box::pin(async move {
-            this.runtime
+            let runtime = this.runtime.clone();
+            let identity = this
+                .runtime
                 .service(move |services| async move {
                     let shutdown = services.shutdown_requested.clone();
                     if shutdown.is_cancelled() {
@@ -301,7 +307,15 @@ impl CloudServices {
                     this.core.auth.deep_link(url).await
                 })?
                 .receive()
-                .await
+                .await?;
+            if let Some(account) = identity.account_id.as_deref()
+                && let Err(error) =
+                    crate::product::processing::pin_sign_in(&runtime, account, country.as_deref())
+                        .await
+            {
+                tracing::warn!(%error, "processing region was not pinned at sign-in");
+            }
+            Ok(identity)
         })
     }
 

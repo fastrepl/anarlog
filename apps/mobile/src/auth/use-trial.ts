@@ -3,7 +3,7 @@ import Constants from "expo-constants";
 import { fetch } from "expo/fetch";
 
 import { supabase } from "@/auth/client";
-import { requiresPro } from "@/auth/companion";
+import { iosCompanion } from "@/auth/companion";
 import { useAuth } from "@/auth/context";
 import { enrollInTrial } from "@/auth/trial";
 import { env } from "@/lib/env";
@@ -14,7 +14,7 @@ export function useTrial() {
   return useQuery({
     queryKey: ["mobile-pro-trial", accountId],
     enabled:
-      !requiresPro &&
+      !iosCompanion &&
       Boolean(accountId) &&
       !auth.bypass &&
       !auth.billing.isPaid,

@@ -2,7 +2,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
 import { useSyncExternalStore } from "react";
 
-import { requiresPro } from "@/auth/companion";
+import { iosCompanion } from "@/auth/companion";
 import { useAuth } from "@/auth/context";
 import { useSyncHealth } from "@/data/conflicts";
 import {
@@ -64,7 +64,9 @@ export default function SyncSettings() {
           }
           description={
             !auth.billing.isPro
-              ? "Cloud sync is available during your Pro trial and with a Pro subscription. Your local notes and recordings are still available."
+              ? iosCompanion
+                ? "Cloud sync requires Anarlog Pro. Notes on this device are still available."
+                : "Cloud sync is available during your Pro trial and with a Pro subscription. Your local notes and recordings are still available."
               : optedOut
                 ? "Your notes stay on this device. Turn on cloud sync to keep them end-to-end encrypted across your devices."
                 : presentation.description
@@ -78,7 +80,7 @@ export default function SyncSettings() {
             onValueChange={(value) => optIn.mutate(value)}
           />
         )}
-        {!requiresPro && !auth.bypass && !auth.billing.isPro && (
+        {!iosCompanion && !auth.bypass && !auth.billing.isPro && (
           <SettingsRow
             title="Explore Anarlog Pro"
             onPress={() => router.push("/settings/pro")}

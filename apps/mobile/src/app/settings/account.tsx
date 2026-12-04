@@ -4,7 +4,7 @@ import * as WebBrowser from "expo-web-browser";
 
 import { accountPlanLabel, fetchWorkspacePlan } from "@/auth/account-plan";
 import { supabase } from "@/auth/client";
-import { accountPageUrl, requiresPro } from "@/auth/companion";
+import { accountPageUrl, iosCompanion } from "@/auth/companion";
 import { useAuth } from "@/auth/context";
 import { useTrial } from "@/auth/use-trial";
 import { env } from "@/lib/env";
@@ -47,6 +47,10 @@ export default function AccountSettings() {
   const manage = useMutation({
     mutationFn: () => WebBrowser.openBrowserAsync(accountPageUrl(env.appUrl)),
   });
+  const deleteAccount = useMutation({
+    mutationFn: () =>
+      WebBrowser.openBrowserAsync(accountPageUrl(env.appUrl, "danger")),
+  });
   const connectedAccounts = useMutation({
     mutationFn: () => {
       if (!accountId)
@@ -80,16 +84,19 @@ export default function AccountSettings() {
       </FieldGroup.Section>
       {!auth.bypass && (
         <FieldGroup.Section>
-          {!requiresPro && (!auth.billing.isPro || auth.billing.isTrialing) && (
-            <SettingsRow
-              title="Explore Anarlog Pro"
-              onPress={() => router.push("/settings/pro")}
-            />
-          )}
+          {!iosCompanion &&
+            (!auth.billing.isPro || auth.billing.isTrialing) && (
+              <SettingsRow
+                title="Explore Anarlog Pro"
+                onPress={() => router.push("/settings/pro")}
+              />
+            )}
           <FieldGroup.SectionFooter>
             <Text>
-              {requiresPro
-                ? "Anarlog Pro includes this app, cloud sync, and Anarlog models."
+              {iosCompanion
+                ? auth.billing.isPro
+                  ? "Your plan includes cloud sync and Anarlog models."
+                  : "Notes and recording are free. Cloud sync and Anarlog models require Anarlog Pro. You can also use your own API keys."
                 : auth.billing.isTrialing
                   ? "Your Pro trial includes cloud sync and Anarlog models. After it ends, you can keep using your notes, recording, and your own API keys."
                   : auth.billing.isPro
@@ -108,7 +115,7 @@ export default function AccountSettings() {
           <SettingsError error={!auth.billing.isPro ? trial.error : null} />
           <SettingsRow
             title={
-              requiresPro ? "Manage account" : "Manage account & subscription"
+              iosCompanion ? "Manage account" : "Manage account & subscription"
             }
             onPress={() => manage.mutate()}
           />
@@ -142,7 +149,13 @@ export default function AccountSettings() {
             title={signOut.isPending ? "Signing out…" : "Sign out"}
             onPress={() => signOut.mutate()}
           />
-          <SettingsError error={signOut.error} />
+          <SettingsRow
+            title="Delete account"
+            onPress={() => {
+              if (!deleteAccount.isPending) deleteAccount.mutate();
+            }}
+          />
+          <SettingsError error={signOut.error || deleteAccount.error} />
         </FieldGroup.Section>
       )}
       {auth.bypass && (

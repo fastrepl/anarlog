@@ -23,7 +23,7 @@ async function loadCompanion(os) {
 
 test("accountPageUrl keeps client=ios when composing connected-accounts URLs on iOS and omits it on Android", async () => {
   const ios = await loadCompanion("ios");
-  assert.equal(ios.requiresPro, true);
+  assert.equal(ios.iosCompanion, true);
   assert.equal(
     ios.accountPageUrl("https://anarlog.so/", "danger"),
     "https://anarlog.so/app/account?client=ios#danger",
@@ -39,7 +39,7 @@ test("accountPageUrl keeps client=ios when composing connected-accounts URLs on 
   );
 
   const android = await loadCompanion("android");
-  assert.equal(android.requiresPro, false);
+  assert.equal(android.iosCompanion, false);
   const androidConnected = new URL(
     android.accountPageUrl("https://anarlog.so/"),
   );

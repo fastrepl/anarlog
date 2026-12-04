@@ -133,7 +133,7 @@ jobs:
         uses: ./.github/actions/cn_release
         with:
           raw: >-
-            release show fastrepl/hyprnote2 ${{ needs.validate.outputs.version }}
+            release show fastrepl/anarlog ${{ needs.validate.outputs.version }}
             --channel stable
           key: ${{ secrets.CN_API_KEY }}
       - name: Download and verify stable Windows installer
@@ -165,7 +165,7 @@ jobs:
           }
 
           $packageUrl = "https://cdn.crabnebula.app/asset/$assetId"
-          Invoke-WebRequest -Uri $packageUrl -OutFile "anarlog-windows-x86_64-setup.exe"
+          Invoke-WebRequest -Uri $packageUrl -OutFile "anarlog-windows-x86_64-setup.exe" -MaximumRetryCount 5 -RetryIntervalSec 10
 
           $signature = Get-AuthenticodeSignature "anarlog-windows-x86_64-setup.exe"
           if ($signature.Status -ne "Valid") {

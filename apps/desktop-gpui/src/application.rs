@@ -536,6 +536,7 @@ impl ApplicationView {
                     this.subscriptions
                         .push(crate::product::providers::configure_when_paid(
                             native.providers.clone(),
+                            crate::product::processing::os_in_eu(),
                             cx,
                         ));
                     if let Some(dictation) = &this.dictation {
@@ -609,6 +610,14 @@ impl ApplicationView {
             |this, _, _: &crate::product::trial::ReferFriend, cx| {
                 this.workspace.update(cx, |workspace, cx| {
                     workspace.open_route(Route::settings("referrals"), true, cx)
+                })
+            },
+        ));
+        subscriptions.push(cx.subscribe(
+            &trial_dialogs,
+            |this, _, _: &crate::product::trial::OpenProviderSettings, cx| {
+                this.workspace.update(cx, |workspace, cx| {
+                    workspace.open_route(Route::settings("transcription"), true, cx)
                 })
             },
         ));
@@ -707,11 +716,20 @@ impl ApplicationView {
             NativeEvent::Quit => self.quit_now(window, cx),
             NativeEvent::Action(action) => self.lifecycle_action(action, window, cx),
             NativeEvent::DeepLink { raw, .. } => {
-                if let Ok(link) = desktop_runtime::deeplink::DeepLink::parse(&raw)
-                    && instruction::dismissed_by(&link)
+                let link = desktop_runtime::deeplink::DeepLink::parse(&raw);
+                if let Ok(desktop_runtime::deeplink::DeepLink::Integration(callback)) = &link
+                    && !crate::product::cloud::accept_integration_callback(callback)
+                {
+                    tracing::warn!(
+                        "Ignored an integration callback for a page this app did not open"
+                    );
+                    return;
+                }
+                if let Ok(link) = &link
+                    && instruction::dismissed_by(link)
                 {
                     self.instruction.update(cx, |card, cx| card.dismiss(cx));
-                    if let desktop_runtime::deeplink::DeepLink::Integration(callback) = &link {
+                    if let desktop_runtime::deeplink::DeepLink::Integration(callback) = link {
                         self.workspace
                             .update(cx, |view, cx| view.integrations_changed(cx));
                         if callback.disconnected_connection_id.is_none() {
@@ -719,7 +737,7 @@ impl ApplicationView {
                         }
                     }
                 }
-                match desktop_runtime::deeplink::DeepLink::parse(&raw) {
+                match link {
                     Ok(desktop_runtime::deeplink::DeepLink::ShareAccount { share_id }) => {
                         self.open_shared(share_id, false, cx)
                     }
@@ -810,7 +828,17 @@ impl ApplicationView {
                             let billing =
                                 matches!(link, desktop_runtime::deeplink::DeepLink::BillingRefresh);
                             let result = match url::Url::parse(&raw) {
-                                Ok(url) if is_auth => cloud.handle_deep_link(url).await.map(|_| ()),
+                                Ok(url) if is_auth => {
+                                    use crate::product::processing;
+                                    let in_eu = processing::sign_in_country(&url)
+                                        .is_some_and(|country| processing::is_eu_country(&country));
+                                    if in_eu {
+                                        cx.update(|cx| {
+                                            cx.set_global(processing::SignedInFromEu(true))
+                                        });
+                                    }
+                                    cloud.handle_deep_link(url).await.map(|_| ())
+                                }
                                 Ok(_) => cloud.refresh(billing).await,
                                 Err(_) => Err(ServiceError::Failed("Invalid deep link".into())),
                             };

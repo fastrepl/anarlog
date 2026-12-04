@@ -42,9 +42,14 @@ These steps are part of the authorized stable release, without another user prom
 Read `desktop_publish.yaml`, `web_cd.yaml`, and `apps/web/changelog-build.ts`
 before selecting the deployment; do not assume merging the notes publishes them.
 
-1. Wait for the exact GitHub/CrabNebula app version to be published. A website
-   build made before that event deliberately excludes its notes, even when its
-   source contains the Markdown. Do not weaken that gate or move the desktop tag.
+1. Wait for the exact GitHub/CrabNebula app version to be published:
+   `desktop_publish.yaml` publishes to CrabNebula, then its `github-release` job
+   creates or updates the published `desktop_v<version>` GitHub Release with the
+   installers and `.sha256` checksums. If that job fails, use the standalone
+   backfill in [Desktop release procedures](../release-new-version/references/desktop.md)
+   instead of creating the release by hand. A website build made before that
+   event deliberately excludes its notes, even when its source contains the
+   Markdown. Do not weaken that gate or move the desktop tag.
 2. Complete the website publication in the same release operation. The desktop
    workflow currently calls `web_cd.yaml` through `linux-apt-deploy` after merging
    Linux metadata. Follow an existing matching deploy to completion and reuse it
@@ -64,8 +69,9 @@ before selecting the deployment; do not assume merging the notes publishes them.
    search-engine snapshot, or a green build alone is insufficient. If content is
    stale, inspect the actual deployment revision and cache response and resolve it
    within this release operation. Do not report completion with missing notes.
-5. Verify GitHub release notes link to the working page and check public download
-   and update routes for the published version. In-app bundled notes, updater
+5. Verify GitHub release notes link to the working page, the release carries
+   each installer with its `.sha256` sidecar, and check public download and
+   update routes for the published version. In-app bundled notes, updater
    payload notes, GitHub release text, and the website are separate surfaces; do
    not use one as proof of another or promise inline notes where only a link exists.
 

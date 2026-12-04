@@ -4,6 +4,7 @@ use crate::{
     env::RuntimeConfig,
     service::Region,
 };
+use anlg_api_auth::AuthContext;
 use axum::{
     Router,
     extract::{Request, State},
@@ -27,6 +28,31 @@ pub(crate) async fn track_event_stream_session(
     };
     let response = next.run(request).await;
     proxy::attach_permit_to_response(response, permit)
+}
+
+async fn identify_llm_account(mut request: Request, next: Next) -> Response {
+    if let Some(account) = request
+        .extensions()
+        .get::<AuthContext>()
+        .map(|auth| llm_account(&auth.claims))
+    {
+        request.extensions_mut().insert(account);
+    }
+    next.run(request).await
+}
+
+fn llm_account(claims: &anlg_api_auth::Claims) -> anlg_llm_proxy::LlmAccount {
+    let plan = if !claims.is_paid() {
+        anlg_llm_proxy::LlmPlan::Free
+    } else if claims.has_active_trial() {
+        anlg_llm_proxy::LlmPlan::Trial
+    } else {
+        anlg_llm_proxy::LlmPlan::Paid
+    };
+    anlg_llm_proxy::LlmAccount {
+        user_id: claims.sub.clone(),
+        plan,
+    }
 }
 
 pub(crate) fn llm_rate_limit_builder() -> rate_limit::RateLimitStateBuilder {
@@ -64,7 +90,11 @@ pub(crate) fn build_ai_routes(
 ) -> Router {
     let mut llm_config =
         anlg_llm_proxy::LlmProxyConfig::new(env.llm.as_ref().expect("AI configuration resolved"))
-            .with_analytics(analytics.clone());
+            .with_analytics(analytics.clone())
+            .with_spend_ledger(anlg_llm_proxy::SpendLedger::new(
+                &env.supabase.supabase_url,
+                &env.supabase.supabase_service_role_key,
+            ));
     let mut stt_config = anlg_transcribe_proxy::SttProxyConfig::new(
         env.stt.as_ref().expect("AI configuration resolved"),
         &env.supabase,
@@ -149,8 +179,11 @@ pub(crate) fn build_ai_routes(
         .route_layer(middleware::from_fn_with_state(
             session_gate,
             track_event_stream_session,
-        ));
-    let llm_models_route = Router::new().nest("/llm", anlg_llm_proxy::models_router(llm_config));
+        ))
+        .route_layer(middleware::from_fn(identify_llm_account));
+    let llm_models_route = Router::new()
+        .nest("/llm", anlg_llm_proxy::models_router(llm_config))
+        .route_layer(middleware::from_fn(identify_llm_account));
 
     let authenticated = stt_routes
         .merge(llm_completion_routes)

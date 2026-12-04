@@ -116,6 +116,14 @@ fn main() {
         zoom(&mut cx, window, &out);
         return;
     }
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("processing-choice") {
+        processing_choice(&mut cx, window, &runtime, &out);
+        return;
+    }
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("teams") {
+        teams_and_sync(&mut cx, window, &out);
+        return;
+    }
 
     capture(&mut cx, window, &out, "main");
     // The open-note dialog before any note was opened: fresh, filtered, and without a match.
@@ -1314,6 +1322,76 @@ fn polish(
     open(cx, window, Route::Session(SessionId("s-sync".into())));
     draw(cx);
     capture(cx, window, out, "timeline-reveal");
+}
+
+/// FAS-78: a Pro trial starting on an account whose sign-in page saw an EU IP country. After
+/// the trial-started dialog, the account picks where meetings are processed; the second
+/// choice is this device on Apple Silicon and the user's own provider elsewhere, and it
+/// opens Settings › Transcription.
+fn processing_choice(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<ApplicationView>,
+    runtime: &RuntimeHandle,
+    out: &std::path::Path,
+) {
+    use desktop_gpui::product::{
+        account::{self, Account, Claims, User},
+        processing,
+    };
+    let user = "4d1e7b2a-9c3f-4a8e-b6d5-2f0e1c9a7b31";
+    futures::executor::block_on(processing::pin_sign_in(runtime, user, Some("DE"))).unwrap();
+    let now = account::now();
+    cx.update(|cx| {
+        account::set(
+            Account {
+                user: Some(User {
+                    id: user.into(),
+                    email: Some("lena@example.eu".into()),
+                    created_at: None,
+                }),
+                claims: Some(Claims {
+                    subscription_status: Some("trialing".into()),
+                    trial_end: Some(now + 7 * 86_400 - 60),
+                    has_payment_method: Some(false),
+                    ..Claims::default()
+                }),
+                workspaces: Some(vec![].into()),
+                trial_eligible: false,
+                devices: None,
+            },
+            cx,
+        )
+    });
+    for _ in 0..400 {
+        settle(cx);
+        if cx.update(|cx| {
+            cx.try_global::<processing::Ask>()
+                .is_some_and(|ask| ask.0.is_some())
+        }) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    capture(cx, window, out, "processing-trial-started");
+    click(cx, window, 455., 371.);
+    capture(cx, window, out, "processing-choice");
+    // Keyboard only: Tab twice reaches the second choice and Enter picks it.
+    type_text(cx, window, &["tab", "tab"]);
+    capture(cx, window, out, "processing-choice-keyboard");
+    let enter = gpui::Keystroke::parse("enter").unwrap();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.draw(cx).clear(cx);
+        window.dispatch_keystroke(enter.clone(), cx);
+        window.dispatch_event(
+            gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke: enter }),
+            cx,
+        );
+    })
+    .unwrap();
+    settle(cx);
+    // "Not now" on the payment reminder that follows a 7-day trial.
+    click(cx, window, 383., 371.);
+    capture(cx, window, out, "processing-choice-settings");
 }
 
 struct Apps(Vec<&'static str>);
@@ -3555,6 +3633,29 @@ fn teams_and_sync(
         }
         capture(cx, window, out, &format!("settings-team-{name}"));
     }
+    // Verifying an email domain shows the DNS TXT record to publish, then its verified state.
+    let verify = format!("POST /subscription/workspaces/{northwind}/domains/verify");
+    let claim = |status: &str| {
+        serde_json::json!({"domain": "northwind.example", "status": status,
+            "txt_record_name": "_anarlog-challenge.northwind.example",
+            "txt_record_value": "anarlog-domain-verification=3f9c2a7d41e85b06c1d7e2a9b4f60c38"})
+    };
+    fake.set(&verify, claim("unverified"));
+    team(cx);
+    scroll_content(cx, window, -TEAMS_DOMAIN.0);
+    click(cx, window, TEAMS_DOMAIN.1.0, TEAMS_DOMAIN.1.1);
+    type_text(
+        cx,
+        window,
+        &[
+            "n", "o", "r", "t", "h", "w", "i", "n", "d", ".", "e", "x", "a", "m", "p", "l", "e",
+        ],
+    );
+    click(cx, window, TEAMS_DOMAIN.2.0, TEAMS_DOMAIN.2.1);
+    capture(cx, window, out, "settings-team-domain-record");
+    fake.set(&verify, claim("verified"));
+    click(cx, window, TEAMS_DOMAIN.2.0, TEAMS_DOMAIN.2.1);
+    capture(cx, window, out, "settings-team-domain-verified");
 
     // Another workspace where the viewer is a member: read-only roles and Leave.
     team(cx);
@@ -3636,6 +3737,8 @@ const TEAMS_CLICKS: [(&str, f32, Point, Option<Point>); 6] = [
     ("cancel-invitation", 560., (853., 232.), Some((773., 304.))),
 ];
 const TEAMS_CONTOSO_TAB: Point = (435., 110.);
+/// Scroll, then the email domain field and its Verify domain button.
+const TEAMS_DOMAIN: (f32, Point, Point) = (1120., (387., 165.), (281., 205.));
 /// Sync interactions from the synced page: capture name and click.
 const SYNC_CLICKS: [(&str, Point); 3] = [
     ("log", (550., 227.)),

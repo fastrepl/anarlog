@@ -18,6 +18,7 @@ import {
 import { integrationCallbackCopy } from "@/lib/integration-callback-copy";
 import {
   callbackPortSchema,
+  integrationStateSchema,
   returnToDesktop,
 } from "@/lib/integration-desktop-return";
 
@@ -27,6 +28,7 @@ const commonSearch = {
   status: z.string(),
   disconnected_connection_id: z.string().optional(),
   return_to: z.string().optional(),
+  state: integrationStateSchema,
 };
 
 const validateSearch = flowSearchSchema(commonSearch, {
@@ -38,6 +40,7 @@ type IntegrationDeeplinkParams = {
   status: string;
   disconnected_connection_id?: string;
   return_to?: string;
+  state?: string;
 };
 
 export const Route = createFileRoute("/_view/callback/integration")({
@@ -62,6 +65,9 @@ function buildDeeplinkUrl(
   if (search.return_to) {
     params.set("return_to", search.return_to);
   }
+  if (search.state) {
+    params.set("state", search.state);
+  }
   return `${scheme}://integration/callback?${params.toString()}`;
 }
 
@@ -78,6 +84,7 @@ function Component() {
       status: search.status,
       disconnected_connection_id: search.disconnected_connection_id,
       return_to: search.return_to,
+      state: search.state,
     });
   };
 
@@ -122,6 +129,7 @@ function Component() {
     search.disconnected_connection_id,
     search.return_to,
     search.callback_port,
+    search.state,
     handoff.mutate,
   ]);
 

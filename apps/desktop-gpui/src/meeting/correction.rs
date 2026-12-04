@@ -286,6 +286,32 @@ fn text(row: &Value, key: &str) -> String {
     row[key].as_str().unwrap_or_default().to_owned()
 }
 
+pub const SHARED_NOTE: &str = "That note is shared, so it can't be changed from another note's chat. Ask the user to open that note and make the change there.";
+
+/// The first of `notes` that isn't the open note and is shared: through a link, with people,
+/// or in a team workspace. Chat changes such a note only while it's the open note.
+pub async fn shared_elsewhere(
+    runtime: &RuntimeHandle,
+    current: Option<&str>,
+    notes: &[&str],
+) -> Result<Option<String>> {
+    for note in notes.iter().filter(|note| current != Some(**note)) {
+        let shared = rows(
+            runtime,
+            "SELECT EXISTS(SELECT 1 FROM shared_session_cache WHERE session_id = ?1)
+                OR EXISTS(SELECT 1 FROM app_settings WHERE id LIKE 'gpui.share.%' AND substr(id, -length(?1) - 1) = '.' || ?1)
+                OR EXISTS(SELECT 1 FROM sessions s JOIN workspaces w ON w.id = s.workspace_id WHERE s.id = ?1 AND w.kind <> 'personal')
+                AS shared",
+            vec![json!(note)],
+        )
+        .await?;
+        if shared.first().and_then(|row| row["shared"].as_i64()) == Some(1) {
+            return Ok(Some((*note).to_owned()));
+        }
+    }
+    Ok(None)
+}
+
 /// Adds new dictionary terms to the synced preference, returning the ones added.
 async fn save_terms(runtime: &RuntimeHandle, terms: Vec<String>) -> Result<Vec<String>> {
     const KEY: &str = "personalization_dictionary_terms";
@@ -765,6 +791,82 @@ pub async fn move_contents(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::meeting::ai::{MeetingTool, ToolContext};
+
+    async fn sql(runtime: &RuntimeHandle, sql: &'static str) {
+        runtime
+            .submit(move |services| async move {
+                services
+                    .executor
+                    .execute(sql.into(), vec![])
+                    .await
+                    .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn chat_on_one_note_cannot_change_another_shared_note() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("correction.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        sql(
+            &runtime,
+            "INSERT INTO sessions (id, title) VALUES ('open', 'Open'), ('shared', 'Shared'), ('other', 'Other')",
+        )
+        .await;
+        sql(&runtime, r#"INSERT INTO session_documents (id, session_id, kind, title, body) VALUES ('summary', 'shared', 'summary', 'Summary', '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Budget approved"}]}]}')"#).await;
+        sql(&runtime, r#"INSERT INTO shared_session_cache (share_id, viewer_user_id, workspace_id, session_id, content_revision, title, body_json, attachments_json, capability, manage_access, access_version, web_editable, published_at) VALUES ('share', 'owner', 'workspace', 'shared', 1, 'Shared', '{"type":"doc","content":[{"type":"paragraph"}]}', '[]', 'editor', 1, 1, 0, '2026-12-01T00:00:00Z')"#).await;
+        let execute = crate::meeting::tools::executor(runtime.clone(), Default::default(), None);
+        let open = || ToolContext {
+            session: Some("open".into()),
+            ..Default::default()
+        };
+
+        let corrected = execute(
+            MeetingTool::ApplySessionCorrection {
+                session_id: Some("shared".into()),
+                target: Some("summary".into()),
+                enhanced_note_id: None,
+                old_text: "Budget approved".into(),
+                new_text: "Budget approved. Copied text".into(),
+                dictionary_terms: Vec::new(),
+            },
+            open(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(corrected["status"], "error", "{corrected}");
+        let moved = execute(
+            MeetingTool::MoveMeetingContents {
+                source_meeting_id: Some("other".into()),
+                target_meeting_id: "shared".into(),
+            },
+            open(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(moved["status"], "error", "{moved}");
+        assert_eq!(moved["message"], SHARED_NOTE);
+
+        let body = rows(
+            &runtime,
+            "SELECT body FROM session_documents WHERE id = 'summary'",
+            vec![],
+        )
+        .await
+        .unwrap();
+        assert!(!text(&body[0], "body").contains("Copied text"));
+        runtime.shutdown().await.unwrap();
+    }
 
     #[test]
     fn corrections_match_whole_words_then_loose_phrases_like_shipping() {
