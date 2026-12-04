@@ -536,6 +536,7 @@ impl ApplicationView {
                     this.subscriptions
                         .push(crate::product::providers::configure_when_paid(
                             native.providers.clone(),
+                            crate::product::processing::os_in_eu(),
                             cx,
                         ));
                     if let Some(dictation) = &this.dictation {
@@ -609,6 +610,14 @@ impl ApplicationView {
             |this, _, _: &crate::product::trial::ReferFriend, cx| {
                 this.workspace.update(cx, |workspace, cx| {
                     workspace.open_route(Route::settings("referrals"), true, cx)
+                })
+            },
+        ));
+        subscriptions.push(cx.subscribe(
+            &trial_dialogs,
+            |this, _, _: &crate::product::trial::OpenProviderSettings, cx| {
+                this.workspace.update(cx, |workspace, cx| {
+                    workspace.open_route(Route::settings("transcription"), true, cx)
                 })
             },
         ));
@@ -810,7 +819,17 @@ impl ApplicationView {
                             let billing =
                                 matches!(link, desktop_runtime::deeplink::DeepLink::BillingRefresh);
                             let result = match url::Url::parse(&raw) {
-                                Ok(url) if is_auth => cloud.handle_deep_link(url).await.map(|_| ()),
+                                Ok(url) if is_auth => {
+                                    use crate::product::processing;
+                                    let in_eu = processing::sign_in_country(&url)
+                                        .is_some_and(|country| processing::is_eu_country(&country));
+                                    if in_eu {
+                                        cx.update(|cx| {
+                                            cx.set_global(processing::SignedInFromEu(true))
+                                        });
+                                    }
+                                    cloud.handle_deep_link(url).await.map(|_| ())
+                                }
                                 Ok(_) => cloud.refresh(billing).await,
                                 Err(_) => Err(ServiceError::Failed("Invalid deep link".into())),
                             };

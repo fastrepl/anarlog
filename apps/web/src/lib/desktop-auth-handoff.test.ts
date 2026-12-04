@@ -103,6 +103,7 @@ test("the code handoff never puts a session token in a URL", async () => {
       code,
       "google",
       state,
+      "DE",
     );
 
     for (const url of [callbackPath, deeplink]) {
@@ -113,6 +114,7 @@ test("the code handoff never puts a session token in a URL", async () => {
     }
     const params = new URL(deeplink).searchParams;
     assert.equal(params.get("state"), state);
+    assert.equal(params.get("country"), "DE");
     assert.deepEqual(
       await redeemDesktopAuthCode(store, params.get("code"), verifier),
       tokens,
@@ -124,6 +126,33 @@ test("the code handoff never puts a session token in a URL", async () => {
     });
     dom.window.close();
   }
+});
+
+test("hands the sign-in request's country to the desktop app", () => {
+  const state = "8d58e770-3a95-41ba-bfa1-ec03633a3a55";
+  const url = new URL(
+    buildDesktopAuthDeeplink(
+      "anarlog",
+      "access",
+      "refresh",
+      undefined,
+      state,
+      "DE",
+    )!,
+  );
+  assert.equal(url.searchParams.get("country"), "DE");
+  assert.equal(url.searchParams.get("state"), state);
+  const unknown = new URL(
+    buildDesktopAuthDeeplink(
+      "anarlog",
+      "access",
+      "refresh",
+      undefined,
+      state,
+      null,
+    )!,
+  );
+  assert.equal(unknown.searchParams.has("country"), false);
 });
 
 test("stores credentials before returning a token-free HTTP callback URL", () => {
