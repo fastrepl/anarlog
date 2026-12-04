@@ -1935,6 +1935,7 @@ mod tests {
         let providers = ProviderServices {
             runtime: runtime.clone(),
             api_url: "http://127.0.0.1:1".into(),
+            eu_api_url: String::new(),
             device_fingerprint: "fixture-device".into(),
             cloud: Arc::new(|| {
                 Box::pin(async {

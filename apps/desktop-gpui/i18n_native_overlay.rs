@@ -86,8 +86,13 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "회의를 어디에서 처리할까요?",
             ),
             (
-                "Pro includes transcription and summaries on Anarlog Cloud, which runs in the United States. Nothing is sent there unless you choose it.",
-                "Pro에는 미국에서 운영되는 Anarlog Cloud의 전사와 요약이 포함됩니다. 직접 선택하지 않으면 아무것도 전송되지 않습니다.",
+                "Pro includes transcription and summaries on Anarlog Cloud, in the EU or the US. Nothing is sent to either unless you choose it.",
+                "Pro에는 EU 또는 미국에서 처리되는 Anarlog Cloud의 전사와 요약이 포함됩니다. 직접 선택하지 않으면 어느 쪽으로도 아무것도 전송되지 않습니다.",
+            ),
+            ("Anarlog Cloud (EU)", "Anarlog Cloud (EU)"),
+            (
+                "Audio and transcripts are processed in the EU, on Anarlog's servers and its AI providers' EU infrastructure. Your account, billing and encrypted sync stay in the US.",
+                "오디오와 전사본은 EU에서 Anarlog 서버와 해당 AI 제공업체의 EU 인프라를 통해 처리됩니다. 계정, 결제 및 암호화된 동기화는 미국에 남습니다.",
             ),
             ("Anarlog Cloud (US)", "Anarlog Cloud (미국)"),
             (
@@ -194,8 +199,13 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "会議をどこで処理しますか？",
             ),
             (
-                "Pro includes transcription and summaries on Anarlog Cloud, which runs in the United States. Nothing is sent there unless you choose it.",
-                "Proには、米国で運用されるAnarlog Cloudでの文字起こしと要約が含まれます。ご自身で選択しない限り、データは送信されません。",
+                "Pro includes transcription and summaries on Anarlog Cloud, in the EU or the US. Nothing is sent to either unless you choose it.",
+                "Proには、EUまたは米国で処理されるAnarlog Cloudでの文字起こしと要約が含まれます。ご自身で選択しない限り、どちらにもデータは送信されません。",
+            ),
+            ("Anarlog Cloud (EU)", "Anarlog Cloud（EU）"),
+            (
+                "Audio and transcripts are processed in the EU, on Anarlog's servers and its AI providers' EU infrastructure. Your account, billing and encrypted sync stay in the US.",
+                "音声と文字起こしは、EU内のAnarlogのサーバーと、そのAIプロバイダーのEUインフラで処理されます。アカウント、請求、暗号化された同期は米国に残ります。",
             ),
             ("Anarlog Cloud (US)", "Anarlog Cloud（米国）"),
             (
@@ -308,8 +318,13 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "¿Dónde quieres procesar tus reuniones?",
             ),
             (
-                "Pro includes transcription and summaries on Anarlog Cloud, which runs in the United States. Nothing is sent there unless you choose it.",
-                "Pro incluye transcripción y resúmenes en Anarlog Cloud, que funciona en Estados Unidos. No se envía nada allí a menos que lo elijas.",
+                "Pro includes transcription and summaries on Anarlog Cloud, in the EU or the US. Nothing is sent to either unless you choose it.",
+                "Pro incluye transcripción y resúmenes en Anarlog Cloud, en la UE o en EE. UU. No se envía nada a ninguno de los dos a menos que lo elijas.",
+            ),
+            ("Anarlog Cloud (EU)", "Anarlog Cloud (UE)"),
+            (
+                "Audio and transcripts are processed in the EU, on Anarlog's servers and its AI providers' EU infrastructure. Your account, billing and encrypted sync stay in the US.",
+                "El audio y las transcripciones se procesan en la UE, en los servidores de Anarlog y en la infraestructura de la UE de sus proveedores de IA. Tu cuenta, la facturación y la sincronización cifrada permanecen en EE. UU.",
             ),
             ("Anarlog Cloud (US)", "Anarlog Cloud (EE. UU.)"),
             (
@@ -422,8 +437,13 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Où vos réunions doivent-elles être traitées ?",
             ),
             (
-                "Pro includes transcription and summaries on Anarlog Cloud, which runs in the United States. Nothing is sent there unless you choose it.",
-                "Pro inclut la transcription et les résumés sur Anarlog Cloud, qui fonctionne aux États-Unis. Rien n'y est envoyé sans votre choix.",
+                "Pro includes transcription and summaries on Anarlog Cloud, in the EU or the US. Nothing is sent to either unless you choose it.",
+                "Pro inclut la transcription et les résumés sur Anarlog Cloud, dans l'UE ou aux États-Unis. Rien n'est envoyé à l'un ou l'autre sans votre choix.",
+            ),
+            ("Anarlog Cloud (EU)", "Anarlog Cloud (UE)"),
+            (
+                "Audio and transcripts are processed in the EU, on Anarlog's servers and its AI providers' EU infrastructure. Your account, billing and encrypted sync stay in the US.",
+                "L'audio et les transcriptions sont traités dans l'UE, sur les serveurs d'Anarlog et l'infrastructure européenne de ses fournisseurs d'IA. Votre compte, la facturation et la synchronisation chiffrée restent aux États-Unis.",
             ),
             ("Anarlog Cloud (US)", "Anarlog Cloud (É.-U.)"),
             (
@@ -533,8 +553,13 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Wo sollen Ihre Meetings verarbeitet werden?",
             ),
             (
-                "Pro includes transcription and summaries on Anarlog Cloud, which runs in the United States. Nothing is sent there unless you choose it.",
-                "Pro enthält Transkription und Zusammenfassungen in Anarlog Cloud, die in den USA betrieben wird. Es wird nichts dorthin gesendet, es sei denn, Sie wählen es aus.",
+                "Pro includes transcription and summaries on Anarlog Cloud, in the EU or the US. Nothing is sent to either unless you choose it.",
+                "Pro enthält Transkription und Zusammenfassungen in Anarlog Cloud, in der EU oder in den USA. Es wird nichts dorthin gesendet, es sei denn, Sie wählen es aus.",
+            ),
+            ("Anarlog Cloud (EU)", "Anarlog Cloud (EU)"),
+            (
+                "Audio and transcripts are processed in the EU, on Anarlog's servers and its AI providers' EU infrastructure. Your account, billing and encrypted sync stay in the US.",
+                "Audio und Transkripte werden in der EU verarbeitet, auf den Servern von Anarlog und der EU-Infrastruktur seiner KI-Anbieter. Ihr Konto, die Abrechnung und die verschlüsselte Synchronisierung bleiben in den USA.",
             ),
             ("Anarlog Cloud (US)", "Anarlog Cloud (USA)"),
             (
@@ -635,8 +660,13 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "您希望在哪里处理会议？",
             ),
             (
-                "Pro includes transcription and summaries on Anarlog Cloud, which runs in the United States. Nothing is sent there unless you choose it.",
-                "Pro 包含在 Anarlog Cloud 上进行的转录和摘要，该服务运行在美国。除非您选择，否则不会向其发送任何内容。",
+                "Pro includes transcription and summaries on Anarlog Cloud, in the EU or the US. Nothing is sent to either unless you choose it.",
+                "Pro 包含在 Anarlog Cloud 上进行的转录和摘要，可在欧盟或美国处理。除非您选择，否则不会向任何一方发送任何内容。",
+            ),
+            ("Anarlog Cloud (EU)", "Anarlog Cloud（欧盟）"),
+            (
+                "Audio and transcripts are processed in the EU, on Anarlog's servers and its AI providers' EU infrastructure. Your account, billing and encrypted sync stay in the US.",
+                "音频和转录内容在欧盟处理，由 Anarlog 的服务器及其 AI 提供商的欧盟基础设施完成。您的账户、账单和加密同步仍保留在美国。",
             ),
             ("Anarlog Cloud (US)", "Anarlog Cloud（美国）"),
             (
@@ -749,8 +779,13 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Onde suas reuniões devem ser processadas?",
             ),
             (
-                "Pro includes transcription and summaries on Anarlog Cloud, which runs in the United States. Nothing is sent there unless you choose it.",
-                "O Pro inclui transcrição e resumos no Anarlog Cloud, que funciona nos Estados Unidos. Nada é enviado para lá, a menos que você escolha.",
+                "Pro includes transcription and summaries on Anarlog Cloud, in the EU or the US. Nothing is sent to either unless you choose it.",
+                "O Pro inclui transcrição e resumos no Anarlog Cloud, na UE ou nos EUA. Nada é enviado para nenhum deles, a menos que você escolha.",
+            ),
+            ("Anarlog Cloud (EU)", "Anarlog Cloud (UE)"),
+            (
+                "Audio and transcripts are processed in the EU, on Anarlog's servers and its AI providers' EU infrastructure. Your account, billing and encrypted sync stay in the US.",
+                "O áudio e as transcrições são processados na UE, nos servidores da Anarlog e na infraestrutura da UE dos seus provedores de IA. Sua conta, o faturamento e a sincronização criptografada permanecem nos EUA.",
             ),
             ("Anarlog Cloud (US)", "Anarlog Cloud (EUA)"),
             (
@@ -863,8 +898,13 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Dove vuoi elaborare le tue riunioni?",
             ),
             (
-                "Pro includes transcription and summaries on Anarlog Cloud, which runs in the United States. Nothing is sent there unless you choose it.",
-                "Pro include trascrizione e riepiloghi su Anarlog Cloud, che opera negli Stati Uniti. Non viene inviato nulla a meno che tu non lo scelga.",
+                "Pro includes transcription and summaries on Anarlog Cloud, in the EU or the US. Nothing is sent to either unless you choose it.",
+                "Pro include trascrizione e riepiloghi su Anarlog Cloud, nell'UE o negli USA. Non viene inviato nulla a nessuno dei due a meno che tu non lo scelga.",
+            ),
+            ("Anarlog Cloud (EU)", "Anarlog Cloud (UE)"),
+            (
+                "Audio and transcripts are processed in the EU, on Anarlog's servers and its AI providers' EU infrastructure. Your account, billing and encrypted sync stay in the US.",
+                "L'audio e le trascrizioni vengono elaborati nell'UE, sui server di Anarlog e sull'infrastruttura UE dei suoi fornitori di IA. Il tuo account, la fatturazione e la sincronizzazione crittografata restano negli USA.",
             ),
             ("Anarlog Cloud (US)", "Anarlog Cloud (USA)"),
             (
@@ -971,8 +1011,13 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Где обрабатывать ваши встречи?",
             ),
             (
-                "Pro includes transcription and summaries on Anarlog Cloud, which runs in the United States. Nothing is sent there unless you choose it.",
-                "В Pro входят транскрипция и сводки в Anarlog Cloud, который работает в США. Ничего не отправляется туда, пока вы это не выберете.",
+                "Pro includes transcription and summaries on Anarlog Cloud, in the EU or the US. Nothing is sent to either unless you choose it.",
+                "Pro включает транскрипцию и сводки в Anarlog Cloud — в ЕС или в США. Ничего никуда не отправляется, пока вы не сделаете выбор.",
+            ),
+            ("Anarlog Cloud (EU)", "Anarlog Cloud (ЕС)"),
+            (
+                "Audio and transcripts are processed in the EU, on Anarlog's servers and its AI providers' EU infrastructure. Your account, billing and encrypted sync stay in the US.",
+                "Аудио и транскрипты обрабатываются в ЕС — на серверах Anarlog и в европейской инфраструктуре его поставщиков ИИ. Ваша учётная запись, оплата и зашифрованная синхронизация остаются в США.",
             ),
             ("Anarlog Cloud (US)", "Anarlog Cloud (США)"),
             (
@@ -1079,8 +1124,13 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "أين تريد معالجة اجتماعاتك؟",
             ),
             (
-                "Pro includes transcription and summaries on Anarlog Cloud, which runs in the United States. Nothing is sent there unless you choose it.",
-                "تتضمن Pro النسخ النصي والملخصات على Anarlog Cloud، الذي يعمل في الولايات المتحدة. لا يُرسل أي شيء إليه ما لم تختر ذلك.",
+                "Pro includes transcription and summaries on Anarlog Cloud, in the EU or the US. Nothing is sent to either unless you choose it.",
+                "يتضمن Pro النسخ والملخصات على Anarlog Cloud، في الاتحاد الأوروبي أو الولايات المتحدة. لا يُرسل أي شيء إلى أيٍّ منهما ما لم تختر ذلك.",
+            ),
+            ("Anarlog Cloud (EU)", "Anarlog Cloud (الاتحاد الأوروبي)"),
+            (
+                "Audio and transcripts are processed in the EU, on Anarlog's servers and its AI providers' EU infrastructure. Your account, billing and encrypted sync stay in the US.",
+                "تتم معالجة الصوت والنصوص في الاتحاد الأوروبي، على خوادم Anarlog والبنية التحتية لمزوّدي الذكاء الاصطناعي لديها في الاتحاد الأوروبي. يبقى حسابك والفوترة والمزامنة المشفّرة في الولايات المتحدة.",
             ),
             ("Anarlog Cloud (US)", "Anarlog Cloud (الولايات المتحدة)"),
             (
@@ -1190,8 +1240,13 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Waar moeten je vergaderingen worden verwerkt?",
             ),
             (
-                "Pro includes transcription and summaries on Anarlog Cloud, which runs in the United States. Nothing is sent there unless you choose it.",
-                "Pro omvat transcriptie en samenvattingen in Anarlog Cloud, dat in de Verenigde Staten draait. Daar wordt niets naartoe gestuurd tenzij je dat kiest.",
+                "Pro includes transcription and summaries on Anarlog Cloud, in the EU or the US. Nothing is sent to either unless you choose it.",
+                "Pro bevat transcriptie en samenvattingen in Anarlog Cloud, in de EU of de VS. Er wordt niets naartoe gestuurd tenzij je daarvoor kiest.",
+            ),
+            ("Anarlog Cloud (EU)", "Anarlog Cloud (EU)"),
+            (
+                "Audio and transcripts are processed in the EU, on Anarlog's servers and its AI providers' EU infrastructure. Your account, billing and encrypted sync stay in the US.",
+                "Audio en transcripties worden in de EU verwerkt, op de servers van Anarlog en de EU-infrastructuur van zijn AI-aanbieders. Je account, facturering en versleutelde synchronisatie blijven in de VS.",
             ),
             ("Anarlog Cloud (US)", "Anarlog Cloud (VS)"),
             (
@@ -1301,8 +1356,13 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Gdzie mają być przetwarzane Twoje spotkania?",
             ),
             (
-                "Pro includes transcription and summaries on Anarlog Cloud, which runs in the United States. Nothing is sent there unless you choose it.",
-                "Pro obejmuje transkrypcję i podsumowania w Anarlog Cloud, który działa w Stanach Zjednoczonych. Nic tam nie jest wysyłane, chyba że to wybierzesz.",
+                "Pro includes transcription and summaries on Anarlog Cloud, in the EU or the US. Nothing is sent to either unless you choose it.",
+                "Pro obejmuje transkrypcję i podsumowania w Anarlog Cloud, w UE lub w USA. Nic nie jest tam wysyłane, dopóki tego nie wybierzesz.",
+            ),
+            ("Anarlog Cloud (EU)", "Anarlog Cloud (UE)"),
+            (
+                "Audio and transcripts are processed in the EU, on Anarlog's servers and its AI providers' EU infrastructure. Your account, billing and encrypted sync stay in the US.",
+                "Dźwięk i transkrypcje są przetwarzane w UE, na serwerach Anarlog i w unijnej infrastrukturze jego dostawców AI. Twoje konto, rozliczenia i szyfrowana synchronizacja pozostają w USA.",
             ),
             ("Anarlog Cloud (US)", "Anarlog Cloud (USA)"),
             (
@@ -1412,8 +1472,13 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Toplantılarınız nerede işlensin?",
             ),
             (
-                "Pro includes transcription and summaries on Anarlog Cloud, which runs in the United States. Nothing is sent there unless you choose it.",
-                "Pro, ABD'de çalışan Anarlog Cloud üzerinde yazıya dökme ve özet özelliklerini içerir. Siz seçmedikçe oraya hiçbir şey gönderilmez.",
+                "Pro includes transcription and summaries on Anarlog Cloud, in the EU or the US. Nothing is sent to either unless you choose it.",
+                "Pro, AB'de veya ABD'de Anarlog Cloud üzerinde transkripsiyon ve özetler içerir. Siz seçmedikçe hiçbirine hiçbir şey gönderilmez.",
+            ),
+            ("Anarlog Cloud (EU)", "Anarlog Cloud (AB)"),
+            (
+                "Audio and transcripts are processed in the EU, on Anarlog's servers and its AI providers' EU infrastructure. Your account, billing and encrypted sync stay in the US.",
+                "Ses ve transkriptler AB'de, Anarlog'un sunucularında ve yapay zekâ sağlayıcılarının AB altyapısında işlenir. Hesabınız, faturalandırma ve şifreli senkronizasyon ABD'de kalır.",
             ),
             ("Anarlog Cloud (US)", "Anarlog Cloud (ABD)"),
             (
@@ -1526,8 +1591,13 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Bạn muốn xử lý các cuộc họp ở đâu?",
             ),
             (
-                "Pro includes transcription and summaries on Anarlog Cloud, which runs in the United States. Nothing is sent there unless you choose it.",
-                "Pro bao gồm phiên âm và tóm tắt trên Anarlog Cloud, chạy tại Hoa Kỳ. Sẽ không có gì được gửi đến đó trừ khi bạn chọn.",
+                "Pro includes transcription and summaries on Anarlog Cloud, in the EU or the US. Nothing is sent to either unless you choose it.",
+                "Pro bao gồm chép lời và tóm tắt trên Anarlog Cloud, tại EU hoặc Hoa Kỳ. Không có gì được gửi đến nơi nào trừ khi bạn chọn.",
+            ),
+            ("Anarlog Cloud (EU)", "Anarlog Cloud (EU)"),
+            (
+                "Audio and transcripts are processed in the EU, on Anarlog's servers and its AI providers' EU infrastructure. Your account, billing and encrypted sync stay in the US.",
+                "Âm thanh và bản chép lời được xử lý tại EU, trên máy chủ của Anarlog và hạ tầng EU của các nhà cung cấp AI của Anarlog. Tài khoản, thanh toán và đồng bộ được mã hóa của bạn vẫn ở Hoa Kỳ.",
             ),
             ("Anarlog Cloud (US)", "Anarlog Cloud (Hoa Kỳ)"),
             (
@@ -1637,8 +1707,13 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Var ska dina möten bearbetas?",
             ),
             (
-                "Pro includes transcription and summaries on Anarlog Cloud, which runs in the United States. Nothing is sent there unless you choose it.",
-                "Pro inkluderar transkribering och sammanfattningar i Anarlog Cloud, som körs i USA. Inget skickas dit om du inte väljer det.",
+                "Pro includes transcription and summaries on Anarlog Cloud, in the EU or the US. Nothing is sent to either unless you choose it.",
+                "Pro innehåller transkription och sammanfattningar i Anarlog Cloud, i EU eller USA. Inget skickas dit om du inte väljer det.",
+            ),
+            ("Anarlog Cloud (EU)", "Anarlog Cloud (EU)"),
+            (
+                "Audio and transcripts are processed in the EU, on Anarlog's servers and its AI providers' EU infrastructure. Your account, billing and encrypted sync stay in the US.",
+                "Ljud och transkriptioner behandlas i EU, på Anarlogs servrar och AI-leverantörernas EU-infrastruktur. Ditt konto, faktureringen och den krypterade synkroniseringen stannar i USA.",
             ),
             ("Anarlog Cloud (US)", "Anarlog Cloud (USA)"),
             (
@@ -1742,8 +1817,13 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Де обробляти ваші зустрічі?",
             ),
             (
-                "Pro includes transcription and summaries on Anarlog Cloud, which runs in the United States. Nothing is sent there unless you choose it.",
-                "Pro включає транскрибування та підсумки в Anarlog Cloud, який працює в США. Нічого туди не надсилається, доки ви цього не оберете.",
+                "Pro includes transcription and summaries on Anarlog Cloud, in the EU or the US. Nothing is sent to either unless you choose it.",
+                "Pro містить транскрипцію та підсумки в Anarlog Cloud — у ЄС або у США. Нічого нікуди не надсилається, доки ви не зробите вибір.",
+            ),
+            ("Anarlog Cloud (EU)", "Anarlog Cloud (ЄС)"),
+            (
+                "Audio and transcripts are processed in the EU, on Anarlog's servers and its AI providers' EU infrastructure. Your account, billing and encrypted sync stay in the US.",
+                "Аудіо та транскрипти обробляються в ЄС — на серверах Anarlog і в європейській інфраструктурі його постачальників ШІ. Ваш обліковий запис, оплата й зашифрована синхронізація залишаються у США.",
             ),
             ("Anarlog Cloud (US)", "Anarlog Cloud (США)"),
             (
@@ -1850,8 +1930,13 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Di mana rapat Anda akan diproses?",
             ),
             (
-                "Pro includes transcription and summaries on Anarlog Cloud, which runs in the United States. Nothing is sent there unless you choose it.",
-                "Pro mencakup transkripsi dan ringkasan di Anarlog Cloud, yang berjalan di Amerika Serikat. Tidak ada yang dikirim ke sana kecuali Anda memilihnya.",
+                "Pro includes transcription and summaries on Anarlog Cloud, in the EU or the US. Nothing is sent to either unless you choose it.",
+                "Pro mencakup transkripsi dan ringkasan di Anarlog Cloud, di UE atau AS. Tidak ada yang dikirim ke mana pun kecuali Anda memilihnya.",
+            ),
+            ("Anarlog Cloud (EU)", "Anarlog Cloud (UE)"),
+            (
+                "Audio and transcripts are processed in the EU, on Anarlog's servers and its AI providers' EU infrastructure. Your account, billing and encrypted sync stay in the US.",
+                "Audio dan transkrip diproses di UE, di server Anarlog dan infrastruktur UE milik penyedia AI-nya. Akun, penagihan, dan sinkronisasi terenkripsi Anda tetap di AS.",
             ),
             ("Anarlog Cloud (US)", "Anarlog Cloud (AS)"),
             (
@@ -1955,8 +2040,13 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "ต้องการให้ประมวลผลการประชุมของคุณที่ไหน",
             ),
             (
-                "Pro includes transcription and summaries on Anarlog Cloud, which runs in the United States. Nothing is sent there unless you choose it.",
-                "Pro รวมการถอดเสียงและการสรุปบน Anarlog Cloud ซึ่งทำงานในสหรัฐอเมริกา จะไม่มีการส่งข้อมูลไปที่นั่น เว้นแต่คุณเลือกเอง",
+                "Pro includes transcription and summaries on Anarlog Cloud, in the EU or the US. Nothing is sent to either unless you choose it.",
+                "Pro รวมการถอดเสียงและสรุปบน Anarlog Cloud ในสหภาพยุโรปหรือสหรัฐอเมริกา จะไม่มีการส่งข้อมูลไปที่ใดเว้นแต่คุณเลือก",
+            ),
+            ("Anarlog Cloud (EU)", "Anarlog Cloud (สหภาพยุโรป)"),
+            (
+                "Audio and transcripts are processed in the EU, on Anarlog's servers and its AI providers' EU infrastructure. Your account, billing and encrypted sync stay in the US.",
+                "เสียงและข้อความถอดเสียงจะได้รับการประมวลผลในสหภาพยุโรป บนเซิร์ฟเวอร์ของ Anarlog และโครงสร้างพื้นฐานในสหภาพยุโรปของผู้ให้บริการ AI บัญชี การเรียกเก็บเงิน และการซิงค์ที่เข้ารหัสของคุณยังคงอยู่ในสหรัฐอเมริกา",
             ),
             ("Anarlog Cloud (US)", "Anarlog Cloud (สหรัฐฯ)"),
             (
@@ -2057,8 +2147,13 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "आप अपनी मीटिंग कहाँ प्रोसेस करवाना चाहते हैं?",
             ),
             (
-                "Pro includes transcription and summaries on Anarlog Cloud, which runs in the United States. Nothing is sent there unless you choose it.",
-                "Pro में Anarlog Cloud पर ट्रांसक्रिप्शन और सारांश शामिल हैं, जो संयुक्त राज्य अमेरिका में चलता है। जब तक आप चुनते नहीं, वहाँ कुछ भी नहीं भेजा जाता।",
+                "Pro includes transcription and summaries on Anarlog Cloud, in the EU or the US. Nothing is sent to either unless you choose it.",
+                "Pro में Anarlog Cloud पर ट्रांसक्रिप्शन और सारांश शामिल हैं, EU या अमेरिका में। जब तक आप चुनते नहीं, तब तक किसी को भी कुछ नहीं भेजा जाता।",
+            ),
+            ("Anarlog Cloud (EU)", "Anarlog Cloud (EU)"),
+            (
+                "Audio and transcripts are processed in the EU, on Anarlog's servers and its AI providers' EU infrastructure. Your account, billing and encrypted sync stay in the US.",
+                "ऑडियो और ट्रांसक्रिप्ट EU में, Anarlog के सर्वरों और उसके AI प्रदाताओं के EU इंफ्रास्ट्रक्चर पर प्रोसेस किए जाते हैं। आपका खाता, बिलिंग और एन्क्रिप्टेड सिंक अमेरिका में रहते हैं।",
             ),
             ("Anarlog Cloud (US)", "Anarlog Cloud (अमेरिका)"),
             (

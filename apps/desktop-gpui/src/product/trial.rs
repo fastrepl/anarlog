@@ -135,9 +135,9 @@ pub struct TrialDialogs {
     seen: Option<BTreeSet<String>>,
     open: Option<Dialog>,
     can_refer: bool,
-    /// The processing choice keeps keyboard focus inside the dialog, on its two choices.
+    /// The processing choice keeps keyboard focus inside the dialog, on its choices.
     focus: FocusHandle,
-    choices: [FocusHandle; 2],
+    choices: [FocusHandle; 3],
     _account: gpui::Subscription,
     _ask: gpui::Subscription,
 }
@@ -162,6 +162,7 @@ impl TrialDialogs {
             can_refer: false,
             focus: cx.focus_handle(),
             choices: [
+                cx.focus_handle().tab_stop(true),
                 cx.focus_handle().tab_stop(true),
                 cx.focus_handle().tab_stop(true),
             ],
@@ -316,13 +317,14 @@ impl TrialDialogs {
         self.evaluate(cx);
     }
 
-    /// Saves the answer; only Anarlog Cloud (US) then saves the paid defaults, and the other
-    /// choice opens the provider settings instead.
+    /// Saves the answer; only Anarlog Cloud (EU or US) then saves the paid defaults, and the
+    /// other choice opens the provider settings instead.
     fn choose(&mut self, region: ProcessingRegion, cx: &mut Context<Self>) {
         let Some(Dialog::Processing { account, device }) = self.open.clone() else {
             return;
         };
         cx.set_global(processing::Ask(None));
+        let hosted = matches!(region, ProcessingRegion::Us | ProcessingRegion::Eu);
         let runtime = self.runtime.clone();
         let services = cx
             .try_global::<crate::meeting::config::ProviderServices>()
@@ -334,14 +336,12 @@ impl TrialDialogs {
                 cx.update(|cx| cx.set_global(processing::Ask(Some(question))));
                 return;
             }
-            if region == ProcessingRegion::Us
-                && let Some(services) = services
-            {
+            if hosted && let Some(services) = services {
                 cx.update(|cx| super::providers::configure(services, account, false, cx));
             }
         })
         .detach();
-        if region != ProcessingRegion::Us {
+        if !hosted {
             cx.emit(OpenProviderSettings);
         }
         self.close(cx);
@@ -407,7 +407,7 @@ fn button(
     }
 }
 
-/// One processing choice. Both look the same so neither reads as the default.
+/// One processing choice. They all look the same so none reads as the default.
 fn choice(
     id: &'static str,
     title: crate::i18n::LocalizedText,
@@ -539,7 +539,7 @@ impl Render for TrialDialogs {
                 let heading =
                     crate::i18n::t_resolved("Where should your meetings be processed?", cx);
                 let desc = crate::i18n::t(
-                    "Pro includes transcription and summaries on Anarlog Cloud, which runs in the United States. Nothing is sent there unless you choose it.",
+                    "Pro includes transcription and summaries on Anarlog Cloud, in the EU or the US. Nothing is sent to either unless you choose it.",
                     cx,
                 )
                 .to_owned();
@@ -608,7 +608,7 @@ impl Render for TrialDialogs {
         if processing && !self.focus.contains_focused(window, cx) {
             window.focus(&self.focus, cx);
         }
-        let [us_focus, second_focus] = self.choices.clone();
+        let [eu_focus, us_focus, second_focus] = self.choices.clone();
         let footer = match dialog {
             Dialog::Processing { device, .. } => {
                 let (second, id, title, description) = if device {
@@ -630,6 +630,22 @@ impl Render for TrialDialogs {
                     .flex()
                     .flex_col()
                     .gap_2()
+                    .child(
+                        choice(
+                            "processing-eu",
+                            crate::i18n::t_resolved("Anarlog Cloud (EU)", cx),
+                            crate::i18n::t(
+                                "Audio and transcripts are processed in the EU, on Anarlog's servers and its AI providers' EU infrastructure. Your account, billing and encrypted sync stay in the US.",
+                                cx,
+                            ),
+                            &eu_focus,
+                            window,
+                            &colors,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.choose(ProcessingRegion::Eu, cx)
+                        })),
+                    )
                     .child(
                         choice(
                             "processing-us",
@@ -785,16 +801,21 @@ impl Render for TrialDialogs {
                                                 {
                                                     return;
                                                 }
-                                                let [us, second] = &this.choices;
-                                                let next = if us.is_focused(window)
-                                                    || (stroke.modifiers.shift
-                                                        && !second.is_focused(window))
-                                                {
-                                                    second
-                                                } else {
-                                                    us
+                                                let count = this.choices.len();
+                                                let next = match (
+                                                    this.choices.iter().position(|choice| {
+                                                        choice.is_focused(window)
+                                                    }),
+                                                    stroke.modifiers.shift,
+                                                ) {
+                                                    (Some(index), false) => (index + 1) % count,
+                                                    (Some(index), true) => {
+                                                        (index + count - 1) % count
+                                                    }
+                                                    (None, false) => 0,
+                                                    (None, true) => count - 1,
                                                 };
-                                                window.focus(next, cx);
+                                                window.focus(&this.choices[next], cx);
                                                 cx.stop_propagation();
                                             },
                                         ))

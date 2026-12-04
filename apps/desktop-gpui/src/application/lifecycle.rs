@@ -3640,6 +3640,7 @@ mod tests {
         let provider_services = crate::meeting::config::ProviderServices {
             runtime: fixture.runtime.clone(),
             api_url: stt_url.clone(),
+            eu_api_url: String::new(),
             device_fingerprint: "fixture-device".into(),
             cloud: Arc::new(|| {
                 Box::pin(async {
