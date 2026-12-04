@@ -49,6 +49,10 @@ jobs:
               echo "error=Not a pull request" >> "$GITHUB_OUTPUT"
               exit 0
             }
+            if [ "$(echo "$PR_DATA" | jq -r '.head.repo.full_name')" != "$REPO" ]; then
+              echo "error=Staging builds only run for branches in $REPO" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
             BRANCH=$(echo "$PR_DATA" | jq -r '.head.ref')
             SHA=$(echo "$PR_DATA" | jq -r '.head.sha')
             output_ref "$BRANCH" "$SHA" "$BRANCH" "false"
@@ -57,6 +61,11 @@ jobs:
             if gh api "repos/$REPO/git/refs/heads/$EXPLICIT_REF" --jq '.ref' >/dev/null 2>&1; then
               output_ref "$EXPLICIT_REF" "$SHA" "$EXPLICIT_REF" "false"
             else
+              STATUS=$(gh api "repos/$REPO/compare/$SHA...main" --jq '.status')
+              if [ "$STATUS" != "ahead" ] && [ "$STATUS" != "identical" ]; then
+                echo "error=Name a branch in $REPO, or a commit already on main" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
               TEMP_BRANCH="staging-temp-${SHA:0:8}"
               GH_TOKEN="$WRITE_TOKEN" gh api "repos/$REPO/git/refs" -f ref="refs/heads/$TEMP_BRANCH" -f sha="$SHA"
               output_ref "$EXPLICIT_REF" "$SHA" "$TEMP_BRANCH" "true"

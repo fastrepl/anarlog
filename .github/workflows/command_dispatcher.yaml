@@ -23,7 +23,7 @@ jobs:
 
   parse-stable-options:
     needs: check-permission
-    if: needs.check-permission.outputs.allowed == 'true' && contains(github.event.comment.body, '/stable')
+    if: needs.check-permission.outputs.allowed == 'true' && startsWith(github.event.comment.body, '/stable')
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.parse.outputs.version }}
@@ -32,7 +32,7 @@ jobs:
         env:
           COMMENT: ${{ github.event.comment.body }}
         run: |
-          if [[ ! "$COMMENT" =~ /stable[[:space:]]+([0-9]+\.[0-9]+\.[0-9]+)($|[[:space:]]) ]]; then
+          if [[ ! "$COMMENT" =~ ^/stable[[:space:]]+([0-9]+\.[0-9]+\.[0-9]+)($|[[:space:]]) ]]; then
             echo "::error::Use /stable <version>, for example /stable 1.4.0"
             exit 1
           fi
@@ -42,7 +42,7 @@ jobs:
 
   handle-stable:
     needs: [check-permission, parse-stable-options]
-    if: needs.check-permission.outputs.allowed == 'true' && contains(github.event.comment.body, '/stable')
+    if: needs.check-permission.outputs.allowed == 'true' && startsWith(github.event.comment.body, '/stable')
     uses: ./.github/workflows/handle_release.yaml
     with:
       channel: stable
@@ -53,7 +53,7 @@ jobs:
 
   parse-staging-ref:
     needs: check-permission
-    if: needs.check-permission.outputs.allowed == 'true' && contains(github.event.comment.body, '/staging')
+    if: needs.check-permission.outputs.allowed == 'true' && startsWith(github.event.comment.body, '/staging')
     runs-on: ubuntu-latest
     outputs:
       ref: ${{ steps.parse.outputs.ref }}
@@ -62,13 +62,13 @@ jobs:
         env:
           COMMENT: ${{ github.event.comment.body }}
         run: |
-          if [[ "$COMMENT" =~ /staging[[:space:]]+([a-zA-Z0-9_.][a-zA-Z0-9_./-]*)($|[[:space:]]) ]]; then
+          if [[ "$COMMENT" =~ ^/staging[[:space:]]+([a-zA-Z0-9_.][a-zA-Z0-9_./-]*)($|[[:space:]]) ]]; then
             echo "ref=${BASH_REMATCH[1]}" >> $GITHUB_OUTPUT
           fi
 
   handle-staging:
     needs: [check-permission, parse-staging-ref]
-    if: needs.check-permission.outputs.allowed == 'true' && contains(github.event.comment.body, '/staging')
+    if: needs.check-permission.outputs.allowed == 'true' && startsWith(github.event.comment.body, '/staging')
     uses: ./.github/workflows/handle_staging.yaml
     with:
       ref: ${{ needs.parse-staging-ref.outputs.ref }}
@@ -78,7 +78,7 @@ jobs:
 
   handle-update:
     needs: check-permission
-    if: needs.check-permission.outputs.allowed == 'true' && contains(github.event.comment.body, '/update')
+    if: needs.check-permission.outputs.allowed == 'true' && startsWith(github.event.comment.body, '/update')
     uses: ./.github/workflows/handle_update.yaml
     with:
       issue_number: ${{ github.event.issue.number }}
