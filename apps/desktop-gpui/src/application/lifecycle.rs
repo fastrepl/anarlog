@@ -5403,6 +5403,52 @@ mod tests {
     }
 
     #[gpui::test]
+    fn quit_drain_timing_out_before_the_runtime_reports_draining_keeps_quitting(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use futures::channel::oneshot;
+
+        let fixture = open_app_with_detached_note(cx);
+        let (started_tx, started_rx) = oneshot::channel::<()>();
+        let (release_tx, release_rx) = oneshot::channel::<()>();
+        let held = fixture
+            .runtime
+            .submit(move |_| async move {
+                let _ = started_tx.send(());
+                let _ = release_rx.await;
+                Ok(())
+            })
+            .unwrap();
+        futures::executor::block_on(started_rx).unwrap();
+
+        cx.update(|cx| {
+            fixture
+                .app_entity
+                .update(cx, |app, cx| app.request_quit_inner(false, cx));
+        });
+        wait_until(cx, |cx| {
+            cx.executor().advance_clock(Duration::from_secs(1));
+            cx.read(|cx| fixture.app_entity.read(cx).drain_timed_out)
+        });
+        cx.read(|cx| {
+            let app = fixture.app_entity.read(cx);
+            assert!(
+                !app.shutdown_begun(),
+                "the runtime still reports Ready while its queue finishes an operation"
+            );
+            assert!(app.closing, "a started drain must not hand editing back");
+        });
+
+        let _ = release_tx.send(());
+        futures::executor::block_on(held.receive()).unwrap();
+        wait_until(cx, |cx| cx.read(|cx| fixture.app_entity.read(cx).drained));
+        let _ = cx.update(|cx| {
+            cx.update_window(fixture.main_window, |_, window, _| window.remove_window())
+        });
+        let _ = futures::executor::block_on(fixture.runtime.shutdown());
+    }
+
+    #[gpui::test]
     fn quit_past_the_capture_cap_still_keeps_an_unsaved_title(cx: &mut gpui::TestAppContext) {
         let fixture = open_app_with_detached_note(cx);
         let mut gated = install_gated_capture(&fixture, cx);

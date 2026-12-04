@@ -2057,6 +2057,7 @@ impl ApplicationView {
         cx.spawn(async move |this, cx| {
             // A recording still finalizing at the cap is left to the next launch's recovery.
             let mut finalized = true;
+            let mut draining = false;
             let result: desktop_runtime::Result<()> = async {
                 // Every started save finishes before any error (including a summary/chat drain
                 // timeout) stops the quit: dropping the template save would cancel it, and its
@@ -2128,6 +2129,7 @@ impl ApplicationView {
                     Ok(this.runtime.clone())
                 }).map_err(|_| ServiceError::Closed)??;
                 let drain = cx.update(|cx| runtime_bridge::drain_before_quit(runtime, cx));
+                draining = true;
                 drain.await
             }.await;
             let _ = this.update(cx, |this, cx| match result {
@@ -2139,7 +2141,7 @@ impl ApplicationView {
                     toasts::dismiss("quit", cx);
                     quit_drained(cx);
                 }
-                Err(error) if !finalized && this.shutdown_begun() => {
+                Err(error) if draining && !finalized => {
                     tracing::warn!(%error, "quit before the recording finalized; the next launch recovers it");
                     this.drain_timed_out = true;
                     let runtime = this.runtime.clone();
@@ -2155,7 +2157,7 @@ impl ApplicationView {
                     })
                     .detach();
                 }
-                Err(error) if this.shutdown_begun() => {
+                Err(error) if draining || this.shutdown_begun() => {
                     this.show_windows_after_quit_stopped(cx);
                     this.finish_drain(error, cx);
                 }
