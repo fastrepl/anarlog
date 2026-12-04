@@ -6979,8 +6979,31 @@ async fn open_integration_surfaces_plain_text_auth_and_pro_errors_and_handles_re
         Some("hubspot")
     );
     assert!(!pairs.contains_key("connection_id"));
-    assert_eq!(urls[0].fragment(), Some("session_token=fresh-token"));
+    assert!(!pairs.contains_key("handoff"));
+    assert_eq!(urls[0].fragment(), None);
+    assert_eq!(pairs.get("account_id").map(String::as_str), Some(ACCOUNT));
+    let state = pairs["state"].clone();
     drop(urls);
+
+    // The page's callback counts only once, and only with the state this app sent.
+    let callback = |query: &str| match desktop_runtime::deeplink::DeepLink::parse(&format!(
+        "anarlog://integration/callback?integration_id=hubspot&status=success{query}"
+    ))
+    .unwrap()
+    {
+        desktop_runtime::deeplink::DeepLink::Integration(callback) => callback,
+        _ => unreachable!(),
+    };
+    assert!(!super::accept_integration_callback(&callback("")));
+    assert!(!super::accept_integration_callback(&callback(
+        "&state=not-the-state"
+    )));
+    assert!(super::accept_integration_callback(&callback(&format!(
+        "&state={state}"
+    ))));
+    assert!(!super::accept_integration_callback(&callback(&format!(
+        "&state={state}"
+    ))));
 
     // 4. Calendar reconnect fallback persists a reconnect-replacement marker; in-place reconnect does not.
     let calendar_fallback_mock = Mock::given(method("POST"))
