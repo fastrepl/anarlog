@@ -7,7 +7,9 @@ use axum::Extension;
 use axum::http::StatusCode;
 use common::harness::*;
 use futures_util::StreamExt;
-use llm_proxy::{LlmAccount, LlmPlan, MAX_OUTPUT_TOKENS, SpendLedger, router};
+use llm_proxy::{
+    LlmAccount, LlmPlan, MAX_CONCURRENT_COMPLETIONS, MAX_OUTPUT_TOKENS, SpendLedger, router,
+};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use wiremock::matchers::{body_partial_json, method, path};
@@ -279,4 +281,53 @@ async fn stalled_spend_lookups_let_completions_through() {
         .expect("a stalled spend lookup held the completion")
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn accounts_run_a_bounded_number_of_completions_at_once() {
+    let harness = TestHarness::new().await;
+    Mock::given(method("POST"))
+        .and(path("/"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(priced_completion())
+                .set_delay(Duration::from_millis(500)),
+        )
+        .mount(&harness.mock_server)
+        .await;
+    let ledger = ledger(
+        ResponseTemplate::new(200).set_body_json(0.5),
+        ResponseTemplate::new(204),
+    )
+    .await;
+    let config = harness
+        .config()
+        .with_spend_ledger(SpendLedger::new(ledger.uri(), "service-role"));
+    let send = |user_id: &str| {
+        router(config.clone())
+            .layer(account(user_id, LlmPlan::Paid))
+            .oneshot(build_request(json!({
+                "messages": [{"role": "user", "content": "hi"}]
+            })))
+    };
+
+    let mut requests: Vec<_> = (0..=MAX_CONCURRENT_COMPLETIONS)
+        .map(|_| send("user-1"))
+        .collect();
+    requests.push(send("user-2"));
+    let statuses: Vec<StatusCode> = futures_util::future::join_all(requests)
+        .await
+        .into_iter()
+        .map(|response| response.unwrap().status())
+        .collect();
+
+    let (user_1, user_2) = statuses.split_at(MAX_CONCURRENT_COMPLETIONS + 1);
+    let accepted = user_1
+        .iter()
+        .filter(|status| **status == StatusCode::OK)
+        .count();
+    assert_eq!(accepted, MAX_CONCURRENT_COMPLETIONS);
+    assert!(user_1.contains(&StatusCode::TOO_MANY_REQUESTS));
+    assert_eq!(user_2, [StatusCode::OK]);
+    assert_eq!(send("user-1").await.unwrap().status(), StatusCode::OK);
 }

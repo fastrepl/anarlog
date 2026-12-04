@@ -7,6 +7,7 @@ use futures_util::StreamExt;
 use tracing::Instrument;
 
 use crate::analytics::GenerationEvent;
+use crate::limits::MeteredCompletion;
 
 use super::{AnalyticsContext, AppState, settle};
 
@@ -17,7 +18,7 @@ pub(super) async fn handle_stream_response(
     response: reqwest::Response,
     start_time: Instant,
     analytics_ctx: AnalyticsContext,
-    spender: Option<String>,
+    spender: Option<MeteredCompletion>,
 ) -> Response {
     let status = response.status();
     let http_status = status.as_u16();
@@ -105,8 +106,9 @@ pub(super) async fn handle_stream_response(
                 provider_name: provider.name().to_string(),
                 base_url: provider.base_url().to_string(),
             };
-            settle(&state, spender.as_deref(), event).await;
+            settle(&state, spender.as_ref(), event).await;
         }
+        drop(spender);
         drop(client);
     };
     tokio::spawn(pump.instrument(span));

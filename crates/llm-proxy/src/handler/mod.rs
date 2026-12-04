@@ -25,7 +25,8 @@ use utoipa::ToSchema;
 use crate::analytics::GenerationEvent;
 use crate::config::LlmProxyConfig;
 use crate::limits::{
-    LlmAccount, LlmPlan, fallback_cost_usd, restrict_request, seconds_until_budget_reset,
+    LlmAccount, LlmPlan, MeteredCompletion, fallback_cost_usd, restrict_request,
+    seconds_until_budget_reset,
 };
 use crate::model::{ANARLOG_MODELS, CharTask, ModelContext, SelectableModel};
 use crate::types::{ChatCompletionRequest, ToolChoice, has_audio_content};
@@ -59,7 +60,7 @@ fn provider_endpoint(base_url: &str) -> (Option<String>, Option<u16>) {
 
 /// Records a finished generation against the caller's daily budget, then reports it to analytics
 /// in the background.
-async fn settle(state: &AppState, spender: Option<&str>, mut event: GenerationEvent) {
+async fn settle(state: &AppState, spender: Option<&MeteredCompletion>, mut event: GenerationEvent) {
     let ledger = state.config.spend_ledger.as_ref().zip(spender);
     if ledger.is_none() && state.config.analytics.is_none() {
         return;
@@ -71,11 +72,11 @@ async fn settle(state: &AppState, spender: Option<&str>, mut event: GenerationEv
             .fetch_cost(&state.client, &state.config.api_key, &event.generation_id)
             .await;
     }
-    if let Some((ledger, user_id)) = ledger {
+    if let Some((ledger, spender)) = ledger {
         let cost = event
             .total_cost
             .unwrap_or_else(|| fallback_cost_usd(event.input_tokens, event.output_tokens));
-        if let Err(error) = ledger.record(user_id, cost).await {
+        if let Err(error) = ledger.record(&spender.user_id, cost).await {
             tracing::warn!(
                 error.type = "llm_spend_record_failed",
                 http.response.status_code = ?error.status().map(|status| status.as_u16()),
@@ -88,10 +89,28 @@ async fn settle(state: &AppState, spender: Option<&str>, mut event: GenerationEv
     }
 }
 
-/// Rejects the request when the caller's shared daily budget is spent. Ledger errors let the
-/// request through so a database outage does not take LLM features down with it.
-async fn enforce_daily_budget(state: &AppState, account: &LlmAccount) -> Option<Response> {
-    let ledger = state.config.spend_ledger.as_ref()?;
+/// Admits a metered completion: it takes one of the caller's concurrent slots, then checks the
+/// shared daily budget. Ledger errors let the request through so a database outage does not take
+/// LLM features down with it.
+async fn admit(
+    state: &AppState,
+    account: &LlmAccount,
+) -> Result<Option<MeteredCompletion>, Response> {
+    let Some(ledger) = state.config.spend_ledger.as_ref() else {
+        return Ok(None);
+    };
+    let Some(completion) = ledger.start(&account.user_id) else {
+        tracing::info!(
+            error.type = "llm_concurrency_limited",
+            "llm_concurrency_limited"
+        );
+        return Err((
+            StatusCode::TOO_MANY_REQUESTS,
+            [("retry-after", "1")],
+            "too many concurrent AI requests",
+        )
+            .into_response());
+    };
     let spent = match ledger.spent_today_usd(&account.user_id).await {
         Ok(spent) => spent,
         Err(error) => {
@@ -100,21 +119,19 @@ async fn enforce_daily_budget(state: &AppState, account: &LlmAccount) -> Option<
                 http.response.status_code = ?error.status().map(|status| status.as_u16()),
                 "llm_spend_lookup_failed"
             );
-            return None;
+            return Ok(Some(completion));
         }
     };
     if spent < account.plan.daily_budget_usd() {
-        return None;
+        return Ok(Some(completion));
     }
     tracing::info!(error.type = "llm_daily_budget_exhausted", "llm_daily_budget_exhausted");
-    Some(
-        (
-            StatusCode::TOO_MANY_REQUESTS,
-            [("retry-after", seconds_until_budget_reset().to_string())],
-            "daily AI usage limit reached",
-        )
-            .into_response(),
+    Err((
+        StatusCode::TOO_MANY_REQUESTS,
+        [("retry-after", seconds_until_budget_reset().to_string())],
+        "daily AI usage limit reached",
     )
+        .into_response())
 }
 
 fn is_retryable_error(error: &reqwest::Error) -> bool {
@@ -275,14 +292,15 @@ async fn completions_handler(
             .as_ref()
             .map_or(LlmPlan::Free, |account| account.plan),
     );
-    if let Some(account) = &account
-        && let Some(rejection) = enforce_daily_budget(&state, account).await
-    {
-        return rejection;
-    }
+    let spender = match &account {
+        Some(account) => match admit(&state, account).await {
+            Ok(spender) => spender,
+            Err(rejection) => return rejection,
+        },
+        None => None,
+    };
 
     // Detached from the client connection so a disconnect mid-generation is still metered.
-    let spender = account.map(|account| account.user_id);
     let completion =
         complete(state, spender, analytics_ctx, headers, request).bind_hub(sentry::Hub::current());
     tokio::spawn(completion)
@@ -316,7 +334,7 @@ async fn completions_handler(
 )]
 async fn complete(
     state: AppState,
-    spender: Option<String>,
+    spender: Option<MeteredCompletion>,
     analytics_ctx: AnalyticsContext,
     headers: axum::http::HeaderMap,
     request: ChatCompletionRequest,

@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::model::MODEL_LATEST_SONNET;
@@ -5,6 +7,10 @@ use crate::types::ChatCompletionRequest;
 
 /// Output tokens a single completion may request. Clients that omit `max_tokens` get this cap.
 pub const MAX_OUTPUT_TOKENS: u32 = 32_000;
+
+/// Metered completions one account may run at once on a machine. Each holds its slot until its
+/// spend is recorded, so concurrent requests cannot all pass the budget check undebited.
+pub const MAX_CONCURRENT_COMPLETIONS: usize = 8;
 
 /// OpenAI-compatible fields forwarded besides the typed ones on [`ChatCompletionRequest`].
 /// Anything else, including provider routing, plugins and reasoning overrides, is dropped.
@@ -114,6 +120,7 @@ pub struct SpendLedger {
     client: reqwest::Client,
     supabase_url: String,
     service_role_key: String,
+    running: Arc<Mutex<HashMap<String, usize>>>,
 }
 
 impl SpendLedger {
@@ -125,7 +132,22 @@ impl SpendLedger {
                 .expect("valid ledger client"),
             supabase_url: supabase_url.into().trim_end_matches('/').to_string(),
             service_role_key: service_role_key.into(),
+            running: Arc::default(),
         }
+    }
+
+    /// Takes one of the account's concurrent completion slots, or `None` when all are in use.
+    pub(crate) fn start(&self, user_id: &str) -> Option<MeteredCompletion> {
+        let mut running = self.running.lock().unwrap_or_else(PoisonError::into_inner);
+        let count = running.entry(user_id.to_string()).or_default();
+        if *count >= MAX_CONCURRENT_COMPLETIONS {
+            return None;
+        }
+        *count += 1;
+        Some(MeteredCompletion {
+            running: self.running.clone(),
+            user_id: user_id.to_string(),
+        })
     }
 
     pub(crate) async fn spent_today_usd(&self, user_id: &str) -> Result<f64, reqwest::Error> {
@@ -160,5 +182,23 @@ impl SpendLedger {
             .send()
             .await?
             .error_for_status()
+    }
+}
+
+/// A completion admitted against an account's budget. Dropping it frees the account's slot.
+pub(crate) struct MeteredCompletion {
+    running: Arc<Mutex<HashMap<String, usize>>>,
+    pub(crate) user_id: String,
+}
+
+impl Drop for MeteredCompletion {
+    fn drop(&mut self) {
+        let mut running = self.running.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(count) = running.get_mut(&self.user_id) {
+            *count -= 1;
+            if *count == 0 {
+                running.remove(&self.user_id);
+            }
+        }
     }
 }

@@ -17,7 +17,7 @@ pub use env::{ApiKey, Env};
 pub use handler::{
     ModelsResponse, chat_completions_router, completions_router, models_router, router,
 };
-pub use limits::{LlmAccount, LlmPlan, MAX_OUTPUT_TOKENS, SpendLedger};
+pub use limits::{LlmAccount, LlmPlan, MAX_CONCURRENT_COMPLETIONS, MAX_OUTPUT_TOKENS, SpendLedger};
 pub use model::{
     ANARLOG_MODELS, CharTask, MODEL_KEY_AUDIO, MODEL_KEY_DEFAULT, MODEL_KEY_TOOL_CALLING,
     ModelContext, ModelResolver, SELECTABLE_MODELS, SelectableModel, StaticModelResolver,
