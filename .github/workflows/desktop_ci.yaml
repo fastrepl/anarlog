@@ -54,7 +54,9 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Main runs finish so the gpui caches get saved. A run cancelled while it uploads a cache leaves
+  # that key reserved for about a day, and every later save of the key fails.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   gpui_macos:
@@ -74,6 +76,11 @@ jobs:
           persist-credentials: false
           submodules: recursive
       - run: rustup show
+      # rust-cache hashes every installed toolchain into its key, and the runner image's own stable
+      # differs between image versions. Keep only the pinned toolchain so every runner shares a key.
+      - run: |
+          rustup default "$(rustup show active-toolchain | cut -d ' ' -f 1)"
+          rustup toolchain uninstall stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: apps/desktop-gpui
@@ -109,6 +116,10 @@ jobs:
             libfontconfig1-dev libfreetype6-dev libxkbcommon-dev libxkbcommon-x11-dev \
             libwayland-dev libx11-dev libxcb1-dev libgtk-3-dev libayatana-appindicator3-dev libxdo-dev
       - run: rustup show
+      # Same toolchain cleanup as gpui_macos; desktop_e2e_linux repeats it to share this cache key.
+      - run: |
+          rustup default "$(rustup show active-toolchain | cut -d ' ' -f 1)"
+          rustup toolchain uninstall stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: apps/desktop-gpui
