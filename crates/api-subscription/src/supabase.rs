@@ -111,9 +111,15 @@ impl SupabaseClient {
             bytes.extend_from_slice(&chunk);
         }
         if !status.is_success() {
-            return Err(SubscriptionError::SupabaseRequest(format!(
-                "RPC {function_name} failed: {status}"
-            )));
+            // Only the SQLSTATE leaves this function, never the database message.
+            let code = serde_json::from_slice::<Value>(&bytes)
+                .ok()
+                .and_then(|body| body.get("code")?.as_str().map(str::to_owned))
+                .filter(|code| code.len() == 5 && code.bytes().all(|b| b.is_ascii_alphanumeric()));
+            return Err(SubscriptionError::SupabaseRequest(match code {
+                Some(code) => format!("RPC {function_name} failed: {status} ({code})"),
+                None => format!("RPC {function_name} failed: {status}"),
+            }));
         }
 
         serde_json::from_slice(&bytes).map_err(|_| {

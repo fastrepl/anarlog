@@ -633,6 +633,7 @@ async fn calendar_reconcile_distinguishes_total_failure_from_partial_sync() {
         status: "success".into(),
         return_to: Some("calendar".into()),
         disconnected_connection_id: None,
+        state: None,
     };
     let error = service
         .reconcile(&runtime, callback(), CancellationToken::new())
@@ -851,6 +852,7 @@ async fn calendar_reconcile_retires_replaced_connection_events_and_preserves_ver
         status: "success".into(),
         return_to: Some("calendar".into()),
         disconnected_connection_id: None,
+        state: None,
     };
 
     // Pass 1: same-mailbox replacement retires `outlook-old`, preserves enabled calendars on
@@ -1327,6 +1329,7 @@ async fn calendar_reconnect_recovers_persisted_selections_after_restart_and_clea
         status: "success".into(),
         return_to: Some("calendar".into()),
         disconnected_connection_id: None,
+        state: None,
     };
     service_after_restart
         .reconcile(&runtime, callback(), CancellationToken::new())
@@ -1413,6 +1416,7 @@ async fn calendar_reconnect_recovers_persisted_selections_after_restart_and_clea
                 status: "success".into(),
                 return_to: Some("calendar".into()),
                 disconnected_connection_id: Some("outlook-new".into()),
+                state: None,
             },
             CancellationToken::new(),
         )
@@ -1543,6 +1547,7 @@ async fn calendar_filed_meeting_note_stays_linked_and_unfilable_after_same_mailb
                 status: "success".into(),
                 return_to: Some("calendar".into()),
                 disconnected_connection_id: None,
+                state: None,
             },
             CancellationToken::new(),
         )
@@ -1706,6 +1711,7 @@ async fn calendar_web_portal_disconnect_does_not_restore_selections_after_restar
                 status: "success".into(),
                 return_to: Some("calendar".into()),
                 disconnected_connection_id: None,
+                state: None,
             },
             CancellationToken::new(),
         )

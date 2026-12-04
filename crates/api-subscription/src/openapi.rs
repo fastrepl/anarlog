@@ -1,8 +1,8 @@
 use utoipa::OpenApi;
 
 use crate::routes::{
-    CanStartTrialReason, CanStartTrialResponse, DeleteAccountResponse, Interval, StartTrialReason,
-    StartTrialResponse,
+    CanStartTrialReason, CanStartTrialResponse, DeleteAccountResponse, DomainStatus, Interval,
+    StartTrialReason, StartTrialResponse, VerifyDomainRequest, VerifyDomainResponse,
 };
 
 #[derive(OpenApi)]
@@ -11,6 +11,7 @@ use crate::routes::{
         crate::routes::rpc::can_start_trial,
         crate::routes::billing::start_trial,
         crate::routes::account::delete_account,
+        crate::routes::domain::verify_domain,
     ),
     components(
         schemas(
@@ -20,6 +21,9 @@ use crate::routes::{
             StartTrialReason,
             Interval,
             DeleteAccountResponse,
+            VerifyDomainRequest,
+            VerifyDomainResponse,
+            DomainStatus,
         )
     ),
     tags(
