@@ -1,0 +1,65 @@
+appId: so.anarlog.mobile.dev
+name: iOS free-tier gates
+tags:
+  - ios
+  - mock-backend
+---
+# Needs mock-backend.mjs on localhost:8787 and a build pointed at it.
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible:
+      id: existing-account
+    timeout: 60000
+- tapOn:
+    id: existing-account
+- tapOn:
+    id: sign-in-email
+# ASWebAuthenticationSession asks before opening the sign-in page.
+- extendedWaitUntil:
+    visible: Continue
+    timeout: 15000
+- tapOn: Continue
+- extendedWaitUntil:
+    visible:
+      id: start-listening
+    timeout: 30000
+- assertVisible:
+    id: note-list-empty
+- takeScreenshot: free-home
+- tapOn:
+    id: open-settings
+- assertVisible: Recording
+- assertVisible: Transcription & summaries
+- tapOn: Account
+- extendedWaitUntil:
+    visible: Free
+    timeout: 15000
+- assertVisible:
+    id: account-plan-footer
+    text: Notes and recording are free\. Cloud sync and Anarlog models require Anarlog Pro\. You can also use your own API keys\.
+- assertVisible: Manage account
+- assertNotVisible:
+    id: explore-pro
+- assertNotVisible: .*Trial.*
+- assertNotVisible: .*\$[0-9].*
+- takeScreenshot: free-account
+- tapOn: Back
+- tapOn: Sync & storage
+- assertVisible: Cloud sync requires Anarlog Pro\. Notes on this device are still available\.
+- assertNotVisible:
+    id: explore-pro
+- tapOn: Back
+- tapOn: Transcription & summaries
+- tapOn: Transcription provider
+- assertVisible:
+    id: provider-footer
+    text: Requires Anarlog Pro\. Set up your own provider below\.
+- takeScreenshot: free-transcription-provider
+# The Pro purchase page redirects to Account on iOS.
+- openLink: anarlog-dev://settings/pro
+- extendedWaitUntil:
+    visible:
+      id: account-plan-footer
+    timeout: 10000
+- assertNotVisible: View plans
