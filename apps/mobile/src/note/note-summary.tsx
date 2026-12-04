@@ -3,7 +3,6 @@ import { useRouter } from "expo-router";
 import { useRef } from "react";
 import { ScrollView, Text, View } from "react-native";
 
-import { proLocked } from "@/auth/companion";
 import { useAuth } from "@/auth/context";
 import { MarkdownView } from "@/components/markdown-view";
 import { RemoteAudioCard } from "@/components/remote-audio-card";
@@ -50,7 +49,6 @@ export function NoteSummary({
   const styles = useStyles();
   const router = useRouter();
   const auth = useAuth();
-  const locked = proLocked(auth);
   const canTranscribe = useProviderAccess("stt");
   const canSummarize = useProviderAccess("llm");
   const summaryState = useSessionSummaryState(sessionId);
@@ -176,12 +174,7 @@ export function NoteSummary({
       {!active && needsTranscription && transcription !== "running" && (
         <>
           {!audio.availableLocally && <RemoteAudioCard {...audio.restore} />}
-          {audio.availableLocally && locked && (
-            <Text style={styles.lockedText}>
-              Transcription requires Anarlog Pro.
-            </Text>
-          )}
-          {audio.availableLocally && !locked && (
+          {audio.availableLocally && (
             <Button
               label={
                 canTranscribe
@@ -204,12 +197,8 @@ export function NoteSummary({
           {displayedSummaryError.message}
         </Text>
       )}
-      {!active && !needsTranscription && locked && !summary && (
-        <Text style={styles.lockedText}>Summaries require Anarlog Pro.</Text>
-      )}
       {!active &&
         !needsTranscription &&
-        !locked &&
         (!canSummarize ||
           displayedSummaryError ||
           summary ||
@@ -248,7 +237,6 @@ const useStyles = createStyleHook((Colors) => ({
   summaryTitle: { ...Typography.section, color: Colors.ink },
   summaryScroll: { flex: 1 },
   summaryText: { ...Typography.body, color: Colors.ink },
-  lockedText: { ...Typography.caption, color: Colors.muted },
   summaryError: {
     ...Typography.caption,
     color: Colors.accent,

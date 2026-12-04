@@ -15,7 +15,6 @@ import { useMountEffect } from "@/lib/use-mount-effect";
 import { createStyleHook, useColors } from "@/settings/theme-provider";
 
 export type NoteActionsSheetProps = {
-  canRecord: boolean;
   hasRecordingHistory: boolean;
   listening: boolean;
   onClose: () => void;
@@ -30,7 +29,6 @@ export type NoteActionsSheetProps = {
 };
 
 export function NoteActionsSheet({
-  canRecord,
   hasRecordingHistory,
   listening,
   onClose,
@@ -191,7 +189,7 @@ export function NoteActionsSheet({
             <Ionicons name="time-outline" size={20} color={Colors.ink} />
             <Text style={styles.actionLabel}>Version history</Text>
           </Pressable>
-          {canRecord && !listening && !hasRecordingHistory && (
+          {!listening && !hasRecordingHistory && (
             <Pressable
               accessibilityRole="button"
               onPress={() => select("importRecording")}
@@ -208,25 +206,23 @@ export function NoteActionsSheet({
               <Text style={styles.actionLabel}>Import recording</Text>
             </Pressable>
           )}
-          {(canRecord || listening) && (
-            <Pressable
-              accessibilityRole="button"
-              onPress={() =>
-                select(listening ? "stopListening" : "startListening")
-              }
-              style={({ pressed }) => [
-                styles.action,
-                pressed && styles.actionPressed,
-              ]}
-            >
-              <Ionicons
-                name={listening ? "mic-off-outline" : "mic-outline"}
-                size={20}
-                color={Colors.ink}
-              />
-              <Text style={styles.actionLabel}>{listeningLabel}</Text>
-            </Pressable>
-          )}
+          <Pressable
+            accessibilityRole="button"
+            onPress={() =>
+              select(listening ? "stopListening" : "startListening")
+            }
+            style={({ pressed }) => [
+              styles.action,
+              pressed && styles.actionPressed,
+            ]}
+          >
+            <Ionicons
+              name={listening ? "mic-off-outline" : "mic-outline"}
+              size={20}
+              color={Colors.ink}
+            />
+            <Text style={styles.actionLabel}>{listeningLabel}</Text>
+          </Pressable>
           <View style={styles.separator} />
           <Pressable
             accessibilityRole="button"

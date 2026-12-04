@@ -1,13 +1,13 @@
 import { Redirect, useRouter } from "expo-router";
 
-import { requiresPro } from "@/auth/companion";
+import { iosCompanion } from "@/auth/companion";
 import { useAuth } from "@/auth/context";
 import { ProScreen } from "@/auth/screens";
 
 export default function ProSettings() {
   const auth = useAuth();
   const router = useRouter();
-  if (requiresPro) return <Redirect href="/settings/account" />;
+  if (iosCompanion) return <Redirect href="/settings/account" />;
   return (
     <ProScreen
       billing={auth.billing}
