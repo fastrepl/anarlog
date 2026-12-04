@@ -203,6 +203,7 @@ WHERE attachment.source_type = 'session_audio'
   )
   AND COALESCE(json_extract(attachment.metadata_json, '$.transcript_status'), '') <> 'complete'
   AND COALESCE(json_extract(attachment.metadata_json, '$.skip_auto_transcription'), 0) <> 1
+  AND attachment.session_id NOT IN (SELECT value FROM json_each(?))
 ORDER BY attachment.updated_at, attachment.id
 LIMIT 8
 `;
@@ -1076,42 +1077,57 @@ export async function retryPendingOnDeviceTranscriptions(): Promise<void> {
 }
 
 let pendingRetryPass: Promise<void> | null = null;
+let retryRequested = false;
 
+// A retry requested while a pass runs starts another pass after it, so a
+// recording that stopped during the pass doesn't wait for the next launch.
 export function retryPendingTranscriptions(): Promise<void> {
-  if (pendingRetryPass) return pendingRetryPass;
+  retryRequested = true;
+  pendingRetryPass ??= runRetryPasses();
+  return pendingRetryPass;
+}
 
-  const pass = Promise.all([
-    execute<{ session_id: string }>(PENDING_TRANSCRIPTION_RETRY_SQL, [
-      MAX_TRANSCRIPTION_AUDIO_BYTES,
-      MAX_TRANSCRIPTION_AUDIO_BYTES,
-    ]),
-    readPreferences(),
-  ])
-    .then(([rows, preferences]) =>
-      Promise.all(
-        rows
-          .map((row) => row.session_id)
-          .filter(
-            (sessionId) =>
-              !automaticRetryBlocked.has(sessionId) &&
-              onDeviceLanguageBlocks.get(sessionId) !==
-                preferences.ai_language &&
-              !inflight.has(sessionId),
-          )
-          .map((sessionId) =>
-            transcribeSession(sessionId, { automatic: true }),
-          ),
-      ),
-    )
-    .then(() => {})
-    .catch((error) => {
+async function runRetryPasses(): Promise<void> {
+  while (retryRequested) {
+    retryRequested = false;
+    await retryPendingPass().catch((error) => {
       captureOperationalError(error, {
         operation: "transcription_retry_pending",
         level: "warning",
       });
     });
-  pendingRetryPass = pass.finally(() => {
-    pendingRetryPass = null;
-  });
-  return pendingRetryPass;
+  }
+  pendingRetryPass = null;
+}
+
+// Works through the backlog in batches, trying each recording once per pass.
+async function retryPendingPass(): Promise<void> {
+  const attempted = new Set<string>();
+  for (;;) {
+    const preferences = await readPreferences();
+    const languageBlocked = [...onDeviceLanguageBlocks].flatMap(
+      ([sessionId, language]) =>
+        language === preferences.ai_language ? [sessionId] : [],
+    );
+    const rows = await execute<{ session_id: string }>(
+      PENDING_TRANSCRIPTION_RETRY_SQL,
+      [
+        MAX_TRANSCRIPTION_AUDIO_BYTES,
+        MAX_TRANSCRIPTION_AUDIO_BYTES,
+        JSON.stringify([
+          ...attempted,
+          ...automaticRetryBlocked,
+          ...inflight.keys(),
+          ...languageBlocked,
+        ]),
+      ],
+    );
+    if (rows.length === 0) return;
+    for (const { session_id } of rows) attempted.add(session_id);
+    await Promise.all(
+      rows.map(({ session_id }) =>
+        transcribeSession(session_id, { automatic: true }),
+      ),
+    );
+  }
 }

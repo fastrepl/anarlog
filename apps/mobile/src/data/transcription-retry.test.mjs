@@ -107,7 +107,8 @@ const mocks = {
     export async function execute(sql, params) {
       if (f.db) return f.db.prepare(sql).all(...params);
       if (!f.pending) return [];
-      if (sql.includes('SELECT attachment.session_id')) return [{session_id: f.sessionId}];
+      if (sql.includes('SELECT attachment.session_id'))
+        return JSON.parse(params.at(-1)).includes(f.sessionId) ? [] : [{session_id: f.sessionId}];
       return [{content_type: 'audio/wav', size_bytes: 1024, local_relative_path: 'audio.wav', capture_started_at_ms: f.captureStartedAt}];
     }
     export async function executeTransaction(statements) {
@@ -1056,4 +1057,126 @@ test("an on-device run stopped in the background resumes on the next pass, which
   await retryPendingOnDeviceTranscriptions();
   assert.equal(attempts, 2);
   assert.equal(fixture.pending, false);
+});
+
+const onDeviceProvider = {
+  provider: "apple_speech",
+  baseUrl: "",
+  model: "apple-speech",
+  apiKey: "",
+};
+const onDeviceResult = (text) =>
+  JSON.stringify({
+    locale: "en-US",
+    durationSeconds: 1,
+    text,
+    words: [{ text, start: 0, end: 0.4 }],
+  });
+
+test("a retry requested while a pass runs scans again once that pass settles", async () => {
+  fixture.db = null;
+  fixture.files.clear();
+  fixture.sessionId = "on-device-stopped-mid-pass";
+  fixture.pending = true;
+  fixture.provider = onDeviceProvider;
+  let stop;
+  const stopped = new Promise((resolve) => {
+    stop = resolve;
+  });
+  let attempts = 0;
+  fixture.onDevice = {
+    available: true,
+    transcribe: async () => {
+      attempts++;
+      if (attempts > 1) return onDeviceResult("Resumed");
+      await stopped;
+      throw Object.assign(new Error("Stopped"), {
+        code: "on_device_cancelled",
+      });
+    },
+  };
+
+  const pass = retryPendingTranscriptions();
+  for (let tick = 0; attempts === 0 && tick < 100; tick++)
+    await new Promise(setImmediate);
+  assert.equal(attempts, 1);
+  const requested = retryPendingTranscriptions();
+  stop();
+  await Promise.all([pass, requested]);
+
+  assert.equal(attempts, 2);
+  assert.equal(fixture.pending, false);
+});
+
+test("a retry pass works through the whole backlog, and blocked recordings don't hold back the ones behind them", async (t) => {
+  const { wavHeader } = await import("../audio/pcm-wav.ts");
+  const db = new DatabaseSync(":memory:");
+  t.after(() => {
+    fixture.db = null;
+    fixture.files.clear();
+    db.close();
+  });
+  for (const name of [
+    "20260710223922_canonical_data_model.sql",
+    "20260717140000_attachment_local_state.sql",
+  ]) {
+    db.exec(
+      readFileSync(
+        new URL(
+          `../../../../crates/db-app/migrations/${name}`,
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    );
+  }
+  const wav = new Uint8Array(44 + 3200);
+  wav.set(wavHeader(3200, 16000, 1), 0);
+  const addRecordings = (ids) => {
+    for (const id of ids)
+      fixture.files.set(`/synthetic/sessions/${id}/audio.wav`, wav);
+    const values = (row) => ids.map(row).join(", ");
+    db.exec(`
+      INSERT INTO sessions (id) VALUES ${values((id) => `('${id}')`)};
+      INSERT INTO session_attachments (
+        id, session_id, filename, relative_path, content_type, size_bytes,
+        source_type, source_id, metadata_json
+      ) VALUES ${values((id) => `('session-audio:${id}', '${id}', 'audio.wav', 'audio.wav', 'audio/wav', 3244, 'session_audio', 'primary', '{"transcript_status":"processing","capture_started_at_ms":1000}')`)};
+      INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability)
+      VALUES ${values((id) => `('session-audio:${id}', '${id}', 'audio.wav', 'present')`)};
+    `);
+  };
+  const backlog = (from, to) =>
+    Array.from(
+      { length: to - from },
+      (_, index) => `backlog-${String(from + index).padStart(2, "0")}`,
+    );
+  const completed = () =>
+    db
+      .prepare(
+        "SELECT session_id FROM session_attachments WHERE json_extract(metadata_json, '$.transcript_status') = 'complete' ORDER BY session_id",
+      )
+      .all()
+      .map((row) => row.session_id);
+  fixture.db = db;
+  fixture.provider = onDeviceProvider;
+  const blocked = new Set(backlog(0, 8));
+  fixture.onDevice = {
+    available: true,
+    transcribe: async (uri) => {
+      if ([...blocked].some((id) => uri.includes(`/${id}/`)))
+        throw Object.assign(new Error("Unsupported"), {
+          code: "on_device_language_unsupported",
+        });
+      return onDeviceResult("Transcribed");
+    },
+  };
+
+  addRecordings(backlog(0, 10));
+  await retryPendingTranscriptions();
+  assert.deepEqual(completed(), backlog(8, 10));
+
+  addRecordings(backlog(10, 12));
+  await retryPendingTranscriptions();
+  assert.deepEqual(completed(), backlog(8, 12));
 });
