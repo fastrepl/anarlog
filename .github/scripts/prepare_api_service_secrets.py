@@ -112,7 +112,7 @@ def select(
         ):
             raise ValueError("At least one transcription provider is required")
     if service == "eu-ai":
-        required.add("OPENROUTER_API_KEY")
+        required |= {"OPENROUTER_API_KEY", "POSTHOG_API_KEY"}
         if not (values.get("SONIOX_API_KEY") or values.get("DEEPGRAM_API_KEY")):
             raise ValueError("At least one transcription provider is required")
     if service in {"billing", "core", "all", "gateway", "legacy"}:

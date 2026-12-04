@@ -61,6 +61,11 @@ class ServiceSecretsTests(unittest.TestCase):
         ]
         with self.assertRaisesRegex(ValueError, "transcription provider"):
             select("eu-ai", without_eu_stt, [])
+        without_posthog = [
+            secret for secret in self.api if secret["key"] != "POSTHOG_API_KEY"
+        ]
+        with self.assertRaisesRegex(ValueError, "POSTHOG_API_KEY"):
+            select("eu-ai", without_posthog, [])
 
     def test_callback_origin_belongs_to_ai_service(self):
         self.assertEqual(
