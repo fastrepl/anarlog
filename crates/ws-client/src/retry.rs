@@ -185,6 +185,10 @@ async fn try_connect(
 }
 
 fn tunnel_proxy(proxy: &Matcher, uri: &Uri) -> Option<Intercept> {
+    // Plain ws endpoints are self-hosted intranet servers, which proxies won't CONNECT to.
+    if uri.scheme_str() != Some("wss") {
+        return None;
+    }
     let host = uri.host()?;
     // Local speech servers stay direct, as browsers never send loopback traffic to a proxy.
     let is_loopback = host == "localhost"
@@ -197,13 +201,8 @@ fn tunnel_proxy(proxy: &Matcher, uri: &Uri) -> Option<Intercept> {
         return None;
     }
 
-    let scheme = match uri.scheme_str()? {
-        "wss" => "https",
-        "ws" => "http",
-        _ => return None,
-    };
     let lookup = Uri::builder()
-        .scheme(scheme)
+        .scheme("https")
         .authority(uri.authority()?.as_str())
         .path_and_query("/")
         .build()
@@ -223,12 +222,7 @@ async fn open_tunnel(proxy: &Intercept, uri: &Uri) -> std::io::Result<(TcpStream
     .await?;
 
     let host = uri.host().unwrap_or_default();
-    let default_port = if uri.scheme_str() == Some("wss") {
-        443
-    } else {
-        80
-    };
-    let port = uri.port_u16().unwrap_or(default_port);
+    let port = uri.port_u16().unwrap_or(443);
     let mut request =
         format!("CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n").into_bytes();
     if let Some(auth) = proxy.basic_auth() {
@@ -436,7 +430,7 @@ mod tests {
     }
 
     #[test]
-    fn tunnel_proxy_skips_no_proxy_hosts_loopback_and_proxies_it_cannot_speak() {
+    fn tunnel_proxy_skips_plain_ws_no_proxy_hosts_loopback_and_proxies_it_cannot_speak() {
         let http = Matcher::builder()
             .all("http://proxy.corp:3128")
             .no("internal.corp")
@@ -450,9 +444,10 @@ mod tests {
                 "wss://stt.example.test/listen",
                 Some("http://proxy.corp:3128/"),
             ),
+            (&http, "ws://stt.example.test/listen", None),
             (&http, "wss://stt.internal.corp/listen", None),
-            (&http, "ws://localhost:50060/v1", None),
-            (&http, "ws://[::1]:8080/", None),
+            (&http, "wss://localhost:50060/v1", None),
+            (&http, "wss://[::1]:8080/", None),
             (&socks, "wss://stt.example.test/listen", None),
             (&tls, "wss://stt.example.test/listen", None),
         ] {

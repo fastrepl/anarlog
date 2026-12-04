@@ -63,36 +63,14 @@ fn remote_client(url: &str, proxy: Matcher, max_attempts: usize) -> WebSocketCli
 }
 
 #[tokio::test]
-async fn live_socket_tunnels_through_the_configured_proxy_with_its_credentials() {
-    let speech = echo_server().await;
-    let (proxy, requests) = connect_proxy("200 Connection Established", speech).await;
-    let client = remote_client(
-        "ws://stt.example.test/listen",
-        Matcher::builder()
-            .http(format!("http://user:secret@{proxy}"))
-            .build(),
-        1,
-    );
-
-    let (output, _handle) = start_test_client(client, message_stream("through the proxy"))
-        .await
-        .unwrap();
-    let received = collect_messages::<TestIO>(output, 1).await;
-
-    assert_eq!(received[0].text, "through the proxy");
-    let requests = requests.lock().unwrap();
-    assert_eq!(requests.len(), 1);
-    assert!(requests[0].starts_with("CONNECT stt.example.test:80 HTTP/1.1\r\n"));
-    assert!(requests[0].contains("\r\nProxy-Authorization: Basic dXNlcjpzZWNyZXQ=\r\n"));
-}
-
-#[tokio::test]
-async fn secure_socket_uses_the_https_proxy_and_port_443() {
+async fn secure_socket_tunnels_through_the_https_proxy_with_its_credentials() {
     let speech = echo_server().await;
     let (proxy, requests) = connect_proxy("200 Connection Established", speech).await;
     let client = remote_client(
         "wss://stt.example.test/listen",
-        Matcher::builder().https(format!("http://{proxy}")).build(),
+        Matcher::builder()
+            .https(format!("http://user:secret@{proxy}"))
+            .build(),
         1,
     );
 
@@ -105,10 +83,11 @@ async fn secure_socket_uses_the_https_proxy_and_port_443() {
     let requests = requests.lock().unwrap();
     assert_eq!(requests.len(), 1);
     assert!(requests[0].starts_with("CONNECT stt.example.test:443 HTTP/1.1\r\n"));
+    assert!(requests[0].contains("\r\nProxy-Authorization: Basic dXNlcjpzZWNyZXQ=\r\n"));
 }
 
 #[tokio::test]
-async fn local_speech_server_connects_directly_despite_a_proxy() {
+async fn plain_ws_server_connects_directly_despite_a_proxy() {
     let speech = echo_server().await;
     let (proxy, requests) = connect_proxy("200 Connection Established", speech).await;
     let client =
@@ -128,8 +107,8 @@ async fn refused_connect_fails_fast_without_reporting_an_stt_auth_error() {
     for status_line in ["407 Proxy Authentication Required", "403 Forbidden"] {
         let (proxy, requests) = connect_proxy(status_line, "127.0.0.1:9".parse().unwrap()).await;
         let client = remote_client(
-            "ws://stt.example.test/listen",
-            Matcher::builder().http(format!("http://{proxy}")).build(),
+            "wss://stt.example.test/listen",
+            Matcher::builder().https(format!("http://{proxy}")).build(),
             3,
         );
 
@@ -157,8 +136,8 @@ async fn refused_connect_fails_fast_without_reporting_an_stt_auth_error() {
 async fn proxy_gateway_error_is_retried() {
     let (proxy, requests) = connect_proxy("502 Bad Gateway", "127.0.0.1:9".parse().unwrap()).await;
     let client = remote_client(
-        "ws://stt.example.test/listen",
-        Matcher::builder().http(format!("http://{proxy}")).build(),
+        "wss://stt.example.test/listen",
+        Matcher::builder().https(format!("http://{proxy}")).build(),
         3,
     );
 
