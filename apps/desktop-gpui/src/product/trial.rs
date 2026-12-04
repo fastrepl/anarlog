@@ -13,7 +13,8 @@ use anlg_desktop_identity::webview_storage::{
 };
 use desktop_runtime::{RuntimeHandle, ServiceError};
 use gpui::{
-    Context, EventEmitter, FontWeight, Hsla, Render, SharedString, Window, div, prelude::*, px,
+    Context, EventEmitter, FocusHandle, FontWeight, Hsla, KeyDownEvent, Render, SharedString,
+    Window, div, prelude::*, px,
 };
 use serde_json::json;
 
@@ -134,6 +135,9 @@ pub struct TrialDialogs {
     seen: Option<BTreeSet<String>>,
     open: Option<Dialog>,
     can_refer: bool,
+    /// The processing choice keeps keyboard focus inside the dialog, on its two choices.
+    focus: FocusHandle,
+    choices: [FocusHandle; 2],
     _account: gpui::Subscription,
     _ask: gpui::Subscription,
 }
@@ -156,6 +160,11 @@ impl TrialDialogs {
             seen: None,
             open: None,
             can_refer: false,
+            focus: cx.focus_handle(),
+            choices: [
+                cx.focus_handle().tab_stop(true),
+                cx.focus_handle().tab_stop(true),
+            ],
             _account: account,
             _ask: ask,
         };
@@ -401,11 +410,14 @@ fn choice(
     id: &'static str,
     title: crate::i18n::LocalizedText,
     description: &'static str,
+    focus: &FocusHandle,
+    window: &Window,
     colors: &Theme,
 ) -> gpui::Stateful<gpui::Div> {
     let hover = colors.muted.opacity(0.6);
     div()
         .id(id)
+        .track_focus(focus)
         .a11y_button(title.text)
         .a11y_language(title.locale)
         .aria_description(description)
@@ -417,7 +429,11 @@ fn choice(
         .gap_0p5()
         .rounded(radius::LG)
         .border_1()
-        .border_color(colors.border.opacity(0.7))
+        .border_color(if focus.is_focused(window) {
+            colors.ring
+        } else {
+            colors.border.opacity(0.7)
+        })
         .bg(colors.background.opacity(0.5))
         .cursor_pointer()
         .hover(move |style| style.bg(hover))
@@ -587,6 +603,10 @@ impl Render for TrialDialogs {
                 )
         });
         let processing = matches!(dialog, Dialog::Processing { .. });
+        if processing && !self.focus.contains_focused(window, cx) {
+            window.focus(&self.focus, cx);
+        }
+        let [us_focus, second_focus] = self.choices.clone();
         let footer = match dialog {
             Dialog::Processing { device, .. } => {
                 let (second, id, title, description) = if device {
@@ -616,6 +636,8 @@ impl Render for TrialDialogs {
                                 "Audio and transcripts are processed on Anarlog's servers in the US and by its AI providers.",
                                 cx,
                             ),
+                            &us_focus,
+                            window,
                             &colors,
                         )
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -627,6 +649,8 @@ impl Render for TrialDialogs {
                             id,
                             crate::i18n::t_resolved(title, cx),
                             crate::i18n::t(description, cx),
+                            &second_focus,
+                            window,
                             &colors,
                         )
                         .on_click(cx.listener(move |this, _, _, cx| this.choose(second, cx))),
@@ -745,6 +769,34 @@ impl Render for TrialDialogs {
                                 .id("trial-dialog")
                                 .a11y_dialog_language(title.clone(), title_locale)
                                 .aria_description(description.clone())
+                                .when(processing, |dialog| {
+                                    dialog
+                                        .track_focus(&self.focus)
+                                        .capture_key_down(cx.listener(
+                                            |this, event: &KeyDownEvent, window, cx| {
+                                                let stroke = &event.keystroke;
+                                                if stroke.key != "tab"
+                                                    || stroke.modifiers.control
+                                                    || stroke.modifiers.alt
+                                                    || stroke.modifiers.platform
+                                                    || stroke.modifiers.function
+                                                {
+                                                    return;
+                                                }
+                                                let [us, second] = &this.choices;
+                                                let next = if us.is_focused(window)
+                                                    || (stroke.modifiers.shift
+                                                        && !second.is_focused(window))
+                                                {
+                                                    second
+                                                } else {
+                                                    us
+                                                };
+                                                window.focus(next, cx);
+                                                cx.stop_propagation();
+                                            },
+                                        ))
+                                })
                                 .w(px(if processing { 360. } else { 320. }))
                                 .p_5()
                                 .flex()

@@ -1371,8 +1371,21 @@ fn processing_choice(
     capture(cx, window, out, "processing-trial-started");
     click(cx, window, 455., 371.);
     capture(cx, window, out, "processing-choice");
-    // The second choice, then "Not now" on the payment reminder that follows a 7-day trial.
-    click(cx, window, 455., 405.);
+    // Keyboard only: Tab twice reaches the second choice and Enter picks it.
+    type_text(cx, window, &["tab", "tab"]);
+    capture(cx, window, out, "processing-choice-keyboard");
+    let enter = gpui::Keystroke::parse("enter").unwrap();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.draw(cx).clear(cx);
+        window.dispatch_keystroke(enter.clone(), cx);
+        window.dispatch_event(
+            gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke: enter }),
+            cx,
+        );
+    })
+    .unwrap();
+    settle(cx);
+    // "Not now" on the payment reminder that follows a 7-day trial.
     click(cx, window, 383., 371.);
     capture(cx, window, out, "processing-choice-settings");
 }
