@@ -125,15 +125,16 @@ private func makeTranscriber(locale: Locale) -> SpeechTranscriber {
   )
 }
 
-/// Terms such as names and jargon, one per line, bias what the analyzer hears.
+/// Terms such as names and jargon, one per line, bias what the analyzer hears. They are only
+/// a hint, so a failure to set them never costs the transcript.
 @available(macOS 26.0, *)
-private func setContextualStrings(_ terms: String, on analyzer: SpeechAnalyzer) async throws {
+private func setContextualStrings(_ terms: String, on analyzer: SpeechAnalyzer) async {
   let strings = terms.split(separator: "\n").map(String.init)
   guard !strings.isEmpty else { return }
 
   let context = AnalysisContext()
   context.contextualStrings[.general] = strings
-  try await analyzer.setContext(context)
+  try? await analyzer.setContext(context)
 }
 
 /// `supportedLocale(equivalentTo:)` echoes unknown tags back rather than returning nil
@@ -588,7 +589,7 @@ private actor SpeechAnalyzerBridge {
     }
 
     let analyzer = SpeechAnalyzer(modules: [transcriber])
-    try await setContextualStrings(terms, on: analyzer)
+    await setContextualStrings(terms, on: analyzer)
     let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream()
     let session = LiveSession(
       analyzer: analyzer,
@@ -834,7 +835,7 @@ private actor SpeechAnalyzerBridge {
       let file = try AVAudioFile(forReading: URL(fileURLWithPath: audioPath))
       let duration = Double(file.length) / file.processingFormat.sampleRate
       let analyzer = SpeechAnalyzer(modules: [transcriber])
-      try await setContextualStrings(terms, on: analyzer)
+      await setContextualStrings(terms, on: analyzer)
 
       let collector = Task<([String], [WordPayload]), Error> {
         var texts: [String] = []
