@@ -28,6 +28,7 @@ const fixture = (globalThis.transcriptionRetryFixture = {
   uploadWait: null,
   lastUploadSignal: null,
   storage: new Map(),
+  finishedOnDevice: [],
 });
 const mocks = {
   "@react-native-async-storage/async-storage": `const f = globalThis.transcriptionRetryFixture;
@@ -97,6 +98,9 @@ const mocks = {
     export default {
       isAvailable: () => f.onDevice?.available === true,
       transcribeFile: (uri, language) => f.onDevice.transcribe(uri, language),
+      finishTranscription: (job) => {
+        f.finishedOnDevice.push({ job, transactions: f.transactions.length });
+      },
     };`,
   "@/auth/billing": `export class ProRequiredError extends Error {}`,
   "@/db": `const f = globalThis.transcriptionRetryFixture;
@@ -889,7 +893,7 @@ test("retryPendingTranscriptions skips local-only audio while manual transcripti
   );
 });
 
-test("on-device transcription stores Apple's words without AI consent or a network request", async (t) => {
+test("on-device transcription stores Apple's words without AI consent or a network request, and keeps background runtime until they're saved", async (t) => {
   await revokeAiDataSharingConsent();
   t.after(() => grantAiDataSharingConsent(["stt:anarlog", "stt:openai"]));
   fixture.sessionId = "on-device-recording";
@@ -947,6 +951,10 @@ test("on-device transcription stores Apple's words without AI consent or a netwo
     ],
   );
   assert.ok(fixture.summaries.includes(fixture.sessionId));
+  assert.deepEqual(fixture.finishedOnDevice.at(-1), {
+    job: fixture.sessionId,
+    transactions: fixture.transactions.length,
+  });
 });
 
 test("on-device setup failures explain themselves without error reports; only unsupported languages stop automatic retries", async () => {

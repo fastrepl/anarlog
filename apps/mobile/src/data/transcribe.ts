@@ -41,7 +41,10 @@ import {
   PENDING_TRANSCRIPTION_CONTINUATION_PREFIX,
   type TranscriptionContinuation,
 } from "./audio-catalog-model";
-import { transcribeOnDevice } from "./on-device-transcription";
+import {
+  finishOnDeviceTranscription,
+  transcribeOnDevice,
+} from "./on-device-transcription";
 import { requestProviderTranscription } from "./provider-transcription";
 import { generateSummaryAfterTranscription } from "./summarize";
 import {
@@ -831,6 +834,7 @@ async function runTranscription(
       payload = await transcribeOnDevice(
         uploadFile.uri,
         preferences.ai_language,
+        sessionId,
       ).catch((error) => {
         throw withTranscriptionStage(error, "request");
       });
@@ -1050,6 +1054,7 @@ export function transcribeSession(
   setState(sessionId, "running");
   const task = admitted.finally(() => {
     inflight.delete(sessionId);
+    finishOnDeviceTranscription(sessionId);
   });
   inflight.set(sessionId, task);
   return task;

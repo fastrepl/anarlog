@@ -36,7 +36,10 @@ public class AnarlogSpeechTranscriberModule: Module {
       }
     }
 
-    AsyncFunction("transcribeFile") { (uri: String, language: String) async throws -> String in
+    // The job keeps its background runtime after transcribeFile returns, until
+    // the app has saved the transcript and calls finishTranscription.
+    AsyncFunction("transcribeFile") {
+      (uri: String, language: String, job: String) async throws -> String in
       guard #available(iOS 26.0, *) else {
         throw SpeechTranscriberException(SpeechTranscriberEngineError.unavailable)
       }
@@ -46,7 +49,6 @@ public class AnarlogSpeechTranscriberModule: Module {
           SpeechTranscriberEngineError.failed("The recording couldn't be opened for transcription.")
         )
       }
-      let job = UUID()
       let task = Task {
         try await SpeechTranscriberEngine.shared.transcribe(url: url, language: language) {
           fraction in
@@ -58,14 +60,16 @@ public class AnarlogSpeechTranscriberModule: Module {
       await MainActor.run {
         ContinuedTranscription.shared.begin(job) { task.cancel() }
       }
-      defer {
-        DispatchQueue.main.async { ContinuedTranscription.shared.end(job) }
-      }
       do {
         return encodeSpeechJSON(try await task.value)
       } catch {
+        DispatchQueue.main.async { ContinuedTranscription.shared.end(job) }
         throw SpeechTranscriberException(error)
       }
+    }
+
+    Function("finishTranscription") { (job: String) in
+      DispatchQueue.main.async { ContinuedTranscription.shared.end(job) }
     }
   }
 }
@@ -93,7 +97,7 @@ private final class ContinuedTranscription {
   private let title = "Transcribing your recording"
   private let subtitle = "On this iPhone"
   private var observers: [NSObjectProtocol] = []
-  private var jobs: [UUID: (fraction: Double, cancel: () -> Void)] = [:]
+  private var jobs: [String: (fraction: Double, cancel: () -> Void)] = [:]
   private var continuedTask: BGTask?
   private var submittedIdentifier: String?
 
@@ -113,19 +117,19 @@ private final class ContinuedTranscription {
     ]
   }
 
-  func begin(_ job: UUID, cancel: @escaping () -> Void) {
+  func begin(_ job: String, cancel: @escaping () -> Void) {
     jobs[job] = (0, cancel)
     reportProgress()
   }
 
-  func update(_ job: UUID, fraction: Double) {
+  func update(_ job: String, fraction: Double) {
     guard let current = jobs[job] else { return }
     jobs[job] = (max(current.fraction, fraction), current.cancel)
     reportProgress()
   }
 
-  func end(_ job: UUID) {
-    jobs[job] = nil
+  func end(_ job: String) {
+    guard jobs.removeValue(forKey: job) != nil else { return }
     guard jobs.isEmpty else {
       reportProgress()
       return

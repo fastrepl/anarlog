@@ -51,22 +51,32 @@ let queue: Promise<unknown> = Promise.resolve();
 export function transcribeOnDevice(
   uri: string,
   language: string,
+  job: string,
 ): Promise<unknown> {
-  const run = queue.then(() => transcribeNow(uri, language));
+  const run = queue.then(() => transcribeNow(uri, language, job));
   queue = run.catch(() => {});
   return run;
 }
 
+// Releases the background runtime a finished run kept for saving its result.
+export function finishOnDeviceTranscription(job: string): void {
+  SpeechTranscriber?.finishTranscription(job);
+}
+
 // Shaped like the batch proxy's response, so the transcript is stored exactly
 // as a cloud batch transcript is.
-async function transcribeNow(uri: string, language: string): Promise<unknown> {
+async function transcribeNow(
+  uri: string,
+  language: string,
+  job: string,
+): Promise<unknown> {
   if (!isOnDeviceTranscriptionAvailable() || !SpeechTranscriber)
     throw Object.assign(
       new Error("On-device transcription isn't available on this device."),
       { code: "on_device_unavailable" },
     );
   const result = JSON.parse(
-    await SpeechTranscriber.transcribeFile(uri, language),
+    await SpeechTranscriber.transcribeFile(uri, language, job),
   ) as OnDeviceTranscription;
   return {
     results: {
