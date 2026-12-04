@@ -393,11 +393,9 @@ test("reports finishing while committing the approved key and never offers cance
         };
       },
       claimIdentity: () =>
-        rejectClaim
-          ? Promise.resolve()
-          : new Promise((_resolve, reject) => {
-              rejectClaim = reject;
-            }),
+        new Promise((_resolve, reject) => {
+          rejectClaim = reject;
+        }),
     }),
     0,
     0,
