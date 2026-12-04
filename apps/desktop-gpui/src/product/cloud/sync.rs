@@ -21,8 +21,8 @@ use super::{
     Core, account,
     auth::{Auth, AuthLease},
     calls::{
-        ApprovalCode, DeviceRequest, REQUEST_CHANGED, SyncBlock, SyncCommand, SyncHealth,
-        SyncState, SyncStatus, UNVERIFIED_DEVICE,
+        ApprovalCode, DeviceRequest, REQUEST_CHANGED, REVIEWED_ELSEWHERE, SyncBlock, SyncCommand,
+        SyncHealth, SyncState, SyncStatus, UNVERIFIED_DEVICE,
     },
     field, target,
     transport::{Transport, failure, text, uuid},
@@ -43,7 +43,6 @@ const APPROVAL: &str = "Approval requested. Approve this device on an enrolled d
 const APPROVAL_DENIED: &str = "Another device denied this request";
 const APPROVAL_INTERRUPTED: &str = "Approval was interrupted. Try again to get a new code";
 const APPROVAL_CANCELLED: &str = "Approval cancelled";
-const REVIEWED_ELSEWHERE: &str = "Another device is already reviewing this request.";
 /// Sent by clients that seal the recovery key only after the user confirmed a verification
 /// code; the API lists pending device requests only to them.
 const DEVICE_APPROVAL: (&str, &str) = ("x-anarlog-device-approval", "explicit-v1");

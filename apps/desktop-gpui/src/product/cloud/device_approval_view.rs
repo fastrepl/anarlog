@@ -15,7 +15,10 @@ use gpui::{
 use zeroize::Zeroizing;
 
 use super::{
-    calls::{self, CloudCalls, DeviceRequest, REQUEST_CHANGED, SyncCommand, UNVERIFIED_DEVICE},
+    calls::{
+        self, CloudCalls, DeviceRequest, REQUEST_CHANGED, REVIEWED_ELSEWHERE, SyncCommand,
+        UNVERIFIED_DEVICE,
+    },
     sync_view::grouped,
     teams_view::{Variant, button, spinner},
 };
@@ -163,7 +166,7 @@ impl DeviceApproval {
         if let Some(prompt) = &mut self.prompt {
             let message = error.to_string();
             prompt.step = Step::Failed {
-                deny: message == UNVERIFIED_DEVICE,
+                deny: message == UNVERIFIED_DEVICE || message == REVIEWED_ELSEWHERE,
                 message,
             };
         }
