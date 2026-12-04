@@ -1957,6 +1957,10 @@ impl ApplicationView {
     }
 
     pub fn request_quit(&mut self, cx: &mut Context<Self>) {
+        if !self.closing && !self.drained && self.recording_in_progress() {
+            self.confirm_quit_while_recording(cx);
+            return;
+        }
         self.request_quit_inner(false, cx);
     }
 
@@ -2045,8 +2049,13 @@ impl ApplicationView {
             });
         }
         toasts::dismiss("quit", cx);
+        if self.meeting_live() {
+            self.hide_windows_for_quit(cx);
+        }
         let services = self.services.clone();
         cx.spawn(async move |this, cx| {
+            // A recording still finalizing at the cap is left to the next launch's recovery.
+            let mut finalized = true;
             let result: desktop_runtime::Result<()> = async {
                 // Every started save finishes before any error (including a summary/chat drain
                 // timeout) stops the quit: dropping the template save would cancel it, and its
@@ -2084,14 +2093,19 @@ impl ApplicationView {
                     services.playback.send(playback::Command::Pause)?;
                     let update = services.capture.take_update(u64::MAX);
                     if matches!(update.phase, Phase::Loading | Phase::Listening | Phase::Finalizing) {
-                        services.capture.stop()?.await.map_err(|_| ServiceError::Closed)??;
                         let deadline = std::time::Instant::now() + Duration::from_secs(30);
-                        loop {
+                        let stop = services.capture.stop()?;
+                        let cap = std::pin::pin!(cx.background_executor().timer(Duration::from_secs(30)));
+                        match futures::future::select(stop, cap).await {
+                            futures::future::Either::Left((stopped, _)) => stopped.map_err(|_| ServiceError::Closed)??,
+                            futures::future::Either::Right(_) => finalized = false,
+                        }
+                        while finalized {
                             let update = services.capture.take_update(u64::MAX);
                             match update.phase {
                                 Phase::Idle => break,
                                 Phase::Failed => return Err(update.error.unwrap_or(ServiceError::Closed)),
-                                _ if std::time::Instant::now() >= deadline => return Err(ServiceError::Failed("Capture is still finalizing; retry after it completes.".into())),
+                                _ if std::time::Instant::now() >= deadline => finalized = false,
                                 _ => { cx.background_executor().timer(Duration::from_millis(50)).await; }
                             }
                         }
@@ -2100,7 +2114,7 @@ impl ApplicationView {
                 let runtime = this.update(cx, |this, cx| {
                     // The mounted editor's flush finished above; its dirty flag can lag that save.
                     let mounted = this.editor.as_ref().map(|editor| editor.read(cx).init.session_id.clone());
-                    if !this.workspace.update(cx, |workspace, cx| workspace.can_flush_to_close(mounted.as_ref(), cx)) {
+                    if finalized && !this.workspace.update(cx, |workspace, cx| workspace.can_flush_to_close(mounted.as_ref(), cx)) {
                         return Err(ServiceError::Failed("Save or restore the title and finish pending work before quitting.".into()));
                     }
                     Ok(this.runtime.clone())
@@ -2117,8 +2131,16 @@ impl ApplicationView {
                     toasts::dismiss("quit", cx);
                     quit_drained(cx);
                 }
-                Err(error) if this.shutdown_begun() => this.finish_drain(error, cx),
+                Err(error) if !finalized => {
+                    tracing::warn!(%error, "quit before the recording finalized; the next launch recovers it");
+                    this.force_quit_after_drain(cx);
+                }
+                Err(error) if this.shutdown_begun() => {
+                    this.show_windows_after_quit_stopped(cx);
+                    this.finish_drain(error, cx);
+                }
                 Err(error) => {
+                    this.show_windows_after_quit_stopped(cx);
                     this.closing = false;
                     this.drain_timed_out = false;
                     this.sync_input_blocked(cx);
