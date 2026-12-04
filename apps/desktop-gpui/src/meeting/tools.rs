@@ -409,6 +409,17 @@ async fn execute(
             new_text,
             dictionary_terms,
         } => {
+            if let Some(note) = super::correction::shared_elsewhere(
+                runtime,
+                context.session.as_deref(),
+                session_id.as_deref().as_slice(),
+            )
+            .await?
+            {
+                return Ok(
+                    json!({"status": "error", "message": super::correction::SHARED_NOTE, "sessionId": note}),
+                );
+            }
             super::correction::apply(
                 runtime,
                 super::correction::Request {
@@ -433,6 +444,18 @@ async fn execute(
                     json!({"status": "error", "message": "No source meeting selected. Provide sourceMeetingId explicitly when calling move_meeting_contents."}),
                 );
             };
+            if super::correction::shared_elsewhere(
+                runtime,
+                context.session.as_deref(),
+                &[&source, &target_meeting_id],
+            )
+            .await?
+            .is_some()
+            {
+                return Ok(
+                    json!({"status": "error", "message": super::correction::SHARED_NOTE, "sourceMeetingId": source, "targetMeetingId": target_meeting_id}),
+                );
+            }
             super::correction::move_contents(runtime, source, target_meeting_id).await
         }
         MeetingTool::WebSearch {
