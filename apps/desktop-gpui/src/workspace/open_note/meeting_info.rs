@@ -1917,9 +1917,9 @@ mod tests {
                 .update(cx, |title, cx| title.set_text("Renamed".into(), cx));
             note.rename(cx);
         });
-        settle(cx, &|cx| note.read_with(cx, |note, _| !note.busy));
+        settle(cx, &|cx| note.read_with(cx, |note, _| !note.is_renaming()));
         note.read_with(cx, |note, _| {
-            assert!(!note.rename_error, "{}", note.message);
+            assert!(!note.rename_state.is_failed(), "{}", note.message);
             assert_eq!(
                 note.current.as_ref().unwrap().summary.title.as_ref(),
                 "Renamed"

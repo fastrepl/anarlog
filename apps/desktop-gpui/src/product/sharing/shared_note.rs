@@ -1271,7 +1271,11 @@ impl SharedNoteView {
             && self.editor_editable_loaded != Some(controls_editable)
         {
             editor.update(cx, |editor, cx| {
-                editor.set_read_only(!controls_editable, cx);
+                editor.set_read_only_reason(
+                    crate::editor::EditorReadOnlyReason::SharedReadOnly,
+                    !controls_editable,
+                    cx,
+                );
             });
             self.editor_editable_loaded = Some(controls_editable);
         }

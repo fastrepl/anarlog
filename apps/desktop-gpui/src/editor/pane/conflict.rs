@@ -157,6 +157,7 @@ impl EditorPane {
         model.read_only = self.read_only;
         self.list_count = model.document.root.children.render_blocks();
         self.model = Some(model);
+        self.brief_preview_base_model = None;
         self.reset_list(cx);
         self.adopt_document_snapshot(remote);
         self.pending_composition_publish = false;
