@@ -293,6 +293,16 @@ interface NativeModuleInterface {
     expectedLibraryWorkspaceId: Uint8Array,
     uniffi_out_err: UniffiRustCallStatus,
   ): void;
+  ubrn_uniffi_mobile_bridge_fn_method_mobiledbbridge_derive_e2ee_device_enrollment_code(
+    uniffiSelf: bigint,
+    accountUserId: Uint8Array,
+    requestId: Uint8Array,
+    publicKey: Uint8Array,
+    commitment: Uint8Array,
+    approverPublicKey: Uint8Array,
+    requesterNonce: Uint8Array,
+    uniffi_out_err: UniffiRustCallStatus,
+  ): Uint8Array;
   ubrn_uniffi_mobile_bridge_fn_method_mobiledbbridge_describe_attachment_upload(
     uniffiSelf: bigint,
     jobId: Uint8Array,
@@ -316,12 +326,25 @@ interface NativeModuleInterface {
     statementsJson: Uint8Array,
     uniffi_out_err: UniffiRustCallStatus,
   ): Uint8Array;
+  ubrn_uniffi_mobile_bridge_fn_method_mobiledbbridge_generate_e2ee_device_enrollment_approver(
+    uniffiSelf: bigint,
+    uniffi_out_err: UniffiRustCallStatus,
+  ): Uint8Array;
   ubrn_uniffi_mobile_bridge_fn_method_mobiledbbridge_generate_e2ee_device_enrollment_key(
+    uniffiSelf: bigint,
+    uniffi_out_err: UniffiRustCallStatus,
+  ): Uint8Array;
+  ubrn_uniffi_mobile_bridge_fn_method_mobiledbbridge_generate_e2ee_device_enrollment_nonce(
     uniffiSelf: bigint,
     uniffi_out_err: UniffiRustCallStatus,
   ): Uint8Array;
   ubrn_uniffi_mobile_bridge_fn_method_mobiledbbridge_generate_e2ee_recovery_key(
     uniffiSelf: bigint,
+    uniffi_out_err: UniffiRustCallStatus,
+  ): Uint8Array;
+  ubrn_uniffi_mobile_bridge_fn_method_mobiledbbridge_inspect_e2ee_device_enrollment_approver(
+    uniffiSelf: bigint,
+    approverKeyCode: Uint8Array,
     uniffi_out_err: UniffiRustCallStatus,
   ): Uint8Array;
   ubrn_uniffi_mobile_bridge_fn_method_mobiledbbridge_inspect_e2ee_device_enrollment_key(
@@ -339,6 +362,7 @@ interface NativeModuleInterface {
     accountUserId: Uint8Array,
     requestId: Uint8Array,
     keyCode: Uint8Array,
+    approverPublicKey: Uint8Array,
     packageJson: Uint8Array,
     uniffi_out_err: UniffiRustCallStatus,
   ): Uint8Array;
@@ -349,6 +373,12 @@ interface NativeModuleInterface {
     objectId: Uint8Array,
     objectKey: Uint8Array,
   ): bigint;
+  ubrn_uniffi_mobile_bridge_fn_method_mobiledbbridge_prepare_e2ee_device_enrollment(
+    uniffiSelf: bigint,
+    keyCode: Uint8Array,
+    nonce: Uint8Array,
+    uniffi_out_err: UniffiRustCallStatus,
+  ): Uint8Array;
   ubrn_uniffi_mobile_bridge_fn_method_mobiledbbridge_read_attachment_upload_range(
     uniffiSelf: bigint,
     jobId: Uint8Array,
@@ -365,6 +395,7 @@ interface NativeModuleInterface {
     uniffiSelf: bigint,
     accountUserId: Uint8Array,
     requestId: Uint8Array,
+    approverKeyCode: Uint8Array,
     recoveryKeyCode: Uint8Array,
     recipientPublicKey: Uint8Array,
     uniffi_out_err: UniffiRustCallStatus,
@@ -439,16 +470,21 @@ interface NativeModuleInterface {
   ubrn_uniffi_mobile_bridge_checksum_method_mobiledbbridge_configure_cloudsync(): number;
   ubrn_uniffi_mobile_bridge_checksum_method_mobiledbbridge_configure_e2ee_replica(): number;
   ubrn_uniffi_mobile_bridge_checksum_method_mobiledbbridge_connect_local_library(): number;
+  ubrn_uniffi_mobile_bridge_checksum_method_mobiledbbridge_derive_e2ee_device_enrollment_code(): number;
   ubrn_uniffi_mobile_bridge_checksum_method_mobiledbbridge_describe_attachment_upload(): number;
   ubrn_uniffi_mobile_bridge_checksum_method_mobiledbbridge_execute(): number;
   ubrn_uniffi_mobile_bridge_checksum_method_mobiledbbridge_execute_proxy(): number;
   ubrn_uniffi_mobile_bridge_checksum_method_mobiledbbridge_execute_transaction(): number;
+  ubrn_uniffi_mobile_bridge_checksum_method_mobiledbbridge_generate_e2ee_device_enrollment_approver(): number;
   ubrn_uniffi_mobile_bridge_checksum_method_mobiledbbridge_generate_e2ee_device_enrollment_key(): number;
+  ubrn_uniffi_mobile_bridge_checksum_method_mobiledbbridge_generate_e2ee_device_enrollment_nonce(): number;
   ubrn_uniffi_mobile_bridge_checksum_method_mobiledbbridge_generate_e2ee_recovery_key(): number;
+  ubrn_uniffi_mobile_bridge_checksum_method_mobiledbbridge_inspect_e2ee_device_enrollment_approver(): number;
   ubrn_uniffi_mobile_bridge_checksum_method_mobiledbbridge_inspect_e2ee_device_enrollment_key(): number;
   ubrn_uniffi_mobile_bridge_checksum_method_mobiledbbridge_inspect_e2ee_recovery_key(): number;
   ubrn_uniffi_mobile_bridge_checksum_method_mobiledbbridge_open_e2ee_device_enrollment(): number;
   ubrn_uniffi_mobile_bridge_checksum_method_mobiledbbridge_prepare_attachment_upload(): number;
+  ubrn_uniffi_mobile_bridge_checksum_method_mobiledbbridge_prepare_e2ee_device_enrollment(): number;
   ubrn_uniffi_mobile_bridge_checksum_method_mobiledbbridge_read_attachment_upload_range(): number;
   ubrn_uniffi_mobile_bridge_checksum_method_mobiledbbridge_restore_attachment(): number;
   ubrn_uniffi_mobile_bridge_checksum_method_mobiledbbridge_seal_e2ee_device_enrollment(): number;

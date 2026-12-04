@@ -1381,6 +1381,14 @@ export interface MobileDbBridgeLike {
     accountUserId: string,
     expectedLibraryWorkspaceId: string,
   ) /*throws*/ : void;
+  deriveE2eeDeviceEnrollmentCode(
+    accountUserId: string,
+    requestId: string,
+    publicKey: string,
+    commitment: string,
+    approverPublicKey: string,
+    requesterNonce: string,
+  ) /*throws*/ : string;
   describeAttachmentUpload(
     jobId: string,
     attemptCount: number,
@@ -1393,14 +1401,20 @@ export interface MobileDbBridgeLike {
     method: string,
   ) /*throws*/ : string;
   executeTransaction(statementsJson: string) /*throws*/ : string;
+  generateE2eeDeviceEnrollmentApprover() /*throws*/ : string;
   generateE2eeDeviceEnrollmentKey() /*throws*/ : string;
+  generateE2eeDeviceEnrollmentNonce() /*throws*/ : string;
   generateE2eeRecoveryKey() /*throws*/ : string;
+  inspectE2eeDeviceEnrollmentApprover(
+    approverKeyCode: string,
+  ) /*throws*/ : string;
   inspectE2eeDeviceEnrollmentKey(keyCode: string) /*throws*/ : string;
   inspectE2eeRecoveryKey(recoveryKeyCode: string) /*throws*/ : string;
   openE2eeDeviceEnrollment(
     accountUserId: string,
     requestId: string,
     keyCode: string,
+    approverPublicKey: string,
     packageJson: string,
   ) /*throws*/ : string;
   prepareAttachmentUpload(
@@ -1410,6 +1424,10 @@ export interface MobileDbBridgeLike {
     objectKey: string,
     asyncOpts_?: { signal: AbortSignal },
   ) /*throws*/ : Promise<string>;
+  prepareE2eeDeviceEnrollment(
+    keyCode: string,
+    nonce: string,
+  ) /*throws*/ : string;
   readAttachmentUploadRange(
     jobId: string,
     attemptCount: number,
@@ -1425,6 +1443,7 @@ export interface MobileDbBridgeLike {
   sealE2eeDeviceEnrollment(
     accountUserId: string,
     requestId: string,
+    approverKeyCode: string,
     recoveryKeyCode: string,
     recipientPublicKey: string,
   ) /*throws*/ : string;
@@ -1834,6 +1853,60 @@ export class MobileDbBridge
     );
   }
 
+  deriveE2eeDeviceEnrollmentCode(
+    accountUserId: string,
+    requestId: string,
+    publicKey: string,
+    commitment: string,
+    approverPublicKey: string,
+    requesterNonce: string,
+  ): string /*throws*/ {
+    return ((__rb: Uint8Array) => {
+      try {
+        return FfiConverterString.lift(__rb);
+      } finally {
+        nativeModule().rustbuffer_free(__rb);
+      }
+    })(
+      uniffiCaller.rustCallWithError(
+        /*liftError:*/ FfiConverterTypeBridgeError.lift.bind(
+          FfiConverterTypeBridgeError,
+        ),
+        /*caller:*/ (callStatus) => {
+          return nativeModule().ubrn_uniffi_mobile_bridge_fn_method_mobiledbbridge_derive_e2ee_device_enrollment_code(
+            uniffiTypeMobileDbBridgeObjectFactory.clonePointer(this),
+            FfiConverterString.lower(
+              accountUserId,
+              nativeModule().rustbuffer_alloc,
+            ),
+            FfiConverterString.lower(
+              requestId,
+              nativeModule().rustbuffer_alloc,
+            ),
+            FfiConverterString.lower(
+              publicKey,
+              nativeModule().rustbuffer_alloc,
+            ),
+            FfiConverterString.lower(
+              commitment,
+              nativeModule().rustbuffer_alloc,
+            ),
+            FfiConverterString.lower(
+              approverPublicKey,
+              nativeModule().rustbuffer_alloc,
+            ),
+            FfiConverterString.lower(
+              requesterNonce,
+              nativeModule().rustbuffer_alloc,
+            ),
+            callStatus,
+          );
+        },
+        /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+      ),
+    );
+  }
+
   async describeAttachmentUpload(
     jobId: string,
     attemptCount: number,
@@ -1969,6 +2042,29 @@ export class MobileDbBridge
     );
   }
 
+  generateE2eeDeviceEnrollmentApprover(): string /*throws*/ {
+    return ((__rb: Uint8Array) => {
+      try {
+        return FfiConverterString.lift(__rb);
+      } finally {
+        nativeModule().rustbuffer_free(__rb);
+      }
+    })(
+      uniffiCaller.rustCallWithError(
+        /*liftError:*/ FfiConverterTypeBridgeError.lift.bind(
+          FfiConverterTypeBridgeError,
+        ),
+        /*caller:*/ (callStatus) => {
+          return nativeModule().ubrn_uniffi_mobile_bridge_fn_method_mobiledbbridge_generate_e2ee_device_enrollment_approver(
+            uniffiTypeMobileDbBridgeObjectFactory.clonePointer(this),
+            callStatus,
+          );
+        },
+        /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+      ),
+    );
+  }
+
   generateE2eeDeviceEnrollmentKey(): string /*throws*/ {
     return ((__rb: Uint8Array) => {
       try {
@@ -1983,6 +2079,29 @@ export class MobileDbBridge
         ),
         /*caller:*/ (callStatus) => {
           return nativeModule().ubrn_uniffi_mobile_bridge_fn_method_mobiledbbridge_generate_e2ee_device_enrollment_key(
+            uniffiTypeMobileDbBridgeObjectFactory.clonePointer(this),
+            callStatus,
+          );
+        },
+        /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+      ),
+    );
+  }
+
+  generateE2eeDeviceEnrollmentNonce(): string /*throws*/ {
+    return ((__rb: Uint8Array) => {
+      try {
+        return FfiConverterString.lift(__rb);
+      } finally {
+        nativeModule().rustbuffer_free(__rb);
+      }
+    })(
+      uniffiCaller.rustCallWithError(
+        /*liftError:*/ FfiConverterTypeBridgeError.lift.bind(
+          FfiConverterTypeBridgeError,
+        ),
+        /*caller:*/ (callStatus) => {
+          return nativeModule().ubrn_uniffi_mobile_bridge_fn_method_mobiledbbridge_generate_e2ee_device_enrollment_nonce(
             uniffiTypeMobileDbBridgeObjectFactory.clonePointer(this),
             callStatus,
           );
@@ -2007,6 +2126,35 @@ export class MobileDbBridge
         /*caller:*/ (callStatus) => {
           return nativeModule().ubrn_uniffi_mobile_bridge_fn_method_mobiledbbridge_generate_e2ee_recovery_key(
             uniffiTypeMobileDbBridgeObjectFactory.clonePointer(this),
+            callStatus,
+          );
+        },
+        /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+      ),
+    );
+  }
+
+  inspectE2eeDeviceEnrollmentApprover(
+    approverKeyCode: string,
+  ): string /*throws*/ {
+    return ((__rb: Uint8Array) => {
+      try {
+        return FfiConverterString.lift(__rb);
+      } finally {
+        nativeModule().rustbuffer_free(__rb);
+      }
+    })(
+      uniffiCaller.rustCallWithError(
+        /*liftError:*/ FfiConverterTypeBridgeError.lift.bind(
+          FfiConverterTypeBridgeError,
+        ),
+        /*caller:*/ (callStatus) => {
+          return nativeModule().ubrn_uniffi_mobile_bridge_fn_method_mobiledbbridge_inspect_e2ee_device_enrollment_approver(
+            uniffiTypeMobileDbBridgeObjectFactory.clonePointer(this),
+            FfiConverterString.lower(
+              approverKeyCode,
+              nativeModule().rustbuffer_alloc,
+            ),
             callStatus,
           );
         },
@@ -2070,6 +2218,7 @@ export class MobileDbBridge
     accountUserId: string,
     requestId: string,
     keyCode: string,
+    approverPublicKey: string,
     packageJson: string,
   ): string /*throws*/ {
     return ((__rb: Uint8Array) => {
@@ -2095,6 +2244,10 @@ export class MobileDbBridge
               nativeModule().rustbuffer_alloc,
             ),
             FfiConverterString.lower(keyCode, nativeModule().rustbuffer_alloc),
+            FfiConverterString.lower(
+              approverPublicKey,
+              nativeModule().rustbuffer_alloc,
+            ),
             FfiConverterString.lower(
               packageJson,
               nativeModule().rustbuffer_alloc,
@@ -2159,6 +2312,34 @@ export class MobileDbBridge
       }
       throw __error;
     }
+  }
+
+  prepareE2eeDeviceEnrollment(
+    keyCode: string,
+    nonce: string,
+  ): string /*throws*/ {
+    return ((__rb: Uint8Array) => {
+      try {
+        return FfiConverterString.lift(__rb);
+      } finally {
+        nativeModule().rustbuffer_free(__rb);
+      }
+    })(
+      uniffiCaller.rustCallWithError(
+        /*liftError:*/ FfiConverterTypeBridgeError.lift.bind(
+          FfiConverterTypeBridgeError,
+        ),
+        /*caller:*/ (callStatus) => {
+          return nativeModule().ubrn_uniffi_mobile_bridge_fn_method_mobiledbbridge_prepare_e2ee_device_enrollment(
+            uniffiTypeMobileDbBridgeObjectFactory.clonePointer(this),
+            FfiConverterString.lower(keyCode, nativeModule().rustbuffer_alloc),
+            FfiConverterString.lower(nonce, nativeModule().rustbuffer_alloc),
+            callStatus,
+          );
+        },
+        /*liftString:*/ FfiConverterString.lift.bind(FfiConverterString),
+      ),
+    );
   }
 
   async readAttachmentUploadRange(
@@ -2264,6 +2445,7 @@ export class MobileDbBridge
   sealE2eeDeviceEnrollment(
     accountUserId: string,
     requestId: string,
+    approverKeyCode: string,
     recoveryKeyCode: string,
     recipientPublicKey: string,
   ): string /*throws*/ {
@@ -2287,6 +2469,10 @@ export class MobileDbBridge
             ),
             FfiConverterString.lower(
               requestId,
+              nativeModule().rustbuffer_alloc,
+            ),
+            FfiConverterString.lower(
+              approverKeyCode,
               nativeModule().rustbuffer_alloc,
             ),
             FfiConverterString.lower(
@@ -3026,6 +3212,14 @@ function uniffiEnsureInitialized() {
     );
   }
   if (
+    nativeModule().ubrn_uniffi_mobile_bridge_checksum_method_mobiledbbridge_derive_e2ee_device_enrollment_code() !==
+    50352
+  ) {
+    throw new UniffiInternalError.ApiChecksumMismatch(
+      "uniffi_mobile_bridge_checksum_method_mobiledbbridge_derive_e2ee_device_enrollment_code",
+    );
+  }
+  if (
     nativeModule().ubrn_uniffi_mobile_bridge_checksum_method_mobiledbbridge_describe_attachment_upload() !==
     11264
   ) {
@@ -3058,6 +3252,14 @@ function uniffiEnsureInitialized() {
     );
   }
   if (
+    nativeModule().ubrn_uniffi_mobile_bridge_checksum_method_mobiledbbridge_generate_e2ee_device_enrollment_approver() !==
+    34914
+  ) {
+    throw new UniffiInternalError.ApiChecksumMismatch(
+      "uniffi_mobile_bridge_checksum_method_mobiledbbridge_generate_e2ee_device_enrollment_approver",
+    );
+  }
+  if (
     nativeModule().ubrn_uniffi_mobile_bridge_checksum_method_mobiledbbridge_generate_e2ee_device_enrollment_key() !==
     44093
   ) {
@@ -3066,11 +3268,27 @@ function uniffiEnsureInitialized() {
     );
   }
   if (
+    nativeModule().ubrn_uniffi_mobile_bridge_checksum_method_mobiledbbridge_generate_e2ee_device_enrollment_nonce() !==
+    54090
+  ) {
+    throw new UniffiInternalError.ApiChecksumMismatch(
+      "uniffi_mobile_bridge_checksum_method_mobiledbbridge_generate_e2ee_device_enrollment_nonce",
+    );
+  }
+  if (
     nativeModule().ubrn_uniffi_mobile_bridge_checksum_method_mobiledbbridge_generate_e2ee_recovery_key() !==
     32900
   ) {
     throw new UniffiInternalError.ApiChecksumMismatch(
       "uniffi_mobile_bridge_checksum_method_mobiledbbridge_generate_e2ee_recovery_key",
+    );
+  }
+  if (
+    nativeModule().ubrn_uniffi_mobile_bridge_checksum_method_mobiledbbridge_inspect_e2ee_device_enrollment_approver() !==
+    18425
+  ) {
+    throw new UniffiInternalError.ApiChecksumMismatch(
+      "uniffi_mobile_bridge_checksum_method_mobiledbbridge_inspect_e2ee_device_enrollment_approver",
     );
   }
   if (
@@ -3091,7 +3309,7 @@ function uniffiEnsureInitialized() {
   }
   if (
     nativeModule().ubrn_uniffi_mobile_bridge_checksum_method_mobiledbbridge_open_e2ee_device_enrollment() !==
-    61853
+    52189
   ) {
     throw new UniffiInternalError.ApiChecksumMismatch(
       "uniffi_mobile_bridge_checksum_method_mobiledbbridge_open_e2ee_device_enrollment",
@@ -3103,6 +3321,14 @@ function uniffiEnsureInitialized() {
   ) {
     throw new UniffiInternalError.ApiChecksumMismatch(
       "uniffi_mobile_bridge_checksum_method_mobiledbbridge_prepare_attachment_upload",
+    );
+  }
+  if (
+    nativeModule().ubrn_uniffi_mobile_bridge_checksum_method_mobiledbbridge_prepare_e2ee_device_enrollment() !==
+    36217
+  ) {
+    throw new UniffiInternalError.ApiChecksumMismatch(
+      "uniffi_mobile_bridge_checksum_method_mobiledbbridge_prepare_e2ee_device_enrollment",
     );
   }
   if (
@@ -3123,7 +3349,7 @@ function uniffiEnsureInitialized() {
   }
   if (
     nativeModule().ubrn_uniffi_mobile_bridge_checksum_method_mobiledbbridge_seal_e2ee_device_enrollment() !==
-    43093
+    64221
   ) {
     throw new UniffiInternalError.ApiChecksumMismatch(
       "uniffi_mobile_bridge_checksum_method_mobiledbbridge_seal_e2ee_device_enrollment",
