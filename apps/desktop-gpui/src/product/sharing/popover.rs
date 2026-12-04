@@ -127,6 +127,11 @@ pub struct SharePopover {
     error: Option<SharedString>,
     /// The access the user just picked, shown until the refreshed share confirms it.
     optimistic: Option<GeneralAccess>,
+    /// The recap selection last looked up; `None` asks again.
+    recap_lookup: Option<Vec<String>>,
+    /// The part of a looked-up selection a recap reaches without an invitation. `None` until an
+    /// answer lands, or when the API doesn't say, so nobody is named as getting access.
+    recap_recipients: Option<Arc<[String]>>,
     paywall_viewed: bool,
     areas: Areas,
     focus: FocusHandle,
@@ -201,6 +206,8 @@ impl SharePopover {
             load_failed: false,
             error: None,
             optimistic: None,
+            recap_lookup: None,
+            recap_recipients: None,
             paywall_viewed: false,
             areas: Areas::default(),
             focus,
@@ -389,6 +396,40 @@ impl SharePopover {
             );
         }
         self.invite.excluded = excluded;
+    }
+
+    /// Asks which of the selected recap recipients can already open the note. An answer for a
+    /// selection that has since changed is dropped.
+    fn look_up_recap_recipients(&mut self, selected: Vec<String>, cx: &mut Context<Self>) {
+        self.recap_lookup = Some(selected.clone());
+        let account = account::current(cx);
+        let Some(cloud) = cx
+            .try_global::<SharingCloud>()
+            .map(|cloud| cloud.0.clone())
+            .filter(|_| account.signed_in())
+        else {
+            self.recap_recipients = None;
+            return;
+        };
+        let scope = Scope {
+            account_id: account.user.map(|user| user.id),
+            session_id: Some(self.session.clone()),
+            ..Scope::default()
+        };
+        let cancel = self.cancel.clone();
+        cx.spawn(async move |this, cx| {
+            let result = cloud.recap_recipients(scope, selected.clone()).await;
+            if cancel.is_cancelled() {
+                return;
+            }
+            let _ = this.update(cx, |this, cx| {
+                if this.recap_lookup.as_ref() == Some(&selected) {
+                    this.recap_recipients = result.ok().flatten().map(Arc::from);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// The trigger the popover hangs from; clicks on it toggle instead of dismissing.
@@ -1145,7 +1186,6 @@ impl SharePopover {
                         view.child(self.audio_section(audio, can_publish && !busy, colors, cx))
                     }),
                 Mode::Email => view.child(self.email_section(
-                    share.as_ref(),
                     owner_email.as_deref().unwrap_or_default(),
                     !can_publish || busy,
                     colors,
@@ -1935,7 +1975,6 @@ impl SharePopover {
 
     fn email_section(
         &mut self,
-        share: Option<&ManagedShare>,
         owner_email: &str,
         disabled: bool,
         colors: Theme,
@@ -1944,8 +1983,17 @@ impl SharePopover {
         let recipients = self.email.recipients();
         let typed = self.email_query.read(cx).buffer.text.clone();
         let suggestions = self.suggestions(&self.email, &typed);
-        let access = share.map_or(&[][..], |share| &share.access[..]);
-        let invitees = recap_invitees(&self.email.emails(&typed), owner_email, access)
+        // Typing, picks, removals and late-loading participants all change the selection, so the
+        // lookup follows it from here rather than from each of them.
+        let selected = self.email.emails(&typed);
+        if self.recap_lookup.as_ref() != Some(&selected) {
+            self.look_up_recap_recipients(selected.clone(), cx);
+        }
+        let invitees = self
+            .recap_recipients
+            .as_deref()
+            .map(|eligible| recap_invitees(&selected, owner_email, eligible))
+            .unwrap_or_default()
             .into_iter()
             .map(|email| {
                 recipients
@@ -2315,6 +2363,7 @@ impl SharePopover {
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.mode = Mode::Email;
                             this.menu = None;
+                            this.recap_lookup = None;
                             cx.notify();
                         })),
                     ),

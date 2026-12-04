@@ -560,8 +560,17 @@ async fn failed_publication_retries_the_identical_mutation_then_publishes_later_
         .await;
     Mock::given(method("POST"))
         .and(path("/rest/v1/rpc/list_session_share_access"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{"entry_type":"grant",
-            "entry_id":"g-lee","user_id":"u-lee","user_email":"lee@northwind.example","capability":"viewer"}])))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/list_session_share_recap_recipients"))
+        .and(body_json(
+            json!({"p_share_id":SHARE,"p_emails":["lee@northwind.example"]}),
+        ))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!([{"email":"lee@northwind.example"}])),
+        )
         .mount(&server)
         .await;
     restored
@@ -1961,10 +1970,13 @@ async fn share_popover_publishes_later_edits_before_sharing_or_emailing_them() {
     // The recap email carries the published note as Markdown. It was sent once, so a failed
     // read-back of the share afterwards doesn't report it as failed and invite a second send.
     Mock::given(method("POST"))
-        .and(path("/rest/v1/rpc/list_session_share_access"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{"entry_type":"grant",
-            "entry_id":"g-lee","user_id":"u-lee","user_email":"lee@northwind.example","capability":"viewer"}])))
-        .with_priority(1)
+        .and(path("/rest/v1/rpc/list_session_share_recap_recipients"))
+        .and(body_json(
+            json!({"p_share_id":SHARE,"p_emails":["lee@northwind.example"]}),
+        ))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!([{"email":"lee@northwind.example"}])),
+        )
         .mount(&server)
         .await;
     Mock::given(method("POST"))
@@ -1995,7 +2007,7 @@ async fn share_popover_publishes_later_edits_before_sharing_or_emailing_them() {
 }
 
 #[tokio::test]
-async fn recap_invites_recipients_without_access_before_emailing_and_stops_if_an_invite_fails() {
+async fn recap_invites_only_recipients_the_api_wont_email_and_stops_if_an_invite_fails() {
     let server = MockServer::start().await;
     let directory = tempfile::tempdir().unwrap();
     let (runtime, ready) = RuntimeHandle::start(Profile {
@@ -2021,22 +2033,28 @@ async fn recap_invites_recipients_without_access_before_emailing_and_stops_if_an
         )
         .mount(&server)
         .await;
-    // The owner, a grant and a pending invitation can open the note; a pending request can't.
+    // A grant, a pending invitation and a workspace admin who manages the share can be emailed.
     Mock::given(method("POST"))
         .and(path("/rest/v1/rpc/list_session_share_access"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/list_session_share_recap_recipients"))
+        .and(body_json(json!({"p_share_id":SHARE,"p_emails":[
+            "maya@northwind.example","jordan@contoso.example","admin@lumen.example",
+            "sam@contoso.example","lee@northwind.example"]})))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!([
-            {"entry_type":"grant","entry_id":"g-maya","user_id":"u-maya",
-                "user_email":"maya@northwind.example","capability":"commenter"},
-            {"entry_type":"invitation","entry_id":"i-jordan","user_id":null,
-                "user_email":"jordan@contoso.example","capability":"viewer"},
-            {"entry_type":"request","entry_id":"r-sam","user_id":"u-sam",
-                "user_email":"sam@contoso.example","capability":"editor"}])))
+            {"email":"maya@northwind.example"},
+            {"email":"jordan@contoso.example"},
+            {"email":"admin@lumen.example"}])))
         .mount(&server)
         .await;
     let recipients: Vec<String> = [
         "Fixture@Example.invalid",
         "MAYA@northwind.example",
         "jordan@contoso.example",
+        "Admin@Lumen.example",
         "sam@contoso.example",
         "lee@northwind.example",
     ]
@@ -2145,9 +2163,13 @@ async fn recap_rejections_explain_missing_access_and_the_daily_email_limit() {
         .mount(&server)
         .await;
     Mock::given(method("POST"))
-        .and(path("/rest/v1/rpc/list_session_share_access"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{"entry_type":"grant",
-            "entry_id":"g-lee","user_id":"u-lee","user_email":"lee@northwind.example","capability":"viewer"}])))
+        .and(path("/rest/v1/rpc/list_session_share_recap_recipients"))
+        .and(body_json(
+            json!({"p_share_id":SHARE,"p_emails":["lee@northwind.example"]}),
+        ))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!([{"email":"lee@northwind.example"}])),
+        )
         .mount(&server)
         .await;
     for (status, code, message) in [
@@ -2184,6 +2206,133 @@ async fn recap_rejections_explain_missing_access_and_the_daily_email_limit() {
         );
         drop(rejected);
     }
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn recap_invites_nobody_when_the_api_predates_recap_recipients() {
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("cloud.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server, Arc::new(MemoryStore::default())).await;
+    let document = json!({"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Decisions"}]}]});
+    let scope = seed_summary(&runtime, document.clone()).await;
+    create_share_rpc(&server).await;
+    Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE}/snapshot")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(snapshot(1, document)))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/get_session_share_management"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!([{"share_id":SHARE,
+            "general_scope":"restricted","general_workspace_id":null,"has_active_link":false}])),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/list_session_share_access"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/list_session_share_recap_recipients"))
+        .and(body_json(
+            json!({"p_share_id":SHARE,"p_emails":["lee@northwind.example"]}),
+        ))
+        .respond_with(ResponseTemplate::new(404).set_body_json(json!({"code":"PGRST202",
+            "message":"Could not find the function public.list_session_share_recap_recipients(p_emails, p_share_id) in the schema cache"})))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/create_session_access_invitation"))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(0)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(format!("/shared-notes/{SHARE}/recap/email")))
+        .and(body_partial_json(
+            json!({"recipients": ["lee@northwind.example"]}),
+        ))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server)
+        .await;
+    cloud
+        .share_command(
+            scope.clone(),
+            ShareCommand::EmailRecap(vec!["lee@northwind.example".into()]),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        cloud
+            .recap_recipients(scope, vec!["lee@northwind.example".into()])
+            .await
+            .unwrap(),
+        None
+    );
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn recap_of_a_note_that_cannot_be_emailed_invites_nobody() {
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("cloud.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server, Arc::new(MemoryStore::default())).await;
+    let document = json!({"type":"doc","content":[{"type":"paragraph"}]});
+    let scope = seed_summary(&runtime, document.clone()).await;
+    create_share_rpc(&server).await;
+    Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE}/snapshot")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(snapshot(1, document)))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/list_session_share_access"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/list_session_share_recap_recipients"))
+        .and(body_json(
+            json!({"p_share_id":SHARE,"p_emails":["lee@northwind.example"]}),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/create_session_access_invitation"))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(0)
+        .mount(&server)
+        .await;
+    let error = cloud
+        .share_command(
+            scope,
+            ShareCommand::EmailRecap(vec!["lee@northwind.example".into()]),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&error, ServiceError::Failed(message)
+            if message.as_ref() == "The published note cannot be emailed"),
+        "{error}"
+    );
     runtime.shutdown().await.unwrap();
 }
 

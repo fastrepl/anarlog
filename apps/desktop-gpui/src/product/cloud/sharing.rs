@@ -2025,6 +2025,36 @@ impl CloudServices {
         })
     }
 
+    /// Of the recipients, those a recap of the note reaches without an invitation, none before
+    /// the note is shared. `None` when the API predates that rule, so nobody is invited.
+    pub fn recap_recipients(
+        &self,
+        scope: Scope,
+        recipients: Vec<String>,
+    ) -> BoxFuture<'static, Result<Option<Vec<String>>>> {
+        let this = self.clone();
+        Box::pin(async move {
+            this.runtime
+                .service(move |services| async move {
+                    let lease = this.core.lease(&scope).await?;
+                    let session = scope
+                        .session_id
+                        .as_ref()
+                        .ok_or_else(|| failure("Open a meeting to share"))?;
+                    let Some(publication) =
+                        this.core.share_state(&services, &lease, session).await?
+                    else {
+                        return Ok(Some(Vec::new()));
+                    };
+                    this.core
+                        .recap_recipients(&lease, &publication.share_id, &recipients)
+                        .await
+                })?
+                .receive()
+                .await
+        })
+    }
+
     /// Shipping's draft panel shares the note on its first action; later actions manage it.
     /// The outer result is the command's; the inner one is the share read back after it, whose
     /// failure doesn't undo a command that already took effect, such as a sent email.
@@ -2258,12 +2288,9 @@ impl Core {
         let Some(publication) = self.share_state(services, lease, session).await? else {
             return Ok(None);
         };
+        let share = json!({"p_share_id": publication.share_id});
         let management = self
-            .rpc(
-                lease,
-                "get_session_share_management",
-                json!({"p_share_id": publication.share_id}),
-            )
+            .rpc(lease, "get_session_share_management", share.clone())
             .await?;
         let management = first(&management)?;
         let general = GeneralAccess::parse(
@@ -2271,7 +2298,14 @@ impl Core {
             management["general_workspace_id"].as_str(),
         )
         .ok_or_else(|| failure("Invalid share access"))?;
-        let access = self.share_access(lease, &publication.share_id).await?;
+        let access = self.rpc(lease, "list_session_share_access", share).await?;
+        let access = access
+            .as_array()
+            .ok_or_else(|| failure("Invalid share access list"))?
+            .iter()
+            .map(AccessEntry::parse)
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| failure("Invalid share access entry"))?;
         Ok(Some(ManagedShare {
             share_id: publication.share_id.as_str().into(),
             general,
@@ -2281,21 +2315,52 @@ impl Core {
         }))
     }
 
-    async fn share_access(&self, lease: &AuthLease, share: &str) -> Result<Vec<AccessEntry>> {
-        let access = self
-            .rpc(
+    /// Of the recipients, those a recap reaches without an invitation: grants, pending
+    /// invitations, the share's managers and members of the workspace the note is shared with,
+    /// lowercased. `None` when the API predates that rule and emails any recipient.
+    async fn recap_recipients(
+        &self,
+        lease: &AuthLease,
+        share: &str,
+        recipients: &[String],
+    ) -> Result<Option<Vec<String>>> {
+        fn checked(response: super::transport::Response) -> Result<Value> {
+            if response.status == StatusCode::NOT_FOUND || response.body["code"] == "PGRST202" {
+                return Err(ServiceError::Unsupported("recap recipients".into()));
+            }
+            Transport::checked(response)
+        }
+        let owner = lease.identity.email.as_deref().unwrap_or_default().trim();
+        let mut emails: Vec<String> = Vec::new();
+        for email in recipients {
+            let email = email.trim().to_lowercase();
+            if !email.eq_ignore_ascii_case(owner) && !emails.contains(&email) {
+                emails.push(email);
+            }
+        }
+        if emails.is_empty() {
+            return Ok(Some(Vec::new()));
+        }
+        let rows = match self
+            .rpc_with(
                 lease,
-                "list_session_share_access",
-                json!({"p_share_id": share}),
+                "list_session_share_recap_recipients",
+                json!({"p_share_id": share, "p_emails": emails}),
+                checked,
             )
-            .await?;
-        access
-            .as_array()
-            .ok_or_else(|| failure("Invalid share access list"))?
+            .await
+        {
+            Ok(rows) => rows,
+            Err(ServiceError::Unsupported(_)) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        rows.as_array()
+            .ok_or_else(|| failure("Invalid recap recipients"))?
             .iter()
-            .map(AccessEntry::parse)
+            .map(|row| row["email"].as_str().map(str::to_owned))
             .collect::<Option<Vec<_>>>()
-            .ok_or_else(|| failure("Invalid share access entry"))
+            .map(Some)
+            .ok_or_else(|| failure("Invalid recap recipients"))
     }
 
     async fn share_command<'a>(
@@ -2406,21 +2471,23 @@ impl Core {
                 if recipients.is_empty() || recipients.len() > 20 {
                     return Err(failure("Email between 1 and 20 people at a time"));
                 }
+                let (title, body) = self.recap_content(services, lease, share).await?;
                 // The API only emails people who can open the note, so the rest are invited
                 // first and nothing is sent when an invitation fails.
-                let owner = lease.identity.email.as_deref().unwrap_or_default();
-                let access = self.share_access(lease, share).await?;
-                let invitees = recap_invitees(&recipients, owner, &access);
-                if !invitees.is_empty() {
-                    self.invite_viewers(services, lease, scope, &publication, &invitees, flush)
-                        .await
-                        .map_err(|error| match error {
-                            ServiceError::Failed(_) => failure(RECAP_INVITE_FAILED),
-                            error => error,
-                        })?;
+                if let Some(eligible) = self.recap_recipients(lease, share, &recipients).await? {
+                    let owner = lease.identity.email.as_deref().unwrap_or_default();
+                    let invitees = recap_invitees(&recipients, owner, &eligible);
+                    if !invitees.is_empty() {
+                        self.invite_viewers(services, lease, scope, &publication, &invitees, flush)
+                            .await
+                            .map_err(|error| match error {
+                                ServiceError::Failed(_) => failure(RECAP_INVITE_FAILED),
+                                error => error,
+                            })?;
+                    }
                 }
                 let count = recipients.len();
-                self.email_recap(services, lease, share, &recipients)
+                self.email_recap(lease, share, &recipients, &title, &body)
                     .await?;
                 crate::telemetry::track(
                     "share_recap_sent",
@@ -2579,16 +2646,13 @@ impl Core {
         Ok(())
     }
 
-    /// `deliverSessionShareRecapEmail`: the published title and summary, as Markdown, sent by
-    /// the API from the account's address. Newer APIs build the email from the published note
-    /// and ignore the content fields.
-    async fn email_recap(
+    /// The published title and summary, as Markdown, that a recap carries.
+    async fn recap_content(
         &self,
         services: &Services,
         lease: &AuthLease,
         share: &str,
-        recipients: &[String],
-    ) -> Result<()> {
+    ) -> Result<(String, String)> {
         let (title, body): (String, String) = sqlx::query_as(
             "SELECT title, body_json FROM shared_session_cache WHERE viewer_user_id = ? AND share_id = ?",
         )
@@ -2606,6 +2670,19 @@ impl Core {
         if body.is_empty() || body.len() > 100 * 1024 {
             return Err(failure("The published note cannot be emailed"));
         }
+        Ok((title, body.to_owned()))
+    }
+
+    /// `deliverSessionShareRecapEmail`: the recap, sent by the API from the account's address.
+    /// Newer APIs build the email from the published note and ignore the content fields.
+    async fn email_recap(
+        &self,
+        lease: &AuthLease,
+        share: &str,
+        recipients: &[String],
+        title: &str,
+        body: &str,
+    ) -> Result<()> {
         let response = self
             .api_response(
                 lease,
