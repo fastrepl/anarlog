@@ -287,17 +287,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     });
   }
 
-  const acceptAuthTokens = useCallback(
-    async (accessToken: string, refreshToken: string): Promise<boolean> => {
-      const operations = operationsRef.current;
-      if (!operations) {
-        return false;
-      }
-      return operations.installDeepLinkSession(accessToken, refreshToken);
-    },
-    [],
-  );
-
   const handleCompletedAuthCallback = useCallback(
     async (url: string, expectedSignInMethod?: SignInMethod) => {
       const grant = await consumeAuthCallback({
@@ -305,10 +294,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         scheme: env.appScheme,
         storage: AsyncStorage,
         installSession: async (grant) => {
-          if (!operationsRef.current) return false;
+          const operations = operationsRef.current;
+          if (!operations) return false;
+          const signOutEpoch = operations.signOutEpoch();
           const tokens = await exchangeAuthCode({ appUrl: env.appUrl, grant });
           if (!tokens) return false;
-          return acceptAuthTokens(tokens.accessToken, tokens.refreshToken);
+          return operations.installDeepLinkSession(
+            tokens.accessToken,
+            tokens.refreshToken,
+            signOutEpoch,
+          );
         },
       });
       if (!grant) return false;
@@ -328,7 +323,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       return true;
     },
-    [acceptAuthTokens],
+    [],
   );
 
   useMountEffect(() => {
