@@ -17,6 +17,7 @@ env:
   CI: "1"
   EXPO_NO_GIT_STATUS: "1"
   SENTRY_DISABLE_AUTO_UPLOAD: "true"
+  MAESTRO_CLI_NO_ANALYTICS: "1"
   MAESTRO_VERSION: 2.13.0
   MAESTRO_SHA256: ccc536679ed35e3a84b7e9e5c364f2371204c291fb331fec8c00e3e496dda5ff
 
@@ -42,12 +43,26 @@ jobs:
           xcrun simctl boot "$udid"
           xcrun simctl bootstatus "$udid" -b
           echo "SIMULATOR_UDID=$udid" >> "$GITHUB_ENV"
+      - run: pnpm -F @anlg/mobile exec expo prebuild --platform ios
+      # expo run:ios insists on a signing team because of the app's entitlements.
+      # Simulator builds only need an ad-hoc signature.
       - name: Build and install the app
+        working-directory: apps/mobile/ios
         run: |
-          pnpm -F @anlg/mobile exec expo run:ios \
-            --configuration Release \
-            --device "$SIMULATOR_UDID" \
-            --no-bundler
+          xcodebuild \
+            -workspace AnarlogDev.xcworkspace \
+            -scheme AnarlogDev \
+            -configuration Release \
+            -sdk iphonesimulator \
+            -destination "id=$SIMULATOR_UDID" \
+            -derivedDataPath "$RUNNER_TEMP/ios-build" \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY=- \
+            DEVELOPMENT_TEAM= \
+            PROVISIONING_PROFILE_SPECIFIER= \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            build
+          xcrun simctl install "$SIMULATOR_UDID" "$RUNNER_TEMP/ios-build/Build/Products/Release-iphonesimulator/AnarlogDev.app"
       - name: Install Maestro
         run: |
           curl -fsSL -o "$RUNNER_TEMP/maestro.zip" "https://github.com/mobile-dev-inc/maestro/releases/download/cli-$MAESTRO_VERSION/maestro.zip"
