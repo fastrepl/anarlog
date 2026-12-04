@@ -185,9 +185,10 @@ private final class ContinuedTranscription {
       return
     }
     continuedTask = task
-    task.expirationHandler = { [weak self] in
+    task.expirationHandler = { [weak self, weak task] in
       DispatchQueue.main.async {
-        guard let self else { return }
+        // Skip if this task already finished; later jobs belong to a newer task.
+        guard let self, let task, self.continuedTask === task else { return }
         self.jobs.values.forEach { $0.cancel() }
         self.finish(success: false)
       }
