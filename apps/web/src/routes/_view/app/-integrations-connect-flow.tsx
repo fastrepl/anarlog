@@ -1,6 +1,7 @@
 import Nango, { type ConnectUI } from "@nangohq/frontend";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
+import { jwtDecode } from "jwt-decode";
 import { useEffect, useRef, useState } from "react";
 
 import { createSession, type SessionResponse } from "@anlg/api-client";
@@ -73,6 +74,11 @@ export function ConnectFlow({
         previousSession,
       });
       const token = await getAccessToken();
+      // The session binds to the token's account, so it must be the one this page names
+      // even if the browser signed in to another account after the page loaded.
+      if (jwtDecode(token).sub !== account.id) {
+        throw new Error("The signed-in account changed. Reload this page.");
+      }
       const apiClient = createClient({
         baseUrl: env.VITE_API_URL,
         headers: { Authorization: `Bearer ${token}` },
