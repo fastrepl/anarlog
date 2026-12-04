@@ -1,0 +1,243 @@
+---
+meta_title: "BYOK AI Notetaker: Bring Your Own LLM and STT Keys (2026)"
+display_title: "How to Bring Your Own LLM and Speech-to-Text Keys (and Why It Matters for Data Privacy)"
+meta_description: "A BYOK AI notetaker sends meeting audio and summaries to providers under your contract, or to local models. How Anarlog separates STT from LLM, ZDR, EU residency, and setup."
+author:
+  - "John Jeong"
+featured: false
+category: "Guides"
+date: "2026-12-04"
+---
+
+**A BYOK AI notetaker lets you send meeting audio and transcripts only to speech-to-text (STT) and large language model (LLM) providers under your own contract, or nowhere at all with local models.** The notetaker vendor does not pick those subprocessors or their retention terms. [Anarlog](/) is a local-first, MIT-licensed example: **Settings → Transcription** and **Settings → Intelligence** are independent, API keys stay in the operating-system credential store, and canonical notes live in local SQLite.
+
+This guide covers why that split matters for privacy, how Anarlog compares with tools that keep a vendor-managed AI stack, how to bring OpenAI, Anthropic, Azure OpenAI, Mistral, Deepgram, Ollama, or LM Studio into the workflow, and what BYOK does not solve. Sources were checked December 4, 2026. I co-founded Anarlog, so the product bias is explicit.
+
+<span id="what-is-a-byok-ai-notetaker" />
+
+## What is a BYOK AI notetaker, and why does it matter for data privacy?
+
+Bring-your-own-key (BYOK) means the desktop app calls **your** STT and LLM endpoints with **your** credentials. Meeting audio goes to the transcription provider you selected. Transcript text, memo text, and instructions go to the Intelligence provider you selected. The notetaker does not sit in the middle as a hosted AI reseller for that request.
+
+A typical cloud notetaker bundles capture, transcription, summarization, and storage. You inherit that vendor's model list, subprocessors, and retention terms. [Granola's model-training FAQ](https://docs.granola.ai/help-center/consent-security-privacy/model-training) states it uses Granola-selected models and does not support bringing your own. Fireflies documents an API key for the [Fireflies API](https://docs.fireflies.ai/getting-started/quickstart), which authenticates access to Fireflies data rather than substituting your OpenAI or Anthropic account for transcription and summaries.
+
+BYOK changes the contract, not the physics of the network:
+
+| Path | Where audio goes | Where summary text goes | Whose DPA and retention apply |
+| --- | --- | --- | --- |
+| Vendor-managed cloud notetaker | The notetaker and its STT subprocessors | The notetaker and its LLM subprocessors | The notetaker's terms |
+| BYOK hosted providers | The STT provider you configured | The LLM provider you configured | Your agreements with those providers |
+| Local models | On-device STT, or a Deepgram-compatible server you run | Ollama, LM Studio, Unsloth, or eligible Apple Intelligence | No hosted AI provider for that step |
+
+Anarlog keeps those stages separate. Selecting Anthropic for summaries does not send audio to Anthropic. Selecting Deepgram for transcription does not send the transcript to Deepgram for summarization. [Models and providers](https://docs.anarlog.so/models-and-providers) documents the split: a hosted Transcription provider receives audio; a hosted Intelligence provider receives the text and context needed for that request.
+
+Canonical sessions, notes, and transcripts stay in local SQLite (`app.db`). Recordings and attachments are separate local files. Markdown is an export format, not the live storage model. Optional CloudSync, sharing, Cloud API & Connectors, calendars, and chat web search have their own data paths, described in [Data, privacy, and retention](https://docs.anarlog.so/data-and-privacy) and on the [security page](https://anarlog.so/security/).
+
+<span id="best-byok-ai-notetaker" />
+
+## What is the best BYOK AI notetaker where you control the LLM and STT provider?
+
+**Choose a client that lets you pick STT and LLM independently, stores the meeting record locally, and sends BYOK requests from the device to the endpoint you configured.** Anarlog is built for that control surface. Meetily Community is the other open-source desktop option with local speech and BYOK summaries. Most hosted notetakers keep a vendor-managed model stack even when they expose an API for reading notes.
+
+| Tool | STT control | LLM control | Canonical record | BYOK cost model |
+| --- | --- | --- | --- | --- |
+| **Anarlog** | On-device Apple Silicon models, Deepgram-compatible local server, or your STT API key | Ollama, LM Studio, Unsloth, Apple Intelligence, or your LLM API key / Custom gateway | Local SQLite | Free local/BYOK in the app; you pay the provider. [Pro](/pricing/) is $14/person/month or $140/person/year for hosted AI and other connected features |
+| **Meetily Community** | Local Whisper or Parakeet | Ollama or a configured API provider | Embedded local SQLite | MIT Community is free; commercial Pro is listed separately on [Meetily's edition page](https://meetily.ai/pro/) |
+| **Granola** | Granola-selected transcription | Granola-selected models; Chat model picker on paid plans | Hosted Granola workspace | No bring-your-own models, per [Granola's FAQ](https://docs.granola.ai/help-center/consent-security-privacy/model-training) |
+
+Anarlog is the better fit when you need all of: bot-free capture, independent STT and Intelligence settings, OS-stored keys that do not sync, fail-closed `managed_settings.json` pinning for IT, and MIT-licensed client code. Meetily is a reasonable alternative if you want a Community desktop pipeline with local Whisper/Parakeet and optional BYOK summaries, and you accept its Community vs Pro edition boundary.
+
+Anarlog is not a hosted EU cloud SKU, not a self-hosted Docker sync server, and not a replacement for your provider DPA. Windows and Linux desktop builds are in beta, and built-in on-device STT requires Apple Silicon. For local-only Mac setup, use the [offline Mac transcription guide](/blog/offline-meeting-transcription-mac/). For how local apps differ on data paths, see [local AI meeting notes](/blog/local-ai-meeting-notes/). For Linux's self-hosted STT path, see the [Linux offline notetaker guide](/blog/linux-offline-ai-meeting-notetaker/).
+
+<span id="bring-your-own-openai-or-anthropic-key" />
+
+## How do you bring your own OpenAI or Anthropic API key for meeting summaries so there is no per-seat markup?
+
+**Put the key in Anarlog's Intelligence settings. Anarlog Free does not add a per-seat AI surcharge for that path; you pay the provider's own API rates.** Hosted Anarlog Cloud summaries are a Pro feature. BYOK summaries are not.
+
+Open **Settings → Intelligence → Configure Providers**, then:
+
+1. Open **OpenAI** or **Anthropic**.
+2. Paste the API key and press Return to save. The Base URL field shows the catalog default (`https://api.openai.com/v1` or `https://api.anthropic.com/v1`).
+3. Under **Model being used**, select that provider and a model the provider lists.
+4. Leave **Settings → Transcription** on a different provider if audio should not follow the LLM key.
+
+Anarlog sends Intelligence requests directly from the desktop app to the configured base URL. Keys are stored in the OS credential store, not in `app.db`, and they do not [sync](https://docs.anarlog.so/sync#what-cloud-sync-replicates) to other devices. Configure each computer separately.
+
+This is the API path, not a ChatGPT or Claude consumer subscription. Anarlog also offers **Connect** for Claude, ChatGPT, Grok, GitHub Copilot, and Kimi Code subscriptions. Those use the subscription account, not an API key you generated in the provider console, and they still send meeting text to that vendor.
+
+**Cost:** [Anarlog Pricing](/pricing/) keeps local and BYOK workflows on Free. Pro is $14/person/month or $140/person/year for managed cloud AI, encrypted CloudSync, sharing, and related hosted features. Provider usage is billed by the provider. Anarlog does not publish a live third-party price table because those rates change; compare current [OpenAI API pricing](https://developers.openai.com/api/docs/pricing) and [Claude API pricing](https://platform.claude.com/docs/en/about-claude/pricing) for the model you select. The in-app **Available models** and **API setup** links on each provider card point at the same class of pages.
+
+**Retention is not "no markup equals ZDR."** Standard OpenAI API usage retains abuse-monitoring logs for up to 30 days unless you are approved for Zero Data Retention or Modified Abuse Monitoring, per [OpenAI's data controls](https://developers.openai.com/api/docs/guides/your-data). Anthropic's commercial API deletes standard inputs and outputs on the backend within 30 days except for storage-dependent features, policy enforcement, legal holds, or a separate ZDR arrangement, per [Anthropic's commercial retention article](https://privacy.claude.com/en/articles/7996866-how-long-do-you-store-my-organization-s-data) and [API retention docs](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention). Adding a key does not enroll ZDR. See the provider table below, and the longer [ChatGPT](/blog/chatgpt-data-retention-policy/) and [Anthropic](/blog/anthropic-data-retention-policy/) guides.
+
+<span id="offline-apple-silicon-ollama-lm-studio" />
+
+## Can you transcribe Apple Silicon calls offline with Ollama or LM Studio for summaries?
+
+**Yes, on a supported Apple Silicon Mac, if you prepare a local speech model and a local Intelligence model independently, then test while disconnected.** Local summaries do not make transcription local. Local transcription does not make summaries local.
+
+<Image src="anarlog/blog/library/products/anarlog/desktop/2026-09-22-mac-local-transcription-settings.png" alt="Anarlog Transcription settings showing local Parakeet Batch and Streaming models" width={900} height={611} />
+
+<Image src="anarlog/blog/library/products/anarlog/desktop/2026-09-22-mac-local-intelligence.png" alt="Anarlog Intelligence settings with Ollama selected" width={900} height={611} />
+
+Built-in on-device transcription in Anarlog currently requires Apple Silicon:
+
+| Transcription | When it runs | Requirements |
+| --- | --- | --- |
+| Soniqo Parakeet Streaming | During the meeting | Apple Silicon; live transcription for 25 European languages |
+| Soniqo Parakeet Batch | After recording | Apple Silicon; speaker-labeled transcription for those languages |
+| Apple Speech | During the meeting | macOS 26 with a supported language added in System Settings |
+| On-device file | After recording | Apple Silicon and a whisper.cpp `.bin` you select. transcribe.cpp `.gguf` files are not supported yet |
+
+Windows, Linux, and Intel Macs do not get those built-in speech models. On those systems, point Transcription at a Deepgram-compatible local server, a BYOK STT provider, or Anarlog Cloud (Pro). Linux details are in the [Linux offline guide](/blog/linux-offline-ai-meeting-notetaker/).
+
+For summaries that stay on the machine:
+
+1. Install [Ollama](https://ollama.com/download) or [LM Studio](https://lmstudio.ai/download) and download a model while online.
+2. Start the local server. Ollama defaults to `http://127.0.0.1:11434/v1`. LM Studio defaults to port `1234` and needs CORS enabled.
+3. Open **Settings → Intelligence → Configure Providers → Ollama** or **LM Studio**, then select the model under **Model being used**.
+4. Unsloth is another local option (local server on port `8888` and an `sk-unsloth-` key). Apple Intelligence is experimental and text-only on eligible Macs running macOS 26 or later.
+
+Then follow the [offline checklist](https://docs.anarlog.so/offline): disconnect, create a **new** recording, and confirm capture, transcript, and summary separately. An Ollama or LM Studio server on another machine is still a network path, even if you own that machine.
+
+Chat web search is a separate hosted path. [Models and providers](https://docs.anarlog.so/models-and-providers) notes that web search sends the query to Anarlog's research endpoint (currently Exa) even when both selected models are local.
+
+<span id="how-to-set-up-byok-in-anarlog" />
+
+## How do you set up BYOK in Anarlog, including Azure OpenAI, Mistral, Deepgram, and managed_settings.json?
+
+**Configure Transcription and Intelligence as two settings, enter keys or local endpoints, then select each under Model being used.** IT can pin a subset of those choices with `managed_settings.json`. The steps below match the shipping desktop catalogs in `apps/desktop-gpui/src/product/provider_catalog.rs` and [Transcription and AI](https://docs.anarlog.so/ai-setup).
+
+### 1. Separate the two settings
+
+Open **Settings → Transcription** and **Settings → Intelligence**. Changing one does not change the other. Mix them on purpose: on-device STT with a hosted LLM, Deepgram STT with a local LLM, or both local.
+
+<Image src="anarlog/blog/library/products/anarlog/desktop/2026-09-23-settings-transcription-dropdown.png" alt="Anarlog Settings, Transcription, with the model dropdown open" width={900} height={611} />
+
+<Image src="anarlog/blog/library/products/anarlog/desktop/2026-09-23-settings-intelligence-mistral.png" alt="Anarlog Settings, Intelligence, with Mistral selected and an API key field" width={900} height={611} />
+
+### 2. Add a hosted STT key when audio may leave the device
+
+Open **Settings → Transcription → Configure Providers**. Dedicated STT cards include Deepgram, OpenAI, Mistral, Azure AI Speech, Gladia, Speechmatics, and others in the catalog. For Deepgram:
+
+1. Open **Deepgram**, paste the API key, and save.
+2. Optionally replace the Base URL. The catalog default is `https://api.deepgram.com/v1` (no residency guarantee). For EU processing enter `https://api.eu.deepgram.com/v1`. For US processing enter `https://api.us.deepgram.com/v1`. Anarlog appends `/listen` to the value you save, so keep `/v1` and do not paste the host-only URLs from Deepgram's SDK examples. Deepgram's [regional endpoints](https://developers.deepgram.com/reference/regional-endpoints) page names those hosts (without the path) and documents that regional requests fail rather than fall back.
+3. Select the model under **Model being used** (current Deepgram choices include `nova-3-general`, `nova-3-medical`, and Flux models).
+
+Anarlog's Deepgram listen and batch adapters send `mip_opt_out=true`. Deepgram's [Your Data](https://developers.deepgram.com/trust-security/your-data) page says opted-out speech-to-text audio and transcripts are retained only for the duration needed to process the request. Request metadata and usage logs remain retrievable for 90 days and do not contain audio or transcripts. Deepgram's default without opt-out is the Model Improvement Program.
+
+**Custom** (and Deepgram **Advanced** base URL) can point at a Deepgram-compatible server on this computer or your network. Anarlog accepts `http://` on loopback and private-network addresses for that case. A public endpoint that sends an API key still requires `https://`.
+
+Azure AI Speech is after-recording and needs your Azure Speech endpoint plus key. Speechmatics defaults to `https://eu1.asr.api.speechmatics.com/v2`. Mistral STT defaults to `https://api.mistral.ai/v1` with `voxtral-mini-2602`.
+
+### 3. Add a hosted LLM key or a corporate gateway
+
+Open **Settings → Intelligence → Configure Providers**.
+
+- **OpenAI / Anthropic / Google Gemini / OpenRouter / Mistral:** paste the API key. For Mistral, change Base URL to `https://api.eu.mistral.ai/v1` when you need [regional EU inference](https://docs.mistral.ai/inference/regional-inference). The catalog default `https://api.mistral.ai/v1` is global and carries no specific inference-location commitment.
+- **Azure OpenAI:** this card requires a Base URL. Enter the Azure resource endpoint and API key, then use the deployment name your resource exposes. Azure OpenAI is not selected by entering an OpenAI platform key.
+- **Custom:** enter the OpenAI-compatible Base URL for an internal gateway such as [LiteLLM Proxy](https://docs.litellm.ai/docs/proxy/user_keys) or [Bifrost](https://docs.getbifrost.ai/quickstart/gateway/integrations), plus the gateway key if it requires one. Point this at an endpoint your security team already contracts for, not at a random public proxy.
+
+### 4. Pin policy for IT with managed_settings.json
+
+Deploy `managed_settings.json` next to `app.db`. Anarlog writes those keys into settings and locks them with database triggers. A malformed file refuses startup instead of falling back. Full schema: [Managed deployment and MDM](https://docs.anarlog.so/enterprise/managed-deployment).
+
+Default Stable paths:
+
+| Platform | File |
+| --- | --- |
+| macOS | `~/Library/Application Support/anarlog/managed_settings.json` |
+| Windows | `%APPDATA%\anarlog\managed_settings.json` |
+| Linux | `~/.local/share/anarlog/managed_settings.json` |
+
+Upgraded installs may still keep `app.db` under a legacy `hyprnote/` or `com.hyprnote.stable/` directory. Put the policy in the directory that actually contains `app.db`.
+
+`current_llm_provider` can be pinned to `""`, `custom`, `ollama`, `lmstudio`, `unsloth`, `apple_foundation`, `mistral`, `azure_openai`, or `azure_ai`. `current_stt_provider` can be pinned to `custom`, `soniqo`, `apple_speech`, `local_file`, `mistral`, `gladia`, `speechmatics`, `azure_speech`, or `nvidia`. **OpenAI, Anthropic, and Deepgram are not pin-able provider IDs in managed policy.** To force those vendors through a gateway, pin `custom` and lock `ai_provider:llm:custom` / `ai_provider:stt:custom` to an `https://` URL. `api_key` in the policy file must be `""`; plaintext secrets are rejected. Users or your secret tooling still put keys in the OS credential store.
+
+EU-oriented example (Mistral endpoints plus zero Fastrepl meeting content while signed out). Replace the base URLs with `https://api.eu.mistral.ai/v1` if that is the endpoint your Organization approved:
+
+```json
+{
+  "schema_version": 1,
+  "settings": {
+    "telemetry_consent": false,
+    "crash_reporting_consent": false,
+    "cloud_sync_enabled": false,
+    "intelligence_disabled": false,
+    "audio_retention": "none",
+    "save_recordings": false,
+    "current_stt_provider": "mistral",
+    "current_stt_model": "voxtral-mini-2602",
+    "ai_provider:stt:mistral": {
+      "type": "stt",
+      "base_url": "https://api.mistral.ai/v1",
+      "api_key": ""
+    },
+    "current_llm_provider": "mistral",
+    "current_llm_model": "mistral-large-latest",
+    "ai_provider:llm:mistral": {
+      "type": "llm",
+      "base_url": "https://api.mistral.ai/v1",
+      "api_key": ""
+    }
+  }
+}
+```
+
+`"audio_retention": "none"` requires a live-streaming STT model. It is rejected with batch-only `azure_speech`, `speechmatics`, `local_file`, or `soniqo-parakeet-batch`. Policies that use these EU/local keys need desktop `2.0.4` or later.
+
+Native macOS `.plist` and Windows Registry GPO ingestion are forthcoming. Additional managed keys, including centrally enforced recording-disclosure defaults, are planned.
+
+<span id="zdr-eu-residency-cloud-act" />
+
+## How do Azure OpenAI, Mistral, and Deepgram handle ZDR, EU residency, and US CLOUD Act exposure?
+
+**Zero data retention, EU processing, and US legal jurisdiction are three different controls.** A regional endpoint does not enroll ZDR. ZDR does not move inference to the EU. An EU data zone inside a US-parent cloud does not remove [18 U.S.C. section 2713](https://www.law.cornell.edu/uscode/text/18/2713) (CLOUD Act) obligations for a provider subject to US jurisdiction: it must disclose records in its possession, custody, or control whether or not they sit outside the United States.
+
+| Provider | Default API retention / training (check your contract) | ZDR or opt-out | EU processing option | US parent / CLOUD Act exposure |
+| --- | --- | --- | --- | --- |
+| **OpenAI API** | Abuse-monitoring logs up to 30 days; API data is not used for training by default ([data controls](https://developers.openai.com/api/docs/guides/your-data)) | Approved Zero Data Retention or Modified Abuse Monitoring. ZDR forces `store=false` on Chat Completions and Responses. Ineligible endpoints can still store application state | OpenAI documents [data residency](https://developers.openai.com/api/docs/guides/data-residency) for eligible customers. Confirm product and region coverage rather than assuming every request is regional | US-headquartered provider |
+| **Anthropic API** | Standard inputs/outputs deleted on the backend within 30 days, with listed exceptions ([commercial retention](https://privacy.claude.com/en/articles/7996866-how-long-do-you-store-my-organization-s-data)) | Legacy ZDR and newer Enterprise Frontier Safeguards arrangements are organization-level and requested through Anthropic. Covered Models can require 30-day retention; check the [current API retention page](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention) | Not a substitute for reading Anthropic's current regional and commercial terms for your Organization | US-headquartered provider |
+| **Azure OpenAI** | Depends on deployment type, enabled feature stores, and monitoring configuration ([privacy docs](https://learn.microsoft.com/en-us/azure/foundry/responsible-ai/openai/data-privacy)) | Modified abuse monitoring is an approval, not a default. It is not a blanket "full ZDR" overlay on every Azure feature | **Data Zone** deployments process prompts and responses inside the specified zone (EU zone follows the Azure EU Data Boundary, which can include EFTA locations). **Global** types may process in any Azure region ([deployment types](https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/deployment-types)) | Microsoft is a US-headquartered provider. EU processing location does not by itself neutralize CLOUD Act exposure. See the [GDPR notetaker guide](/blog/gdpr-compliant-ai-notetaker/) |
+| **Mistral API** | Privacy policy describes 30 rolling days of API input/output retention for abuse monitoring unless ZDR is on, with exceptions. Studio training opt-out is a separate Admin control ([Mistral retention guide](/blog/mistral-data-retention-policy/)) | [ZDR](https://docs.mistral.ai/admin/monitor-comply/zero-data-retention) is available on request for pay-as-you-go, supported stateless endpoints (including chat completions and audio transcriptions). Labs/Public Preview models and stateful products are excluded ([Help Center](https://help.mistral.ai/en/articles/347612-can-i-activate-zero-data-retention-zdr)) | `api.eu.mistral.ai` for EU/EFTA inference at 1.1x list token pricing. Control-plane data (account, keys, billing) is not made regional ([regional inference](https://docs.mistral.ai/inference/regional-inference)) | Mistral is France-headquartered. Confirm subprocessors and the [DPA](https://legal.mistral.ai/terms/data-processing-addendum/) for your use. Headquarters is not a processing guarantee |
+| **Deepgram** | Default is Model Improvement Program retention of audio and transcripts ([Your Data](https://developers.deepgram.com/trust-security/your-data)) | Per-request `mip_opt_out=true` (Anarlog's Deepgram adapter sends this). Not the same product as OpenAI/Anthropic approved ZDR | `api.eu.deepgram.com` keeps STT processing in the EU; requests fail rather than fall back ([regional endpoints](https://developers.deepgram.com/reference/regional-endpoints)). MIP work on retained (not opted-out) data can leave the region | US-headquartered provider |
+
+Anarlog Cloud, when you use it, is US-hosted. Fastrepl does not offer a certified EU cloud SKU today ([security](https://anarlog.so/security/), [enterprise](https://anarlog.so/enterprise/)). BYOK and local models are how you keep Fastrepl out of the meeting-content path for AI. Stay signed out if even auth-token refresh against US account servers is out of policy, lock `cloud_sync_enabled`, `telemetry_consent`, and `crash_reporting_consent` to `false`, and treat note sharing and Cloud API & Connectors as separate, server-readable features.
+
+<span id="what-byok-does-not-solve" />
+
+## What does BYOK not solve, and what does Anarlog not offer?
+
+BYOK moves the AI contract. It does not make the rest of the product disappear, and it does not make Anarlog a compliance certification.
+
+**What BYOK does not solve**
+
+- **A hosted provider still receives content.** Your OpenAI, Anthropic, Azure, Mistral, or Deepgram key sends audio or text to that provider. Local SQLite storage does not undo that hop.
+- **ZDR is not automatic.** Standard API keys keep abuse-monitoring or MIP defaults until the provider approves ZDR, you set `mip_opt_out`, or you pick a local model.
+- **EU residency is not CLOUD Act immunity** for a US-parent provider. Compare the statute with your DPA rather than treating a Frankfurt or Sweden region label as a legal firewall.
+- **Recording law still applies.** Bot-free capture does not replace participant notice or a lawful basis. That is on you and your counsel ([Is AI notetaking legal?](/blog/is-ai-notetaking-legal/)).
+- **Other Anarlog features have other destinations.** CloudSync, sharing, Cloud API & Connectors, calendars, chat web search, crash reporting, and product analytics are independent of the BYOK toggle.
+- **Keys do not roam.** BYOK credentials stay on the computer where you saved them. Mobile and a second laptop need their own configuration.
+- **IT pinning is a subset of the catalog.** `managed_settings.json` cannot lock `current_llm_provider` to `openai` or `anthropic`, or `current_stt_provider` to `deepgram`. Use `custom` plus a gateway URL, or a pin-able provider such as `mistral` or `azure_openai`.
+
+**What Anarlog does not offer today**
+
+- No SOC 2, ISO 27001, or HIPAA certification claims for Anarlog or Fastrepl. The [security page](https://anarlog.so/security/) states that directly.
+- No certified EU Anarlog Cloud SKU. Hosted Fastrepl services run in the United States.
+- No shipped self-hosted E2EE CloudSync or auth backend. That work is forthcoming on the enterprise page.
+- Customer-hosted capture (Compose / Helm) is an early-partner evaluation, not a community Docker product you can install from this guide.
+- No built-in on-device STT on Linux or Windows. Those platforms are beta; use a Deepgram-compatible local server, BYOK, or Pro Cloud.
+- Native Amazon Bedrock STT endpoints are not supported. Bedrock transcription in Anarlog is through an OpenAI-compatible gateway that exposes `/audio/transcriptions`.
+- No Google Drive export. Current account integrations are Slack, Notion, and Linear.
+- Markdown is not the canonical store. Export it when you need a portable file.
+
+If the requirement is "no third party ever sees meeting audio or text," skip BYOK and run on-device STT plus a local LLM, signed out, with managed policy locking cloud features off. If the requirement is "frontier models under our DPA, billed at provider rates, with the notetaker out of the AI markup," BYOK is the path.
+
+[Download Anarlog](/download/) and configure Transcription and Intelligence against the providers your security team already approved.
+
+<CtaCard
+  href="/download/"
+  title="Use your own LLM and STT keys, or keep both local"
+  description="Anarlog Free includes BYOK and local models. Canonical notes stay in SQLite on your machine."
+  cta="Download Anarlog"
+/>
