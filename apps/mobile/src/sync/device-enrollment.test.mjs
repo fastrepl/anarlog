@@ -205,3 +205,53 @@ test("reviewing a listed device never seals before the user approves", async () 
     ["devices", "approval", "devices"],
   );
 });
+
+test("reviewing keeps waiting for the code through a failed listing", async () => {
+  let listings = 0;
+  const fetcher = async (url) => {
+    if (new URL(url).pathname.endsWith("/approval")) {
+      return new Response(null, { status: 204 });
+    }
+    listings += 1;
+    if (listings === 1) return new Response(null, { status: 503 });
+    if (listings === 2) throw new TypeError("Network request failed");
+    return Response.json({
+      pendingDevices: [
+        {
+          requestId,
+          deviceFingerprint: "desktop-1",
+          deviceName: "John's MacBook Pro",
+          platform: "macos",
+          publicKey: input.publicKey,
+          commitment: input.commitment,
+          approverPublicKey: "P".repeat(43),
+          revealedNonce: "R".repeat(43),
+          createdAt: "2026-12-04T03:00:00Z",
+          status: "pending",
+        },
+      ],
+    });
+  };
+
+  const code = await reviewPendingDevice({
+    ...input,
+    device: {
+      requestId,
+      deviceFingerprint: "desktop-1",
+      deviceName: "John's MacBook Pro",
+      platform: "macos",
+      publicKey: input.publicKey,
+      commitment: input.commitment,
+      approverPublicKey: null,
+      revealedNonce: null,
+      createdAt: "2026-12-04T03:00:00Z",
+    },
+    approverPublicKey: "P".repeat(43),
+    deriveCode: (revealedNonce) => `code:${revealedNonce}`,
+    signal: new AbortController().signal,
+    intervalMs: 0,
+    fetcher,
+  });
+
+  assert.equal(code, `code:${"R".repeat(43)}`);
+});

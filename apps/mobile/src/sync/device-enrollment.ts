@@ -474,9 +474,26 @@ export async function reviewPendingDevice({
         { once: true },
       );
     });
-    const current = (
-      await listPendingDevices({ apiUrl, accessToken, signal, fetcher })
-    ).find(({ requestId }) => requestId === device.requestId);
+    let pendingDevices: PendingDevice[];
+    try {
+      pendingDevices = await listPendingDevices({
+        apiUrl,
+        accessToken,
+        signal,
+        fetcher,
+      });
+    } catch (error) {
+      if (
+        error instanceof DeviceEnrollmentError &&
+        error.code === "unavailable"
+      ) {
+        continue;
+      }
+      throw error;
+    }
+    const current = pendingDevices.find(
+      ({ requestId }) => requestId === device.requestId,
+    );
     if (
       !current ||
       current.publicKey !== device.publicKey ||
