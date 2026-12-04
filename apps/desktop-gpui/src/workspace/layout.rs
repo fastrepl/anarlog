@@ -415,8 +415,17 @@ impl Render for WorkspaceView {
                     )
                 })
             })
-            .child(surface)
-            .children(crate::chat::right_panel(&self.chat, window, cx))
+            // Outside the row gap, so the chat panel's border is the only line between it and
+            // the note.
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .flex()
+                    .child(surface)
+                    .children(crate::chat::right_panel(&self.chat, window, cx)),
+            )
             .when(!self.sidebar.expanded, |view| {
                 view.child(self.collapsed_sidebar_chrome(window, cx))
             })
