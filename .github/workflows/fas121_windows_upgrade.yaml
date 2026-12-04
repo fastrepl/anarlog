@@ -1,0 +1,78 @@
+# Throwaway FAS-121 check: upgrade real 1.4.36 and 2.0.7 installs to the fixed NSIS installer. Not for merge.
+name: FAS-121 Windows upgrade check
+
+on:
+  push:
+    branches:
+      - test/fas121-windows-upgrade
+
+permissions:
+  contents: read
+
+jobs:
+  upgrade:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install NSIS
+        shell: pwsh
+        run: |
+          choco install nsis --no-progress -y
+          $makensis = @(
+            "C:\Program Files (x86)\NSIS\makensis.exe",
+            "C:\Program Files\NSIS\makensis.exe"
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $makensis) { throw "makensis.exe not found" }
+          "MAKENSIS=$makensis" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          & $makensis /VERSION
+      - name: Download the 1.4.36 and 2.0.7 installers
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force installers | Out-Null
+          gh release download desktop_v1.4.36 --repo fastrepl/anarlog -p anarlog-windows-x86_64-setup.exe -D installers
+          if ($LASTEXITCODE -ne 0) { throw "Could not download 1.4.36" }
+          Move-Item installers/anarlog-windows-x86_64-setup.exe installers/anarlog-1.4.36-setup.exe
+          Invoke-WebRequest -Uri https://cdn.crabnebula.app/asset/01M8Y2NSB0PRDW288N3XQE4T9J -OutFile installers/anarlog-2.0.7-setup.exe
+          $expected = @{
+            "anarlog-1.4.36-setup.exe" = "db33a478f28fe3699460765b11df4925e5b7f5d6d7566bbcef8e7460d853c60e"
+            "anarlog-2.0.7-setup.exe" = "f75914fb03db228ee0681fa2c15b2c0a9ef5f47488c03991c4693436f4fce0ed"
+          }
+          foreach ($name in $expected.Keys) {
+            $hash = (Get-FileHash -Algorithm SHA256 "installers/$name").Hash.ToLowerInvariant()
+            if ($hash -ne $expected[$name]) { throw "$name hash $hash does not match" }
+            $signature = Get-AuthenticodeSignature "installers/$name"
+            Write-Host "$name sha256=$hash authenticode=$($signature.Status) signer=$($signature.SignerCertificate.Subject)"
+          }
+      - name: Build the fixed installer around the 2.0.7 binaries
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          7z x installers/anarlog-2.0.7-setup.exe -opayload anarlog.exe anarlog-cli.exe -y | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "Could not extract the 2.0.7 payload" }
+          Copy-Item payload/anarlog-cli.exe apps/desktop-gpui/packaging/resources/cli/anarlog-cli-x86_64-pc-windows-msvc.exe
+          python apps/desktop-gpui/packaging/bundle.py bundle `
+            --channel stable `
+            --target x86_64-pc-windows-msvc `
+            --version 2.0.8 `
+            --binary payload/anarlog.exe `
+            --bundles nsis `
+            --no-sign
+          if ($LASTEXITCODE -ne 0) { throw "bundle.py failed" }
+          $built = @(Get-ChildItem apps/desktop-gpui/target/packaging.noindex/x86_64-pc-windows-msvc/release/bundle/nsis -Filter "*-setup.exe")
+          if ($built.Count -ne 1) { throw "Expected one installer, found $($built.Count)" }
+          Copy-Item $built[0].FullName installers/anarlog-fixed-setup.exe
+      - name: Upgrade and uninstall scenarios
+        shell: pwsh
+        run: ./.github/fas121/upgrade-check.ps1 -Installers installers
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fas121-evidence
+          path: ${{ runner.temp }}/fas121
+          if-no-files-found: warn
