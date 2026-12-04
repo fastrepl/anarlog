@@ -2942,11 +2942,40 @@ async fn approving_seals_with_the_sent_approver_key_to_the_listed_key_only_after
 
 /// A device waiting for another device's approval. Registering answers with `response`,
 /// which starts as the pending request offered to `approver`; the first refresh registers.
+/// The waiting device's keychain, which refuses writes while `locked` is set.
+#[derive(Default)]
+struct Keychain {
+    store: MemoryStore,
+    locked: std::sync::atomic::AtomicBool,
+}
+
+impl SecureStore for Keychain {
+    fn read(
+        &self,
+        key: String,
+    ) -> BoxFuture<'static, desktop_runtime::Result<Option<Zeroizing<String>>>> {
+        self.store.read(key)
+    }
+    fn write(
+        &self,
+        key: String,
+        value: Zeroizing<String>,
+    ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+        if self.locked.load(std::sync::atomic::Ordering::SeqCst) {
+            return Box::pin(async { Err(ServiceError::Failed("Keychain is locked".into())) });
+        }
+        self.store.write(key, value)
+    }
+    fn remove(&self, key: String) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+        self.store.remove(key)
+    }
+}
+
 struct WaitingDevice {
     _directory: tempfile::TempDir,
     runtime: RuntimeHandle,
     server: MockServer,
-    store: Arc<MemoryStore>,
+    store: Arc<Keychain>,
     cloud: CloudServices,
     key: anlg_e2ee::DeviceEnrollmentKey,
     id: String,
@@ -2962,7 +2991,7 @@ impl WaitingDevice {
         })
         .unwrap();
         ready.receive().await.unwrap();
-        let store = Arc::new(MemoryStore::default());
+        let store = Arc::new(Keychain::default());
         let cloud = fixture_cloud(&runtime, &server, store.clone()).await;
         let key = anlg_e2ee::DeviceEnrollmentKey::generate().unwrap();
         store
@@ -3204,6 +3233,39 @@ async fn waiting_device_never_opens_a_package_that_arrives_after_cancel() {
     });
     polled.unwrap();
     device.cloud.poll_enrollment().await.unwrap();
+
+    assert_eq!(device.saved_recovery().await, None);
+    assert!(received(&device.server, "/consume").await.is_empty());
+    assert_eq!(
+        device.state().await.block,
+        Some(SyncBlock::ApprovalCancelled)
+    );
+    device.runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn cancel_stops_a_waiting_device_whose_recovery_key_could_not_be_saved() {
+    use super::calls::{CloudCalls, SyncBlock, SyncCommand};
+    let approver = anlg_e2ee::DeviceEnrollmentApprover::generate().unwrap();
+    let device = WaitingDevice::new(Some(approver.public_key())).await;
+    let shown = device.state().await.approval.unwrap();
+    device
+        .cloud
+        .sync(SyncCommand::ConfirmCode(shown.code.to_string()))
+        .await
+        .unwrap();
+    device.seal(&approver.public_key(), &approver);
+    device
+        .store
+        .locked
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+
+    assert!(device.cloud.poll_enrollment().await.is_err());
+    device
+        .cloud
+        .sync(SyncCommand::CancelApproval)
+        .await
+        .unwrap();
 
     assert_eq!(device.saved_recovery().await, None);
     assert!(received(&device.server, "/consume").await.is_empty());

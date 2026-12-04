@@ -2034,7 +2034,13 @@ impl Sync {
             });
             return Err(failure(APPROVAL_INTERRUPTED));
         };
-        self.save_recovery(&core.auth, owner, &recovery).await?;
+        if let Err(error) = self.save_recovery(&core.auth, owner, &recovery).await {
+            // Nothing was saved, so cancelling can still stop this attempt.
+            self.attempt(owner, &commitment, |enrollment| {
+                enrollment.finishing = false
+            });
+            return Err(error);
+        }
         core.api(
             lease,
             Method::POST,
