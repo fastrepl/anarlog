@@ -30,7 +30,7 @@ select is((select allowed from public.claim_sync_device(tests.get_supabase_uid('
   'Pro can claim a sixth device without hitting a limit');
 select results_eq(
   format(
-    $$select allowed, device_count from public.register_e2ee_device_enrollment(%L, 'pro-device-7', 'Phone', %L)$$,
+    $$select allowed, device_count from public.register_e2ee_device_enrollment(%L, 'pro-device-7', 'Phone', 'ios', %L, rpad('K', 43, 'K'), rpad('T', 43, 'T'))$$,
     tests.get_supabase_uid('device_pro'),
     rpad('A', 43, 'A')
   ),
@@ -82,7 +82,7 @@ select is((select allowed from public.claim_sync_device(tests.get_supabase_uid('
   'A Team cancellation does not disconnect existing devices');
 select is((select allowed from public.claim_sync_device(tests.get_supabase_uid('device_team'), 'team-device-7')), true,
   'An account can still add another device without a slot cap');
-select is((select allowed from public.register_e2ee_device_enrollment(tests.get_supabase_uid('device_team'), 'team-device-8', 'Phone', rpad('B', 43, 'B'), 'team-device-1')), true,
+select is((select allowed from public.register_e2ee_device_enrollment(tests.get_supabase_uid('device_team'), 'team-device-8', 'Phone', 'ios', rpad('B', 43, 'B'), rpad('K', 43, 'K'), rpad('T', 43, 'T'), 'team-device-1')), true,
   'Explicit device replacement during enrollment remains supported');
 reset role;
 select is(private.sync_device_slot_count(tests.get_supabase_uid('device_team')), 7::bigint,
