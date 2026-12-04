@@ -32,6 +32,8 @@ const mocks = {
       if (f.providerError) throw f.providerError;
       return f.providers[kind];
     }`,
+  "react-native": `export const Platform = { OS: "ios" };`,
+  "../../modules/speech-transcriber": `export default { isAvailable: () => globalThis.aiConsentFixture.onDeviceAvailable === true };`,
   "@/lib/error-reporting": `export function captureOperationalError(error, context) {
     globalThis.aiConsentFixture.operationalErrors.push({ error, context });
   }`,
@@ -360,6 +362,63 @@ test("free accounts record locally when Anarlog Cloud is their transcription pro
   );
   await resolveAiConsentPrompt("allowed");
   assert.deepEqual(await ownProvider, {
+    start: true,
+    localOnly: false,
+    skipAutoSummary: false,
+  });
+});
+
+test("on-device transcription sends nothing to an AI provider, so it never asks for consent", async () => {
+  fixture.providers.stt = {
+    provider: "apple_speech",
+    baseUrl: "",
+    model: "apple-speech",
+  };
+  const decision = await requestAiDataSharingConsent({
+    accountId: "account-a",
+    kinds: ["stt"],
+    entryPoint: "recording",
+    hasPro: true,
+    bypass: false,
+  });
+  assert.equal(decision, "allowed");
+  assert.equal(getAiConsentPrompt(), null);
+});
+
+test("On device recordings transcribe after Stop instead of recording locally, and summaries still ask first", async (t) => {
+  fixture.onDeviceAvailable = true;
+  t.after(() => {
+    fixture.onDeviceAvailable = false;
+  });
+  assert.deepEqual(
+    await resolveRecordingStart({
+      mode: "prompt",
+      accountId: "account-a",
+      hasPro: false,
+      bypass: false,
+    }),
+    { start: true, localOnly: false, skipAutoSummary: false },
+  );
+  assert.equal(getAiConsentPrompt(), null);
+
+  fixture.providers.stt = {
+    provider: "apple_speech",
+    baseUrl: "",
+    model: "apple-speech",
+  };
+  const withSummaries = resolveRecordingStart({
+    mode: "prompt",
+    accountId: "account-a",
+    hasPro: true,
+    bypass: false,
+  });
+  await new Promise(setImmediate);
+  assert.deepEqual(
+    getAiConsentPrompt()?.recipients.map((item) => item.key),
+    ["llm:anarlog"],
+  );
+  await resolveAiConsentPrompt("allowed");
+  assert.deepEqual(await withSummaries, {
     start: true,
     localOnly: false,
     skipAutoSummary: false,
