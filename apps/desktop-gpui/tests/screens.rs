@@ -116,6 +116,10 @@ fn main() {
         zoom(&mut cx, window, &out);
         return;
     }
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("processing-choice") {
+        processing_choice(&mut cx, window, &runtime, &out);
+        return;
+    }
     if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("device-approval") {
         device_approval(&mut cx, window, &out);
         return;
@@ -1319,6 +1323,76 @@ fn polish(
     open(cx, window, Route::Session(SessionId("s-sync".into())));
     draw(cx);
     capture(cx, window, out, "timeline-reveal");
+}
+
+/// FAS-78: a Pro trial starting on an account whose sign-in page saw an EU IP country. After
+/// the trial-started dialog, the account picks where meetings are processed; the second
+/// choice is this device on Apple Silicon and the user's own provider elsewhere, and it
+/// opens Settings › Transcription.
+fn processing_choice(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<ApplicationView>,
+    runtime: &RuntimeHandle,
+    out: &std::path::Path,
+) {
+    use desktop_gpui::product::{
+        account::{self, Account, Claims, User},
+        processing,
+    };
+    let user = "4d1e7b2a-9c3f-4a8e-b6d5-2f0e1c9a7b31";
+    futures::executor::block_on(processing::pin_sign_in(runtime, user, Some("DE"))).unwrap();
+    let now = account::now();
+    cx.update(|cx| {
+        account::set(
+            Account {
+                user: Some(User {
+                    id: user.into(),
+                    email: Some("lena@example.eu".into()),
+                    created_at: None,
+                }),
+                claims: Some(Claims {
+                    subscription_status: Some("trialing".into()),
+                    trial_end: Some(now + 7 * 86_400 - 60),
+                    has_payment_method: Some(false),
+                    ..Claims::default()
+                }),
+                workspaces: Some(vec![].into()),
+                trial_eligible: false,
+                devices: None,
+            },
+            cx,
+        )
+    });
+    for _ in 0..400 {
+        settle(cx);
+        if cx.update(|cx| {
+            cx.try_global::<processing::Ask>()
+                .is_some_and(|ask| ask.0.is_some())
+        }) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    capture(cx, window, out, "processing-trial-started");
+    click(cx, window, 455., 371.);
+    capture(cx, window, out, "processing-choice");
+    // Keyboard only: Tab twice reaches the second choice and Enter picks it.
+    type_text(cx, window, &["tab", "tab"]);
+    capture(cx, window, out, "processing-choice-keyboard");
+    let enter = gpui::Keystroke::parse("enter").unwrap();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.draw(cx).clear(cx);
+        window.dispatch_keystroke(enter.clone(), cx);
+        window.dispatch_event(
+            gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke: enter }),
+            cx,
+        );
+    })
+    .unwrap();
+    settle(cx);
+    // "Not now" on the payment reminder that follows a 7-day trial.
+    click(cx, window, 383., 371.);
+    capture(cx, window, out, "processing-choice-settings");
 }
 
 struct Apps(Vec<&'static str>);
