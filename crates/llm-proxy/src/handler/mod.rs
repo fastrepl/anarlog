@@ -220,13 +220,12 @@ pub(crate) struct AppState {
 }
 
 fn make_state(config: LlmProxyConfig) -> AppState {
-    AppState {
-        config,
-        client: Client::builder()
-            .user_agent(ANARLOG_USER_AGENT)
-            .build()
-            .expect("valid Anarlog user agent"),
-    }
+    let client = Client::builder()
+        .user_agent(ANARLOG_USER_AGENT)
+        .read_timeout(config.timeout)
+        .build()
+        .expect("valid Anarlog user agent");
+    AppState { config, client }
 }
 
 pub fn router(config: LlmProxyConfig) -> Router {

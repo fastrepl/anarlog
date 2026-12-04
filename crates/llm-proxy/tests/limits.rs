@@ -1,14 +1,18 @@
 #[allow(dead_code)]
 mod common;
 
+use std::io::{Read, Write};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::Extension;
 use axum::http::StatusCode;
 use common::harness::*;
 use futures_util::StreamExt;
+use llm_proxy::provider::OpenRouterProvider;
 use llm_proxy::{
-    LlmAccount, LlmPlan, MAX_CONCURRENT_COMPLETIONS, MAX_OUTPUT_TOKENS, SpendLedger, router,
+    LlmAccount, LlmPlan, LlmProxyConfig, MAX_CONCURRENT_COMPLETIONS, MAX_OUTPUT_TOKENS,
+    SpendLedger, router,
 };
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -330,4 +334,52 @@ async fn accounts_run_a_bounded_number_of_completions_at_once() {
     assert!(user_1.contains(&StatusCode::TOO_MANY_REQUESTS));
     assert_eq!(user_2, [StatusCode::OK]);
     assert_eq!(send("user-1").await.unwrap().status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn stalled_upstream_streams_end_and_settle() {
+    let frame = r#"data: {"id":"gen-stalled","model":"openai/gpt-4.1-nano","choices":[{"index":0,"delta":{"content":"ok"}}],"usage":{"prompt_tokens":10,"completion_tokens":1,"cost":0.25}}"#;
+    let response = format!(
+        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n{:x}\r\n{frame}\n\n\r\n",
+        frame.len() + 2
+    );
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let upstream = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        let _ = socket.read(&mut [0; 64 * 1024]);
+        socket.write_all(response.as_bytes()).unwrap();
+        std::thread::sleep(Duration::from_secs(60));
+    });
+    let ledger = ledger(
+        ResponseTemplate::new(200).set_body_json(0.5),
+        ResponseTemplate::new(204),
+    )
+    .await;
+    let config = LlmProxyConfig::new("test-api-key")
+        .with_provider(Arc::new(OpenRouterProvider::new(upstream)))
+        .with_timeout(Duration::from_millis(500))
+        .with_spend_ledger(SpendLedger::new(ledger.uri(), "service-role"));
+
+    let response = router(config)
+        .layer(account("user-1", LlmPlan::Paid))
+        .oneshot(build_request(json!({
+            "messages": [{"role": "user", "content": "hi"}],
+            "stream": true
+        })))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        response.into_body().into_data_stream().count(),
+    )
+    .await
+    .expect("a stalled upstream held the stream open");
+
+    let recorded = wait_for_request(&ledger, "/rest/v1/rpc/record_llm_spend").await;
+    assert_eq!(
+        serde_json::from_slice::<Value>(&recorded.body).unwrap(),
+        json!({ "p_user_id": "user-1", "p_cost_usd": 0.25 })
+    );
 }
