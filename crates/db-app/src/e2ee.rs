@@ -44,6 +44,10 @@ pub const E2EE_DOMAIN_TABLES: &[&str] = &[
     "transcripts",
 ];
 
+/// Tables whose rows belong to one person. They sync only through that person's own
+/// workspace, never through a shared one.
+const E2EE_PERSONAL_TABLES: &[&str] = &["synced_preferences"];
+
 /// SQL predicate for the `dirty` alias, shared by encryption and pending-work status.
 /// 1.4.23 rejects new tables. Keep their new rows local until the compatible
 /// reader has shipped, without stranding rows already synced by Nightly.

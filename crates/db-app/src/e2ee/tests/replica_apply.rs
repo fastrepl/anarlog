@@ -1017,3 +1017,45 @@ async fn oversized_rows_are_parked_instead_of_failing_the_round() {
             .unwrap();
     assert_eq!(big_length, 60_000);
 }
+
+#[tokio::test]
+async fn personal_tables_apply_only_from_the_personal_workspace() {
+    let mut workspace_keys = keys("workspace-a");
+    workspace_keys.extend(keys("team-b"));
+    let source = test_db().await;
+    sqlx::query(
+        r#"INSERT INTO synced_preferences (id, workspace_id, value_json)
+         VALUES ('theme', 'workspace-a', '"dark"'),
+                ('current_llm_provider', 'team-b', '"custom"')"#,
+    )
+    .execute(source.pool())
+    .await
+    .unwrap();
+    encrypt_e2ee_replica_changes(source.pool(), &workspace_keys)
+        .await
+        .unwrap();
+    let target = test_db().await;
+    sqlx::query(
+        "INSERT INTO workspaces (id, kind) VALUES ('workspace-a', 'personal'), ('team-b', 'shared')",
+    )
+    .execute(target.pool())
+    .await
+    .unwrap();
+    copy_replica(source.pool(), target.pool()).await;
+
+    apply_e2ee_replica_changes(target.pool(), &workspace_keys)
+        .await
+        .unwrap();
+
+    let rows: Vec<(String, String)> =
+        sqlx::query_as("SELECT id, workspace_id FROM synced_preferences ORDER BY id")
+            .fetch_all(target.pool())
+            .await
+            .unwrap();
+    assert_eq!(rows, [("theme".to_owned(), "workspace-a".to_owned())]);
+    let pending: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM e2ee_replica_pending")
+        .fetch_one(target.pool())
+        .await
+        .unwrap();
+    assert_eq!(pending, 0);
+}

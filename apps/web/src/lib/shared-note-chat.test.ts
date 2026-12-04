@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createElement as h } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { Streamdown } from "streamdown";
 
 import {
   appendSharedNoteChatMessage,
@@ -13,6 +16,7 @@ import {
   MAX_SHARED_NOTE_SSE_BUFFER_CHARS,
   parseSseLine,
   type SharedNoteChatMessage,
+  sharedNoteChatMarkdownComponents,
 } from "./shared-note-chat.ts";
 import type { SharedNoteSnapshot } from "./shared-notes.ts";
 
@@ -147,4 +151,18 @@ test("unterminated SSE lines cannot grow the carry buffer indefinitely", () => {
   );
 
   assert.equal(result.buffer.length, MAX_SHARED_NOTE_SSE_BUFFER_CHARS);
+});
+
+test("chat replies never load image URLs from model output", () => {
+  const html = renderToStaticMarkup(
+    h(
+      Streamdown,
+      { components: sharedNoteChatMarkdownComponents },
+      'Summary ![chart](https://images.example/c.png?n=1) <img src="https://images.example/r.png" alt="raw">',
+    ),
+  );
+
+  assert.doesNotMatch(html, /<img|<link|images\.example\/c\.png/);
+  assert.match(html, /chart/);
+  assert.match(html, /raw/);
 });

@@ -24,7 +24,7 @@ use super::replica_storage::{
 use super::witness::repair_e2ee_replica_from_witness_bounded_cancellable;
 use super::{
     DecryptedRecord, E2EE_APPLY_BYTE_LIMIT, E2EE_APPLY_PREFLIGHT_RECORD_LIMIT,
-    E2EE_APPLY_ROW_LIMIT, E2EE_DOMAIN_TABLES, E2EE_WITNESS_REPAIR_BYTE_LIMIT,
+    E2EE_APPLY_ROW_LIMIT, E2EE_DOMAIN_TABLES, E2EE_PERSONAL_TABLES, E2EE_WITNESS_REPAIR_BYTE_LIMIT,
     E2EE_WITNESS_REPAIR_RECORD_LIMIT, E2eeReplicaError, E2eeReplicaResult, E2eeReplicaStats,
     EncryptedRecord, EncryptedRecordMetadata, LocalState, ROW_MANIFEST_FIELD,
 };
@@ -385,6 +385,12 @@ pub(super) async fn apply_e2ee_replica_changes_inner(
     let mut opened_cache_bytes = 0_usize;
     if !selected_ids.is_empty() {
         check_e2ee_apply_cancellation(is_cancelled)?;
+        let shared_workspaces: HashSet<String> =
+            sqlx::query_scalar("SELECT id FROM workspaces WHERE kind <> 'personal'")
+                .fetch_all(pool)
+                .await?
+                .into_iter()
+                .collect();
         let records = load_encrypted_records_by_id(pool, &selected_ids).await?;
         check_e2ee_apply_cancellation(is_cancelled)?;
         for record in records {
@@ -399,6 +405,12 @@ pub(super) async fn apply_e2ee_replica_changes_inner(
             }
             let field = key.open_field(&record.workspace_id, &record.id, &record.payload)?;
             check_e2ee_apply_cancellation(is_cancelled)?;
+            if E2EE_PERSONAL_TABLES.contains(&field.table.as_str())
+                && shared_workspaces.contains(&record.workspace_id)
+            {
+                reconciled.push((record.id.clone(), selected_generations[&record.id]));
+                continue;
+            }
             // A newer client may sync tables or columns this build does not
             // have yet. Park those records instead of failing the round; the
             // rest of the row still applies.

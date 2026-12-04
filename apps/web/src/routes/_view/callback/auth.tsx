@@ -18,6 +18,7 @@ import {
   desktopAuthStateSchema,
 } from "@/functions/desktop-flow";
 import { identityLinkReturnSearch } from "@/functions/identity-link";
+import { fetchRequestCountry } from "@/functions/request-country";
 import { useMountEffect } from "@/hooks/useMountEffect";
 import {
   resolveAuthFlowContext,
@@ -139,11 +140,19 @@ export const Route = createFileRoute("/_view/callback/auth")({
         href: sanitizeInternalReturnPath(search.redirect),
       } as any);
     }
+
+    return {
+      country:
+        search.flow === "desktop" && !search.error
+          ? await fetchRequestCountry().catch(() => null)
+          : null,
+    };
   },
 });
 
 function Component() {
   const search = Route.useSearch();
+  const { country } = Route.useRouteContext();
   const [storedHandoff, setStoredHandoff] =
     useState<ReturnType<typeof consumeDesktopAuthHandoff>>(null);
 
@@ -155,6 +164,7 @@ function Component() {
     refreshToken,
     search.method,
     search.desktop_state,
+    country,
   );
 
   useMountEffect(() => {
