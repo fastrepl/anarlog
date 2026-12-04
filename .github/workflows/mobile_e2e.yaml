@@ -144,6 +144,8 @@ jobs:
           target: google_apis
           profile: pixel_7
           script: |
+            # A fresh emulator's launcher can stall and raise an ANR dialog over the app.
+            adb shell settings put global hide_error_dialogs 1
             adb install -r apps/mobile/android/app/build/outputs/apk/release/app-release.apk
             maestro test apps/mobile/.maestro --exclude-tags ios --format junit --output "$RUNNER_TEMP/e2e/report.xml" --test-output-dir "$RUNNER_TEMP/e2e" --debug-output "$RUNNER_TEMP/e2e/debug"
       - if: always()
