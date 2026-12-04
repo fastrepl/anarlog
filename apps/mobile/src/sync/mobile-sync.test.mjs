@@ -149,7 +149,7 @@ test("moves an enrolled device's secrets to the device-only keychain class", asy
   });
 });
 
-test("resumes a pending enrollment with the moved enrollment key", async () => {
+test("resumes a pending enrollment with the moved key and deletes the key once consumed", async () => {
   seedLegacy("anarlog.sync.enrollment.user-2", "pending-enrollment-key");
   seedLegacy("anarlog.sync.device-fingerprint", "device-fingerprint-2");
 
@@ -177,9 +177,6 @@ test("resumes a pending enrollment with the moved enrollment key", async () => {
   );
   assert.deepEqual(fixture.errors, []);
   assert.deepEqual(Object.fromEntries(fixture.keychain), {
-    [`${deviceService}/anarlog.sync.enrollment.user-2`]: deviceOnly(
-      "pending-enrollment-key",
-    ),
     [`${deviceService}/anarlog.sync.device-fingerprint`]: deviceOnly(
       "device-fingerprint-2",
     ),
@@ -187,4 +184,24 @@ test("resumes a pending enrollment with the moved enrollment key", async () => {
       "enrolled-recovery-key",
     ),
   });
+});
+
+test("keeps the enrollment key when the server does not confirm consumption", async () => {
+  fixture.consumeStatus = 503;
+
+  deactivate = activateMobileSync({
+    accessToken: "access-token",
+    accountUserId: "user-3",
+  });
+  await waitFor(() => fixture.bootstrappedWith !== null);
+
+  assert.equal(fixture.openedWith, "generated-enrollment-key");
+  assert.equal(
+    fixture.errors[0]?.context.operation,
+    "mobile_sync_enrollment_consume",
+  );
+  assert.deepEqual(
+    fixture.keychain.get(`${deviceService}/anarlog.sync.enrollment.user-3`),
+    deviceOnly("generated-enrollment-key"),
+  );
 });

@@ -149,12 +149,14 @@ const controller = new MobileSyncController({
           requestId: enrollment.requestId,
           publicKey,
           fingerprint: device.fingerprint,
-        }).catch((error) => {
-          captureOperationalError(error, {
-            operation: "mobile_sync_enrollment_consume",
-            level: "warning",
+        })
+          .then(() => deleteSecret(storageKey))
+          .catch((error) => {
+            captureOperationalError(error, {
+              operation: "mobile_sync_enrollment_consume",
+              level: "warning",
+            });
           });
-        });
       },
     };
   },
