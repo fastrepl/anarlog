@@ -1,5 +1,5 @@
 begin;
-select plan(45);
+select plan(48);
 
 select tests.create_supabase_user('enrollment_owner', 'enrollment-owner@example.com');
 select tests.create_supabase_user('enrollment_other', 'enrollment-other@example.com');
@@ -102,6 +102,17 @@ select is(
   'A first device must establish the account recovery identity'
 );
 
+select ok(
+  (
+    select requires_existing_key and not upgrade_required
+    from public.register_e2ee_device_enrollment(
+      tests.get_supabase_uid('enrollment_owner'), 'device-0009', 'Old Phone', null,
+      rpad('O', 43, 'O'), null, null, null
+    )
+  ),
+  'A client without explicit approval can still set up the first device'
+);
+
 select is(
   (
     select key_id
@@ -112,6 +123,35 @@ select is(
   ),
   'abcdefghijklmnopqrstuv',
   'The first device establishes the recovery identity'
+);
+
+select ok(
+  (
+    select upgrade_required and not allowed and not requires_existing_key and request_id is null
+    from public.register_e2ee_device_enrollment(
+      tests.get_supabase_uid('enrollment_owner'), 'device-0009', 'Old Phone', null,
+      rpad('O', 43, 'O'), null, null, null
+    )
+  )
+    and not exists (
+      select 1
+      from public.e2ee_device_enrollment_requests
+      where device_fingerprint = 'device-0009'
+    ),
+  'A client without explicit approval must update to join an account with a recovery key'
+);
+
+select throws_ok(
+  $$
+    select *
+    from public.register_e2ee_device_enrollment(
+      tests.get_supabase_uid('enrollment_owner'), 'device-0009', 'Old Phone', 'ios',
+      rpad('O', 43, 'O'), rpad('K', 43, 'K'), null, null
+    )
+  $$,
+  '22023',
+  'E2EE device enrollment is invalid',
+  'A commitment needs its pickup token'
 );
 
 create temporary view enrollment_poll as

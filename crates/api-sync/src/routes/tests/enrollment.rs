@@ -45,6 +45,7 @@ fn denied_enrollment(requires_existing_key: bool, device_count: i64) -> Value {
         "nonce": null,
         "ciphertext": null,
         "device_count": device_count,
+        "upgrade_required": false,
     }])
 }
 
@@ -77,6 +78,7 @@ async fn registers_an_enrollment_above_five_when_the_database_allows_purchased_s
             "nonce": NONCE,
             "ciphertext": CIPHERTEXT,
             "device_count": 6,
+            "upgrade_required": false,
         }])))
         .mount(&server)
         .await;
@@ -117,6 +119,7 @@ async fn forwards_an_atomic_device_replacement() {
             "nonce": null,
             "ciphertext": null,
             "device_count": 5,
+            "upgrade_required": false,
         }])))
         .mount(&server)
         .await;
@@ -189,6 +192,7 @@ async fn refuses_a_registration_whose_key_belongs_to_another_request() {
             "nonce": null,
             "ciphertext": null,
             "device_count": 2,
+            "upgrade_required": false,
         }])))
         .mount(&server)
         .await;
@@ -205,21 +209,75 @@ async fn refuses_a_registration_whose_key_belongs_to_another_request() {
 }
 
 #[tokio::test]
-async fn tells_clients_without_explicit_approval_to_update() {
+async fn lets_clients_without_explicit_approval_set_up_only_the_first_device() {
+    for (case, requires_existing_key, upgrade_required, status, code) in [
+        (
+            "first device",
+            true,
+            false,
+            StatusCode::CONFLICT,
+            "e2ee_enrollment_requires_existing_key",
+        ),
+        (
+            "account with a recovery key",
+            false,
+            true,
+            StatusCode::UPGRADE_REQUIRED,
+            "cloudsync_upgrade_required",
+        ),
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/rest/v1/rpc/register_e2ee_device_enrollment"))
+            .and(body_partial_json(json!({
+                "p_commitment": null,
+                "p_pickup_token": null,
+            })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+                "allowed": false,
+                "requires_existing_key": requires_existing_key,
+                "conflict": false,
+                "request_id": null,
+                "expires_at": null,
+                "enrollment_status": null,
+                "approver_public_key": null,
+                "ephemeral_public_key": null,
+                "nonce": null,
+                "ciphertext": null,
+                "device_count": 1,
+                "upgrade_required": upgrade_required,
+            }])))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let response = test_router(&server, "issuer-key", &["hyprnote_pro"])
+            .oneshot(post_json(
+                "/e2ee/device-enrollments",
+                json!({ "publicKey": PUBLIC_KEY, "replaceFingerprint": null }),
+            ))
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), status, "{case}");
+        let body = response_json(response).await;
+        assert_eq!(body["error"]["code"], code, "{case}");
+        assert!(body.get("package").is_none(), "{case}");
+    }
+}
+
+#[tokio::test]
+async fn rejects_a_commitment_without_its_pickup_token() {
     let server = MockServer::start().await;
     let response = test_router(&server, "issuer-key", &["hyprnote_pro"])
         .oneshot(post_json(
             "/e2ee/device-enrollments",
-            json!({ "publicKey": PUBLIC_KEY, "replaceFingerprint": null }),
+            json!({ "publicKey": PUBLIC_KEY, "commitment": COMMITMENT }),
         ))
         .await
         .unwrap();
 
-    assert_eq!(response.status(), StatusCode::UPGRADE_REQUIRED);
-    assert_eq!(
-        response_json(response).await["error"]["code"],
-        "cloudsync_upgrade_required"
-    );
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     assert!(server.received_requests().await.unwrap().is_empty());
 }
 

@@ -56,7 +56,8 @@ RETURNS TABLE (
   ephemeral_public_key text,
   nonce text,
   ciphertext text,
-  device_count bigint
+  device_count bigint,
+  upgrade_required boolean
 )
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -72,9 +73,8 @@ BEGIN
     OR p_device_fingerprint !~ '^[A-Za-z0-9_-]{8,128}$'
     OR p_recipient_public_key IS NULL
     OR p_recipient_public_key !~ '^[A-Za-z0-9_-]{43}$'
-    OR p_commitment IS NULL
+    OR (p_commitment IS NULL) <> (p_pickup_token IS NULL)
     OR p_commitment !~ '^[A-Za-z0-9_-]{43}$'
-    OR p_pickup_token IS NULL
     OR p_pickup_token !~ '^[A-Za-z0-9_-]{43}$'
     OR (
       p_platform IS NOT NULL
@@ -124,7 +124,27 @@ BEGIN
       NULL::text,
       NULL::text,
       NULL::text,
-      private.sync_device_slot_count(p_actor_user_id);
+      private.sync_device_slot_count(p_actor_user_id),
+      false;
+    RETURN;
+  END IF;
+
+  -- Clients without explicit approval can still set up the first device.
+  IF p_commitment IS NULL THEN
+    RETURN QUERY
+    SELECT
+      false,
+      false,
+      false,
+      NULL::uuid,
+      NULL::timestamptz,
+      NULL::text,
+      NULL::text,
+      NULL::text,
+      NULL::text,
+      NULL::text,
+      private.sync_device_slot_count(p_actor_user_id),
+      true;
     RETURN;
   END IF;
 
@@ -154,7 +174,8 @@ BEGIN
       NULL::text,
       NULL::text,
       NULL::text,
-      private.sync_device_slot_count(p_actor_user_id);
+      private.sync_device_slot_count(p_actor_user_id),
+      false;
     RETURN;
   END IF;
 
@@ -203,7 +224,8 @@ BEGIN
       v_enrollment.ephemeral_public_key,
       v_enrollment.nonce,
       v_enrollment.ciphertext,
-      private.sync_device_slot_count(p_actor_user_id);
+      private.sync_device_slot_count(p_actor_user_id),
+      false;
     RETURN;
   END IF;
 
@@ -267,7 +289,8 @@ BEGIN
     NULL::text,
     NULL::text,
     NULL::text,
-    private.sync_device_slot_count(p_actor_user_id);
+    private.sync_device_slot_count(p_actor_user_id),
+    false;
 END;
 $$;
 

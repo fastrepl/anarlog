@@ -106,8 +106,8 @@ struct RegisterEnrollmentRpcRequest<'a> {
     p_device_name: Option<&'a str>,
     p_platform: Option<&'a str>,
     p_recipient_public_key: &'a str,
-    p_commitment: &'a str,
-    p_pickup_token: &'a str,
+    p_commitment: Option<&'a str>,
+    p_pickup_token: Option<&'a str>,
     p_replace_device_fingerprint: Option<&'a str>,
 }
 
@@ -124,6 +124,7 @@ struct RegisterEnrollmentRpcRow {
     nonce: Option<String>,
     ciphertext: Option<String>,
     device_count: i64,
+    upgrade_required: bool,
 }
 
 #[derive(Serialize)]
@@ -434,15 +435,14 @@ async fn register_enrollment(
     device_name: Option<&str>,
     request: RegisterE2eeDeviceEnrollmentRequest,
 ) -> Result<RegisterE2eeDeviceEnrollmentResponse> {
-    let (Some(commitment), Some(pickup_token)) = (
-        request.commitment.as_deref(),
-        request.pickup_token.as_deref(),
-    ) else {
-        return Err(SyncError::CloudsyncUpgradeRequired);
-    };
+    let commitment = request.commitment.as_deref();
+    let pickup_token = request.pickup_token.as_deref();
     if !is_valid_base64url(&request.public_key, 43)
-        || !is_valid_base64url(commitment, 43)
-        || !is_valid_base64url(pickup_token, 43)
+        || commitment.is_some() != pickup_token.is_some()
+        || [commitment, pickup_token]
+            .into_iter()
+            .flatten()
+            .any(|value| !is_valid_base64url(value, 43))
         || request
             .platform
             .as_deref()
@@ -501,6 +501,9 @@ async fn register_enrollment(
     let row = rows.pop().expect("row count was checked");
     if row.requires_existing_key {
         return Err(SyncError::E2eeEnrollmentRequiresExistingKey);
+    }
+    if row.upgrade_required {
+        return Err(SyncError::CloudsyncUpgradeRequired);
     }
     if row.conflict {
         return Err(SyncError::E2eeEnrollmentConflict);
