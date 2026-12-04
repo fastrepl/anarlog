@@ -395,12 +395,12 @@ impl LocalSettingsView {
                         .line_height(px(16.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(colors.muted_foreground)
-                        .child(title),
+                        .child(title.to_uppercase()),
                 )
                 .child(div().flex().flex_col().gap_4().children(rows))
         };
         let audio = group(
-            "AUDIO",
+            i18n::t("Audio", cx),
             [row("microphone", cx), row("system_audio", cx)]
                 .into_iter()
                 .flatten()
@@ -412,8 +412,10 @@ impl LocalSettingsView {
             .gap_8()
             .child(audio)
             .when(cfg!(target_os = "macos"), |view| {
-                view.children(row("accessibility", cx))
-                    .child(group("OTHERS", row("calendar", cx).into_iter().collect()))
+                view.children(row("accessibility", cx)).child(group(
+                    i18n::t("Others", cx),
+                    row("calendar", cx).into_iter().collect(),
+                ))
             })
     }
 }

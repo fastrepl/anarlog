@@ -629,11 +629,11 @@ impl Render for MeetingPane {
                             div()
                                 .id("capture")
                                 .cursor_pointer()
-                                .child(if running {
+                                .child(crate::i18n::t(if running {
                                     "Stop listening"
                                 } else {
                                     "Start / resume listening"
-                                })
+                                }, cx))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     if running {
                                         this.stop(cx);
@@ -647,10 +647,10 @@ impl Render for MeetingPane {
                         div()
                             .id("reload-transcript")
                             .cursor_pointer()
-                            .child("Reload")
+                            .child(crate::i18n::t("Reload", cx))
                             .on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
                     )
-                    .child(div().id("meeting-ai").cursor_pointer().child(if self.ai_open { "Transcript" } else { "Chat / summary" }).on_click(cx.listener(|this, _, _, cx| {
+                    .child(div().id("meeting-ai").cursor_pointer().child(crate::i18n::t(if self.ai_open { "Transcript" } else { "Chat / summary" }, cx)).on_click(cx.listener(|this, _, _, cx| {
                         if this.ai.is_some() {
                             this.ai_open = !this.ai_open;
                             if this.ai_open && let Some(services) = &this.services { let _ = services.playback.send(playback::Command::Pause); }
@@ -665,7 +665,7 @@ impl Render for MeetingPane {
                             div()
                                 .id("open-audio")
                                 .cursor_pointer()
-                                .child("Open audio")
+                                .child(crate::i18n::t("Open audio", cx))
                                 .on_click(cx.listener(|this, _, _, cx| this.open_audio(cx))),
                         )
                     }),
@@ -680,7 +680,7 @@ impl Render for MeetingPane {
             })
             .when_some(self.devices.as_ref(), |view, devices| {
                 let mut selector = div().flex().flex_wrap().gap_2().p_2().child(div().id("default-microphone").cursor_pointer()
-                    .child(format!("Current default ({})", devices.default))
+                    .child(crate::i18n::tf("Current default ({device})", &[("device", &devices.default)], cx))
                     .on_click(cx.listener(|this, _, _, cx| this.microphone(None, cx))));
                 for microphone in &devices.microphones {
                     let device = microphone.clone();
@@ -706,13 +706,13 @@ impl Render for MeetingPane {
                 .gap_2();
             form = match editor {
                 Editor::Word { input, .. } => form
-                    .child("Edit transcript word")
+                    .child(crate::i18n::t("Edit transcript word", cx))
                     .child(input.clone())
                     .child(
                         div()
                             .id("delete-word")
                             .cursor_pointer()
-                            .child("Delete word")
+                            .child(crate::i18n::t("Delete word", cx))
                             .on_click(cx.listener(|this, _, _, cx| this.save_editor(true, cx))),
                     ),
                 Editor::Speaker {
@@ -749,7 +749,7 @@ impl Render for MeetingPane {
                         );
                     }
                     let name = input.read(cx).buffer.text.trim();
-                    form.child("Assign speaker")
+                    form.child(crate::i18n::t("Assign speaker", cx))
                         .child(input.clone())
                         .child(selector)
                         .when(!name.is_empty(), |form| {
@@ -757,7 +757,11 @@ impl Render for MeetingPane {
                                 div()
                                     .id("create-speaker")
                                     .cursor_pointer()
-                                    .child(format!("Create “{name}”"))
+                                    .child(crate::i18n::tf(
+                                        "Create “{name}”",
+                                        &[("name", name)],
+                                        cx,
+                                    ))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         if let Some(Editor::Speaker { assignment, .. }) =
                                             &mut this.editor
@@ -815,7 +819,7 @@ impl Render for MeetingPane {
                             div()
                                 .id("confirm-edit")
                                 .cursor_pointer()
-                                .child("Confirm")
+                                .child(crate::i18n::t("Confirm", cx))
                                 .on_click(
                                     cx.listener(|this, _, _, cx| this.save_editor(false, cx)),
                                 ),
@@ -824,7 +828,7 @@ impl Render for MeetingPane {
                             div()
                                 .id("cancel-edit")
                                 .cursor_pointer()
-                                .child("Cancel")
+                                .child(crate::i18n::t("Cancel", cx))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.editor = None;
                                     cx.notify();
