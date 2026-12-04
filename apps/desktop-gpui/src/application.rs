@@ -1726,7 +1726,8 @@ impl ApplicationView {
         if active_session != self.floating_pinned_session.as_ref() {
             self.floating_pinned_session = None;
         }
-        let enabled = self.notifications.floating_bar_enabled()
+        let enabled = !self.lifecycle.quit_hidden
+            && self.notifications.floating_bar_enabled()
             && (!self.main_window_active
                 || (active_session.is_some()
                     && active_session == self.floating_pinned_session.as_ref()));

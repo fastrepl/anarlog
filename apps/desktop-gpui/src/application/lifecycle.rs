@@ -355,7 +355,7 @@ pub(super) struct Lifecycle {
     /// The "Stop recording and quit?" alert while it is open.
     quit_confirm: Option<Task<()>>,
     /// Quit hid every window while a recording finalizes.
-    quit_hidden: bool,
+    pub(super) quit_hidden: bool,
 }
 
 impl Lifecycle {
@@ -508,6 +508,7 @@ impl ApplicationView {
         if !std::mem::take(&mut self.lifecycle.quit_hidden) {
             return;
         }
+        self.sync_floating_bar(cx);
         let main = self.window;
         let app = cx.entity();
         cx.defer(move |cx| {
@@ -5345,6 +5346,56 @@ mod tests {
         }
         wait_until(cx, |cx| cx.read(|cx| fixture.app_entity.read(cx).drained));
         assert!(!cx.read(|cx| fixture.app_entity.read(cx).meeting_live()));
+        let _ = cx.update(|cx| {
+            cx.update_window(fixture.main_window, |_, window, _| window.remove_window())
+        });
+        let _ = futures::executor::block_on(fixture.runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn floating_bar_stays_closed_while_quit_hides_windows(cx: &mut gpui::TestAppContext) {
+        let fixture = open_app_with_detached_note(cx);
+        let activate = |window: gpui::AnyWindowHandle, cx: &mut gpui::TestAppContext| {
+            let _ = cx.update(|cx| cx.update_window(window, |_, win, _| win.activate_window()));
+            cx.run_until_parked();
+        };
+        activate(fixture.main_window, cx);
+        cx.update(|cx| {
+            let live = fixture.app_entity.read(cx).meeting_host.live().clone();
+            live.update(cx, |state, cx| {
+                state.set(
+                    Some(crate::meeting::live::LiveMeeting::new(
+                        fixture.session_id.clone(),
+                        crate::meeting::live::SessionMode::Active,
+                    )),
+                    cx,
+                );
+            });
+        });
+        cx.run_until_parked();
+
+        cx.update(|cx| {
+            fixture
+                .app_entity
+                .update(cx, |app, cx| app.hide_windows_for_quit(cx));
+        });
+        activate(fixture.detached_window, cx);
+        cx.read(|cx| {
+            let app = fixture.app_entity.read(cx);
+            assert!(!app.main_window_active);
+            assert!(
+                !app.meeting_host.floating_open(),
+                "quit keeps the floating bar closed while it hides windows"
+            );
+        });
+
+        cx.update(|cx| {
+            fixture
+                .app_entity
+                .update(cx, |app, cx| app.show_windows_after_quit_stopped(cx));
+        });
+        activate(fixture.detached_window, cx);
+        cx.read(|cx| assert!(fixture.app_entity.read(cx).meeting_host.floating_open()));
         let _ = cx.update(|cx| {
             cx.update_window(fixture.main_window, |_, window, _| window.remove_window())
         });
