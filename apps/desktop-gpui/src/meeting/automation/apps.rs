@@ -487,15 +487,58 @@ pub fn ignore_footer_text(apps: &[MicApp]) -> String {
     )
 }
 
-/// Shipping's `getMicDetectedNotificationTitle`.
-pub fn detected_title(event: Option<&NearbyEvent>) -> String {
+/// The prompt's title: an explicit ask to record, naming who or what the call is with when a
+/// nearby calendar event says so (shipping's `getMicDetectedNotificationTitle`, reworded).
+pub fn detected_title(event: Option<&NearbyEvent>, locale: &str) -> String {
+    use crate::i18n::{t_static, tf_for};
+    let generic = || t_static(locale, "Record this meeting with Anarlog?").to_owned();
     let Some(event) = event else {
-        return "Are you in a meeting?".into();
+        return generic();
     };
-    match event.participant_names.as_slice() {
-        [one] => format!("Are you talking to {one} right now?"),
-        [one, two] => format!("Are you talking to {one} and {two} right now?"),
-        _ => format!("Are you in {} right now?", event.title),
+    let names: Vec<&str> = event
+        .participant_names
+        .iter()
+        .map(|name| name.trim())
+        .filter(|name| !name.is_empty())
+        .collect();
+    match names.as_slice() {
+        [one] => tf_for(locale, "Record your meeting with {name}?", &[("name", one)]),
+        [one, two] => tf_for(
+            locale,
+            "Record your meeting with {name} and {other}?",
+            &[("name", one), ("other", two)],
+        ),
+        _ if !event.title.trim().is_empty() => tf_for(
+            locale,
+            "Record \u{201c}{title}\u{201d}?",
+            &[("title", event.title.trim())],
+        ),
+        _ => generic(),
+    }
+}
+
+/// The prompt's subtitle: which app holds the microphone.
+pub fn mic_in_use_text(apps: &[MicApp], locale: &str) -> String {
+    use crate::i18n::{t_static, tf_for};
+    let mut names: Vec<String> = Vec::new();
+    for name in apps.iter().map(|app| display_name(app).trim().to_owned()) {
+        if !name.is_empty() && !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    match names.as_slice() {
+        [] => t_static(locale, "Your microphone is in use").to_owned(),
+        [one] => tf_for(locale, "{app} is using your microphone", &[("app", one)]),
+        [one, two] => tf_for(
+            locale,
+            "{app} and {other} are using your microphone",
+            &[("app", one), ("other", two)],
+        ),
+        [one, rest @ ..] => tf_for(
+            locale,
+            "{app} and {count} other apps are using your microphone",
+            &[("app", one), ("count", &rest.len().to_string())],
+        ),
     }
 }
 

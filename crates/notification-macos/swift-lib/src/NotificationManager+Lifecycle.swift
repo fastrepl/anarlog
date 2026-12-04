@@ -3,15 +3,16 @@ import Cocoa
 extension NotificationManager {
   func createAndShowNotification(payload: NotificationPayload) {
     guard let screen = getTargetScreen() else { return }
-    let hasFooter = payload.footer != nil
+    let isPrompt = payload.isPrompt
+    let size = panelSize(for: payload)
 
     dismissExistingNotification(forKey: payload.key)
     manageNotificationLimit()
 
-    let yPosition = calculateYPosition(screen: screen, hasFooter: hasFooter)
-    let panel = createPanel(screen: screen, yPosition: yPosition, hasFooter: hasFooter)
-    let clickableView = createClickableView(hasFooter: hasFooter)
-    let container = createContainer(clickableView: clickableView)
+    let yPosition = calculateYPosition(screen: screen, panelHeight: size.height)
+    let panel = createPanel(screen: screen, yPosition: yPosition, size: size, isPrompt: isPrompt)
+    let clickableView = createClickableView(size: size, isPrompt: isPrompt)
+    let container = createContainer(clickableView: clickableView, isPrompt: isPrompt)
 
     let notification = NotificationInstance(
       payload: payload,
@@ -22,12 +23,12 @@ extension NotificationManager {
     nextCreationIndex += 1
     clickableView.notification = notification
 
-    let (effectView, _) = createEffectView(container: container)
+    let (effectView, _) = createEffectView(container: container, isPrompt: isPrompt)
     notification.effectView = effectView
 
     clickableView.addSubview(container)
     panel.contentView = clickableView
-    if isMacOS26() {
+    if isMacOS26() && !isPrompt {
       panel.contentView?.wantsLayer = true
       panel.contentView?.layer?.cornerRadius = notificationCornerRadius()
       panel.contentView?.layer?.masksToBounds = false
@@ -52,7 +53,10 @@ extension NotificationManager {
     container: NSView,
     notification: NotificationInstance
   ) {
-    let contentView = createNotificationView(notification: notification)
+    let contentView =
+      notification.payload.isPrompt
+      ? createPromptView(notification: notification)
+      : createNotificationView(notification: notification)
     contentView.translatesAutoresizingMaskIntoConstraints = false
     effectView.addSubview(contentView)
 

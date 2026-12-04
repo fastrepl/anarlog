@@ -679,3 +679,49 @@ class CollapseButton: NSButton, TrackableButton {
     contentTintColor = NSColor.secondaryLabelColor
   }
 }
+
+/// The prompt's primary pill: dark ink on the yellow card. Accepts like the old compact
+/// action button did (`expanded_accept`).
+class PromptPrimaryButton: ActionButton {
+  func configure(label: String) {
+    font = NSFont.systemFont(ofSize: PromptFonts.buttonSize, weight: .semibold)
+    attributedTitle = promptButtonTitle(
+      label, font: font!, color: PromptColors.primaryInk)
+    setBackgroundColors(
+      normal: PromptColors.primaryBg.cgColor, pressed: PromptColors.primaryPressedBg.cgColor)
+    layer?.borderWidth = 0
+    layer?.shadowOpacity = 0
+    invalidateIntrinsicContentSize()
+  }
+
+  override var intrinsicContentSize: NSSize {
+    let width = attributedTitle.size().width
+    return NSSize(
+      width: ceil(width + PromptLayout.buttonHorizontalPadding * 2),
+      height: PromptLayout.buttonHeight)
+  }
+}
+
+/// The prompt's "Not now": reports a dismiss, exactly like the close button.
+class PromptSecondaryButton: NotificationButton {
+  func configure(label: String) {
+    font = NSFont.systemFont(ofSize: PromptFonts.buttonSize, weight: .semibold)
+    attributedTitle = promptButtonTitle(label, font: font!, color: PromptColors.ink)
+    setBackgroundColors(
+      normal: PromptColors.secondaryBg.cgColor, pressed: PromptColors.secondaryPressedBg.cgColor)
+    layer?.borderWidth = 0
+    layer?.shadowOpacity = 0
+    invalidateIntrinsicContentSize()
+  }
+
+  override var intrinsicContentSize: NSSize {
+    let width = attributedTitle.size().width
+    return NSSize(
+      width: ceil(width + PromptLayout.buttonHorizontalPadding * 2),
+      height: PromptLayout.buttonHeight)
+  }
+
+  override func performAction() {
+    notification?.dismissWithUserAction()
+  }
+}
