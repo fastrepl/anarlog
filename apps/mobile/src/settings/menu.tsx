@@ -23,29 +23,14 @@ export function SettingsMenuGroup({ children }: { children: ReactNode }) {
 export function SettingsMenuLink({
   title,
   icon,
-  lockedNote,
   onPress,
 }: {
   title: string;
   icon: IconName;
-  lockedNote?: string;
   onPress: () => void;
 }) {
   const styles = useStyles();
   const Colors = useColors();
-  if (lockedNote) {
-    return (
-      <View accessible style={styles.row}>
-        <Host style={styles.icon} pointerEvents="none">
-          <Icon name={icon} size={20} color={Colors.muted} />
-        </Host>
-        <View style={styles.text}>
-          <Text style={[styles.title, styles.lockedTitle]}>{title}</Text>
-          <Text style={styles.note}>{lockedNote}</Text>
-        </View>
-      </View>
-    );
-  }
   return (
     <Pressable
       accessibilityRole="button"
@@ -85,9 +70,6 @@ const useStyles = createStyleHook((Colors) => ({
   icon: { width: 24, height: 24 },
   chevron: { width: 16, height: 20 },
   title: { ...Typography.bodyStrong, flex: 1, color: Colors.ink },
-  text: { flex: 1, gap: 2 },
-  lockedTitle: { color: Colors.muted },
-  note: { ...Typography.caption, color: Colors.muted },
   separator: {
     height: StyleSheet.hairlineWidth,
     backgroundColor: Colors.border,

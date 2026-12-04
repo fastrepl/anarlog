@@ -27,7 +27,6 @@ import { useAppColorScheme, useColors } from "@/settings/theme-provider";
 import type { NoteActionsSheetProps } from "./note-actions-sheet";
 
 export function NoteActionsSheet({
-  canRecord,
   hasRecordingHistory,
   listening,
   onClose,
@@ -78,7 +77,7 @@ export function NoteActionsSheet({
       icon: "clock.arrow.circlepath",
       key: "versionHistory" as const,
     },
-    ...(canRecord && !listening && !hasRecordingHistory
+    ...(!listening && !hasRecordingHistory
       ? [
           {
             label: "Import recording",
@@ -87,21 +86,15 @@ export function NoteActionsSheet({
           },
         ]
       : []),
-    ...(canRecord || listening
-      ? [
-          {
-            label: listening
-              ? "Stop listening"
-              : hasRecordingHistory
-                ? "Resume listening"
-                : "Start listening",
-            icon: listening ? ("mic.slash" as const) : ("mic" as const),
-            key: listening
-              ? ("stopListening" as const)
-              : ("startListening" as const),
-          },
-        ]
-      : []),
+    {
+      label: listening
+        ? "Stop listening"
+        : hasRecordingHistory
+          ? "Resume listening"
+          : "Start listening",
+      icon: listening ? ("mic.slash" as const) : ("mic" as const),
+      key: listening ? ("stopListening" as const) : ("startListening" as const),
+    },
     {
       label: "Delete",
       icon: "trash",

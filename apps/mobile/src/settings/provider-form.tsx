@@ -11,6 +11,7 @@ import { useCallback, useRef, useState } from "react";
 import { Linking } from "react-native";
 
 import { ProRequiredError } from "@/auth/billing";
+import { iosCompanion } from "@/auth/companion";
 import { useAuth } from "@/auth/context";
 import { FieldGroup } from "@/settings/field-group";
 import { Button, ListItem, Text, TextInput } from "@/settings/fields";
@@ -138,10 +139,11 @@ function ProviderForm({
       if (error instanceof ProRequiredError) {
         selectedProviderRef.current = config.provider;
         setSelectedProvider(config.provider);
-        router.push("/settings/pro");
+        if (!iosCompanion) router.push("/settings/pro");
       }
     },
   });
+  const cloudLockedOnIos = iosCompanion && !auth.billing.isPro && !auth.bypass;
   return (
     <>
       <FieldGroup.Section>
@@ -205,11 +207,15 @@ function ProviderForm({
                 : undefined
             }
           >
-            {select.error instanceof Error
-              ? select.error.message
-              : selectedProvider === "anarlog"
-                ? "Included with your Pro trial or subscription. No API key needed."
-                : "Choose your model here. Configure connections below."}
+            {cloudLockedOnIos &&
+            (select.error instanceof ProRequiredError ||
+              selectedProvider === "anarlog")
+              ? "Requires Anarlog Pro. Set up your own provider below."
+              : select.error instanceof Error
+                ? select.error.message
+                : selectedProvider === "anarlog"
+                  ? "Included with your Pro trial or subscription. No API key needed."
+                  : "Choose your model here. Configure connections below."}
           </Text>
         </FieldGroup.SectionFooter>
       </FieldGroup.Section>

@@ -19,7 +19,7 @@ import {
   buildMobileBillingReturnUrl,
   parseBillingCallbackUrl,
 } from "@/auth/billing-handoff";
-import { requiresPro } from "@/auth/companion";
+import { iosCompanion } from "@/auth/companion";
 import { isAppleSignInAvailable, type SignInMethod } from "@/auth/sign-in";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
@@ -147,7 +147,7 @@ export function SignInScreen({
           size="large"
           style={styles.cta}
         />
-        {!requiresPro && (
+        {!iosCompanion && (
           <Text
             accessibilityRole="button"
             disabled={busy}

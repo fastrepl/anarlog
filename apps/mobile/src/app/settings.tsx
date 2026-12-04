@@ -1,14 +1,11 @@
 import { Icon } from "@expo/ui";
 import { useRouter } from "expo-router";
 
-import { proLocked } from "@/auth/companion";
-import { useAuth } from "@/auth/context";
 import { SettingsPage } from "@/settings/components";
 import { SettingsMenuGroup, SettingsMenuLink } from "@/settings/menu";
 
 export default function SettingsScreen() {
   const router = useRouter();
-  const lockedNote = proLocked(useAuth()) ? "Requires Anarlog Pro" : undefined;
   return (
     <SettingsPage title="Settings" layout="menu">
       <SettingsMenuGroup>
@@ -38,7 +35,6 @@ export default function SettingsScreen() {
             ios: "mic",
             android: import("@expo/material-symbols/mic.xml"),
           })}
-          lockedNote={lockedNote}
           onPress={() => router.push("/settings/recording")}
         />
         <SettingsMenuLink
@@ -47,7 +43,6 @@ export default function SettingsScreen() {
             ios: "text.bubble",
             android: import("@expo/material-symbols/subtitles.xml"),
           })}
-          lockedNote={lockedNote}
           onPress={() => router.push("/settings/transcription")}
         />
         <SettingsMenuLink
