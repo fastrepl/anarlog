@@ -35,7 +35,11 @@ export function ProviderIcon({
       {source ? (
         <BundledIcon key={source} source={source} size={artworkSize} />
       ) : (
-        <Icon name="shuffle" size={artworkSize} color={Colors.muted} />
+        <Icon
+          name={provider === "apple_speech" ? "iphone" : "shuffle"}
+          size={artworkSize}
+          color={Colors.muted}
+        />
       )}
     </Column>
   );

@@ -207,8 +207,7 @@ pub fn hand_off(this: WeakEntity<Instruction>, url: Url, handoff: Handoff, cx: &
 
 impl Instruction {
     pub fn new(main: AnyWindowHandle, cx: &mut Context<Self>) -> Self {
-        let callback =
-            cx.new(|cx| TextInput::new("anarlog://auth/callback?access_token=...", cx).inline());
+        let callback = cx.new(|cx| TextInput::new("anarlog://auth/callback?code=...", cx).inline());
         let _subscriptions = [
             cx.observe_global::<account::Account>(|this, cx| {
                 if matches!(this.card, Some((Handoff::SignIn, _)))

@@ -23,13 +23,6 @@ test("keeps a cached connect session usable after a later refresh fails", () => 
     }),
     false,
   );
-  assert.equal(
-    isConnectSessionFailed({
-      handedOffToken: "desktop-session",
-      isError: true,
-    }),
-    false,
-  );
   assert.equal(isConnectSessionFailed({ isError: true }), true);
   assert.equal(isConnectSessionFailed({ isError: false }), false);
 });

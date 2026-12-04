@@ -7,14 +7,16 @@ use axum::{
 };
 
 use crate::analytics::GenerationEvent;
+use crate::limits::MeteredCompletion;
 
-use super::{AnalyticsContext, AppState, ProxyError, spawn_analytics_report};
+use super::{AnalyticsContext, AppState, ProxyError, settle};
 
 pub(super) async fn handle_non_stream_response(
     state: AppState,
     response: reqwest::Response,
     start_time: Instant,
     analytics_ctx: AnalyticsContext,
+    spender: Option<MeteredCompletion>,
 ) -> Response {
     let status = response.status();
     let http_status = status.as_u16();
@@ -77,18 +79,12 @@ pub(super) async fn handle_non_stream_response(
             output_tokens: metadata.output_tokens,
             latency: start_time.elapsed().as_secs_f64(),
             http_status,
-            total_cost: None,
+            total_cost: metadata.cost,
             provider_name: state.config.provider.name().to_string(),
             base_url: state.config.provider.base_url().to_string(),
         };
 
-        spawn_analytics_report(
-            state.config.analytics.clone(),
-            state.config.provider.clone(),
-            state.client.clone(),
-            state.config.api_key.clone(),
-            event,
-        );
+        settle(&state, spender.as_ref(), event).await;
     }
 
     Response::builder()

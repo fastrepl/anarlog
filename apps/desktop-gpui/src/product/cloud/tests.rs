@@ -785,30 +785,70 @@ async fn concurrent_expired_leases_refresh_once_and_persist_rotation() {
 }
 
 #[tokio::test]
-async fn sign_in_handoff_checks_state_before_exchange_and_rejects_replayed_callback() {
+async fn sign_in_handoff_redeems_only_a_code_with_its_pkce_verifier_and_rejects_replay() {
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+    use sha2::{Digest, Sha256};
+
     let server = MockServer::start().await;
+    let store = Arc::new(MemoryStore::default());
     let auth = Auth::new(
         Transport::new(config(&server, "handoff")).unwrap(),
-        Arc::new(MemoryStore::default()),
+        store.clone(),
     )
     .await
     .unwrap();
+    let callback = |pairs: &[(&str, &str)]| -> reqwest::Url {
+        let mut url: reqwest::Url = "anarlog-dev://auth/callback".parse().unwrap();
+        url.query_pairs_mut().extend_pairs(pairs);
+        url
+    };
+    store
+        .write(
+            "handoff:pending-sign-in".into(),
+            Zeroizing::new(json!({"state": "legacy", "started": now()}).to_string()),
+        )
+        .await
+        .unwrap();
+    assert!(
+        auth.deep_link(callback(&[("code", "fixture-code"), ("state", "legacy")]))
+            .await
+            .is_err()
+    );
+
     let login = auth.begin_sign_in().await.unwrap();
     assert_eq!(login.path(), "/auth");
     let pairs = login.query_pairs().collect::<HashMap<_, _>>();
     assert_eq!(pairs["flow"], "desktop");
     assert_eq!(pairs["scheme"], "anarlog-dev");
+    for secret in ["access_token", "refresh_token", "code_verifier"] {
+        assert!(!pairs.contains_key(secret), "{secret}");
+    }
     let state = pairs["desktop_state"].to_string();
-    let callback = |state: &str| -> reqwest::Url {
-        let mut url: reqwest::Url = "anarlog-dev://auth/callback".parse().unwrap();
-        url.query_pairs_mut()
-            .append_pair("access_token", "handed-off")
-            .append_pair("refresh_token", "fixture-refresh")
-            .append_pair("state", state);
-        url
-    };
-    assert!(auth.deep_link(callback("wrong")).await.is_err());
+    let challenge = pairs["code_challenge"].to_string();
+    assert!(
+        auth.deep_link(callback(&[("code", "fixture-code"), ("state", "wrong")]))
+            .await
+            .is_err()
+    );
+    assert!(
+        auth.deep_link(callback(&[
+            ("access_token", "handed-off"),
+            ("refresh_token", "fixture-refresh"),
+            ("state", &state),
+        ]))
+        .await
+        .is_err()
+    );
     assert!(server.received_requests().await.unwrap().is_empty());
+    Mock::given(method("POST"))
+        .and(path("/api/desktop-auth/token"))
+        .and(body_partial_json(json!({"code": "fixture-code"})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            json!({"access_token": "handed-off", "refresh_token": "fixture-refresh"}),
+        ))
+        .expect(1)
+        .mount(&server)
+        .await;
     Mock::given(method("POST"))
         .and(path("/auth/v1/token"))
         .and(query_param("grant_type", "refresh_token"))
@@ -819,15 +859,75 @@ async fn sign_in_handoff_checks_state_before_exchange_and_rejects_replayed_callb
         .expect(1)
         .mount(&server)
         .await;
+    let redeem = callback(&[("code", "fixture-code"), ("state", &state)]);
     assert_eq!(
-        auth.deep_link(callback(&state))
+        auth.deep_link(redeem.clone())
             .await
             .unwrap()
             .account_id
             .as_deref(),
         Some(ACCOUNT)
     );
-    assert!(auth.deep_link(callback(&state)).await.is_err());
+    let requests = server.received_requests().await.unwrap();
+    let exchange = requests
+        .iter()
+        .find(|request| request.url.path() == "/api/desktop-auth/token")
+        .unwrap();
+    let verifier = serde_json::from_slice::<Value>(&exchange.body).unwrap()["code_verifier"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes())),
+        challenge
+    );
+    assert!(!login.as_str().contains(&verifier));
+    assert!(auth.deep_link(redeem).await.is_err());
+}
+
+#[tokio::test]
+async fn rejected_sign_in_code_exchange_stores_no_session() {
+    let server = MockServer::start().await;
+    let store = Arc::new(MemoryStore::default());
+    let auth = Auth::new(
+        Transport::new(config(&server, "rejected")).unwrap(),
+        store.clone(),
+    )
+    .await
+    .unwrap();
+    let login = auth.begin_sign_in().await.unwrap();
+    let state = login
+        .query_pairs()
+        .find(|(key, _)| key == "desktop_state")
+        .unwrap()
+        .1
+        .to_string();
+    Mock::given(method("POST"))
+        .and(path("/api/desktop-auth/token"))
+        .respond_with(ResponseTemplate::new(400).set_body_json(json!({"error": "invalid_grant"})))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/auth/v1/token"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(session(now() + 3600, "fixture-token")),
+        )
+        .mount(&server)
+        .await;
+    let mut callback: reqwest::Url = "anarlog-dev://auth/callback".parse().unwrap();
+    callback
+        .query_pairs_mut()
+        .append_pair("code", "burned-code")
+        .append_pair("state", &state);
+    assert!(auth.deep_link(callback).await.is_err());
+    assert!(auth.identity().account_id.is_none());
+    assert!(
+        store
+            .read("rejected:session".into())
+            .await
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[tokio::test]
@@ -3659,8 +3759,16 @@ async fn channel_sign_in_keeps_the_session_in_shippings_store_and_no_sandbox_nam
         .1
         .to_string();
     Mock::given(method("POST"))
+        .and(path("/api/desktop-auth/token"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            json!({"access_token": "handed-off", "refresh_token": "fixture-refresh"}),
+        ))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
         .and(path("/auth/v1/token"))
         .and(query_param("grant_type", "refresh_token"))
+        .and(body_json(json!({"refresh_token": "fixture-refresh"})))
         .respond_with(
             ResponseTemplate::new(200).set_body_json(session(now() + 3600, "fixture-token")),
         )
@@ -3670,8 +3778,7 @@ async fn channel_sign_in_keeps_the_session_in_shippings_store_and_no_sandbox_nam
     let mut callback: reqwest::Url = "anarlog://auth/callback".parse().unwrap();
     callback
         .query_pairs_mut()
-        .append_pair("access_token", "handed-off")
-        .append_pair("refresh_token", "fixture-refresh")
+        .append_pair("code", "fixture-code")
         .append_pair("state", &state);
     auth.deep_link(callback).await.unwrap();
 
@@ -4185,8 +4292,17 @@ async fn update_required_block_on_account_a_does_not_lock_out_account_b_after_ac
         .unwrap()
         .to_owned();
     Mock::given(method("POST"))
+        .and(path("/api/desktop-auth/token"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"access_token": "hand-off", "refresh_token": "refresh-b"})),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
         .and(path("/auth/v1/token"))
         .and(query_param("grant_type", "refresh_token"))
+        .and(body_json(json!({"refresh_token": "refresh-b"})))
         .respond_with(
             ResponseTemplate::new(200).set_body_json(session_for_account(
                 ACCOUNT_B,
@@ -4197,11 +4313,10 @@ async fn update_required_block_on_account_a_does_not_lock_out_account_b_after_ac
         .expect(1)
         .mount(&server)
         .await;
-    let callback: reqwest::Url = format!(
-        "anarlog-dev://auth/callback?state={pending_state}&access_token=hand-off&refresh_token=refresh-b"
-    )
-    .parse()
-    .unwrap();
+    let callback: reqwest::Url =
+        format!("anarlog-dev://auth/callback?code=fixture-code&state={pending_state}")
+            .parse()
+            .unwrap();
     let identity_b = cloud.handle_deep_link(callback).await.unwrap();
     assert_eq!(identity_b.account_id.as_deref(), Some(ACCOUNT_B));
 
@@ -7464,8 +7579,31 @@ async fn open_integration_surfaces_plain_text_auth_and_pro_errors_and_handles_re
         Some("hubspot")
     );
     assert!(!pairs.contains_key("connection_id"));
-    assert_eq!(urls[0].fragment(), Some("session_token=fresh-token"));
+    assert!(!pairs.contains_key("handoff"));
+    assert_eq!(urls[0].fragment(), None);
+    assert_eq!(pairs.get("account_id").map(String::as_str), Some(ACCOUNT));
+    let state = pairs["state"].clone();
     drop(urls);
+
+    // The page's callback counts only once, and only with the state this app sent.
+    let callback = |query: &str| match desktop_runtime::deeplink::DeepLink::parse(&format!(
+        "anarlog://integration/callback?integration_id=hubspot&status=success{query}"
+    ))
+    .unwrap()
+    {
+        desktop_runtime::deeplink::DeepLink::Integration(callback) => callback,
+        _ => unreachable!(),
+    };
+    assert!(!super::accept_integration_callback(&callback("")));
+    assert!(!super::accept_integration_callback(&callback(
+        "&state=not-the-state"
+    )));
+    assert!(super::accept_integration_callback(&callback(&format!(
+        "&state={state}"
+    ))));
+    assert!(!super::accept_integration_callback(&callback(&format!(
+        "&state={state}"
+    ))));
 
     // 4. Calendar reconnect fallback persists a reconnect-replacement marker; in-place reconnect does not.
     let calendar_fallback_mock = Mock::given(method("POST"))

@@ -6,7 +6,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use anlg_supabase_auth::session::{AppMetadata, Session, SessionUser, UserMetadata};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 use url::Url;
 
 use crate::cli::AuthCommand;
@@ -35,7 +36,8 @@ pub(crate) fn current_session() -> Result<Option<Session>> {
 }
 
 async fn login(store: &AuthStore, environment: Environment, json: bool) -> Result<()> {
-    let login_url = login_url(environment.scheme)?;
+    let request = LoginRequest::new();
+    let login_url = login_url(environment.scheme, &request)?;
     if json {
         eprintln!("Open this URL in any browser:\n{login_url}\n");
         eprintln!("After signing in, choose Copy URL and paste the callback link below.");
@@ -46,7 +48,8 @@ async fn login(store: &AuthStore, environment: Environment, json: bool) -> Resul
     }
 
     let callback = read_callback_url()?;
-    let tokens = CallbackTokens::parse(&callback, environment.scheme)?;
+    let code = parse_callback_code(&callback, environment.scheme, &request.state)?;
+    let tokens = exchange_code(&code, &request.verifier).await?;
     let session = verify_and_build_session(tokens).await?;
     let user_id = session
         .user
@@ -125,13 +128,37 @@ fn emit_status(command: &'static str, status: AuthStatus, json: bool) -> Result<
     Ok(())
 }
 
-fn login_url(scheme: &str) -> Result<Url> {
+struct LoginRequest {
+    state: String,
+    verifier: String,
+    challenge: String,
+}
+
+impl LoginRequest {
+    fn new() -> Self {
+        // Three OS-CSPRNG UUIDv4 values (366 bits) through SHA-256 give 32 uniform bytes.
+        let mut entropy = [0u8; 48];
+        for chunk in entropy.chunks_mut(16) {
+            chunk.copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+        }
+        let verifier = URL_SAFE_NO_PAD.encode(Sha256::digest(entropy));
+        Self {
+            state: uuid::Uuid::new_v4().to_string(),
+            challenge: URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes())),
+            verifier,
+        }
+    }
+}
+
+fn login_url(scheme: &str, request: &LoginRequest) -> Result<Url> {
     let mut url = Url::parse(WEB_APP_URL)
         .map_err(|error| Error::operation("build login URL", error.to_string()))?;
     url.set_path("/auth");
     url.query_pairs_mut()
         .append_pair("flow", "desktop")
-        .append_pair("scheme", scheme);
+        .append_pair("scheme", scheme)
+        .append_pair("desktop_state", &request.state)
+        .append_pair("code_challenge", &request.challenge);
     Ok(url)
 }
 
@@ -158,61 +185,96 @@ fn read_callback_url() -> Result<String> {
     Ok(input.to_string())
 }
 
-struct CallbackTokens {
+fn parse_callback_code(value: &str, expected_scheme: &str, expected_state: &str) -> Result<String> {
+    let url = Url::parse(value)
+        .map_err(|_| Error::operation("read callback URL", "callback URL is invalid"))?;
+    if url.scheme() != expected_scheme
+        || url.host_str() != Some("auth")
+        || url.path() != "/callback"
+        || url.fragment().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
+    {
+        return Err(Error::operation(
+            "read callback URL",
+            format!("expected {expected_scheme}://auth/callback"),
+        ));
+    }
+
+    let mut code = None;
+    let mut state = None;
+    for (key, value) in url.query_pairs() {
+        let slot = match key.as_ref() {
+            "code" => &mut code,
+            "state" => &mut state,
+            _ => continue,
+        };
+        if slot.replace(value.into_owned()).is_some() {
+            return Err(Error::operation(
+                "read callback URL",
+                "callback URL contains duplicate parameters",
+            ));
+        }
+    }
+
+    if state.as_deref() != Some(expected_state) {
+        return Err(Error::operation(
+            "read callback URL",
+            "callback URL belongs to another login attempt",
+        ));
+    }
+    code.filter(|code| !code.is_empty()).ok_or_else(|| {
+        Error::operation(
+            "read callback URL",
+            "callback URL does not contain a sign-in code",
+        )
+    })
+}
+
+#[derive(Deserialize)]
+struct SessionTokens {
     access_token: String,
     refresh_token: String,
 }
 
-impl CallbackTokens {
-    fn parse(value: &str, expected_scheme: &str) -> Result<Self> {
-        let url = Url::parse(value)
-            .map_err(|_| Error::operation("read callback URL", "callback URL is invalid"))?;
-        if url.scheme() != expected_scheme
-            || url.host_str() != Some("auth")
-            || url.path() != "/callback"
-            || url.fragment().is_some()
-            || !url.username().is_empty()
-            || url.password().is_some()
-            || url.port().is_some()
-        {
-            return Err(Error::operation(
-                "read callback URL",
-                format!("expected {expected_scheme}://auth/callback"),
-            ));
-        }
-
-        let mut access_token = None;
-        let mut refresh_token = None;
-        for (key, value) in url.query_pairs() {
-            let slot = match key.as_ref() {
-                "access_token" => &mut access_token,
-                "refresh_token" => &mut refresh_token,
-                _ => continue,
-            };
-            if slot.replace(value.into_owned()).is_some() {
-                return Err(Error::operation(
-                    "read callback URL",
-                    "callback URL contains duplicate tokens",
-                ));
-            }
-        }
-
-        let access_token = access_token.filter(|token| !token.is_empty());
-        let refresh_token = refresh_token.filter(|token| !token.is_empty());
-        match (access_token, refresh_token) {
-            (Some(access_token), Some(refresh_token)) => Ok(Self {
-                access_token,
-                refresh_token,
-            }),
-            _ => Err(Error::operation(
-                "read callback URL",
-                "callback URL does not contain a complete session",
-            )),
-        }
+async fn exchange_code(code: &str, verifier: &str) -> Result<SessionTokens> {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent(format!("anarlog-cli/{}", crate::VERSION))
+        .build()
+        .map_err(|error| Error::operation("complete login", error.to_string()))?;
+    let response = client
+        .post(format!("{WEB_APP_URL}/api/desktop-auth/token"))
+        .json(&json!({"code": code, "code_verifier": verifier}))
+        .send()
+        .await
+        .map_err(|error| Error::operation("complete login", error.to_string()))?;
+    if response.status() == reqwest::StatusCode::BAD_REQUEST {
+        return Err(Error::operation(
+            "complete login",
+            "the sign-in code expired or was already used; run the login command again",
+        ));
     }
+    if !response.status().is_success() {
+        return Err(Error::operation(
+            "complete login",
+            format!(
+                "Anarlog could not redeem the sign-in code (HTTP {})",
+                response.status().as_u16()
+            ),
+        ));
+    }
+    response
+        .json::<SessionTokens>()
+        .await
+        .ok()
+        .filter(|tokens| !tokens.access_token.is_empty() && !tokens.refresh_token.is_empty())
+        .ok_or_else(|| Error::operation("complete login", "sign-in response is invalid"))
 }
 
-async fn verify_and_build_session(tokens: CallbackTokens) -> Result<Session> {
+async fn verify_and_build_session(tokens: SessionTokens) -> Result<Session> {
     let claims = decode_token_claims(&tokens.access_token)?;
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(15))
@@ -465,51 +527,68 @@ mod tests {
         let environment = Environment::for_executable("anarlog-nightly");
         assert_eq!(environment.scheme, "anarlog-nightly");
         assert_eq!(environment.bundle_id, "com.hyprnote.nightly");
+        let request = LoginRequest::new();
+        let url = login_url(environment.scheme, &request).unwrap();
         assert!(
-            login_url(environment.scheme)
-                .unwrap()
-                .as_str()
-                .ends_with("scheme=anarlog-nightly")
+            url.query_pairs()
+                .any(|(key, value)| key == "scheme" && value == "anarlog-nightly")
+        );
+        assert!(!url.as_str().contains(&request.verifier));
+        assert_eq!(
+            request.challenge,
+            URL_SAFE_NO_PAD.encode(Sha256::digest(request.verifier.as_bytes()))
         );
         assert_eq!(
             Environment::for_executable("anarlog").bundle_id,
             "com.hyprnote.stable"
         );
+        let request = LoginRequest {
+            state: "login-state".into(),
+            verifier: "verifier".into(),
+            challenge: "challenge".into(),
+        };
         assert_eq!(
-            login_url("anarlog").unwrap().as_str(),
-            "https://anarlog.so/auth?flow=desktop&scheme=anarlog"
+            login_url("anarlog", &request).unwrap().as_str(),
+            "https://anarlog.so/auth?flow=desktop&scheme=anarlog&desktop_state=login-state&code_challenge=challenge"
         );
     }
 
     #[test]
-    fn parses_desktop_callback_without_logging_tokens() {
-        let callback = CallbackTokens::parse(
-            "anarlog://auth/callback?access_token=access%2Etoken&refresh_token=refresh-token",
-            "anarlog",
-        )
-        .unwrap();
-
-        assert_eq!(callback.access_token, "access.token");
-        assert_eq!(callback.refresh_token, "refresh-token");
+    fn parses_desktop_code_callback() {
+        assert_eq!(
+            parse_callback_code(
+                "anarlog://auth/callback?code=one%2Dtime&state=login-state&method=google",
+                "anarlog",
+                "login-state"
+            )
+            .unwrap(),
+            "one-time"
+        );
     }
 
     #[test]
     fn rejects_wrong_or_incomplete_callback_urls() {
+        for callback in [
+            "https://auth/callback?code=code&state=login-state",
+            "anarlog://auth/callback?code=&state=login-state",
+            "anarlog://auth/callback?code=code",
+            "anarlog://auth/callback?code=code&state=other-state",
+            "anarlog://auth/callback?code=one&code=two&state=login-state",
+        ] {
+            assert!(
+                parse_callback_code(callback, "anarlog", "login-state").is_err(),
+                "accepted {callback}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_a_pasted_token_callback_without_a_code() {
         assert!(
-            CallbackTokens::parse(
-                "https://auth/callback?access_token=access&refresh_token=refresh",
-                "anarlog"
-            )
-            .is_err()
-        );
-        assert!(
-            CallbackTokens::parse("anarlog://auth/callback?access_token=access", "anarlog")
-                .is_err()
-        );
-        assert!(
-            CallbackTokens::parse(
-                "anarlog://auth/callback?access_token=one&access_token=two&refresh_token=refresh",
-                "anarlog"
+            parse_callback_code(
+                "anarlog://auth/callback?access_token=access&refresh_token=refresh&state=login-state",
+                "anarlog",
+                "login-state"
             )
             .is_err()
         );
