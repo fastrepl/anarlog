@@ -43,6 +43,10 @@ const MAX_DECOMPRESSED_FIELD_BYTES: usize = 16 * 1024 * 1024;
 const DEVICE_ENROLLMENT_KEY_PREFIX: &str = "anarlog-device-key-v1:";
 const DEVICE_ENROLLMENT_KDF_SALT: &[u8] = b"anarlog-device-enrollment-kdf-v1";
 const DEVICE_ENROLLMENT_AAD_DOMAIN: &[u8] = b"anarlog-device-enrollment-v1";
+const DEVICE_ENROLLMENT_PICKUP_DOMAIN: &[u8] = b"anarlog-device-enrollment-pickup-v1";
+const DEVICE_ENROLLMENT_COMMITMENT_DOMAIN: &[u8] = b"anarlog-device-enrollment-commitment-v1";
+const DEVICE_ENROLLMENT_CODE_DOMAIN: &[u8] = b"anarlog-device-enrollment-code-v1";
+const DEVICE_ENROLLMENT_CODE_MODULUS: u64 = 1_000_000;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -107,6 +111,20 @@ impl DeviceEnrollmentKey {
     pub fn public_key(&self) -> String {
         let secret = x25519_dalek::StaticSecret::from(self.0);
         URL_SAFE_NO_PAD.encode(x25519_dalek::PublicKey::from(&secret).as_bytes())
+    }
+
+    /// A token that lets only this key's holder fetch or advance its enrollment request.
+    pub fn pickup_token(&self) -> String {
+        let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(&self.0)
+            .expect("HMAC-SHA256 accepts 32-byte keys");
+        mac.update(DEVICE_ENROLLMENT_PICKUP_DOMAIN);
+        URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes())
+    }
+
+    /// Commits this device's public key to `nonce` before any approver nonce exists.
+    pub fn commitment(&self, nonce: &DeviceEnrollmentNonce) -> String {
+        let public_key = x25519_dalek::PublicKey::from(&x25519_dalek::StaticSecret::from(self.0));
+        URL_SAFE_NO_PAD.encode(enrollment_commitment(public_key.as_bytes(), &nonce.0))
     }
 
     pub fn open_recovery_key(
@@ -220,6 +238,74 @@ fn enrollment_aad(account_user_id: &str, request_id: &str) -> Vec<u8> {
         request_id.as_bytes(),
     ]
     .join(&0)
+}
+
+/// One side's random contribution to a device enrollment verification code.
+#[derive(Zeroize, ZeroizeOnDrop)]
+pub struct DeviceEnrollmentNonce([u8; 32]);
+
+impl DeviceEnrollmentNonce {
+    pub fn generate() -> Result<Self> {
+        let mut bytes = [0_u8; 32];
+        getrandom::fill(&mut bytes).map_err(|_| Error::RandomnessUnavailable)?;
+        Ok(Self(bytes))
+    }
+
+    pub fn parse(value: &str) -> Result<Self> {
+        Ok(Self(decode_enrollment_bytes(value)?))
+    }
+
+    pub fn encode(&self) -> String {
+        URL_SAFE_NO_PAD.encode(self.0)
+    }
+}
+
+/// The six-digit code both devices show for an enrollment request.
+///
+/// The requesting device commits to its public key and its nonce when it registers. The
+/// approving device sends its own nonce only after that commitment is fixed, and the requesting
+/// device reveals its nonce only after it has the approver's. Neither side's randomness is known
+/// when the other's is chosen, so whoever relays the messages gets one guess per attempt the user
+/// sees, instead of searching offline for a public key whose code matches. Fails when the
+/// revealed nonce does not open the commitment.
+pub fn device_enrollment_code(
+    account_user_id: &str,
+    request_id: &str,
+    public_key: &str,
+    commitment: &str,
+    approver_nonce: &str,
+    requester_nonce: &str,
+) -> Result<String> {
+    if account_user_id.trim().is_empty() || request_id.trim().is_empty() {
+        return Err(Error::InvalidDeviceEnrollmentPackage);
+    }
+    let public_key = decode_enrollment_bytes(public_key)?;
+    let commitment = decode_enrollment_bytes(commitment)?;
+    let approver_nonce = decode_enrollment_bytes(approver_nonce)?;
+    let requester_nonce = Zeroizing::new(decode_enrollment_bytes(requester_nonce)?);
+    if enrollment_commitment(&public_key, &requester_nonce) != commitment {
+        return Err(Error::AuthenticationFailed);
+    }
+    let mut digest = Sha256::new();
+    for part in [
+        DEVICE_ENROLLMENT_CODE_DOMAIN,
+        account_user_id.as_bytes(),
+        request_id.as_bytes(),
+        public_key.as_slice(),
+        commitment.as_slice(),
+        approver_nonce.as_slice(),
+        requester_nonce.as_slice(),
+    ] {
+        digest.update((part.len() as u64).to_be_bytes());
+        digest.update(part);
+    }
+    let digest = digest.finalize();
+    let value = u64::from_be_bytes(digest[..8].try_into().expect("SHA-256 has 8 bytes"));
+    Ok(format!("{:06}", value % DEVICE_ENROLLMENT_CODE_MODULUS))
+}
+
+fn enrollment_commitment(public_key: &[u8; 32], nonce: &[u8; 32]) -> [u8; 32] {
+    Sha256::digest([DEVICE_ENROLLMENT_COMMITMENT_DOMAIN, public_key, nonce].concat()).into()
 }
 
 #[derive(Zeroize, ZeroizeOnDrop)]
@@ -946,6 +1032,147 @@ mod tests {
             ),
             Err(Error::InvalidDeviceEnrollmentPackage)
         ));
+    }
+
+    struct Enrollment {
+        key: DeviceEnrollmentKey,
+        nonce: DeviceEnrollmentNonce,
+        commitment: String,
+    }
+
+    fn enrollment(key: u8, nonce: u8) -> Enrollment {
+        let key = DeviceEnrollmentKey([key; 32]);
+        let nonce = DeviceEnrollmentNonce([nonce; 32]);
+        let commitment = key.commitment(&nonce);
+        Enrollment {
+            key,
+            nonce,
+            commitment,
+        }
+    }
+
+    fn code(enrollment: &Enrollment, approver_nonce: &str) -> String {
+        device_enrollment_code(
+            "account-a",
+            "request-a",
+            &enrollment.key.public_key(),
+            &enrollment.commitment,
+            approver_nonce,
+            &enrollment.nonce.encode(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn both_devices_derive_the_same_six_digit_code() {
+        let requester = DeviceEnrollmentKey::generate().unwrap();
+        let requester_nonce = DeviceEnrollmentNonce::generate().unwrap();
+        let commitment = requester.commitment(&requester_nonce);
+        let approver_nonce = DeviceEnrollmentNonce::generate().unwrap().encode();
+        // The approver only sees what the server relays: the listed key and commitment, then
+        // the revealed nonce.
+        let revealed = DeviceEnrollmentNonce::parse(&requester_nonce.encode()).unwrap();
+
+        let shown_on_new_device = device_enrollment_code(
+            "account-a",
+            "request-a",
+            &requester.public_key(),
+            &commitment,
+            &approver_nonce,
+            &requester_nonce.encode(),
+        )
+        .unwrap();
+        let shown_on_approver = device_enrollment_code(
+            "account-a",
+            "request-a",
+            &requester.public_key(),
+            &commitment,
+            &approver_nonce,
+            &revealed.encode(),
+        )
+        .unwrap();
+
+        assert_eq!(shown_on_new_device, shown_on_approver);
+        assert_eq!(shown_on_new_device.len(), 6);
+        assert!(shown_on_new_device.bytes().all(|b| b.is_ascii_digit()));
+    }
+
+    #[test]
+    fn substituted_public_key_changes_the_code() {
+        let requester = enrollment(1, 2);
+        let substitute = enrollment(3, 2);
+        let approver_nonce = DeviceEnrollmentNonce([4; 32]).encode();
+
+        assert_ne!(
+            code(&requester, &approver_nonce),
+            code(&substitute, &approver_nonce)
+        );
+        // A relay that swaps in its own key can't keep the requester's commitment: the
+        // requester's nonce doesn't open it for another key.
+        assert!(matches!(
+            device_enrollment_code(
+                "account-a",
+                "request-a",
+                &substitute.key.public_key(),
+                &requester.commitment,
+                &approver_nonce,
+                &requester.nonce.encode(),
+            ),
+            Err(Error::AuthenticationFailed)
+        ));
+    }
+
+    #[test]
+    fn revealed_nonce_must_open_the_commitment() {
+        let requester = enrollment(1, 2);
+        let approver_nonce = DeviceEnrollmentNonce([4; 32]).encode();
+
+        assert!(matches!(
+            device_enrollment_code(
+                "account-a",
+                "request-a",
+                &requester.key.public_key(),
+                &requester.commitment,
+                &approver_nonce,
+                &DeviceEnrollmentNonce([5; 32]).encode(),
+            ),
+            Err(Error::AuthenticationFailed)
+        ));
+    }
+
+    #[test]
+    fn code_depends_on_the_approver_nonce_and_request() {
+        let requester = enrollment(1, 2);
+        let approver_nonce = DeviceEnrollmentNonce([4; 32]).encode();
+        let other_approver_nonce = DeviceEnrollmentNonce([5; 32]).encode();
+        let other_request = device_enrollment_code(
+            "account-a",
+            "request-b",
+            &requester.key.public_key(),
+            &requester.commitment,
+            &approver_nonce,
+            &requester.nonce.encode(),
+        )
+        .unwrap();
+
+        assert_ne!(
+            code(&requester, &approver_nonce),
+            code(&requester, &other_approver_nonce)
+        );
+        assert_ne!(code(&requester, &approver_nonce), other_request);
+    }
+
+    #[test]
+    fn pickup_tokens_are_stable_per_key() {
+        let key = DeviceEnrollmentKey::generate().unwrap();
+        let parsed = DeviceEnrollmentKey::parse(&key.expose_code()).unwrap();
+
+        assert_eq!(key.pickup_token(), parsed.pickup_token());
+        assert_eq!(key.pickup_token().len(), 43);
+        assert_ne!(
+            key.pickup_token(),
+            DeviceEnrollmentKey::generate().unwrap().pickup_token()
+        );
     }
 
     #[test]
