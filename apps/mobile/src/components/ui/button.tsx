@@ -26,6 +26,7 @@ export function Button({
   onPress,
   size = "default",
   style,
+  testID,
   variant = "primary",
 }: {
   label: string;
@@ -35,6 +36,7 @@ export function Button({
   onPress: () => void;
   size?: "small" | "default" | "large";
   style?: StyleProp<ViewStyle>;
+  testID?: string;
   variant?: "primary" | "secondary" | "outline" | "ghost" | "destructive";
 }) {
   const styles = useStyles();
@@ -67,6 +69,7 @@ export function Button({
       accessibilityRole="button"
       disabled={disabled || loading}
       onPress={onPress}
+      testID={testID}
       style={({ pressed }) => [
         styles.base,
         variantStyle,

@@ -77,7 +77,7 @@ export function ListeningSheet({
       : "Stop";
 
   return (
-    <View style={styles.dock}>
+    <View style={styles.dock} testID="listening-sheet">
       <View style={styles.status}>
         {phase === "recording" ? (
           <DancingSticks
@@ -105,6 +105,7 @@ export function ListeningSheet({
         accessibilityState={{ disabled: phase === "saving" }}
         onPress={handlePanelPress}
         disabled={phase === "saving"}
+        testID="listening-action"
         style={({ pressed }) => [styles.control, pressed && styles.pressed]}
       >
         {!permissionDenied && !recoverable && <View style={styles.stopIcon} />}

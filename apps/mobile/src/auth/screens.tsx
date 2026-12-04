@@ -137,6 +137,7 @@ export function SignInScreen({
           disabled={busy}
           size="large"
           style={styles.cta}
+          testID="send-desktop-link"
         />
         <Button
           label="I already have an account"
@@ -146,6 +147,7 @@ export function SignInScreen({
           loading={busy}
           size="large"
           style={styles.cta}
+          testID="existing-account"
         />
         {!iosCompanion && (
           <Text
@@ -153,6 +155,7 @@ export function SignInScreen({
             disabled={busy}
             onPress={() => setShowSignInMethods(true)}
             style={styles.createAccountLink}
+            testID="create-account"
           >
             Create an account on this phone
           </Text>
@@ -285,6 +288,7 @@ function SignInMethodButton({
         leading={<ProviderIcon source={iconSource} />}
         variant="outline"
         style={styles.signInMethod}
+        testID={`sign-in-${method}`}
       />
       {isLastUsed && (
         <View

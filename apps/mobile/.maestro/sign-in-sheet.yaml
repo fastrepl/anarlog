@@ -1,0 +1,47 @@
+appId: so.anarlog.mobile.dev
+name: Sign-in sheet
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible:
+      id: existing-account
+    timeout: 60000
+- tapOn:
+    id: existing-account
+- extendedWaitUntil:
+    visible:
+      id: sign-in-google
+    timeout: 10000
+- assertVisible:
+    id: sign-in-azure
+- assertVisible:
+    id: sign-in-github
+- assertVisible:
+    id: sign-in-email
+- assertVisible:
+    id: sign-in-sso
+- assertVisible: .*Terms of Service.*Privacy Policy.*
+- takeScreenshot: sign-in-sheet
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - assertVisible:
+          id: sign-in-apple
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - assertNotVisible:
+          id: sign-in-apple
+- swipe:
+    from:
+      id: sign-in-google
+    direction: DOWN
+- extendedWaitUntil:
+    notVisible:
+      id: sign-in-google
+    timeout: 10000
+- assertVisible:
+    id: existing-account

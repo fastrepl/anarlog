@@ -307,6 +307,7 @@ export function NoteScreen({
           icon="more"
           iconSize={22}
           onPress={handleMoreActions}
+          testID="note-actions"
           tone="muted"
         />
       </View>
