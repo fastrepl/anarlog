@@ -3,6 +3,8 @@
 //! per account; shipping keeps that in localStorage, the native app in `app_settings`. A channel
 //! run also counts the dialogs shipping showed, from its bridge release's mirror.
 //! The reminder ends with shipping's referral nudge when the account can still refer friends.
+//! An EU account that just turned paid also chooses here where its meetings are processed
+//! (FAS-78, `processing`).
 
 use std::collections::BTreeSet;
 
@@ -11,7 +13,8 @@ use anlg_desktop_identity::webview_storage::{
 };
 use desktop_runtime::{RuntimeHandle, ServiceError};
 use gpui::{
-    Context, EventEmitter, FontWeight, Hsla, Render, SharedString, Window, div, prelude::*, px,
+    Context, EventEmitter, FocusHandle, FontWeight, Hsla, KeyDownEvent, Render, SharedString,
+    Window, div, prelude::*, px,
 };
 use serde_json::json;
 
@@ -20,6 +23,7 @@ use crate::ui::theme::{Theme, radius, theme};
 use super::{
     account::{self, Account},
     cloud::{CloudServices, Referrals},
+    processing::{self, ProcessingRegion},
 };
 use crate::ui::a11y::Accessible;
 
@@ -28,9 +32,20 @@ const PRO_TRIAL_DAYS: i64 = super::onboarding::PRO_TRIAL_DAYS as i64;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Dialog {
-    Started { days: i64, has_payment_method: bool },
-    Reminder { days: i64 },
+    Started {
+        days: i64,
+        has_payment_method: bool,
+    },
+    Reminder {
+        days: i64,
+    },
     Ended,
+    /// Where the account's meetings are processed; it has no close button. `device` offers
+    /// this computer as the second choice.
+    Processing {
+        account: std::sync::Arc<str>,
+        device: bool,
+    },
 }
 
 /// Shipping's `canShowPersonalTrialDialogs`: signed in, account loaded, and every workspace
@@ -111,16 +126,24 @@ pub fn can_refer(referrals: &Referrals) -> bool {
 /// The reminder's "Invite friends" link; the host opens Settings › Invite friends in a new tab.
 pub struct ReferFriend;
 
+/// A processing choice other than Anarlog Cloud; the host opens Settings › Transcription.
+pub struct OpenProviderSettings;
+
 pub struct TrialDialogs {
     runtime: RuntimeHandle,
     cloud: Option<CloudServices>,
     seen: Option<BTreeSet<String>>,
     open: Option<Dialog>,
     can_refer: bool,
+    /// The processing choice keeps keyboard focus inside the dialog, on its two choices.
+    focus: FocusHandle,
+    choices: [FocusHandle; 2],
     _account: gpui::Subscription,
+    _ask: gpui::Subscription,
 }
 
 impl EventEmitter<ReferFriend> for TrialDialogs {}
+impl EventEmitter<OpenProviderSettings> for TrialDialogs {}
 
 impl TrialDialogs {
     /// `shipping`: the bridge release's mirror, in a channel run.
@@ -130,13 +153,20 @@ impl TrialDialogs {
         cx: &mut Context<Self>,
     ) -> Self {
         let account = cx.observe_global::<Account>(|this, cx| this.evaluate(cx));
+        let ask = cx.observe_global::<processing::Ask>(|this, cx| this.evaluate(cx));
         let this = Self {
             runtime: runtime.clone(),
             cloud: None,
             seen: None,
             open: None,
             can_refer: false,
+            focus: cx.focus_handle(),
+            choices: [
+                cx.focus_handle().tab_stop(true),
+                cx.focus_handle().tab_stop(true),
+            ],
             _account: account,
+            _ask: ask,
         };
         cx.spawn(async move |this, cx| {
             // Before the runtime is ready, reads fail as busy and every dialog would show again; a
@@ -181,12 +211,26 @@ impl TrialDialogs {
     }
 
     fn evaluate(&mut self, cx: &mut Context<Self>) {
-        let Some(seen) = &mut self.seen else {
-            return;
-        };
         if self.open.is_some() {
             return;
         }
+        if let Some(question) = cx
+            .try_global::<processing::Ask>()
+            .and_then(|ask| ask.0.clone())
+            && account::current(cx)
+                .user
+                .is_some_and(|user| user.id == question.account)
+        {
+            self.open = Some(Dialog::Processing {
+                account: question.account,
+                device: question.device,
+            });
+            cx.notify();
+            return;
+        }
+        let Some(seen) = &mut self.seen else {
+            return;
+        };
         let Some((dialog, key)) = next(&account::current(cx), account::now(), seen) else {
             return;
         };
@@ -212,7 +256,7 @@ impl TrialDialogs {
                     ],
                 );
             }
-            Dialog::Started { .. } => {}
+            Dialog::Started { .. } | Dialog::Processing { .. } => {}
         }
         self.open = Some(dialog);
         let write = self.runtime.submit(move |services| async move {
@@ -270,6 +314,37 @@ impl TrialDialogs {
         self.open = None;
         cx.notify();
         self.evaluate(cx);
+    }
+
+    /// Saves the answer; only Anarlog Cloud (US) then saves the paid defaults, and the other
+    /// choice opens the provider settings instead.
+    fn choose(&mut self, region: ProcessingRegion, cx: &mut Context<Self>) {
+        let Some(Dialog::Processing { account, device }) = self.open.clone() else {
+            return;
+        };
+        cx.set_global(processing::Ask(None));
+        let runtime = self.runtime.clone();
+        let services = cx
+            .try_global::<crate::meeting::config::ProviderServices>()
+            .cloned();
+        cx.spawn(async move |_, cx| {
+            if let Err(error) = processing::choose(&runtime, &account, region).await {
+                tracing::warn!(%error, "processing choice was not saved");
+                let question = processing::Question { account, device };
+                cx.update(|cx| cx.set_global(processing::Ask(Some(question))));
+                return;
+            }
+            if region == ProcessingRegion::Us
+                && let Some(services) = services
+            {
+                cx.update(|cx| super::providers::configure(services, account, false, cx));
+            }
+        })
+        .detach();
+        if region != ProcessingRegion::Us {
+            cx.emit(OpenProviderSettings);
+        }
+        self.close(cx);
     }
 
     fn open_web(
@@ -330,6 +405,54 @@ fn button(
             .shadow_xs()
             .hover(move |style| style.bg(hover))
     }
+}
+
+/// One processing choice. Both look the same so neither reads as the default.
+fn choice(
+    id: &'static str,
+    title: crate::i18n::LocalizedText,
+    description: &'static str,
+    focus: &FocusHandle,
+    window: &Window,
+    colors: &Theme,
+) -> gpui::Stateful<gpui::Div> {
+    let hover = colors.muted.opacity(0.6);
+    div()
+        .id(id)
+        .track_focus(focus)
+        .a11y_button(title.text)
+        .a11y_language(title.locale)
+        .aria_description(description)
+        .w_full()
+        .px_3()
+        .py_2p5()
+        .flex()
+        .flex_col()
+        .gap_0p5()
+        .rounded(radius::LG)
+        .border_1()
+        .border_color(if focus.is_focused(window) {
+            colors.ring
+        } else {
+            colors.border.opacity(0.7)
+        })
+        .bg(colors.background.opacity(0.5))
+        .cursor_pointer()
+        .hover(move |style| style.bg(hover))
+        .child(
+            div()
+                .text_size(px(13.))
+                .line_height(px(18.))
+                .font_weight(crate::ui::theme::MEDIUM)
+                .child(title.text),
+        )
+        .child(
+            div()
+                .text_xs()
+                .line_height(px(16.5))
+                .text_color(colors.muted_foreground)
+                .child(description),
+        )
 }
 
 /// `TrialDialogIcon`: the app icon, warm for an active trial and dimmed once it ended.
@@ -412,6 +535,16 @@ impl Render for TrialDialogs {
                 .to_owned();
                 (false, (heading.text.to_owned(), heading.locale), desc)
             }
+            Dialog::Processing { .. } => {
+                let heading =
+                    crate::i18n::t_resolved("Where should your meetings be processed?", cx);
+                let desc = crate::i18n::t(
+                    "Pro includes transcription and summaries on Anarlog Cloud, which runs in the United States. Nothing is sent there unless you choose it.",
+                    cx,
+                )
+                .to_owned();
+                (true, (heading.text.to_owned(), heading.locale), desc)
+            }
         };
         let reminder_days = match &dialog {
             Dialog::Reminder { days } => Some(*days),
@@ -471,7 +604,68 @@ impl Render for TrialDialogs {
                         .child(invite_friends.text),
                 )
         });
+        let processing = matches!(dialog, Dialog::Processing { .. });
+        if processing && !self.focus.contains_focused(window, cx) {
+            window.focus(&self.focus, cx);
+        }
+        let [us_focus, second_focus] = self.choices.clone();
         let footer = match dialog {
+            Dialog::Processing { device, .. } => {
+                let (second, id, title, description) = if device {
+                    (
+                        ProcessingRegion::Device,
+                        "processing-device",
+                        "This device",
+                        "Transcription and summaries run on this Mac, so nothing is sent out for processing. You pick and download the on-device models next.",
+                    )
+                } else {
+                    (
+                        ProcessingRegion::OwnProvider,
+                        "processing-own-provider",
+                        "Use my own provider",
+                        "Pick a transcription and AI provider in Settings, including ones that process data in the EU.",
+                    )
+                };
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        choice(
+                            "processing-us",
+                            crate::i18n::t_resolved("Anarlog Cloud (US)", cx),
+                            crate::i18n::t(
+                                "Audio and transcripts are processed on Anarlog's servers in the US and by its AI providers.",
+                                cx,
+                            ),
+                            &us_focus,
+                            window,
+                            &colors,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.choose(ProcessingRegion::Us, cx)
+                        })),
+                    )
+                    .child(
+                        choice(
+                            id,
+                            crate::i18n::t_resolved(title, cx),
+                            crate::i18n::t(description, cx),
+                            &second_focus,
+                            window,
+                            &colors,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| this.choose(second, cx))),
+                    )
+                    .child(
+                        div()
+                            .pt_1()
+                            .text_xs()
+                            .text_center()
+                            .text_color(colors.muted_foreground)
+                            .child(crate::i18n::t("You can change this later in Settings.", cx)),
+                    )
+            }
             Dialog::Started { .. } => div().child(
                 button(
                     "trial-got-it",
@@ -567,13 +761,45 @@ impl Render for TrialDialogs {
                         .justify_center()
                         .bg(gpui::black().opacity(0.4))
                         .occlude()
-                        .on_click(cx.listener(|this, _, _, cx| this.close(cx)))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if !processing {
+                                this.close(cx)
+                            }
+                        }))
                         .child(
                             div()
                                 .id("trial-dialog")
                                 .a11y_dialog_language(title.clone(), title_locale)
                                 .aria_description(description.clone())
-                                .w(px(320.))
+                                .when(processing, |dialog| {
+                                    dialog
+                                        .track_focus(&self.focus)
+                                        .capture_key_down(cx.listener(
+                                            |this, event: &KeyDownEvent, window, cx| {
+                                                let stroke = &event.keystroke;
+                                                if stroke.key != "tab"
+                                                    || stroke.modifiers.control
+                                                    || stroke.modifiers.alt
+                                                    || stroke.modifiers.platform
+                                                    || stroke.modifiers.function
+                                                {
+                                                    return;
+                                                }
+                                                let [us, second] = &this.choices;
+                                                let next = if us.is_focused(window)
+                                                    || (stroke.modifiers.shift
+                                                        && !second.is_focused(window))
+                                                {
+                                                    second
+                                                } else {
+                                                    us
+                                                };
+                                                window.focus(next, cx);
+                                                cx.stop_propagation();
+                                            },
+                                        ))
+                                })
+                                .w(px(if processing { 360. } else { 320. }))
                                 .p_5()
                                 .flex()
                                 .flex_col()
@@ -808,5 +1034,49 @@ mod tests {
         );
         drop(dialogs);
         block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// A processing choice that failed to save closed the dialog anyway, so the account stayed
+    /// pending with no way to answer until the app restarted. The question now comes back.
+    #[gpui::test]
+    fn a_processing_choice_that_fails_to_save_is_asked_again(cx: &mut gpui::TestAppContext) {
+        use desktop_runtime::Profile;
+        use futures::executor::block_on;
+
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("app.db"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        cx.update(|cx| cx.set_global(account(Claims::default(), None)));
+        let dialogs = cx.new(|cx| TrialDialogs::new(runtime.clone(), None, cx));
+        let question = processing::Question {
+            account: "user".into(),
+            device: false,
+        };
+        cx.update(|cx| cx.set_global(processing::Ask(Some(question.clone()))));
+        cx.run_until_parked();
+        let asking = |cx: &mut gpui::TestAppContext| {
+            matches!(
+                dialogs.read_with(cx, |dialogs, _| dialogs.open.clone()),
+                Some(Dialog::Processing { .. })
+            )
+        };
+        assert!(asking(cx));
+
+        block_on(runtime.shutdown()).unwrap();
+        dialogs.update(cx, |dialogs, cx| {
+            dialogs.choose(ProcessingRegion::OwnProvider, cx)
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            cx.read(|cx| cx
+                .try_global::<processing::Ask>()
+                .and_then(|ask| ask.0.clone())),
+            Some(question)
+        );
+        assert!(asking(cx));
     }
 }
