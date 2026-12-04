@@ -21,8 +21,8 @@ use super::{
     Core, account,
     auth::{Auth, AuthLease},
     calls::{
-        ApprovalCode, DeviceRequest, REQUEST_CHANGED, SyncBlock, SyncCommand, SyncHealth,
-        SyncState, SyncStatus, UNVERIFIED_DEVICE,
+        ApprovalCode, DeviceRequest, REQUEST_CHANGED, REVIEWED_ELSEWHERE, SyncBlock, SyncCommand,
+        SyncHealth, SyncState, SyncStatus, UNVERIFIED_DEVICE,
     },
     field, target,
     transport::{Transport, failure, text, uuid},
@@ -43,7 +43,6 @@ const APPROVAL: &str = "Approval requested. Approve this device on an enrolled d
 const APPROVAL_DENIED: &str = "Another device denied this request";
 const APPROVAL_INTERRUPTED: &str = "Approval was interrupted. Try again to get a new code";
 const APPROVAL_CANCELLED: &str = "Approval cancelled";
-const REVIEWED_ELSEWHERE: &str = "Another device is already reviewing this request.";
 /// Sent by clients that seal the recovery key only after the user confirmed a verification
 /// code; the API lists pending device requests only to them.
 const DEVICE_APPROVAL: (&str, &str) = ("x-anarlog-device-approval", "explicit-v1");
@@ -1122,7 +1121,15 @@ impl Sync {
                 self.record("INFO", "encrypted sync started");
             }
             Err(ServiceError::Cancelled) => {
-                self.stop().await;
+                // A transition that cancelled this configure, such as the block a cancelled
+                // approval sets, already chose the phase; stopping would undo it.
+                let replaced = !matches!(
+                    &self.lock_lifecycle().phase,
+                    SyncPhase::Configuring(cfg) if cfg.generation == session.generation
+                );
+                if !replaced {
+                    self.stop().await;
+                }
             }
             Err(error) => {
                 let block = block_for(error);
@@ -1793,16 +1800,17 @@ impl Sync {
                         .seal_recovery_key(&recovery, &review.public_key, owner, id)
                         .map_err(|_| failure("Could not seal device approval"))?
                 };
-                core.api(
-                    lease,
-                    Method::POST,
-                    &format!("/sync/e2ee/device-enrollments/{id}/seal"),
-                    Some(
-                        &serde_json::to_value(package)
-                            .map_err(|_| failure("Invalid enrollment package"))?,
-                    ),
-                )
-                .await?;
+                let package = serde_json::to_value(package)
+                    .map_err(|_| failure("Invalid enrollment package"))?;
+                let path = format!("/sync/e2ee/device-enrollments/{id}/seal");
+                match review_step(core, lease, &path, Some(&package)).await {
+                    Ok(()) => {}
+                    Err(error) if error.to_string() == REQUEST_CHANGED => {
+                        self.lock_reviews().remove(id);
+                        return Err(error);
+                    }
+                    Err(error) => return Err(error),
+                }
                 self.lock_reviews().remove(id);
                 self.record("INFO", "new device approved");
                 Ok(None)
@@ -1810,9 +1818,9 @@ impl Sync {
             SyncCommand::DenyDevice(id) => {
                 let id = uuid(&id)?;
                 self.lock_reviews().remove(id);
-                core.api(
+                review_step(
+                    core,
                     lease,
-                    Method::POST,
                     &format!("/sync/e2ee/device-enrollments/{id}/deny"),
                     None,
                 )
@@ -1850,7 +1858,11 @@ impl Sync {
             return Ok(());
         }
         match self.enroll(core, lease, None).await {
-            Ok(()) => self.start(core, services, lease).await,
+            Ok(()) => {
+                // Like entering the recovery key, finishing the approval turns sync on.
+                self.set_enabled(services, true).await?;
+                self.start(core, services, lease).await
+            }
             Err(error) => match block_for(&error) {
                 SyncBlock::ApprovalPending => Ok(()),
                 block if is_approval(&block) => {
@@ -2034,7 +2046,13 @@ impl Sync {
             });
             return Err(failure(APPROVAL_INTERRUPTED));
         };
-        self.save_recovery(&core.auth, owner, &recovery).await?;
+        if let Err(error) = self.save_recovery(&core.auth, owner, &recovery).await {
+            // Nothing was saved, so cancelling can still stop this attempt.
+            self.attempt(owner, &commitment, |enrollment| {
+                enrollment.finishing = false
+            });
+            return Err(error);
+        }
         core.api(
             lease,
             Method::POST,
@@ -2380,6 +2398,24 @@ fn block_for(error: &desktop_runtime::ServiceError) -> SyncBlock {
     } else {
         SyncBlock::ActivationFailed(message)
     }
+}
+
+/// Seals or denies a reviewed request. The API answers 404 or 409 once the request is gone or
+/// changed, for example after the new device restarted it.
+async fn review_step(
+    core: &Core,
+    lease: &AuthLease,
+    path: &str,
+    body: Option<&Value>,
+) -> Result<()> {
+    let response = core.api_response(lease, Method::POST, path, body).await?;
+    if matches!(
+        response.status,
+        reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::CONFLICT
+    ) {
+        return Err(failure(REQUEST_CHANGED));
+    }
+    Transport::checked(response).map(|_| ())
 }
 
 /// `GET /sync/devices` from a client that approves new devices only explicitly.

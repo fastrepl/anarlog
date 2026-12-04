@@ -1,0 +1,92 @@
+{
+  "laptop_office/0ms/clean": {
+    "erle_db": 37.7,
+    "near_si_sdr_db": 15.1,
+    "double_talk_si_sdr_db": 12.5
+  },
+  "laptop_office/0ms/overdriven": {
+    "erle_db": 33.0,
+    "near_si_sdr_db": 16.0,
+    "double_talk_si_sdr_db": 12.1
+  },
+  "laptop_office/250ms/clean": {
+    "erle_db": 36.6,
+    "near_si_sdr_db": 16.7,
+    "double_talk_si_sdr_db": 14.3
+  },
+  "laptop_office/250ms/overdriven": {
+    "erle_db": 26.7,
+    "near_si_sdr_db": 16.1,
+    "double_talk_si_sdr_db": 13.3
+  },
+  "laptop_office/48ms/clean": {
+    "erle_db": 38.9,
+    "near_si_sdr_db": 17.1,
+    "double_talk_si_sdr_db": 13.1
+  },
+  "laptop_office/48ms/overdriven": {
+    "erle_db": 15.8,
+    "near_si_sdr_db": 16.0,
+    "double_talk_si_sdr_db": 11.0
+  },
+  "meeting_room/0ms/clean": {
+    "erle_db": 35.5,
+    "near_si_sdr_db": 15.0,
+    "double_talk_si_sdr_db": 12.9
+  },
+  "meeting_room/0ms/overdriven": {
+    "erle_db": 33.3,
+    "near_si_sdr_db": 16.2,
+    "double_talk_si_sdr_db": 11.6
+  },
+  "meeting_room/250ms/clean": {
+    "erle_db": 25.4,
+    "near_si_sdr_db": 16.5,
+    "double_talk_si_sdr_db": 14.2
+  },
+  "meeting_room/250ms/overdriven": {
+    "erle_db": 23.9,
+    "near_si_sdr_db": 16.2,
+    "double_talk_si_sdr_db": 13.2
+  },
+  "meeting_room/48ms/clean": {
+    "erle_db": 25.8,
+    "near_si_sdr_db": 16.1,
+    "double_talk_si_sdr_db": 13.2
+  },
+  "meeting_room/48ms/overdriven": {
+    "erle_db": 15.8,
+    "near_si_sdr_db": 16.3,
+    "double_talk_si_sdr_db": 11.6
+  },
+  "reverberant_hall/0ms/clean": {
+    "erle_db": 25.3,
+    "near_si_sdr_db": 15.1,
+    "double_talk_si_sdr_db": 12.3
+  },
+  "reverberant_hall/0ms/overdriven": {
+    "erle_db": 27.4,
+    "near_si_sdr_db": 16.0,
+    "double_talk_si_sdr_db": 11.8
+  },
+  "reverberant_hall/250ms/clean": {
+    "erle_db": 25.6,
+    "near_si_sdr_db": 16.2,
+    "double_talk_si_sdr_db": 13.3
+  },
+  "reverberant_hall/250ms/overdriven": {
+    "erle_db": 24.6,
+    "near_si_sdr_db": 16.0,
+    "double_talk_si_sdr_db": 12.6
+  },
+  "reverberant_hall/48ms/clean": {
+    "erle_db": 25.1,
+    "near_si_sdr_db": 16.4,
+    "double_talk_si_sdr_db": 12.1
+  },
+  "reverberant_hall/48ms/overdriven": {
+    "erle_db": 23.4,
+    "near_si_sdr_db": 16.3,
+    "double_talk_si_sdr_db": 11.3
+  }
+}

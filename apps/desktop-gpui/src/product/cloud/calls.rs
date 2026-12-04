@@ -119,6 +119,8 @@ pub struct ApprovalCode {
 pub const UNVERIFIED_DEVICE: &str = "Couldn't verify this device";
 /// Shown when a reviewed request's key or commitment changed, or the request went away.
 pub const REQUEST_CHANGED: &str = "This request changed. Start again on the new device.";
+/// Shown when the request is locked to another approver key, for example after this app restarted.
+pub const REVIEWED_ELSEWHERE: &str = "Another device is already reviewing this request.";
 
 /// A new device asking to sync, as the approval prompt names it.
 #[derive(Clone, Debug, PartialEq, Eq)]

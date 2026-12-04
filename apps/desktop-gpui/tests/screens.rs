@@ -108,6 +108,10 @@ fn main() {
         chat_edits(&mut cx, window, &runtime, &out);
         return;
     }
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("account") {
+        account_states(&mut cx, window, &out);
+        return;
+    }
     if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("ai-features") {
         ai_features(&mut cx, window, &runtime, profile.path(), &out);
         return;
@@ -1091,9 +1095,22 @@ impl desktop_gpui::meeting::ai::ProviderAdapter for EditingModel {
             .iter()
             .flat_map(|message| &message.parts)
             .any(|part| matches!(part, Part::Tool { .. }));
+        let correction = request
+            .messages
+            .iter()
+            .flat_map(|message| &message.parts)
+            .any(|part| matches!(part, Part::Text { text } if text.contains("critique notes")));
         Box::pin(async move {
-            let event = if decided {
+            let event = if decided && correction {
+                ProviderEvent::Text("I fixed Mina's name in **Design critique**.".into())
+            } else if decided {
                 ProviderEvent::Text("I shortened the **Design critique** summary.".into())
+            } else if correction {
+                ProviderEvent::Tool {
+                    call_id: "call-live-correction".into(),
+                    name: "apply_session_correction".into(),
+                    input: serde_json::json!({"sessionId": "s-critique", "target": "summary", "oldText": "Mina", "newText": "Mina Park", "dictionaryTerms": ["Mina Park"]}),
+                }
             } else {
                 ProviderEvent::Tool {
                     call_id: "call-live-summary".into(),
@@ -1201,6 +1218,41 @@ fn chat_edits(
         chat.event(ChatEvent::Open, window, cx)
     });
     capture(cx, window, out, "chat-edit-applied");
+    chat(cx, window, |chat, window, cx| {
+        chat.event(ChatEvent::Close, window, cx)
+    });
+
+    // A correction to another note waits in the review tab until it's applied.
+    open(cx, window, Route::Session(SessionId("s-sync".into())));
+    chat(cx, window, |chat, window, cx| {
+        chat.new_chat(cx);
+        chat.event(ChatEvent::Open, window, cx)
+    });
+    write(cx, window, "Fix Mina's name in the design critique notes");
+    type_text(cx, window, &["enter"]);
+    capture(cx, window, out, "chat-correction-pending");
+    chat(cx, window, |chat, window, cx| {
+        chat.event(ChatEvent::Close, window, cx)
+    });
+    capture(cx, window, out, "edit-review-correction");
+    cx.update(|cx| {
+        let workspace = window
+            .update(cx, |root, _, _| root.workspace().downgrade())
+            .unwrap();
+        desktop_gpui::workspace::edit_review::decide(
+            runtime.clone(),
+            workspace,
+            "call-live-correction".into(),
+            true,
+            cx,
+        )
+        .detach();
+    });
+    settle(cx);
+    chat(cx, window, |chat, window, cx| {
+        chat.event(ChatEvent::Open, window, cx)
+    });
+    capture(cx, window, out, "chat-correction-applied");
     chat(cx, window, |chat, window, cx| {
         chat.event(ChatEvent::Close, window, cx)
     });
@@ -1991,8 +2043,16 @@ fn account_states(
     capture(cx, window, out, "settings-plan-required");
     cx.update(|cx| account::set(free, cx));
     open(cx, window, Route::Settings("account".into()));
-    click(cx, window, 850., 100.);
+    click(cx, window, 842., 148.);
     capture(cx, window, out, "settings-account-sign-out");
+    click(cx, window, 400., 338.);
+    capture(
+        cx,
+        window,
+        out,
+        "settings-account-sign-out-remove-recovery-key",
+    );
+    click(cx, window, 383., 392.);
     cx.update(|cx| account::set(Account::default(), cx));
 }
 
@@ -3752,7 +3812,7 @@ const SYNC_CLICKS: [(&str, Point); 3] = [
     ("add-device", (833., 303.)),
 ];
 const SYNC_SWITCH: Point = (864., 105.);
-const SYNC_SETUP_CREATE: Point = (455., 340.);
+const SYNC_SETUP_CREATE: Point = (455., 320.);
 
 /// Device approval: the prompt another device's request raises on a syncing device (over the
 /// notes, not the Sync page), its code step, the Sync page's Review entry, and the new
@@ -3837,7 +3897,12 @@ fn device_approval(
         DEVICE_APPROVAL_CONTINUE.1,
     );
     capture(cx, window, out, "desktop-02-approver-code");
-    click(cx, window, DEVICE_APPROVAL_DENY.0, DEVICE_APPROVAL_DENY.1);
+    click(
+        cx,
+        window,
+        DEVICE_APPROVAL_NOT_NOW.0,
+        DEVICE_APPROVAL_NOT_NOW.1,
+    );
 
     open(cx, window, Route::Settings("app".into()));
     open(cx, window, Route::Settings("sync".into()));
@@ -3884,11 +3949,28 @@ fn device_approval(
         block: Some(SyncBlock::ApprovalDenied),
         status: SyncStatus::default(),
         fingerprint: "fp-iphone-0003".into(),
-        ..synced
+        ..synced.clone()
     };
     open(cx, window, Route::Settings("app".into()));
     open(cx, window, Route::Settings("sync".into()));
     capture(cx, window, out, "desktop-07-new-device-denied");
+    // A new desktop on an account that already has a key can ask another device from setup.
+    *fake.sync.lock().unwrap() = SyncState {
+        enabled: false,
+        block: Some(SyncBlock::SetupRequired),
+        status: SyncStatus::default(),
+        fingerprint: "fp-iphone-0003".into(),
+        ..synced
+    };
+    open(cx, window, Route::Settings("app".into()));
+    open(cx, window, Route::Settings("sync".into()));
+    click(
+        cx,
+        window,
+        DEVICE_APPROVAL_SYNC_SWITCH.0,
+        DEVICE_APPROVAL_SYNC_SWITCH.1,
+    );
+    capture(cx, window, out, "desktop-08-new-device-setup");
 
     cx.update(|cx| {
         cx.remove_global::<AccountCloud>();
@@ -3898,7 +3980,8 @@ fn device_approval(
 }
 
 const DEVICE_APPROVAL_CONTINUE: Point = (576., 354.);
-const DEVICE_APPROVAL_DENY: Point = (494., 382.);
+const DEVICE_APPROVAL_NOT_NOW: Point = (485., 382.);
+const DEVICE_APPROVAL_SYNC_SWITCH: Point = (864., 142.);
 
 /// Scrolls the settings content; negative deltas move the content up.
 fn scroll_content(cx: &mut HeadlessAppContext, window: WindowHandle<ApplicationView>, y: f32) {

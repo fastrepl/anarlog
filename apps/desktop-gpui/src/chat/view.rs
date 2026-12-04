@@ -22,6 +22,11 @@ use crate::{
 
 const FLOATING_MAX_WIDTH: f32 = 650.;
 const CTA_MAX_WIDTH: f32 = 640.;
+/// The chat bar's one-line height. Its corners stay at half of it as a draft grows, so the bar
+/// is the same pill collapsed and open, and a multi-line draft keeps clear of its corners.
+const FIELD_HEIGHT: f32 = 40.;
+/// The floating panel's border and padding around its composer, keeping their corners concentric.
+const PANEL_INSET: f32 = 5.;
 const RIGHT_PANEL_MIN_WIDTH: f32 = 320.;
 const REVEAL: Duration = Duration::from_millis(70);
 
@@ -40,6 +45,23 @@ fn shadow(y: f32, blur: f32, alpha: f32) -> BoxShadow {
         spread_radius: px(0.),
         inset: false,
     }
+}
+
+/// The chat bar's field, shared by the collapsed bar and the floating composer so opening the
+/// chat keeps its shape.
+fn field(window: &Window) -> Div {
+    let colors = theme(window);
+    div()
+        .min_h(px(FIELD_HEIGHT))
+        .rounded(px(FIELD_HEIGHT / 2.))
+        .pl_4()
+        .border_1()
+        .border_color(colors.border.opacity(0.7))
+        .bg(if dark(window) {
+            colors.card
+        } else {
+            gpui::white()
+        })
 }
 
 pub(super) fn icon(path: &'static str, size: f32, color: Hsla) -> Svg {
@@ -150,24 +172,15 @@ pub fn overlay(
                     .px_4()
                     .pb(px(12.) + lift)
                     .child(
-                        div()
+                        field(window)
                             .id("chat-cta")
                             .a11y_button(cta.text)
                             .a11y_language(cta.locale)
                             .w_full()
                             .max_w(px(CTA_MAX_WIDTH))
-                            .h(px(40.))
                             .flex()
                             .items_center()
-                            .px_4()
-                            .rounded(radius::FULL)
-                            .border_1()
-                            .border_color(colors.border.opacity(0.7))
-                            .bg(if dark(window) {
-                                colors.card
-                            } else {
-                                gpui::white()
-                            })
+                            .pr_4()
                             .shadow(vec![shadow(6., 20., if dark(window) { 0.32 } else { 0.1 })])
                             .cursor_text()
                             .text_sm()
@@ -202,7 +215,7 @@ pub fn overlay(
                 .flex_col()
                 .min_h_0()
                 .overflow_hidden()
-                .rounded(radius::XL)
+                .rounded(px(FIELD_HEIGHT / 2. + PANEL_INSET))
                 .border_1()
                 .border_color(colors.border.opacity(0.7))
                 .border_t_1()
@@ -1451,23 +1464,13 @@ impl ChatView {
                         .child(div().flex().justify_end().child(actions)),
                 )
         } else {
-            div()
+            field(window)
                 .flex()
                 .when(voice, |view| view.items_stretch().py_2())
                 .when(!voice, |view| view.items_center().py(px(3.)))
-                .min_h(px(40.))
                 .max_h(px(160.))
                 .overflow_hidden()
-                .rounded(radius::LG)
-                .pl_4()
                 .pr(px(6.))
-                .border_1()
-                .border_color(colors.border.opacity(0.7))
-                .bg(if dark(window) {
-                    colors.card
-                } else {
-                    gpui::white()
-                })
                 .text_color(colors.card_foreground)
                 .child(
                     div()
