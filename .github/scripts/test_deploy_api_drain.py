@@ -1167,6 +1167,8 @@ if __name__ == "__main__":
     test_adoption_of_a_verified_candidate_requires_the_exact_digest()
     test_idle_legacy_api_retirement_sends_only_graceful_signal()
     test_override_support_is_verified_before_cleanup()
+    test_eu_ai_profile_requires_eu_readiness()
+    test_eu_ai_rollback_accepts_its_own_registry()
     test_unknown_override_does_not_inherit_drain_support()
     test_idle_legacy_stripe_retirement_requires_cordon_and_healthy_capacity()
     test_bootstrap_preserves_source_revision_and_marks_healthy_machines()
