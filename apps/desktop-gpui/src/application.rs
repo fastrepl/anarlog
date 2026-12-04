@@ -823,9 +823,11 @@ impl ApplicationView {
                                     use crate::product::processing;
                                     let in_eu = processing::sign_in_country(&url)
                                         .is_some_and(|country| processing::is_eu_country(&country));
-                                    cx.update(|cx| {
-                                        cx.set_global(processing::SignedInFromEu(in_eu))
-                                    });
+                                    if in_eu {
+                                        cx.update(|cx| {
+                                            cx.set_global(processing::SignedInFromEu(true))
+                                        });
+                                    }
                                     cloud.handle_deep_link(url).await.map(|_| ())
                                 }
                                 Ok(_) => cloud.refresh(billing).await,

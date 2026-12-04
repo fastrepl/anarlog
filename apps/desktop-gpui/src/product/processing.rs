@@ -139,8 +139,9 @@ pub struct Ask(pub Option<Question>);
 
 impl gpui::Global for Ask {}
 
-/// Whether this session's latest sign-in came from an EU IP country. It is set before the
-/// sign-in completes, so a plan that loads first cannot pin Anarlog Cloud (US) for the account.
+/// Whether a sign-in in this session came from an EU IP country. It is set before that sign-in
+/// completes, so a plan that loads first cannot pin Anarlog Cloud (US) for the account. Nothing
+/// clears it, so a rejected or later callback cannot undo it; leaning EU only asks once more.
 #[derive(Clone, Copy, Default)]
 pub struct SignedInFromEu(pub bool);
 
