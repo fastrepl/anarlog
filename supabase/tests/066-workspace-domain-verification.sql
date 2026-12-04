@@ -1,5 +1,5 @@
 begin;
-select plan(29);
+select plan(30);
 
 select tests.create_supabase_user('domain_owner', 'owner@acme.test');
 select tests.create_supabase_user('domain_rival', 'owner@rival.test');
@@ -329,6 +329,19 @@ select results_eq(
     where name = 'rival'
   $$,
   'Proven ownership replaces the unproven claim'
+);
+
+select throws_ok(
+  $$
+    select * from public.mark_workspace_domain_verified(
+      (select workspace_id from domain_test_state where name = 'legacy'),
+      'legacy.test',
+      'token-of-the-replaced-claim'
+    )
+  $$,
+  '23505',
+  'email domain is already used by another workspace',
+  'Verifying a replaced claim reports the other workspace''s ownership'
 );
 
 select tests.clear_authentication();

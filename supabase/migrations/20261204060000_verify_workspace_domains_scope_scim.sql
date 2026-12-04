@@ -1,8 +1,9 @@
 -- Email-domain claims take effect only after ownership is proven with a DNS TXT
 -- record, and public email providers cannot be claimed. Claims made before this
 -- migration become pending_review: Require SSO keeps applying to the claiming
--- workspace's current members, but the claim no longer applies to anyone else
--- or enrolls new sign-ups until it is verified. SCIM tokens act only on users
+-- workspace's current members until the domain is verified by any workspace,
+-- which replaces the claims of every other workspace. A pending claim no longer
+-- applies to anyone else or enrolls new sign-ups. SCIM tokens act only on users
 -- already in their workspace or on its verified domains.
 
 BEGIN;
@@ -157,6 +158,11 @@ BEGIN
       USING ERRCODE = '22023';
   END IF;
 
+  -- Verifications of the same domain run one at a time.
+  PERFORM pg_advisory_xact_lock(
+    hashtextextended('workspace_verified_domains:' || v_domain, 0)
+  );
+
   PERFORM 1
   FROM public.workspace_verified_domains AS claimed
   WHERE claimed.workspace_id = p_workspace_id
@@ -165,6 +171,16 @@ BEGIN
   FOR UPDATE;
 
   IF NOT FOUND THEN
+    IF EXISTS (
+      SELECT 1
+      FROM public.workspace_verified_domains AS claimed
+      WHERE claimed.domain = v_domain
+        AND claimed.workspace_id <> p_workspace_id
+        AND claimed.status = 'verified'
+    ) THEN
+      RAISE EXCEPTION 'email domain is already used by another workspace'
+        USING ERRCODE = '23505';
+    END IF;
     RAISE EXCEPTION 'domain claim not found'
       USING ERRCODE = 'P0002';
   END IF;
