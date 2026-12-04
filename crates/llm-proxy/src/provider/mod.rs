@@ -13,6 +13,7 @@ pub struct GenerationMetadata {
     pub model: Option<String>,
     pub input_tokens: u32,
     pub output_tokens: u32,
+    pub cost: Option<f64>,
 }
 
 // Bounds the partial-frame buffer so a malformed stream without newlines
@@ -24,6 +25,7 @@ pub struct StreamAccumulator {
     pub model: Option<String>,
     pub input_tokens: u32,
     pub output_tokens: u32,
+    pub cost: Option<f64>,
     pending: Vec<u8>,
 }
 
@@ -40,6 +42,7 @@ impl StreamAccumulator {
             model: None,
             input_tokens: 0,
             output_tokens: 0,
+            cost: None,
             pending: Vec::new(),
         }
     }
