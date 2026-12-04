@@ -2909,6 +2909,9 @@
           },
           "502": {
             "description": "Directory service unavailable"
+          },
+          "503": {
+            "description": "DNS lookup failed; retry later"
           }
         },
         "security": [

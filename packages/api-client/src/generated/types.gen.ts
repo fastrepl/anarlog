@@ -4429,6 +4429,10 @@ export type VerifyDomainErrors = {
      * Directory service unavailable
      */
     502: unknown;
+    /**
+     * DNS lookup failed; retry later
+     */
+    503: unknown;
 };
 
 export type VerifyDomainResponses = {

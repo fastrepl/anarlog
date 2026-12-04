@@ -21,8 +21,9 @@ use anlg_api_error::error_response;
 const TXT_RECORD_LABEL: &str = "_anarlog-challenge";
 const TXT_VALUE_PREFIX: &str = "anarlog-domain-verification=";
 
-/// Resolves a DNS name to its TXT record values.
-pub(crate) type TxtLookup = Arc<dyn Fn(String) -> BoxFuture<'static, Vec<String>> + Send + Sync>;
+/// Resolves a DNS name to its TXT record values, or None when DNS could not answer.
+pub(crate) type TxtLookup =
+    Arc<dyn Fn(String) -> BoxFuture<'static, Option<Vec<String>>> + Send + Sync>;
 
 #[derive(Clone)]
 pub(crate) struct DomainState {
@@ -46,24 +47,30 @@ pub(crate) fn system_txt_lookup() -> TxtLookup {
                 Ok(resolver) => resolver,
                 Err(error) => {
                     tracing::warn!(%error, "dns_resolver_unavailable");
-                    return Vec::new();
+                    return None;
                 }
             };
             match resolver.txt_lookup(name).await {
-                Ok(lookup) => lookup
-                    .answers()
-                    .iter()
-                    .filter_map(|record| match &record.data {
-                        RData::TXT(txt) => Some(
-                            txt.txt_data
-                                .iter()
-                                .map(|chunk| String::from_utf8_lossy(chunk))
-                                .collect(),
-                        ),
-                        _ => None,
-                    })
-                    .collect(),
-                Err(_) => Vec::new(),
+                Ok(lookup) => Some(
+                    lookup
+                        .answers()
+                        .iter()
+                        .filter_map(|record| match &record.data {
+                            RData::TXT(txt) => Some(
+                                txt.txt_data
+                                    .iter()
+                                    .map(|chunk| String::from_utf8_lossy(chunk))
+                                    .collect(),
+                            ),
+                            _ => None,
+                        })
+                        .collect(),
+                ),
+                Err(error) if error.is_no_records_found() => Some(Vec::new()),
+                Err(error) => {
+                    tracing::warn!(%error, "dns_txt_lookup_failed");
+                    None
+                }
             }
         })
     })
@@ -114,6 +121,7 @@ struct VerifiedRow {
         (status = 403, description = "Not allowed to manage this workspace's domains"),
         (status = 409, description = "Another workspace already verified this domain"),
         (status = 502, description = "Directory service unavailable"),
+        (status = 503, description = "DNS lookup failed; retry later"),
     ),
     tag = "subscription",
 )]
@@ -168,12 +176,19 @@ pub async fn verify_domain(
     let txt_record_value = format!("{TXT_VALUE_PREFIX}{}", claim.verification_token);
     let mut status = claim.status;
 
-    if status != DomainStatus::Verified
-        && (state.txt_lookup)(format!("{txt_record_name}."))
-            .await
-            .iter()
-            .any(|value| value.trim() == txt_record_value)
-    {
+    let published = if status == DomainStatus::Verified {
+        false
+    } else {
+        let Some(records) = (state.txt_lookup)(format!("{txt_record_name}.")).await else {
+            return error_response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "dns_unavailable",
+                "could not look up the domain's DNS records, try again",
+            );
+        };
+        records.iter().any(|value| value.trim() == txt_record_value)
+    };
+    if published {
         match state
             .app
             .supabase
@@ -249,14 +264,20 @@ mod tests {
     const WORKSPACE: &str = "00000000-0000-4000-8000-000000000501";
 
     fn app(server: &MockServer, published: &'static [&'static str]) -> axum::Router {
-        let lookup: TxtLookup = Arc::new(move |name| {
-            let records = if name == "_anarlog-challenge.acme.example." {
-                published.iter().map(|value| value.to_string()).collect()
-            } else {
-                Vec::new()
-            };
-            Box::pin(async move { records })
-        });
+        app_with_lookup(
+            server,
+            Arc::new(move |name| {
+                let records = if name == "_anarlog-challenge.acme.example." {
+                    published.iter().map(|value| value.to_string()).collect()
+                } else {
+                    Vec::new()
+                };
+                Box::pin(async move { Some(records) })
+            }),
+        )
+    }
+
+    fn app_with_lookup(server: &MockServer, lookup: TxtLookup) -> axum::Router {
         let config = SubscriptionConfig::new(
             &SupabaseEnv {
                 supabase_url: server.uri(),
@@ -398,6 +419,27 @@ mod tests {
 
         assert_eq!(status, StatusCode::BAD_REQUEST);
         assert_eq!(body["error"]["code"], "invalid_domain");
+    }
+
+    #[tokio::test]
+    async fn asks_for_a_retry_when_dns_cannot_answer() {
+        let server = MockServer::start().await;
+        mount_claim(&server, unverified_claim()).await;
+        Mock::given(method("POST"))
+            .and(path("/rest/v1/rpc/mark_workspace_domain_verified"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+            .expect(0)
+            .mount(&server)
+            .await;
+
+        let (status, body) = verify(app_with_lookup(
+            &server,
+            Arc::new(|_| Box::pin(async { None })),
+        ))
+        .await;
+
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(body["error"]["code"], "dns_unavailable");
     }
 
     #[tokio::test]
