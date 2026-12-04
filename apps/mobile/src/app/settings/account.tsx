@@ -94,7 +94,7 @@ export default function AccountSettings() {
               />
             )}
           <FieldGroup.SectionFooter>
-            <Text testID="account-plan-footer">
+            <Text>
               {iosCompanion
                 ? auth.billing.isPro
                   ? "Your plan includes cloud sync and Anarlog models."
