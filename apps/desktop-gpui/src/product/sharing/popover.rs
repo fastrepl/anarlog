@@ -402,7 +402,7 @@ impl SharePopover {
         self.invite.excluded = excluded;
     }
 
-    /// Asks which of the selected recap recipients can already open the note. An answer for a
+    /// Asks which of the recap's chips can already open the note. An answer for a
     /// selection that has since changed is dropped.
     fn look_up_recap_recipients(&mut self, selected: Vec<String>, cx: &mut Context<Self>) {
         self.recap_lookup = Some(selected.clone());
@@ -644,13 +644,21 @@ impl SharePopover {
         self.run(Pending::Invite, ShareCommand::Invite(emails), cx);
     }
 
+    /// Send with an address still in the field makes it a chip first, so the line under the
+    /// picker names it before anything is sent; typed text never leaves the device.
     fn submit_email(&mut self, cx: &mut Context<Self>) {
         let typed = self.email_query.read(cx).buffer.text.clone();
-        let emails = self.email.emails(&typed);
         if !self.email.can_submit(&typed) {
             return;
         }
-        self.email.commit(&typed);
+        if !typed.trim().is_empty() {
+            self.email.commit(&typed);
+            self.email_query
+                .update(cx, |q, cx| q.set_text(String::new(), cx));
+            cx.notify();
+            return;
+        }
+        let emails = self.email.emails("");
         self.run(Pending::Email, ShareCommand::EmailRecap(emails), cx);
     }
 }
@@ -1994,9 +2002,9 @@ impl SharePopover {
         let recipients = self.email.recipients();
         let typed = self.email_query.read(cx).buffer.text.clone();
         let suggestions = self.suggestions(&self.email, &typed);
-        // Typing, picks, removals and late-loading participants all change the selection, so the
-        // lookup follows it from here rather than from each of them.
-        let selected = self.email.emails(&typed);
+        // Picks, removals, committed addresses and late-loading participants all change the chips,
+        // so the lookup follows them from here. Typed text stays on the device until it's a chip.
+        let selected = self.email.emails("");
         if self.recap_lookup.as_ref() != Some(&selected) {
             self.look_up_recap_recipients(selected.clone(), cx);
         }
@@ -2512,7 +2520,7 @@ mod tests {
     use futures::{executor::block_on, future::BoxFuture};
     use serde_json::{Value, json};
     use wiremock::{
-        Mock, MockServer, Request, Respond, ResponseTemplate,
+        Mock, MockGuard, MockServer, Request, Respond, ResponseTemplate,
         matchers::{method, path},
     };
     use zeroize::Zeroizing;
@@ -2527,6 +2535,8 @@ mod tests {
     const SHARE: &str = "73d1e15a-9117-4260-8c78-5081a0c5012e";
     const WORKSPACE: &str = "5d8f2c1a-7b3e-4f6a-9c2d-1e0b7a6f5c4d";
     const PRIYA: &str = "priya@northwind.example";
+    const LEE: &str = "lee@contoso.example";
+    const SAM: &str = "sam@contoso.example";
 
     #[derive(Clone, Default)]
     struct MemoryStore(Arc<Mutex<HashMap<String, Zeroizing<String>>>>);
@@ -2621,8 +2631,43 @@ mod tests {
                 "general_scope": scope, "general_workspace_id": workspace, "has_active_link": false}])))
     }
 
-    #[gpui::test]
-    fn recap_picker_asks_again_after_general_access_changes(cx: &mut gpui::TestAppContext) {
+    struct Fixture {
+        rt: tokio::runtime::Runtime,
+        server: MockServer,
+        reaches: Arc<Mutex<Vec<&'static str>>>,
+        management: MockGuard,
+        _directory: tempfile::TempDir,
+    }
+
+    impl Fixture {
+        /// The body of every recap lookup so far.
+        fn lookups(&self) -> Vec<Value> {
+            self.rt
+                .block_on(self.server.received_requests())
+                .unwrap()
+                .into_iter()
+                .filter(|request| {
+                    request
+                        .url
+                        .path()
+                        .ends_with("list_session_share_recap_recipients")
+                })
+                .map(|request| serde_json::from_slice(&request.body).unwrap())
+                .collect()
+        }
+    }
+
+    /// A signed-in Pro account's share popover, in Email mode, on a note shared with
+    /// `general` access, against a server whose recap lookup answers from `reaches`.
+    fn open_email<'a>(
+        cx: &'a mut gpui::TestAppContext,
+        general: (&str, Option<&str>),
+        reaches: &[&'static str],
+    ) -> (
+        Fixture,
+        Entity<SharePopover>,
+        &'a mut gpui::VisualTestContext,
+    ) {
         cx.executor().allow_parking();
         cx.update(crate::ui::theme::UiFonts::init);
         let rt = tokio::runtime::Runtime::new().unwrap();
@@ -2697,10 +2742,8 @@ mod tests {
         )
         .unwrap();
 
-        // Priya is a member of the workspace the note is shared with.
-        let reaches = Arc::new(Mutex::new(vec![PRIYA]));
-        let workspace_scope =
-            rt.block_on(management("workspace", Some(WORKSPACE)).mount_as_scoped(&server));
+        let reaches = Arc::new(Mutex::new(reaches.to_vec()));
+        let management = rt.block_on(management(general.0, general.1).mount_as_scoped(&server));
         rt.block_on(async {
             Mock::given(method("POST"))
                 .and(path("/rest/v1/rpc/list_session_share_access"))
@@ -2739,15 +2782,48 @@ mod tests {
         settle(cx, |cx| popover.read_with(cx, |p, _| !p.loading));
         popover.update(cx, |p, cx| {
             p.mode = Mode::Email;
+            cx.notify();
+        });
+        (
+            Fixture {
+                rt,
+                server,
+                reaches,
+                management,
+                _directory: directory,
+            },
+            popover,
+            cx,
+        )
+    }
+
+    /// The picker has the answer for exactly these chips, so Send may go.
+    fn answered(
+        popover: &Entity<SharePopover>,
+        cx: &mut gpui::VisualTestContext,
+        chips: &[&str],
+    ) -> bool {
+        popover.read_with(cx, |p, _| {
+            p.recap_answered
+                && p.recap_lookup
+                    == Some(
+                        chips
+                            .iter()
+                            .map(|chip| chip.to_string())
+                            .collect::<Vec<_>>(),
+                    )
+        })
+    }
+
+    #[gpui::test]
+    fn recap_picker_asks_again_after_general_access_changes(cx: &mut gpui::TestAppContext) {
+        // Priya is a member of the workspace the note is shared with.
+        let (mut fixture, popover, cx) = open_email(cx, ("workspace", Some(WORKSPACE)), &[PRIYA]);
+        popover.update(cx, |p, cx| {
             p.email.commit(PRIYA);
             cx.notify();
         });
-        let answered = |cx: &mut gpui::VisualTestContext| {
-            popover.read_with(cx, |p, _| {
-                p.recap_answered && p.recap_lookup.as_deref() == Some(&[PRIYA.to_string()][..])
-            })
-        };
-        settle(cx, answered);
+        settle(cx, |cx| answered(&popover, cx, &[PRIYA]));
         assert_eq!(
             popover.read_with(cx, |p, _| p.recap_recipients.clone()),
             Some(Arc::from([PRIYA.to_string()])),
@@ -2755,15 +2831,16 @@ mod tests {
         );
 
         // Restricting the note takes Priya's access away while she stays selected.
-        reaches.lock().unwrap().clear();
-        drop(workspace_scope);
-        rt.block_on(management("restricted", None).mount(&server));
-        let set_scope = rt.block_on(
+        fixture.reaches.lock().unwrap().clear();
+        fixture.management = fixture
+            .rt
+            .block_on(management("restricted", None).mount_as_scoped(&fixture.server));
+        let set_scope = fixture.rt.block_on(
             Mock::given(method("POST"))
                 .and(path("/rest/v1/rpc/set_session_share_scope"))
                 .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
                 .expect(1)
-                .mount_as_scoped(&server),
+                .mount_as_scoped(&fixture.server),
         );
         popover.update(cx, |p, cx| {
             p.run(
@@ -2775,30 +2852,71 @@ mod tests {
         settle(cx, |cx| popover.read_with(cx, |p, _| p.pending.is_none()));
         drop(set_scope);
         assert!(
-            !answered(cx),
+            !answered(&popover, cx, &[PRIYA]),
             "Send waits for the picker to ask again after the access change"
         );
-        settle(cx, answered);
+        settle(cx, |cx| answered(&popover, cx, &[PRIYA]));
         assert_eq!(
             popover.read_with(cx, |p, _| p.recap_recipients.clone()),
             Some(Arc::from([])),
             "the picker names Priya as getting access"
         );
-        let lookups = rt
-            .block_on(server.received_requests())
-            .unwrap()
-            .into_iter()
-            .filter(|request| {
-                request
-                    .url
-                    .path()
-                    .ends_with("list_session_share_recap_recipients")
-            })
-            .map(|request| serde_json::from_slice::<Value>(&request.body).unwrap())
-            .collect::<Vec<_>>();
         assert_eq!(
-            lookups,
+            fixture.lookups(),
             vec![json!({"p_share_id": SHARE, "p_emails": [PRIYA]}); 2]
+        );
+    }
+
+    #[gpui::test]
+    fn recap_picker_looks_up_committed_recipients_only(cx: &mut gpui::TestAppContext) {
+        let (fixture, popover, cx) = open_email(cx, ("restricted", None), &[]);
+        let type_in = |cx: &mut gpui::VisualTestContext, text: &str| {
+            popover.update(cx, |p, cx| {
+                p.email_query
+                    .update(cx, |q, cx| q.set_text(text.into(), cx));
+                cx.notify();
+            });
+            for _ in 0..40 {
+                cx.run_until_parked();
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+
+        // A typed address, even a complete one, stays on the device.
+        type_in(cx, "lee@contoso.e");
+        type_in(cx, "lee@contoso.example");
+        assert_eq!(fixture.lookups(), Vec::<Value>::new());
+
+        // Enter makes it a chip, which is looked up once.
+        popover.update(cx, |p, cx| {
+            p.email_query
+                .update(cx, |_, cx| cx.emit(InputEvent::Submitted))
+        });
+        settle(cx, |cx| answered(&popover, cx, &[LEE]));
+        assert_eq!(
+            fixture.lookups(),
+            vec![json!({"p_share_id": SHARE, "p_emails": [LEE]})]
+        );
+
+        // Send with an address still typed makes it a chip and waits for its lookup instead
+        // of sending.
+        type_in(cx, SAM);
+        popover.update(cx, |p, cx| p.submit_email(cx));
+        assert!(
+            popover.read_with(cx, |p, _| p.pending.is_none()),
+            "nothing is sent"
+        );
+        assert!(
+            !answered(&popover, cx, &[LEE, SAM]),
+            "Send waits for the lookup"
+        );
+        settle(cx, |cx| answered(&popover, cx, &[LEE, SAM]));
+        assert_eq!(
+            fixture.lookups(),
+            vec![
+                json!({"p_share_id": SHARE, "p_emails": [LEE]}),
+                json!({"p_share_id": SHARE, "p_emails": [LEE, SAM]}),
+            ]
         );
     }
 }
