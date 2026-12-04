@@ -42,7 +42,6 @@ function dependencies(overrides = {}) {
     getDevice: async () => ({ fingerprint: "device-1234" }),
     enrollDevice: async () => ({ status: "first_device" }),
     bootstrap: async () => "configured",
-    shareEnrollments: async () => {},
     stop: async () => {},
     syncNow: async () => {},
     getStatus: async () => status,
@@ -114,6 +113,7 @@ test("boots the native replica with the stored account key", async () => {
     lastSyncAtMs: 1234,
     errorMessage: null,
     consecutiveFailures: 0,
+    verification: null,
   });
 });
 
@@ -159,7 +159,7 @@ test("keeps working locally while another device approves enrollment", async () 
       saveRecoveryKey: async (_accountUserId, recoveryKey) => {
         saved = recoveryKey;
       },
-      enrollDevice: async () => ({ status: "pending" }),
+      enrollDevice: async () => ({ status: "pending", verification: null }),
       claimIdentity: async () => {
         claimCount += 1;
       },
@@ -168,6 +168,7 @@ test("keeps working locally while another device approves enrollment", async () 
     0,
     undefined,
     instantSettle,
+    0,
   );
   controller.activate(session);
 
@@ -200,6 +201,7 @@ test("rolls back secure storage when the server rejects a new identity", async (
     0,
     undefined,
     instantSettle,
+    0,
   );
   controller.activate(session);
   await waitFor(() => controller.getSnapshot().phase === "approval_pending");
@@ -496,29 +498,50 @@ test("re-activation does not hand the new session a stale in-flight sync", async
   assert.equal(controller.getSnapshot().syncingNow, false);
 });
 
-test("shares keys once sync is ready and cancels sharing on sign-out", async () => {
-  let activeSignal;
-  let sharedSession;
+test("configures sync with a recovery key entered while waiting for approval", async () => {
+  let saved = null;
+  let claimedKeyId;
+  let bootstrapKey;
+  const enteredKey = `anarlog-e2ee-v1:${"E".repeat(43)}`;
   const controller = new MobileSyncController(
     dependencies({
-      shareEnrollments: async (session, signal) => {
-        sharedSession = session;
-        activeSignal = signal;
-        await new Promise((resolve) =>
-          signal.addEventListener("abort", resolve),
-        );
+      readRecoveryKey: async () => saved,
+      saveRecoveryKey: async (_accountUserId, recoveryKey) => {
+        saved = recoveryKey;
+      },
+      enrollDevice: async () => ({ status: "pending", verification: null }),
+      inspectRecoveryKey: async (recoveryKey) => {
+        if (recoveryKey !== enteredKey) throw new Error("invalid key");
+        return {
+          keyId: "ENTEREDKEYIDENTITY0000",
+          memberPublicKey: "A".repeat(43),
+        };
+      },
+      claimIdentity: async (_session, keyId) => {
+        claimedKeyId = keyId;
+      },
+      bootstrap: async (_session, recoveryKey) => {
+        bootstrapKey = recoveryKey;
+        return "configured";
       },
     }),
     0,
     0,
     undefined,
     instantSettle,
+    0,
   );
-  const stop = controller.activate(session);
-  await waitFor(() => activeSignal !== undefined);
-  assert.deepEqual(sharedSession, session);
-  stop();
-  assert.equal(activeSignal.aborted, true);
+  controller.activate(session);
+  await waitFor(() => controller.getSnapshot().phase === "approval_pending");
+
+  await assert.rejects(controller.enterRecoveryKey("not-a-recovery-key"));
+  await controller.enterRecoveryKey(` ${enteredKey}\n`);
+  await waitFor(() => controller.getSnapshot().phase === "ready");
+
+  assert.equal(saved, enteredKey);
+  assert.equal(claimedKeyId, "ENTEREDKEYIDENTITY0000");
+  assert.equal(bootstrapKey, enteredKey);
+  controller.suspend();
 });
 
 test("retains the first-device key when the claim response is lost", async () => {
