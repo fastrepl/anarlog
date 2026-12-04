@@ -138,21 +138,10 @@ impl DeviceEnrollmentKey {
         approver_public_key: &str,
         package: &DeviceEnrollmentPackage,
     ) -> Result<RecoveryKey> {
-        if decode_enrollment_bytes(&package.ephemeral_public_key)?
-            != decode_enrollment_bytes(approver_public_key)?
-        {
+        let ephemeral_public = decode_enrollment_bytes(&package.ephemeral_public_key)?;
+        if ephemeral_public != decode_enrollment_bytes(approver_public_key)? {
             return Err(Error::AuthenticationFailed);
         }
-        self.open_recovery_key(account_user_id, request_id, package)
-    }
-
-    pub fn open_recovery_key(
-        &self,
-        account_user_id: &str,
-        request_id: &str,
-        package: &DeviceEnrollmentPackage,
-    ) -> Result<RecoveryKey> {
-        let ephemeral_public = decode_enrollment_bytes(&package.ephemeral_public_key)?;
         let nonce: [u8; 24] = URL_SAFE_NO_PAD
             .decode(&package.nonce)
             .map_err(|_| Error::InvalidDeviceEnrollmentPackage)?
@@ -239,20 +228,6 @@ impl DeviceEnrollmentApprover {
             request_id,
         )
     }
-}
-
-pub fn seal_recovery_key_for_device(
-    recovery_key: &RecoveryKey,
-    recipient_public_key: &str,
-    account_user_id: &str,
-    request_id: &str,
-) -> Result<DeviceEnrollmentPackage> {
-    DeviceEnrollmentApprover::generate()?.seal_recovery_key(
-        recovery_key,
-        recipient_public_key,
-        account_user_id,
-        request_id,
-    )
 }
 
 fn seal_recovery_key(

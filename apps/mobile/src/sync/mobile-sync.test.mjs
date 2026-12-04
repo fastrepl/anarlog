@@ -31,10 +31,15 @@ const modules = {
     export async function deleteItemAsync(key, options) { fixture.keychain.delete(id(key, options)); }`,
   "expo-crypto": `export { randomUUID } from 'node:crypto';`,
   "expo-device": `export const deviceName = 'Test iPhone'; export const modelName = 'iPhone';`,
+  "react-native": `export const Platform = { OS: 'ios' };`,
   "@/lib/env": `export const env = { apiUrl: 'https://api.anarlog.test' };`,
   "@/lib/error-reporting": `export function captureOperationalError(error, context) { globalThis.mobileSyncFixture.errors.push({ error, context }); }`,
   "@/db/client": `const fixture = globalThis.mobileSyncFixture;
     export function generateE2eeDeviceEnrollmentKey() { return 'generated-enrollment-key'; }
+    export function generateE2eeDeviceEnrollmentNonce() { return 'requester-nonce'; }
+    export function prepareE2eeDeviceEnrollment() { return { commitment: 'M'.repeat(43), pickupToken: 'pickup-token' }; }
+    export function deriveE2eeDeviceEnrollmentCode() { return '123456'; }
+    export function generateE2eeDeviceEnrollmentApprover() { throw new Error('unexpected approver'); }
     export function inspectE2eeDeviceEnrollmentKey(keyCode) { return 'public-' + keyCode; }
     export function openE2eeDeviceEnrollment({ keyCode }) { fixture.openedWith = keyCode; return 'enrolled-recovery-key'; }
     export async function generateE2eeRecoveryKey() { return 'generated-recovery-key'; }
@@ -78,12 +83,15 @@ globalThis.fetch = async (input, init = {}) => {
     return Response.json({
       requestId,
       status: "sealed",
+      approverPublicKey: "A".repeat(43),
       package: {
         ephemeralPublicKey: "E".repeat(43),
         nonce: "N".repeat(32),
         ciphertext: "C".repeat(64),
       },
     });
+  if (url.pathname.endsWith("/reveal"))
+    return new Response(null, { status: 204 });
   if (url.pathname.endsWith("/consume"))
     return new Response(null, { status: fixture.consumeStatus });
   if (url.pathname === "/sync/e2ee/identity")
@@ -93,7 +101,11 @@ globalThis.fetch = async (input, init = {}) => {
   return new Response(null, { status: 404 });
 };
 
-const { activateMobileSync } = await import("./mobile-sync.ts");
+const {
+  activateMobileSync,
+  confirmMobileSyncEnrollmentCode,
+  getMobileSyncSnapshot,
+} = await import("./mobile-sync.ts");
 
 let deactivate = () => {};
 
@@ -124,6 +136,14 @@ async function waitFor(predicate) {
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
   assert.fail("condition was not reached");
+}
+
+async function confirmCode() {
+  await waitFor(() => {
+    const { phase, verification } = getMobileSyncSnapshot();
+    return phase === "approval_pending" && verification?.code === "123456";
+  });
+  confirmMobileSyncEnrollmentCode("123456");
 }
 
 test("moves an enrolled device's secrets to the device-only keychain class", async () => {
@@ -157,6 +177,7 @@ test("resumes a pending enrollment with the moved key and deletes the key once c
     accessToken: "access-token",
     accountUserId: "user-2",
   });
+  await confirmCode();
   await waitFor(() => fixture.bootstrappedWith !== null);
 
   const register = fixture.requests.find(
@@ -193,6 +214,7 @@ test("keeps the enrollment key when the server does not confirm consumption", as
     accessToken: "access-token",
     accountUserId: "user-3",
   });
+  await confirmCode();
   await waitFor(() => fixture.bootstrappedWith !== null);
 
   assert.equal(fixture.openedWith, "generated-enrollment-key");
