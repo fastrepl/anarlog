@@ -36,7 +36,7 @@ soft_limit = 150
 grace_period = "20s"
 interval = "15s"
 method = "GET"
-path = "/health/ready/ai"
+path = "/health/ready/eu-ai"
 protocol = "http"
 timeout = "4s"
 

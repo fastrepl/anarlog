@@ -72,7 +72,7 @@ jobs:
           secrets=/anarlog/ai
           case "$SERVICE" in
             ai) app=anarlog-inference; config=apps/api/fly.ai.toml; health=/health/ready/ai ;;
-            eu-ai) app=anarlog-eu-inference; config=apps/api/fly.eu-ai.toml; health=/health/ready/ai; secrets=/anarlog/eu-ai ;;
+            eu-ai) app=anarlog-eu-inference; config=apps/api/fly.eu-ai.toml; health=/health/ready/eu-ai; secrets=/anarlog/eu-ai ;;
             sync) app=anarlog-sync; config=apps/api/fly.sync.toml; health=/health/ready/sync ;;
             core) app=anarlog-core; config=apps/api/fly.core.toml; health=/health/ready/core ;;
             billing) app=anarlog-billing-api; config=apps/api/fly.billing.toml; health=/health/ready/billing-unified ;;

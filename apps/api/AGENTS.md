@@ -114,7 +114,9 @@ routine deployments preserve worker ownership.
 `api.eu.anarlog.so`, never through the US gateway, and it verifies the US
 Supabase project's JWTs through its JWKS. `api_cd.yaml` deploys it as `eu-ai`
 with secrets from `/anarlog/eu-ai`: the EU OpenRouter organization's key and the
-Soniox EU project's key.
+Soniox EU project's key. Its health check is `/health/ready/eu-ai`, which only an
+EU-region `ai` runtime passes, so an image without EU routing never goes live
+there.
 
 In the EU region:
 

@@ -257,6 +257,7 @@ fn subsystem_health_app(
         .route("/health/llm", get(llm_health))
         .with_state(SubsystemHealthState {
             service: Service::All,
+            region: Region::Us,
             integrations_configured: false,
             billing_configured: false,
             billing_webhooks: false,
@@ -980,6 +981,7 @@ async fn readiness_requires_the_expected_role_configuration_and_accepting_state(
         let gate = anlg_transcribe_proxy::SessionGate::new();
         let state = SubsystemHealthState {
             service,
+            region: Region::Us,
             integrations_configured: true,
             billing_configured: true,
             billing_webhooks: false,
@@ -1007,6 +1009,20 @@ async fn readiness_requires_the_expected_role_configuration_and_accepting_state(
             request_status(&app, Method::GET, "/health/ready/billing-unified").await,
             StatusCode::SERVICE_UNAVAILABLE
         );
+        assert_eq!(
+            request_status(&app, Method::GET, "/health/ready/eu-ai").await,
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+        if service == Service::Ai {
+            let eu = router(SubsystemHealthState {
+                region: Region::Eu,
+                ..state.clone()
+            });
+            assert_eq!(
+                request_status(&eu, Method::GET, "/health/ready/eu-ai").await,
+                StatusCode::OK
+            );
+        }
         let mut incomplete = state;
         match service {
             Service::Ai | Service::All => incomplete.transcription_configured = false,
