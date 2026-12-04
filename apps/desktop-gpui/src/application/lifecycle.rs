@@ -5180,6 +5180,10 @@ mod tests {
                 }),
                 "quit must start draining immediately without a confirmation dialog"
             );
+            assert!(
+                !cx.read(|cx| crate::application::toasts::is_showing("quit", cx)),
+                "a routine quit must not show a progress toast"
+            );
             wait_until(cx, |cx| cx.read(|cx| app.read(cx).drained));
             let _ = cx
                 .update(|cx| cx.update_window(main_window, |_, window, _| window.remove_window()));

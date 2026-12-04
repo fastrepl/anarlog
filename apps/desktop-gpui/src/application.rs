@@ -2044,10 +2044,7 @@ impl ApplicationView {
                 editor.lock_read_only(crate::editor::EditorReadOnlyReason::WritersPaused, cx);
             });
         }
-        toasts::show(
-            toasts::Toast::loading("Finishing saves and capture before quitting…").id("quit"),
-            cx,
-        );
+        toasts::dismiss("quit", cx);
         let services = self.services.clone();
         cx.spawn(async move |this, cx| {
             let result: desktop_runtime::Result<()> = async {
@@ -2623,7 +2620,6 @@ fn interrupted_recovery_toast(
 /// Quits after the drain, starting a requested restart first on macOS, where quitting ends
 /// the process before `main` regains control.
 fn quit_drained(cx: &mut gpui::App) {
-    crate::telemetry::flush(Duration::from_secs(2));
     #[cfg(target_os = "macos")]
     if let Err(error) = crate::platform::windows::run_requested_restart() {
         crate::telemetry::capture_operational_error(
