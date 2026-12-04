@@ -215,6 +215,7 @@ struct Panel {
     policy: Option<Policy>,
     policy_form: Option<PolicyForm>,
     policy_error: Option<String>,
+    domain_claim: Option<client::DomainClaim>,
     auto_join: Load<AutoJoin>,
     auto_join_error: Option<String>,
     name: Entity<TextInput>,
@@ -421,6 +422,7 @@ impl TeamsView {
             policy: None,
             policy_form: None,
             policy_error: None,
+            domain_claim: None,
             auto_join: None,
             auto_join_error: None,
             name,
@@ -1010,11 +1012,15 @@ impl TeamsView {
             return;
         }
         let id = panel.workspace.id.clone();
-        self.workspace_call(
+        let calls = self.calls.clone();
+        self.mutate(
             Busy::Domain,
-            "claim_workspace_domain",
-            json!({"p_workspace_id": id.as_ref(), "p_domain": domain}),
-            |_, (), _| {},
+            async move { client::verify_domain(&*calls, &id, &domain).await },
+            |this, claim, _| {
+                if let Some(panel) = &mut this.panel {
+                    panel.domain_claim = Some(claim);
+                }
+            },
             cx,
         );
     }
@@ -1327,6 +1333,79 @@ pub(super) fn button(
                 }
             })
         })
+}
+
+/// The DNS TXT record that proves a claimed email domain, or that it is already verified.
+fn domain_record(claim: &client::DomainClaim, colors: &Theme, cx: &App) -> Div {
+    let note = |text: String| {
+        div()
+            .text_xs()
+            .line_height(px(20.))
+            .text_color(colors.muted_foreground)
+            .child(text)
+    };
+    if claim.verified {
+        return note(i18n::tf("{0} is verified.", &[("0", &claim.domain)], cx));
+    }
+    let row = |id: &'static str, label: &'static str, value: &Arc<str>| {
+        let copied = value.to_string();
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .w(px(48.))
+                    .flex_shrink_0()
+                    .text_xs()
+                    .text_color(colors.muted_foreground)
+                    .child(i18n::t(label, cx)),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .overflow_hidden()
+                    .px(px(6.))
+                    .py(px(2.))
+                    .rounded(radius::SM)
+                    .bg(colors.muted)
+                    .font_family(crate::ui::theme::monospace_font(cx))
+                    .text_xs()
+                    .line_height(px(16.))
+                    .whitespace_nowrap()
+                    .child(SharedString::from(value.clone())),
+            )
+            .child(
+                button(
+                    id,
+                    i18n::t("Copy", cx),
+                    Variant::Ghost,
+                    true,
+                    None,
+                    true,
+                    colors,
+                )
+                .on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(copied.clone()))
+                }),
+            )
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .p_3()
+        .rounded(radius::LG)
+        .border_1()
+        .border_color(colors.border)
+        .child(note(i18n::tf(
+            "Add this TXT record to the DNS for {0}, then select Verify domain again. Require SSO and automatic membership start once the domain is verified.",
+            &[("0", &claim.domain)],
+            cx,
+        )))
+        .child(row("domain-record-name", "Name", &claim.record_name))
+        .child(row("domain-record-value", "Value", &claim.record_value))
 }
 
 /// A bordered single-line field (`Input` with `bg-card h-9 shadow-none`).
@@ -2664,6 +2743,7 @@ impl TeamsView {
         let policy = panel.policy_form.as_ref().filter(|_| panel.policy.is_some()).map(|form| {
             let gated = caps.sso || caps.scim || caps.retention;
             let domain = form.domain.read(cx).buffer.text.trim().to_owned();
+            let domain_claim = panel.domain_claim.clone();
             let token = form.scim.read(cx).buffer.text.trim().len();
             let allow_link = form.allow_link;
             let allow_public = form.allow_public;
@@ -2725,7 +2805,8 @@ impl TeamsView {
                                         .when(enabled && busy.is_none(), |view| view.on_click(cx.listener(|this, _, _, cx| this.save_scim(cx))))
                                 })),
                         ),
-                );
+                )
+                .when_some(domain_claim, |enterprise, claim| enterprise.child(domain_record(&claim, colors, cx)));
             div()
                 .flex()
                 .flex_col()
