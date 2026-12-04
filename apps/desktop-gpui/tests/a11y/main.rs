@@ -5,6 +5,7 @@
 
 #![cfg(not(target_os = "windows"))]
 
+#[cfg(debug_assertions)]
 mod journey;
 mod platform;
 mod scenarios;
@@ -90,6 +91,7 @@ impl Harness {
             cx.set_global(product::ticket::RemindersOverride(Arc::new(Reminders)));
             cx.set_global(task::GithubOverride(Arc::new(NoGithub)));
             cx.set_global(FilesGlobal(Rc::new(NoFiles)));
+            #[cfg(debug_assertions)]
             cx.set_global(desktop_gpui::meeting::capture::TestCapture {
                 audio: Arc::new(anlg_audio_mock::MockAudio::new(1)),
             });
@@ -218,6 +220,7 @@ impl Harness {
 
     /// Settles until `found` sees what it waits for in the tree, failing with the last tree
     /// after a bounded number of tries.
+    #[cfg(debug_assertions)]
     pub fn until<T>(&self, what: &str, found: impl Fn(&Tree) -> Option<T>) -> T {
         for _ in 0..50 {
             if let Some(value) = found(&self.tree()) {
