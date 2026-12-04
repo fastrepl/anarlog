@@ -204,6 +204,7 @@ gethostname = "1.1.0"
 governor = "0.10.4"
 hickory-resolver = "0.26"
 http = "1"
+hyper-util = "0.1.20"
 image = { version = "0.25.10", default-features = false, features = ["webp"] }
 indexmap = "2"
 indoc = "2"
