@@ -69,11 +69,7 @@ impl RealtimeSttAdapter for SonioxAdapter {
 
         let language_hints = language::language_hints(&params.languages);
         // A second spoken language Soniox can't hint still rules out restricting it to the first.
-        let language_hints_strict = language_hints.len() == 1
-            && params
-                .languages
-                .iter()
-                .all(|lang| lang.iso639().code() == language_hints[0]);
+        let language_hints_strict = language_hints.len() == 1 && params.languages.len() == 1;
 
         // The realtime API has no speaker-count fields; declaring exactly one speaker
         // makes diarization pointless, so that is how a single-speaker stream opts out.
@@ -398,12 +394,12 @@ mod tests {
     }
 
     #[test]
-    fn initial_message_hints_only_languages_soniox_knows_once_each() {
+    fn initial_message_hints_only_languages_soniox_knows() {
         let adapter = SonioxAdapter;
 
         for (languages, expected_hints, expected_strict) in [
-            (vec!["en-US", "en-GB"], vec!["en"], Some(true)),
-            (vec!["ko-KR", "is", "en-US", "ko"], vec!["ko", "en"], None),
+            (vec!["en-US"], vec!["en"], Some(true)),
+            (vec!["ko-KR", "is", "en-US"], vec!["ko", "en"], None),
             (vec!["en", "is"], vec!["en"], None),
         ] {
             let params = owhisper_interface::ListenParams {

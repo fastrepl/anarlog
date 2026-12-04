@@ -24,16 +24,15 @@ const MODERATE_LANGS: &[&str] = &[
     "et", "ta", "cs", "ms", "pa", "lv", "fi", "eu", "ca", "ml", "tl", "kn", "fa", "gl",
 ];
 
-// Soniox refuses a whole request over one code it doesn't know, so only base codes it supports
-// are hinted, each once, in the order given.
+// Soniox refuses a whole request over one code it doesn't know, so only codes it supports are
+// hinted.
 pub(super) fn language_hints(languages: &[anlg_language::Language]) -> Vec<String> {
-    let mut hints: Vec<String> = Vec::new();
-    for code in languages.iter().map(|language| language.iso639().code()) {
-        if SUPPORTED_LANGUAGES.contains(&code) && !hints.iter().any(|hint| hint == code) {
-            hints.push(code.to_string());
-        }
-    }
-    hints
+    languages
+        .iter()
+        .map(|language| language.iso639().code())
+        .filter(|code| SUPPORTED_LANGUAGES.contains(code))
+        .map(str::to_string)
+        .collect()
 }
 
 pub(super) fn single_language_support(language: &anlg_language::Language) -> LanguageSupport {
