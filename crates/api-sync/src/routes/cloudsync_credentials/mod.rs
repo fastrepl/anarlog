@@ -22,11 +22,16 @@ mod projection;
 mod transport;
 
 use enrollment::{
-    __path_consume_e2ee_device_enrollment, __path_register_e2ee_device_enrollment,
-    __path_seal_e2ee_device_enrollment, ConsumeE2eeDeviceEnrollmentRequest,
-    E2eeDeviceEnrollmentPackage, E2eeDeviceEnrollmentSummary, RegisterE2eeDeviceEnrollmentRequest,
-    RegisterE2eeDeviceEnrollmentResponse, consume_e2ee_device_enrollment,
-    list_e2ee_device_enrollments, register_e2ee_device_enrollment, seal_e2ee_device_enrollment,
+    __path_consume_e2ee_device_enrollment, __path_deny_e2ee_device_enrollment,
+    __path_register_e2ee_device_enrollment, __path_reveal_e2ee_device_enrollment_nonce,
+    __path_seal_e2ee_device_enrollment, __path_start_e2ee_device_enrollment_approval,
+    ConsumeE2eeDeviceEnrollmentRequest, E2eeDeviceEnrollmentPackage, E2eeDeviceEnrollmentSummary,
+    RegisterE2eeDeviceEnrollmentRequest, RegisterE2eeDeviceEnrollmentResponse,
+    RevealE2eeDeviceEnrollmentNonceRequest, StartE2eeDeviceEnrollmentApprovalRequest,
+    client_approves_devices_explicitly, consume_e2ee_device_enrollment,
+    deny_e2ee_device_enrollment, list_e2ee_device_enrollments, register_e2ee_device_enrollment,
+    reveal_e2ee_device_enrollment_nonce, seal_e2ee_device_enrollment,
+    start_e2ee_device_enrollment_approval,
 };
 use grants::{
     SetWorkspaceE2eeKeyRequest, SetWorkspaceE2eeKeyResult, WorkspaceE2eeKeyRecipient,
@@ -46,6 +51,8 @@ pub use projection::CloudsyncWorkspace;
 use projection::{fetch_workspace_projection, validate_workspace_projection};
 use transport::{client_accepts_replica_transport, client_runs_accepted_replica};
 
+#[cfg(test)]
+pub(super) use enrollment::DEVICE_APPROVAL_HEADER;
 #[cfg(test)]
 pub(super) use identity::{DEVICE_FINGERPRINT_HEADER, DEVICE_NAME_HEADER};
 #[cfg(test)]
@@ -95,6 +102,9 @@ pub struct E2eeIdentity {
         patch_device,
         delete_device,
         register_e2ee_device_enrollment,
+        start_e2ee_device_enrollment_approval,
+        reveal_e2ee_device_enrollment_nonce,
+        deny_e2ee_device_enrollment,
         seal_e2ee_device_enrollment,
         consume_e2ee_device_enrollment,
         heartbeat_meeting_device,
@@ -116,6 +126,8 @@ pub struct E2eeIdentity {
         E2eeDeviceEnrollmentPackage,
         RegisterE2eeDeviceEnrollmentRequest,
         RegisterE2eeDeviceEnrollmentResponse,
+        StartE2eeDeviceEnrollmentApprovalRequest,
+        RevealE2eeDeviceEnrollmentNonceRequest,
         ConsumeE2eeDeviceEnrollmentRequest,
         MeetingDeviceHeartbeatRequest,
         MeetingDeviceIntent,
@@ -158,6 +170,18 @@ pub(super) fn device_router() -> Router<ReplicaState> {
         .route(
             "/e2ee/device-enrollments",
             post(register_e2ee_device_enrollment),
+        )
+        .route(
+            "/e2ee/device-enrollments/{request_id}/approval",
+            post(start_e2ee_device_enrollment_approval),
+        )
+        .route(
+            "/e2ee/device-enrollments/{request_id}/reveal",
+            post(reveal_e2ee_device_enrollment_nonce),
+        )
+        .route(
+            "/e2ee/device-enrollments/{request_id}/deny",
+            post(deny_e2ee_device_enrollment),
         )
         .route(
             "/e2ee/device-enrollments/{request_id}/seal",
@@ -332,6 +356,9 @@ pub struct RenameSyncDeviceRequest {
     get,
     path = "/devices",
     tag = "sync",
+    params(
+        ("x-anarlog-device-approval" = Option<String>, Header, description = "`explicit-v1` when this client asks the user to approve each new device; other clients get no pending devices")
+    ),
     responses(
         (status = 200, description = "Approved and pending sync devices", body = SyncDevicesResponse),
         (status = 401, description = "Authentication required"),
@@ -342,13 +369,23 @@ pub struct RenameSyncDeviceRequest {
 async fn get_devices(
     Extension(auth): Extension<AuthContext>,
     State(state): State<ReplicaState>,
+    headers: HeaderMap,
 ) -> Result<Json<SyncDevicesResponse>> {
     if !auth.claims.is_pro() {
         return Err(SyncError::ProPlanRequired);
     }
+    // Released clients seal the recovery key for every pending device they see, so only
+    // clients that ask the user first get the pending list.
+    let explicit_approval = client_approves_devices_explicitly(&headers);
     let (devices, pending_devices, max_devices) = tokio::try_join!(
         list_sync_devices(&state, &auth.claims.sub),
-        list_e2ee_device_enrollments(&state, &auth.claims.sub),
+        async {
+            if explicit_approval {
+                list_e2ee_device_enrollments(&state, &auth.claims.sub).await
+            } else {
+                Ok(Vec::new())
+            }
+        },
         fetch_sync_device_limit(&state, &auth.claims.sub),
     )?;
     Ok(Json(SyncDevicesResponse {
