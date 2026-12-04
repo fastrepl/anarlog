@@ -2038,14 +2038,14 @@ impl Sync {
         }
         // Claimed before opening: a cancel that lands first keeps the package unopened, and one
         // that lands later no longer stops this attempt halfway between saving and consuming.
+        let package: DeviceEnrollmentPackage = serde_json::from_value(result["package"].clone())
+            .map_err(|_| failure("Invalid sealed enrollment"))?;
         if self
             .attempt(owner, &commitment, |enrollment| enrollment.finishing = true)
             .is_none()
         {
             return Err(self.superseded(owner));
         }
-        let package: DeviceEnrollmentPackage = serde_json::from_value(result["package"].clone())
-            .map_err(|_| failure("Invalid sealed enrollment"))?;
         let Ok(recovery) = key.open_approved_recovery_key(owner, id, approver, &package) else {
             self.attempt(owner, &commitment, |enrollment| {
                 enrollment.stop(APPROVAL_INTERRUPTED)

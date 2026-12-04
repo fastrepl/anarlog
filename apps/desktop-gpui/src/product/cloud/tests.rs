@@ -3627,6 +3627,38 @@ async fn cancel_stops_a_waiting_device_whose_recovery_key_could_not_be_saved() {
 }
 
 #[tokio::test]
+async fn cancel_stops_a_waiting_device_whose_sealed_package_is_unreadable() {
+    use super::calls::{CloudCalls, SyncBlock, SyncCommand};
+    let approver = anlg_e2ee::DeviceEnrollmentApprover::generate().unwrap();
+    let device = WaitingDevice::new(Some(approver.public_key())).await;
+    let shown = device.state().await.approval.unwrap();
+    device
+        .cloud
+        .sync(SyncCommand::ConfirmCode(shown.code.to_string()))
+        .await
+        .unwrap();
+    {
+        let mut response = device.response.lock().unwrap();
+        response["status"] = json!("sealed");
+        response["package"] = json!({ "ciphertext": 1 });
+    }
+
+    assert!(device.cloud.poll_enrollment().await.is_err());
+    device
+        .cloud
+        .sync(SyncCommand::CancelApproval)
+        .await
+        .unwrap();
+
+    assert_eq!(device.saved_recovery().await, None);
+    assert_eq!(
+        device.state().await.block,
+        Some(SyncBlock::ApprovalCancelled)
+    );
+    device.runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn approving_or_denying_a_request_that_changed_says_so() {
     use super::calls::{CloudCalls, REQUEST_CHANGED, SyncCommand};
     let server = MockServer::start().await;
