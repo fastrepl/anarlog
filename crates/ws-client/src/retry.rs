@@ -3,8 +3,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use backon::{ConstantBuilder, Retryable};
-use tokio_tungstenite::tungstenite::http::{HeaderMap, HeaderValue};
-use tokio_tungstenite::{connect_async, tungstenite::client::IntoClientRequest};
+use hyper_util::client::proxy::matcher::{Intercept, Matcher};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
+use tokio_tungstenite::tungstenite::http::{HeaderMap, HeaderValue, Uri};
+use tokio_tungstenite::{client_async_tls, connect_async, tungstenite::client::IntoClientRequest};
 
 pub type WebSocketRetryCallback = Arc<dyn Fn(WebSocketRetryEvent) + Send + Sync>;
 
@@ -35,6 +38,7 @@ pub struct WebSocketRetryEvent {
 pub(crate) async fn connect_with_retry(
     request: tokio_tungstenite::tungstenite::ClientRequestBuilder,
     policy: &WebSocketConnectPolicy,
+    proxy: &Matcher,
     on_retry: Option<&WebSocketRetryCallback>,
 ) -> Result<
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
@@ -42,7 +46,7 @@ pub(crate) async fn connect_with_retry(
 > {
     let max_attempts = policy.max_attempts.max(1);
     if max_attempts == 1 {
-        return try_connect(request, policy.connect_timeout, 1, max_attempts).await;
+        return try_connect(request, proxy, policy.connect_timeout, 1, max_attempts).await;
     }
 
     let attempts_made = Arc::new(AtomicUsize::new(0));
@@ -53,7 +57,14 @@ pub(crate) async fn connect_with_retry(
         let attempts_ref = attempts_ref.clone();
         async move {
             let attempt = attempts_ref.fetch_add(1, Ordering::SeqCst) + 1;
-            try_connect(request, policy.connect_timeout, attempt, max_attempts).await
+            try_connect(
+                request,
+                proxy,
+                policy.connect_timeout,
+                attempt,
+                max_attempts,
+            )
+            .await
         }
     })
     .retry(
@@ -110,6 +121,7 @@ pub(crate) async fn connect_with_retry(
 
 async fn try_connect(
     req: tokio_tungstenite::tungstenite::ClientRequestBuilder,
+    proxy: &Matcher,
     timeout: std::time::Duration,
     attempt: usize,
     max_attempts: usize,
@@ -130,16 +142,31 @@ async fn try_connect(
     }
 
     let redacted_request = format!("{:?}", RedactedRequest(&req));
+    let tunnel = tunnel_proxy(proxy, req.uri());
 
     tracing::info!(
         attempt,
         max_attempts,
         request = %redacted_request,
+        proxy = ?tunnel,
         "connect_async"
     );
 
-    let connect_result = tokio::time::timeout(timeout, connect_async(req)).await;
-    let (ws_stream, _) = match connect_result {
+    let failed = |error| crate::Error::connect_failed(attempt, max_attempts, &error);
+    let connect = async {
+        let Some(proxy) = &tunnel else {
+            return connect_async(req).await.map_err(failed);
+        };
+        let (stream, status) = open_tunnel(proxy, req.uri())
+            .await
+            .map_err(|error| failed(error.into()))?;
+        if !(200..300).contains(&status) {
+            return Err(crate::Error::proxy_refused(attempt, max_attempts, status));
+        }
+        client_async_tls(req, stream).await.map_err(failed)
+    };
+
+    let (ws_stream, _) = match tokio::time::timeout(timeout, connect).await {
         Ok(Ok(stream)) => stream,
         Ok(Err(error)) => {
             tracing::warn!(
@@ -149,12 +176,92 @@ async fn try_connect(
                 error = %error,
                 "connect_async_failed"
             );
-            return Err(crate::Error::connect_failed(attempt, max_attempts, &error));
+            return Err(error);
         }
         Err(_) => return Err(crate::Error::connect_timeout(attempt, max_attempts)),
     };
 
     Ok(ws_stream)
+}
+
+fn tunnel_proxy(proxy: &Matcher, uri: &Uri) -> Option<Intercept> {
+    let host = uri.host()?;
+    // Local speech servers stay direct, as browsers never send loopback traffic to a proxy.
+    let is_loopback = host == "localhost"
+        || host
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback());
+    if is_loopback {
+        return None;
+    }
+
+    let scheme = match uri.scheme_str()? {
+        "wss" => "https",
+        "ws" => "http",
+        _ => return None,
+    };
+    let lookup = Uri::builder()
+        .scheme(scheme)
+        .authority(uri.authority()?.as_str())
+        .path_and_query("/")
+        .build()
+        .ok()?;
+    // Only plain HTTP proxies can tunnel here; SOCKS and TLS proxies fall back to a direct connection.
+    proxy
+        .intercept(&lookup)
+        .filter(|intercept| intercept.uri().scheme_str() == Some("http"))
+}
+
+async fn open_tunnel(proxy: &Intercept, uri: &Uri) -> std::io::Result<(TcpStream, u16)> {
+    let proxy_host = proxy.uri().host().unwrap_or_default();
+    let mut stream = TcpStream::connect((
+        proxy_host.trim_start_matches('[').trim_end_matches(']'),
+        proxy.uri().port_u16().unwrap_or(80),
+    ))
+    .await?;
+
+    let host = uri.host().unwrap_or_default();
+    let default_port = if uri.scheme_str() == Some("wss") {
+        443
+    } else {
+        80
+    };
+    let port = uri.port_u16().unwrap_or(default_port);
+    let mut request =
+        format!("CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n").into_bytes();
+    if let Some(auth) = proxy.basic_auth() {
+        request.extend_from_slice(b"Proxy-Authorization: ");
+        request.extend_from_slice(auth.as_bytes());
+        request.extend_from_slice(b"\r\n");
+    }
+    request.extend_from_slice(b"\r\n");
+    stream.write_all(&request).await?;
+
+    // Read byte by byte so no bytes of the tunnelled stream are consumed with the response.
+    let mut response = Vec::new();
+    while !response.ends_with(b"\r\n\r\n") {
+        if response.len() >= 8192 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "proxy response headers too long",
+            ));
+        }
+        response.push(stream.read_u8().await?);
+    }
+    let status = response
+        .split(|byte| *byte == b' ')
+        .nth(1)
+        .and_then(|status| std::str::from_utf8(status).ok()?.parse::<u16>().ok())
+        .ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "invalid proxy CONNECT response",
+            )
+        })?;
+
+    Ok((stream, status))
 }
 
 struct RedactedRequest<'a>(&'a tokio_tungstenite::tungstenite::handshake::client::Request);
@@ -257,7 +364,9 @@ mod tests {
         http::{HeaderMap, HeaderValue},
     };
 
-    use super::{RedactedHeaders, RedactedRequest, redact_header_value};
+    use super::{RedactedHeaders, RedactedRequest, redact_header_value, tunnel_proxy};
+    use hyper_util::client::proxy::matcher::Matcher;
+    use tokio_tungstenite::tungstenite::http::Uri;
 
     #[test]
     fn redacted_headers_redacts_sensitive_values() {
@@ -324,6 +433,36 @@ mod tests {
         assert!(!redacted.contains("secret-access-token"));
         assert!(!redacted.contains("secret-alias-key"));
         assert!(!redacted.contains("secret-header-key"));
+    }
+
+    #[test]
+    fn tunnel_proxy_skips_no_proxy_hosts_loopback_and_proxies_it_cannot_speak() {
+        let http = Matcher::builder()
+            .all("http://proxy.corp:3128")
+            .no("internal.corp")
+            .build();
+        let socks = Matcher::builder().all("socks5://proxy.corp:1080").build();
+        let tls = Matcher::builder().all("https://proxy.corp:443").build();
+
+        for (matcher, url, expected) in [
+            (
+                &http,
+                "wss://stt.example.test/listen",
+                Some("http://proxy.corp:3128/"),
+            ),
+            (&http, "wss://stt.internal.corp/listen", None),
+            (&http, "ws://localhost:50060/v1", None),
+            (&http, "ws://[::1]:8080/", None),
+            (&socks, "wss://stt.example.test/listen", None),
+            (&tls, "wss://stt.example.test/listen", None),
+        ] {
+            let uri = url.parse::<Uri>().unwrap();
+            assert_eq!(
+                tunnel_proxy(matcher, &uri).map(|proxy| proxy.uri().to_string()),
+                expected.map(String::from),
+                "{url}"
+            );
+        }
     }
 
     #[test]

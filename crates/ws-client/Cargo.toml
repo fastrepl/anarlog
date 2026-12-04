@@ -11,7 +11,8 @@ thiserror = { workspace = true }
 async-stream = { workspace = true }
 backon = { workspace = true }
 futures-util = { workspace = true }
-tokio = { workspace = true, features = ["rt-multi-thread", "time", "sync", "macros"] }
+hyper-util = { workspace = true, features = ["client-proxy", "client-proxy-system"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "time", "sync", "macros", "net", "io-util"] }
 tracing = { workspace = true }
 url = { workspace = true }
 

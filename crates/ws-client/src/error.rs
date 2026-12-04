@@ -184,6 +184,18 @@ impl Error {
         }
     }
 
+    pub fn proxy_refused(attempt: usize, max_attempts: usize, status: u16) -> Self {
+        Self::ConnectFailed {
+            attempt,
+            max_attempts,
+            message: format!("proxy refused CONNECT with HTTP {status}"),
+            is_auth: false,
+            status_code: None,
+            retryable: is_retryable_http_status(status),
+            retry_after_secs: None,
+        }
+    }
+
     pub fn remote_closed(code: Option<u16>, reason: impl Into<String>) -> Self {
         let code_suffix = code
             .map(|code| format!(" with code {code}"))
