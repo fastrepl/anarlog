@@ -70,6 +70,7 @@ function Component() {
             context.scheme,
             undefined,
             context.desktop_state,
+            context.code_challenge,
           );
           return;
         }

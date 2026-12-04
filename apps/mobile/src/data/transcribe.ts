@@ -1,7 +1,7 @@
 import { File, FileMode, Paths } from "expo-file-system";
 import { fetch } from "expo/fetch";
 import { useSyncExternalStore } from "react";
-import { Platform } from "react-native";
+import { AppState, Platform } from "react-native";
 
 import { retainSessionAudioReader } from "@/audio/audio-file-readers";
 import { isMobileSessionCaptureActive } from "@/audio/capture-lifecycle";
@@ -30,6 +30,7 @@ import {
 import { resolveProvider } from "@/settings/providers";
 import {
   normalizeTranscriptionResponse,
+  ON_DEVICE_TRANSCRIPTION_PROVIDER,
   type ProviderConfig,
 } from "@/settings/providers-model";
 import { batchTranscriptionModel } from "@/settings/transcription-mode";
@@ -40,6 +41,10 @@ import {
   PENDING_TRANSCRIPTION_CONTINUATION_PREFIX,
   type TranscriptionContinuation,
 } from "./audio-catalog-model";
+import {
+  finishOnDeviceTranscription,
+  transcribeOnDevice,
+} from "./on-device-transcription";
 import { requestProviderTranscription } from "./provider-transcription";
 import { generateSummaryAfterTranscription } from "./summarize";
 import {
@@ -61,9 +66,22 @@ import {
 // createTranscript (source batch_transcription, whole-session replace).
 export type TranscriptionState = "idle" | "running" | "failed";
 
+// Failures the person resolves in transcription settings rather than by retrying.
+export type TranscriptionSetupFailure =
+  | "on_device_unavailable"
+  | "on_device_language_unsupported"
+  | "on_device_assets_missing";
+
 const states = new Map<string, TranscriptionState>();
+const setupFailures = new Map<string, TranscriptionSetupFailure>();
 const inflight = new Map<string, Promise<void>>();
 const automaticRetryBlocked = new Set<string>();
+// The main language each recording failed with on device. Automatic retries
+// skip it while On device is the provider and that language is still selected.
+const onDeviceLanguageBlocks = new Map<string, string>();
+// Recordings whose on-device run was stopped by the person or by iOS. They
+// resume only while the app is in the foreground.
+const stoppedOnDevice = new Set<string>();
 const listeners = new Set<() => void>();
 const MAX_RETAINED_FAILED_STATES = 100;
 const transcriptionAdmission = new TranscriptionAdmission(2, 32);
@@ -72,8 +90,14 @@ export function isSessionTranscribing(sessionId: string): boolean {
   return inflight.has(sessionId);
 }
 
-function setState(sessionId: string, state: TranscriptionState) {
+function setState(
+  sessionId: string,
+  state: TranscriptionState,
+  setupFailure?: TranscriptionSetupFailure,
+) {
   states.delete(sessionId);
+  setupFailures.delete(sessionId);
+  if (setupFailure) setupFailures.set(sessionId, setupFailure);
   if (state !== "idle") {
     states.set(sessionId, state);
   }
@@ -87,6 +111,7 @@ function setState(sessionId: string, state: TranscriptionState) {
       }
       if (retainedState === "failed") {
         states.delete(retainedSessionId);
+        setupFailures.delete(retainedSessionId);
         retainedFailures -= 1;
       }
     }
@@ -99,6 +124,7 @@ function setState(sessionId: string, state: TranscriptionState) {
 // transcribe" flash between the idle notification and the query refresh.
 function clearStateSilently(sessionId: string) {
   states.delete(sessionId);
+  setupFailures.delete(sessionId);
 }
 
 export function useTranscriptionState(sessionId: string): TranscriptionState {
@@ -108,6 +134,24 @@ export function useTranscriptionState(sessionId: string): TranscriptionState {
       return () => listeners.delete(onChange);
     },
     () => states.get(sessionId) ?? "idle",
+  );
+}
+
+export function getTranscriptionSetupFailure(
+  sessionId: string,
+): TranscriptionSetupFailure | null {
+  return setupFailures.get(sessionId) ?? null;
+}
+
+export function useTranscriptionSetupFailure(
+  sessionId: string,
+): TranscriptionSetupFailure | null {
+  return useSyncExternalStore(
+    (onChange) => {
+      listeners.add(onChange);
+      return () => listeners.delete(onChange);
+    },
+    () => getTranscriptionSetupFailure(sessionId),
   );
 }
 
@@ -162,6 +206,7 @@ WHERE attachment.source_type = 'session_audio'
   )
   AND COALESCE(json_extract(attachment.metadata_json, '$.transcript_status'), '') <> 'complete'
   AND COALESCE(json_extract(attachment.metadata_json, '$.skip_auto_transcription'), 0) <> 1
+  AND attachment.session_id NOT IN (SELECT value FROM json_each(?))
 ORDER BY attachment.updated_at, attachment.id
 LIMIT 8
 `;
@@ -429,15 +474,30 @@ function transcriptionStage(error: unknown): TranscriptionStage | "unknown" {
     : "unknown";
 }
 
+function errorCode(error: unknown): string {
+  if (!error || typeof error !== "object") return "";
+  return String((error as { code?: unknown }).code ?? "");
+}
+
 function isPermanentTranscriptionFailure(error: unknown): boolean {
-  if (!error || typeof error !== "object") return false;
-  const code = (error as { code?: unknown }).code;
   return [
     "audio_missing",
     "audio_too_large",
     "stt_response_too_large",
     "stt_live_only",
-  ].includes(String(code));
+    "on_device_unavailable",
+  ].includes(errorCode(error));
+}
+
+function transcriptionSetupFailure(
+  error: unknown,
+): TranscriptionSetupFailure | null {
+  const code = errorCode(error);
+  return code === "on_device_unavailable" ||
+    code === "on_device_language_unsupported" ||
+    code === "on_device_assets_missing"
+    ? code
+    : null;
 }
 
 function requestTimeoutMs(sizeBytes: number): number {
@@ -659,6 +719,12 @@ async function runTranscription(
 ): Promise<boolean> {
   const replaceAll = options?.replaceAll === true;
   const automatic = options?.automatic === true;
+  if (
+    automatic &&
+    stoppedOnDevice.has(sessionId) &&
+    AppState.currentState !== "active"
+  )
+    return false;
   const rows = await execute<{
     content_type: string;
     size_bytes: number;
@@ -702,7 +768,8 @@ async function runTranscription(
   let transcriptStartedAtMs = startedAtMs;
   let provider: ProviderConfig & { apiKey: string };
   let preferences: Preferences;
-  let response: { status: number; body: string };
+  let response: { status: number; body: string } | null = null;
+  let payload: unknown;
   const releaseReader = retainSessionAudioReader(
     sessionId,
     audio.local_relative_path,
@@ -734,7 +801,18 @@ async function runTranscription(
     }
 
     const selected = await resolveProvider("stt");
-    const recipient = await assertAiDataSharingConsent("stt", selected);
+    // On-device transcription sends nothing to an AI provider, so it needs no
+    // AI data-sharing consent.
+    const recipient =
+      selected.provider === ON_DEVICE_TRANSCRIPTION_PROVIDER
+        ? null
+        : await assertAiDataSharingConsent("stt", selected);
+    const consentRevoked = () =>
+      recipient !== null &&
+      !hasAiRecipientConsent(
+        getPrivacyPreferences().aiConsentedRecipients,
+        recipient.key,
+      );
     const model = batchTranscriptionModel(selected.provider, selected.model);
     if (!model)
       throw transcriptionFailure(
@@ -744,12 +822,7 @@ async function runTranscription(
       );
     provider = { ...selected, model };
     preferences = await readPreferences();
-    if (
-      !hasAiRecipientConsent(
-        getPrivacyPreferences().aiConsentedRecipients,
-        recipient.key,
-      )
-    ) {
+    if (recipient && consentRevoked()) {
       throw new AiConsentRequiredError(recipient);
     }
     if (!automatic && skipAutoTranscription) {
@@ -765,31 +838,39 @@ async function runTranscription(
       ]).catch((error) => {
         throw withTranscriptionStage(error, "persist");
       });
-      if (
-        !hasAiRecipientConsent(
-          getPrivacyPreferences().aiConsentedRecipients,
-          recipient.key,
-        )
-      ) {
+      if (recipient && consentRevoked()) {
         throw new AiConsentRequiredError(recipient);
       }
     }
-    const token = provider.provider === "anarlog" ? provider.apiKey : undefined;
-
-    response = await requestTranscription(
-      uploadFile,
-      continuation
-        ? "audio/wav"
-        : audio.content_type || "application/octet-stream",
-      token,
-      requestTimeoutMs(sizeBytes),
-      provider,
-      preferences,
-      recipient,
-    ).catch((error) => {
-      if (error instanceof AiConsentRequiredError) throw error;
-      throw withTranscriptionStage(error, "request");
-    });
+    if (!recipient) {
+      const language = preferences.ai_language;
+      payload = await transcribeOnDevice(
+        uploadFile.uri,
+        language,
+        sessionId,
+      ).catch((error) => {
+        if (errorCode(error) === "on_device_language_unsupported")
+          onDeviceLanguageBlocks.set(sessionId, language);
+        throw withTranscriptionStage(error, "request");
+      });
+    } else {
+      const token =
+        provider.provider === "anarlog" ? provider.apiKey : undefined;
+      response = await requestTranscription(
+        uploadFile,
+        continuation
+          ? "audio/wav"
+          : audio.content_type || "application/octet-stream",
+        token,
+        requestTimeoutMs(sizeBytes),
+        provider,
+        preferences,
+        recipient,
+      ).catch((error) => {
+        if (error instanceof AiConsentRequiredError) throw error;
+        throw withTranscriptionStage(error, "request");
+      });
+    }
   } finally {
     releaseReader();
     if (temporarySlice?.exists) {
@@ -798,29 +879,29 @@ async function runTranscription(
       } catch {}
     }
   }
-  if (response.status < 200 || response.status >= 300) {
-    if (response.status === 413) {
-      throw transcriptionFailure("STT response is too large", "response", {
-        code: "stt_response_too_large",
+  if (response) {
+    if (response.status < 200 || response.status >= 300) {
+      if (response.status === 413) {
+        throw transcriptionFailure("STT response is too large", "response", {
+          code: "stt_response_too_large",
+          status: response.status,
+        });
+      }
+      throw transcriptionFailure("STT request failed", "response", {
+        code: "stt_http_error",
         status: response.status,
       });
     }
-    throw transcriptionFailure("STT request failed", "response", {
-      code: "stt_http_error",
-      status: response.status,
-    });
+    try {
+      payload = normalizeTranscriptionResponse(
+        provider.provider,
+        JSON.parse(response.body),
+      );
+    } catch (error) {
+      throw withTranscriptionStage(error, "response");
+    }
+    response.body = "";
   }
-
-  let payload: unknown;
-  try {
-    payload = normalizeTranscriptionResponse(
-      provider.provider,
-      JSON.parse(response.body),
-    );
-  } catch (error) {
-    throw withTranscriptionStage(error, "response");
-  }
-  response.body = "";
   const { words, hints, explicitNoSpeech } = mapBatchResponse(
     payload,
     provider.provider,
@@ -935,6 +1016,8 @@ export function transcribeSession(
           entry_point: "mobile_audio",
         });
         automaticRetryBlocked.delete(sessionId);
+        onDeviceLanguageBlocks.delete(sessionId);
+        stoppedOnDevice.delete(sessionId);
         clearStateSilently(sessionId);
       })
       .catch((error: unknown) => {
@@ -943,6 +1026,16 @@ export function transcribeSession(
           error instanceof AiConsentRequiredError
         ) {
           setState(sessionId, "idle");
+          return;
+        }
+        const setupFailure = transcriptionSetupFailure(error);
+        if (errorCode(error) === "on_device_cancelled")
+          stoppedOnDevice.add(sessionId);
+        if (setupFailure || errorCode(error) === "on_device_cancelled") {
+          if (isPermanentTranscriptionFailure(error)) {
+            automaticRetryBlocked.add(sessionId);
+          }
+          setState(sessionId, "failed", setupFailure ?? undefined);
           return;
         }
         captureOperationalError(error, {
@@ -980,42 +1073,78 @@ export function transcribeSession(
   setState(sessionId, "running");
   const task = admitted.finally(() => {
     inflight.delete(sessionId);
+    finishOnDeviceTranscription(sessionId);
   });
   inflight.set(sessionId, task);
   return task;
 }
 
+// Cloud retries run from the sync lifecycle, which needs Pro. On-device
+// transcription needs no account features, so pending recordings resume on
+// launch and whenever the app becomes active, for any account.
+export async function retryPendingOnDeviceTranscriptions(): Promise<void> {
+  const provider = await resolveProvider("stt").catch(() => null);
+  if (provider?.provider !== ON_DEVICE_TRANSCRIPTION_PROVIDER) return;
+  await retryPendingTranscriptions();
+}
+
 let pendingRetryPass: Promise<void> | null = null;
+let retryRequested = false;
 
+// A retry requested while a pass runs starts another pass after it, so a
+// recording that stopped during the pass doesn't wait for the next launch.
 export function retryPendingTranscriptions(): Promise<void> {
-  if (pendingRetryPass) return pendingRetryPass;
+  retryRequested = true;
+  pendingRetryPass ??= runRetryPasses();
+  return pendingRetryPass;
+}
 
-  const pass = execute<{ session_id: string }>(
-    PENDING_TRANSCRIPTION_RETRY_SQL,
-    [MAX_TRANSCRIPTION_AUDIO_BYTES, MAX_TRANSCRIPTION_AUDIO_BYTES],
-  )
-    .then((rows) =>
-      Promise.all(
-        rows
-          .map((row) => row.session_id)
-          .filter(
-            (sessionId) =>
-              !automaticRetryBlocked.has(sessionId) && !inflight.has(sessionId),
-          )
-          .map((sessionId) =>
-            transcribeSession(sessionId, { automatic: true }),
-          ),
-      ),
-    )
-    .then(() => {})
-    .catch((error) => {
+async function runRetryPasses(): Promise<void> {
+  while (retryRequested) {
+    retryRequested = false;
+    await retryPendingPass().catch((error) => {
       captureOperationalError(error, {
         operation: "transcription_retry_pending",
         level: "warning",
       });
     });
-  pendingRetryPass = pass.finally(() => {
-    pendingRetryPass = null;
-  });
-  return pendingRetryPass;
+  }
+  pendingRetryPass = null;
+}
+
+// Works through the backlog in batches, trying each recording once per pass.
+async function retryPendingPass(): Promise<void> {
+  const attempted = new Set<string>();
+  for (;;) {
+    const preferences = await readPreferences();
+    const languageBlocked = [...onDeviceLanguageBlocks].flatMap(
+      ([sessionId, language]) =>
+        language === preferences.ai_language ? [sessionId] : [],
+    );
+    const onDevice =
+      languageBlocked.length > 0 &&
+      (await resolveProvider("stt").catch(() => null))?.provider ===
+        ON_DEVICE_TRANSCRIPTION_PROVIDER;
+    const rows = await execute<{ session_id: string }>(
+      PENDING_TRANSCRIPTION_RETRY_SQL,
+      [
+        MAX_TRANSCRIPTION_AUDIO_BYTES,
+        MAX_TRANSCRIPTION_AUDIO_BYTES,
+        JSON.stringify([
+          ...attempted,
+          ...automaticRetryBlocked,
+          ...(onDevice ? languageBlocked : []),
+        ]),
+      ],
+    );
+    if (rows.length === 0) return;
+    await Promise.all(
+      rows.map(({ session_id }) => {
+        // A run already in flight is awaited, then tried again if the
+        // recording is still pending.
+        if (!inflight.has(session_id)) attempted.add(session_id);
+        return transcribeSession(session_id, { automatic: true });
+      }),
+    );
+  }
 }

@@ -719,11 +719,20 @@ impl ApplicationView {
             NativeEvent::Quit => self.quit_now(window, cx),
             NativeEvent::Action(action) => self.lifecycle_action(action, window, cx),
             NativeEvent::DeepLink { raw, .. } => {
-                if let Ok(link) = desktop_runtime::deeplink::DeepLink::parse(&raw)
-                    && instruction::dismissed_by(&link)
+                let link = desktop_runtime::deeplink::DeepLink::parse(&raw);
+                if let Ok(desktop_runtime::deeplink::DeepLink::Integration(callback)) = &link
+                    && !crate::product::cloud::accept_integration_callback(callback)
+                {
+                    tracing::warn!(
+                        "Ignored an integration callback for a page this app did not open"
+                    );
+                    return;
+                }
+                if let Ok(link) = &link
+                    && instruction::dismissed_by(link)
                 {
                     self.instruction.update(cx, |card, cx| card.dismiss(cx));
-                    if let desktop_runtime::deeplink::DeepLink::Integration(callback) = &link {
+                    if let desktop_runtime::deeplink::DeepLink::Integration(callback) = link {
                         self.workspace
                             .update(cx, |view, cx| view.integrations_changed(cx));
                         if callback.disconnected_connection_id.is_none() {
@@ -731,7 +740,7 @@ impl ApplicationView {
                         }
                     }
                 }
-                match desktop_runtime::deeplink::DeepLink::parse(&raw) {
+                match link {
                     Ok(desktop_runtime::deeplink::DeepLink::ShareAccount { share_id }) => {
                         self.open_shared(share_id, false, cx)
                     }

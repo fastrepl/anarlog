@@ -6,7 +6,11 @@ import {
   modelOptions,
   presetProviderModels,
 } from "./provider-model-catalog.ts";
-import { providersFor, isSubscriptionProvider } from "./providers-model.ts";
+import {
+  isBuiltInProvider,
+  isSubscriptionProvider,
+  providersFor,
+} from "./providers-model.ts";
 
 const desktopCatalogSource = readFileSync(
   new URL(
@@ -105,7 +109,7 @@ test("mobile catalogs include the desktop's remote API-key providers supported b
     const desktop = desktopProviders(kind);
     const mobile = providersFor(kind).filter(
       (provider) =>
-        provider.id !== "anarlog" && !isSubscriptionProvider(provider.id),
+        !isBuiltInProvider(provider.id) && !isSubscriptionProvider(provider.id),
     );
     assert.deepEqual(
       mobile.map((provider) => provider.id).sort(),

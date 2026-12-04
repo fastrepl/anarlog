@@ -2857,6 +2857,70 @@
         ]
       }
     },
+    "/subscription/workspaces/{workspace_id}/domains/verify": {
+      "post": {
+        "tags": [
+          "subscription"
+        ],
+        "operationId": "verify_domain",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "description": "Workspace ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyDomainRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Current verification state of the domain claim",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VerifyDomainResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The domain cannot be claimed"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Not allowed to manage this workspace's domains"
+          },
+          "409": {
+            "description": "Another workspace already verified this domain"
+          },
+          "502": {
+            "description": "Directory service unavailable"
+          },
+          "503": {
+            "description": "DNS lookup failed; retry later"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
     "/sync/attachment-backups/delete": {
       "post": {
         "tags": [
@@ -8321,6 +8385,14 @@
             "type": "string"
           }
         }
+      },
+      "DomainStatus": {
+        "type": "string",
+        "enum": [
+          "unverified",
+          "pending_review",
+          "verified"
+        ]
       },
       "DriveConnectionRequest": {
         "type": "object",
@@ -14129,6 +14201,40 @@
         "properties": {
           "enabled": {
             "type": "boolean"
+          }
+        }
+      },
+      "VerifyDomainRequest": {
+        "type": "object",
+        "required": [
+          "domain"
+        ],
+        "properties": {
+          "domain": {
+            "type": "string"
+          }
+        }
+      },
+      "VerifyDomainResponse": {
+        "type": "object",
+        "required": [
+          "domain",
+          "status",
+          "txt_record_name",
+          "txt_record_value"
+        ],
+        "properties": {
+          "domain": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/DomainStatus"
+          },
+          "txt_record_name": {
+            "type": "string"
+          },
+          "txt_record_value": {
+            "type": "string"
           }
         }
       },

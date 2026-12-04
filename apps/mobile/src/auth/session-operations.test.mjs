@@ -381,3 +381,46 @@ test("sign-out triggered while setSession is actively in flight runs afterward a
     events.indexOf("set_session_persisted") < events.indexOf("sdk_sign_out"),
   );
 });
+
+test("sign-out during the sign-in code exchange cancels the session install", async () => {
+  let setSessionCalls = 0;
+  const machine = new AuthSessionMachine();
+  const operations = new AuthSessionOperations({
+    machine,
+    client: {
+      auth: {
+        async signOut() {
+          return { error: null };
+        },
+        stopAutoRefresh() {},
+        async setSession() {
+          setSessionCalls += 1;
+          return {
+            data: { session: fakeSession("user-a", "token-a") },
+            error: null,
+          };
+        },
+      },
+    },
+    storage: { async removeItem() {} },
+    storageKey: "anarlog.auth.token",
+    onStateChange() {},
+    onSignOutStarted() {},
+    onNeedsStartupRestore() {},
+    onSetSessionError() {},
+    onSignOutError() {},
+    onStorageClearError() {},
+  });
+
+  const signOutEpoch = operations.signOutEpoch();
+  await operations.signOut();
+  const installed = await operations.installDeepLinkSession(
+    "token-a",
+    "refresh-token-a",
+    signOutEpoch,
+  );
+
+  assert.equal(installed, false);
+  assert.equal(setSessionCalls, 0);
+  assert.equal(machine.getState().status, "signed_out");
+});

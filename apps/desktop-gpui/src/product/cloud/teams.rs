@@ -358,6 +358,15 @@ pub mod client {
         pub enabled: bool,
     }
 
+    /// A claimed email domain and the DNS TXT record that proves it.
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct DomainClaim {
+        pub domain: Arc<str>,
+        pub verified: bool,
+        pub record_name: Arc<str>,
+        pub record_value: Arc<str>,
+    }
+
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub enum SlugAvailability {
         Available,
@@ -635,6 +644,28 @@ pub mod client {
             .rpc("create_workspace", json!({"p_name": name}))
             .await?;
         id(first(&value)?, "workspace_id")
+    }
+
+    /// Claims the domain and has the API look for the claim's DNS TXT record.
+    pub async fn verify_domain(
+        calls: &dyn CloudCalls,
+        workspace: &str,
+        domain: &str,
+    ) -> Result<DomainClaim> {
+        let workspace = uuid(workspace)?;
+        let value = calls
+            .api(
+                Method::POST,
+                format!("/subscription/workspaces/{workspace}/domains/verify"),
+                Some(json!({"domain": domain})),
+            )
+            .await?;
+        Ok(DomainClaim {
+            domain: text(&value, "domain")?.into(),
+            verified: value["status"] == "verified",
+            record_name: text(&value, "txt_record_name")?.into(),
+            record_value: text(&value, "txt_record_value")?.into(),
+        })
     }
 
     /// Calls a workspace RPC whose result the page ignores.

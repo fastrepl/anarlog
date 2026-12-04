@@ -2,6 +2,7 @@ import {
   DEFAULT_DESKTOP_SCHEME,
   desktopSchemeSchema,
   desktopAuthStateSchema,
+  desktopCodeChallengeSchema,
   type DesktopScheme,
 } from "../functions/desktop-flow.ts";
 import { sanitizeInternalReturnPath } from "./auth-redirect.ts";
@@ -10,6 +11,7 @@ export type AuthFlowContext = {
   flow: "desktop" | "web";
   scheme?: DesktopScheme;
   desktop_state?: string;
+  code_challenge?: string;
   redirect?: string;
 };
 
@@ -29,12 +31,14 @@ export function resolveAuthFlowContext({
   flow,
   scheme,
   desktop_state,
+  code_challenge,
   redirect,
   redirectTo,
 }: {
   flow?: "desktop" | "web";
   scheme?: DesktopScheme;
   desktop_state?: string;
+  code_challenge?: string;
   redirect?: string;
   redirectTo?: string;
 }): AuthFlowContext {
@@ -45,12 +49,15 @@ export function resolveAuthFlowContext({
     redirectContext?.scheme ??
     (resolvedFlow === "desktop" ? DEFAULT_DESKTOP_SCHEME : undefined);
   const resolvedRedirect = redirect ?? redirectContext?.redirect;
+  const resolvedCodeChallenge =
+    code_challenge ?? redirectContext?.code_challenge;
 
   return {
     flow: resolvedFlow,
     ...((desktop_state ?? redirectContext?.desktop_state)
       ? { desktop_state: desktop_state ?? redirectContext?.desktop_state }
       : {}),
+    ...(resolvedCodeChallenge ? { code_challenge: resolvedCodeChallenge } : {}),
     ...(resolvedScheme ? { scheme: resolvedScheme } : {}),
     ...(resolvedRedirect
       ? { redirect: sanitizeInternalReturnPath(resolvedRedirect) }
@@ -66,6 +73,9 @@ export function toAuthFlowSearch(context: AuthFlowContext) {
       ...(context.desktop_state
         ? { desktop_state: context.desktop_state }
         : {}),
+      ...(context.code_challenge
+        ? { code_challenge: context.code_challenge }
+        : {}),
       redirect: context.redirect,
     };
   }
@@ -74,6 +84,9 @@ export function toAuthFlowSearch(context: AuthFlowContext) {
     flow: "web" as const,
     scheme: context.scheme,
     ...(context.desktop_state ? { desktop_state: context.desktop_state } : {}),
+    ...(context.code_challenge
+      ? { code_challenge: context.code_challenge }
+      : {}),
     redirect: context.redirect,
   };
 }
@@ -103,10 +116,14 @@ function parseAuthCallbackUrl(
     const state = desktopAuthStateSchema.safeParse(
       url.searchParams.get("desktop_state"),
     );
+    const codeChallenge = desktopCodeChallengeSchema.safeParse(
+      url.searchParams.get("code_challenge"),
+    );
 
     return {
       flow,
       ...(state.success ? { desktop_state: state.data } : {}),
+      ...(codeChallenge.success ? { code_challenge: codeChallenge.data } : {}),
       ...(parsedScheme.success ? { scheme: parsedScheme.data } : {}),
       ...(redirect ? { redirect } : {}),
     };

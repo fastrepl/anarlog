@@ -3614,8 +3614,10 @@ mod tests {
                     app.native_event(
                         NativeEvent::DeepLink {
                             id: 1,
-                            raw: "anarlog://integration/callback?integration_id=hubspot&status=success"
-                                .into(),
+                            raw: format!(
+                                "anarlog://integration/callback?integration_id=hubspot&status=success&state={}",
+                                crate::product::cloud::begin_integration_flow()
+                            ),
                         },
                         window,
                         cx,
