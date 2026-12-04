@@ -5347,6 +5347,61 @@ mod tests {
     }
 
     #[gpui::test]
+    fn quit_past_the_capture_cap_still_keeps_an_unsaved_title(cx: &mut gpui::TestAppContext) {
+        let fixture = open_app_with_detached_note(cx);
+        let mut gated = install_gated_capture(&fixture, cx);
+        let _start = gated.capture.start(fixture.session_id.clone()).unwrap();
+        wait_until(cx, |cx| {
+            cx.read(|cx| fixture.app_entity.read(cx).recording_in_progress())
+        });
+        let note = cx.read(|cx| {
+            fixture
+                .app_entity
+                .read(cx)
+                .workspace
+                .read(cx)
+                .note()
+                .clone()
+        });
+        cx.update(|cx| {
+            note.update(cx, |note, cx| {
+                note.edit_title_draft("Unsaved title".into(), cx)
+            });
+        });
+
+        // The capture never finishes stopping, so quit reaches its cap.
+        cx.update(|cx| {
+            fixture
+                .app_entity
+                .update(cx, |app, cx| app.request_quit_inner(false, cx));
+        });
+        wait_until(cx, |cx| {
+            cx.executor().advance_clock(Duration::from_secs(1));
+            cx.read(|cx| !fixture.app_entity.read(cx).closing)
+        });
+        cx.read(|cx| {
+            let app = fixture.app_entity.read(cx);
+            assert!(!app.drained, "an unsaved title must stop the quit");
+            assert!(
+                !app.lifecycle.quit_hidden,
+                "a stopped quit must show its windows again"
+            );
+            assert!(note.read(cx).has_unsaved_title(cx));
+        });
+
+        if let Some(release) = gated.resolver_release_tx.take() {
+            let _ = release.send(());
+        }
+        wait_until(cx, |cx| {
+            !cx.read(|cx| fixture.app_entity.read(cx).meeting_live())
+        });
+        let _ = cx.update(|cx| {
+            cx.update_window(fixture.main_window, |_, window, _| window.remove_window())
+        });
+        let _ = futures::executor::block_on(fixture.runtime.shutdown());
+    }
+
+    #[gpui::test]
     fn note_editor_manual_generate_summary_dispatches_note_enhanced(cx: &mut gpui::TestAppContext) {
         use std::sync::atomic::{AtomicUsize, Ordering};
 

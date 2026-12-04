@@ -2114,7 +2114,14 @@ impl ApplicationView {
                 let runtime = this.update(cx, |this, cx| {
                     // The mounted editor's flush finished above; its dirty flag can lag that save.
                     let mounted = this.editor.as_ref().map(|editor| editor.read(cx).init.session_id.clone());
-                    if finalized && !this.workspace.update(cx, |workspace, cx| workspace.can_flush_to_close(mounted.as_ref(), cx)) {
+                    let can_close = this.workspace.update(cx, |workspace, cx| {
+                        if finalized {
+                            workspace.can_flush_to_close(mounted.as_ref(), cx)
+                        } else {
+                            workspace.can_flush_drafts_to_close(mounted.as_ref(), cx)
+                        }
+                    });
+                    if !can_close {
                         return Err(ServiceError::Failed("Save or restore the title and finish pending work before quitting.".into()));
                     }
                     Ok(this.runtime.clone())
@@ -2131,9 +2138,21 @@ impl ApplicationView {
                     toasts::dismiss("quit", cx);
                     quit_drained(cx);
                 }
-                Err(error) if !finalized => {
+                Err(error) if !finalized && this.shutdown_begun() => {
                     tracing::warn!(%error, "quit before the recording finalized; the next launch recovers it");
-                    this.force_quit_after_drain(cx);
+                    this.drain_timed_out = true;
+                    let runtime = this.runtime.clone();
+                    cx.spawn(async move |this, cx| {
+                        if let Err(error) = runtime.shutdown().await {
+                            tracing::warn!(%error, "shutdown drain ended with an error");
+                        }
+                        let _ = this.update(cx, |this, cx| {
+                            if !this.drained {
+                                this.force_quit_after_drain(cx);
+                            }
+                        });
+                    })
+                    .detach();
                 }
                 Err(error) if this.shutdown_begun() => {
                     this.show_windows_after_quit_stopped(cx);

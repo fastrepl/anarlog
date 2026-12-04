@@ -1837,7 +1837,7 @@ impl NoteView {
     }
 
     #[cfg(test)]
-    pub(super) fn edit_title_draft(&mut self, title: String, cx: &mut Context<Self>) {
+    pub(crate) fn edit_title_draft(&mut self, title: String, cx: &mut Context<Self>) {
         self.title.update(cx, |input, cx| input.set_text(title, cx));
     }
 
