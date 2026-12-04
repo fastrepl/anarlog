@@ -1306,11 +1306,7 @@ export type MeetingPage = {
 };
 
 export type MeetingRecapEmailRequest = {
-    deliveryId: string;
-    noteBody: string;
-    noteTitle: string;
     recipients: Array<string>;
-    senderName: string;
 };
 
 export type Message = {
@@ -4102,7 +4098,7 @@ export type SendSharedNoteRecapEmailData = {
 
 export type SendSharedNoteRecapEmailErrors = {
     /**
-     * Invalid recap email request
+     * Invalid recap email request or a recipient without access to the note
      */
     400: unknown;
     /**
@@ -4113,6 +4109,10 @@ export type SendSharedNoteRecapEmailErrors = {
      * Shared note unavailable
      */
     404: unknown;
+    /**
+     * Daily recap email limit reached
+     */
+    429: unknown;
     /**
      * Recap email service unavailable
      */

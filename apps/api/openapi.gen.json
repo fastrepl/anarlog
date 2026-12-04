@@ -2428,13 +2428,16 @@
             "description": "Meeting recap email sent"
           },
           "400": {
-            "description": "Invalid recap email request"
+            "description": "Invalid recap email request or a recipient without access to the note"
           },
           "401": {
             "description": "Authentication required"
           },
           "404": {
             "description": "Shared note unavailable"
+          },
+          "429": {
+            "description": "Daily recap email limit reached"
           },
           "502": {
             "description": "Recap email service unavailable"
@@ -10821,33 +10824,16 @@
       "MeetingRecapEmailRequest": {
         "type": "object",
         "required": [
-          "recipients",
-          "senderName",
-          "noteTitle",
-          "noteBody",
-          "deliveryId"
+          "recipients"
         ],
         "properties": {
-          "deliveryId": {
-            "type": "string"
-          },
-          "noteBody": {
-            "type": "string"
-          },
-          "noteTitle": {
-            "type": "string"
-          },
           "recipients": {
             "type": "array",
             "items": {
               "type": "string"
             }
-          },
-          "senderName": {
-            "type": "string"
           }
-        },
-        "additionalProperties": false
+        }
       },
       "Message": {
         "type": "object",

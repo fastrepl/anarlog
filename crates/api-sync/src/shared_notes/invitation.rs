@@ -6,11 +6,13 @@ use axum::{
 };
 use utoipa::OpenApi;
 
-use super::gateway::canonical_uuid_v4;
+use sha2::{Digest, Sha256};
+
+use super::gateway::{canonical_uuid, canonical_uuid_v4};
 use super::{
-    ListSessionShareAccessRequest, MAX_ACCESS_LIST_RESPONSE_BYTES, MeetingRecapEmailRequest,
-    SessionShareAccessRow, SharedNoteInvitationEmailRequest, SharedNotesState,
-    WorkspaceInvitationEmailRequest,
+    ListSessionShareAccessRequest, MAX_ACCESS_LIST_RESPONSE_BYTES, MAX_SNAPSHOT_RESPONSE_BYTES,
+    MeetingRecapEmailRequest, SessionShareAccessRow, SharedNoteInvitationEmailRequest,
+    SharedNotesState, WorkspaceInvitationEmailRequest,
 };
 use crate::error::{Result, SyncError};
 
@@ -191,9 +193,10 @@ pub(super) async fn send_workspace_invitation_email(
     request_body = MeetingRecapEmailRequest,
     responses(
         (status = 204, description = "Meeting recap email sent"),
-        (status = 400, description = "Invalid recap email request"),
+        (status = 400, description = "Invalid recap email request or a recipient without access to the note"),
         (status = 401, description = "Authentication required"),
         (status = 404, description = "Shared note unavailable"),
+        (status = 429, description = "Daily recap email limit reached"),
         (status = 502, description = "Recap email service unavailable")
     )
 )]
@@ -205,29 +208,48 @@ pub(super) async fn send_shared_note_recap_email(
 ) -> Result<StatusCode> {
     let share_id = canonical_uuid_v4(&share_id)
         .ok_or_else(|| SyncError::BadRequest("invalid share".to_string()))?;
-    let delivery_id = canonical_uuid_v4(&input.delivery_id)
-        .ok_or_else(|| SyncError::BadRequest("invalid delivery".to_string()))?;
     let recipients = recap_recipients(input.recipients)?;
-    let note_title = invitation_note_title(&input.note_title)?;
-    let note_body = recap_note_body(&input.note_body)?;
+    let actor_user_id = canonical_uuid(&auth.claims.sub).ok_or(SyncError::RecapEmailUnavailable)?;
     let owner_email = auth
         .claims
         .email
         .as_deref()
         .filter(|email| is_valid_invitation_email(email))
         .ok_or(SyncError::RecapEmailUnavailable)?;
-    let sender_name = if input.sender_name.trim().is_empty() {
-        owner_email
-    } else {
-        &input.sender_name
-    };
 
-    list_session_share_access_as_user(&state, &auth, &share_id)
+    let access = list_session_share_access_as_user(&state, &auth, &share_id)
         .await
         .map_err(|error| match error {
             SyncError::SharedNoteNotFound => error,
             _ => SyncError::RecapEmailUnavailable,
         })?;
+    let has_access = |recipient: &str| {
+        recipient.eq_ignore_ascii_case(owner_email)
+            || access.iter().any(|row| {
+                matches!(row.entry_type.as_str(), "grant" | "invitation")
+                    && row
+                        .user_email
+                        .as_deref()
+                        .is_some_and(|email| email.eq_ignore_ascii_case(recipient))
+            })
+    };
+    if !recipients.iter().all(|recipient| has_access(recipient)) {
+        return Err(SyncError::BadRequest(
+            "invite each recipient to this note before emailing it".to_string(),
+        ));
+    }
+
+    let snapshot = read_published_snapshot_as_user(&state, &auth, &share_id).await?;
+    let note_title = invitation_note_title(&snapshot.title)?;
+    let note_body = anlg_tiptap::tiptap_json_to_md(&snapshot.body_json).map_err(|error| {
+        tracing::warn!(%error, share_id, "published note could not be rendered for email");
+        SyncError::RecapEmailUnavailable
+    })?;
+    let note_body = recap_note_body(&note_body)?;
+    let delivery_key =
+        recap_delivery_key(&share_id, &recipients, owner_email, &note_title, note_body);
+    reserve_recap_email_delivery(&state, &actor_user_id, &delivery_key, recipients.len()).await?;
+
     let email_delivery = state
         .email_delivery
         .as_ref()
@@ -236,14 +258,14 @@ pub(super) async fn send_shared_note_recap_email(
         .send_recap(
             &recipients,
             owner_email,
-            sender_name,
+            owner_email,
             &note_title,
             note_body,
-            &delivery_id,
+            &delivery_key,
         )
         .await
         .map_err(|error| {
-            tracing::warn!(%error, delivery_id, "shared-note recap email failed");
+            tracing::warn!(%error, share_id, "shared-note recap email failed");
             SyncError::RecapEmailUnavailable
         })?;
     Ok(StatusCode::NO_CONTENT)
@@ -292,21 +314,14 @@ fn recap_recipients(values: Vec<String>) -> Result<Vec<String>> {
     }
     let mut recipients = Vec::with_capacity(values.len());
     for value in values {
-        let value = value.trim().to_string();
+        let value = value.trim().to_ascii_lowercase();
         if !is_valid_invitation_email(&value) {
             return Err(SyncError::BadRequest("invalid recipient".to_string()));
         }
-        if recipients
-            .iter()
-            .any(|recipient: &String| recipient.eq_ignore_ascii_case(&value))
-        {
-            continue;
-        }
         recipients.push(value);
     }
-    if recipients.is_empty() {
-        return Err(SyncError::BadRequest("invalid recipients".to_string()));
-    }
+    recipients.sort();
+    recipients.dedup();
     Ok(recipients)
 }
 
@@ -321,6 +336,148 @@ fn recap_note_body(value: &str) -> Result<&str> {
         return Err(SyncError::BadRequest("invalid recap body".to_string()));
     }
     Ok(value)
+}
+
+fn recap_delivery_key(
+    share_id: &str,
+    recipients: &[String],
+    owner_email: &str,
+    note_title: &str,
+    note_body: &str,
+) -> String {
+    let day = chrono::Utc::now().date_naive().to_string();
+    let mut hasher = Sha256::new();
+    for part in [
+        "anarlog:shared-note-recap:v1",
+        share_id,
+        &day,
+        owner_email,
+        note_title,
+        note_body,
+    ]
+    .into_iter()
+    .chain(recipients.iter().map(String::as_str))
+    {
+        hasher.update((part.len() as u64).to_be_bytes());
+        hasher.update(part.as_bytes());
+    }
+    hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+async fn read_published_snapshot_as_user(
+    state: &SharedNotesState,
+    auth: &AuthContext,
+    share_id: &str,
+) -> Result<PublishedSnapshotRow> {
+    let mut response = state
+        .client
+        .post(format!(
+            "{}/rest/v1/rpc/read_my_session_share_snapshot_v2",
+            state.config.supabase_url
+        ))
+        .query(&[("select", "title,body_json")])
+        .header("apikey", &state.config.supabase_service_role_key)
+        .bearer_auth(&auth.token)
+        .json(&PublishedSnapshotRequest {
+            p_share_id: share_id,
+        })
+        .send()
+        .await
+        .map_err(|error| {
+            tracing::warn!(%error, "published shared-note read failed");
+            SyncError::RecapEmailUnavailable
+        })?;
+    let status = response.status();
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|error| {
+        tracing::warn!(%error, "published shared-note response failed");
+        SyncError::RecapEmailUnavailable
+    })? {
+        if bytes.len().saturating_add(chunk.len()) > MAX_SNAPSHOT_RESPONSE_BYTES {
+            return Err(SyncError::RecapEmailUnavailable);
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    if !status.is_success() {
+        tracing::warn!(%status, "published shared-note read was rejected");
+        return Err(SyncError::RecapEmailUnavailable);
+    }
+    let mut rows: Vec<PublishedSnapshotRow> = serde_json::from_slice(&bytes).map_err(|error| {
+        tracing::warn!(%error, "published shared-note response was invalid");
+        SyncError::RecapEmailUnavailable
+    })?;
+    if rows.len() > 1 {
+        return Err(SyncError::RecapEmailUnavailable);
+    }
+    rows.pop().ok_or(SyncError::SharedNoteNotFound)
+}
+
+#[derive(serde::Serialize)]
+struct PublishedSnapshotRequest<'a> {
+    p_share_id: &'a str,
+}
+
+#[derive(serde::Deserialize)]
+struct PublishedSnapshotRow {
+    title: String,
+    body_json: serde_json::Value,
+}
+
+async fn reserve_recap_email_delivery(
+    state: &SharedNotesState,
+    actor_user_id: &str,
+    delivery_key: &str,
+    recipient_count: usize,
+) -> Result<()> {
+    let response = state
+        .client
+        .post(format!(
+            "{}/rest/v1/rpc/reserve_shared_note_recap_email",
+            state.config.supabase_url
+        ))
+        .header("apikey", &state.config.supabase_service_role_key)
+        .bearer_auth(&state.config.supabase_service_role_key)
+        .json(&ReserveRecapEmailRequest {
+            p_actor_user_id: actor_user_id,
+            p_delivery_key: delivery_key,
+            p_recipient_count: recipient_count,
+        })
+        .send()
+        .await
+        .map_err(|error| {
+            tracing::warn!(%error, "recap email quota check failed");
+            SyncError::RecapEmailUnavailable
+        })?;
+    let status = response.status();
+    if status.is_success() {
+        return Ok(());
+    }
+    let code = response
+        .json::<PostgrestError>()
+        .await
+        .ok()
+        .map(|error| error.code);
+    if code.as_deref() == Some("54000") {
+        return Err(SyncError::RecapEmailQuotaExceeded);
+    }
+    tracing::warn!(%status, ?code, "recap email quota check was rejected");
+    Err(SyncError::RecapEmailUnavailable)
+}
+
+#[derive(serde::Serialize)]
+struct ReserveRecapEmailRequest<'a> {
+    p_actor_user_id: &'a str,
+    p_delivery_key: &'a str,
+    p_recipient_count: usize,
+}
+
+#[derive(serde::Deserialize)]
+struct PostgrestError {
+    code: String,
 }
 
 async fn list_session_share_access_as_user(
