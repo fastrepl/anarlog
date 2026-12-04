@@ -9,7 +9,6 @@ import {
   ProRequiredError,
 } from "@/auth/billing";
 import { supabase } from "@/auth/client";
-import { requiresPro } from "@/auth/companion";
 import { execute, executeTransaction } from "@/db";
 
 import {
@@ -257,10 +256,6 @@ export async function resolveProvider(kind: ProviderKind) {
   const auth = await supabase?.auth?.getSession();
   if (auth?.error) throw new Error("Sign in again to continue.");
   const session = auth?.data.session;
-  const hasPro = Boolean(
-    session && deriveBillingInfo(decodeJwtPayload(session.access_token)).isPro,
-  );
-  if (requiresPro && supabase && !hasPro) throw new ProRequiredError();
   const config = await readProviderConfig(session?.user.id ?? null, kind);
   if (isOAuthSubscriptionProvider(config.provider)) {
     const credential = await resolveSubscriptionCredential(
@@ -275,7 +270,8 @@ export async function resolveProvider(kind: ProviderKind) {
   }
   if (config.provider === "anarlog") {
     if (session?.access_token) {
-      if (!hasPro) throw new ProRequiredError();
+      if (!deriveBillingInfo(decodeJwtPayload(session.access_token)).isPro)
+        throw new ProRequiredError();
       return { ...config, apiKey: session.access_token };
     }
     if (!supabase) return { ...config, apiKey: "" };

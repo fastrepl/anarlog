@@ -12,7 +12,6 @@ import {
   subscribeMobileCapture,
 } from "@/audio/capture-lifecycle";
 import { recoverInterruptedRecordings } from "@/audio/recover-recordings";
-import { proLocked } from "@/auth/companion";
 import { AuthProvider, useAuth } from "@/auth/context";
 import { SignInScreen } from "@/auth/screens";
 import { useTrial } from "@/auth/use-trial";
@@ -73,13 +72,7 @@ function AnalyticsLifecycle() {
   return null;
 }
 
-function Screens({
-  accountUserId,
-  locked,
-}: {
-  accountUserId: string | null;
-  locked: boolean;
-}) {
+function Screens({ accountUserId }: { accountUserId: string | null }) {
   const Colors = useColors();
   useMountEffect(() => {
     void recoverInterruptedRecordings(accountUserId).catch((error) => {
@@ -93,7 +86,7 @@ function Screens({
 
   return (
     <>
-      <QuickActionLifecycle accountUserId={accountUserId} locked={locked} />
+      <QuickActionLifecycle accountUserId={accountUserId} />
       <Stack
         screenOptions={{
           headerShown: false,
@@ -115,7 +108,7 @@ function Gate() {
   const signIn = useMutation({ mutationFn: auth.signIn });
   const cloudSyncEnabled = useCloudSyncOptIn(auth.session?.user.id ?? null);
 
-  if (auth.bypass) return <Screens accountUserId={null} locked={false} />;
+  if (auth.bypass) return <Screens accountUserId={null} />;
 
   if (
     !captureActive &&
@@ -147,10 +140,7 @@ function Gate() {
           syncEnabled={cloudSyncEnabled}
         />
       )}
-      <Screens
-        accountUserId={session?.user.id ?? null}
-        locked={proLocked(auth)}
-      />
+      <Screens accountUserId={session?.user.id ?? null} />
     </>
   );
 }

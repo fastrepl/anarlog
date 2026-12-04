@@ -71,7 +71,6 @@ const mocks = {
     export const jsx = (type, props) => ({ type, props });
     export const jsxs = jsx;`,
   "react-native": `export const ScrollView = 'ScrollView', Text = 'Text', View = 'View';`,
-  "@/auth/companion": `export const proLocked = () => false;`,
   "@/auth/context": `export function useAuth() {
       return { session: { user: { id: 'acct-1' } }, billing: { isPro: true }, bypass: false };
     }`,

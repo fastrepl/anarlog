@@ -21,23 +21,9 @@ async function loadCompanion(os) {
   return import(`./companion.ts?os=${os}`);
 }
 
-test("iOS locks recording and AI for signed-in accounts without Pro, and Android never does", async () => {
-  const free = { bypass: false, billing: { isPro: false } };
-  const pro = { bypass: false, billing: { isPro: true } };
-  const devBypass = { bypass: true, billing: { isPro: false } };
-
-  const ios = await loadCompanion("ios");
-  assert.equal(ios.proLocked(free), true);
-  assert.equal(ios.proLocked(pro), false);
-  assert.equal(ios.proLocked(devBypass), false);
-
-  const android = await loadCompanion("android");
-  assert.equal(android.proLocked(free), false);
-});
-
 test("accountPageUrl keeps client=ios when composing connected-accounts URLs on iOS and omits it on Android", async () => {
   const ios = await loadCompanion("ios");
-  assert.equal(ios.requiresPro, true);
+  assert.equal(ios.iosCompanion, true);
   assert.equal(
     ios.accountPageUrl("https://anarlog.so/", "danger"),
     "https://anarlog.so/app/account?client=ios#danger",
@@ -53,7 +39,7 @@ test("accountPageUrl keeps client=ios when composing connected-accounts URLs on 
   );
 
   const android = await loadCompanion("android");
-  assert.equal(android.requiresPro, false);
+  assert.equal(android.iosCompanion, false);
   const androidConnected = new URL(
     android.accountPageUrl("https://anarlog.so/"),
   );
