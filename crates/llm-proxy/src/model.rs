@@ -30,7 +30,7 @@ pub const SELECTABLE_MODELS: &[&str] = &[
 
 const EU_DEFAULT_MODEL: &str = "anthropic/claude-sonnet-5.5";
 const EU_GEMINI_NEON: &str = "google/gemini-4-neon";
-const EU_GEMINI_HYDROGEN: &str = "google/gemini-4-hydrogen";
+pub(crate) const EU_GEMINI_HYDROGEN: &str = "google/gemini-4-hydrogen";
 
 /// `eu.openrouter.ai` rejects the `~…-latest` aliases and serves only models with an
 /// EU endpoint, so EU deployments map each selectable id to a concrete EU slug. Grok,

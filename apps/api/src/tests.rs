@@ -907,6 +907,11 @@ async fn eu_region_verifies_us_tokens_and_serves_only_eu_routes() {
         })))
         .mount(&server)
         .await;
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/get_llm_spend_today"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(1_000.0))
+        .mount(&server)
+        .await;
 
     let mut env = deserialize_api_env([
         ("ANARLOG_SERVICE", "ai"),
@@ -948,6 +953,51 @@ async fn eu_region_verifies_us_tokens_and_serves_only_eu_routes() {
         .collect();
     assert!(ids.contains(&"~anthropic/claude-sonnet-latest"));
     assert!(!ids.contains(&"~x-ai/grok-latest"));
+
+    let trial = token_with_billing(json!({
+        "entitlements": ["hyprnote_pro"],
+        "subscription_status": "trialing",
+        "trial_end": SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 86_400,
+    }));
+    let trial_models = app
+        .clone()
+        .oneshot(
+            Request::get("/llm/models")
+                .header(header::AUTHORIZATION, format!("Bearer {trial}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let trial_models: Value = serde_json::from_slice(&response_bytes(trial_models).await).unwrap();
+    let trial_ids: Vec<_> = trial_models["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|model| model["id"].as_str().unwrap())
+        .collect();
+    assert!(trial_ids.contains(&"google/gemini-4-hydrogen"));
+    assert!(!trial_ids.contains(&"google/gemini-4-neon"));
+    assert!(!trial_ids.contains(&"~anthropic/claude-opus-latest"));
+
+    let exhausted = app
+        .clone()
+        .oneshot(
+            Request::post("/llm/chat/completions")
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    r#"{"messages":[{"role":"user","content":"hi"}]}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(exhausted.status(), StatusCode::TOO_MANY_REQUESTS);
 
     for (method, uri, expected) in [
         (
