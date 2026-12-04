@@ -30,6 +30,8 @@ pub(crate) use error::{RouteError, parse_async_provider};
 const MAX_BATCH_AUDIO_BODY_BYTES: usize = 512 * 1024 * 1024;
 const MAX_BATCH_CALLBACK_BODY_BYTES: usize = 64 * 1024;
 const MAX_CONCURRENT_BATCH_REQUESTS: usize = 4;
+pub(crate) const EU_ANARLOG_ROUTING_ONLY: &str =
+    "only provider=anarlog is available in the EU region";
 
 static BATCH_REQUEST_SLOTS: LazyLock<Arc<Semaphore>> =
     LazyLock::new(|| Arc::new(Semaphore::new(MAX_CONCURRENT_BATCH_REQUESTS)));
@@ -182,16 +184,18 @@ pub fn router(config: SttProxyConfig) -> Router {
 
 pub fn router_with_session_gate(config: SttProxyConfig, session_gate: SessionGate) -> Router {
     let state = make_state(config, session_gate);
+    let router = Router::new()
+        .route("/", get(streaming::handler))
+        .route("/", post(batch::handler))
+        .route("/listen", get(streaming::handler))
+        .route("/listen", post(batch::handler));
+    let router = if state.config.eu_residency {
+        router
+    } else {
+        router.route("/status/{pipeline_id}", get(status::handler))
+    };
 
-    with_common_layers(
-        Router::new()
-            .route("/", get(streaming::handler))
-            .route("/", post(batch::handler))
-            .route("/listen", get(streaming::handler))
-            .route("/listen", post(batch::handler))
-            .route("/status/{pipeline_id}", get(status::handler))
-            .with_state(state),
-    )
+    with_common_layers(router.with_state(state))
 }
 
 pub fn listen_router(config: SttProxyConfig) -> Router {
@@ -213,6 +217,9 @@ pub fn listen_router_with_session_gate(
 }
 
 pub fn callback_router(config: SttProxyConfig) -> Router {
+    if config.eu_residency {
+        return Router::new();
+    }
     let state = make_state(config, SessionGate::new());
 
     Router::new()

@@ -554,6 +554,13 @@ pub async fn handler(
 
     let is_anarlog_routing = should_use_anarlog_routing(params.get_first("provider"));
 
+    if state.config.eu_residency && !is_anarlog_routing {
+        return record_selection_failure(
+            &span,
+            (StatusCode::BAD_REQUEST, super::EU_ANARLOG_ROUTING_ONLY).into_response(),
+        );
+    }
+
     if is_anarlog_routing {
         if state.router.is_none() {
             tracing::warn!(parent: &span, "anarlog_routing_not_configured");

@@ -474,6 +474,7 @@ mod tests {
                     api_base_url: None,
                     secret: None,
                 },
+                eu_residency: false,
             },
             Default::default(),
         )
