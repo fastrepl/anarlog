@@ -12271,7 +12271,7 @@
               "string",
               "null"
             ],
-            "description": "Commitment to the requesting device's verification nonce. Clients without one predate\nexplicit approval and must update."
+            "description": "Commitment to the requesting device's verification nonce, sent together with\n`pickupToken`. Clients that omit both predate explicit approval: they can still set up an\naccount's first device (409 `e2ee_enrollment_requires_existing_key`), and get 426\n`cloudsync_upgrade_required` once the account has a recovery key."
           },
           "pickupToken": {
             "type": [
