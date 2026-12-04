@@ -39,7 +39,6 @@ import {
   buildPostAuthDestination,
   sanitizeInternalReturnPath,
 } from "@/lib/auth-redirect";
-import { storeDesktopAuthHandoff } from "@/lib/auth-route-privacy";
 import {
   buildDesktopAuthCallbackPath,
   resolveDesktopAuthCallbackMethod,
@@ -61,35 +60,10 @@ export const Route = createFileRoute("/auth")({
       fetchLastSignInMethod(),
     ]);
 
-    if (user) {
-      if (search.flow === "web") {
-        throw redirect({
-          href: sanitizeInternalReturnPath(search.redirect),
-        } as any);
-      }
-
-      if (search.flow === "desktop") {
-        const result = await createDesktopSession();
-
-        if (result) {
-          storeDesktopAuthHandoff(
-            result.access_token,
-            result.refresh_token,
-            Date.now(),
-            search.desktop_state,
-          );
-          throw redirect({
-            to: "/callback/auth/",
-            search: {
-              flow: "desktop",
-              handoff: "stored",
-              scheme: search.scheme ?? DEFAULT_DESKTOP_SCHEME,
-              method: search.provider ?? search.view,
-              desktop_state: search.desktop_state,
-            },
-          });
-        }
-      }
+    if (user && search.flow === "web") {
+      throw redirect({
+        href: sanitizeInternalReturnPath(search.redirect),
+      } as any);
     }
 
     return { existingUser: user, lastSignInMethod };
@@ -117,6 +91,7 @@ function Component() {
     flow,
     scheme,
     desktop_state,
+    code_challenge,
     redirect,
     provider,
     view: initialView,
@@ -136,13 +111,14 @@ function Component() {
   if (existingUser && flow === "desktop") {
     return (
       <AuthShell
-        title="Welcome back"
-        description="Finishing your secure handoff to the desktop app."
+        title={`Continue as ${existingUser.email} in Anarlog?`}
+        description="This browser is already signed in. Continue only if you just started signing in from the Anarlog app."
       >
         <DesktopReauthView
           email={existingUser.email}
           scheme={scheme ?? DEFAULT_DESKTOP_SCHEME}
           desktop_state={desktop_state}
+          code_challenge={code_challenge}
           callbackMethod={resolveDesktopAuthCallbackMethod(
             provider ?? initialView,
             lastSignInMethod,
@@ -169,6 +145,7 @@ function Component() {
                 flow={flow}
                 scheme={scheme}
                 desktop_state={desktop_state}
+                code_challenge={code_challenge}
                 redirect={redirect}
                 provider="google"
                 autoStart={autoStartOAuth}
@@ -180,6 +157,7 @@ function Component() {
                 flow={flow}
                 scheme={scheme}
                 desktop_state={desktop_state}
+                code_challenge={code_challenge}
                 redirect={redirect}
                 provider="azure"
                 autoStart={autoStartOAuth}
@@ -223,6 +201,7 @@ function Component() {
                 flow={flow}
                 scheme={scheme}
                 desktop_state={desktop_state}
+                code_challenge={code_challenge}
                 redirect={redirect}
                 provider="apple"
                 autoStart={autoStartOAuth}
@@ -234,6 +213,7 @@ function Component() {
                 flow={flow}
                 scheme={scheme}
                 desktop_state={desktop_state}
+                code_challenge={code_challenge}
                 redirect={redirect}
                 provider="github"
                 autoStart={autoStartOAuth}
@@ -249,6 +229,7 @@ function Component() {
           flow={flow}
           scheme={scheme}
           desktop_state={desktop_state}
+          code_challenge={code_challenge}
           redirect={redirect}
           onBack={() => setView("main")}
         />
@@ -258,6 +239,7 @@ function Component() {
           flow={flow}
           scheme={scheme}
           desktop_state={desktop_state}
+          code_challenge={code_challenge}
           redirect={redirect}
           onBack={() => setView("main")}
         />
@@ -270,16 +252,18 @@ function DesktopReauthView({
   email,
   scheme,
   desktop_state,
+  code_challenge,
   callbackMethod,
   lastSignInMethod,
 }: {
   email: string;
   scheme: DesktopScheme;
   desktop_state?: string;
+  code_challenge?: string;
   callbackMethod: AuthSignInMethod | undefined;
   lastSignInMethod: AuthSignInMethod | null;
 }) {
-  const retryMutation = useMutation({
+  const continueMutation = useMutation({
     mutationFn: () => {
       capturePrivateRouteEvent("auth_started", {
         method: "desktop_reauth",
@@ -295,6 +279,7 @@ function DesktopReauthView({
           scheme,
           callbackMethod,
           desktop_state,
+          code_challenge,
         );
       }
     },
@@ -307,23 +292,42 @@ function DesktopReauthView({
     },
   });
 
-  useMountEffect(() => {
-    retryMutation.mutate();
-  });
-
-  const hasRetryFailed =
-    retryMutation.isError || (retryMutation.isSuccess && !retryMutation.data);
+  const hasHandoffFailed =
+    continueMutation.isError ||
+    (continueMutation.isSuccess && !continueMutation.data);
 
   return (
     <div className="flex flex-col gap-4">
-      {!hasRetryFailed && (
-        <div className={authNoticeClassName}>
-          <p className="text-sm font-medium text-[#4f4940]">
-            Signing in as {email}...
-          </p>
-        </div>
+      {!hasHandoffFailed && (
+        <>
+          <button
+            type="button"
+            onClick={() => continueMutation.mutate()}
+            disabled={continueMutation.isPending || continueMutation.isSuccess}
+            className={authPrimaryButtonClassName}
+          >
+            {continueMutation.isPending || continueMutation.isSuccess
+              ? "Continuing..."
+              : "Continue"}
+          </button>
+          <Link
+            to="/auth/"
+            search={{
+              ...toAuthFlowSearch({
+                flow: "desktop",
+                scheme,
+                desktop_state,
+                code_challenge,
+              }),
+              account: "switch",
+            }}
+            className={authSecondaryButtonClassName}
+          >
+            Use a different account
+          </Link>
+        </>
       )}
-      {hasRetryFailed && (
+      {hasHandoffFailed && (
         <>
           <div className="text-center">
             <p className="mb-1 text-sm font-medium text-[#4f4940]">
@@ -338,6 +342,7 @@ function DesktopReauthView({
               flow="desktop"
               scheme={scheme}
               desktop_state={desktop_state}
+              code_challenge={code_challenge}
               provider="apple"
               isLastUsed={lastSignInMethod === "apple"}
             />
@@ -345,6 +350,7 @@ function DesktopReauthView({
               flow="desktop"
               scheme={scheme}
               desktop_state={desktop_state}
+              code_challenge={code_challenge}
               provider="google"
               isLastUsed={lastSignInMethod === "google"}
             />
@@ -352,6 +358,7 @@ function DesktopReauthView({
               flow="desktop"
               scheme={scheme}
               desktop_state={desktop_state}
+              code_challenge={code_challenge}
               provider="azure"
               isLastUsed={lastSignInMethod === "azure"}
             />
@@ -359,6 +366,7 @@ function DesktopReauthView({
               flow="desktop"
               scheme={scheme}
               desktop_state={desktop_state}
+              code_challenge={code_challenge}
               provider="github"
               isLastUsed={lastSignInMethod === "github"}
             />
@@ -366,6 +374,7 @@ function DesktopReauthView({
               flow="desktop"
               scheme={scheme}
               desktop_state={desktop_state}
+              code_challenge={code_challenge}
             />
           </div>
         </>
@@ -402,12 +411,14 @@ function EmailAuthView({
   flow,
   scheme,
   desktop_state,
+  code_challenge,
   redirect,
   onBack,
 }: {
   flow: "desktop" | "web";
   scheme?: DesktopScheme;
   desktop_state?: string;
+  code_challenge?: string;
   redirect?: string;
   onBack: () => void;
 }) {
@@ -453,6 +464,7 @@ function EmailAuthView({
           flow={flow}
           scheme={scheme}
           desktop_state={desktop_state}
+          code_challenge={code_challenge}
           redirect={redirect}
         />
       )}
@@ -461,6 +473,7 @@ function EmailAuthView({
           flow={flow}
           scheme={scheme}
           desktop_state={desktop_state}
+          code_challenge={code_challenge}
           redirect={redirect}
         />
       )}
@@ -474,12 +487,14 @@ function SsoAuthView({
   flow,
   scheme,
   desktop_state,
+  code_challenge,
   redirect,
   onBack,
 }: {
   flow: "desktop" | "web";
   scheme?: DesktopScheme;
   desktop_state?: string;
+  code_challenge?: string;
   redirect?: string;
   onBack?: () => void;
 }) {
@@ -496,6 +511,7 @@ function SsoAuthView({
           flow,
           scheme,
           desktop_state,
+          code_challenge,
           redirect,
         },
       });
@@ -568,11 +584,13 @@ function PasswordForm({
   flow,
   scheme,
   desktop_state,
+  code_challenge,
   redirect,
 }: {
   flow: "desktop" | "web";
   scheme?: DesktopScheme;
   desktop_state?: string;
+  code_challenge?: string;
   redirect?: string;
 }) {
   const [name, setName] = useState("");
@@ -599,6 +617,7 @@ function PasswordForm({
           flow,
           scheme,
           desktop_state,
+          code_challenge,
           redirect,
           ...(captchaToken ? { captchaToken } : {}),
         },
@@ -636,6 +655,7 @@ function PasswordForm({
           flow,
           scheme,
           desktop_state,
+          code_challenge,
           redirect,
           false,
         );
@@ -666,6 +686,7 @@ function PasswordForm({
           flow,
           scheme,
           desktop_state,
+          code_challenge,
           redirect,
           ...(captchaToken ? { captchaToken } : {}),
         },
@@ -708,6 +729,7 @@ function PasswordForm({
             flow,
             scheme,
             desktop_state,
+            code_challenge,
             redirect,
             "newAccount" in result && result.newAccount,
           );
@@ -849,7 +871,13 @@ function PasswordForm({
         {!isSignUp && (
           <Link
             to="/reset-password/"
-            search={toAuthFlowSearch({ flow, scheme, desktop_state, redirect })}
+            search={toAuthFlowSearch({
+              flow,
+              scheme,
+              desktop_state,
+              code_challenge,
+              redirect,
+            })}
             className="text-sm text-[#756b5d] transition-colors hover:text-[#181613] hover:underline"
           >
             Forgot password?
@@ -866,6 +894,7 @@ function handlePasswordSuccess(
   flow: "desktop" | "web",
   scheme?: DesktopScheme,
   desktop_state?: string,
+  code_challenge?: string,
   redirectPath?: string,
   newAccount = false,
 ) {
@@ -876,6 +905,7 @@ function handlePasswordSuccess(
       scheme,
       "email",
       desktop_state,
+      code_challenge,
     );
   } else {
     window.location.href = buildPostAuthDestination({
@@ -889,11 +919,13 @@ function MagicLinkForm({
   flow,
   scheme,
   desktop_state,
+  code_challenge,
   redirect,
 }: {
   flow: "desktop" | "web";
   scheme?: DesktopScheme;
   desktop_state?: string;
+  code_challenge?: string;
   redirect?: string;
 }) {
   const [email, setEmail] = useState("");
@@ -920,6 +952,7 @@ function MagicLinkForm({
           flow,
           scheme,
           desktop_state,
+          code_challenge,
           redirect,
           ...(captchaToken ? { captchaToken } : {}),
         },
@@ -1051,6 +1084,7 @@ function OAuthButton({
   flow,
   scheme,
   desktop_state,
+  code_challenge,
   redirect,
   provider,
   autoStart = false,
@@ -1059,6 +1093,7 @@ function OAuthButton({
   flow: "desktop" | "web";
   scheme?: DesktopScheme;
   desktop_state?: string;
+  code_challenge?: string;
   redirect?: string;
   provider: OAuthProvider;
   autoStart?: boolean;
@@ -1077,6 +1112,7 @@ function OAuthButton({
           flow,
           scheme,
           desktop_state,
+          code_challenge,
           redirect,
         },
       });

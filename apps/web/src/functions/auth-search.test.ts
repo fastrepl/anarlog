@@ -14,7 +14,10 @@ test("valid web and supported desktop sign-in links pass through", () => {
     "flow=%22web%22",
   ];
   for (const scheme of DESKTOP_SCHEMES) {
-    queries.push(`flow=desktop&scheme=${scheme}&provider=google`);
+    queries.push(
+      `flow=desktop&scheme=${scheme}&provider=google&desktop_state=8d58e770-3a95-41ba-bfa1-ec03633a3a55`,
+      `flow=desktop&scheme=${scheme}&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM`,
+    );
   }
   for (const query of queries) {
     assert.equal(
@@ -34,9 +37,11 @@ test("invalid query values return a private 400 without reflecting input", async
     "provider=invalid",
     "view=invalid",
     "scheme=invalid",
-    "flow=desktop&scheme=hyprnote-nightly",
-    "flow=desktop&scheme=char-staging",
-    "flow=desktop&scheme=hypr",
+    "flow=desktop&scheme=hyprnote-nightly&desktop_state=8d58e770-3a95-41ba-bfa1-ec03633a3a55",
+    "flow=desktop&scheme=char-staging&desktop_state=8d58e770-3a95-41ba-bfa1-ec03633a3a55",
+    "flow=desktop&scheme=hypr&desktop_state=8d58e770-3a95-41ba-bfa1-ec03633a3a55",
+    "flow=desktop&scheme=anarlog&provider=google",
+    "flow=desktop&scheme=anarlog&code_challenge=short",
     "flow=desktop",
     "flow=web&flow=desktop",
     "flow=null",

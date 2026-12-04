@@ -12,6 +12,9 @@ export const DESKTOP_SCHEMES = [
 export const DEFAULT_DESKTOP_SCHEME = "anarlog";
 export const desktopSchemeSchema = z.enum(DESKTOP_SCHEMES);
 export const desktopAuthStateSchema = z.uuid();
+export const desktopCodeChallengeSchema = z
+  .string()
+  .regex(/^[A-Za-z0-9_-]{43}$/);
 export type DesktopScheme = z.infer<typeof desktopSchemeSchema>;
 
 export const flowSearchSchema = <T extends z.ZodRawShape>(
@@ -30,12 +33,14 @@ export const flowSearchSchema = <T extends z.ZodRawShape>(
     z.object({
       ...common,
       desktop_state: desktopAuthStateSchema.optional(),
+      code_challenge: desktopCodeChallengeSchema.optional(),
       flow: desktopFlowSchema,
       scheme: desktopSchemeSchema,
     }),
     z.object({
       ...common,
       desktop_state: desktopAuthStateSchema.optional(),
+      code_challenge: desktopCodeChallengeSchema.optional(),
       flow: webFlowSchema,
       scheme: desktopSchemeSchema.optional(),
     }),
