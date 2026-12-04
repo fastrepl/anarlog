@@ -132,12 +132,36 @@ app_inner() {
   fi
   xwininfo -root -tree | grep -vE 'has no name|^\s*$' | head -30 || true
   import -window root "$CANARY_DIR/trees/linux-screen.png" 2>&1 || true
-  dump=$("$XA11Y_PYTHON" -I "$here/dump_tree.py" "$pid" "$CANARY_DIR/trees/linux-tree.json" 150 2>&1) || true
-  echo "$dump"
-  grep -iE 'wgpu|vulkan|adapter|renderer|accesskit|a11y' "$CANARY_DIR/logs/app.log" | head -20 || true
+  # IsEnabled was already true when the app started. Run 1 showed accesskit never activating
+  # then, so read once as-is, then flip IsEnabled off and on, then nudge a repaint.
+  attempt() {
+    dump=$("$XA11Y_PYTHON" -I "$here/dump_tree.py" "$pid" "$CANARY_DIR/trees/linux-tree-$1.json" "$2" 2>&1) || true
+    echo "$dump"
+    summary=$(sed -n 's/^CANARY_SUMMARY //p' <<<"$dump")
+    nodes=$(python3 -I -c 'import json,sys; print(json.loads(sys.argv[1] or "{}").get("nodes", 0))' "$summary")
+    echo "attempt $1: $nodes nodes; activated: $(grep -c 'Accessibility activated' "$CANARY_DIR/logs/app.log" || true)"
+  }
+  attempt as-launched 20
+  how="IsEnabled=true set before launch"
+  if [ "$nodes" -le 1 ]; then
+    for value in false true; do
+      dbus-send --session --dest=org.a11y.Bus /org/a11y/bus org.freedesktop.DBus.Properties.Set \
+        string:org.a11y.Status string:IsEnabled variant:boolean:$value
+      sleep 2
+    done
+    attempt after-toggle 60
+    how="IsEnabled toggled false→true after launch"
+  fi
+  if [ "$nodes" -le 1 ]; then
+    window=$(xdotool search --pid "$pid" --onlyvisible 2> /dev/null | head -1 || true)
+    [ -n "$window" ] && xdotool windowactivate --sync "$window" mousemove --window "$window" 200 200 2>&1 || true
+    attempt after-nudge 60
+    how="IsEnabled toggled, then window activated + pointer moved"
+  fi
+  grep -iE 'wgpu|vulkan|adapter|accessib|a11y' "$CANARY_DIR/logs/app.log" | cut -c1-200 | head -20 || true
+  import -window root "$CANARY_DIR/trees/linux-screen-after.png" 2>&1 || true
   kill "$pid" 2>/dev/null || true
-  summary=$(sed -n 's/^CANARY_SUMMARY //p' <<<"$dump")
-  nodes=$(python3 -I -c 'import json,sys; print(json.loads(sys.argv[1] or "{}").get("nodes", 0))' "$summary")
+  summary="$how; $summary"
   if [ "${nodes:-0}" -gt 1 ]; then
     finish "✅" "$summary"
   else

@@ -3,9 +3,14 @@
 # org.a11y.Status.IsEnabled=true (accesskit_unix publishes nothing until it is), reads it back,
 # checks the registry answers on the a11y bus, then runs the given command with all of it live.
 set -euo pipefail
-/usr/libexec/at-spi-bus-launcher --launch-immediately &
+logs="${RUNNER_TEMP:?}/canary/logs"
+# The daemons get their own log files: inheriting stdout would keep a caller's $(...) open forever.
+/usr/libexec/at-spi-bus-launcher --launch-immediately > "$logs/at-spi-bus-launcher.log" 2>&1 &
+launcher=$!
 sleep 1
-/usr/libexec/at-spi2-registryd &
+/usr/libexec/at-spi2-registryd > "$logs/at-spi2-registryd.log" 2>&1 &
+registry=$!
+trap 'kill "$registry" "$launcher" 2> /dev/null || true' EXIT
 sleep 1
 dbus-send --session --dest=org.a11y.Bus /org/a11y/bus org.freedesktop.DBus.Properties.Set \
   string:org.a11y.Status string:IsEnabled variant:boolean:true

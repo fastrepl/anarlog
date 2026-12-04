@@ -82,6 +82,32 @@ tcc_before() {
   fi
 }
 
+tcc_locate() {
+  begin "P2a TCC database locations"
+  found=$(sudo find "$HOME/Library" /Library /private/var/db -name 'TCC*.db' 2> /dev/null | sort | tr '\n' ' ')
+  echo "$found"
+  sudo ls -la "$HOME/Library/Application Support/com.apple.TCC/" 2>&1 || true
+  finish "✅" "TCC databases found: ${found:-none}"
+}
+
+# Input Monitoring is a system-DB service the image does not seed, so it shows whether a
+# system-DB write is honoured at all (the image's own rows already cover AX, mic and screen).
+listen_event() {
+  begin "P2f system-DB write takes for an unseeded service (ListenEvent → hosted agent)"
+  before=$(field 'kTCCServiceListenEvent' "$("$PROBE" preflight | sed 's/tcc-preflight //')")
+  ancestors | tail -1 > "$CANARY_DIR/tcc-listen.txt"
+  status=0
+  out=$(TCC_SYSTEM_ONLY=1 bash "$here/tcc.sh" grant "$CANARY_DIR/tcc-listen.txt" kTCCServiceListenEvent 2>&1) || status=$?
+  echo "$out"
+  after=$(field 'kTCCServiceListenEvent' "$("$PROBE" preflight | sed 's/tcc-preflight //')")
+  detail="write+read-back: $([ "$status" -eq 0 ] && echo ok || echo failed); preflight before=$before after=$after (0 granted, 1 denied, 2 unknown)"
+  if [ "$status" -eq 0 ] && [ "$after" = "0" ]; then
+    finish "✅" "$detail"
+  else
+    finish "❌" "$detail"
+  fi
+}
+
 blackhole() {
   begin "P3 BlackHole 2ch + coreaudiod restart"
   "$PROBE" devices | tee "$CANARY_DIR/logs/devices-before.txt"
@@ -128,6 +154,24 @@ tap() {
   fi
 }
 
+# AudioCapture for exactly one client, to learn which row TCC consults for a tap.
+grant_audio() {
+  case "$1" in
+    probe) client="$PROBE" ;;
+    responsible) client=$(ancestors | tail -1) ;;
+  esac
+  begin "P2b-$1 AudioCapture row for $client only"
+  echo "$client" > "$CANARY_DIR/tcc-$1.txt"
+  status=0
+  out=$(bash "$here/tcc.sh" grant "$CANARY_DIR/tcc-$1.txt" kTCCServiceAudioCapture 2>&1) || status=$?
+  echo "$out"
+  if [ "$status" -eq 0 ]; then
+    finish "✅" "$(grep 'tcc-writes' <<<"$out")"
+  else
+    finish "❌" "$(grep -m1 -E 'WRITE-FAIL|READBACK-FAIL' <<<"$out" | cut -c1-220)"
+  fi
+}
+
 grant() {
   begin "P2b TCC insert + read-back, system and user DB"
   {
@@ -154,7 +198,7 @@ grant() {
 }
 
 takes() {
-  begin "P2c grant takes in the probe (AXIsProcessTrusted, TCC preflight)"
+  begin "P2c grants as the probe sees them $1 (AXIsProcessTrusted, TCC preflight)"
   out=$("$PROBE" preflight 2>&1)
   echo "$out" | tee -a "$CANARY_DIR/logs/preflight.txt"
   ax=$(field ax-trusted "$out")

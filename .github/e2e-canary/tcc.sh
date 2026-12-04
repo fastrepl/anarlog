@@ -7,6 +7,12 @@ set -uo pipefail
 
 SYSTEM_DB="/Library/Application Support/com.apple.TCC/TCC.db"
 USER_DB="$HOME/Library/Application Support/com.apple.TCC/TCC.db"
+if ! sudo test -e "$USER_DB"; then
+  found=$(sudo find "$HOME/Library" /private/var/db -name 'TCC.db' 2> /dev/null | head -1 || true)
+  [ -n "$found" ] && USER_DB="$found"
+fi
+DATABASES=("$SYSTEM_DB" "$USER_DB")
+[ -n "${TCC_SYSTEM_ONLY:-}" ] && DATABASES=("$SYSTEM_DB")
 SERVICES_SQL="'kTCCServiceAccessibility','kTCCServiceMicrophone','kTCCServiceAudioCapture','kTCCServiceScreenCapture'"
 
 # sql DB STATEMENT: one statement with a busy timeout, retried while tccd holds the lock.
@@ -25,7 +31,7 @@ sql() {
 }
 
 show() {
-  for db in "$SYSTEM_DB" "$USER_DB"; do
+  for db in "${DATABASES[@]}"; do
     echo "== $db"
     sudo ls -le "$db" 2>&1 || true
     sql "$db" "SELECT service, client, client_type, auth_value, auth_reason FROM access WHERE service IN ($SERVICES_SQL) ORDER BY service, client;" || true
@@ -37,7 +43,7 @@ grant() {
   local clients_file="$1"
   shift
   local failures=0 writes=0 db client service quoted row out
-  for db in "$SYSTEM_DB" "$USER_DB"; do
+  for db in "${DATABASES[@]}"; do
     while IFS= read -r client; do
       [ -n "$client" ] || continue
       quoted=${client//\'/\'\'}

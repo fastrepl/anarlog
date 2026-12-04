@@ -164,7 +164,7 @@ func preflight() {
   let call = unsafeBitCast(symbol, to: Preflight.self)
   for service in [
     "kTCCServiceAccessibility", "kTCCServiceMicrophone", "kTCCServiceAudioCapture",
-    "kTCCServiceScreenCapture",
+    "kTCCServiceScreenCapture", "kTCCServiceListenEvent",
   ] {
     let result = call(service as CFString, nil)
     let meaning = result == 0 ? "granted" : result == 1 ? "denied" : "unknown"
@@ -244,6 +244,7 @@ func tap(seconds: Double) {
   let level = Level()
   var procID: AudioDeviceIOProcID?
   let queue = DispatchQueue(label: "canary.tap")
+  say("ioproc-create calling")
   status = AudioDeviceCreateIOProcIDWithBlock(&procID, aggregate, queue) { _, input, _, _, _ in
     let buffers = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input))
     for buffer in buffers {
@@ -254,6 +255,7 @@ func tap(seconds: Double) {
     }
   }
   say("ioproc-create status=\(status)")
+  say("device-start calling")
   status = AudioDeviceStart(aggregate, procID)
   say("device-start status=\(status)")
   Thread.sleep(forTimeInterval: seconds)

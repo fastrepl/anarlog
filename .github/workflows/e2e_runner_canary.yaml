@@ -1,6 +1,6 @@
 # Throwaway hosted-runner canary for the desktop E2E plan (FAS-175). Not for merge.
 # It answers which virtual-audio, TCC and accessibility recipes work on GitHub-hosted runners.
-# A head commit message with [probes-only] skips the app builds; [apps-only] skips the probes.
+# A head commit message with [only: job_a job_b] runs just the named jobs.
 name: E2E runner canary
 
 on:
@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   macos_probes:
-    if: ${{ !contains(github.event.head_commit.message, '[apps-only]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[only:') || contains(github.event.head_commit.message, 'macos_probes') }}
     name: macOS probes (${{ matrix.runner }})
     strategy:
       fail-fast: false
@@ -39,18 +39,39 @@ jobs:
       - name: P2a TCC rows before any write
         continue-on-error: true
         run: bash .github/e2e-canary/macos.sh tcc_before
+      - name: P2a TCC database locations
+        continue-on-error: true
+        run: bash .github/e2e-canary/macos.sh tcc_locate
       - name: P3 BlackHole and coreaudiod restart
         continue-on-error: true
         run: bash .github/e2e-canary/macos.sh blackhole
+      - name: P2c grants before any write (preflight)
+        continue-on-error: true
+        run: bash .github/e2e-canary/macos.sh takes "(image defaults)"
       - name: P4a process tap without an AudioCapture row
         continue-on-error: true
         run: bash .github/e2e-canary/macos.sh tap "(no AudioCapture row yet)"
+      - name: P2b AudioCapture row for the probe binary only
+        continue-on-error: true
+        run: bash .github/e2e-canary/macos.sh grant_audio probe
+      - name: P4 process tap with the probe-only row
+        continue-on-error: true
+        run: bash .github/e2e-canary/macos.sh tap "(AudioCapture row for the probe binary only)"
+      - name: P2b AudioCapture row for the responsible process only
+        continue-on-error: true
+        run: bash .github/e2e-canary/macos.sh grant_audio responsible
+      - name: P4 process tap with the responsible-process row
+        continue-on-error: true
+        run: bash .github/e2e-canary/macos.sh tap "(AudioCapture row for the responsible process only)"
       - name: P2b TCC insert and read-back
         continue-on-error: true
         run: bash .github/e2e-canary/macos.sh grant
       - name: P2c grants take (preflight)
         continue-on-error: true
-        run: bash .github/e2e-canary/macos.sh takes
+        run: bash .github/e2e-canary/macos.sh takes "(after all writes)"
+      - name: P2f system-DB write for an unseeded service
+        continue-on-error: true
+        run: bash .github/e2e-canary/macos.sh listen_event
       - name: P2d microphone capture
         continue-on-error: true
         run: bash .github/e2e-canary/macos.sh mic
@@ -74,7 +95,7 @@ jobs:
           if-no-files-found: warn
 
   linux_probes:
-    if: ${{ !contains(github.event.head_commit.message, '[apps-only]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[only:') || contains(github.event.head_commit.message, 'linux_probes') }}
     name: Linux probes (ubuntu-24.04)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -111,7 +132,7 @@ jobs:
           if-no-files-found: warn
 
   windows_probes:
-    if: ${{ !contains(github.event.head_commit.message, '[apps-only]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[only:') || contains(github.event.head_commit.message, 'windows_probes') }}
     name: Windows probes (windows-latest)
     runs-on: windows-latest
     timeout-minutes: 20
@@ -154,7 +175,7 @@ jobs:
 
   # Same job id, prefix and env as desktop_ci's gpui_macos, so main's warm cache restores here.
   gpui_macos:
-    if: ${{ !contains(github.event.head_commit.message, '[probes-only]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[only:') || contains(github.event.head_commit.message, 'gpui_macos') }}
     name: Build desktop-gpui debug (macos-26)
     runs-on: macos-26
     timeout-minutes: 90
@@ -229,7 +250,7 @@ jobs:
 
   # Same job id, prefix and env as desktop_ci's gpui_linux, so main's warm cache restores here.
   gpui_linux:
-    if: ${{ !contains(github.event.head_commit.message, '[probes-only]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[only:') || contains(github.event.head_commit.message, 'gpui_linux') }}
     name: Build desktop-gpui debug + app tree (ubuntu-24.04)
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -252,7 +273,7 @@ jobs:
             libfontconfig1-dev libfreetype6-dev libxkbcommon-dev libxkbcommon-x11-dev \
             libwayland-dev libx11-dev libxcb1-dev libgtk-3-dev libayatana-appindicator3-dev libxdo-dev
           sudo apt-get install -y --no-install-recommends xvfb fluxbox at-spi2-core dbus-x11 x11-utils \
-            imagemagick mesa-vulkan-drivers libvulkan1 vulkan-tools libgl1-mesa-dri libegl1
+            imagemagick xdotool mesa-vulkan-drivers libvulkan1 vulkan-tools libgl1-mesa-dri libegl1
       - run: rustup show
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -287,7 +308,7 @@ jobs:
 
   # No CI job builds the app on Windows today; this mirrors desktop_cd's Windows toolchain steps.
   windows_app:
-    if: ${{ !contains(github.event.head_commit.message, '[probes-only]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[only:') || contains(github.event.head_commit.message, 'windows_app') }}
     name: Build desktop-gpui debug + app tree (windows-latest)
     runs-on: windows-latest
     timeout-minutes: 150
