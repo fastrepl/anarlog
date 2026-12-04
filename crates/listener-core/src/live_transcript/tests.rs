@@ -708,6 +708,83 @@ fn checkpointed_engine_ignores_replayed_words_and_keeps_segments_continuous() {
     );
 }
 
+// A reconnect opens a new provider session, which numbers its voices from zero again whoever is
+// speaking, so its speaker 0 is not the voice the user named before the drop.
+#[test]
+fn reconnected_stream_keeps_its_voices_apart_from_the_dropped_streams() {
+    let artem = IdentityAssignment {
+        human_id: "artem".to_string(),
+        scope: anlg_transcript::IdentityScope::ChannelSpeaker {
+            channel: anlg_transcript::ChannelProfile::RemoteParty,
+            speaker_index: 0,
+        },
+    };
+    let mut engine = LiveTranscriptEngine::with_speaker_assignments(
+        "deepgram",
+        &[],
+        Some("self"),
+        vec![artem.clone()],
+        false,
+        0,
+    );
+    let spoken = |text: &str, start: f64, speaker: i32| {
+        let mut words = words_from_text(text, start, 1.0);
+        for word in &mut words {
+            word.speaker = Some(speaker);
+        }
+        transcript_response_at(text, words, true, 1, start, 1.0)
+    };
+    let mut segments = std::collections::HashMap::new();
+    let mut apply = |delta: Option<LiveTranscriptSegmentDelta>| {
+        for id in delta.iter().flat_map(|delta| &delta.removed_ids) {
+            segments.remove(id);
+        }
+        for segment in delta.into_iter().flat_map(|delta| delta.upserts) {
+            segments.insert(segment.id.clone(), segment);
+        }
+    };
+    let segment_delta = |update: Option<LiveTranscriptUpdate>| update?.segment_delta;
+
+    apply(segment_delta(engine.process(&spoken(
+        "thanks for joining everyone",
+        0.0,
+        0,
+    ))));
+    // The dropped listener checkpoints the engine and its replacement re-applies identities.
+    apply(segment_delta(engine.checkpoint()));
+    apply(engine.update_identities(&[], Some("self"), vec![artem], false, 10_000));
+    apply(segment_delta(engine.process(&spoken(
+        "hi I am the new guest",
+        10.0,
+        0,
+    ))));
+    apply(segment_delta(engine.flush()));
+
+    let by_text = |needle: &str| {
+        segments
+            .values()
+            .find(|segment| segment.text.contains(needle))
+            .unwrap_or_else(|| panic!("no segment holds {needle:?}"))
+            .key
+            .clone()
+    };
+    let before = by_text("thanks for joining");
+    let after = by_text("new guest");
+    assert_eq!(
+        before.speaker_index,
+        Some(0),
+        "the first stream keeps its keys"
+    );
+    assert_eq!(before.speaker_human_id.as_deref(), Some("artem"));
+    assert_ne!(after, before, "a new session's speaker 0 is another voice");
+    assert_eq!(after.speaker_human_id, None, "it does not inherit the name");
+    assert_eq!(
+        after.speaker_index,
+        Some(1),
+        "it takes the next index after the dropped stream's voices"
+    );
+}
+
 #[test]
 fn updating_attendance_does_not_merge_remote_voices() {
     let mut engine = LiveTranscriptEngine::new("deepgram", &[], Some("self"));

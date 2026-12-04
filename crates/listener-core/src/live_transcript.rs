@@ -74,6 +74,12 @@ pub struct LiveTranscriptEngine {
     /// during a closed era keep it even after headphones disconnect. An open
     /// era runs to `i64::MAX`.
     isolated_ranges: Vec<(i64, i64)>,
+    /// Added to the provider's speaker indices. A replacement stream is a new provider session
+    /// that numbers its voices from zero again, so its speakers start after every index an
+    /// earlier stream used; the first stream's indices stay as the provider sent them.
+    speaker_offset: i32,
+    /// One past the highest speaker index this engine has used.
+    next_speaker_offset: i32,
 }
 
 impl LiveTranscriptEngine {
@@ -133,12 +139,25 @@ impl LiveTranscriptEngine {
             ),
             mic_isolated,
             isolated_ranges,
+            speaker_offset: 0,
+            next_speaker_offset: 0,
         }
     }
 
     pub fn process(&mut self, response: &StreamResponse) -> Option<LiveTranscriptUpdate> {
         let mut normalized = response.clone();
         self.normalizer.normalize(&mut normalized);
+        if let StreamResponse::TranscriptResponse { channel, .. } = &mut normalized {
+            for speaker in channel
+                .alternatives
+                .iter_mut()
+                .flat_map(|alternative| &mut alternative.words)
+                .filter_map(|word| word.speaker.as_mut())
+            {
+                *speaker = speaker.saturating_add(self.speaker_offset);
+                self.next_speaker_offset = self.next_speaker_offset.max(speaker.saturating_add(1));
+            }
+        }
         let delta = match &normalized {
             StreamResponse::TranscriptResponse {
                 is_final: true,
@@ -204,9 +223,11 @@ impl LiveTranscriptEngine {
     }
 
     /// Finalize pending words for a stream that is about to be replaced. Unlike `flush`, the
-    /// delivery position survives, so the replacement stream's replayed audio is not emitted twice.
+    /// delivery position survives, so the replacement stream's replayed audio is not emitted twice,
+    /// and the replacement's speakers are numbered after this stream's.
     pub fn checkpoint(&mut self) -> Option<LiveTranscriptUpdate> {
         let delta = self.processor.checkpoint();
+        self.speaker_offset = self.next_speaker_offset;
         self.update_from(delta.into())
     }
 
