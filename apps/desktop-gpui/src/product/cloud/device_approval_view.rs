@@ -15,7 +15,7 @@ use gpui::{
 use zeroize::Zeroizing;
 
 use super::{
-    calls::{self, CloudCalls, DeviceRequest, SyncCommand, UNVERIFIED_DEVICE},
+    calls::{self, CloudCalls, DeviceRequest, REQUEST_CHANGED, SyncCommand, UNVERIFIED_DEVICE},
     sync_view::grouped,
     teams_view::{Variant, button, spinner},
 };
@@ -233,7 +233,7 @@ impl DeviceApproval {
                     this.close(cx);
                     toasts::success("New device approved", cx);
                 }
-                Err(error) => this.show_error(error),
+                Err(error) => this.refused(error, cx),
             },
             cx,
         );
@@ -244,10 +244,21 @@ impl DeviceApproval {
             SyncCommand::DenyDevice,
             |this, result, cx| match result {
                 Ok(_) => this.close(cx),
-                Err(error) => this.show_error(error),
+                Err(error) => this.refused(error, cx),
             },
             cx,
         );
+    }
+
+    /// A request that changed under the prompt closes it, so the next listing can ask about the
+    /// new one; any other error stays on the prompt.
+    fn refused(&mut self, error: ServiceError, cx: &mut Context<Self>) {
+        if error.to_string() == REQUEST_CHANGED {
+            self.close(cx);
+            toasts::info(REQUEST_CHANGED, cx);
+        } else {
+            self.show_error(error);
+        }
     }
 }
 
@@ -392,6 +403,13 @@ impl Render for DeviceApproval {
                     .into_any_element(),
                 vec![
                     deny(cx),
+                    action(
+                        "device-approval-not-now",
+                        "Not now",
+                        Variant::Ghost,
+                        Self::close,
+                        cx,
+                    ),
                     action(
                         "device-approval-approve",
                         "Approve",

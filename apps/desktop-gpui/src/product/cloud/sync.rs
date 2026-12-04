@@ -1793,16 +1793,17 @@ impl Sync {
                         .seal_recovery_key(&recovery, &review.public_key, owner, id)
                         .map_err(|_| failure("Could not seal device approval"))?
                 };
-                core.api(
-                    lease,
-                    Method::POST,
-                    &format!("/sync/e2ee/device-enrollments/{id}/seal"),
-                    Some(
-                        &serde_json::to_value(package)
-                            .map_err(|_| failure("Invalid enrollment package"))?,
-                    ),
-                )
-                .await?;
+                let package = serde_json::to_value(package)
+                    .map_err(|_| failure("Invalid enrollment package"))?;
+                let path = format!("/sync/e2ee/device-enrollments/{id}/seal");
+                match review_step(core, lease, &path, Some(&package)).await {
+                    Ok(()) => {}
+                    Err(error) if error.to_string() == REQUEST_CHANGED => {
+                        self.lock_reviews().remove(id);
+                        return Err(error);
+                    }
+                    Err(error) => return Err(error),
+                }
                 self.lock_reviews().remove(id);
                 self.record("INFO", "new device approved");
                 Ok(None)
@@ -1810,9 +1811,9 @@ impl Sync {
             SyncCommand::DenyDevice(id) => {
                 let id = uuid(&id)?;
                 self.lock_reviews().remove(id);
-                core.api(
+                review_step(
+                    core,
                     lease,
-                    Method::POST,
                     &format!("/sync/e2ee/device-enrollments/{id}/deny"),
                     None,
                 )
@@ -2386,6 +2387,24 @@ fn block_for(error: &desktop_runtime::ServiceError) -> SyncBlock {
     } else {
         SyncBlock::ActivationFailed(message)
     }
+}
+
+/// Seals or denies a reviewed request. The API answers 404 or 409 once the request is gone or
+/// changed, for example after the new device restarted it.
+async fn review_step(
+    core: &Core,
+    lease: &AuthLease,
+    path: &str,
+    body: Option<&Value>,
+) -> Result<()> {
+    let response = core.api_response(lease, Method::POST, path, body).await?;
+    if matches!(
+        response.status,
+        reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::CONFLICT
+    ) {
+        return Err(failure(REQUEST_CHANGED));
+    }
+    Transport::checked(response).map(|_| ())
 }
 
 /// `GET /sync/devices` from a client that approves new devices only explicitly.

@@ -3277,6 +3277,84 @@ async fn cancel_stops_a_waiting_device_whose_recovery_key_could_not_be_saved() {
 }
 
 #[tokio::test]
+async fn approving_or_denying_a_request_that_changed_says_so() {
+    use super::calls::{CloudCalls, REQUEST_CHANGED, SyncCommand};
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("cloud.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let store = Arc::new(MemoryStore::default());
+    let cloud = fixture_cloud(&runtime, &server, store.clone()).await;
+    store
+        .write(
+            format!("fixture:{ACCOUNT}:recovery"),
+            anlg_e2ee::RecoveryKey::generate().unwrap().expose_code(),
+        )
+        .await
+        .unwrap();
+    let id = uuid::Uuid::new_v4().to_string();
+    let requester = anlg_e2ee::DeviceEnrollmentKey::generate().unwrap();
+    let nonce = anlg_e2ee::DeviceEnrollmentNonce::generate().unwrap();
+    let commitment = requester.commitment(&nonce);
+    let listing = Arc::new(std::sync::Mutex::new(Value::Null));
+    let list = |approver: Option<&str>, revealed: Option<&str>| {
+        *listing.lock().unwrap() = json!({"devices": [], "maxDevices": 3,
+            "pendingDevices": [{"requestId": id, "deviceFingerprint": "new-device",
+            "deviceName": null, "platform": "linux", "publicKey": requester.public_key(),
+            "commitment": commitment, "approverPublicKey": approver, "revealedNonce": revealed,
+            "createdAt": "2026-12-04T03:00:00Z", "expiresAt": "2099-01-01T00:00:00Z",
+            "status": "pending"}]});
+    };
+    let served = listing.clone();
+    Mock::given(method("GET"))
+        .and(path("/sync/devices"))
+        .respond_with(move |_: &wiremock::Request| {
+            ResponseTemplate::new(200).set_body_json(served.lock().unwrap().clone())
+        })
+        .mount(&server)
+        .await;
+    for (step, status) in [("approval", 204), ("seal", 409), ("deny", 404)] {
+        Mock::given(method("POST"))
+            .and(path(format!("/sync/e2ee/device-enrollments/{id}/{step}")))
+            .respond_with(ResponseTemplate::new(status))
+            .mount(&server)
+            .await;
+    }
+    list(None, None);
+    cloud
+        .sync(SyncCommand::ReviewDevice(id.clone()))
+        .await
+        .unwrap();
+    let approver = received(&server, "/approval").await[0]["approverPublicKey"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    list(Some(&approver), Some(&nonce.encode()));
+    assert!(
+        cloud
+            .sync(SyncCommand::DeviceCode(id.clone()))
+            .await
+            .unwrap()
+            .is_some()
+    );
+
+    // The new device restarted its request after the code was shown.
+    let refused = |command| async { cloud.sync(command).await.unwrap_err().to_string() };
+    assert_eq!(
+        refused(SyncCommand::ApproveDevice(id.clone())).await,
+        REQUEST_CHANGED
+    );
+    assert_eq!(
+        refused(SyncCommand::DenyDevice(id.clone())).await,
+        REQUEST_CHANGED
+    );
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn reviewing_device_keeps_its_approver_key_through_a_failed_check() {
     use super::calls::{CloudCalls, SyncCommand};
     let server = MockServer::start().await;

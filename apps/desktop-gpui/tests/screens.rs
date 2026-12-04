@@ -3837,7 +3837,12 @@ fn device_approval(
         DEVICE_APPROVAL_CONTINUE.1,
     );
     capture(cx, window, out, "desktop-02-approver-code");
-    click(cx, window, DEVICE_APPROVAL_DENY.0, DEVICE_APPROVAL_DENY.1);
+    click(
+        cx,
+        window,
+        DEVICE_APPROVAL_NOT_NOW.0,
+        DEVICE_APPROVAL_NOT_NOW.1,
+    );
 
     open(cx, window, Route::Settings("app".into()));
     open(cx, window, Route::Settings("sync".into()));
@@ -3898,7 +3903,7 @@ fn device_approval(
 }
 
 const DEVICE_APPROVAL_CONTINUE: Point = (576., 354.);
-const DEVICE_APPROVAL_DENY: Point = (494., 382.);
+const DEVICE_APPROVAL_NOT_NOW: Point = (485., 382.);
 
 /// Scrolls the settings content; negative deltas move the content up.
 fn scroll_content(cx: &mut HeadlessAppContext, window: WindowHandle<ApplicationView>, y: f32) {
