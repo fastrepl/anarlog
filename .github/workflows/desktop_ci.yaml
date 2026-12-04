@@ -86,7 +86,7 @@ jobs:
           workspaces: apps/desktop-gpui
           prefix-key: v0-gpui-macos
           # PRs restore main's cache; saving one per PR is slow and pushed macOS past its limit.
-          save-if: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo fmt --check
       - working-directory: .
         run: python3 -m unittest discover -s apps/desktop-gpui/packaging
