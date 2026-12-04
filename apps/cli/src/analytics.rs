@@ -18,7 +18,7 @@ pub fn capture_command_completed(command: &str, outcome: &str, duration: Duratio
     };
 
     let host = std::env::var("POSTHOG_HOST")
-        .unwrap_or_else(|_| "https://us.i.posthog.com".to_string())
+        .unwrap_or_else(|_| "https://eu.i.posthog.com".to_string())
         .trim_end_matches('/')
         .to_string();
     let payload = serde_json::json!({

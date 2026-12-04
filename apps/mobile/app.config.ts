@@ -122,7 +122,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
         process.env.POSTHOG_API_KEY ??
         "",
       posthogHost:
-        process.env.EXPO_PUBLIC_POSTHOG_HOST ?? "https://us.i.posthog.com",
+        process.env.EXPO_PUBLIC_POSTHOG_HOST ?? "https://eu.i.posthog.com",
       sentryDsn:
         process.env.EXPO_PUBLIC_SENTRY_DSN ?? process.env.SENTRY_DSN ?? "",
     },

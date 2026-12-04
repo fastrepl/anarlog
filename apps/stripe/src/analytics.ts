@@ -12,7 +12,7 @@ import { sendReferralOutcome } from "./referral-analytics";
 
 const posthog = env.POSTHOG_API_KEY
   ? new PostHog(env.POSTHOG_API_KEY, {
-      host: "https://us.i.posthog.com",
+      host: "https://eu.i.posthog.com",
       flushAt: 1,
       flushInterval: 0,
     })
