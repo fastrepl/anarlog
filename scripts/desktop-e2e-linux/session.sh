@@ -72,6 +72,8 @@ dbus-send --session --dest=org.a11y.Bus --print-reply /org/a11y/bus \
 
 fluxbox >"$out/fluxbox.log" 2>&1 &
 pids+=($!)
+# Maximizing needs the window manager's EWMH hints, which fluxbox sets once it manages the screen.
+wait_for "fluxbox" sh -c 'xprop -root _NET_SUPPORTING_WM_CHECK | grep -q "window id"'
 
 # The app keeps provider keys in the Secret Service, as on a desktop session with a keyring.
 printf e2e | gnome-keyring-daemon --login >"$out/keyring.log" 2>&1
