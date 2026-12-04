@@ -3630,6 +3630,10 @@ export type SendSharedNoteInvitationEmailErrors = {
      */
     404: unknown;
     /**
+     * Daily email limit reached
+     */
+    429: unknown;
+    /**
      * Invitation email service unavailable
      */
     502: unknown;
@@ -4110,7 +4114,7 @@ export type SendSharedNoteRecapEmailErrors = {
      */
     404: unknown;
     /**
-     * Daily recap email limit reached
+     * Daily email limit reached
      */
     429: unknown;
     /**
@@ -6342,6 +6346,10 @@ export type SendWorkspaceInvitationEmailErrors = {
      * Invitation unavailable
      */
     404: unknown;
+    /**
+     * Daily email limit reached
+     */
+    429: unknown;
     /**
      * Invitation email service unavailable
      */

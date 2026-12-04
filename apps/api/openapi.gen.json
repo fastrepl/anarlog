@@ -1833,6 +1833,9 @@
           "404": {
             "description": "Invitation unavailable"
           },
+          "429": {
+            "description": "Daily email limit reached"
+          },
           "502": {
             "description": "Invitation email service unavailable"
           }
@@ -2437,7 +2440,7 @@
             "description": "Shared note unavailable"
           },
           "429": {
-            "description": "Daily recap email limit reached"
+            "description": "Daily email limit reached"
           },
           "502": {
             "description": "Recap email service unavailable"
@@ -5846,6 +5849,9 @@
           },
           "404": {
             "description": "Invitation unavailable"
+          },
+          "429": {
+            "description": "Daily email limit reached"
           },
           "502": {
             "description": "Invitation email service unavailable"

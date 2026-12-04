@@ -27,6 +27,7 @@ use crate::error::{Result, SyncError};
         (status = 400, description = "Invalid invitation email request"),
         (status = 401, description = "Authentication required"),
         (status = 404, description = "Invitation unavailable"),
+        (status = 429, description = "Daily email limit reached"),
         (status = 502, description = "Invitation email service unavailable")
     )
 )]
@@ -68,6 +69,13 @@ pub(super) async fn send_shared_note_invitation_email(
         .as_deref()
         .filter(|email| is_valid_invitation_email(email))
         .ok_or(SyncError::InvitationEmailUnavailable)?;
+    reserve_invitation_email(
+        &state,
+        &auth,
+        "anarlog:shared-note-invitation:v1",
+        &invitation_id,
+    )
+    .await?;
     let sender_name = if input.from_name.trim().is_empty() {
         owner_email
     } else {
@@ -112,6 +120,7 @@ pub(super) async fn send_shared_note_invitation_email(
         (status = 400, description = "Invalid invitation email request"),
         (status = 401, description = "Authentication required"),
         (status = 404, description = "Invitation unavailable"),
+        (status = 429, description = "Daily email limit reached"),
         (status = 502, description = "Invitation email service unavailable")
     )
 )]
@@ -155,6 +164,13 @@ pub(super) async fn send_workspace_invitation_email(
         .as_deref()
         .filter(|email| is_valid_invitation_email(email))
         .ok_or(SyncError::InvitationEmailUnavailable)?;
+    reserve_invitation_email(
+        &state,
+        &auth,
+        "anarlog:workspace-invitation:v1",
+        &invitation_id,
+    )
+    .await?;
     let sender_name = if input.from_name.trim().is_empty() {
         owner_email
     } else {
@@ -196,7 +212,7 @@ pub(super) async fn send_workspace_invitation_email(
         (status = 400, description = "Invalid recap email request or a recipient without access to the note"),
         (status = 401, description = "Authentication required"),
         (status = 404, description = "Shared note unavailable"),
-        (status = 429, description = "Daily recap email limit reached"),
+        (status = 429, description = "Daily email limit reached"),
         (status = 502, description = "Recap email service unavailable")
     )
 )]
@@ -235,9 +251,7 @@ pub(super) async fn send_shared_note_recap_email(
             })
     };
     if !recipients.iter().all(|recipient| has_access(recipient)) {
-        return Err(SyncError::BadRequest(
-            "invite each recipient to this note before emailing it".to_string(),
-        ));
+        return Err(SyncError::RecapRecipientNotInvited);
     }
 
     let note_title = invitation_note_title(&snapshot.title)?;
@@ -246,9 +260,23 @@ pub(super) async fn send_shared_note_recap_email(
         SyncError::RecapEmailUnavailable
     })?;
     let note_body = recap_note_body(&note_body)?;
-    let delivery_key =
-        recap_delivery_key(&share_id, &recipients, owner_email, &note_title, note_body);
-    reserve_recap_email_delivery(&state, &actor_user_id, &delivery_key, recipients.len()).await?;
+    let delivery_key = email_delivery_key(
+        [
+            "anarlog:shared-note-recap:v1",
+            share_id.as_str(),
+            owner_email,
+            &note_title,
+            note_body,
+        ]
+        .into_iter()
+        .chain(recipients.iter().map(String::as_str)),
+    );
+    reserve_email_delivery(&state, &actor_user_id, &delivery_key, recipients.len())
+        .await
+        .map_err(|error| match error {
+            SyncError::EmailQuotaExceeded => error,
+            _ => SyncError::RecapEmailUnavailable,
+        })?;
 
     let email_delivery = state
         .email_delivery
@@ -338,29 +366,15 @@ fn recap_note_body(value: &str) -> Result<&str> {
     Ok(value)
 }
 
-fn recap_delivery_key(
-    share_id: &str,
-    recipients: &[String],
-    owner_email: &str,
-    note_title: &str,
-    note_body: &str,
-) -> String {
-    let day = chrono::Utc::now().date_naive().to_string();
+/// Server-derived key for one email on the current UTC day, so a retry is sent and counted once.
+fn email_delivery_key<'a>(parts: impl IntoIterator<Item = &'a str>) -> String {
     let mut hasher = Sha256::new();
-    for part in [
-        "anarlog:shared-note-recap:v1",
-        share_id,
-        &day,
-        owner_email,
-        note_title,
-        note_body,
-    ]
-    .into_iter()
-    .chain(recipients.iter().map(String::as_str))
-    {
+    let mut add = |part: &str| {
         hasher.update((part.len() as u64).to_be_bytes());
         hasher.update(part.as_bytes());
-    }
+    };
+    add(&chrono::Utc::now().date_naive().to_string());
+    parts.into_iter().for_each(add);
     hasher
         .finalize()
         .iter()
@@ -427,7 +441,24 @@ struct PublishedSnapshotRow {
     body_json: serde_json::Value,
 }
 
-async fn reserve_recap_email_delivery(
+async fn reserve_invitation_email(
+    state: &SharedNotesState,
+    auth: &AuthContext,
+    kind: &str,
+    invitation_id: &str,
+) -> Result<()> {
+    let actor_user_id =
+        canonical_uuid(&auth.claims.sub).ok_or(SyncError::InvitationEmailUnavailable)?;
+    let delivery_key = email_delivery_key([kind, invitation_id]);
+    reserve_email_delivery(state, &actor_user_id, &delivery_key, 1)
+        .await
+        .map_err(|error| match error {
+            SyncError::EmailQuotaExceeded => error,
+            _ => SyncError::InvitationEmailUnavailable,
+        })
+}
+
+async fn reserve_email_delivery(
     state: &SharedNotesState,
     actor_user_id: &str,
     delivery_key: &str,
@@ -436,12 +467,12 @@ async fn reserve_recap_email_delivery(
     let response = state
         .client
         .post(format!(
-            "{}/rest/v1/rpc/reserve_shared_note_recap_email",
+            "{}/rest/v1/rpc/reserve_account_email",
             state.config.supabase_url
         ))
         .header("apikey", &state.config.supabase_service_role_key)
         .bearer_auth(&state.config.supabase_service_role_key)
-        .json(&ReserveRecapEmailRequest {
+        .json(&ReserveEmailRequest {
             p_actor_user_id: actor_user_id,
             p_delivery_key: delivery_key,
             p_recipient_count: recipient_count,
@@ -449,8 +480,8 @@ async fn reserve_recap_email_delivery(
         .send()
         .await
         .map_err(|error| {
-            tracing::warn!(%error, "recap email quota check failed");
-            SyncError::RecapEmailUnavailable
+            tracing::warn!(%error, "email quota check failed");
+            SyncError::Upstream
         })?;
     let status = response.status();
     if status.is_success() {
@@ -462,14 +493,14 @@ async fn reserve_recap_email_delivery(
         .ok()
         .map(|error| error.code);
     if code.as_deref() == Some("54000") {
-        return Err(SyncError::RecapEmailQuotaExceeded);
+        return Err(SyncError::EmailQuotaExceeded);
     }
-    tracing::warn!(%status, ?code, "recap email quota check was rejected");
-    Err(SyncError::RecapEmailUnavailable)
+    tracing::warn!(%status, ?code, "email quota check was rejected");
+    Err(SyncError::Upstream)
 }
 
 #[derive(serde::Serialize)]
-struct ReserveRecapEmailRequest<'a> {
+struct ReserveEmailRequest<'a> {
     p_actor_user_id: &'a str,
     p_delivery_key: &'a str,
     p_recipient_count: usize,

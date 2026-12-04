@@ -69,9 +69,59 @@ async fn mount_rpc(server: &MockServer, function: &str, request: Value, response
         .await;
 }
 
-#[tokio::test]
-async fn verifies_and_sends_a_resend_shared_note_invitation_email() {
-    let server = MockServer::start().await;
+async fn mount_email_quota(server: &MockServer, response: ResponseTemplate, expected_calls: u64) {
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/reserve_account_email"))
+        .and(header("apikey", "service-role-key"))
+        .and(header("authorization", "Bearer service-role-key"))
+        .and(body_partial_json(json!({
+            "p_actor_user_id": OWNER_ID,
+            "p_recipient_count": 1
+        })))
+        .respond_with(response)
+        .expect(expected_calls)
+        .mount(server)
+        .await;
+}
+
+fn email_quota_exhausted() -> ResponseTemplate {
+    ResponseTemplate::new(500).set_body_json(json!({
+        "code": "54000",
+        "message": "daily email quota exhausted"
+    }))
+}
+
+fn share_invitation_email_request() -> Request<Body> {
+    Request::post(format!("/shared-notes/invitations/{INVITATION_ID}/email"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            json!({
+                "shareId": SHARE_ID,
+                "inviteToken": LINK_TOKEN,
+                "noteTitle": "Planning",
+                "fromName": "Owner"
+            })
+            .to_string(),
+        ))
+        .unwrap()
+}
+
+fn workspace_invitation_email_request() -> Request<Body> {
+    Request::post(format!("/workspaces/invitations/{INVITATION_ID}/email"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            json!({
+                "workspaceId": SHARE_ID,
+                "inviteToken": LINK_TOKEN,
+                "workspaceName": "Fastrepl",
+                "fromName": "Owner"
+            })
+            .to_string(),
+        ))
+        .unwrap()
+}
+
+async fn mount_share_invitation(server: &MockServer) {
     Mock::given(method("POST"))
         .and(path("/rest/v1/rpc/list_session_share_access"))
         .and(header("apikey", "service-role-key"))
@@ -84,8 +134,33 @@ async fn verifies_and_sends_a_resend_shared_note_invitation_email() {
             "status": "pending"
         }])))
         .expect(1)
-        .mount(&server)
+        .mount(server)
         .await;
+}
+
+async fn mount_workspace_invitation(server: &MockServer) {
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/list_workspace_invitations"))
+        .and(header("apikey", "service-role-key"))
+        .and(header("authorization", "Bearer user-token"))
+        .and(body_partial_json(json!({ "p_workspace_id": SHARE_ID })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+            "invitation_id": INVITATION_ID,
+            "invitee_email": "invitee@example.com",
+            "accepted_at": null,
+            "revoked_at": null,
+            "expires_at": "2099-01-01T00:00:00Z"
+        }])))
+        .expect(1)
+        .mount(server)
+        .await;
+}
+
+#[tokio::test]
+async fn verifies_and_sends_a_resend_shared_note_invitation_email() {
+    let server = MockServer::start().await;
+    mount_email_quota(&server, ResponseTemplate::new(204), 1).await;
+    mount_share_invitation(&server).await;
     Mock::given(method("POST"))
         .and(path("/rest/v1/rpc/get_session_share_workspace_slug"))
         .and(header("apikey", "service-role-key"))
@@ -131,23 +206,7 @@ async fn verifies_and_sends_a_resend_shared_note_invitation_email() {
         },
     }));
 
-    let response = app
-        .oneshot(
-            Request::post(format!("/shared-notes/invitations/{INVITATION_ID}/email"))
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(
-                    json!({
-                        "shareId": SHARE_ID,
-                        "inviteToken": LINK_TOKEN,
-                        "noteTitle": "Planning",
-                        "fromName": "Owner"
-                    })
-                    .to_string(),
-                ))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
+    let response = app.oneshot(share_invitation_email_request()).await.unwrap();
 
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
 }
@@ -155,21 +214,8 @@ async fn verifies_and_sends_a_resend_shared_note_invitation_email() {
 #[tokio::test]
 async fn verifies_and_sends_a_workspace_invitation_email() {
     let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/rest/v1/rpc/list_workspace_invitations"))
-        .and(header("apikey", "service-role-key"))
-        .and(header("authorization", "Bearer user-token"))
-        .and(body_partial_json(json!({ "p_workspace_id": SHARE_ID })))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
-            "invitation_id": INVITATION_ID,
-            "invitee_email": "invitee@example.com",
-            "accepted_at": null,
-            "revoked_at": null,
-            "expires_at": "2099-01-01T00:00:00Z"
-        }])))
-        .expect(1)
-        .mount(&server)
-        .await;
+    mount_email_quota(&server, ResponseTemplate::new(204), 1).await;
+    mount_workspace_invitation(&server).await;
     Mock::given(method("POST"))
         .and(path("/emails"))
         .and(header("authorization", "Bearer resend-key"))
@@ -204,20 +250,7 @@ async fn verifies_and_sends_a_workspace_invitation_email() {
     }));
 
     let response = app
-        .oneshot(
-            Request::post(format!("/workspaces/invitations/{INVITATION_ID}/email"))
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(
-                    json!({
-                        "workspaceId": SHARE_ID,
-                        "inviteToken": LINK_TOKEN,
-                        "workspaceName": "Fastrepl",
-                        "fromName": "Owner"
-                    })
-                    .to_string(),
-                ))
-                .unwrap(),
-        )
+        .oneshot(workspace_invitation_email_request())
         .await
         .unwrap();
 
@@ -326,7 +359,7 @@ async fn authorizes_and_sends_a_meeting_recap_to_each_recipient() {
     mount_recap_access(&server, 2).await;
     mount_recap_snapshot(&server, 2).await;
     Mock::given(method("POST"))
-        .and(path("/rest/v1/rpc/reserve_shared_note_recap_email"))
+        .and(path("/rest/v1/rpc/reserve_account_email"))
         .and(header("apikey", "service-role-key"))
         .and(header("authorization", "Bearer service-role-key"))
         .and(body_partial_json(json!({
@@ -379,7 +412,7 @@ async fn authorizes_and_sends_a_meeting_recap_to_each_recipient() {
     let requests = server.received_requests().await.unwrap();
     let reserved_keys = requests
         .iter()
-        .filter(|request| request.url.path() == "/rest/v1/rpc/reserve_shared_note_recap_email")
+        .filter(|request| request.url.path() == "/rest/v1/rpc/reserve_account_email")
         .map(|request| request.body_json::<Value>().unwrap()["p_delivery_key"].clone())
         .collect::<Vec<_>>();
     let sent_keys = requests
@@ -408,7 +441,7 @@ async fn rejects_recap_recipients_without_access_to_the_note() {
     mount_recap_access(&server, 2).await;
     mount_recap_snapshot(&server, 2).await;
     Mock::given(method("POST"))
-        .and(path("/rest/v1/rpc/reserve_shared_note_recap_email"))
+        .and(path("/rest/v1/rpc/reserve_account_email"))
         .respond_with(ResponseTemplate::new(204))
         .expect(0)
         .mount(&server)
@@ -431,6 +464,10 @@ async fn rejects_recap_recipients_without_access_to_the_note() {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            response_json(response).await["error"]["code"],
+            "shared_note_recap_recipient_not_invited"
+        );
     }
 }
 
@@ -440,11 +477,8 @@ async fn stops_recap_emails_past_the_daily_quota() {
     mount_recap_access(&server, 1).await;
     mount_recap_snapshot(&server, 1).await;
     Mock::given(method("POST"))
-        .and(path("/rest/v1/rpc/reserve_shared_note_recap_email"))
-        .respond_with(ResponseTemplate::new(500).set_body_json(json!({
-            "code": "54000",
-            "message": "recap email quota exhausted"
-        })))
+        .and(path("/rest/v1/rpc/reserve_account_email"))
+        .respond_with(email_quota_exhausted())
         .expect(1)
         .mount(&server)
         .await;
@@ -461,6 +495,42 @@ async fn stops_recap_emails_past_the_daily_quota() {
         .unwrap();
 
     assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(
+        response_json(response).await["error"]["code"],
+        "email_quota_exceeded"
+    );
+}
+
+#[tokio::test]
+async fn stops_invitation_emails_past_the_daily_quota() {
+    for workspace in [false, true] {
+        let server = MockServer::start().await;
+        if workspace {
+            mount_workspace_invitation(&server).await;
+        } else {
+            mount_share_invitation(&server).await;
+        }
+        mount_email_quota(&server, email_quota_exhausted(), 1).await;
+        Mock::given(method("POST"))
+            .and(path("/emails"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "id": "email-id" })))
+            .expect(0)
+            .mount(&server)
+            .await;
+        let request = if workspace {
+            workspace_invitation_email_request()
+        } else {
+            share_invitation_email_request()
+        };
+
+        let response = recap_app(&server).oneshot(request).await.unwrap();
+
+        assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(
+            response_json(response).await["error"]["code"],
+            "email_quota_exceeded"
+        );
+    }
 }
 
 #[tokio::test]
