@@ -1078,9 +1078,22 @@ impl desktop_gpui::meeting::ai::ProviderAdapter for EditingModel {
             .iter()
             .flat_map(|message| &message.parts)
             .any(|part| matches!(part, Part::Tool { .. }));
+        let correction = request
+            .messages
+            .iter()
+            .flat_map(|message| &message.parts)
+            .any(|part| matches!(part, Part::Text { text } if text.contains("critique notes")));
         Box::pin(async move {
-            let event = if decided {
+            let event = if decided && correction {
+                ProviderEvent::Text("I fixed Mina's name in **Design critique**.".into())
+            } else if decided {
                 ProviderEvent::Text("I shortened the **Design critique** summary.".into())
+            } else if correction {
+                ProviderEvent::Tool {
+                    call_id: "call-live-correction".into(),
+                    name: "apply_session_correction".into(),
+                    input: serde_json::json!({"sessionId": "s-critique", "target": "summary", "oldText": "Mina", "newText": "Mina Park", "dictionaryTerms": ["Mina Park"]}),
+                }
             } else {
                 ProviderEvent::Tool {
                     call_id: "call-live-summary".into(),
@@ -1188,6 +1201,41 @@ fn chat_edits(
         chat.event(ChatEvent::Open, window, cx)
     });
     capture(cx, window, out, "chat-edit-applied");
+    chat(cx, window, |chat, window, cx| {
+        chat.event(ChatEvent::Close, window, cx)
+    });
+
+    // A correction to another note waits in the review tab until it's applied.
+    open(cx, window, Route::Session(SessionId("s-sync".into())));
+    chat(cx, window, |chat, window, cx| {
+        chat.new_chat(cx);
+        chat.event(ChatEvent::Open, window, cx)
+    });
+    write(cx, window, "Fix Mina's name in the design critique notes");
+    type_text(cx, window, &["enter"]);
+    capture(cx, window, out, "chat-correction-pending");
+    chat(cx, window, |chat, window, cx| {
+        chat.event(ChatEvent::Close, window, cx)
+    });
+    capture(cx, window, out, "edit-review-correction");
+    cx.update(|cx| {
+        let workspace = window
+            .update(cx, |root, _, _| root.workspace().downgrade())
+            .unwrap();
+        desktop_gpui::workspace::edit_review::decide(
+            runtime.clone(),
+            workspace,
+            "call-live-correction".into(),
+            true,
+            cx,
+        )
+        .detach();
+    });
+    settle(cx);
+    chat(cx, window, |chat, window, cx| {
+        chat.event(ChatEvent::Open, window, cx)
+    });
+    capture(cx, window, out, "chat-correction-applied");
     chat(cx, window, |chat, window, cx| {
         chat.event(ChatEvent::Close, window, cx)
     });

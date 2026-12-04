@@ -19,6 +19,8 @@ use crate::workspace::proposals::{self, NewProposal};
 pub enum EditTarget {
     Memo,
     Summary(Arc<str>),
+    /// A correction or move the tool writes itself once approved; nothing is stored for later.
+    Changes,
 }
 
 /// A chat edit waiting for review, like an entry of shipping's `usePendingEditStore`.
@@ -420,11 +422,17 @@ async fn execute(
                     json!({"status": "error", "message": super::correction::SHARED_NOTE, "sessionId": note}),
                 );
             }
+            let session = session_id.clone().or_else(|| context.session.clone());
+            let reviewed = match &session {
+                Some(note) if context.session.as_ref() != Some(note) => true,
+                Some(note) => super::correction::shared(runtime, note).await?,
+                None => false,
+            };
             super::correction::apply(
                 runtime,
                 super::correction::Request {
                     explicit_session: session_id.is_some(),
-                    session: session_id.or_else(|| context.session.clone()),
+                    session,
                     target: target.unwrap_or_else(|| "summary_and_transcript".into()),
                     summary: enhanced_note_id,
                     active_summary: context.summary.clone(),
@@ -432,6 +440,11 @@ async fn execute(
                     new_text,
                     dictionary_terms,
                 },
+                reviewed.then_some(Review {
+                    approvals,
+                    context: &context,
+                    cancellation: &cancellation,
+                }),
             )
             .await
         }
@@ -456,7 +469,17 @@ async fn execute(
                     json!({"status": "error", "message": super::correction::SHARED_NOTE, "sourceMeetingId": source, "targetMeetingId": target_meeting_id}),
                 );
             }
-            super::correction::move_contents(runtime, source, target_meeting_id).await
+            super::correction::move_contents(
+                runtime,
+                source,
+                target_meeting_id,
+                Review {
+                    approvals,
+                    context: &context,
+                    cancellation: &cancellation,
+                },
+            )
+            .await
         }
         MeetingTool::WebSearch {
             query,
@@ -475,6 +498,33 @@ async fn execute(
             )
             .await
         }
+    }
+}
+
+/// Asks the user to approve a chat change that the tool then writes itself, through the same
+/// review as memo and summary edits.
+pub struct Review<'a> {
+    approvals: &'a Approvals,
+    context: &'a ToolContext,
+    cancellation: &'a CancellationToken,
+}
+
+impl Review<'_> {
+    pub async fn approve(&self, session: &str, current: String, proposed: String) -> Result<bool> {
+        if current.len() + proposed.len() > MAX_TEXT {
+            return Err(failure("Proposed edit exceeds review limit."));
+        }
+        let edit = PendingEdit {
+            id: proposal_id(self.context),
+            session_id: session.into(),
+            target: EditTarget::Changes,
+            current: current.into(),
+            proposed: proposed.into(),
+            source: "chat".into(),
+        };
+        self.approvals
+            .wait(edit, self.context.review.as_ref(), self.cancellation)
+            .await
     }
 }
 
