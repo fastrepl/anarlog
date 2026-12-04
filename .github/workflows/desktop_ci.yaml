@@ -62,7 +62,7 @@ jobs:
   gpui_macos:
     if: ${{ !startsWith(github.head_ref || '', 'blog/') }}
     runs-on: macos-26
-    # A cold run of the tests, clippy and the app build takes 85 to 90 minutes.
+    # A cold run takes about an hour and a warm one about 40 minutes; macOS runner speed varies.
     timeout-minutes: 120
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
