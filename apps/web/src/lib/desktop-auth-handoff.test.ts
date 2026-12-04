@@ -49,6 +49,33 @@ test("builds an encoded desktop auth callback", () => {
   assert.ok(nightly.startsWith("anarlog-nightly://auth/callback?"));
 });
 
+test("hands the sign-in request's country to the desktop app", () => {
+  const state = "8d58e770-3a95-41ba-bfa1-ec03633a3a55";
+  const url = new URL(
+    buildDesktopAuthDeeplink(
+      "anarlog",
+      "access",
+      "refresh",
+      undefined,
+      state,
+      "DE",
+    )!,
+  );
+  assert.equal(url.searchParams.get("country"), "DE");
+  assert.equal(url.searchParams.get("state"), state);
+  const unknown = new URL(
+    buildDesktopAuthDeeplink(
+      "anarlog",
+      "access",
+      "refresh",
+      undefined,
+      state,
+      null,
+    )!,
+  );
+  assert.equal(unknown.searchParams.has("country"), false);
+});
+
 test("stores credentials before returning a token-free HTTP callback URL", () => {
   const dom = new JSDOM("", { url: "https://anarlog.so" });
   const previousWindow = globalThis.window;
