@@ -42,8 +42,10 @@ app() {
   fi
   home="$CANARY_DIR/home"
   mkdir -p "$home"
-  winpid=$(HOME="$home" VITE_API_URL=http://127.0.0.1:9 ANARLOG_NATIVE_UPDATE_URL=http://127.0.0.1:9/ \
-    ANARLOG_DISABLE_SENTRY=1 RUST_LOG=info ps1 launch "$(cygpath -w "$binary")" "$(cygpath -w "$CANARY_DIR/logs")" | tr -d '\r' | tail -1)
+  # The PID goes through a file: the app inherits PowerShell's stdout handle, so a $(...) pipe never closes.
+  HOME="$home" VITE_API_URL=http://127.0.0.1:9 ANARLOG_NATIVE_UPDATE_URL=http://127.0.0.1:9/ \
+    ANARLOG_DISABLE_SENTRY=1 RUST_LOG=info ps1 launch "$(cygpath -w "$binary")" "$(cygpath -w "$CANARY_DIR/logs")" > "$CANARY_DIR/logs/launch.txt"
+  winpid=$(tr -d '\r' < "$CANARY_DIR/logs/launch.txt" | tail -1)
   echo "windows pid: $winpid"
   sleep 15
   if ! tasklist //FI "PID eq $winpid" | grep -q "$winpid"; then
