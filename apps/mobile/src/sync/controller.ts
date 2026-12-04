@@ -684,7 +684,15 @@ export class MobileSyncController {
       if (generation !== this.generation) return;
       const phase = errorPhase(error);
       const latestSession = this.activeSessionFor(accountUserId);
-      if (pollingApproval && phase === "error" && !hasRecoveryKey) {
+      const committing =
+        this.lifecycle.state === "starting" &&
+        this.lifecycle.stage === "committing_enrollment";
+      if (
+        pollingApproval &&
+        phase === "error" &&
+        !hasRecoveryKey &&
+        !committing
+      ) {
         this.dependencies.reportError(error, "mobile_sync_enrollment_poll");
         this.waitForApproval(
           activationOwner,

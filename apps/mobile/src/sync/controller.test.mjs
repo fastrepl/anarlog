@@ -359,12 +359,19 @@ test("cancelling after the codes match never installs the sealed key", async () 
   assert.equal(consumed, false);
 });
 
-test("reports finishing while committing the approved key and offers cancel again if it fails", async () => {
+test("reports finishing while committing the approved key and never offers cancel after it", async () => {
   let enrollCalls = 0;
   let rejectClaim;
+  let storedKey = null;
   const controller = new MobileSyncController(
     dependencies({
-      readRecoveryKey: async () => null,
+      readRecoveryKey: async () => storedKey,
+      saveRecoveryKey: async (_accountUserId, recoveryKey) => {
+        storedKey = recoveryKey;
+      },
+      deleteRecoveryKey: async () => {
+        storedKey = null;
+      },
       enrollDevice: async (_session, _device, attempt) => {
         enrollCalls += 1;
         if (enrollCalls > 1) {
@@ -386,9 +393,11 @@ test("reports finishing while committing the approved key and offers cancel agai
         };
       },
       claimIdentity: () =>
-        new Promise((_resolve, reject) => {
-          rejectClaim = reject;
-        }),
+        rejectClaim
+          ? Promise.resolve()
+          : new Promise((_resolve, reject) => {
+              rejectClaim = reject;
+            }),
     }),
     0,
     0,
@@ -410,13 +419,15 @@ test("reports finishing while committing the approved key and offers cancel agai
   });
 
   rejectClaim(new Error("network down"));
-  await waitFor(() => !controller.getSnapshot().verification?.finishing);
-  assert.equal(controller.getSnapshot().phase, "approval_pending");
-  assert.deepEqual(controller.getSnapshot().verification, {
-    code: "123456",
-    confirmed: true,
-    finishing: false,
-  });
+  await waitFor(() => controller.getSnapshot().phase === "error");
+  assert.equal(storedKey, "approved-recovery-key");
+  assert.equal(controller.getSnapshot().verification, null);
+  controller.cancelEnrollment();
+  assert.equal(controller.getSnapshot().phase, "error");
+
+  controller.retry();
+  await waitFor(() => controller.getSnapshot().phase === "ready");
+  assert.equal(enrollCalls, 2);
 });
 
 test("does not leave a stale poll interval after re-activation", async () => {
