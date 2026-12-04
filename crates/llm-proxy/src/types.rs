@@ -65,6 +65,7 @@ pub fn has_audio_content(messages: &[ChatMessage]) -> bool {
 pub struct UsageInfo {
     pub prompt_tokens: Option<u32>,
     pub completion_tokens: Option<u32>,
+    pub cost: Option<f64>,
 }
 
 impl UsageInfo {

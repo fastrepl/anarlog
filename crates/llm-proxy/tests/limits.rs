@@ -1,0 +1,175 @@
+#[allow(dead_code)]
+mod common;
+
+use std::time::Duration;
+
+use axum::Extension;
+use axum::http::StatusCode;
+use common::harness::*;
+use futures_util::StreamExt;
+use llm_proxy::{LlmAccount, LlmPlan, MAX_OUTPUT_TOKENS, SpendLedger, router};
+use serde_json::{Value, json};
+use tower::ServiceExt;
+use wiremock::matchers::{body_partial_json, method, path};
+use wiremock::{Mock, MockServer, Request, ResponseTemplate};
+
+const OPUS: &str = "~anthropic/claude-opus-latest";
+
+fn account(user_id: &str, plan: LlmPlan) -> Extension<LlmAccount> {
+    Extension(LlmAccount {
+        user_id: user_id.to_string(),
+        plan,
+    })
+}
+
+async fn upstream_bodies(server: &MockServer) -> Vec<Value> {
+    server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .map(|request| serde_json::from_slice(&request.body).unwrap())
+        .collect()
+}
+
+async fn wait_for_request(server: &MockServer, rpc_path: &str) -> Request {
+    for _ in 0..100 {
+        if let Some(request) = server
+            .received_requests()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|request| request.url.path() == rpc_path)
+        {
+            return request;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("{rpc_path} was never called");
+}
+
+#[tokio::test]
+async fn completion_requests_forward_only_plan_models_allowlisted_fields_and_capped_output() {
+    let harness = TestHarness::new().await;
+    Mock::given(method("POST"))
+        .and(path("/"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(completion_response(
+                "gen-policy",
+                "openai/gpt-4.1-nano",
+                "ok",
+            )),
+        )
+        .expect(2)
+        .mount(&harness.mock_server)
+        .await;
+    let request = |max_tokens: u32| {
+        json!({
+            "model": OPUS,
+            "messages": [{"role": "user", "content": "hi"}],
+            "max_tokens": max_tokens,
+            "max_completion_tokens": 1_000_000,
+            "n": 8,
+            "plugins": [{"id": "web"}],
+            "reasoning": {"effort": "high"},
+            "web_search_options": {"search_context_size": "high"},
+            "transforms": ["middle-out"],
+            "provider": {"order": ["anthropic"], "zdr": false},
+            "models": [OPUS],
+            "response_format": {"type": "json_object"},
+            "top_p": 0.5
+        })
+    };
+
+    for (plan, max_tokens) in [(LlmPlan::Trial, 1_000_000), (LlmPlan::Paid, 100)] {
+        let response = router(harness.config())
+            .layer(account("user-1", plan))
+            .oneshot(build_request(request(max_tokens)))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    let bodies = upstream_bodies(&harness.mock_server).await;
+    for body in &bodies {
+        let fields = body.as_object().unwrap();
+        for dropped in [
+            "max_completion_tokens",
+            "n",
+            "plugins",
+            "reasoning",
+            "web_search_options",
+            "transforms",
+        ] {
+            assert!(!fields.contains_key(dropped), "{dropped} was forwarded");
+        }
+        assert_eq!(body["provider"]["zdr"], true);
+        assert!(body["provider"].get("order").is_none());
+        assert_eq!(body["response_format"], json!({"type": "json_object"}));
+        assert_eq!(body["top_p"], 0.5);
+    }
+    assert_eq!(bodies[0]["models"], json!(["openai/gpt-4.1-nano"]));
+    assert_eq!(bodies[0]["max_tokens"], MAX_OUTPUT_TOKENS);
+    assert_eq!(bodies[1]["models"], json!([OPUS, "openai/gpt-4.1-nano"]));
+    assert_eq!(bodies[1]["max_tokens"], 100);
+}
+
+#[tokio::test]
+async fn daily_budget_blocks_spent_accounts_and_meters_streams_the_client_abandons() {
+    let harness = TestHarness::new().await;
+    let ledger = MockServer::start().await;
+    for (user_id, spent) in [("spent-user", 50.0), ("user-1", 0.5)] {
+        Mock::given(method("POST"))
+            .and(path("/rest/v1/rpc/get_llm_spend_today"))
+            .and(body_partial_json(json!({ "p_user_id": user_id })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(spent))
+            .mount(&ledger)
+            .await;
+    }
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/record_llm_spend"))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(&ledger)
+        .await;
+    harness
+        .mount_stream_response(&[
+            r#"data: {"id":"gen-abandoned","model":"openai/gpt-4.1-nano","choices":[{"index":0,"delta":{"content":"hello"}}]}"#,
+            r#"data: {"id":"gen-abandoned","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":900,"completion_tokens":40,"cost":0.0042}}"#,
+            "data: [DONE]",
+        ])
+        .await;
+    let app = |user_id: &str| {
+        router(
+            harness
+                .config()
+                .with_spend_ledger(SpendLedger::new(ledger.uri(), "service-role")),
+        )
+        .layer(account(user_id, LlmPlan::Paid))
+    };
+    let stream_request = json!({
+        "messages": [{"role": "user", "content": "hi"}],
+        "stream": true
+    });
+
+    let rejected = app("spent-user")
+        .oneshot(build_request(stream_request.clone()))
+        .await
+        .unwrap();
+    assert_eq!(rejected.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert!(rejected.headers().contains_key("retry-after"));
+
+    let response = app("user-1")
+        .oneshot(build_request(stream_request))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut body = response.into_body().into_data_stream();
+    assert!(body.next().await.is_some());
+    drop(body);
+
+    let recorded = wait_for_request(&ledger, "/rest/v1/rpc/record_llm_spend").await;
+    assert_eq!(
+        serde_json::from_slice::<Value>(&recorded.body).unwrap(),
+        json!({ "p_user_id": "user-1", "p_cost_usd": 0.0042 })
+    );
+}

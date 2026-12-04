@@ -5,12 +5,11 @@ use non_streaming::*;
 use streaming::*;
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anlg_http::ANARLOG_USER_AGENT;
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     extract::{FromRequestParts, State},
     http::{StatusCode, request::Parts},
     response::{IntoResponse, Response},
@@ -18,11 +17,15 @@ use axum::{
 };
 use backon::{ExponentialBuilder, Retryable};
 use reqwest::Client;
+use sentry::SentryFutureExt;
 use serde::Serialize;
 use utoipa::ToSchema;
 
-use crate::analytics::{AnalyticsReporter, GenerationEvent};
+use crate::analytics::GenerationEvent;
 use crate::config::LlmProxyConfig;
+use crate::limits::{
+    LlmAccount, LlmPlan, fallback_cost_usd, restrict_request, seconds_until_budget_reset,
+};
 use crate::model::{ANARLOG_MODELS, CharTask, ModelContext, SelectableModel};
 use crate::types::{ChatCompletionRequest, ToolChoice, has_audio_content};
 
@@ -32,10 +35,15 @@ pub struct ModelsResponse {
     pub data: Vec<SelectableModel>,
 }
 
-async fn models_handler() -> Json<ModelsResponse> {
+async fn models_handler(account: Option<Extension<LlmAccount>>) -> Json<ModelsResponse> {
+    let plan = account.map_or(LlmPlan::Free, |Extension(account)| account.plan);
     Json(ModelsResponse {
         object: "list",
-        data: ANARLOG_MODELS.to_vec(),
+        data: ANARLOG_MODELS
+            .iter()
+            .filter(|model| model.id == "Auto" || plan.allows_model(model.id))
+            .copied()
+            .collect(),
     })
 }
 
@@ -48,31 +56,67 @@ fn provider_endpoint(base_url: &str) -> (Option<String>, Option<u16>) {
     (host, port)
 }
 
-async fn report_with_cost(
-    analytics: &dyn AnalyticsReporter,
-    provider: &dyn crate::provider::Provider,
-    client: &Client,
-    api_key: &str,
-    mut event: GenerationEvent,
-) {
-    event.total_cost = provider
-        .fetch_cost(client, api_key, &event.generation_id)
-        .await;
-    analytics.report_generation(event).await;
+/// Records a finished generation against the caller's daily budget and reports it to analytics.
+async fn settle(state: &AppState, spender: Option<&str>, mut event: GenerationEvent) {
+    let ledger = state.config.spend_ledger.as_ref().zip(spender);
+    if ledger.is_none() && state.config.analytics.is_none() {
+        return;
+    }
+    if event.total_cost.is_none() {
+        event.total_cost = state
+            .config
+            .provider
+            .fetch_cost(&state.client, &state.config.api_key, &event.generation_id)
+            .await;
+    }
+    if let Some((ledger, user_id)) = ledger {
+        let cost = event
+            .total_cost
+            .unwrap_or_else(|| fallback_cost_usd(event.input_tokens, event.output_tokens));
+        if let Err(error) = ledger.record(user_id, cost).await {
+            tracing::warn!(
+                error.type = "llm_spend_record_failed",
+                http.response.status_code = ?error.status().map(|status| status.as_u16()),
+                "llm_spend_record_failed"
+            );
+        }
+    }
+    if let Some(analytics) = &state.config.analytics {
+        analytics.report_generation(event).await;
+    }
 }
 
-pub(super) fn spawn_analytics_report(
-    analytics: Option<Arc<dyn AnalyticsReporter>>,
-    provider: Arc<dyn crate::provider::Provider>,
-    client: Client,
-    api_key: String,
-    event: GenerationEvent,
-) {
-    if let Some(analytics) = analytics {
-        tokio::spawn(async move {
-            report_with_cost(&*analytics, &*provider, &client, &api_key, event).await;
-        });
+pub(super) fn spawn_settle(state: AppState, spender: Option<String>, event: GenerationEvent) {
+    tokio::spawn(async move { settle(&state, spender.as_deref(), event).await });
+}
+
+/// Rejects the request when the caller's shared daily budget is spent. Ledger errors let the
+/// request through so a database outage does not take LLM features down with it.
+async fn enforce_daily_budget(state: &AppState, account: &LlmAccount) -> Option<Response> {
+    let ledger = state.config.spend_ledger.as_ref()?;
+    let spent = match ledger.spent_today_usd(&account.user_id).await {
+        Ok(spent) => spent,
+        Err(error) => {
+            tracing::warn!(
+                error.type = "llm_spend_lookup_failed",
+                http.response.status_code = ?error.status().map(|status| status.as_u16()),
+                "llm_spend_lookup_failed"
+            );
+            return None;
+        }
+    };
+    if spent < account.plan.daily_budget_usd() {
+        return None;
     }
+    tracing::info!(error.type = "llm_daily_budget_exhausted", "llm_daily_budget_exhausted");
+    Some(
+        (
+            StatusCode::TOO_MANY_REQUESTS,
+            [("retry-after", seconds_until_budget_reset().to_string())],
+            "daily AI usage limit reached",
+        )
+            .into_response(),
+    )
 }
 
 fn is_retryable_error(error: &reqwest::Error) -> bool {
@@ -219,9 +263,38 @@ where
     }
 }
 
+async fn completions_handler(
+    State(state): State<AppState>,
+    account: Option<Extension<LlmAccount>>,
+    analytics_ctx: AnalyticsContext,
+    headers: axum::http::HeaderMap,
+    Json(mut request): Json<ChatCompletionRequest>,
+) -> Response {
+    let account = account.map(|Extension(account)| account);
+    restrict_request(
+        &mut request,
+        account
+            .as_ref()
+            .map_or(LlmPlan::Free, |account| account.plan),
+    );
+    if let Some(account) = &account
+        && let Some(rejection) = enforce_daily_budget(&state, account).await
+    {
+        return rejection;
+    }
+
+    // Detached from the client connection so a disconnect mid-generation is still metered.
+    let spender = account.map(|account| account.user_id);
+    let completion =
+        complete(state, spender, analytics_ctx, headers, request).bind_hub(sentry::Hub::current());
+    tokio::spawn(completion)
+        .await
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
 #[tracing::instrument(
     name = "llm.completions",
-    skip(state, analytics_ctx, headers, request),
+    skip(state, spender, analytics_ctx, headers, request),
     fields(
         anarlog.subsystem = "llm",
         http.request.method = "POST",
@@ -243,11 +316,12 @@ where
         otel.status_code = tracing::field::Empty
     )
 )]
-async fn completions_handler(
-    State(state): State<AppState>,
+async fn complete(
+    state: AppState,
+    spender: Option<String>,
     analytics_ctx: AnalyticsContext,
     headers: axum::http::HeaderMap,
-    Json(request): Json<ChatCompletionRequest>,
+    request: ChatCompletionRequest,
 ) -> Response {
     let start_time = Instant::now();
     let span = tracing::Span::current();
@@ -441,9 +515,9 @@ async fn completions_handler(
     );
 
     if stream {
-        handle_stream_response(state, response, start_time, analytics_ctx).await
+        handle_stream_response(state, response, start_time, analytics_ctx, spender).await
     } else {
-        handle_non_stream_response(state, response, start_time, analytics_ctx).await
+        handle_non_stream_response(state, response, start_time, analytics_ctx, spender).await
     }
 }
 
@@ -455,13 +529,16 @@ mod tests {
     };
     use tower::ServiceExt;
 
-    use crate::{LlmProxyConfig, SELECTABLE_MODELS};
+    use crate::{LlmAccount, LlmPlan, LlmProxyConfig, SELECTABLE_MODELS};
 
     use super::{ModelsResponse, router};
 
     #[tokio::test]
     async fn models_endpoint_lists_auto_and_selectable_models() {
-        let app = router(LlmProxyConfig::new("test-key"));
+        let app = router(LlmProxyConfig::new("test-key")).layer(axum::Extension(LlmAccount {
+            user_id: "user-1".to_string(),
+            plan: LlmPlan::Paid,
+        }));
         let response = app
             .oneshot(
                 Request::builder()

@@ -6,7 +6,7 @@ use utoipa::ToSchema;
 pub const MODEL_KEY_DEFAULT: &str = "default";
 pub const MODEL_KEY_TOOL_CALLING: &str = "tool_calling";
 pub const MODEL_KEY_AUDIO: &str = "audio";
-const MODEL_LATEST_SONNET: &str = "~anthropic/claude-sonnet-latest";
+pub(crate) const MODEL_LATEST_SONNET: &str = "~anthropic/claude-sonnet-latest";
 
 /// OpenRouter models a client may request by id. Any other requested model
 /// falls back to the task's default routing.
