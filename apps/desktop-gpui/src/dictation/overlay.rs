@@ -107,11 +107,7 @@ impl DictationBar {
         let panel = &self.panel;
         let (text, highlight): (SharedString, _) =
             if panel.text.is_empty() && panel.partial.is_empty() {
-                let placeholder = match panel.placeholder() {
-                    "Starting…" => crate::i18n::t("Starting…", cx),
-                    "Listening…" => crate::i18n::t("Listening…", cx),
-                    other => other,
-                };
+                let placeholder = crate::i18n::t(panel.placeholder(), cx);
                 (placeholder.into(), 0..placeholder.len())
             } else {
                 let separator = if panel.text.is_empty() || panel.partial.is_empty() {
@@ -173,6 +169,7 @@ impl DictationBar {
                     ),
             )
             .when(!self.pinned && has_words, |view| {
+                let bottom = crate::i18n::t_resolved("Go to bottom", cx);
                 view.child(
                     div()
                         .absolute()
@@ -184,7 +181,8 @@ impl DictationBar {
                         .child(
                             div()
                                 .id("dictation-bottom")
-                                .a11y_button("Go to bottom")
+                                .a11y_button(bottom.text)
+                                .a11y_language(bottom.locale)
                                 .flex()
                                 .items_center()
                                 .gap(px(6.))
@@ -199,7 +197,7 @@ impl DictationBar {
                                 .font_weight(crate::ui::theme::MEDIUM)
                                 .cursor_pointer()
                                 .child(icon("meeting/ArrowDown02Icon.svg", 10., content))
-                                .child("Go to bottom")
+                                .child(bottom.text)
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     if this.drag.borrow().suppressing_click() {
                                         return;
@@ -234,14 +232,20 @@ impl Render for DictationBar {
         };
         let done_label = crate::i18n::t_resolved("Done", cx);
         let dictation_label = crate::i18n::t_resolved("Dictation", cx);
-        let stop = div()
-            .id("dictation-done")
-            .a11y_button(if transcribing {
+        let stop_label = crate::i18n::t_resolved(
+            if transcribing {
                 "Finishing dictation"
             } else {
                 "Stop dictation"
-            })
-            .a11y_disabled_language(transcribing, crate::i18n::SOURCE_LOCALE)
+            },
+            cx,
+        );
+        let expand_label =
+            crate::i18n::t_resolved(if expanded { "Collapse" } else { "Expand" }, cx);
+        let stop = div()
+            .id("dictation-done")
+            .a11y_button(stop_label.text)
+            .a11y_disabled_language(transcribing, stop_label.locale)
             .w(px(STOP_WIDTH))
             .h(px(ICON_SIZE))
             .rounded(radius::FULL)
@@ -300,8 +304,8 @@ impl Render for DictationBar {
             .child(
                 div()
                     .id("dictation-expand")
-                    .a11y_button(if expanded { "Collapse" } else { "Expand" })
-                    .a11y_language(crate::i18n::SOURCE_LOCALE)
+                    .a11y_button(expand_label.text)
+                    .a11y_language(expand_label.locale)
                     .aria_expanded(expanded)
                     .size(px(ICON_SIZE))
                     .rounded(radius::FULL)
@@ -416,5 +420,43 @@ impl Render for DictationBar {
                         ),
                 ),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::i18n::LocaleState;
+    use crate::ui::a11y::TestA11yWindow;
+
+    #[test]
+    fn dictation_controls_follow_the_display_language() {
+        let window = TestA11yWindow::open(
+            size(false),
+            |cx| cx.set_global(LocaleState::new("en")),
+            |_, _| {
+                DictationBar::new(Panel {
+                    phase: Phase::Recording,
+                    ..Panel::default()
+                })
+            },
+        );
+
+        for (locale, stop, expand) in [
+            ("en", "Stop dictation", "Expand"),
+            ("ru", "Остановить диктовку", "Развернуть"),
+        ] {
+            window.app.update(|cx| {
+                cx.set_global(LocaleState::new(locale));
+            });
+            window.platform.dispatcher.run_until_parked();
+            let tree = window.draw_tree();
+            for label in [stop, expand] {
+                assert_eq!(
+                    tree.find(gpui::Role::Button, label).raw().language(),
+                    Some(locale)
+                );
+            }
+        }
     }
 }

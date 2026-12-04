@@ -558,6 +558,7 @@ impl FloatingBar {
             .when(
                 !self.scroll.is_pinned() && !self.scroll.is_at_bottom() && has_content,
                 |view| {
+                    let bottom = crate::i18n::t_resolved("Go to bottom", cx);
                     view.child(
                         div()
                             .absolute()
@@ -569,8 +570,8 @@ impl FloatingBar {
                             .child(
                                 div()
                                     .id("floating-bottom")
-                                    .a11y_button("Go to bottom")
-                                    .a11y_language(crate::i18n::SOURCE_LOCALE)
+                                    .a11y_button(bottom.text)
+                                    .a11y_language(bottom.locale)
                                     .flex()
                                     .items_center()
                                     .gap(px(6.))
@@ -589,7 +590,7 @@ impl FloatingBar {
                                         10.,
                                         palette.content,
                                     ))
-                                    .child("Go to bottom")
+                                    .child(bottom.text)
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         if this.drag.borrow().suppressing_click() {
                                             return;

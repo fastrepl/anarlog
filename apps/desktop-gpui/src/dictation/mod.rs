@@ -1337,6 +1337,7 @@ impl Dictation {
         let request = started.request.clone();
         let services = self.services.clone();
         let providers = cx.try_global::<ProviderServices>().cloned();
+        let no_speech = crate::i18n::t("No speech detected. Please try again.", cx);
         let stop_guard = ReleaseGuard::acquire(&self.services.releasing);
         #[cfg(test)]
         let finish_worker_done = self.finish_worker_done.clone();
@@ -1373,7 +1374,7 @@ impl Dictation {
                 }
                 let text = text.trim().to_owned();
                 if text.is_empty() {
-                    return Err(failed("No speech detected. Please try again."));
+                    return Err(failed(no_speech));
                 }
                 let stop_to_text_ms = stop_started.elapsed().as_millis() as u64;
                 Ok(Some((text, source, stop_to_text_ms, transcript_ms)))
