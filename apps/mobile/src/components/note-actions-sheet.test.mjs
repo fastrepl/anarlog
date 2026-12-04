@@ -106,6 +106,7 @@ const { NoteActionsSheet: IosNoteActionsSheet } = await import(
 function renderSheet(props, Component = NoteActionsSheet) {
   fixture.refIndex = 0;
   return Component({
+    canRecord: true,
     hasRecordingHistory: true,
     listening: false,
     onClose() {},

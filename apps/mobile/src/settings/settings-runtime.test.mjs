@@ -77,6 +77,8 @@ const modules = {
     }
     export function useLiveQuery() { throw new Error('Unexpected React hook in runtime test'); }`,
   "@/auth/client": `export const supabase = { auth: { getSession: async () => ({ data: { session: globalThis.mobileSettingsFixture.session } }) } };`,
+  "@/auth/companion": `export let requiresPro = false;
+    globalThis.mobileSettingsFixture.setRequiresPro = (value) => { requiresPro = value; };`,
   "@/lib/env": `export const env = { apiUrl: 'https://hosted.anarlog.test', appUrl: 'https://anarlog.test', sentryDsn: 'synthetic-dsn', posthogApiKey: 'synthetic-analytics-key', posthogHost: 'https://analytics.test' };`,
   "@/lib/ids": `import { randomUUID } from 'node:crypto'; export const id = randomUUID; export const nowIso = () => new Date().toISOString();`,
   "expo-secure-store": `const fixture = globalThis.mobileSettingsFixture;
@@ -186,6 +188,7 @@ function signedInWith(claims) {
 beforeEach(async () => {
   queryClient.clear();
   Platform.OS = "ios";
+  fixture.setRequiresPro(false);
   fixture.nativeRequest = null;
   fixture.nativeError = null;
   fixture.renderedSegments = null;
@@ -1266,6 +1269,31 @@ test("expired trial users can keep using their own transcription and summary key
     fixture.requests[0].options.headers.Authorization,
     "Bearer synthetic-llm-key",
   );
+});
+
+test("iOS accounts without Pro cannot run transcription or summaries with their own keys", async () => {
+  fixture.setRequiresPro(true);
+  signedInWith({
+    subscription_status: "paused",
+    entitlements: ["hyprnote_pro"],
+  });
+  await saveProviderConfig(
+    "account-a",
+    "stt",
+    { ...defaultProviderConfig("stt", "openai"), model: "whisper-1" },
+    "synthetic-stt-key",
+  );
+  await saveProviderConfig(
+    "account-a",
+    "llm",
+    { ...defaultProviderConfig("llm", "openai"), model: "test-model" },
+    "synthetic-llm-key",
+  );
+  await assert.rejects(resolveProvider("stt"), /require an active Pro/);
+  await assert.rejects(resolveProvider("llm"), /require an active Pro/);
+
+  signedInWith({ entitlements: ["hyprnote_pro"] });
+  assert.equal((await resolveProvider("stt")).apiKey, "synthetic-stt-key");
 });
 
 test("OpenAI-compatible audio goes directly to the chosen host as multipart, with language and dictionary", async () => {

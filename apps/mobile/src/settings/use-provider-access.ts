@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 
+import { proLocked } from "@/auth/companion";
 import { useAuth } from "@/auth/context";
 
 import { readProviderConfig } from "./providers";
@@ -12,6 +13,7 @@ export function useProviderAccess(kind: ProviderKind) {
     queryKey: ["provider", account, kind],
     queryFn: () => readProviderConfig(account, kind),
   });
+  if (proLocked(auth)) return false;
   return (
     auth.bypass ||
     auth.billing.isPro ||

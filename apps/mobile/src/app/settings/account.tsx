@@ -47,6 +47,10 @@ export default function AccountSettings() {
   const manage = useMutation({
     mutationFn: () => WebBrowser.openBrowserAsync(accountPageUrl(env.appUrl)),
   });
+  const deleteAccount = useMutation({
+    mutationFn: () =>
+      WebBrowser.openBrowserAsync(accountPageUrl(env.appUrl, "danger")),
+  });
   const connectedAccounts = useMutation({
     mutationFn: () => {
       if (!accountId)
@@ -89,7 +93,9 @@ export default function AccountSettings() {
           <FieldGroup.SectionFooter>
             <Text>
               {requiresPro
-                ? "Anarlog Pro includes this app, cloud sync, and Anarlog models."
+                ? auth.billing.isPro
+                  ? "Your plan includes cloud sync, recording, and AI features."
+                  : "Cloud sync, recording, and AI features require Anarlog Pro."
                 : auth.billing.isTrialing
                   ? "Your Pro trial includes cloud sync and Anarlog models. After it ends, you can keep using your notes, recording, and your own API keys."
                   : auth.billing.isPro
@@ -142,7 +148,13 @@ export default function AccountSettings() {
             title={signOut.isPending ? "Signing out…" : "Sign out"}
             onPress={() => signOut.mutate()}
           />
-          <SettingsError error={signOut.error} />
+          <SettingsRow
+            title="Delete account"
+            onPress={() => {
+              if (!deleteAccount.isPending) deleteAccount.mutate();
+            }}
+          />
+          <SettingsError error={signOut.error || deleteAccount.error} />
         </FieldGroup.Section>
       )}
       {auth.bypass && (

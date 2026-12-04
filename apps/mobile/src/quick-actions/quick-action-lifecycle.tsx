@@ -1,5 +1,6 @@
 import { useRouter } from "expo-router";
 import { useRef } from "react";
+import { Alert } from "react-native";
 
 import {
   beginMobileCapture,
@@ -18,10 +19,15 @@ import { markStartListeningShortcutRan } from "@/quick-actions/action-button-set
 
 export function QuickActionLifecycle({
   accountUserId,
+  locked,
 }: {
   accountUserId: string | null;
+  locked: boolean;
 }) {
   const router = useRouter();
+  // The quick-action subscription keeps the first render's handler.
+  const lockedRef = useRef(locked);
+  lockedRef.current = locked;
   const busyRef = useRef(false);
   const queuedToggleRef = useRef(false);
 
@@ -30,6 +36,10 @@ export function QuickActionLifecycle({
     try {
       if (getMobileCaptureActive()) {
         await stopMobileCapture();
+        return;
+      }
+      if (lockedRef.current) {
+        Alert.alert("Recording requires Anarlog Pro");
         return;
       }
 
@@ -60,6 +70,10 @@ export function QuickActionLifecycle({
   const handleAction = () => {
     const action = consumePendingQuickAction();
     if (action !== "toggle_listening") return;
+    if (lockedRef.current && !getMobileCaptureActive()) {
+      Alert.alert("Recording requires Anarlog Pro");
+      return;
+    }
     void markStartListeningShortcutRan();
     if (busyRef.current) {
       queuedToggleRef.current = !queuedToggleRef.current;
