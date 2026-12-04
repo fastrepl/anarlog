@@ -53,27 +53,31 @@ function Show-State([string]$Label) {
   $entries = @(Get-InstalledEntries)
   Write-Host "--- $Label"
   Write-Host ($entries | Format-List | Out-String)
-  Write-Host "Installed apps (Programs provider):"
-  Write-Host (powershell -NoProfile -Command "Get-Package -ProviderName Programs -ErrorAction SilentlyContinue | Where-Object Name -like 'Anarlog*' | Format-Table Name, Version -AutoSize | Out-String -Width 200")
   ConvertTo-Json -InputObject $entries -Depth 3 | Set-Content (Join-Path $evidence "$Label.json")
   return $entries
 }
 
+function Close-AppWindows {
+  Get-Process -Name SystemSettings -ErrorAction SilentlyContinue | Stop-Process -Force
+  (New-Object -ComObject Shell.Application).Windows() |
+    Where-Object { $_.LocationName -like "*Programs and Features*" } |
+    ForEach-Object { $_.Quit() }
+  Start-Sleep -Seconds 2
+}
+
 function Show-InstalledApps([string]$Label) {
   try {
+    Close-AppWindows
     Start-Process "ms-settings:appsfeatures"
     Start-Sleep -Seconds 12
     Save-Screenshot "$Label-settings"
-    Get-Process -Name SystemSettings -ErrorAction SilentlyContinue | Stop-Process -Force
-  } catch {
-    Write-Host "Settings screenshot failed: $_"
-  }
-  try {
+    Close-AppWindows
     Start-Process control.exe -ArgumentList "appwiz.cpl"
     Start-Sleep -Seconds 8
     Save-Screenshot "$Label-appwiz"
+    Close-AppWindows
   } catch {
-    Write-Host "Programs and Features screenshot failed: $_"
+    Write-Host "Installed apps screenshot failed: $_"
   }
 }
 
@@ -159,6 +163,7 @@ Assert-Payload
 Show-InstalledApps "1-1.4.36-then-fixed"
 Uninstall-FromInstalledApps
 Assert-Entries (Show-State "1-after-uninstall") @()
+Show-InstalledApps "1-after-uninstall"
 if (Test-Path $installDir) { throw "Install directory remains after uninstall" }
 
 Write-Host "=== 2: 1.4.36 -> 2.0.7 -> fixed (already upgraded users) -> uninstall"
