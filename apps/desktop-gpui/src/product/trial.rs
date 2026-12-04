@@ -319,7 +319,7 @@ impl TrialDialogs {
     /// Saves the answer; only Anarlog Cloud (US) then saves the paid defaults, and the other
     /// choice opens the provider settings instead.
     fn choose(&mut self, region: ProcessingRegion, cx: &mut Context<Self>) {
-        let Some(Dialog::Processing { account, .. }) = self.open.clone() else {
+        let Some(Dialog::Processing { account, device }) = self.open.clone() else {
             return;
         };
         cx.set_global(processing::Ask(None));
@@ -330,6 +330,8 @@ impl TrialDialogs {
         cx.spawn(async move |_, cx| {
             if let Err(error) = processing::choose(&runtime, &account, region).await {
                 tracing::warn!(%error, "processing choice was not saved");
+                let question = processing::Question { account, device };
+                cx.update(|cx| cx.set_global(processing::Ask(Some(question))));
                 return;
             }
             if region == ProcessingRegion::Us
@@ -1032,5 +1034,49 @@ mod tests {
         );
         drop(dialogs);
         block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// A processing choice that failed to save closed the dialog anyway, so the account stayed
+    /// pending with no way to answer until the app restarted. The question now comes back.
+    #[gpui::test]
+    fn a_processing_choice_that_fails_to_save_is_asked_again(cx: &mut gpui::TestAppContext) {
+        use desktop_runtime::Profile;
+        use futures::executor::block_on;
+
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("app.db"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        cx.update(|cx| cx.set_global(account(Claims::default(), None)));
+        let dialogs = cx.new(|cx| TrialDialogs::new(runtime.clone(), None, cx));
+        let question = processing::Question {
+            account: "user".into(),
+            device: false,
+        };
+        cx.update(|cx| cx.set_global(processing::Ask(Some(question.clone()))));
+        cx.run_until_parked();
+        let asking = |cx: &mut gpui::TestAppContext| {
+            matches!(
+                dialogs.read_with(cx, |dialogs, _| dialogs.open.clone()),
+                Some(Dialog::Processing { .. })
+            )
+        };
+        assert!(asking(cx));
+
+        block_on(runtime.shutdown()).unwrap();
+        dialogs.update(cx, |dialogs, cx| {
+            dialogs.choose(ProcessingRegion::OwnProvider, cx)
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            cx.read(|cx| cx
+                .try_global::<processing::Ask>()
+                .and_then(|ask| ask.0.clone())),
+            Some(question)
+        );
+        assert!(asking(cx));
     }
 }
