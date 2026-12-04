@@ -2626,9 +2626,20 @@ async fn workspace_keys_are_granted_to_members_with_an_identity_without_waiting_
     runtime.shutdown().await.unwrap();
 }
 
+/// Requests to paths ending in `suffix`, oldest first.
+async fn received(server: &MockServer, suffix: &str) -> Vec<Value> {
+    server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|request| request.url.path().ends_with(suffix))
+        .map(|request| request.body_json::<Value>().unwrap_or(Value::Null))
+        .collect()
+}
+
 #[tokio::test]
-async fn devices_waiting_for_approval_keep_waiting_and_syncing_devices_approve_them() {
-    use super::calls::{CloudCalls, SyncBlock};
+async fn pending_devices_are_offered_for_review_and_never_sealed_without_approval() {
     let server = MockServer::start().await;
     let directory = tempfile::tempdir().unwrap();
     let (runtime, ready) = RuntimeHandle::start(Profile {
@@ -2638,66 +2649,416 @@ async fn devices_waiting_for_approval_keep_waiting_and_syncing_devices_approve_t
     ready.receive().await.unwrap();
     let store = Arc::new(MemoryStore::default());
     let cloud = fixture_cloud(&runtime, &server, store.clone()).await;
-    let slot = |name: &str| format!("fixture:{ACCOUNT}:{name}");
-    let enrollment = anlg_e2ee::DeviceEnrollmentKey::generate().unwrap();
     store
-        .write(slot("enrollment"), enrollment.expose_code())
+        .write(
+            format!("fixture:{ACCOUNT}:recovery"),
+            anlg_e2ee::RecoveryKey::generate().unwrap().expose_code(),
+        )
         .await
         .unwrap();
-    // This device asked for approval earlier: each refresh checks again and keeps waiting.
     let expires = (chrono::Utc::now() + chrono::Duration::minutes(10)).to_rfc3339();
-    Mock::given(method("POST"))
-        .and(path("/sync/e2ee/device-enrollments"))
-        .and(body_partial_json(json!({"publicKey": enrollment.public_key()})))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "requestId": uuid::Uuid::new_v4().to_string(), "status": "pending", "expiresAt": expires,
-        })))
-        .expect(1)
-        .mount(&server)
-        .await;
-    assert!(cloud.refresh(false).await.is_err());
-    assert_eq!(
-        cloud.sync_state().await.unwrap().block,
-        Some(SyncBlock::ApprovalPending)
-    );
-    // A syncing device approves the account's other open requests.
-    let recovery = anlg_e2ee::RecoveryKey::generate().unwrap();
-    store
-        .write(slot("recovery"), recovery.expose_code())
-        .await
-        .unwrap();
-    let request = |status: &str, expires: String| {
-        json!({"requestId": uuid::Uuid::new_v4().to_string(), "deviceFingerprint": "device-fingerprint",
+    let request = |fingerprint: &str, approver: Option<String>, expires: &str| {
+        json!({"requestId": uuid::Uuid::new_v4().to_string(), "deviceFingerprint": fingerprint,
+            "deviceName": "Alex's iPhone", "platform": "ios",
             "publicKey": anlg_e2ee::DeviceEnrollmentKey::generate().unwrap().public_key(),
-            "status": status, "expiresAt": expires})
+            "commitment": "c".repeat(43), "approverPublicKey": approver, "revealedNonce": null,
+            "createdAt": "2026-12-04T03:00:00Z", "expiresAt": expires, "status": "pending"})
     };
-    let open = request("pending", expires.clone());
+    let open = request("new-device", None, &expires);
+    let reviewing = anlg_e2ee::DeviceEnrollmentApprover::generate()
+        .unwrap()
+        .public_key();
+    // The API lists pending requests only to clients that approve them explicitly.
     Mock::given(method("GET"))
         .and(path("/sync/devices"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(
-            json!({"devices": [], "maxDevices": 3,
-            "pendingDevices": [open, request("sealed", expires),
-                request("pending", "2026-01-01T00:00:00Z".into())]}),
+        .and(wiremock::matchers::header(
+            "x-anarlog-device-approval",
+            "explicit-v1",
         ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "devices": [], "maxDevices": 3,
+            "pendingDevices": [open, request("new-device", Some(reviewing), &expires),
+                request("fixture-device", None, &expires),
+                request("new-device", None, "2026-01-01T00:00:00Z")],
+        })))
         .mount(&server)
         .await;
     Mock::given(method("POST"))
-        .and(path(format!(
-            "/sync/e2ee/device-enrollments/{}/seal",
-            open["requestId"].as_str().unwrap()
-        )))
+        .and(wiremock::matchers::path_regex("/seal$"))
         .respond_with(ResponseTemplate::new(204))
-        .expect(1)
+        .expect(0)
         .mount(&server)
         .await;
     let lease = cloud.core.auth.lease(ACCOUNT, false).await.unwrap();
-    cloud
+
+    let requests = cloud
         .core
         .sync
-        .seal_open_requests(&cloud.core, &lease)
+        .device_requests(&cloud.core, &lease)
         .await
         .unwrap();
+
+    assert_eq!(
+        requests
+            .iter()
+            .map(|request| (request.request_id.as_ref(), request.platform))
+            .collect::<Vec<_>>(),
+        [(open["requestId"].as_str().unwrap(), Some("iOS"))]
+    );
     runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn approving_seals_with_the_sent_approver_key_to_the_listed_key_only_after_a_verified_code() {
+    use super::calls::{CloudCalls, REQUEST_CHANGED, SyncCommand, UNVERIFIED_DEVICE};
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("cloud.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let store = Arc::new(MemoryStore::default());
+    let cloud = fixture_cloud(&runtime, &server, store.clone()).await;
+    let recovery = anlg_e2ee::RecoveryKey::generate().unwrap();
+    store
+        .write(
+            format!("fixture:{ACCOUNT}:recovery"),
+            recovery.expose_code(),
+        )
+        .await
+        .unwrap();
+    let id = uuid::Uuid::new_v4().to_string();
+    let requester = anlg_e2ee::DeviceEnrollmentKey::generate().unwrap();
+    let nonce = anlg_e2ee::DeviceEnrollmentNonce::generate().unwrap();
+    let commitment = requester.commitment(&nonce);
+    let listing = Arc::new(std::sync::Mutex::new(Value::Null));
+    let list = |public_key: &str,
+                commitment: &str,
+                approver: Option<&str>,
+                revealed: Option<&str>| {
+        *listing.lock().unwrap() = json!({"devices": [], "maxDevices": 3, "pendingDevices": [{
+            "requestId": id, "deviceFingerprint": "new-device", "deviceName": null, "platform": "linux",
+            "publicKey": public_key, "commitment": commitment, "approverPublicKey": approver,
+            "revealedNonce": revealed, "createdAt": "2026-12-04T03:00:00Z",
+            "expiresAt": "2099-01-01T00:00:00Z", "status": "pending"}]});
+    };
+    let served = listing.clone();
+    Mock::given(method("GET"))
+        .and(path("/sync/devices"))
+        .respond_with(move |_: &wiremock::Request| {
+            ResponseTemplate::new(200).set_body_json(served.lock().unwrap().clone())
+        })
+        .mount(&server)
+        .await;
+    for step in ["approval", "seal"] {
+        Mock::given(method("POST"))
+            .and(path(format!("/sync/e2ee/device-enrollments/{id}/{step}")))
+            .respond_with(ResponseTemplate::new(204))
+            .mount(&server)
+            .await;
+    }
+    let sent_approver = || async {
+        received(&server, "/approval").await.last().unwrap()["approverPublicKey"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let code = |id: &str| cloud.sync(SyncCommand::DeviceCode(id.into()));
+    let approve = |id: &str| cloud.sync(SyncCommand::ApproveDevice(id.into()));
+    let public_key = requester.public_key();
+
+    list(&public_key, &commitment, None, None);
+    cloud
+        .sync(SyncCommand::ReviewDevice(id.clone()))
+        .await
+        .unwrap();
+    let first = sent_approver().await;
+    assert!(approve(&id).await.is_err());
+    list(&public_key, &commitment, Some(&first), None);
+    assert!(code(&id).await.unwrap().is_none());
+    // Another key listed after the review started ends it, even with a matching reveal.
+    let substitute = anlg_e2ee::DeviceEnrollmentKey::generate().unwrap();
+    list(
+        &substitute.public_key(),
+        &substitute.commitment(&nonce),
+        Some(&first),
+        Some(&nonce.encode()),
+    );
+    assert_eq!(code(&id).await.unwrap_err().to_string(), REQUEST_CHANGED);
+    assert!(approve(&id).await.is_err());
+    // A revealed nonce that doesn't open the commitment gets no code.
+    list(&public_key, &commitment, None, None);
+    cloud
+        .sync(SyncCommand::ReviewDevice(id.clone()))
+        .await
+        .unwrap();
+    let wrong = anlg_e2ee::DeviceEnrollmentNonce::generate().unwrap();
+    list(
+        &public_key,
+        &commitment,
+        Some(&sent_approver().await),
+        Some(&wrong.encode()),
+    );
+    assert_eq!(code(&id).await.unwrap_err().to_string(), UNVERIFIED_DEVICE);
+    assert!(approve(&id).await.is_err());
+    assert!(received(&server, "/seal").await.is_empty());
+
+    list(&public_key, &commitment, None, None);
+    cloud
+        .sync(SyncCommand::ReviewDevice(id.clone()))
+        .await
+        .unwrap();
+    let approver = sent_approver().await;
+    list(
+        &public_key,
+        &commitment,
+        Some(&approver),
+        Some(&nonce.encode()),
+    );
+    let shown = code(&id).await.unwrap().unwrap();
+    approve(&id).await.unwrap();
+
+    let expected = anlg_e2ee::device_enrollment_code(
+        ACCOUNT,
+        &id,
+        &public_key,
+        &commitment,
+        &approver,
+        &nonce.encode(),
+    )
+    .unwrap();
+    assert_eq!(shown.as_str(), expected);
+    let seals = received(&server, "/seal").await;
+    assert_eq!(seals.len(), 1);
+    let package: anlg_e2ee::DeviceEnrollmentPackage =
+        serde_json::from_value(seals[0].clone()).unwrap();
+    let opened = requester
+        .open_approved_recovery_key(ACCOUNT, &id, &approver, &package)
+        .unwrap();
+    assert_eq!(opened.key_id(), recovery.key_id());
+    runtime.shutdown().await.unwrap();
+}
+
+/// A device waiting for another device's approval. Registering answers with `response`,
+/// which starts as the pending request offered to `approver`; the first refresh registers.
+struct WaitingDevice {
+    _directory: tempfile::TempDir,
+    runtime: RuntimeHandle,
+    server: MockServer,
+    store: Arc<MemoryStore>,
+    cloud: CloudServices,
+    key: anlg_e2ee::DeviceEnrollmentKey,
+    id: String,
+    response: Arc<std::sync::Mutex<Value>>,
+}
+
+impl WaitingDevice {
+    async fn new(approver: Option<String>) -> Self {
+        let server = MockServer::start().await;
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("cloud.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let store = Arc::new(MemoryStore::default());
+        let cloud = fixture_cloud(&runtime, &server, store.clone()).await;
+        let key = anlg_e2ee::DeviceEnrollmentKey::generate().unwrap();
+        store
+            .write(format!("fixture:{ACCOUNT}:enrollment"), key.expose_code())
+            .await
+            .unwrap();
+        let id = uuid::Uuid::new_v4().to_string();
+        let response = Arc::new(std::sync::Mutex::new(json!({
+            "requestId": id, "status": "pending", "expiresAt": "2099-01-01T00:00:00Z",
+            "approverPublicKey": approver, "package": null,
+        })));
+        let served = response.clone();
+        Mock::given(method("POST"))
+            .and(path("/sync/e2ee/device-enrollments"))
+            .respond_with(move |_: &wiremock::Request| {
+                ResponseTemplate::new(200).set_body_json(served.lock().unwrap().clone())
+            })
+            .mount(&server)
+            .await;
+        for step in ["reveal", "consume"] {
+            Mock::given(method("POST"))
+                .and(path(format!("/sync/e2ee/device-enrollments/{id}/{step}")))
+                .respond_with(ResponseTemplate::new(204))
+                .mount(&server)
+                .await;
+        }
+        assert!(cloud.refresh(false).await.is_err());
+        Self {
+            _directory: directory,
+            runtime,
+            server,
+            store,
+            cloud,
+            key,
+            id,
+            response,
+        }
+    }
+
+    fn respond(&self, update: impl FnOnce(&mut Value)) {
+        update(&mut self.response.lock().unwrap());
+    }
+
+    fn seal(&self, approver: &str, sealed_by: &anlg_e2ee::DeviceEnrollmentApprover) -> String {
+        let recovery = anlg_e2ee::RecoveryKey::generate().unwrap();
+        let package = sealed_by
+            .seal_recovery_key(&recovery, &self.key.public_key(), ACCOUNT, &self.id)
+            .unwrap();
+        self.respond(|response| {
+            response["status"] = json!("sealed");
+            response["approverPublicKey"] = json!(approver);
+            response["package"] = serde_json::to_value(package).unwrap();
+        });
+        recovery.key_id().to_owned()
+    }
+
+    async fn saved_recovery(&self) -> Option<String> {
+        self.store
+            .read(format!("fixture:{ACCOUNT}:recovery"))
+            .await
+            .unwrap()
+            .map(|code| {
+                anlg_e2ee::RecoveryKey::parse(&code)
+                    .unwrap()
+                    .key_id()
+                    .to_owned()
+            })
+    }
+
+    async fn state(&self) -> super::calls::SyncState {
+        use super::calls::CloudCalls;
+        self.cloud.sync_state().await.unwrap()
+    }
+}
+
+#[tokio::test]
+async fn waiting_device_reveals_its_nonce_for_one_approver_key_only() {
+    use super::calls::{CloudCalls, SyncBlock, SyncCommand};
+    let device = WaitingDevice::new(None).await;
+    let state = device.state().await;
+    assert_eq!(
+        (state.block, state.approval),
+        (Some(SyncBlock::ApprovalPending), None)
+    );
+    let approver = || {
+        anlg_e2ee::DeviceEnrollmentApprover::generate()
+            .unwrap()
+            .public_key()
+    };
+    let first = approver();
+    device.respond(|response| response["approverPublicKey"] = json!(first));
+    device.cloud.poll_enrollment().await.unwrap();
+    let registration = received(&device.server, "/device-enrollments")
+        .await
+        .pop()
+        .unwrap();
+    let reveals = received(&device.server, "/reveal").await;
+    assert_eq!(reveals.len(), 1);
+    assert_eq!(reveals[0]["pickupToken"], device.key.pickup_token());
+    assert_eq!(registration["platform"], std::env::consts::OS);
+    let code = anlg_e2ee::device_enrollment_code(
+        ACCOUNT,
+        &device.id,
+        &device.key.public_key(),
+        registration["commitment"].as_str().unwrap(),
+        &first,
+        reveals[0]["nonce"].as_str().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        device.state().await.approval.map(|approval| approval.code),
+        Some(code.into())
+    );
+
+    // A different approver key interrupts the request without another reveal.
+    device.respond(|response| response["approverPublicKey"] = json!(approver()));
+    device.cloud.poll_enrollment().await.unwrap();
+    let state = device.state().await;
+    assert_eq!(
+        (state.block, state.approval),
+        (Some(SyncBlock::ApprovalInterrupted), None)
+    );
+    assert_eq!(received(&device.server, "/reveal").await.len(), 1);
+    // Nothing registers again until the user starts over.
+    let registrations = received(&device.server, "/device-enrollments").await.len();
+    assert!(device.cloud.refresh(false).await.is_err());
+    assert_eq!(
+        received(&device.server, "/device-enrollments").await.len(),
+        registrations
+    );
+    device.respond(|response| response["approverPublicKey"] = Value::Null);
+    device
+        .cloud
+        .sync(SyncCommand::RequestApproval)
+        .await
+        .unwrap();
+    let again = received(&device.server, "/device-enrollments")
+        .await
+        .pop()
+        .unwrap();
+    assert_ne!(again["publicKey"], registration["publicKey"]);
+    assert_ne!(again["commitment"], registration["commitment"]);
+    assert_eq!(device.state().await.block, Some(SyncBlock::ApprovalPending));
+    device.runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn waiting_device_opens_the_recovery_key_only_after_the_user_confirms_the_code() {
+    use super::calls::{CloudCalls, SyncBlock, SyncCommand};
+    let approver = anlg_e2ee::DeviceEnrollmentApprover::generate().unwrap();
+    let device = WaitingDevice::new(Some(approver.public_key())).await;
+    let shown = device.state().await.approval.unwrap();
+    assert!(!shown.confirmed);
+    let recovery = device.seal(&approver.public_key(), &approver);
+
+    // The package arrived before the user confirmed the code, so it stays unopened.
+    device.cloud.poll_enrollment().await.unwrap();
+    assert_eq!(device.saved_recovery().await, None);
+    assert!(received(&device.server, "/consume").await.is_empty());
+    assert_eq!(device.state().await.block, Some(SyncBlock::ApprovalPending));
+
+    device
+        .cloud
+        .sync(SyncCommand::ConfirmCode(shown.code.to_string()))
+        .await
+        .unwrap();
+    // Opening it starts sync, which needs credentials this test doesn't serve.
+    let _ = device.cloud.poll_enrollment().await;
+    assert_eq!(device.saved_recovery().await, Some(recovery));
+    assert_eq!(received(&device.server, "/consume").await.len(), 1);
+    device.runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn waiting_device_refuses_a_recovery_key_sealed_by_another_approver_key() {
+    use super::calls::{CloudCalls, SyncBlock, SyncCommand};
+    let approver = anlg_e2ee::DeviceEnrollmentApprover::generate().unwrap();
+    let device = WaitingDevice::new(Some(approver.public_key())).await;
+    let shown = device.state().await.approval.unwrap();
+    device
+        .cloud
+        .sync(SyncCommand::ConfirmCode(shown.code.to_string()))
+        .await
+        .unwrap();
+    let other = anlg_e2ee::DeviceEnrollmentApprover::generate().unwrap();
+    device.seal(&approver.public_key(), &other);
+
+    device.cloud.poll_enrollment().await.unwrap();
+
+    assert_eq!(device.saved_recovery().await, None);
+    assert!(received(&device.server, "/consume").await.is_empty());
+    assert_eq!(
+        device.state().await.block,
+        Some(SyncBlock::ApprovalInterrupted)
+    );
+    device.runtime.shutdown().await.unwrap();
 }
 
 #[tokio::test]
