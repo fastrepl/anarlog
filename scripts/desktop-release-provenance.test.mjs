@@ -73,8 +73,8 @@ exit 0
       env: {
         ...process.env,
         PATH: `${root}${path.delimiter}${process.env.PATH}`,
-        AZURE_AD_APPLICATION_CLIENT_ID: "fixture",
-        AZURE_AD_APPLICATION_SECRET: "fixture",
+        PARTNER_CENTER_CLIENT_ID: "fixture",
+        PARTNER_CENTER_CLIENT_SECRET: "fixture",
         AZURE_AD_TENANT_ID: "fixture",
         MICROSOFT_STORE_PRODUCT_ID: "fixture",
         SELLER_ID: "fixture",
@@ -326,7 +326,7 @@ test("desktop_store_publish.yaml targets only the Microsoft Store", async () => 
   ].map((match) => match[1]);
 
   assert.deepEqual(declaredSecrets, [
-    "AZURE_AD_APPLICATION_SECRET",
+    "PARTNER_CENTER_CLIENT_SECRET",
     "CN_API_KEY",
     "SELLER_ID",
   ]);
