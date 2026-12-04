@@ -1,5 +1,5 @@
 begin;
-select plan(49);
+select plan(51);
 
 select tests.create_supabase_user('enrollment_owner', 'enrollment-owner@example.com');
 select tests.create_supabase_user('enrollment_other', 'enrollment-other@example.com');
@@ -781,12 +781,31 @@ select public.reveal_e2ee_device_enrollment_nonce(
   rpad('W', 43, 'W'),
   rpad('R', 43, 'R')
 );
-select public.seal_e2ee_device_enrollment(
-  tests.get_supabase_uid('enrollment_owner'),
-  (select request_id from sealed_restart_state),
-  rpad('P', 43, 'P'),
-  rpad('N', 32, 'N'),
-  rpad('C', 100, 'C')
+select is(
+  (
+    select result
+    from public.seal_e2ee_device_enrollment(
+      tests.get_supabase_uid('enrollment_owner'),
+      (select request_id from sealed_restart_state),
+      rpad('P', 43, 'P'),
+      rpad('N', 32, 'N'),
+      rpad('C', 100, 'C')
+    )
+  ),
+  'sealed',
+  'The restarting device has a sealed package waiting'
+);
+
+select results_eq(
+  $$
+    select enrollment_status, ciphertext
+    from pg_temp.register('device-0091', rpad('G', 43, 'G'), rpad('K', 43, 'K'), rpad('W', 43, 'W'))
+      as (allowed boolean, requires_existing_key boolean, conflict boolean, request_id uuid,
+        enrollment_status text, approver_public_key text, ephemeral_public_key text, nonce text,
+        ciphertext text, device_count bigint)
+  $$,
+  format($$values ('sealed'::text, %L::text)$$, rpad('C', 100, 'C')),
+  'Polling with the same commitment keeps the sealed package'
 );
 
 select results_eq(
