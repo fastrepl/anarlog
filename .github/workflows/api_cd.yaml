@@ -55,6 +55,8 @@ jobs:
 
   deploy:
     needs: compute-version
+    if: github.ref == 'refs/heads/main'
+    environment: production
     runs-on: ubuntu-latest
     timeout-minutes: 60
     concurrency:
