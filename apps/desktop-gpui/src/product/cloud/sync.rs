@@ -2337,7 +2337,7 @@ impl Sync {
                         enrollment.stop(APPROVAL_CANCELLED);
                         false
                     });
-                if !finishing {
+                if !finishing && self.blocked_by(owner, &SyncBlock::ApprovalPending) {
                     self.block(owner, SyncBlock::ApprovalCancelled).await;
                 }
             }

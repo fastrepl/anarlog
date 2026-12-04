@@ -3794,6 +3794,11 @@ async fn a_fresh_desktop_asks_another_device_for_approval_and_turns_sync_on_once
         recovery.key_id()
     );
     assert!(cloud.sync_state().await.unwrap().enabled);
+    // A Cancel the Sync page sent before it saw the approval finish changes nothing.
+    let before = cloud.sync_state().await.unwrap().block;
+    cloud.sync(SyncCommand::CancelApproval).await.unwrap();
+    assert_eq!(cloud.sync_state().await.unwrap().block, before);
+    assert_ne!(before, Some(SyncBlock::ApprovalCancelled));
     runtime.shutdown().await.unwrap();
 }
 
