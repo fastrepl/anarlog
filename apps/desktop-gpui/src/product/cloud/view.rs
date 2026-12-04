@@ -670,7 +670,6 @@ fn selection_allows(action: &Action, selected: Option<&str>) -> bool {
             matches!(selected, Some("invitation" | "share-invitation"))
         }
         Action::SetMemberRole | Action::TransferOwnership => selected == Some("member"),
-        Action::ApproveDevice => selected == Some("enrollment"),
         Action::RenameDevice | Action::RemoveDevice => selected == Some("device"),
         Action::ReplaceDevice => matches!(selected, None | Some("device")),
         Action::SetShareRole => selected == Some("share-grant"),

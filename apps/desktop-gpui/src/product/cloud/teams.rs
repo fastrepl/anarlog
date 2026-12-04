@@ -819,6 +819,9 @@ mod tests {
                 "https://anarlog.invalid/team/invite/{invitation}/#token={token}"
             ))
         }
+        fn devices(&self) -> BoxFuture<'static, Result<Value>> {
+            Box::pin(async { Err(ServiceError::Failed("offline".into())) })
+        }
         fn sync_state(&self) -> BoxFuture<'static, Result<SyncState>> {
             Box::pin(async { Ok(SyncState::default()) })
         }

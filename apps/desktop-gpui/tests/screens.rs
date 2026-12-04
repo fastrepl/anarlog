@@ -124,6 +124,10 @@ fn main() {
         processing_choice(&mut cx, window, &runtime, &out);
         return;
     }
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("device-approval") {
+        device_approval(&mut cx, window, &out);
+        return;
+    }
     if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("teams") {
         teams_and_sync(&mut cx, window, &out);
         return;
@@ -291,6 +295,7 @@ fn main() {
     instruction(&mut cx, &out);
     polish(&mut cx, window, &out);
     teams_and_sync(&mut cx, window, &out);
+    device_approval(&mut cx, window, &out);
     imports_crm_ticket(&mut cx, window, &out);
     app_links_and_transcript_selection(&mut cx, window, &out);
     ai_features(&mut cx, window, &runtime, profile.path(), &out);
@@ -3627,6 +3632,7 @@ fn teams_and_sync(
             format!("{} INFO cloudsync: manual sync requested", ago(3)),
             format!("{} INFO cloudsync: encrypted sync started", ago(42)),
         ],
+        approval: None,
     };
     *fake.sync.lock().unwrap() = synced.clone();
     cx.update(|cx| cx.set_global(AccountCloud(fake.clone())));
@@ -3806,7 +3812,176 @@ const SYNC_CLICKS: [(&str, Point); 3] = [
     ("add-device", (833., 303.)),
 ];
 const SYNC_SWITCH: Point = (864., 105.);
-const SYNC_SETUP_CREATE: Point = (455., 340.);
+const SYNC_SETUP_CREATE: Point = (455., 320.);
+
+/// Device approval: the prompt another device's request raises on a syncing device (over the
+/// notes, not the Sync page), its code step, the Sync page's Review entry, and the new
+/// device's Sync page with its code, then after a denial.
+fn device_approval(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<ApplicationView>,
+    out: &std::path::Path,
+) {
+    use desktop_gpui::product::{
+        account::{self, Account, Claims, User},
+        cloud::{
+            calls::{
+                AccountCloud, ApprovalCode, DeviceRequest, SyncBlock, SyncHealth, SyncState,
+                SyncStatus,
+            },
+            device_approval_view,
+        },
+    };
+    let fake = Arc::new(FakeCloud::default());
+    let now = chrono::Utc::now();
+    let ago = |minutes: i64| (now - chrono::Duration::minutes(minutes)).to_rfc3339();
+    let requested = (now - chrono::Duration::minutes(2)).to_rfc3339();
+    let request = serde_json::json!({"requestId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+        "deviceFingerprint": "fp-iphone-0003", "deviceName": "Alex's iPhone", "platform": "ios",
+        "publicKey": "p".repeat(43), "commitment": "c".repeat(43), "approverPublicKey": null,
+        "revealedNonce": null, "createdAt": requested, "expiresAt": ago(-10), "status": "pending"});
+    fake.set(
+        "GET /sync/devices",
+        serde_json::json!({"maxDevices": 3,
+            "devices": [
+                {"deviceFingerprint": "fp-macbook-0001", "deviceName": "Alex's MacBook Pro", "lastSeenAt": ago(1)},
+            ],
+            "pendingDevices": [request.clone()]}),
+    );
+    let synced = SyncState {
+        enabled: true,
+        block: None,
+        status: SyncStatus {
+            configured: true,
+            running: true,
+            last_sync_at_ms: Some((now.timestamp_millis() - 3 * 60_000) as u64),
+            ..SyncStatus::default()
+        },
+        health: SyncHealth::default(),
+        fingerprint: "fp-macbook-0001".into(),
+        log: vec![],
+        approval: None,
+    };
+    *fake.sync.lock().unwrap() = synced.clone();
+    cx.update(|cx| {
+        cx.set_global(AccountCloud(fake.clone()));
+        account::set(
+            Account {
+                user: Some(User {
+                    id: "7f1c2a9e-3b4d-4e5f-8a6b-9c0d1e2f3a4b".into(),
+                    email: Some("alex@example.com".into()),
+                    created_at: None,
+                }),
+                claims: Some(Claims {
+                    entitlements: vec!["hyprnote_pro".into()],
+                    subscription_status: Some("active".into()),
+                    current_period_end: Some(account::now() + 20 * 86_400),
+                    ..Claims::default()
+                }),
+                workspaces: Some(vec![].into()),
+                trial_eligible: false,
+                devices: None,
+            },
+            cx,
+        )
+    });
+    open(cx, window, Route::Session(SessionId("s-sync".into())));
+    let parsed = DeviceRequest::parse(&request).unwrap();
+    cx.update(|cx| device_approval_view::ask(vec![parsed], cx));
+    settle(cx);
+    capture(cx, window, out, "desktop-01-approve-new-device");
+    click(
+        cx,
+        window,
+        DEVICE_APPROVAL_CONTINUE.0,
+        DEVICE_APPROVAL_CONTINUE.1,
+    );
+    capture(cx, window, out, "desktop-02-approver-code");
+    click(
+        cx,
+        window,
+        DEVICE_APPROVAL_NOT_NOW.0,
+        DEVICE_APPROVAL_NOT_NOW.1,
+    );
+
+    open(cx, window, Route::Settings("app".into()));
+    open(cx, window, Route::Settings("sync".into()));
+    capture(cx, window, out, "desktop-03-sync-page-review");
+
+    fake.set(
+        "GET /sync/devices",
+        serde_json::json!({"maxDevices": 3,
+            "devices": [
+                {"deviceFingerprint": "fp-macbook-0001", "deviceName": "Alex's MacBook Pro", "lastSeenAt": ago(1)},
+            ],
+            "pendingDevices": [request]}),
+    );
+    let waiting = SyncState {
+        block: Some(SyncBlock::ApprovalPending),
+        status: SyncStatus::default(),
+        fingerprint: "fp-iphone-0003".into(),
+        ..synced.clone()
+    };
+    for (approval, name) in [
+        (None, "desktop-04-new-device-waiting"),
+        (Some(false), "desktop-05-new-device-code"),
+        (Some(true), "desktop-06-new-device-confirmed"),
+    ] {
+        *fake.sync.lock().unwrap() = SyncState {
+            approval: approval.map(|confirmed| ApprovalCode {
+                code: "042917".into(),
+                confirmed,
+            }),
+            ..waiting.clone()
+        };
+        open(cx, window, Route::Settings("app".into()));
+        open(cx, window, Route::Settings("sync".into()));
+        capture(cx, window, out, name);
+    }
+    // The API no longer lists a denied request.
+    fake.set(
+        "GET /sync/devices",
+        serde_json::json!({"maxDevices": 3, "pendingDevices": [], "devices": [
+            {"deviceFingerprint": "fp-macbook-0001", "deviceName": "Alex's MacBook Pro", "lastSeenAt": ago(1)},
+        ]}),
+    );
+    *fake.sync.lock().unwrap() = SyncState {
+        block: Some(SyncBlock::ApprovalDenied),
+        status: SyncStatus::default(),
+        fingerprint: "fp-iphone-0003".into(),
+        ..synced.clone()
+    };
+    open(cx, window, Route::Settings("app".into()));
+    open(cx, window, Route::Settings("sync".into()));
+    capture(cx, window, out, "desktop-07-new-device-denied");
+    // A new desktop on an account that already has a key can ask another device from setup.
+    *fake.sync.lock().unwrap() = SyncState {
+        enabled: false,
+        block: Some(SyncBlock::SetupRequired),
+        status: SyncStatus::default(),
+        fingerprint: "fp-iphone-0003".into(),
+        ..synced
+    };
+    open(cx, window, Route::Settings("app".into()));
+    open(cx, window, Route::Settings("sync".into()));
+    click(
+        cx,
+        window,
+        DEVICE_APPROVAL_SYNC_SWITCH.0,
+        DEVICE_APPROVAL_SYNC_SWITCH.1,
+    );
+    capture(cx, window, out, "desktop-08-new-device-setup");
+
+    cx.update(|cx| {
+        cx.remove_global::<AccountCloud>();
+        account::set(Account::default(), cx);
+    });
+    open(cx, window, Route::Settings("app".into()));
+}
+
+const DEVICE_APPROVAL_CONTINUE: Point = (576., 354.);
+const DEVICE_APPROVAL_NOT_NOW: Point = (485., 382.);
+const DEVICE_APPROVAL_SYNC_SWITCH: Point = (864., 142.);
 
 /// Scrolls the settings content; negative deltas move the content up.
 fn scroll_content(cx: &mut HeadlessAppContext, window: WindowHandle<ApplicationView>, y: f32) {
@@ -3891,6 +4066,12 @@ impl desktop_gpui::product::cloud::calls::CloudCalls for FakeCloud {
             "https://anarlog.so/team/invite/{invitation}/#token={token}"
         ))
     }
+    fn devices(
+        &self,
+    ) -> futures::future::BoxFuture<'static, desktop_runtime::Result<serde_json::Value>> {
+        let value = self.answer("GET /sync/devices", None);
+        Box::pin(async move { Ok(value) })
+    }
     fn sync_state(
         &self,
     ) -> futures::future::BoxFuture<
@@ -3919,6 +4100,7 @@ impl desktop_gpui::product::cloud::calls::CloudCalls for FakeCloud {
                 state.enabled = enabled;
                 None
             }
+            SyncCommand::DeviceCode(_) => Some(zeroize::Zeroizing::new("042917".to_owned())),
             _ => None,
         };
         Box::pin(async move { Ok(key) })
