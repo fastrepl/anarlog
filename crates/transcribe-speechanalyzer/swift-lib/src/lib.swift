@@ -125,6 +125,17 @@ private func makeTranscriber(locale: Locale) -> SpeechTranscriber {
   )
 }
 
+/// Terms such as names and jargon, one per line, bias what the analyzer hears.
+@available(macOS 26.0, *)
+private func setContextualStrings(_ terms: String, on analyzer: SpeechAnalyzer) async throws {
+  let strings = terms.split(separator: "\n").map(String.init)
+  guard !strings.isEmpty else { return }
+
+  let context = AnalysisContext()
+  context.contextualStrings[.general] = strings
+  try await analyzer.setContext(context)
+}
+
 /// `supportedLocale(equivalentTo:)` echoes unknown tags back rather than returning nil
 /// (it answers `nb-NO` for Norwegian, which Apple Speech does not transcribe), so its
 /// answer is only trusted after checking it against `supportedLocales`.
@@ -526,7 +537,7 @@ private actor SpeechAnalyzerBridge {
 
   // MARK: Live transcription
 
-  func startLiveJSON(locale identifier: String) async -> String {
+  func startLiveJSON(locale identifier: String, terms: String) async -> String {
     guard #available(macOS 26.0, *) else {
       return encodeJSON(
         StatusPayload(running: false, error: "Apple Speech requires macOS 26 or newer."))
@@ -537,7 +548,7 @@ private actor SpeechAnalyzerBridge {
     do {
       let locale = try await resolveLocale(identifier)
       for source in TranscriptSource.allCases {
-        sessions[source] = try await makeSession(locale: locale, source: source)
+        sessions[source] = try await makeSession(locale: locale, source: source, terms: terms)
         pending[source] = []
       }
       return encodeJSON(StatusPayload(running: true, error: nil))
@@ -548,7 +559,9 @@ private actor SpeechAnalyzerBridge {
   }
 
   @available(macOS 26.0, *)
-  private func makeSession(locale: Locale, source: TranscriptSource) async throws -> LiveSession {
+  private func makeSession(locale: Locale, source: TranscriptSource, terms: String) async throws
+    -> LiveSession
+  {
     let transcriber = makeTranscriber(locale: locale)
     try await ensureAssetsInstalled(locale: locale, transcriber: transcriber)
 
@@ -575,6 +588,7 @@ private actor SpeechAnalyzerBridge {
     }
 
     let analyzer = SpeechAnalyzer(modules: [transcriber])
+    try await setContextualStrings(terms, on: analyzer)
     let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream()
     let session = LiveSession(
       analyzer: analyzer,
@@ -802,7 +816,9 @@ private actor SpeechAnalyzerBridge {
     }
   }
 
-  func transcribeFileJSON(audioPath: String, locale identifier: String) async -> String {
+  func transcribeFileJSON(audioPath: String, locale identifier: String, terms: String) async
+    -> String
+  {
     guard #available(macOS 26.0, *) else {
       return encodeJSON(
         FileTranscriptionPayload(
@@ -818,6 +834,7 @@ private actor SpeechAnalyzerBridge {
       let file = try AVAudioFile(forReading: URL(fileURLWithPath: audioPath))
       let duration = Double(file.length) / file.processingFormat.sampleRate
       let analyzer = SpeechAnalyzer(modules: [transcriber])
+      try await setContextualStrings(terms, on: analyzer)
 
       let collector = Task<([String], [WordPayload]), Error> {
         var texts: [String] = []
@@ -903,18 +920,23 @@ public func _appleSpeechTranscribeSamples(samples: SRData, locale: SRString) -> 
 }
 
 @_cdecl("_apple_speech_transcribe_audio_file")
-public func _appleSpeechTranscribeAudioFile(audioPath: SRString, locale: SRString) -> SRString {
+public func _appleSpeechTranscribeAudioFile(audioPath: SRString, locale: SRString, terms: SRString)
+  -> SRString
+{
   SRString(
     waitForValue {
       await SpeechAnalyzerBridge.shared.transcribeFileJSON(
-        audioPath: audioPath.toString(), locale: locale.toString())
+        audioPath: audioPath.toString(), locale: locale.toString(), terms: terms.toString())
     })
 }
 
 @_cdecl("_apple_speech_live_start")
-public func _appleSpeechLiveStart(locale: SRString) -> SRString {
+public func _appleSpeechLiveStart(locale: SRString, terms: SRString) -> SRString {
   SRString(
-    waitForValue { await SpeechAnalyzerBridge.shared.startLiveJSON(locale: locale.toString()) })
+    waitForValue {
+      await SpeechAnalyzerBridge.shared.startLiveJSON(
+        locale: locale.toString(), terms: terms.toString())
+    })
 }
 
 @_cdecl("_apple_speech_live_append")

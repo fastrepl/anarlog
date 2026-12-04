@@ -57,6 +57,24 @@ fn session_locale_requires_a_system_settings_language() {
 }
 
 #[test]
+fn contextual_strings_collapse_line_breaks_and_cap_at_100() {
+    let mut terms = vec![
+        " Anarlog ".to_string(),
+        String::new(),
+        "Jane\nDoe".to_string(),
+        "Q3   roadmap".to_string(),
+    ];
+    terms.extend((0..200).map(|index| format!("term {index}")));
+
+    let joined = contextual_strings(&terms);
+    let lines = joined.split('\n').collect::<Vec<_>>();
+
+    assert_eq!(lines.len(), MAX_CONTEXTUAL_STRINGS);
+    assert_eq!(lines[..3], ["Anarlog", "Jane Doe", "Q3 roadmap"]);
+    assert_eq!(contextual_strings(&[]), "");
+}
+
+#[test]
 fn settings_locale_requires_macos_system_languages() {
     if !cfg!(target_os = "macos") {
         assert!(matches!(settings_locale(), Err(Error::UnsupportedPlatform)));

@@ -34,12 +34,14 @@ pub enum LocalAppleSpeechLiveError {
 
 pub struct LocalAppleSpeechLiveClient {
     locale: String,
+    terms: Vec<String>,
 }
 
 impl LocalAppleSpeechLiveClient {
-    pub fn new(locale: impl Into<String>) -> Self {
+    pub fn new(locale: impl Into<String>, terms: Vec<String>) -> Self {
         Self {
             locale: locale.into(),
+            terms,
         }
     }
 
@@ -49,7 +51,7 @@ impl LocalAppleSpeechLiveClient {
         source: anlg_transcribe_speechanalyzer::TranscriptSource,
     ) -> Result<(LocalAppleSpeechLiveStream, LocalAppleSpeechLiveHandle), LocalAppleSpeechLiveError>
     {
-        let session = start_session(self.locale).await?;
+        let session = start_session(self.locale, self.terms).await?;
         let (response_tx, response_rx) = tokio::sync::mpsc::channel(32);
         let (finalize_tx, finalize_rx) = tokio::sync::mpsc::channel(1);
 
@@ -75,7 +77,7 @@ impl LocalAppleSpeechLiveClient {
         stream: impl Stream<Item = ListenClientDualInput> + Send + Unpin + 'static,
     ) -> Result<(LocalAppleSpeechLiveStream, LocalAppleSpeechLiveHandle), LocalAppleSpeechLiveError>
     {
-        let session = start_session(self.locale).await?;
+        let session = start_session(self.locale, self.terms).await?;
         let (response_tx, response_rx) = tokio::sync::mpsc::channel(32);
         let (finalize_tx, finalize_rx) = tokio::sync::mpsc::channel(1);
 
@@ -255,8 +257,11 @@ async fn stop_after_finalize(result: Result<Session, LocalAppleSpeechLiveError>)
     }
 }
 
-async fn start_session(locale: String) -> Result<Session, LocalAppleSpeechLiveError> {
-    tokio::task::spawn_blocking(move || Session::start(&locale))
+async fn start_session(
+    locale: String,
+    terms: Vec<String>,
+) -> Result<Session, LocalAppleSpeechLiveError> {
+    tokio::task::spawn_blocking(move || Session::start(&locale, &terms))
         .await
         .map_err(|error| LocalAppleSpeechLiveError::StartJoin(error.to_string()))?
         .map_err(|error| LocalAppleSpeechLiveError::Start(error.to_string()))

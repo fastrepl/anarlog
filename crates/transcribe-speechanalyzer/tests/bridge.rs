@@ -124,7 +124,8 @@ fn transcribes_a_file_with_native_word_timings() {
         return;
     }
 
-    let transcript = apple_speech::transcribe_file(sample_wav(), LOCALE).unwrap();
+    let terms = ["Anarlog".to_string()];
+    let transcript = apple_speech::transcribe_file(sample_wav(), LOCALE, &terms).unwrap();
 
     assert!(
         !transcript.text.trim().is_empty(),
@@ -173,7 +174,8 @@ fn live_session_emits_partials_and_finals() {
     }
 
     let samples = read_wav_samples(&sample_wav());
-    let mut session = apple_speech::LiveTranscriptionSession::start(LOCALE).unwrap();
+    let terms = ["Anarlog".to_string()];
+    let mut session = apple_speech::LiveTranscriptionSession::start(LOCALE, &terms).unwrap();
     let mut partials = Vec::new();
 
     // 250ms at 16kHz, matching the live flush interval.

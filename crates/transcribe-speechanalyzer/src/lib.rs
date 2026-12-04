@@ -8,6 +8,7 @@ pub const LOCAL_BASE_URL: &str = "apple-speech://local";
 pub const MODEL_ID: &str = "apple-speech";
 
 const MIN_SYNTHETIC_DURATION_SECONDS: f64 = 0.05;
+const MAX_CONTEXTUAL_STRINGS: usize = 100;
 
 pub fn is_local_base_url(base_url: &str) -> bool {
     base_url.trim_end_matches('/') == LOCAL_BASE_URL
@@ -388,7 +389,11 @@ pub fn transcribe_samples(samples: &[f32], locale: &str) -> Result<FileTranscrip
     platform::transcribe_samples(samples, locale)
 }
 
-pub fn transcribe_file(path: impl AsRef<Path>, locale: &str) -> Result<FileTranscript> {
+pub fn transcribe_file(
+    path: impl AsRef<Path>,
+    locale: &str,
+    terms: &[String],
+) -> Result<FileTranscript> {
     ensure_available()?;
 
     let path = path.as_ref();
@@ -400,7 +405,7 @@ pub fn transcribe_file(path: impl AsRef<Path>, locale: &str) -> Result<FileTrans
         "apple_speech_file_transcription_start"
     );
 
-    let result = platform::transcribe_file(path, locale);
+    let result = platform::transcribe_file(path, locale, &contextual_strings(terms));
     let elapsed_ms = started_at.elapsed().as_millis() as u64;
 
     match &result {
@@ -427,9 +432,9 @@ pub struct LiveTranscriptionSession {
 }
 
 impl LiveTranscriptionSession {
-    pub fn start(locale: &str) -> Result<Self> {
+    pub fn start(locale: &str, terms: &[String]) -> Result<Self> {
         ensure_available()?;
-        platform::live_start(locale)?;
+        platform::live_start(locale, &contextual_strings(terms))?;
         Ok(Self { stopped: false })
     }
 
@@ -566,6 +571,18 @@ fn stream_words_from_text(text: &str, start: f64, duration: f64) -> Vec<stream::
         .collect()
 }
 
+/// The bridge takes terms one per line, so whitespace inside a term collapses to a space and
+/// a term never splits in two. Apple Speech gets at most `MAX_CONTEXTUAL_STRINGS` of them.
+fn contextual_strings(terms: &[String]) -> String {
+    terms
+        .iter()
+        .map(|term| split_words(term).join(" "))
+        .filter(|term| !term.is_empty())
+        .take(MAX_CONTEXTUAL_STRINGS)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn split_words(text: &str) -> Vec<&str> {
     text.split_whitespace()
         .filter(|word| !word.is_empty())
@@ -591,9 +608,10 @@ mod platform {
     swift!(fn _apple_speech_transcribe_samples(samples: &SRData, locale: &SRString) -> SRString);
     swift!(fn _apple_speech_transcribe_audio_file(
         audio_path: &SRString,
-        locale: &SRString
+        locale: &SRString,
+        terms: &SRString
     ) -> SRString);
-    swift!(fn _apple_speech_live_start(locale: &SRString) -> SRString);
+    swift!(fn _apple_speech_live_start(locale: &SRString, terms: &SRString) -> SRString);
     swift!(fn _apple_speech_live_append(source: &SRString, samples: &SRData) -> SRString);
     swift!(fn _apple_speech_live_finalize(source: &SRString) -> SRString);
     swift!(fn _apple_speech_live_stop() -> SRString);
@@ -696,10 +714,15 @@ mod platform {
         parse_file_transcript(payload.as_str())
     }
 
-    pub(super) fn transcribe_file(path: &Path, locale: &str) -> Result<FileTranscript> {
+    pub(super) fn transcribe_file(
+        path: &Path,
+        locale: &str,
+        terms: &str,
+    ) -> Result<FileTranscript> {
         let audio_path = SRString::from(path.to_string_lossy().as_ref());
         let locale = SRString::from(locale);
-        let payload = unsafe { _apple_speech_transcribe_audio_file(&audio_path, &locale) };
+        let terms = SRString::from(terms);
+        let payload = unsafe { _apple_speech_transcribe_audio_file(&audio_path, &locale, &terms) };
         parse_file_transcript(payload.as_str())
     }
 
@@ -717,9 +740,10 @@ mod platform {
         })
     }
 
-    pub(super) fn live_start(locale: &str) -> Result<()> {
+    pub(super) fn live_start(locale: &str, terms: &str) -> Result<()> {
         let locale = SRString::from(locale);
-        let payload = unsafe { _apple_speech_live_start(&locale) };
+        let terms = SRString::from(terms);
+        let payload = unsafe { _apple_speech_live_start(&locale, &terms) };
         let result: StatusPayload = serde_json::from_str(payload.as_str())?;
 
         if result.running {
@@ -814,11 +838,15 @@ mod platform {
         Err(Error::UnsupportedPlatform)
     }
 
-    pub(super) fn transcribe_file(_path: &Path, _locale: &str) -> Result<FileTranscript> {
+    pub(super) fn transcribe_file(
+        _path: &Path,
+        _locale: &str,
+        _terms: &str,
+    ) -> Result<FileTranscript> {
         Err(Error::UnsupportedPlatform)
     }
 
-    pub(super) fn live_start(_locale: &str) -> Result<()> {
+    pub(super) fn live_start(_locale: &str, _terms: &str) -> Result<()> {
         Err(Error::UnsupportedPlatform)
     }
 

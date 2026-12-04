@@ -219,6 +219,7 @@ pub(in crate::batch) async fn run_apple_speech_batch(
                     .to_string(),
         })?;
         let file_path = params.file_path.clone();
+        let keywords = listen_params.keywords.clone();
         let started_at = Instant::now();
 
         tracing::info!(
@@ -234,7 +235,7 @@ pub(in crate::batch) async fn run_apple_speech_batch(
                 runtime: progress_runtime,
                 session_id,
             };
-            transcribe_apple_speech_file(&file_path, &locale, Some(&progress))
+            transcribe_apple_speech_file(&file_path, &locale, &keywords, Some(&progress))
         })
         .await
         .map_err(|e| crate::BatchFailure::DirectRequestFailed {
@@ -271,6 +272,7 @@ pub(in crate::batch) async fn run_apple_speech_batch(
 fn transcribe_apple_speech_file(
     file_path: &str,
     locale: &str,
+    keywords: &[String],
     progress: Option<&SoniqoProgressReporter>,
 ) -> std::result::Result<Vec<anlg_transcribe_speechanalyzer::FileTranscript>, String> {
     ensure_local_batch_running(progress)?;
@@ -290,7 +292,7 @@ fn transcribe_apple_speech_file(
     for (index, channel) in channels.into_iter().enumerate() {
         ensure_local_batch_running(progress)?;
         let transcript =
-            anlg_transcribe_speechanalyzer::transcribe_file(channel.file.path(), locale)
+            anlg_transcribe_speechanalyzer::transcribe_file(channel.file.path(), locale, keywords)
                 .map_err(|e| e.to_string())?;
         ensure_local_batch_running(progress)?;
         transcripts.push(transcript);
