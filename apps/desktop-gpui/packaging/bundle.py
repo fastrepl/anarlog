@@ -66,6 +66,9 @@ EXTERNAL_BIN = {
     ],
 }
 
+# Files the Tauri-built 1.4.x installer put in the install directory that GPUI no longer ships.
+TAURI_NSIS_LEFTOVER_FILES = ["CabinSketch-Regular.ttf", "CabinSketch-OFL.txt"]
+
 VERIFIED_BUNDLES = {
     "macos": ["app", "dmg"],
     "linux": ["deb", "appimage"],
@@ -1225,6 +1228,16 @@ def render_nsis_script(
         f"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{identifier}"
     )
     install_reg_key = f"Software\\{publisher}\\{product}"
+    # The Tauri-built 1.4.x app keyed its uninstall entry by product name, so upgrading it in place
+    # left a second entry behind. GPUI keeps the identifier key that every 2.x install already has.
+    tauri_uninstall_key = (
+        f"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{product}"
+    )
+    tauri_leftovers = [
+        f'    Delete "$INSTDIR\\{nsis_escape(name)}"'
+        for name in TAURI_NSIS_LEFTOVER_FILES
+        if not (stage_dir / name).exists()
+    ]
 
     icon_lines = []
     if icon_path is not None:
@@ -1301,6 +1314,13 @@ def render_nsis_script(
             f'  WriteRegStr HKCU "{nsis_escape(uninstall_key)}" "InstallLocation" "$INSTDIR"',
             f'  WriteRegStr HKCU "{nsis_escape(uninstall_key)}" "DisplayIcon" "$INSTDIR\\{nsis_escape(exe)}.exe,0"',
             f'  WriteRegStr HKCU "{nsis_escape(uninstall_key)}" "UninstallString" \'"$INSTDIR\\uninstall.exe"\'',
+            f'  ReadRegStr $R0 HKCU "{nsis_escape(tauri_uninstall_key)}" "InstallLocation"',
+            "  StrCmp $R0 '\"$INSTDIR\"' tauri_install_found",
+            '  StrCmp $R0 "$INSTDIR" tauri_install_found tauri_install_done',
+            "  tauri_install_found:",
+            f'    DeleteRegKey HKCU "{nsis_escape(tauri_uninstall_key)}"',
+            *tauri_leftovers,
+            "  tauri_install_done:",
             f'  CreateShortCut "$SMPROGRAMS\\{nsis_escape(product)}.lnk" "$INSTDIR\\{nsis_escape(exe)}.exe"',
             *scheme_install,
             '  StrCmp $RelaunchApp "1" 0 +2',
