@@ -1,5 +1,5 @@
 begin;
-select plan(51);
+select plan(54);
 
 select tests.create_supabase_user('enrollment_owner', 'enrollment-owner@example.com');
 select tests.create_supabase_user('enrollment_other', 'enrollment-other@example.com');
@@ -88,6 +88,20 @@ select ok(
   'Enrollment rows and RPCs are restricted to trusted service code'
 );
 
+select ok(
+  not has_function_privilege(
+    'authenticated',
+    'public.register_e2ee_device_enrollment(uuid, text, text, text, text)',
+    'EXECUTE'
+  )
+    and has_function_privilege(
+      'service_role',
+      'public.register_e2ee_device_enrollment(uuid, text, text, text, text)',
+      'EXECUTE'
+    ),
+  'The registration entry point for the previous API stays restricted to trusted service code'
+);
+
 select tests.authenticate_as_service_role();
 
 select is(
@@ -111,6 +125,17 @@ select ok(
     )
   ),
   'A client without explicit approval can still set up the first device'
+);
+
+select ok(
+  (
+    select requires_existing_key and not allowed
+    from public.register_e2ee_device_enrollment(
+      tests.get_supabase_uid('enrollment_owner'), 'device-0008', 'Old Mac',
+      rpad('L', 43, 'L'), null
+    )
+  ),
+  'The previous API can still set up the first device'
 );
 
 select is(
@@ -139,6 +164,22 @@ select ok(
       where device_fingerprint = 'device-0009'
     ),
   'A client without explicit approval must update to join an account with a recovery key'
+);
+
+select ok(
+  (
+    select not allowed and not requires_existing_key and request_id is null
+    from public.register_e2ee_device_enrollment(
+      tests.get_supabase_uid('enrollment_owner'), 'device-0008', 'Old Mac',
+      rpad('L', 43, 'L'), null
+    )
+  )
+    and not exists (
+      select 1
+      from public.e2ee_device_enrollment_requests
+      where device_fingerprint = 'device-0008'
+    ),
+  'The previous API registers no request for an account with a recovery key'
 );
 
 select throws_ok(
