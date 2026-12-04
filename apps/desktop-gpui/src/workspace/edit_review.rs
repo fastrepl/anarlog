@@ -18,7 +18,11 @@ use super::{
 };
 use crate::ui::a11y::Accessible;
 use crate::{
-    meeting::{ai_view::AiViewServices, model::failure, tools::Approvals},
+    meeting::{
+        ai_view::AiViewServices,
+        model::failure,
+        tools::{Approvals, EditTarget},
+    },
     ui::theme::{MEDIUM, Theme, monospace_font, radius, theme},
 };
 
@@ -99,10 +103,14 @@ pub fn decide(
     cx: &mut App,
 ) -> Task<Result<()>> {
     let approvals = approvals(cx);
+    let stored = approvals
+        .as_ref()
+        .and_then(|approvals| approvals.get(&id))
+        .is_none_or(|edit| edit.target != EditTarget::Changes);
     cx.spawn(async move |cx| {
-        if approved {
+        if stored && approved {
             proposals::apply(&runtime, id.clone()).await?;
-        } else {
+        } else if stored {
             proposals::decline(&runtime, id.clone()).await?;
         }
         if let Some(approvals) = approvals {
@@ -122,6 +130,7 @@ pub fn decide(
 struct Edit {
     session_id: Arc<str>,
     memo: bool,
+    changes: bool,
     target_id: Arc<str>,
     current: Arc<str>,
     proposed: Arc<str>,
@@ -132,6 +141,7 @@ impl Edit {
     fn from_proposal(proposal: Proposal) -> Option<Self> {
         (proposal.status.as_ref() == "pending").then(|| Self {
             memo: proposal.memo(),
+            changes: false,
             session_id: proposal.session_id,
             target_id: proposal.target_id,
             current: proposal.current,
@@ -164,10 +174,11 @@ impl EditReview {
         let pending = approvals(cx).and_then(|approvals| approvals.get(&id));
         let edit = pending.map(|edit| Edit {
             session_id: edit.session_id,
-            memo: edit.target == crate::meeting::tools::EditTarget::Memo,
+            memo: edit.target == EditTarget::Memo,
+            changes: edit.target == EditTarget::Changes,
             target_id: match edit.target {
-                crate::meeting::tools::EditTarget::Summary(id) => id,
-                crate::meeting::tools::EditTarget::Memo => "".into(),
+                EditTarget::Summary(id) => id,
+                EditTarget::Memo | EditTarget::Changes => "".into(),
             },
             current: edit.current,
             proposed: edit.proposed,
@@ -303,9 +314,17 @@ impl Render for EditReview {
                 centered(crate::i18n::t("This edit is no longer pending.", cx))
             };
         };
-        let name = if edit.memo { "memo.md" } else { "summary.md" };
+        let name = if edit.changes {
+            "changes.md"
+        } else if edit.memo {
+            "memo.md"
+        } else {
+            "summary.md"
+        };
         let untitled_session = crate::i18n::t("Untitled session", cx);
-        let subtitle = if edit.memo {
+        let subtitle = if edit.changes {
+            crate::i18n::t("Changes from chat", cx).to_owned()
+        } else if edit.memo {
             crate::i18n::t("Memo", cx).to_owned()
         } else {
             self.summary_title
@@ -313,7 +332,9 @@ impl Render for EditReview {
                 .unwrap_or_else(|| crate::i18n::t("Summary", cx).to_owned())
         };
         let decline_label = crate::i18n::t("Decline", cx);
-        let apply_label = if edit.memo {
+        let apply_label = if edit.changes {
+            crate::i18n::t("Apply changes", cx)
+        } else if edit.memo {
             crate::i18n::t("Apply to memo", cx)
         } else {
             crate::i18n::t("Apply to summary", cx)
