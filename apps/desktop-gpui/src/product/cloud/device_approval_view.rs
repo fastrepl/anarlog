@@ -50,8 +50,9 @@ struct Prompt {
 #[derive(Default)]
 pub struct DeviceApproval {
     prompt: Option<Prompt>,
-    /// Requests the user answered or put off in this session.
-    dismissed: HashSet<Arc<str>>,
+    /// Requests the user answered or put off in this session, by ID and commitment: a request
+    /// the new device restarted asks again.
+    dismissed: HashSet<(Arc<str>, Arc<str>)>,
     use_24_hour_time: bool,
     timezone: Option<Tz>,
 }
@@ -70,10 +71,11 @@ pub fn install(cx: &mut App) -> Entity<DeviceApproval> {
 /// Asks about the first request the user hasn't answered or put off in this session.
 pub fn ask(requests: Vec<DeviceRequest>, cx: &mut App) {
     update(cx, |this, cx| {
-        if let Some(request) = requests
-            .into_iter()
-            .find(|request| !this.dismissed.contains(&request.request_id))
-        {
+        if let Some(request) = requests.into_iter().find(|request| {
+            !this
+                .dismissed
+                .contains(&(request.request_id.clone(), request.commitment.clone()))
+        }) {
             this.open(request, cx);
         }
     });
@@ -116,7 +118,8 @@ impl DeviceApproval {
 
     fn close(&mut self, cx: &mut Context<Self>) {
         if let Some(prompt) = self.prompt.take() {
-            self.dismissed.insert(prompt.request.request_id);
+            self.dismissed
+                .insert((prompt.request.request_id, prompt.request.commitment));
         }
         cx.notify();
     }
