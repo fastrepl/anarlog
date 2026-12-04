@@ -58,6 +58,9 @@ fn provider_endpoint(base_url: &str) -> (Option<String>, Option<u16>) {
     (host, port)
 }
 
+/// Bounds the provider cost lookup, which runs before a response ends.
+const COST_LOOKUP_TIMEOUT: Duration = Duration::from_secs(3);
+
 /// Records a finished generation against the caller's daily budget, then reports it to analytics
 /// in the background.
 async fn settle(state: &AppState, spender: Option<&MeteredCompletion>, mut event: GenerationEvent) {
@@ -66,11 +69,15 @@ async fn settle(state: &AppState, spender: Option<&MeteredCompletion>, mut event
         return;
     }
     if event.total_cost.is_none() {
-        event.total_cost = state
-            .config
-            .provider
-            .fetch_cost(&state.client, &state.config.api_key, &event.generation_id)
-            .await;
+        let lookup = state.config.provider.fetch_cost(
+            &state.client,
+            &state.config.api_key,
+            &event.generation_id,
+        );
+        event.total_cost = tokio::time::timeout(COST_LOOKUP_TIMEOUT, lookup)
+            .await
+            .ok()
+            .flatten();
     }
     if let Some((ledger, spender)) = ledger {
         let cost = event
@@ -543,9 +550,18 @@ mod tests {
         body::Body,
         http::{Request, StatusCode},
     };
-    use tower::ServiceExt;
+    use std::sync::Arc;
 
-    use crate::{LlmAccount, LlmPlan, LlmProxyConfig, SELECTABLE_MODELS};
+    use tower::ServiceExt;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    use crate::limits::fallback_cost_usd;
+    use crate::provider::{
+        GenerationMetadata, OpenRouterProvider, Provider, ProviderError, StreamAccumulator,
+    };
+    use crate::types::ChatCompletionRequest;
+    use crate::{LlmAccount, LlmPlan, LlmProxyConfig, SELECTABLE_MODELS, SpendLedger};
 
     use super::{ModelsResponse, router};
 
@@ -584,5 +600,117 @@ mod tests {
             SELECTABLE_MODELS
         );
         let _typecheck: fn() -> Option<ModelsResponse> = || None;
+    }
+
+    struct StalledCostLookup(OpenRouterProvider);
+
+    impl Provider for StalledCostLookup {
+        fn name(&self) -> &str {
+            self.0.name()
+        }
+
+        fn base_url(&self) -> &str {
+            self.0.base_url()
+        }
+
+        fn build_request(
+            &self,
+            request: &ChatCompletionRequest,
+            models: Vec<String>,
+            stream: bool,
+        ) -> Result<serde_json::Value, ProviderError> {
+            self.0.build_request(request, models, stream)
+        }
+
+        fn parse_response(&self, body: &[u8]) -> Result<GenerationMetadata, ProviderError> {
+            self.0.parse_response(body)
+        }
+
+        fn parse_stream_chunk(&self, chunk: &[u8], accumulator: &mut StreamAccumulator) {
+            self.0.parse_stream_chunk(chunk, accumulator)
+        }
+
+        fn fetch_cost(
+            &self,
+            _client: &reqwest::Client,
+            _api_key: &str,
+            _generation_id: &str,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<f64>> + Send + '_>> {
+            Box::pin(std::future::pending())
+        }
+
+        fn additional_headers(&self) -> Vec<(String, String)> {
+            self.0.additional_headers()
+        }
+    }
+
+    #[tokio::test]
+    async fn stalled_cost_lookups_fall_back_to_the_token_estimate() {
+        let upstream = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": "gen-unpriced",
+                "model": "openai/gpt-4.1-nano",
+                "choices": [{
+                    "index": 0,
+                    "message": {"role": "assistant", "content": "ok"},
+                    "finish_reason": "stop"
+                }],
+                "usage": {"prompt_tokens": 1000, "completion_tokens": 100}
+            })))
+            .mount(&upstream)
+            .await;
+        let ledger = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/rest/v1/rpc/get_llm_spend_today"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(0.0))
+            .mount(&ledger)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/rest/v1/rpc/record_llm_spend"))
+            .respond_with(ResponseTemplate::new(204))
+            .mount(&ledger)
+            .await;
+        let config = LlmProxyConfig::new("test-key")
+            .with_provider(Arc::new(StalledCostLookup(OpenRouterProvider::new(
+                upstream.uri(),
+            ))))
+            .with_spend_ledger(SpendLedger::new(ledger.uri(), "service-role"));
+
+        let completion = router(config)
+            .layer(axum::Extension(LlmAccount {
+                user_id: "user-1".to_string(),
+                plan: LlmPlan::Paid,
+            }))
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/chat/completions")
+                    .header("Content-Type", "application/json")
+                    .body(Body::from(
+                        r#"{"messages":[{"role":"user","content":"hi"}]}"#,
+                    ))
+                    .unwrap(),
+            );
+        let response = tokio::time::timeout(std::time::Duration::from_secs(10), completion)
+            .await
+            .expect("a stalled cost lookup held the completion")
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+
+        let recorded = ledger
+            .received_requests()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|request| request.url.path() == "/rest/v1/rpc/record_llm_spend")
+            .expect("spend was not recorded");
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&recorded.body).unwrap(),
+            serde_json::json!({
+                "p_user_id": "user-1",
+                "p_cost_usd": fallback_cost_usd(1000, 100)
+            })
+        );
     }
 }
