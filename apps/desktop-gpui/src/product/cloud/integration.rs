@@ -1,9 +1,12 @@
-use std::sync::Arc;
+use std::{
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::{Duration, Instant},
+};
 
 use anlg_calendar::CalendarProviderType;
-use desktop_runtime::{CancellationToken, Result, ServiceError};
+use desktop_runtime::{CancellationToken, Result, ServiceError, deeplink::IntegrationCallback};
 use futures::future::BoxFuture;
-use reqwest::Method;
+use reqwest::{Method, Url};
 use serde_json::json;
 
 use super::{CloudServices, auth::SecureAuthProvider, transport::failure};
@@ -12,6 +15,45 @@ use crate::{
     product::local::calendar::{AccessToken, CalendarAuth},
     workspace::automation_runner::AutomationClient,
 };
+
+/// Integration pages this app opened in the browser, by the `state` each page returns on its
+/// callback. Kept in memory only: a callback after a restart is not honoured.
+static PENDING_FLOWS: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
+/// Long enough to sign in on the web and finish the provider's consent.
+const FLOW_MAX_AGE: Duration = Duration::from_secs(15 * 60);
+
+fn pending_flows() -> MutexGuard<'static, Vec<(String, Instant)>> {
+    let mut flows = PENDING_FLOWS.lock().unwrap_or_else(PoisonError::into_inner);
+    flows.retain(|(_, started)| started.elapsed() < FLOW_MAX_AGE);
+    flows
+}
+
+pub(crate) fn begin_integration_flow() -> String {
+    let state = crate::meeting::subscription::random_url_token(32);
+    pending_flows().push((state.clone(), Instant::now()));
+    state
+}
+
+/// Whether `callback` answers an integration page this app opened. Each state is honoured once;
+/// a callback without one, or with an unknown or expired one, is not.
+pub fn accept_integration_callback(callback: &IntegrationCallback) -> bool {
+    let Some(state) = callback.state.as_deref() else {
+        return false;
+    };
+    let mut flows = pending_flows();
+    let Some(index) = flows.iter().position(|(pending, _)| pending == state) else {
+        return false;
+    };
+    flows.swap_remove(index);
+    true
+}
+
+/// Names the desktop account the page must be signed in to and the state its callback returns.
+fn bind_integration_page(url: &mut Url, account: &str) {
+    url.query_pairs_mut()
+        .append_pair("account_id", account)
+        .append_pair("state", &begin_integration_flow());
+}
 
 impl CloudServices {
     pub fn provider_access(&self) -> BoxFuture<'static, Result<CloudAccess>> {
@@ -111,13 +153,15 @@ impl CloudServices {
         })
     }
 
+    /// Checks the account may connect `integration` and resolves whether a reconnect falls back
+    /// to a fresh connect. The web page mints its own session for the account signed in there.
     async fn create_integration_session(
         &self,
         account: &str,
         integration: &str,
         action: &'static str,
         connection: Option<&str>,
-    ) -> Result<(String, &'static str)> {
+    ) -> Result<&'static str> {
         let payload = json!({
             "integration_id": integration,
             "mode": action,
@@ -142,22 +186,17 @@ impl CloudServices {
                 }
             }
             let value = super::transport::Transport::checked_reason(response)?;
-            let token = value["token"]
-                .as_str()
-                .filter(|token| !token.is_empty())
-                .ok_or_else(|| failure("Integration handoff is missing"))?
-                .to_owned();
-            let effective_action = match value["mode"].as_str() {
+            return Ok(match value["mode"].as_str() {
                 Some("connect") => "connect",
                 Some("reconnect") => "reconnect",
                 _ => action,
-            };
-            return Ok((token, effective_action));
+            });
         }
     }
 
-    /// Opens the web integration page like shipping's `openIntegrationUrl`: connect and
-    /// reconnect hand over a Nango session; disconnect confirms on the page itself.
+    /// Opens the web integration page like shipping's `openIntegrationUrl`. The page works for
+    /// the account signed in on the web, which must be this app's account, and returns `state`
+    /// on its callback.
     pub fn open_integration(
         &self,
         integration: String,
@@ -173,14 +212,12 @@ impl CloudServices {
                 .runtime
                 .clone()
                 .service(move |_| async move {
-                    let (effective_action, effective_connection, session_token) = if action
-                        != "disconnect"
-                    {
-                        let account = this
-                            .identity()
-                            .account_id
-                            .ok_or_else(|| failure("Sign in to continue"))?;
-                        let (token, effective_action) = this
+                    let account = this
+                        .identity()
+                        .account_id
+                        .ok_or_else(|| failure("Sign in to continue"))?;
+                    let (effective_action, effective_connection) = if action != "disconnect" {
+                        let effective_action = this
                             .create_integration_session(
                                 &account,
                                 &integration,
@@ -223,9 +260,9 @@ impl CloudServices {
                         } else {
                             connection
                         };
-                        (effective_action, effective_connection, Some(token))
+                        (effective_action, effective_connection)
                     } else {
-                        (action, connection, None)
+                        (action, connection)
                     };
                     let mut url = this
                         .core
@@ -243,14 +280,7 @@ impl CloudServices {
                         url.query_pairs_mut()
                             .append_pair("connection_id", connection);
                     }
-                    if let Some(token) = session_token {
-                        url.query_pairs_mut().append_pair("handoff", "nango");
-                        url.set_fragment(Some(
-                            &url::form_urlencoded::Serializer::new(String::new())
-                                .append_pair("session_token", &token)
-                                .finish(),
-                        ));
-                    }
+                    bind_integration_page(&mut url, &account);
                     Ok(url)
                 })?
                 .receive()
@@ -327,8 +357,7 @@ impl CloudServices {
                 }
                 return Ok(());
             }
-            let (token, _) = this
-                .create_integration_session(&account, integration, "connect", None)
+            this.create_integration_session(&account, integration, "connect", None)
                 .await?;
             let mut url = this
                 .core
@@ -338,13 +367,8 @@ impl CloudServices {
                 .web_flow("/app/integration")?;
             url.query_pairs_mut()
                 .append_pair("integration_id", integration)
-                .append_pair("action", "connect")
-                .append_pair("handoff", "nango");
-            url.set_fragment(Some(
-                &url::form_urlencoded::Serializer::new(String::new())
-                    .append_pair("session_token", &token)
-                    .finish(),
-            ));
+                .append_pair("action", "connect");
+            bind_integration_page(&mut url, &account);
             if cancel.is_cancelled() {
                 return Err(ServiceError::Cancelled);
             }

@@ -8,6 +8,9 @@ pub mod cloud_api;
 pub mod enterprise_capture;
 pub mod host;
 mod integration;
+pub use integration::accept_integration_callback;
+#[cfg(test)]
+pub(crate) use integration::begin_integration_flow;
 mod management;
 mod panels;
 pub mod shared_attachments;

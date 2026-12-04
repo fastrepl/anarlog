@@ -95,6 +95,7 @@ jobs:
       - run: cargo test -p transcribe-proxy --lib
       - run: cargo test --locked -p transcribe-proxy --test proxy_replay_mock
       - run: cargo test --locked -p api
+      - run: cargo test --locked -p llm-proxy
       - run: python3 .github/scripts/test_verify_cloudsync_e2ee.py
       - run: python3 .github/scripts/test_verify_api_continuity.py
       - run: python3 .github/scripts/test_deploy_api_drain.py

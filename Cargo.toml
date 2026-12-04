@@ -202,6 +202,7 @@ dotenvy = "0.15.7"
 envy = "0.4"
 gethostname = "1.1.0"
 governor = "0.10.4"
+hickory-resolver = "0.26"
 http = "1"
 image = { version = "0.25.10", default-features = false, features = ["webp"] }
 indexmap = "2"

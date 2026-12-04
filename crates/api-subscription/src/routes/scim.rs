@@ -263,3 +263,89 @@ async fn replace_user(
         Err(response) => response,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use anlg_api_env::{LoopsEnv, StripeEnv, SupabaseEnv};
+    use axum::{
+        body::{Body, to_bytes},
+        http::{Method, Request, StatusCode},
+    };
+    use serde_json::{Value, json};
+    use tower::ServiceExt;
+    use wiremock::{
+        Mock, MockServer, ResponseTemplate,
+        matchers::{method, path},
+    };
+
+    use crate::{SubscriptionConfig, scim_router};
+
+    const TOKEN: &str = "scim-token-0123456789abcdef0123456789";
+
+    async fn provision(postgrest: ResponseTemplate) -> (StatusCode, Value) {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/rest/v1/rpc/scim_apply_user"))
+            .respond_with(postgrest)
+            .expect(1)
+            .mount(&server)
+            .await;
+        let app = scim_router(SubscriptionConfig::new(
+            &SupabaseEnv {
+                supabase_url: server.uri(),
+                supabase_anon_key: "anon-key".to_string(),
+                supabase_service_role_key: "service-role-key".to_string(),
+            },
+            &StripeEnv {
+                stripe_secret_key: "sk_test_fake".to_string(),
+                stripe_monthly_price_id: "price_monthly".to_string(),
+                stripe_yearly_price_id: "price_yearly".to_string(),
+            },
+            &LoopsEnv {
+                loops_key: "loops-key".to_string(),
+            },
+        ));
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/Users")
+                    .header("authorization", format!("Bearer {TOKEN}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({"userName": "someone@elsewhere.example", "active": true})
+                            .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        (status, serde_json::from_slice(&body).unwrap())
+    }
+
+    #[tokio::test]
+    async fn users_outside_the_directory_get_scim_not_found() {
+        // PostgREST reports the function's P0002 as a 500.
+        let (status, body) = provision(ResponseTemplate::new(500).set_body_json(json!({
+            "code": "P0002",
+            "message": "scim user not found",
+        })))
+        .await;
+
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(body["detail"], "user not found");
+    }
+
+    #[tokio::test]
+    async fn rejected_tokens_get_scim_unauthorized() {
+        let (status, _) = provision(ResponseTemplate::new(403).set_body_json(json!({
+            "code": "42501",
+            "message": "invalid scim token",
+        })))
+        .await;
+
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+}
