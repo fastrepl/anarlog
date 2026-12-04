@@ -39,9 +39,11 @@ pub enum Dialog {
         days: i64,
     },
     Ended,
-    /// Where the account's meetings are processed; it has no close button.
+    /// Where the account's meetings are processed; it has no close button. `device` offers
+    /// this computer as the second choice.
     Processing {
         account: std::sync::Arc<str>,
+        device: bool,
     },
 }
 
@@ -203,14 +205,17 @@ impl TrialDialogs {
         if self.open.is_some() {
             return;
         }
-        if let Some(asked) = cx
+        if let Some(question) = cx
             .try_global::<processing::Ask>()
             .and_then(|ask| ask.0.clone())
             && account::current(cx)
                 .user
-                .is_some_and(|user| user.id == asked)
+                .is_some_and(|user| user.id == question.account)
         {
-            self.open = Some(Dialog::Processing { account: asked });
+            self.open = Some(Dialog::Processing {
+                account: question.account,
+                device: question.device,
+            });
             cx.notify();
             return;
         }
@@ -305,7 +310,7 @@ impl TrialDialogs {
     /// Saves the answer; only Anarlog Cloud (US) then saves the paid defaults, and the other
     /// choice opens the provider settings instead.
     fn choose(&mut self, region: ProcessingRegion, cx: &mut Context<Self>) {
-        let Some(Dialog::Processing { account }) = self.open.clone() else {
+        let Some(Dialog::Processing { account, .. }) = self.open.clone() else {
             return;
         };
         cx.set_global(processing::Ask(None));
@@ -583,8 +588,8 @@ impl Render for TrialDialogs {
         });
         let processing = matches!(dialog, Dialog::Processing { .. });
         let footer = match dialog {
-            Dialog::Processing { .. } => {
-                let (second, id, title, description) = if processing::DEVICE_AVAILABLE {
+            Dialog::Processing { device, .. } => {
+                let (second, id, title, description) = if device {
                     (
                         ProcessingRegion::Device,
                         "processing-device",

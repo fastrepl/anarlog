@@ -74,8 +74,9 @@ pub fn configure(
     match job {
         Ok(reply) => cx
             .spawn(async move |cx| match reply.receive().await {
-                Ok(Paid::Ask) => {
-                    cx.update(|cx| cx.set_global(super::processing::Ask(Some(account))));
+                Ok(Paid::Ask { device }) => {
+                    let question = super::processing::Question { account, device };
+                    cx.update(|cx| cx.set_global(super::processing::Ask(Some(question))));
                 }
                 Ok(Paid::Done) => {}
                 Err(error) => tracing::warn!(%error, "paid AI defaults were not saved"),
@@ -95,7 +96,11 @@ const PAID_KEYS: [&str; 4] = [
 
 enum Paid {
     Done,
-    Ask,
+    /// `device` is false when managed settings lock a provider, so this computer cannot take
+    /// over processing.
+    Ask {
+        device: bool,
+    },
 }
 
 /// Only an account whose region is (or pins as) Anarlog Cloud (US) gets the defaults.
@@ -104,8 +109,8 @@ async fn configure_paid(
     account: &str,
     os_in_eu: bool,
 ) -> Result<Paid> {
-    use super::processing::{ProcessingRegion, pin};
-    let statements = paid_defaults(services).await?;
+    use super::processing::{DEVICE_AVAILABLE, ProcessingRegion, pin};
+    let (statements, locked) = paid_defaults(services).await?;
     if statements.is_empty() {
         return Ok(Paid::Done);
     }
@@ -116,7 +121,11 @@ async fn configure_paid(
     };
     match pin(&services.runtime, account, default).await? {
         Some(ProcessingRegion::Us) => {}
-        Some(ProcessingRegion::Pending) => return Ok(Paid::Ask),
+        Some(ProcessingRegion::Pending) => {
+            return Ok(Paid::Ask {
+                device: DEVICE_AVAILABLE && !locked,
+            });
+        }
         _ => return Ok(Paid::Done),
     }
     services
@@ -138,7 +147,8 @@ async fn configure_paid(
 /// Each applies only while its setting still holds the value read here, so a choice saved in
 /// between wins and the whole fallback rolls back. A kind with a setting locked by
 /// `managed_settings.json` keeps the managed choice.
-async fn paid_defaults(services: &ProviderServices) -> Result<Vec<TransactionStatement>> {
+/// Also returns whether managed settings lock either kind.
+async fn paid_defaults(services: &ProviderServices) -> Result<(Vec<TransactionStatement>, bool)> {
     // Read before deciding: a save landing after this read fails the comparison below.
     let (stored, managed) = services
         .runtime
@@ -190,12 +200,15 @@ async fn paid_defaults(services: &ProviderServices) -> Result<Vec<TransactionSta
             ("current_llm_model", "Auto"),
         ]);
     }
-    Ok(values
-        .into_iter()
-        .map(|(key, value)| {
-            compare_and_set(key, &json!(value), stored.get(key).map(String::as_str))
-        })
-        .collect())
+    Ok((
+        values
+            .into_iter()
+            .map(|(key, value)| {
+                compare_and_set(key, &json!(value), stored.get(key).map(String::as_str))
+            })
+            .collect(),
+        !unmanaged("stt") || !unmanaged("llm"),
+    ))
 }
 
 /// Writes `key` only while it still holds `original` (`None`: absent), else affects no row,
@@ -4909,26 +4922,64 @@ mod tests {
     /// FAS-78: an EU account turning paid was switched to Anarlog Cloud (US) without being
     /// asked. It now waits for its processing choice, and only Anarlog Cloud (US) saves the
     /// hosted models.
-    #[gpui::test]
-    fn an_eu_account_is_asked_before_paid_defaults_switch_it_to_anarlog_cloud(
-        cx: &mut TestAppContext,
-    ) {
-        use super::super::processing::{Ask, ProcessingRegion, choose};
-        let fixture = fixture(cx);
-        let services = fixture.services.clone();
-        let _watch = cx.update(|cx| configure_when_paid(services, true, cx));
-        set_paid(cx);
-        let asked = |cx: &mut TestAppContext| {
-            cx.read(|cx| cx.try_global::<Ask>().and_then(|ask| ask.0.clone()))
+    /// The processing question the paid check asks, once its runtime job lands.
+    fn asked(cx: &mut TestAppContext) -> Option<super::super::processing::Question> {
+        let read = |cx: &mut TestAppContext| {
+            cx.read(|cx| {
+                cx.try_global::<super::super::processing::Ask>()
+                    .and_then(|ask| ask.0.clone())
+            })
         };
         for _ in 0..400 {
             cx.run_until_parked();
-            if asked(cx).is_some() {
+            if read(cx).is_some() {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        assert_eq!(asked(cx).as_deref(), Some("user"));
+        read(cx)
+    }
+
+    /// Locks `key` to `value_json` the way managed_settings.json does.
+    fn lock(fixture: &Fixture, key: &'static str, value_json: &'static str) {
+        futures::executor::block_on(
+            fixture
+                .runtime
+                .submit(move |services| async move {
+                    for table in ["app_settings", "managed_app_settings"] {
+                        services
+                            .executor
+                            .execute(
+                                format!("INSERT INTO {table} (id, value_json) VALUES (?1, ?2)"),
+                                vec![json!(key), json!(value_json)],
+                            )
+                            .await
+                            .map_err(failure)?;
+                    }
+                    Ok(())
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+    }
+
+    #[gpui::test]
+    fn an_eu_account_is_asked_before_paid_defaults_switch_it_to_anarlog_cloud(
+        cx: &mut TestAppContext,
+    ) {
+        use super::super::processing::{DEVICE_AVAILABLE, ProcessingRegion, Question, choose};
+        let fixture = fixture(cx);
+        let services = fixture.services.clone();
+        let _watch = cx.update(|cx| configure_when_paid(services, true, cx));
+        set_paid(cx);
+        assert_eq!(
+            asked(cx),
+            Some(Question {
+                account: "user".into(),
+                device: DEVICE_AVAILABLE,
+            })
+        );
         assert_eq!(fixture.setting("current_stt_provider"), None);
         assert_eq!(fixture.setting("current_llm_provider"), None);
 
@@ -4953,37 +5004,26 @@ mod tests {
         fixture.shutdown();
     }
 
+    /// With transcription locked to a cloud provider, "This device" would not keep meetings on
+    /// this computer, so the EU choice offers the user's own provider instead.
+    #[gpui::test]
+    fn a_locked_provider_keeps_this_device_out_of_the_eu_choice(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        lock(&fixture, "current_stt_provider", "\"deepgram\"");
+        let services = fixture.services.clone();
+        let _watch = cx.update(|cx| configure_when_paid(services, true, cx));
+        set_paid(cx);
+        assert_eq!(asked(cx).map(|question| question.device), Some(false));
+        fixture.shutdown();
+    }
+
     /// A language model locked by managed_settings.json failed the whole paid-defaults
     /// transaction, so a missing transcription provider was never saved either. The managed
     /// kind now keeps its value and the other one still gets Anarlog's hosted model.
     #[gpui::test]
     fn paid_defaults_leave_managed_provider_settings_alone(cx: &mut TestAppContext) {
         let fixture = fixture(cx);
-        futures::executor::block_on(
-            fixture
-                .runtime
-                .submit(|services| async move {
-                    services
-                        .executor
-                        .execute(
-                            "INSERT INTO app_settings (id, value_json) VALUES ('current_llm_provider', '\"\"')".into(),
-                            vec![],
-                        )
-                        .await
-                        .map_err(failure)?;
-                    services
-                        .executor
-                        .execute(
-                            "INSERT INTO managed_app_settings (id, value_json) VALUES ('current_llm_provider', '\"\"')".into(),
-                            vec![],
-                        )
-                        .await
-                        .map_err(failure)
-                })
-                .unwrap()
-                .receive(),
-        )
-        .unwrap();
+        lock(&fixture, "current_llm_provider", "\"\"");
         let services = fixture.services.clone();
         futures::executor::block_on(
             fixture
@@ -5004,7 +5044,7 @@ mod tests {
         let fixture = fixture(cx);
         let services = fixture.services.clone();
         // Decided with nothing saved, so both kinds would get Anarlog.
-        let statements = futures::executor::block_on(
+        let (statements, _) = futures::executor::block_on(
             fixture
                 .runtime
                 .service(move |_| async move { paid_defaults(&services).await })

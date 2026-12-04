@@ -122,13 +122,20 @@ impl ProcessingRegion {
     }
 }
 
-/// Whether the second choice is this device: on-device transcription and summaries need
-/// Apple Silicon. Elsewhere it is the user's own provider.
+/// Whether this computer can run transcription and summaries itself: on-device models need
+/// Apple Silicon.
 pub const DEVICE_AVAILABLE: bool = cfg!(all(target_os = "macos", target_arch = "aarch64"));
 
-/// The account waiting for its processing choice.
+/// An account waiting for its processing choice. `device` offers this computer as the second
+/// choice; without it, the second choice is the user's own provider.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Question {
+    pub account: Arc<str>,
+    pub device: bool,
+}
+
 #[derive(Clone, Default)]
-pub struct Ask(pub Option<Arc<str>>);
+pub struct Ask(pub Option<Question>);
 
 impl gpui::Global for Ask {}
 
