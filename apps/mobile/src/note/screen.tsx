@@ -113,6 +113,7 @@ export function NoteScreen({
     mode: NoteAutoListenMode = "prompt",
     releaseCaptureIfUnstarted = false,
   ): Promise<boolean> => {
+    if (locked && releaseCaptureIfUnstarted) endMobileCapture(id);
     if (locked || !mountedRef.current || listeningRequestRef.current)
       return false;
     listeningRequestRef.current = true;

@@ -38,6 +38,10 @@ export function QuickActionLifecycle({
         await stopMobileCapture();
         return;
       }
+      if (lockedRef.current) {
+        Alert.alert("Recording requires Anarlog Pro");
+        return;
+      }
 
       const sessionId = await createSession({
         entryPoint: "start_listening",
