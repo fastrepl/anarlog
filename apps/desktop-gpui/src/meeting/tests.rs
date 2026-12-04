@@ -7039,20 +7039,16 @@ async fn eu_accounts_send_hosted_ai_to_the_eu_deployment() {
         urls
     };
 
-    assert_eq!(
-        base_urls(&services).await,
-        ["https://api.example/stt", "https://api.example/llm"]
-    );
+    let us = ["https://api.example/stt", "https://api.example/llm"];
+    let eu = ["https://api.eu.example/stt", "https://api.eu.example/llm"];
+    assert_eq!(base_urls(&services).await, us);
     for (region, expected) in [
-        ("us", ["https://api.example/stt", "https://api.example/llm"]),
-        (
-            "pending",
-            ["https://api.example/stt", "https://api.example/llm"],
-        ),
-        (
-            "eu",
-            ["https://api.eu.example/stt", "https://api.eu.example/llm"],
-        ),
+        ("us", us),
+        ("eu", eu),
+        ("pending", eu),
+        ("device", eu),
+        ("own_provider", eu),
+        ("a-future-region", us),
     ] {
         fixture
             .setting("processing_region:fixture-owner", json!(region))
@@ -7060,14 +7056,17 @@ async fn eu_accounts_send_hosted_ai_to_the_eu_deployment() {
         assert_eq!(base_urls(&services).await, expected, "{region}");
     }
 
-    let eu = wiremock::MockServer::start().await;
+    fixture
+        .setting("processing_region:fixture-owner", json!("eu"))
+        .await;
+    let server = wiremock::MockServer::start().await;
     wiremock::Mock::given(wiremock::matchers::method("POST"))
         .and(wiremock::matchers::path("/research/search"))
         .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(json!({"results": []})))
         .expect(1)
-        .mount(&eu)
+        .mount(&server)
         .await;
-    services.eu_api_url = eu.uri();
+    services.eu_api_url = server.uri();
     let web = super::tools::WebAccess {
         providers: services.clone(),
     };

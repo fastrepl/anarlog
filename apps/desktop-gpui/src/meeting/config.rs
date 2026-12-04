@@ -151,13 +151,20 @@ pub async fn preferences(runtime: &RuntimeHandle) -> Result<Preferences> {
 }
 
 impl ProviderServices {
-    /// Anarlog's API for the account's processing region. A failed read fails the request
-    /// rather than sending an EU account's audio to the US deployment.
+    /// Anarlog's API for the account's processing region. Only EU accounts store a region other
+    /// than `us`, so all of them use the EU deployment unless they chose Anarlog Cloud (US); a
+    /// missing or unknown region keeps the US one. A failed read fails the request rather than
+    /// sending an EU account's audio to the US deployment.
     pub async fn hosted_api_url(&self, account: &str) -> Result<&str> {
         use crate::product::processing::{ProcessingRegion, stored};
         Ok(match stored(&self.runtime, account).await? {
-            Some(ProcessingRegion::Eu) => &self.eu_api_url,
-            _ => &self.api_url,
+            Some(
+                ProcessingRegion::Eu
+                | ProcessingRegion::Pending
+                | ProcessingRegion::Device
+                | ProcessingRegion::OwnProvider,
+            ) => &self.eu_api_url,
+            Some(ProcessingRegion::Us) | None => &self.api_url,
         })
     }
 
