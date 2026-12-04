@@ -73,7 +73,7 @@ jobs:
           VITE_API_URL: https://api.anarlog.so
           VITE_APP_VERSION: ${{ needs.compute-version.outputs.version }}
       - id: infisical
-        uses: ./.github/actions/infisical_oidc_login
+        uses: $/.github/actions/infisical_oidc_login
         with:
           identity-id: d780b592-9968-4105-b7a3-669892f26576
       - run: |

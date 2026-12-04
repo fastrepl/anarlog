@@ -34,7 +34,7 @@ jobs:
           platform: linux
       - uses: ./.github/actions/infisical_install
       - id: infisical
-        uses: ./.github/actions/infisical_oidc_login
+        uses: $/.github/actions/infisical_oidc_login
         with:
           identity-id: ${{ vars.INFISICAL_CI_DEV_IDENTITY_ID }}
       - name: Test Pro live and batch transcription
@@ -64,7 +64,7 @@ jobs:
           platform: linux
       - uses: ./.github/actions/infisical_install
       - id: infisical
-        uses: ./.github/actions/infisical_oidc_login
+        uses: $/.github/actions/infisical_oidc_login
         with:
           identity-id: ${{ vars.INFISICAL_CI_DEV_IDENTITY_ID }}
       - name: Test Pro streaming and non-streaming intelligence
