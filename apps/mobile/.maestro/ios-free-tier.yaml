@@ -54,6 +54,11 @@ tags:
 - takeScreenshot: free-transcription-provider
 # The Pro purchase page redirects to Account on iOS.
 - openLink: anarlog-dev://settings/pro
+# iOS asks before an outside link opens the app.
+- extendedWaitUntil:
+    visible: Open in “Anarlog Dev”\?
+    timeout: 10000
+- tapOn: Open
 - extendedWaitUntil:
     visible: Notes and recording are free\..*
     timeout: 10000
