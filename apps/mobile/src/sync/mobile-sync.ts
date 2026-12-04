@@ -26,8 +26,11 @@ import {
 import { claimReplicaIdentity } from "@/sync/identity";
 
 const keychainOptions: SecureStore.SecureStoreOptions = {
+  keychainService: "so.anarlog.mobile.cloudsync.device",
+  keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
+};
+const legacyKeychainOptions: SecureStore.SecureStoreOptions = {
   keychainService: "so.anarlog.mobile.cloudsync",
-  keychainAccessible: SecureStore.WHEN_UNLOCKED,
 };
 const deviceFingerprintKey = "anarlog.sync.device-fingerprint";
 const accountIdPattern = /^[A-Za-z0-9_-]{1,128}$/;
@@ -47,42 +50,46 @@ function enrollmentKeyStorageKey(accountUserId: string): string {
   return `anarlog.sync.enrollment.${accountUserId}`;
 }
 
-async function getDeviceFingerprint(): Promise<string> {
-  const stored = await SecureStore.getItemAsync(
-    deviceFingerprintKey,
-    keychainOptions,
+async function readSecret(key: string): Promise<string | null> {
+  const value = await SecureStore.getItemAsync(key, keychainOptions);
+  if (value !== null) return value;
+  const legacyValue = await SecureStore.getItemAsync(
+    key,
+    legacyKeychainOptions,
   );
+  if (legacyValue !== null) await saveSecret(key, legacyValue);
+  return legacyValue;
+}
+
+async function saveSecret(key: string, value: string): Promise<void> {
+  await SecureStore.setItemAsync(key, value, keychainOptions);
+  await SecureStore.deleteItemAsync(key, legacyKeychainOptions);
+}
+
+async function deleteSecret(key: string): Promise<void> {
+  await SecureStore.deleteItemAsync(key, keychainOptions);
+  await SecureStore.deleteItemAsync(key, legacyKeychainOptions);
+}
+
+async function getDeviceFingerprint(): Promise<string> {
+  const stored = await readSecret(deviceFingerprintKey);
   if (stored && fingerprintPattern.test(stored)) {
     return stored;
   }
 
   const fingerprint = Crypto.randomUUID();
-  await SecureStore.setItemAsync(
-    deviceFingerprintKey,
-    fingerprint,
-    keychainOptions,
-  );
+  await saveSecret(deviceFingerprintKey, fingerprint);
   return fingerprint;
 }
 
 const controller = new MobileSyncController({
   readRecoveryKey: async (accountUserId) =>
-    await SecureStore.getItemAsync(
-      recoveryKeyStorageKey(accountUserId),
-      keychainOptions,
-    ),
+    await readSecret(recoveryKeyStorageKey(accountUserId)),
   saveRecoveryKey: async (accountUserId, recoveryKey) => {
-    await SecureStore.setItemAsync(
-      recoveryKeyStorageKey(accountUserId),
-      recoveryKey,
-      keychainOptions,
-    );
+    await saveSecret(recoveryKeyStorageKey(accountUserId), recoveryKey);
   },
   deleteRecoveryKey: async (accountUserId) => {
-    await SecureStore.deleteItemAsync(
-      recoveryKeyStorageKey(accountUserId),
-      keychainOptions,
-    );
+    await deleteSecret(recoveryKeyStorageKey(accountUserId));
   },
   generateRecoveryKey: generateE2eeRecoveryKey,
   inspectRecoveryKey: inspectE2eeRecoveryKey,
@@ -99,10 +106,10 @@ const controller = new MobileSyncController({
   }),
   enrollDevice: async (session, device) => {
     const storageKey = enrollmentKeyStorageKey(session.accountUserId);
-    let keyCode = await SecureStore.getItemAsync(storageKey, keychainOptions);
+    let keyCode = await readSecret(storageKey);
     if (!keyCode) {
       keyCode = generateE2eeDeviceEnrollmentKey();
-      await SecureStore.setItemAsync(storageKey, keyCode, keychainOptions);
+      await saveSecret(storageKey, keyCode);
     }
     const publicKey = inspectE2eeDeviceEnrollmentKey(keyCode);
     let enrollment: Awaited<ReturnType<typeof requestDeviceEnrollment>>;
@@ -142,12 +149,14 @@ const controller = new MobileSyncController({
           requestId: enrollment.requestId,
           publicKey,
           fingerprint: device.fingerprint,
-        }).catch((error) => {
-          captureOperationalError(error, {
-            operation: "mobile_sync_enrollment_consume",
-            level: "warning",
+        })
+          .then(() => deleteSecret(storageKey))
+          .catch((error) => {
+            captureOperationalError(error, {
+              operation: "mobile_sync_enrollment_consume",
+              level: "warning",
+            });
           });
-        });
       },
     };
   },
@@ -160,9 +169,8 @@ const controller = new MobileSyncController({
       device,
     }),
   shareEnrollments: async (session, signal) => {
-    const recoveryKey = await SecureStore.getItemAsync(
+    const recoveryKey = await readSecret(
       recoveryKeyStorageKey(session.accountUserId),
-      keychainOptions,
     );
     if (!recoveryKey || signal.aborted) return;
     await shareDeviceEnrollments({
