@@ -17,15 +17,13 @@ export function usesHeadlessOAuth(integrationId: string) {
 }
 
 export function isConnectSessionFailed({
-  handedOffToken,
   isError,
   token,
 }: {
-  handedOffToken?: string;
   isError: boolean;
   token?: string;
 }) {
-  return !handedOffToken && isError && !token;
+  return isError && !token;
 }
 
 export function resolveConnectSessionRequest({

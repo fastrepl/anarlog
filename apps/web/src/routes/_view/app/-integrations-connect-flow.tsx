@@ -28,9 +28,13 @@ import {
   integrationIcon,
   IntegrationPageLayout,
 } from "./-integration-ui";
-import { getIntegrationDisplay, Route } from "./integration";
+import { getIntegrationDisplay, Route, useSwitchAccount } from "./integration";
 
-export function ConnectFlow({ sessionToken }: { sessionToken?: string } = {}) {
+export function ConnectFlow({
+  account,
+}: {
+  account: { id: string; email: string };
+}) {
   const search = Route.useSearch();
   const navigate = useNavigate();
   const { track } = useAnalytics();
@@ -51,10 +55,12 @@ export function ConnectFlow({ sessionToken }: { sessionToken?: string } = {}) {
   const [connectionError, setConnectionError] = useState<string | null>(null);
 
   const display = getIntegrationDisplay(search.integration_id);
+  const switchAccount = useSwitchAccount();
 
   const sessionQuery = useQuery({
     queryKey: [
       "nango-connect-session",
+      account.id,
       search.integration_id,
       search.action,
       search.connection_id ?? "",
@@ -84,7 +90,6 @@ export function ConnectFlow({ sessionToken }: { sessionToken?: string } = {}) {
       }
       return data;
     },
-    enabled: !sessionToken,
     staleTime: Infinity,
     refetchOnWindowFocus: false,
     retry: 1,
@@ -93,14 +98,12 @@ export function ConnectFlow({ sessionToken }: { sessionToken?: string } = {}) {
   const effectiveMode =
     sessionQuery.data?.mode === "connect" ? "connect" : search.action;
 
-  const connectSessionToken = sessionToken ?? sessionQuery.data?.token;
+  const connectSessionToken = sessionQuery.data?.token;
   const sessionFailed = isConnectSessionFailed({
-    handedOffToken: sessionToken,
     isError: sessionQuery.isError,
-    token: sessionQuery.data?.token,
+    token: connectSessionToken,
   });
-  const sessionLoading =
-    !sessionToken && (sessionQuery.isPending || sessionQuery.isFetching);
+  const sessionLoading = sessionQuery.isPending || sessionQuery.isFetching;
   const reportedSessionErrorCountRef = useRef(0);
 
   const updateStatus = (
@@ -163,9 +166,7 @@ export function ConnectFlow({ sessionToken }: { sessionToken?: string } = {}) {
       failure_stage: "authorization",
       error_type: errorType,
     });
-    if (!sessionToken) {
-      void sessionQuery.refetch();
-    }
+    void sessionQuery.refetch();
   };
 
   const finishWithSuccess = () => {
@@ -186,6 +187,7 @@ export function ConnectFlow({ sessionToken }: { sessionToken?: string } = {}) {
             scheme: search.scheme,
             callback_port: search.callback_port,
             return_to: search.return_to,
+            state: search.state,
           }
         : {
             integration_id: search.integration_id,
@@ -314,6 +316,28 @@ export function ConnectFlow({ sessionToken }: { sessionToken?: string } = {}) {
           {isConnecting ? display.connectingHint : display.description}
         </p>
       </div>
+
+      {!isConnecting && status !== "success" && (
+        <div className="flex flex-col items-center gap-1">
+          <p className="text-sm text-neutral-600">
+            Connect {display.name} to the Anarlog account{" "}
+            <span className="font-medium text-stone-700">{account.email}</span>
+          </p>
+          <button
+            type="button"
+            className="cursor-pointer text-sm text-neutral-500 underline hover:text-neutral-700 disabled:cursor-not-allowed"
+            disabled={switchAccount.isPending || status === "loading"}
+            onClick={() => switchAccount.mutate()}
+          >
+            Use a different account
+          </button>
+          {switchAccount.isError && (
+            <p className="text-sm text-red-600">
+              Could not sign out. Please try again.
+            </p>
+          )}
+        </div>
+      )}
 
       {isConnectedCalendar && !isConnecting && status !== "success" && (
         <ul className="flex list-disc flex-col gap-2 pl-5 text-left text-sm leading-6 text-neutral-600">
