@@ -92,6 +92,7 @@ pub struct WorkspaceView {
     pub(super) deletions: Vec<super::undo_delete::Pending>,
     /// Shipping asks before deleting a multi-selection.
     pub(super) confirm_delete: Option<Arc<[SessionId]>>,
+    pub(super) short_recordings: super::short_recording::ShortRecordings,
     automation_client: Option<super::automation_runner::AutomationClient>,
     pub(super) edit_review: Option<Entity<super::edit_review::EditReview>>,
     subscriptions: Vec<Subscription>,
@@ -480,6 +481,7 @@ impl WorkspaceView {
             pin_persistence: false,
             deletions: Vec::new(),
             confirm_delete: None,
+            short_recordings: Default::default(),
             edit_review: None,
             automation_client: None,
             subscriptions: vec![
@@ -1439,6 +1441,13 @@ impl WorkspaceView {
         if self.confirm_delete.is_some() {
             if event.keystroke.key == "escape" {
                 self.close_delete_confirmation(cx);
+            }
+            cx.stop_propagation();
+            return;
+        }
+        if self.short_recording_open() {
+            if event.keystroke.key == "escape" {
+                self.answer_short_recording(false, cx);
             }
             cx.stop_propagation();
             return;

@@ -118,6 +118,8 @@ pub struct ApplicationView {
     toasts: Entity<toasts::Toasts>,
     meeting_open: bool,
     capture_session: Option<SessionId>,
+    /// When this app first saw the current capture, for the short-recording check.
+    capture_started: Option<std::time::Instant>,
     closing: bool,
     drain_timed_out: bool,
     drained: bool,
@@ -690,6 +692,7 @@ impl ApplicationView {
             lifecycle: lifecycle::Lifecycle::new(tray_settings),
             toasts,
             capture_session: None,
+            capture_started: None,
             meeting_open: false,
             closing: false,
             drain_timed_out: false,
@@ -955,6 +958,7 @@ impl ApplicationView {
                         "recording_started",
                         &[("provider", serde_json::json!(update.provider.as_ref()))],
                     );
+                    self.capture_started = Some(std::time::Instant::now());
                 }
                 self.capture_session = update.session
             }
@@ -963,22 +967,27 @@ impl ApplicationView {
                     crate::telemetry::track("recording_completed", &[]);
                     lock::capture_ended(&session, cx);
                     crate::meeting::automation::capture_completed(cx);
+                    let elapsed = self.capture_started.take().map(|started| started.elapsed());
                     if !self.closing && !self.shutdown_begun() {
-                        crate::meeting::upload::Uploads::global(cx).update(cx, |uploads, cx| {
-                            uploads.capture_transcribed(session.clone(), cx)
+                        // A very short recording asks whether to keep it first; its summary and
+                        // "After the meeting ends" automations wait for the answer.
+                        self.workspace.update(cx, |workspace, cx| {
+                            workspace.capture_finished(session, elapsed, cx)
+                        });
+                    } else {
+                        self.workspace.update(cx, |workspace, cx| {
+                            workspace.run_automations(
+                                crate::workspace::automation_runner::Trigger::MeetingCompleted,
+                                session,
+                                cx,
+                            )
                         });
                     }
-                    self.workspace.update(cx, |workspace, cx| {
-                        workspace.run_automations(
-                            crate::workspace::automation_runner::Trigger::MeetingCompleted,
-                            session,
-                            cx,
-                        )
-                    });
                 }
             }
             Phase::Failed => {
                 if let Some(session) = self.capture_session.take() {
+                    self.capture_started = None;
                     crate::telemetry::track("recording_failed", &[]);
                     lock::capture_ended(&session, cx);
                 }
