@@ -104,6 +104,7 @@ pub struct ApplicationView {
     pending_product: Option<PendingProduct>,
     startup_error: Option<String>,
     trial_dialogs: Entity<crate::product::trial::TrialDialogs>,
+    device_approval: Entity<crate::product::cloud::device_approval_view::DeviceApproval>,
     instruction: Entity<instruction::Instruction>,
     services: Option<MeetingServices>,
     native: Option<NativeServices>,
@@ -167,6 +168,7 @@ impl ApplicationView {
         // Installed first: the note and transcript views read the live meeting from it.
         let meeting_host = MeetingHost::install(cx);
         let toasts = toasts::install(cx);
+        let device_approval = crate::product::cloud::device_approval_view::install(cx);
         let live = meeting_host.live().clone();
         let automation = cx.new(|cx| {
             crate::meeting::automation::MeetingAutomation::new(
@@ -677,6 +679,7 @@ impl ApplicationView {
             pending_product: None,
             startup_error: None,
             trial_dialogs,
+            device_approval,
             instruction,
             services: None,
             native: None,
@@ -2561,6 +2564,7 @@ impl Render for ApplicationView {
                 )
                 .when(!input_blocked, |view| {
                     view.child(self.trial_dialogs.clone())
+                        .child(self.device_approval.clone())
                 })
                 .into_any_element()
         };

@@ -119,7 +119,6 @@ pub enum Action {
     ImportRecoveryKey,
     CopyRecoveryKey,
     ExportRecoveryKey,
-    ApproveDevice,
     ReplaceDevice,
     RenameDevice,
     RemoveDevice,

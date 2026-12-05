@@ -5,6 +5,7 @@ pub mod attachments;
 pub mod auth;
 pub mod calls;
 pub mod cloud_api;
+pub mod device_approval_view;
 pub mod enterprise_capture;
 pub mod host;
 mod integration;

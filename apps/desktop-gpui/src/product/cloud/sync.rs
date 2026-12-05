@@ -9,8 +9,8 @@ use anlg_db_sync::{
     WitnessWatchTask,
 };
 use anlg_e2ee::{
-    DeviceEnrollmentKey, DeviceEnrollmentPackage, RecoveryKey, WorkspaceKey, WorkspaceKeyGrant,
-    WorkspaceKeyring,
+    DeviceEnrollmentApprover, DeviceEnrollmentKey, DeviceEnrollmentNonce, DeviceEnrollmentPackage,
+    RecoveryKey, WorkspaceKey, WorkspaceKeyGrant, WorkspaceKeyring,
 };
 use desktop_runtime::{CancellationToken, Result, ServiceError, Services};
 use reqwest::Method;
@@ -20,7 +20,10 @@ use tokio::sync::RwLock;
 use super::{
     Core, account,
     auth::{Auth, AuthLease},
-    calls::{SyncBlock, SyncCommand, SyncHealth, SyncState, SyncStatus},
+    calls::{
+        ApprovalCode, DeviceRequest, REQUEST_CHANGED, REVIEWED_ELSEWHERE, SyncBlock, SyncCommand,
+        SyncHealth, SyncState, SyncStatus, UNVERIFIED_DEVICE,
+    },
     field, target,
     transport::{Transport, failure, text, uuid},
 };
@@ -37,6 +40,12 @@ const UPDATE_REQUIRED: &str = "This version can no longer sync";
 /// retired.
 const TRANSPORTS: &str = "replica, accepted_replica";
 const APPROVAL: &str = "Approval requested. Approve this device on an enrolled device, then retry";
+const APPROVAL_DENIED: &str = "Another device denied this request";
+const APPROVAL_INTERRUPTED: &str = "Approval was interrupted. Try again to get a new code";
+const APPROVAL_CANCELLED: &str = "Approval cancelled";
+/// Sent by clients that seal the recovery key only after the user confirmed a verification
+/// code; the API lists pending device requests only to them.
+const DEVICE_APPROVAL: (&str, &str) = ("x-anarlog-device-approval", "explicit-v1");
 const LOG_LIMIT: usize = 200;
 const ENABLED: &str = "cloud_sync_enabled";
 
@@ -313,12 +322,52 @@ impl SyncTicket {
     }
 }
 
+/// This device's request for another device's approval. The nonce behind the commitment it
+/// registered lives only in memory, so each sync activation commits to a fresh one.
+struct Enrollment {
+    account: String,
+    public_key: String,
+    nonce: DeviceEnrollmentNonce,
+    /// Identifies this attempt: a response to an earlier one never changes it.
+    commitment: String,
+    /// The first approver key seen for `nonce`: the nonce is revealed for no other, and only
+    /// a recovery key it sealed is accepted.
+    approver: Option<String>,
+    code: Option<String>,
+    /// The user confirmed that the other device shows `code`.
+    confirmed: bool,
+    /// The sealed package is being opened and saved; cancelling no longer stops it.
+    finishing: bool,
+    /// Set once the request was denied, interrupted or cancelled; only a new request continues.
+    stopped: Option<&'static str>,
+}
+
+impl Enrollment {
+    fn stop(&mut self, reason: &'static str) {
+        self.stopped = Some(reason);
+        self.code = None;
+    }
+}
+
+/// A request this device reviews: the approver key whose public half it sent, and the key and
+/// commitment listed when the review started. Approving seals to that key with that approver
+/// key, and only after the code was shown.
+struct Review {
+    account: String,
+    approver: DeviceEnrollmentApprover,
+    public_key: String,
+    commitment: String,
+    verified: bool,
+}
+
 #[derive(Default)]
 pub(super) struct Sync {
     hook: Arc<E2eeSyncHook>,
     synced_write_barrier: Arc<RwLock<()>>,
     lifecycle: std::sync::Mutex<SyncLifecycle>,
     log: std::sync::Mutex<VecDeque<String>>,
+    enrollment: std::sync::Mutex<Option<Enrollment>>,
+    reviews: std::sync::Mutex<HashMap<String, Review>>,
 }
 
 impl Drop for Sync {
@@ -330,6 +379,18 @@ impl Drop for Sync {
 impl Sync {
     fn lock_lifecycle(&self) -> std::sync::MutexGuard<'_, SyncLifecycle> {
         self.lifecycle
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+    }
+
+    fn lock_enrollment(&self) -> std::sync::MutexGuard<'_, Option<Enrollment>> {
+        self.enrollment
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+    }
+
+    fn lock_reviews(&self) -> std::sync::MutexGuard<'_, HashMap<String, Review>> {
+        self.reviews
             .lock()
             .unwrap_or_else(|error| error.into_inner())
     }
@@ -669,6 +730,8 @@ impl Sync {
     /// Full sync teardown for sign-out, account switch, auth expiry, and shutdown: stops
     /// replication, clears any account-scoped block, and wipes all cached workspace keys.
     pub async fn stop(&self) {
+        *self.lock_enrollment() = None;
+        self.lock_reviews().clear();
         self.transition_to(KeyRetention::ClearAll, StopTarget::Stopped)
             .await;
     }
@@ -922,7 +985,13 @@ impl Sync {
             run_cancellable(lease, services, &ticket.cancel, self.enabled(services)).await?;
         ticket.check(self)?;
         if !enabled {
-            self.pause(owner).await;
+            let approving = matches!(
+                &self.lock_lifecycle().phase,
+                SyncPhase::Blocked(state) if state.account == owner && is_approval(&state.block)
+            );
+            if !approving {
+                self.pause(owner).await;
+            }
             return Ok(());
         }
         if !force && self.session_fresh(lease)? {
@@ -1058,7 +1127,15 @@ impl Sync {
                 self.record("INFO", "encrypted sync started");
             }
             Err(ServiceError::Cancelled) => {
-                self.stop().await;
+                // A transition that cancelled this configure, such as the block a cancelled
+                // approval sets, already chose the phase; stopping would undo it.
+                let replaced = !matches!(
+                    &self.lock_lifecycle().phase,
+                    SyncPhase::Configuring(cfg) if cfg.generation == session.generation
+                );
+                if !replaced {
+                    self.stop().await;
+                }
             }
             Err(error) => {
                 let block = block_for(error);
@@ -1088,14 +1165,15 @@ impl Sync {
             // A device that asked another device for approval finishes enrolling once it is sealed.
             Err(error) if error.to_string().contains(SETUP_REQUIRED) => {
                 let enrollment_slot = core.auth.secrets().enrollment(owner)?;
-                let has_enrollment = run_cancellable(
-                    lease,
-                    services,
-                    &session.cancel,
-                    core.auth.store.read(enrollment_slot),
-                )
-                .await?
-                .is_some();
+                let has_enrollment = self.enrolling(owner)
+                    || run_cancellable(
+                        lease,
+                        services,
+                        &session.cancel,
+                        core.auth.store.read(enrollment_slot),
+                    )
+                    .await?
+                    .is_some();
                 if !has_enrollment {
                     return Err(error);
                 }
@@ -1528,16 +1606,6 @@ impl Sync {
                 self.enroll(core, lease, mutation.operation.target_id.as_deref())
                     .await?
             }
-            Action::ApproveDevice => {
-                let id = uuid(target(mutation)?)?;
-                let list = core.api(lease, Method::GET, "/sync/devices", None).await?;
-                let device = list["pendingDevices"]
-                    .as_array()
-                    .and_then(|rows| rows.iter().find(|row| row["requestId"] == id))
-                    .ok_or_else(|| failure("Pending device no longer exists"))?;
-                let key = self.recovery(&core.auth, owner).await?;
-                seal(core, lease, &key, device).await?;
-            }
             Action::RenameDevice | Action::RemoveDevice => {
                 let fingerprint = target(mutation)?;
                 if !(8..=128).contains(&fingerprint.len())
@@ -1574,42 +1642,248 @@ impl Sync {
         Ok(())
     }
 
-    /// `startAutomaticDeviceEnrollment`: once this device syncs, it approves the account's other
-    /// devices that are waiting for approval.
-    pub async fn approve_pending(&self, core: &Core, lease: &AuthLease) -> Result<()> {
-        let owner = account(lease)?;
-        if !self.is_running_for(owner) {
-            return Ok(());
-        }
-        self.seal_open_requests(core, lease).await
-    }
-
-    /// Seals each open enrollment request, reading the recovery key only when one exists.
-    pub(super) async fn seal_open_requests(&self, core: &Core, lease: &AuthLease) -> Result<()> {
-        let list = core.api(lease, Method::GET, "/sync/devices", None).await?;
+    /// Pending requests this device should ask about: unexpired, not yet reviewed by any
+    /// device, and from another device.
+    pub async fn device_requests(
+        &self,
+        core: &Core,
+        lease: &AuthLease,
+    ) -> Result<Vec<DeviceRequest>> {
+        let list = devices(core, lease).await?;
+        let own = core.auth.transport.config.device_fingerprint.as_str();
         let now = chrono::Utc::now();
-        let open = list["pendingDevices"]
+        Ok(list["pendingDevices"]
             .as_array()
             .into_iter()
             .flatten()
-            .filter(|device| {
-                device["status"] == "pending"
-                    && device["expiresAt"]
+            .filter(|row| {
+                row["status"] == "pending"
+                    && row["approverPublicKey"].is_null()
+                    && row["deviceFingerprint"] != own
+                    && row["expiresAt"]
                         .as_str()
                         .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
                         .is_some_and(|at| at > now)
             })
-            .collect::<Vec<_>>();
-        if open.is_empty() {
-            return Ok(());
-        }
-        let key = self.recovery(&core.auth, account(lease)?).await?;
-        for device in open {
-            seal(core, lease, &key, device).await?;
-        }
-        Ok(())
+            .filter_map(DeviceRequest::parse)
+            .collect())
     }
 
+    /// One step of reviewing another device's request. Only `ApproveDevice` seals: with the
+    /// approver key whose public half went into the code, to the key listed when the review
+    /// started, after the new device's revealed nonce opened its commitment and the code was
+    /// shown.
+    async fn review(
+        &self,
+        core: &Core,
+        lease: &AuthLease,
+        command: SyncCommand,
+    ) -> Result<Option<zeroize::Zeroizing<String>>> {
+        let owner = account(lease)?;
+        match command {
+            SyncCommand::ReviewDevice(id) => {
+                let id = uuid(&id)?;
+                let list = devices(core, lease).await?;
+                let row = pending_row(&list, id)
+                    .filter(|row| row["status"] == "pending")
+                    .ok_or_else(|| failure(REQUEST_CHANGED))?;
+                let public_key = text(row, "publicKey")?.to_owned();
+                let commitment = text(row, "commitment")?.to_owned();
+                // Reopening a review this device started keeps its approver key; the API
+                // accepts the same key again.
+                let approver = {
+                    let mut reviews = self.lock_reviews();
+                    let current = reviews.get(id).is_some_and(|review| {
+                        review.account == owner
+                            && review.public_key == public_key
+                            && review.commitment == commitment
+                    });
+                    if !current {
+                        let approver = DeviceEnrollmentApprover::generate()
+                            .map_err(|_| failure("Secure randomness unavailable"))?;
+                        reviews.insert(
+                            id.to_owned(),
+                            Review {
+                                account: owner.to_owned(),
+                                approver,
+                                public_key,
+                                commitment,
+                                verified: false,
+                            },
+                        );
+                    }
+                    reviews[id].approver.public_key()
+                };
+                match core
+                    .api(
+                        lease,
+                        Method::POST,
+                        &format!("/sync/e2ee/device-enrollments/{id}/approval"),
+                        Some(&json!({"approverPublicKey": approver})),
+                    )
+                    .await
+                {
+                    Ok(_) => Ok(None),
+                    Err(error) => {
+                        self.lock_reviews().remove(id);
+                        Err(match error {
+                            ServiceError::Conflict => failure(REVIEWED_ELSEWHERE),
+                            error => error,
+                        })
+                    }
+                }
+            }
+            SyncCommand::DeviceCode(id) => {
+                // The API keeps this device's approver key on the request, so no other device
+                // takes the review over while a check fails: the next one retries with that key.
+                let response = match devices_response(core, lease).await {
+                    Ok(response)
+                        if !response.status.is_server_error()
+                            && response.status != reqwest::StatusCode::TOO_MANY_REQUESTS =>
+                    {
+                        response
+                    }
+                    Ok(_) | Err(ServiceError::Failed(_)) => return Ok(None),
+                    Err(error) => return Err(error),
+                };
+                let list = Transport::checked(response)?;
+                let mut reviews = self.lock_reviews();
+                let review = reviews
+                    .get_mut(id.as_str())
+                    .filter(|review| review.account == owner)
+                    .ok_or_else(|| failure(REQUEST_CHANGED))?;
+                let approver = review.approver.public_key();
+                let row = pending_row(&list, &id).filter(|row| {
+                    row["status"] == "pending"
+                        && row["publicKey"] == review.public_key.as_str()
+                        && row["commitment"] == review.commitment.as_str()
+                        && row["approverPublicKey"] == approver.as_str()
+                });
+                let Some(row) = row else {
+                    reviews.remove(id.as_str());
+                    return Err(failure(REQUEST_CHANGED));
+                };
+                let Some(revealed) = row["revealedNonce"].as_str() else {
+                    return Ok(None);
+                };
+                match anlg_e2ee::device_enrollment_code(
+                    owner,
+                    &id,
+                    &review.public_key,
+                    &review.commitment,
+                    &approver,
+                    revealed,
+                ) {
+                    Ok(code) => {
+                        review.verified = true;
+                        Ok(Some(zeroize::Zeroizing::new(code)))
+                    }
+                    Err(_) => {
+                        reviews.remove(id.as_str());
+                        Err(failure(UNVERIFIED_DEVICE))
+                    }
+                }
+            }
+            SyncCommand::ApproveDevice(id) => {
+                let id = uuid(&id)?;
+                let verified = |review: &&Review| review.account == owner && review.verified;
+                if !self
+                    .lock_reviews()
+                    .get(id)
+                    .is_some_and(|review| verified(&review))
+                {
+                    return Err(failure("Check this device's code before approving it"));
+                }
+                let recovery = self.recovery(&core.auth, owner).await?;
+                let package = {
+                    let reviews = self.lock_reviews();
+                    let review = reviews
+                        .get(id)
+                        .filter(verified)
+                        .ok_or_else(|| failure(REQUEST_CHANGED))?;
+                    review
+                        .approver
+                        .seal_recovery_key(&recovery, &review.public_key, owner, id)
+                        .map_err(|_| failure("Could not seal device approval"))?
+                };
+                let package = serde_json::to_value(package)
+                    .map_err(|_| failure("Invalid enrollment package"))?;
+                let path = format!("/sync/e2ee/device-enrollments/{id}/seal");
+                match review_step(core, lease, &path, Some(&package)).await {
+                    Ok(()) => {}
+                    Err(error) if error.to_string() == REQUEST_CHANGED => {
+                        self.lock_reviews().remove(id);
+                        return Err(error);
+                    }
+                    Err(error) => return Err(error),
+                }
+                self.lock_reviews().remove(id);
+                self.record("INFO", "new device approved");
+                Ok(None)
+            }
+            SyncCommand::DenyDevice(id) => {
+                let id = uuid(&id)?;
+                self.lock_reviews().remove(id);
+                review_step(
+                    core,
+                    lease,
+                    &format!("/sync/e2ee/device-enrollments/{id}/deny"),
+                    None,
+                )
+                .await?;
+                self.record("INFO", "new device denied");
+                Ok(None)
+            }
+            _ => Err(failure("Invalid sync action")),
+        }
+    }
+
+    fn enrolling(&self, owner: &str) -> bool {
+        self.lock_enrollment()
+            .as_ref()
+            .is_some_and(|enrollment| enrollment.account == owner)
+    }
+
+    fn enrollment_stopped(&self, owner: &str) -> Option<&'static str> {
+        self.lock_enrollment()
+            .as_ref()
+            .filter(|enrollment| enrollment.account == owner)
+            .and_then(|enrollment| enrollment.stopped)
+    }
+
+    /// Checks this device's request again while it waits for another device's approval, and
+    /// starts syncing once the recovery key is accepted.
+    pub async fn poll_enrollment(
+        &self,
+        core: &Core,
+        services: &Services,
+        lease: &AuthLease,
+    ) -> Result<()> {
+        let owner = account(lease)?;
+        if !self.blocked_by(owner, &SyncBlock::ApprovalPending) {
+            return Ok(());
+        }
+        match self.enroll(core, lease, None).await {
+            Ok(()) => {
+                // Like entering the recovery key, finishing the approval turns sync on.
+                self.set_enabled(services, true).await?;
+                self.start(core, services, lease).await
+            }
+            Err(error) => match block_for(&error) {
+                SyncBlock::ApprovalPending => Ok(()),
+                block if is_approval(&block) => {
+                    self.block(owner, block).await;
+                    Ok(())
+                }
+                _ => Err(error),
+            },
+        }
+    }
+
+    /// Registers (or checks) this device's request for another device's approval. The request
+    /// commits to a nonce kept in memory. The first approver key that arrives is locked: the
+    /// nonce is revealed for it only, and the recovery key is accepted only once the user
+    /// confirmed the resulting code and only when that approver key sealed it.
     pub async fn enroll(
         &self,
         core: &Core,
@@ -1617,6 +1891,9 @@ impl Sync {
         replace: Option<&str>,
     ) -> Result<()> {
         let owner = account(lease)?;
+        if let Some(stopped) = self.enrollment_stopped(owner) {
+            return Err(failure(stopped));
+        }
         let slot = core.auth.secrets().enrollment(owner)?;
         let key = match core.auth.store.read(slot.clone()).await? {
             Some(code) => {
@@ -1632,35 +1909,195 @@ impl Sync {
                 key
             }
         };
+        let public_key = key.public_key();
+        let commitment = {
+            let mut enrollment = self.lock_enrollment();
+            match enrollment.as_ref().filter(|enrollment| {
+                enrollment.account == owner && enrollment.public_key == public_key
+            }) {
+                Some(current) => current.commitment.clone(),
+                None => {
+                    let nonce = DeviceEnrollmentNonce::generate()
+                        .map_err(|_| failure("Secure randomness unavailable"))?;
+                    let commitment = key.commitment(&nonce);
+                    *enrollment = Some(Enrollment {
+                        account: owner.to_owned(),
+                        public_key: public_key.clone(),
+                        nonce,
+                        commitment: commitment.clone(),
+                        approver: None,
+                        code: None,
+                        confirmed: false,
+                        finishing: false,
+                        stopped: None,
+                    });
+                    commitment
+                }
+            }
+        };
+        let pickup_token = zeroize::Zeroizing::new(key.pickup_token());
         let result = core
             .api(
                 lease,
                 Method::POST,
                 "/sync/e2ee/device-enrollments",
-                Some(&json!({"publicKey": key.public_key(), "replaceFingerprint": replace})),
+                Some(&json!({
+                    "publicKey": public_key,
+                    "commitment": commitment,
+                    "pickupToken": pickup_token.as_str(),
+                    "platform": std::env::consts::OS,
+                    "replaceFingerprint": replace,
+                })),
             )
             .await?;
         let id = uuid(text(&result, "requestId")?)?;
-        if result["status"] == "sealed" {
-            let package: DeviceEnrollmentPackage =
-                serde_json::from_value(result["package"].clone())
-                    .map_err(|_| failure("Invalid sealed enrollment"))?;
-            let recovery = key
-                .open_recovery_key(owner, id, &package)
-                .map_err(|_| failure("Device approval failed authentication"))?;
-            self.save_recovery(&core.auth, owner, &recovery).await?;
-            core.api(
-                lease,
-                Method::POST,
-                &format!("/sync/e2ee/device-enrollments/{id}/consume"),
-                Some(&json!({"publicKey": key.public_key()})),
-            )
-            .await?;
+        if result["status"] == "denied" {
+            if self
+                .attempt(owner, &commitment, |enrollment| {
+                    enrollment.stop(APPROVAL_DENIED)
+                })
+                .is_none()
+            {
+                return Err(self.superseded(owner));
+            }
             core.auth.store.remove(slot).await?;
-            Ok(())
-        } else {
-            Err(failure(APPROVAL))
+            return Err(failure(APPROVAL_DENIED));
         }
+        let sealed = result["status"] == "sealed";
+        let approver = result["approverPublicKey"].as_str();
+        let (nonce, code, confirmed) = self
+            .attempt(owner, &commitment, |enrollment| {
+                match (enrollment.approver.as_deref(), approver) {
+                    (None, None) if !sealed => return Err(failure(APPROVAL)),
+                    (None, Some(approver)) if !sealed => {
+                        enrollment.approver = Some(approver.to_owned());
+                    }
+                    (Some(locked), Some(approver)) if locked == approver => {}
+                    _ => {
+                        enrollment.stop(APPROVAL_INTERRUPTED);
+                        return Err(failure(APPROVAL_INTERRUPTED));
+                    }
+                }
+                Ok((
+                    zeroize::Zeroizing::new(enrollment.nonce.encode()),
+                    enrollment.code.is_some(),
+                    enrollment.confirmed,
+                ))
+            })
+            .ok_or_else(|| self.superseded(owner))??;
+        let Some(approver) = approver else {
+            return Err(failure(APPROVAL));
+        };
+        if !code {
+            if !sealed {
+                match core
+                    .api(
+                        lease,
+                        Method::POST,
+                        &format!("/sync/e2ee/device-enrollments/{id}/reveal"),
+                        Some(&json!({
+                            "pickupToken": pickup_token.as_str(),
+                            "nonce": nonce.as_str(),
+                        })),
+                    )
+                    .await
+                {
+                    Ok(_) => {}
+                    Err(ServiceError::Conflict) => {
+                        self.attempt(owner, &commitment, |enrollment| {
+                            enrollment.stop(APPROVAL_INTERRUPTED)
+                        });
+                        return Err(failure(APPROVAL_INTERRUPTED));
+                    }
+                    // Revealed again for the same approver key on the next check.
+                    Err(_) => return Err(failure(APPROVAL)),
+                }
+            }
+            let Ok(code) = anlg_e2ee::device_enrollment_code(
+                owner,
+                id,
+                &public_key,
+                &commitment,
+                approver,
+                &nonce,
+            ) else {
+                self.attempt(owner, &commitment, |enrollment| {
+                    enrollment.stop(APPROVAL_INTERRUPTED)
+                });
+                return Err(failure(APPROVAL_INTERRUPTED));
+            };
+            self.attempt(owner, &commitment, |enrollment| {
+                enrollment.code = Some(code)
+            });
+            return Err(failure(APPROVAL));
+        }
+        // A package that arrives before the user confirmed the code stays unopened; the API
+        // returns it again on the next check.
+        if !sealed || !confirmed {
+            return Err(failure(APPROVAL));
+        }
+        // Claimed before opening: a cancel that lands first keeps the package unopened, and one
+        // that lands later no longer stops this attempt halfway between saving and consuming.
+        let package: DeviceEnrollmentPackage = serde_json::from_value(result["package"].clone())
+            .map_err(|_| failure("Invalid sealed enrollment"))?;
+        if self
+            .attempt(owner, &commitment, |enrollment| enrollment.finishing = true)
+            .is_none()
+        {
+            return Err(self.superseded(owner));
+        }
+        let Ok(recovery) = key.open_approved_recovery_key(owner, id, approver, &package) else {
+            self.attempt(owner, &commitment, |enrollment| {
+                enrollment.stop(APPROVAL_INTERRUPTED)
+            });
+            return Err(failure(APPROVAL_INTERRUPTED));
+        };
+        if let Err(error) = self.save_recovery(&core.auth, owner, &recovery).await {
+            // Nothing was saved, so cancelling can still stop this attempt.
+            self.attempt(owner, &commitment, |enrollment| {
+                enrollment.finishing = false
+            });
+            return Err(error);
+        }
+        core.api(
+            lease,
+            Method::POST,
+            &format!("/sync/e2ee/device-enrollments/{id}/consume"),
+            Some(&json!({"publicKey": public_key})),
+        )
+        .await?;
+        core.auth.store.remove(slot).await?;
+        let mut enrollment = self.lock_enrollment();
+        if enrollment
+            .as_ref()
+            .is_some_and(|enrollment| enrollment.commitment == commitment)
+        {
+            *enrollment = None;
+        }
+        Ok(())
+    }
+
+    /// Runs `update` on this device's request while it is still the attempt that committed to
+    /// `commitment` and nothing stopped it; a cancelled or restarted attempt is left alone.
+    fn attempt<T>(
+        &self,
+        owner: &str,
+        commitment: &str,
+        update: impl FnOnce(&mut Enrollment) -> T,
+    ) -> Option<T> {
+        self.lock_enrollment()
+            .as_mut()
+            .filter(|enrollment| {
+                enrollment.account == owner
+                    && enrollment.commitment == commitment
+                    && enrollment.stopped.is_none()
+            })
+            .map(update)
+    }
+
+    /// Why an attempt that is no longer current ended: its stop reason, or a newer request.
+    fn superseded(&self, owner: &str) -> ServiceError {
+        failure(self.enrollment_stopped(owner).unwrap_or(APPROVAL))
     }
 
     /// The Sync page's view of this device: preference, block, status, health and log.
@@ -1688,6 +2125,19 @@ impl Sync {
             let activity_paused = self.hook.activity_paused();
             (block, running, configured, replica, activity_paused)
         };
+        let approval = self
+            .lock_enrollment()
+            .as_ref()
+            .filter(|enrollment| {
+                Some(enrollment.account.as_str()) == current_account.as_deref()
+                    && enrollment.stopped.is_none()
+            })
+            .and_then(|enrollment| {
+                Some(ApprovalCode {
+                    code: enrollment.code.as_deref()?.into(),
+                    confirmed: enrollment.confirmed,
+                })
+            });
         Ok(SyncState {
             enabled,
             block,
@@ -1714,6 +2164,7 @@ impl Sync {
                 .iter()
                 .cloned()
                 .collect(),
+            approval,
         })
     }
 
@@ -1729,11 +2180,13 @@ impl Sync {
         let owner = account(lease)?;
         match command {
             SyncCommand::SetEnabled(false) => {
+                *self.lock_enrollment() = None;
                 self.pause(owner).await;
                 self.set_enabled(services, false).await?;
                 self.record("INFO", "sync paused");
             }
             SyncCommand::SetEnabled(true) => {
+                *self.lock_enrollment() = None;
                 if let Err(error) = self.recovery(&core.auth, owner).await {
                     if matches!(error, ServiceError::Cancelled) {
                         self.stop().await;
@@ -1838,17 +2291,60 @@ impl Sync {
                 }
             }
             SyncCommand::ReplaceDevice(fingerprint) => {
-                match self.enroll(core, lease, Some(device(&fingerprint)?)).await {
-                    Ok(()) => {}
-                    Err(error) => {
-                        if error.to_string().contains(APPROVAL) {
-                            self.block(owner, SyncBlock::ApprovalPending).await;
-                        }
-                        return Err(error);
+                if let Err(error) = self.enroll(core, lease, Some(device(&fingerprint)?)).await {
+                    let block = block_for(&error);
+                    if is_approval(&block) {
+                        self.block(owner, block).await;
                     }
+                    return Err(error);
                 }
                 self.start(core, services, lease).await?;
             }
+            SyncCommand::RequestApproval => {
+                *self.lock_enrollment() = None;
+                core.auth
+                    .store
+                    .remove(core.auth.secrets().enrollment(owner)?)
+                    .await?;
+                if let Err(error) = self.enroll(core, lease, None).await {
+                    let block = block_for(&error);
+                    if !is_approval(&block) {
+                        return Err(error);
+                    }
+                    self.block(owner, block).await;
+                    return Ok(None);
+                }
+                self.start(core, services, lease).await?;
+            }
+            SyncCommand::ConfirmCode(code) => {
+                if let Some(enrollment) = self.lock_enrollment().as_mut().filter(|enrollment| {
+                    enrollment.account == owner
+                        && enrollment.stopped.is_none()
+                        && enrollment.code.as_deref() == Some(code.as_str())
+                }) {
+                    enrollment.confirmed = true;
+                }
+            }
+            SyncCommand::CancelApproval => {
+                let finishing = self
+                    .lock_enrollment()
+                    .as_mut()
+                    .filter(|enrollment| enrollment.account == owner)
+                    .is_some_and(|enrollment| {
+                        if enrollment.finishing && enrollment.stopped.is_none() {
+                            return true;
+                        }
+                        enrollment.stop(APPROVAL_CANCELLED);
+                        false
+                    });
+                if !finishing && self.blocked_by(owner, &SyncBlock::ApprovalPending) {
+                    self.block(owner, SyncBlock::ApprovalCancelled).await;
+                }
+            }
+            SyncCommand::ReviewDevice(_)
+            | SyncCommand::DeviceCode(_)
+            | SyncCommand::ApproveDevice(_)
+            | SyncCommand::DenyDevice(_) => return self.review(core, lease, command).await,
         }
         Ok(None)
     }
@@ -1877,6 +2373,16 @@ async fn run_cancellable<T>(
     }
 }
 
+fn is_approval(block: &SyncBlock) -> bool {
+    matches!(
+        block,
+        SyncBlock::ApprovalPending
+            | SyncBlock::ApprovalDenied
+            | SyncBlock::ApprovalInterrupted
+            | SyncBlock::ApprovalCancelled
+    )
+}
+
 fn block_for(error: &desktop_runtime::ServiceError) -> SyncBlock {
     let message = error.to_string();
     if message.contains(SETUP_REQUIRED) {
@@ -1889,29 +2395,69 @@ fn block_for(error: &desktop_runtime::ServiceError) -> SyncBlock {
         SyncBlock::UpdateRequired
     } else if message.contains(APPROVAL) {
         SyncBlock::ApprovalPending
+    } else if message.contains(APPROVAL_DENIED) {
+        SyncBlock::ApprovalDenied
+    } else if message.contains(APPROVAL_INTERRUPTED) {
+        SyncBlock::ApprovalInterrupted
+    } else if message.contains(APPROVAL_CANCELLED) {
+        SyncBlock::ApprovalCancelled
     } else {
         SyncBlock::ActivationFailed(message)
     }
 }
 
-/// Seals this account's recovery key for a pending device's enrollment request.
-async fn seal(core: &Core, lease: &AuthLease, key: &RecoveryKey, device: &Value) -> Result<()> {
-    let id = uuid(text(device, "requestId")?)?;
-    let package = anlg_e2ee::seal_recovery_key_for_device(
-        key,
-        text(device, "publicKey")?,
-        account(lease)?,
-        id,
-    )
-    .map_err(|_| failure("Could not seal device approval"))?;
-    core.api(
-        lease,
-        Method::POST,
-        &format!("/sync/e2ee/device-enrollments/{id}/seal"),
-        Some(&serde_json::to_value(package).map_err(|_| failure("Invalid enrollment package"))?),
-    )
-    .await?;
-    Ok(())
+/// Seals or denies a reviewed request. The API answers 404 or 409 once the request is gone or
+/// changed, for example after the new device restarted it.
+async fn review_step(
+    core: &Core,
+    lease: &AuthLease,
+    path: &str,
+    body: Option<&Value>,
+) -> Result<()> {
+    let response = core.api_response(lease, Method::POST, path, body).await?;
+    if matches!(
+        response.status,
+        reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::CONFLICT
+    ) {
+        return Err(failure(REQUEST_CHANGED));
+    }
+    Transport::checked(response).map(|_| ())
+}
+
+/// `GET /sync/devices` from a client that approves new devices only explicitly.
+pub(super) async fn devices(core: &Core, lease: &AuthLease) -> Result<Value> {
+    Transport::checked(devices_response(core, lease).await?)
+}
+
+async fn devices_response(core: &Core, lease: &AuthLease) -> Result<super::transport::Response> {
+    let config = &core.auth.transport.config;
+    let response = core
+        .auth
+        .transport
+        .send(
+            Method::GET,
+            config
+                .api
+                .join("/sync/devices")
+                .map_err(|_| failure("Invalid API route"))?,
+            Some(lease.access_token()?),
+            None,
+            &[
+                ("x-device-fingerprint", config.device_fingerprint.clone()),
+                ("x-anarlog-device-name", config.device_name.clone()),
+                (DEVICE_APPROVAL.0, DEVICE_APPROVAL.1.into()),
+            ],
+        )
+        .await?;
+    lease.check()?;
+    Ok(response)
+}
+
+fn pending_row<'a>(list: &'a Value, id: &str) -> Option<&'a Value> {
+    list["pendingDevices"]
+        .as_array()?
+        .iter()
+        .find(|row| row["requestId"] == id)
 }
 
 fn now_secs() -> u64 {

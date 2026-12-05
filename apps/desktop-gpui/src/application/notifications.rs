@@ -505,6 +505,9 @@ impl ApplicationView {
                                     choice(&snapshot, "week_start"),
                                     crate::product::locale::system_time_locale().as_deref(),
                                 );
+                                this.device_approval.update(cx, |approval, _| {
+                                    approval.set_clock(use_24_hour_time, timezone)
+                                });
                                 this.workspace.update(cx, |workspace, cx| {
                                     workspace.set_timeline_clock(use_24_hour_time, timezone, cx);
                                     workspace.set_timeline_metadata(show_folder, show_tags, cx);

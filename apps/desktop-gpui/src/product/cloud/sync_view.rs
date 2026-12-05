@@ -9,12 +9,14 @@ use gpui::{
     AnyElement, Context, Div, Entity, FontWeight, Render, SharedString, Subscription, Task, Window,
     div, prelude::*, px, rgb,
 };
-use reqwest::Method;
 use serde_json::Value;
 use zeroize::Zeroizing;
 
 use super::{
-    calls::{CloudCalls, SyncBlock, SyncCommand, SyncState, SyncStatus},
+    calls::{
+        ApprovalCode, CloudCalls, DeviceRequest, SyncBlock, SyncCommand, SyncState, SyncStatus,
+    },
+    device_approval_view,
     teams_view::{Variant, button, field, spinner},
 };
 use crate::ui::a11y::Accessible;
@@ -51,10 +53,12 @@ pub struct StatusView {
     pub detail: Option<String>,
 }
 
-/// `statusView` from `settings/sync/index.tsx`, in its order of precedence.
+/// `statusView` from `settings/sync/index.tsx`, in its order of precedence. `approval` is the
+/// verification code this device shows while another device approves it.
 pub fn status_view(
     preferred: bool,
     block: Option<&SyncBlock>,
+    approval: Option<&ApprovalCode>,
     status: Option<&SyncStatus>,
     syncing_now: bool,
     now: DateTime<Utc>,
@@ -77,7 +81,32 @@ pub fn status_view(
             SyncBlock::ApprovalPending => view(
                 StatusKind::Local,
                 "Connecting this device",
-                "Open Anarlog on an existing synced device signed in to the same account. This device will connect automatically.",
+                &match approval {
+                    Some(approval) if approval.confirmed => format!(
+                        "You confirmed {}. Approve this device on your other device to finish.",
+                        grouped(&approval.code)
+                    ),
+                    Some(approval) => format!(
+                        "Check that your other device shows {}, then approve it there.",
+                        grouped(&approval.code)
+                    ),
+                    None => "Waiting for approval on a device that's already syncing.".into(),
+                },
+            ),
+            SyncBlock::ApprovalDenied => view(
+                StatusKind::Error,
+                "Approval denied",
+                "Your other device denied this request.",
+            ),
+            SyncBlock::ApprovalInterrupted => view(
+                StatusKind::Error,
+                "Approval was interrupted",
+                "Try again to get a new code.",
+            ),
+            SyncBlock::ApprovalCancelled => view(
+                StatusKind::Local,
+                "Approval cancelled",
+                "Try again to get a new code.",
             ),
             SyncBlock::DeviceLimit => view(
                 StatusKind::Error,
@@ -154,6 +183,14 @@ pub fn status_view(
     }
 }
 
+/// "042917" as "042 917".
+pub(super) fn grouped(code: &str) -> String {
+    match (code.get(..3), code.get(3..)) {
+        (Some(head), Some(tail)) => format!("{head} {tail}"),
+        _ => code.to_owned(),
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 struct Device {
     fingerprint: Arc<str>,
@@ -166,6 +203,7 @@ struct PendingDevice {
     fingerprint: Arc<str>,
     name: Option<Arc<str>>,
     sealed: bool,
+    request: Option<DeviceRequest>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -207,6 +245,7 @@ impl Devices {
                         fingerprint: fingerprint(row)?,
                         name: name(row),
                         sealed: row["status"] == "sealed",
+                        request: DeviceRequest::parse(row),
                     })
                 })
                 .collect(),
@@ -231,6 +270,7 @@ enum Pending {
     Repair,
     Remove,
     Rename,
+    Approval,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -280,8 +320,15 @@ impl SyncView {
                 cx.background_executor().timer(DEVICE_POLL).await;
                 ticks += 1;
                 let alive = this.update(cx, |this, cx| {
-                    // Status refreshes every 10 s; devices every 5 s while one is pending.
-                    if ticks.is_multiple_of((POLL.as_secs() / DEVICE_POLL.as_secs()) as u32) {
+                    // Status refreshes every 10 s, or every 5 s while this device waits for
+                    // approval; devices every 5 s while one is pending.
+                    let approval = this
+                        .state()
+                        .and_then(|state| state.block.as_ref())
+                        .is_some_and(|block| *block == SyncBlock::ApprovalPending);
+                    if approval
+                        || ticks.is_multiple_of((POLL.as_secs() / DEVICE_POLL.as_secs()) as u32)
+                    {
                         this.load_state(cx);
                     }
                     if this
@@ -345,7 +392,7 @@ impl SyncView {
     }
 
     fn load_devices(&mut self, cx: &mut Context<Self>) {
-        let devices = self.calls.api(Method::GET, "/sync/devices".into(), None);
+        let devices = self.calls.devices();
         cx.spawn(async move |this, cx| {
             let result = devices.await.and_then(|value| {
                 Devices::parse(&value).ok_or_else(|| {
@@ -511,6 +558,7 @@ impl SyncView {
         setup.pending = true;
         setup.error = None;
         let ready = matches!(command, SyncCommand::UseRecoveryKey(_));
+        let approval = matches!(command, SyncCommand::RequestApproval);
         let work = self.calls.sync(command);
         cx.spawn(async move |this, cx| {
             let result = work.await;
@@ -525,6 +573,12 @@ impl SyncView {
                         // `onReady`: close, then turn sync on.
                         this.setup = None;
                         this.set_enabled(true, cx);
+                    }
+                    // The Sync page shows the code; sync turns on once the approval completes.
+                    Ok(None) if approval => {
+                        this.setup = None;
+                        this.load_state(cx);
+                        this.load_devices(cx);
                     }
                     Ok(None) => {}
                     Err(error) => setup.error = Some(error.to_string()),
@@ -569,6 +623,22 @@ impl SyncView {
             });
         })
         .detach();
+    }
+
+    /// Confirms or cancels this device's approval, or asks for a new one.
+    fn approval(&mut self, command: SyncCommand, cx: &mut Context<Self>) {
+        self.error = None;
+        self.run(
+            Pending::Approval,
+            None,
+            command,
+            |this, result, _| {
+                if let Err(error) = result {
+                    this.error = Some(error);
+                }
+            },
+            cx,
+        );
     }
 
     fn repair(&mut self, cx: &mut Context<Self>) {
@@ -695,7 +765,15 @@ impl SyncView {
         let block = state.and_then(|state| state.block.as_ref());
         let status = state.map(|state| &state.status);
         let syncing_now = matches!(self.pending, Some((Pending::SyncNow, _)));
-        let view = status_view(preferred, block, status, syncing_now, Utc::now());
+        let approval_code = state.and_then(|state| state.approval.as_ref());
+        let view = status_view(
+            preferred,
+            block,
+            approval_code,
+            status,
+            syncing_now,
+            Utc::now(),
+        );
         let icon = match view.kind {
             StatusKind::Syncing => {
                 controls::icon("product/RefreshIcon.svg", 16., rgb(0x3b82f6).into())
@@ -718,7 +796,27 @@ impl SyncView {
             && status.is_some_and(|status| {
                 status.configured && status.running && !status.activity_paused
             });
-        let approval = block == Some(&SyncBlock::ApprovalPending);
+        let approval = block.is_some_and(|block| {
+            matches!(
+                block,
+                SyncBlock::ApprovalPending
+                    | SyncBlock::ApprovalDenied
+                    | SyncBlock::ApprovalInterrupted
+                    | SyncBlock::ApprovalCancelled
+            )
+        });
+        let waiting = block == Some(&SyncBlock::ApprovalPending);
+        let code = approval_code.filter(|_| waiting);
+        let idle = self.pending.is_none();
+        let approval_button = |id: &'static str,
+                               label: &'static str,
+                               variant: Variant,
+                               command: SyncCommand,
+                               cx: &mut Context<Self>| {
+            button(id, label, variant, true, None, idle, colors).when(idle, |view| {
+                view.on_click(cx.listener(move |this, _, _, cx| this.approval(command.clone(), cx)))
+            })
+        };
         div()
             .flex()
             .flex_col()
@@ -770,22 +868,70 @@ impl SyncView {
                                             .text_color(colors.muted_foreground)
                                             .child(detail)
                                     }))
+                                    .when_some(code, |view, approval| {
+                                        view.child(
+                                            div()
+                                                .mt_3()
+                                                .font_family(monospace_font(cx))
+                                                .text_size(px(24.))
+                                                .line_height(px(32.))
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .child(grouped(&approval.code)),
+                                        )
+                                    })
                                     .when(approval, |view| {
                                         view.child(
-                                            div().mt_3().flex().child(
-                                                button(
-                                                    "use-recovery-key",
-                                                    "Use recovery key instead",
-                                                    Variant::Outline,
-                                                    true,
-                                                    None,
-                                                    true,
-                                                    colors,
+                                            div()
+                                                .mt_3()
+                                                .flex()
+                                                .flex_wrap()
+                                                .gap_2()
+                                                .when_some(
+                                                    code.filter(|approval| !approval.confirmed),
+                                                    |view, approval| {
+                                                        view.child(approval_button(
+                                                            "confirm-approval-code",
+                                                            "Codes match",
+                                                            Variant::Primary,
+                                                            SyncCommand::ConfirmCode(
+                                                                approval.code.to_string(),
+                                                            ),
+                                                            cx,
+                                                        ))
+                                                    },
                                                 )
-                                                .on_click(cx.listener(|this, _, _, cx| {
-                                                    this.open_setup(cx)
-                                                })),
-                                            ),
+                                                .when(code.is_some(), |view| {
+                                                    view.child(approval_button(
+                                                        "cancel-approval",
+                                                        "Cancel",
+                                                        Variant::Outline,
+                                                        SyncCommand::CancelApproval,
+                                                        cx,
+                                                    ))
+                                                })
+                                                .when(!waiting, |view| {
+                                                    view.child(approval_button(
+                                                        "request-approval",
+                                                        "Try again",
+                                                        Variant::Primary,
+                                                        SyncCommand::RequestApproval,
+                                                        cx,
+                                                    ))
+                                                })
+                                                .child(
+                                                    button(
+                                                        "use-recovery-key",
+                                                        "Use recovery key instead",
+                                                        Variant::Outline,
+                                                        true,
+                                                        None,
+                                                        true,
+                                                        colors,
+                                                    )
+                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                        this.open_setup(cx)
+                                                    })),
+                                                ),
                                         )
                                     }),
                             ),
@@ -996,6 +1142,10 @@ impl SyncView {
             self.pending.as_ref() == Some(&(kind, Some(device.clone())))
         };
         let any_pending = self.pending.is_some();
+        // Only a device that syncs with the recovery key can approve another one.
+        let can_review = self
+            .state()
+            .is_some_and(|state| state.block.is_none() && state.status.running);
         let header = div()
             .mb_4()
             .flex()
@@ -1190,6 +1340,10 @@ impl SyncView {
                 for device in &list.pending {
                     let current = fingerprint.as_ref() == Some(&device.fingerprint);
                     let fp = device.fingerprint.clone();
+                    let review = device
+                        .request
+                        .clone()
+                        .filter(|_| can_review && !current && !device.sealed);
                     rows.push(
                         div()
                             .px_4()
@@ -1217,12 +1371,30 @@ impl SyncView {
                                             } else if current {
                                                 "Waiting for an existing device"
                                             } else {
-                                                "Connecting automatically"
+                                                "Waiting for approval"
                                             }),
                                     ),
                             )
                             .when(!current && device.sealed, |view| {
                                 view.child(small_text("Connecting", emerald()))
+                            })
+                            .when_some(review, |view, request| {
+                                view.child(
+                                    button(
+                                        SharedString::from(format!("review-{fp}")),
+                                        "Review",
+                                        Variant::Outline,
+                                        true,
+                                        None,
+                                        true,
+                                        colors,
+                                    )
+                                    .on_click(cx.listener(
+                                        move |_, _, _, cx| {
+                                            device_approval_view::review(request.clone(), cx)
+                                        },
+                                    )),
+                                )
                             })
                             .when(!current, |view| view.child(disconnect(fp.clone(), cx)))
                             .into_any_element(),
@@ -1324,7 +1496,7 @@ impl SyncView {
         if self.add_device {
             return Some(plain_dialog(
                 "Add another device",
-                "Install Anarlog and sign in with this account on the new device. Keep this device online and the new device will connect automatically.",
+                "Install Anarlog and sign in with this account on the new device. This device will ask you to approve it after you check that both show the same code.",
                 div()
                     .text_xs()
                     .line_height(px(20.))
@@ -1455,6 +1627,20 @@ impl SyncView {
                     .when(!pending, |view| {
                         view.on_click(cx.listener(|this, _, _, cx| {
                             this.setup_command(SyncCommand::CreateRecoveryKey, cx)
+                        }))
+                    }),
+                )
+                .child(
+                    pill(
+                        "approve-from-another-device",
+                        "Approve from another device",
+                        Variant::Outline,
+                        None,
+                        !pending,
+                    )
+                    .when(!pending, |view| {
+                        view.on_click(cx.listener(|this, _, _, cx| {
+                            this.setup_command(SyncCommand::RequestApproval, cx)
                         }))
                     }),
                 )
@@ -1795,7 +1981,7 @@ mod tests {
             ..SyncStatus::default()
         };
         let label = |preferred, block: Option<SyncBlock>, status: Option<&SyncStatus>, syncing| {
-            status_view(preferred, block.as_ref(), status, syncing, now).label
+            status_view(preferred, block.as_ref(), None, status, syncing, now).label
         };
         // A paused switch wins over any block; a block wins over the engine's status.
         assert_eq!(
@@ -1808,7 +1994,7 @@ mod tests {
         );
         assert_eq!(label(true, None, None, false), "Sync status unavailable");
         assert_eq!(
-            status_view(true, None, Some(&running), false, now).description,
+            status_view(true, None, None, Some(&running), false, now).description,
             "Last synced 5 minutes ago"
         );
         assert_eq!(label(true, None, Some(&running), true), "Syncing...");
