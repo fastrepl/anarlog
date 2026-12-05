@@ -619,15 +619,19 @@ export type E2EeDeviceEnrollmentPackage = {
     nonce: string;
 };
 
-export type E2EeDeviceEnrollmentStatus = 'pending' | 'sealed' | 'consumed';
+export type E2EeDeviceEnrollmentStatus = 'pending' | 'sealed' | 'denied' | 'consumed';
 
 export type E2EeDeviceEnrollmentSummary = {
+    approverPublicKey?: string | null;
+    commitment: string;
     createdAt: string;
     deviceFingerprint: string;
     deviceName?: string | null;
     expiresAt: string;
+    platform?: string | null;
     publicKey: string;
     requestId: string;
+    revealedNonce?: string | null;
     status: E2EeDeviceEnrollmentStatus;
 };
 
@@ -1602,11 +1606,21 @@ export type RecurrenceRange = {
 export type RecurrenceRangeType = 'endDate' | 'noEnd' | 'numbered' | 'unknown';
 
 export type RegisterE2EeDeviceEnrollmentRequest = {
+    /**
+     * Commitment to the requesting device's verification nonce, sent together with
+     * `pickupToken`. Clients that omit both predate explicit approval: they can still set up an
+     * account's first device (409 `e2ee_enrollment_requires_existing_key`), and get 426
+     * `cloudsync_upgrade_required` once the account has a recovery key.
+     */
+    commitment?: string | null;
+    pickupToken?: string | null;
+    platform?: string | null;
     publicKey: string;
     replaceFingerprint?: string | null;
 };
 
 export type RegisterE2EeDeviceEnrollmentResponse = {
+    approverPublicKey?: string | null;
     expiresAt: string;
     package?: null | E2EeDeviceEnrollmentPackage;
     requestId: string;
@@ -1685,6 +1699,11 @@ export type ResponseStatus = {
 };
 
 export type ResponseType = 'none' | 'organizer' | 'tentativelyAccepted' | 'accepted' | 'declined' | 'notResponded' | 'unknown';
+
+export type RevealE2EeDeviceEnrollmentNonceRequest = {
+    nonce: string;
+    pickupToken: string;
+};
 
 export type ScheduledAttachmentBackupDeletion = {
     attachmentRef: string;
@@ -1865,6 +1884,10 @@ export type Speaker = {
 export type StableSharedNoteSnapshot = {
     accessScope: string;
     snapshot: SharedNoteSnapshot;
+};
+
+export type StartE2EeDeviceEnrollmentApprovalRequest = {
+    approverPublicKey: string;
 };
 
 export type StartTrialReason = 'started' | 'not_eligible';
@@ -4795,6 +4818,12 @@ export type GrantAttachmentBackupUploadResponse = GrantAttachmentBackupUploadRes
 
 export type GetDevicesData = {
     body?: never;
+    headers?: {
+        /**
+         * `explicit-v1` when this client asks the user to approve each new device; other clients get no pending devices
+         */
+        'x-anarlog-device-approval'?: string | null;
+    };
     path?: never;
     query?: never;
     url: '/sync/devices';
@@ -4935,9 +4964,13 @@ export type RegisterE2EeDeviceEnrollmentErrors = {
      */
     403: unknown;
     /**
-     * An existing device must establish encrypted sync first
+     * An existing device must establish encrypted sync first, or the enrollment key belongs to another request
      */
     409: unknown;
+    /**
+     * Client predates explicit device approval
+     */
+    426: unknown;
     /**
      * Enrollment service unavailable
      */
@@ -4952,6 +4985,54 @@ export type RegisterE2EeDeviceEnrollmentResponses = {
 };
 
 export type RegisterE2EeDeviceEnrollmentResponse2 = RegisterE2EeDeviceEnrollmentResponses[keyof RegisterE2EeDeviceEnrollmentResponses];
+
+export type StartE2EeDeviceEnrollmentApprovalData = {
+    body: StartE2EeDeviceEnrollmentApprovalRequest;
+    path: {
+        /**
+         * Enrollment request ID
+         */
+        request_id: string;
+    };
+    query?: never;
+    url: '/sync/e2ee/device-enrollments/{request_id}/approval';
+};
+
+export type StartE2EeDeviceEnrollmentApprovalErrors = {
+    /**
+     * Invalid approver key
+     */
+    400: unknown;
+    /**
+     * Authentication required
+     */
+    401: unknown;
+    /**
+     * Anarlog Pro subscription required
+     */
+    403: unknown;
+    /**
+     * Enrollment request unavailable
+     */
+    404: unknown;
+    /**
+     * Another device is approving this request, or it is no longer pending
+     */
+    409: unknown;
+    /**
+     * Enrollment service unavailable
+     */
+    502: unknown;
+};
+
+export type StartE2EeDeviceEnrollmentApprovalResponses = {
+    /**
+     * Approver key recorded
+     */
+    204: void;
+};
+
+export type StartE2EeDeviceEnrollmentApprovalResponse = StartE2EeDeviceEnrollmentApprovalResponses[keyof StartE2EeDeviceEnrollmentApprovalResponses];
 
 export type ConsumeE2EeDeviceEnrollmentData = {
     body: ConsumeE2EeDeviceEnrollmentRequest;
@@ -5003,6 +5084,102 @@ export type ConsumeE2EeDeviceEnrollmentResponses = {
 
 export type ConsumeE2EeDeviceEnrollmentResponse = ConsumeE2EeDeviceEnrollmentResponses[keyof ConsumeE2EeDeviceEnrollmentResponses];
 
+export type DenyE2EeDeviceEnrollmentData = {
+    body?: never;
+    path: {
+        /**
+         * Enrollment request ID
+         */
+        request_id: string;
+    };
+    query?: never;
+    url: '/sync/e2ee/device-enrollments/{request_id}/deny';
+};
+
+export type DenyE2EeDeviceEnrollmentErrors = {
+    /**
+     * Invalid enrollment request
+     */
+    400: unknown;
+    /**
+     * Authentication required
+     */
+    401: unknown;
+    /**
+     * Anarlog Pro subscription required
+     */
+    403: unknown;
+    /**
+     * Enrollment request unavailable
+     */
+    404: unknown;
+    /**
+     * Enrollment request is already approved
+     */
+    409: unknown;
+    /**
+     * Enrollment service unavailable
+     */
+    502: unknown;
+};
+
+export type DenyE2EeDeviceEnrollmentResponses = {
+    /**
+     * Enrollment request denied
+     */
+    204: void;
+};
+
+export type DenyE2EeDeviceEnrollmentResponse = DenyE2EeDeviceEnrollmentResponses[keyof DenyE2EeDeviceEnrollmentResponses];
+
+export type RevealE2EeDeviceEnrollmentNonceData = {
+    body: RevealE2EeDeviceEnrollmentNonceRequest;
+    path: {
+        /**
+         * Enrollment request ID
+         */
+        request_id: string;
+    };
+    query?: never;
+    url: '/sync/e2ee/device-enrollments/{request_id}/reveal';
+};
+
+export type RevealE2EeDeviceEnrollmentNonceErrors = {
+    /**
+     * Invalid requester nonce
+     */
+    400: unknown;
+    /**
+     * Authentication required
+     */
+    401: unknown;
+    /**
+     * Anarlog Pro subscription required
+     */
+    403: unknown;
+    /**
+     * Enrollment request unavailable
+     */
+    404: unknown;
+    /**
+     * No approver key yet, or a different nonce was revealed
+     */
+    409: unknown;
+    /**
+     * Enrollment service unavailable
+     */
+    502: unknown;
+};
+
+export type RevealE2EeDeviceEnrollmentNonceResponses = {
+    /**
+     * Requester nonce recorded
+     */
+    204: void;
+};
+
+export type RevealE2EeDeviceEnrollmentNonceResponse = RevealE2EeDeviceEnrollmentNonceResponses[keyof RevealE2EeDeviceEnrollmentNonceResponses];
+
 export type SealE2EeDeviceEnrollmentData = {
     body: E2EeDeviceEnrollmentPackage;
     path: {
@@ -5033,7 +5210,7 @@ export type SealE2EeDeviceEnrollmentErrors = {
      */
     404: unknown;
     /**
-     * Enrollment request already sealed
+     * Enrollment request is not verified, was denied, or is already sealed
      */
     409: unknown;
     /**

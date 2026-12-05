@@ -1,5 +1,5 @@
 begin;
-select plan(27);
+select plan(54);
 
 select tests.create_supabase_user('enrollment_owner', 'enrollment-owner@example.com');
 select tests.create_supabase_user('enrollment_other', 'enrollment-other@example.com');
@@ -10,6 +10,24 @@ insert into public.workspace_memberships (workspace_id, user_id, role)
 values ('04000000-0000-4000-8000-000000000001', tests.get_supabase_uid('enrollment_owner'), 'owner');
 select tests.enable_workspace_plan('04000000-0000-4000-8000-000000000001');
 
+-- register(user, fingerprint, name, platform, public key, commitment, pickup token, replace)
+create function pg_temp.register(p_fingerprint text, p_public_key text, p_commitment text, p_pickup_token text)
+returns setof record
+language sql
+as $$
+  select allowed, requires_existing_key, conflict, request_id, enrollment_status,
+    approver_public_key, ephemeral_public_key, nonce, ciphertext, device_count
+  from public.register_e2ee_device_enrollment(
+    tests.get_supabase_uid('enrollment_owner'),
+    p_fingerprint,
+    'First Mac',
+    'macos',
+    p_public_key,
+    p_commitment,
+    p_pickup_token,
+    null
+  );
+$$;
 
 select ok(
   not has_table_privilege(
@@ -24,12 +42,27 @@ select ok(
     )
     and not has_function_privilege(
       'authenticated',
-      'public.register_e2ee_device_enrollment(uuid, text, text, text, text)',
+      'public.register_e2ee_device_enrollment(uuid, text, text, text, text, text, text, text)',
       'EXECUTE'
     )
     and has_function_privilege(
       'service_role',
-      'public.register_e2ee_device_enrollment(uuid, text, text, text, text)',
+      'public.register_e2ee_device_enrollment(uuid, text, text, text, text, text, text, text)',
+      'EXECUTE'
+    )
+    and not has_function_privilege(
+      'authenticated',
+      'public.start_e2ee_device_enrollment_approval(uuid, uuid, text)',
+      'EXECUTE'
+    )
+    and not has_function_privilege(
+      'authenticated',
+      'public.reveal_e2ee_device_enrollment_nonce(uuid, uuid, text, text)',
+      'EXECUTE'
+    )
+    and not has_function_privilege(
+      'authenticated',
+      'public.deny_e2ee_device_enrollment(uuid, uuid)',
       'EXECUTE'
     )
     and not has_function_privilege(
@@ -55,21 +88,69 @@ select ok(
   'Enrollment rows and RPCs are restricted to trusted service code'
 );
 
+select ok(
+  not has_function_privilege(
+    'anon',
+    'public.register_e2ee_device_enrollment(uuid, text, text, text, text)',
+    'EXECUTE'
+  )
+    and not has_function_privilege(
+      'authenticated',
+      'public.register_e2ee_device_enrollment(uuid, text, text, text, text)',
+      'EXECUTE'
+    )
+    and not exists (
+      select 1
+      from pg_proc as proc
+      cross join lateral aclexplode(
+        coalesce(proc.proacl, acldefault('f', proc.proowner))
+      ) as acl
+      where proc.oid = 'public.register_e2ee_device_enrollment(uuid, text, text, text, text)'::regprocedure
+        and acl.grantee = 0
+        and acl.privilege_type = 'EXECUTE'
+    )
+    and has_function_privilege(
+      'service_role',
+      'public.register_e2ee_device_enrollment(uuid, text, text, text, text)',
+      'EXECUTE'
+    ),
+  'The registration entry point for the previous API stays restricted to trusted service code'
+);
+
 select tests.authenticate_as_service_role();
 
 select is(
   (
     select requires_existing_key
-    from public.register_e2ee_device_enrollment(
-      tests.get_supabase_uid('enrollment_owner'),
-      'device-0001',
-      'First Mac',
-      rpad('A', 43, 'A'),
-      null
-    )
+    from pg_temp.register('device-0001', rpad('A', 43, 'A'), rpad('K', 43, 'K'), rpad('T', 43, 'T'))
+      as (allowed boolean, requires_existing_key boolean, conflict boolean, request_id uuid,
+        enrollment_status text, approver_public_key text, ephemeral_public_key text, nonce text,
+        ciphertext text, device_count bigint)
   ),
   true,
   'A first device must establish the account recovery identity'
+);
+
+select ok(
+  (
+    select requires_existing_key and not upgrade_required
+    from public.register_e2ee_device_enrollment(
+      tests.get_supabase_uid('enrollment_owner'), 'device-0009', 'Old Phone', null,
+      rpad('O', 43, 'O'), null, null, null
+    )
+  ),
+  'A client without explicit approval can still set up the first device'
+);
+
+select ok(
+  (
+    select requires_existing_key and not allowed
+    from public.register_e2ee_device_enrollment(
+      tests.get_supabase_uid('enrollment_owner'), 'device-0008', 'Old Mac',
+      rpad('L', 43, 'L'), null
+    )
+  ),
+  'The previous API can still set up the first device'
 );
 
 select is(
@@ -84,42 +165,187 @@ select is(
   'The first device establishes the recovery identity'
 );
 
-create temporary table enrollment_test_state as
-select request_id
-from public.register_e2ee_device_enrollment(
-  tests.get_supabase_uid('enrollment_owner'),
-  'device-0001',
-  'First Mac',
-  rpad('A', 43, 'A'),
-  null
+select ok(
+  (
+    select upgrade_required and not allowed and not requires_existing_key and request_id is null
+    from public.register_e2ee_device_enrollment(
+      tests.get_supabase_uid('enrollment_owner'), 'device-0009', 'Old Phone', null,
+      rpad('O', 43, 'O'), null, null, null
+    )
+  )
+    and not exists (
+      select 1
+      from public.e2ee_device_enrollment_requests
+      where device_fingerprint = 'device-0009'
+    ),
+  'A client without explicit approval must update to join an account with a recovery key'
 );
 
+select ok(
+  (
+    select not allowed and not requires_existing_key and request_id is null
+    from public.register_e2ee_device_enrollment(
+      tests.get_supabase_uid('enrollment_owner'), 'device-0008', 'Old Mac',
+      rpad('L', 43, 'L'), null
+    )
+  )
+    and not exists (
+      select 1
+      from public.e2ee_device_enrollment_requests
+      where device_fingerprint = 'device-0008'
+    ),
+  'The previous API registers no request for an account with a recovery key'
+);
+
+select throws_ok(
+  $$
+    select *
+    from public.register_e2ee_device_enrollment(
+      tests.get_supabase_uid('enrollment_owner'), 'device-0009', 'Old Phone', 'ios',
+      rpad('O', 43, 'O'), rpad('K', 43, 'K'), null, null
+    )
+  $$,
+  '22023',
+  'E2EE device enrollment is invalid',
+  'A commitment needs its pickup token'
+);
+
+create temporary view enrollment_poll as
+select *
+from pg_temp.register('device-0001', rpad('A', 43, 'A'), rpad('K', 43, 'K'), rpad('T', 43, 'T'))
+  as (allowed boolean, requires_existing_key boolean, conflict boolean, request_id uuid,
+    enrollment_status text, approver_public_key text, ephemeral_public_key text, nonce text,
+    ciphertext text, device_count bigint);
+
+create temporary table enrollment_test_state as
+select request_id from enrollment_poll;
+
 select results_eq(
-  format(
-    $$
-      select allowed, requires_existing_key, enrollment_status, device_count
-      from public.register_e2ee_device_enrollment(%L, 'device-0001', 'Renamed Mac', %L, null)
-    $$,
-    tests.get_supabase_uid('enrollment_owner'),
-    rpad('A', 43, 'A')
-  ),
-  $$values (true, false, 'pending'::text, 1::bigint)$$,
+  $$select allowed, requires_existing_key, conflict, enrollment_status, approver_public_key, device_count from enrollment_poll$$,
+  $$values (true, false, false, 'pending'::text, null::text, 1::bigint)$$,
   'Registration is idempotent and occupies one device slot'
 );
 
 select is(
-  (
-    select request_id
-    from public.register_e2ee_device_enrollment(
-      tests.get_supabase_uid('enrollment_owner'),
-      'device-0001',
-      'Renamed Mac',
-      rpad('A', 43, 'A'),
-      null
-    )
-  ),
+  (select request_id from enrollment_poll),
   (select request_id from enrollment_test_state),
   'Idempotent registration preserves the request identifier'
+);
+
+select is(
+  (
+    select result
+    from public.seal_e2ee_device_enrollment(
+      tests.get_supabase_uid('enrollment_owner'),
+      (select request_id from enrollment_test_state),
+      rpad('E', 43, 'E'),
+      rpad('N', 32, 'N'),
+      rpad('C', 100, 'C')
+    )
+  ),
+  'conflict',
+  'A request cannot be sealed before the verification exchange'
+);
+
+select is(
+  (
+    select result
+    from public.reveal_e2ee_device_enrollment_nonce(
+      tests.get_supabase_uid('enrollment_owner'),
+      (select request_id from enrollment_test_state),
+      rpad('T', 43, 'T'),
+      rpad('R', 43, 'R')
+    )
+  ),
+  'conflict',
+  'The requesting device cannot reveal its nonce before an approver adds one'
+);
+
+select is(
+  (
+    select result
+    from public.start_e2ee_device_enrollment_approval(
+      tests.get_supabase_uid('enrollment_other'),
+      (select request_id from enrollment_test_state),
+      rpad('P', 43, 'P')
+    )
+  ),
+  'unavailable',
+  'Another account cannot start approving an enrollment request'
+);
+
+select is(
+  (
+    select result
+    from public.start_e2ee_device_enrollment_approval(
+      tests.get_supabase_uid('enrollment_owner'),
+      (select request_id from enrollment_test_state),
+      rpad('P', 43, 'P')
+    )
+  ),
+  'started',
+  'An approving device adds its nonce once the request is fixed'
+);
+
+select is(
+  (
+    select result
+    from public.start_e2ee_device_enrollment_approval(
+      tests.get_supabase_uid('enrollment_owner'),
+      (select request_id from enrollment_test_state),
+      rpad('Q', 43, 'Q')
+    )
+  ),
+  'conflict',
+  'A second approving device cannot replace the first approver key'
+);
+
+select is(
+  (select approver_public_key from enrollment_poll),
+  rpad('P', 43, 'P'),
+  'The requesting device receives the approver key when it polls'
+);
+
+select is(
+  (
+    select result
+    from public.reveal_e2ee_device_enrollment_nonce(
+      tests.get_supabase_uid('enrollment_owner'),
+      (select request_id from enrollment_test_state),
+      rpad('Z', 43, 'Z'),
+      rpad('R', 43, 'R')
+    )
+  ),
+  'unavailable',
+  'Only the enrollment key holder can reveal the requester nonce'
+);
+
+select is(
+  (
+    select result
+    from public.reveal_e2ee_device_enrollment_nonce(
+      tests.get_supabase_uid('enrollment_owner'),
+      (select request_id from enrollment_test_state),
+      rpad('T', 43, 'T'),
+      rpad('R', 43, 'R')
+    )
+  ),
+  'revealed',
+  'The requesting device reveals its nonce after the approver key'
+);
+
+select is(
+  (
+    select result
+    from public.reveal_e2ee_device_enrollment_nonce(
+      tests.get_supabase_uid('enrollment_owner'),
+      (select request_id from enrollment_test_state),
+      rpad('T', 43, 'T'),
+      rpad('S', 43, 'S')
+    )
+  ),
+  'conflict',
+  'A revealed nonce cannot be replaced'
 );
 
 select is(
@@ -148,8 +374,23 @@ select is(
       rpad('C', 100, 'C')
     )
   ),
+  'conflict',
+  'A package must be sealed by the approver key the requesting device verified'
+);
+
+select is(
+  (
+    select result
+    from public.seal_e2ee_device_enrollment(
+      tests.get_supabase_uid('enrollment_owner'),
+      (select request_id from enrollment_test_state),
+      rpad('P', 43, 'P'),
+      rpad('N', 32, 'N'),
+      rpad('C', 100, 'C')
+    )
+  ),
   'sealed',
-  'An approved device can publish an opaque enrollment package'
+  'An approving device can publish an opaque package after verification'
 );
 
 select is(
@@ -168,21 +409,26 @@ select is(
 );
 
 select results_eq(
-  format(
-    $$
-      select enrollment_status, ephemeral_public_key, nonce, ciphertext
-      from public.register_e2ee_device_enrollment(%L, 'device-0001', 'Renamed Mac', %L, null)
-    $$,
-    tests.get_supabase_uid('enrollment_owner'),
-    rpad('A', 43, 'A')
-  ),
+  $$select enrollment_status, ephemeral_public_key, nonce, ciphertext from enrollment_poll$$,
   format(
     $$values ('sealed'::text, %L::text, %L::text, %L::text)$$,
-    rpad('E', 43, 'E'),
+    rpad('P', 43, 'P'),
     rpad('N', 32, 'N'),
     rpad('C', 100, 'C')
   ),
   'The requesting device can poll the same sealed package'
+);
+
+select results_eq(
+  $$
+    select allowed, conflict, request_id, ciphertext
+    from pg_temp.register('device-0001', rpad('A', 43, 'A'), rpad('K', 43, 'K'), rpad('Z', 43, 'Z'))
+      as (allowed boolean, requires_existing_key boolean, conflict boolean, request_id uuid,
+        enrollment_status text, approver_public_key text, ephemeral_public_key text, nonce text,
+        ciphertext text, device_count bigint)
+  $$,
+  $$values (false, true, null::uuid, null::text)$$,
+  'Re-posting the same key without its pickup token never returns the sealed package'
 );
 
 select is(
@@ -242,21 +488,10 @@ select is(
 select results_eq(
   format(
     $$
-      select
-        request_id <> %L::uuid,
-        enrollment_status,
-        device_count
-      from public.register_e2ee_device_enrollment(
-        %L,
-        'device-0001',
-        'Renamed Mac',
-        %L,
-        null
-      )
+      select request_id <> %L::uuid, enrollment_status, device_count
+      from enrollment_poll
     $$,
-    (select request_id from enrollment_test_state),
-    tests.get_supabase_uid('enrollment_owner'),
-    rpad('A', 43, 'A')
+    (select request_id from enrollment_test_state)
   ),
   $$values (true, 'pending'::text, 1::bigint)$$,
   'Registration replaces an acknowledged package with a fresh request'
@@ -353,7 +588,10 @@ select results_eq(
         %L,
         'device-0001',
         'Reinstalled Mac',
+        'macos',
         %L,
+        rpad('K', 43, 'K'),
+        rpad('U', 43, 'U'),
         'device-0002'
       )
     $$,
@@ -378,7 +616,7 @@ select results_eq(
   format(
     $$
       select allowed, device_count
-      from public.register_e2ee_device_enrollment(%L, 'device-0006', 'Sixth Mac', %L, null)
+      from public.register_e2ee_device_enrollment(%L, 'device-0006', 'Sixth Mac', 'macos', %L, rpad('K', 43, 'K'), rpad('V', 43, 'V'), null)
     $$,
     tests.get_supabase_uid('enrollment_owner'),
     rpad('B', 43, 'B')
@@ -395,7 +633,10 @@ select results_eq(
         %L,
         'device-0007',
         'Seventh Mac',
+        'macos',
         %L,
+        rpad('K', 43, 'K'),
+        rpad('W', 43, 'W'),
         'device-0002'
       )
     $$,
@@ -432,7 +673,7 @@ select results_eq(
   format(
     $$
       select allowed, device_count
-      from public.register_e2ee_device_enrollment(%L, 'device-0008', 'Eighth Mac', %L, null)
+      from public.register_e2ee_device_enrollment(%L, 'device-0008', 'Eighth Mac', 'macos', %L, rpad('K', 43, 'K'), rpad('X', 43, 'X'), null)
     $$,
     tests.get_supabase_uid('enrollment_owner'),
     rpad('G', 43, 'G')
@@ -467,6 +708,172 @@ select is(
   ),
   5::bigint,
   'Removing a pending device immediately frees the slot'
+);
+
+
+create temporary table denial_state as
+select request_id
+from pg_temp.register('device-0090', rpad('H', 43, 'H'), rpad('K', 43, 'K'), rpad('J', 43, 'J'))
+  as (allowed boolean, requires_existing_key boolean, conflict boolean, request_id uuid,
+    enrollment_status text, approver_public_key text, ephemeral_public_key text, nonce text,
+    ciphertext text, device_count bigint);
+
+select public.start_e2ee_device_enrollment_approval(
+  tests.get_supabase_uid('enrollment_owner'),
+  (select request_id from denial_state),
+  rpad('P', 43, 'P')
+);
+
+select results_eq(
+  $$
+    select request_id, enrollment_status, approver_public_key
+    from pg_temp.register('device-0090', rpad('H', 43, 'H'), rpad('L', 43, 'L'), rpad('J', 43, 'J'))
+      as (allowed boolean, requires_existing_key boolean, conflict boolean, request_id uuid,
+        enrollment_status text, approver_public_key text, ephemeral_public_key text, nonce text,
+        ciphertext text, device_count bigint)
+  $$,
+  $$select request_id, 'pending'::text, null::text from denial_state$$,
+  'A new commitment from the requesting device restarts the approval'
+);
+
+select is(
+  (
+    select result
+    from public.deny_e2ee_device_enrollment(
+      tests.get_supabase_uid('enrollment_owner'),
+      (select request_id from denial_state)
+    )
+  ),
+  'denied',
+  'An approving device can deny a request'
+);
+
+select is(
+  (
+    select enrollment_status
+    from pg_temp.register('device-0090', rpad('H', 43, 'H'), rpad('L', 43, 'L'), rpad('J', 43, 'J'))
+      as (allowed boolean, requires_existing_key boolean, conflict boolean, request_id uuid,
+        enrollment_status text, approver_public_key text, ephemeral_public_key text, nonce text,
+        ciphertext text, device_count bigint)
+  ),
+  'denied',
+  'The requesting device learns that its request was denied'
+);
+
+select is(
+  (
+    select result
+    from public.start_e2ee_device_enrollment_approval(
+      tests.get_supabase_uid('enrollment_owner'),
+      (select request_id from denial_state),
+      rpad('P', 43, 'P')
+    )
+  ),
+  'conflict',
+  'A denied request cannot be approved'
+);
+
+select is(
+  (
+    select result
+    from public.reveal_e2ee_device_enrollment_nonce(
+      tests.get_supabase_uid('enrollment_owner'),
+      (select request_id from denial_state),
+      rpad('J', 43, 'J'),
+      rpad('R', 43, 'R')
+    )
+  ),
+  'unavailable',
+  'A denied request accepts no requester nonce'
+);
+
+select throws_ok(
+  format(
+    $$
+      update public.e2ee_device_enrollment_requests
+      set sealed_at = now(),
+          ephemeral_public_key = %L,
+          nonce = %L,
+          ciphertext = %L
+      where id = %L
+    $$,
+    rpad('E', 43, 'E'),
+    rpad('N', 32, 'N'),
+    rpad('C', 100, 'C'),
+    (select request_id from denial_state)
+  ),
+  '23514',
+  null,
+  'The table refuses a package on a denied or unverified request'
+);
+
+select is(
+  (
+    select enrollment_status
+    from pg_temp.register('device-0090', rpad('I', 43, 'I'), rpad('K', 43, 'K'), rpad('M', 43, 'M'))
+      as (allowed boolean, requires_existing_key boolean, conflict boolean, request_id uuid,
+        enrollment_status text, approver_public_key text, ephemeral_public_key text, nonce text,
+        ciphertext text, device_count bigint)
+  ),
+  'pending',
+  'A denied device can ask again with a new enrollment key'
+);
+
+create temporary table sealed_restart_state as
+select request_id
+from pg_temp.register('device-0091', rpad('G', 43, 'G'), rpad('K', 43, 'K'), rpad('W', 43, 'W'))
+  as (allowed boolean, requires_existing_key boolean, conflict boolean, request_id uuid,
+    enrollment_status text, approver_public_key text, ephemeral_public_key text, nonce text,
+    ciphertext text, device_count bigint);
+
+select public.start_e2ee_device_enrollment_approval(
+  tests.get_supabase_uid('enrollment_owner'),
+  (select request_id from sealed_restart_state),
+  rpad('P', 43, 'P')
+);
+select public.reveal_e2ee_device_enrollment_nonce(
+  tests.get_supabase_uid('enrollment_owner'),
+  (select request_id from sealed_restart_state),
+  rpad('W', 43, 'W'),
+  rpad('R', 43, 'R')
+);
+select is(
+  (
+    select result
+    from public.seal_e2ee_device_enrollment(
+      tests.get_supabase_uid('enrollment_owner'),
+      (select request_id from sealed_restart_state),
+      rpad('P', 43, 'P'),
+      rpad('N', 32, 'N'),
+      rpad('C', 100, 'C')
+    )
+  ),
+  'sealed',
+  'The restarting device has a sealed package waiting'
+);
+
+select results_eq(
+  $$
+    select enrollment_status, ciphertext
+    from pg_temp.register('device-0091', rpad('G', 43, 'G'), rpad('K', 43, 'K'), rpad('W', 43, 'W'))
+      as (allowed boolean, requires_existing_key boolean, conflict boolean, request_id uuid,
+        enrollment_status text, approver_public_key text, ephemeral_public_key text, nonce text,
+        ciphertext text, device_count bigint)
+  $$,
+  format($$values ('sealed'::text, %L::text)$$, rpad('C', 100, 'C')),
+  'Polling with the same commitment keeps the sealed package'
+);
+
+select results_eq(
+  $$
+    select request_id, enrollment_status, approver_public_key, ciphertext
+    from pg_temp.register('device-0091', rpad('G', 43, 'G'), rpad('L', 43, 'L'), rpad('W', 43, 'W'))
+    as (allowed boolean, requires_existing_key boolean, conflict boolean, request_id uuid,
+      enrollment_status text, approver_public_key text, ephemeral_public_key text, nonce text,
+      ciphertext text, device_count bigint)
+  $$,
+  $$select request_id, 'pending'::text, null::text, null::text from sealed_restart_state$$,
+  'A new commitment discards a package the requesting device has not opened'
 );
 
 select * from finish();

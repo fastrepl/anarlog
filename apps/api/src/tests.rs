@@ -609,6 +609,18 @@ async fn sync_composition_allows_non_pro_web_edits_but_keeps_other_routes_pro_on
         (Method::POST, "/sync/e2ee/device-enrollments"),
         (
             Method::POST,
+            "/sync/e2ee/device-enrollments/11111111-1111-4111-8111-111111111111/approval",
+        ),
+        (
+            Method::POST,
+            "/sync/e2ee/device-enrollments/11111111-1111-4111-8111-111111111111/reveal",
+        ),
+        (
+            Method::POST,
+            "/sync/e2ee/device-enrollments/11111111-1111-4111-8111-111111111111/deny",
+        ),
+        (
+            Method::POST,
             "/sync/e2ee/device-enrollments/11111111-1111-4111-8111-111111111111/seal",
         ),
         (
@@ -781,6 +793,7 @@ async fn sync_composition_keeps_devices_and_sharing_available_when_credentials_a
     let devices_request = || {
         Request::get("/sync/devices")
             .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .header("x-anarlog-device-approval", "explicit-v1")
             .body(Body::empty())
             .unwrap()
     };

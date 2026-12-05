@@ -3355,6 +3355,20 @@
           "sync"
         ],
         "operationId": "get_devices",
+        "parameters": [
+          {
+            "name": "x-anarlog-device-approval",
+            "in": "header",
+            "description": "`explicit-v1` when this client asks the user to approve each new device; other clients get no pending devices",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Approved and pending sync devices",
@@ -3533,7 +3547,67 @@
             "description": "Anarlog Pro or a free device slot is required"
           },
           "409": {
-            "description": "An existing device must establish encrypted sync first"
+            "description": "An existing device must establish encrypted sync first, or the enrollment key belongs to another request"
+          },
+          "426": {
+            "description": "Client predates explicit device approval"
+          },
+          "502": {
+            "description": "Enrollment service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/sync/e2ee/device-enrollments/{request_id}/approval": {
+      "post": {
+        "tags": [
+          "sync"
+        ],
+        "operationId": "start_e2ee_device_enrollment_approval",
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "description": "Enrollment request ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartE2eeDeviceEnrollmentApprovalRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Approver key recorded"
+          },
+          "400": {
+            "description": "Invalid approver key"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Anarlog Pro subscription required"
+          },
+          "404": {
+            "description": "Enrollment request unavailable"
+          },
+          "409": {
+            "description": "Another device is approving this request, or it is no longer pending"
           },
           "502": {
             "description": "Enrollment service unavailable"
@@ -3609,6 +3683,110 @@
         ]
       }
     },
+    "/sync/e2ee/device-enrollments/{request_id}/deny": {
+      "post": {
+        "tags": [
+          "sync"
+        ],
+        "operationId": "deny_e2ee_device_enrollment",
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "description": "Enrollment request ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Enrollment request denied"
+          },
+          "400": {
+            "description": "Invalid enrollment request"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Anarlog Pro subscription required"
+          },
+          "404": {
+            "description": "Enrollment request unavailable"
+          },
+          "409": {
+            "description": "Enrollment request is already approved"
+          },
+          "502": {
+            "description": "Enrollment service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/sync/e2ee/device-enrollments/{request_id}/reveal": {
+      "post": {
+        "tags": [
+          "sync"
+        ],
+        "operationId": "reveal_e2ee_device_enrollment_nonce",
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "description": "Enrollment request ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevealE2eeDeviceEnrollmentNonceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Requester nonce recorded"
+          },
+          "400": {
+            "description": "Invalid requester nonce"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Anarlog Pro subscription required"
+          },
+          "404": {
+            "description": "Enrollment request unavailable"
+          },
+          "409": {
+            "description": "No approver key yet, or a different nonce was revealed"
+          },
+          "502": {
+            "description": "Enrollment service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
     "/sync/e2ee/device-enrollments/{request_id}/seal": {
       "post": {
         "tags": [
@@ -3653,7 +3831,7 @@
             "description": "Enrollment request unavailable"
           },
           "409": {
-            "description": "Enrollment request already sealed"
+            "description": "Enrollment request is not verified, was denied, or is already sealed"
           },
           "502": {
             "description": "Enrollment service unavailable"
@@ -8379,6 +8557,7 @@
         "enum": [
           "pending",
           "sealed",
+          "denied",
           "consumed"
         ]
       },
@@ -8388,11 +8567,21 @@
           "requestId",
           "deviceFingerprint",
           "publicKey",
+          "commitment",
           "createdAt",
           "expiresAt",
           "status"
         ],
         "properties": {
+          "approverPublicKey": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "commitment": {
+            "type": "string"
+          },
           "createdAt": {
             "type": "string"
           },
@@ -8408,11 +8597,23 @@
           "expiresAt": {
             "type": "string"
           },
+          "platform": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "publicKey": {
             "type": "string"
           },
           "requestId": {
             "type": "string"
+          },
+          "revealedNonce": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "status": {
             "$ref": "#/components/schemas/E2eeDeviceEnrollmentStatus"
@@ -12129,6 +12330,25 @@
           "publicKey"
         ],
         "properties": {
+          "commitment": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Commitment to the requesting device's verification nonce, sent together with\n`pickupToken`. Clients that omit both predate explicit approval: they can still set up an\naccount's first device (409 `e2ee_enrollment_requires_existing_key`), and get 426\n`cloudsync_upgrade_required` once the account has a recovery key."
+          },
+          "pickupToken": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "platform": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "publicKey": {
             "type": "string"
           },
@@ -12149,6 +12369,12 @@
           "status"
         ],
         "properties": {
+          "approverPublicKey": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "expiresAt": {
             "type": "string"
           },
@@ -12458,6 +12684,22 @@
           "notResponded",
           "unknown"
         ]
+      },
+      "RevealE2eeDeviceEnrollmentNonceRequest": {
+        "type": "object",
+        "required": [
+          "pickupToken",
+          "nonce"
+        ],
+        "properties": {
+          "nonce": {
+            "type": "string"
+          },
+          "pickupToken": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
       },
       "ScheduledAttachmentBackupDeletion": {
         "type": "object",
@@ -13109,6 +13351,18 @@
             "$ref": "#/components/schemas/SharedNoteSnapshot"
           }
         }
+      },
+      "StartE2eeDeviceEnrollmentApprovalRequest": {
+        "type": "object",
+        "required": [
+          "approverPublicKey"
+        ],
+        "properties": {
+          "approverPublicKey": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
       },
       "StartTrialReason": {
         "type": "string",
