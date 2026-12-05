@@ -6,6 +6,7 @@ import { retryPendingTranscriptions } from "@/data/transcribe";
 import { useMountEffect } from "@/lib/use-mount-effect";
 import { shouldSyncAfterAppStateChange } from "@/sync/app-state";
 import { activateMobileBackgroundSync } from "@/sync/background-sync";
+import { DeviceApprovalPrompt } from "@/sync/device-approval-prompt";
 import {
   activateMobileSync,
   getMobileSyncSnapshot,
@@ -83,5 +84,10 @@ export function MobileSyncLifecycle({
       deactivate();
     };
   });
-  return null;
+  return syncEnabled ? (
+    <DeviceApprovalPrompt
+      accessToken={accessToken}
+      accountUserId={accountUserId}
+    />
+  ) : null;
 }

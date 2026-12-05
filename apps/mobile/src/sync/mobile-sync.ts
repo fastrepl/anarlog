@@ -1,15 +1,20 @@
 import * as Crypto from "expo-crypto";
 import * as Device from "expo-device";
 import * as SecureStore from "expo-secure-store";
+import { Platform } from "react-native";
 
 import {
   bootstrapE2eeReplica,
+  deriveE2eeDeviceEnrollmentCode,
+  generateE2eeDeviceEnrollmentApprover,
   generateE2eeDeviceEnrollmentKey,
+  generateE2eeDeviceEnrollmentNonce,
   generateE2eeRecoveryKey,
   getSyncStatus,
   inspectE2eeDeviceEnrollmentKey,
   inspectE2eeRecoveryKey,
   openE2eeDeviceEnrollment,
+  prepareE2eeDeviceEnrollment,
   stopSync,
   sealE2eeDeviceEnrollment,
   syncNow,
@@ -20,8 +25,13 @@ import { MobileSyncController } from "@/sync/controller";
 import {
   DeviceEnrollmentError,
   consumeDeviceEnrollment,
-  requestDeviceEnrollment,
-  shareDeviceEnrollments,
+  denyPendingDevice,
+  listPendingDevices,
+  pollDeviceEnrollment,
+  reviewPendingDevice,
+  sealPendingDevice,
+  type DeviceEnrollmentProgress,
+  type PendingDevice,
 } from "@/sync/device-enrollment";
 import { claimReplicaIdentity } from "@/sync/identity";
 
@@ -104,7 +114,7 @@ const controller = new MobileSyncController({
     fingerprint: await getDeviceFingerprint(),
     name: Device.deviceName ?? Device.modelName,
   }),
-  enrollDevice: async (session, device) => {
+  enrollDevice: async (session, device, attempt) => {
     const storageKey = enrollmentKeyStorageKey(session.accountUserId);
     let keyCode = await readSecret(storageKey);
     if (!keyCode) {
@@ -112,13 +122,32 @@ const controller = new MobileSyncController({
       await saveSecret(storageKey, keyCode);
     }
     const publicKey = inspectE2eeDeviceEnrollmentKey(keyCode);
-    let enrollment: Awaited<ReturnType<typeof requestDeviceEnrollment>>;
+    const nonce = (attempt.nonce ??= generateE2eeDeviceEnrollmentNonce());
+    const { commitment, pickupToken } = prepareE2eeDeviceEnrollment(
+      keyCode,
+      nonce,
+    );
+    let progress: DeviceEnrollmentProgress;
     try {
-      enrollment = await requestDeviceEnrollment({
+      progress = await pollDeviceEnrollment({
         apiUrl: session.apiUrl,
         accessToken: session.accessToken,
         publicKey,
+        commitment,
+        pickupToken,
+        nonce,
+        platform: Platform.OS === "ios" ? "ios" : "android",
         device,
+        attempt,
+        deriveCode: (requestId, approverPublicKey) =>
+          deriveE2eeDeviceEnrollmentCode({
+            accountUserId: session.accountUserId,
+            requestId,
+            publicKey,
+            commitment,
+            approverPublicKey,
+            requesterNonce: nonce,
+          }),
       });
     } catch (error) {
       if (
@@ -129,14 +158,17 @@ const controller = new MobileSyncController({
       }
       throw error;
     }
-    if (enrollment.status !== "sealed" || !enrollment.package) {
-      return { status: "pending" };
+    if (progress.status === "denied") {
+      await deleteSecret(storageKey);
+      return progress;
     }
+    if (progress.status !== "sealed") return progress;
     const recoveryKey = openE2eeDeviceEnrollment({
       accountUserId: session.accountUserId,
-      requestId: enrollment.requestId,
+      requestId: progress.requestId,
       keyCode,
-      packageValue: enrollment.package,
+      approverPublicKey: progress.approverPublicKey,
+      packageValue: progress.package,
     });
     return {
       status: "recovered",
@@ -146,7 +178,7 @@ const controller = new MobileSyncController({
         await consumeDeviceEnrollment({
           apiUrl: activeSession.apiUrl,
           accessToken: activeSession.accessToken,
-          requestId: enrollment.requestId,
+          requestId: progress.requestId,
           publicKey,
           fingerprint: device.fingerprint,
         })
@@ -168,24 +200,6 @@ const controller = new MobileSyncController({
       recoveryKeyCode,
       device,
     }),
-  shareEnrollments: async (session, signal) => {
-    const recoveryKey = await readSecret(
-      recoveryKeyStorageKey(session.accountUserId),
-    );
-    if (!recoveryKey || signal.aborted) return;
-    await shareDeviceEnrollments({
-      apiUrl: session.apiUrl,
-      accessToken: session.accessToken,
-      signal,
-      seal: async (requestId, publicKey) =>
-        sealE2eeDeviceEnrollment(
-          session.accountUserId,
-          requestId,
-          recoveryKey,
-          publicKey,
-        ),
-    });
-  },
   stop: stopSync,
   syncNow,
   getStatus: getSyncStatus,
@@ -236,4 +250,102 @@ export function retryMobileSync(): void {
 
 export async function syncMobileNow(): Promise<void> {
   await controller.syncNow();
+}
+
+export function confirmMobileSyncEnrollmentCode(code: string): void {
+  controller.confirmEnrollmentCode(code);
+}
+
+export function cancelMobileSyncEnrollment(): void {
+  controller.cancelEnrollment();
+}
+
+export async function enterMobileSyncRecoveryKey(
+  recoveryKey: string,
+): Promise<void> {
+  await controller.enterRecoveryKey(recoveryKey);
+}
+
+export async function listMobileSyncPendingDevices(
+  accessToken: string,
+  signal: AbortSignal,
+): Promise<PendingDevice[]> {
+  const [devices, fingerprint] = await Promise.all([
+    listPendingDevices({ apiUrl: env.apiUrl, accessToken, signal }),
+    getDeviceFingerprint(),
+  ]);
+  return devices.filter((device) => device.deviceFingerprint !== fingerprint);
+}
+
+export async function reviewMobileSyncDevice({
+  accessToken,
+  accountUserId,
+  device,
+  signal,
+}: {
+  accessToken: string;
+  accountUserId: string;
+  device: PendingDevice;
+  signal: AbortSignal;
+}): Promise<{ code: string; approverKey: string }> {
+  const { approverKey, approverPublicKey } =
+    generateE2eeDeviceEnrollmentApprover();
+  const code = await reviewPendingDevice({
+    apiUrl: env.apiUrl,
+    accessToken,
+    device,
+    approverPublicKey,
+    signal,
+    deriveCode: (revealedNonce) =>
+      deriveE2eeDeviceEnrollmentCode({
+        accountUserId,
+        requestId: device.requestId,
+        publicKey: device.publicKey,
+        commitment: device.commitment,
+        approverPublicKey,
+        requesterNonce: revealedNonce,
+      }),
+  });
+  return { code, approverKey };
+}
+
+export async function approveMobileSyncDevice({
+  accessToken,
+  accountUserId,
+  device,
+  approverKey,
+}: {
+  accessToken: string;
+  accountUserId: string;
+  device: PendingDevice;
+  approverKey: string;
+}): Promise<void> {
+  const recoveryKey = await readSecret(recoveryKeyStorageKey(accountUserId));
+  if (!recoveryKey) {
+    throw new Error(
+      "This device needs to finish syncing before it can approve others.",
+    );
+  }
+  await sealPendingDevice({
+    apiUrl: env.apiUrl,
+    accessToken,
+    requestId: device.requestId,
+    packageValue: sealE2eeDeviceEnrollment({
+      accountUserId,
+      requestId: device.requestId,
+      approverKey,
+      recoveryKey,
+      publicKey: device.publicKey,
+    }),
+  });
+}
+
+export async function denyMobileSyncDevice({
+  accessToken,
+  requestId,
+}: {
+  accessToken: string;
+  requestId: string;
+}): Promise<void> {
+  await denyPendingDevice({ apiUrl: env.apiUrl, accessToken, requestId });
 }

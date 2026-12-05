@@ -47,7 +47,12 @@ export function SyncLog() {
           ) : (
             entries.map(({ atMs, status }, index) => {
               const presentation = syncStatusPresentation(
-                { ...status, accountUserId: null, hasRecoveryKey: false },
+                {
+                  ...status,
+                  accountUserId: null,
+                  hasRecoveryKey: false,
+                  verification: null,
+                },
                 atMs,
               );
               return (
