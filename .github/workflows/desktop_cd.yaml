@@ -141,6 +141,9 @@ jobs:
 
   macos:
     needs: compute-version
+    permissions:
+      contents: read
+      id-token: write
     runs-on: macos-26
     strategy:
       fail-fast: false
@@ -257,11 +260,16 @@ jobs:
       - if: ${{ inputs.channel != 'staging' }}
         uses: $/.github/actions/sentry_cli
       - if: ${{ inputs.channel != 'staging' }}
+        id: infisical
+        uses: $/.github/actions/infisical_oidc_login
+        with:
+          identity-id: ${{ vars.INFISICAL_CI_SENTRY_IDENTITY_ID }}
+      - if: ${{ inputs.channel != 'staging' }}
         name: Upload macOS debug symbols to Sentry
         env:
           DSYM_PATH: ${{ steps.macos-symbols.outputs.path }}
           INFISICAL_PROJECT_ID: ${{ secrets.INFISICAL_PROJECT_ID }}
-          INFISICAL_TOKEN: ${{ secrets.INFISICAL_SENTRY_TOKEN }}
+          INFISICAL_TOKEN: ${{ steps.infisical.outputs.token }}
         run: |
           SENTRY_AUTH_TOKEN=""
           for attempt in 1 2 3; do
@@ -356,6 +364,9 @@ jobs:
   linux:
     needs: compute-version
     if: ${{ inputs.include_linux }}
+    permissions:
+      contents: read
+      id-token: write
     strategy:
       fail-fast: false
       matrix:
@@ -429,10 +440,15 @@ jobs:
       - if: ${{ inputs.channel != 'staging' }}
         uses: $/.github/actions/sentry_cli
       - if: ${{ inputs.channel != 'staging' }}
+        id: infisical
+        uses: $/.github/actions/infisical_oidc_login
+        with:
+          identity-id: ${{ vars.INFISICAL_CI_SENTRY_IDENTITY_ID }}
+      - if: ${{ inputs.channel != 'staging' }}
         name: Upload Linux debug symbols to Sentry
         env:
           INFISICAL_PROJECT_ID: ${{ secrets.INFISICAL_PROJECT_ID }}
-          INFISICAL_TOKEN: ${{ secrets.INFISICAL_SENTRY_TOKEN }}
+          INFISICAL_TOKEN: ${{ steps.infisical.outputs.token }}
         run: |
           binary="apps/desktop-gpui/target/$TARGET/release/desktop-gpui"
           sentry-cli debug-files check "$binary"
@@ -751,11 +767,16 @@ jobs:
       - if: ${{ inputs.channel != 'staging' }}
         uses: $/.github/actions/sentry_cli
       - if: ${{ inputs.channel != 'staging' }}
+        id: infisical
+        uses: $/.github/actions/infisical_oidc_login
+        with:
+          identity-id: ${{ vars.INFISICAL_CI_SENTRY_IDENTITY_ID }}
+      - if: ${{ inputs.channel != 'staging' }}
         name: Upload Windows debug symbols to Sentry
         shell: bash
         env:
           INFISICAL_PROJECT_ID: ${{ secrets.INFISICAL_PROJECT_ID }}
-          INFISICAL_TOKEN: ${{ secrets.INFISICAL_SENTRY_TOKEN }}
+          INFISICAL_TOKEN: ${{ steps.infisical.outputs.token }}
         run: |
           release_dir="apps/desktop-gpui/target/$TARGET/release"
           shopt -s nullglob
