@@ -212,6 +212,8 @@ impl NativeServices {
         host: Arc<NativeHost>,
     ) -> Result<Self> {
         let api = std::env::var("VITE_API_URL").unwrap_or_else(|_| "https://api.anarlog.so".into());
+        let eu_api =
+            std::env::var("VITE_EU_API_URL").unwrap_or_else(|_| "https://api.eu.anarlog.so".into());
         let cloud_config = config(&runtime, &storage, &api).await;
         let provider_fingerprint = cloud_config
             .as_ref()
@@ -291,6 +293,7 @@ impl NativeServices {
         let providers = ProviderServices {
             runtime: runtime.clone(),
             api_url: api.clone(),
+            eu_api_url: eu_api,
             device_fingerprint: provider_fingerprint,
             cloud: Arc::new(move || {
                 let cloud = provider_cloud.configured();

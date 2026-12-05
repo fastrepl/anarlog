@@ -174,10 +174,17 @@ pub(crate) async fn target(services: &ProviderServices, request: &Request) -> Re
         .ok()
         .filter(|access| access.is_paid && !access.access_token.is_empty());
     let fallback = match cloud {
+        _ if supported => None,
         Some(access) => Some(Target {
             provider: BatchProvider::Anarlog,
             model: "cloud".into(),
-            base_url: format!("{}/stt", services.api_url.trim_end_matches('/')),
+            base_url: format!(
+                "{}/stt",
+                services
+                    .hosted_api_url(&access.user_id)
+                    .await?
+                    .trim_end_matches('/')
+            ),
             api_key: access.access_token,
             replaced: None,
         }),

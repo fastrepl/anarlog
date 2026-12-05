@@ -84,6 +84,7 @@ fn test_documented_language_codes_are_menu_safe() {
 fn test_is_anarlog_proxy() {
     assert!(is_anarlog_proxy("https://api.anarlog.so/stt"));
     assert!(is_anarlog_proxy("https://api.anarlog.so"));
+    assert!(is_anarlog_proxy("https://api.eu.anarlog.so/stt"));
     assert!(is_anarlog_proxy("http://localhost:3001/stt"));
     assert!(is_anarlog_proxy("http://127.0.0.1:3001/stt"));
 
@@ -385,6 +386,7 @@ fn test_anarlog_proxy_always_selects_anarlog_adapter() {
 
     let proxy_urls = &[
         "https://api.anarlog.so/stt",
+        "https://api.eu.anarlog.so/stt",
         "http://localhost:3001/stt",
         "http://127.0.0.1:3001/stt",
     ];

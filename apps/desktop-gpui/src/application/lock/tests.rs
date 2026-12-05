@@ -820,6 +820,7 @@ fn revealing_locked_note_resumes_deferred_recovery_and_unblocks_recording() {
     let providers = ProviderServices {
         runtime: runtime.clone(),
         api_url: server_url.clone(),
+        eu_api_url: String::new(),
         device_fingerprint: "fixture-device".into(),
         cloud: Arc::new(|| {
             Box::pin(async {
@@ -1170,6 +1171,7 @@ fn permanent_unlock_keeps_discard_toast_across_app_relock() {
     let providers = ProviderServices {
         runtime: runtime.clone(),
         api_url: "http://127.0.0.1:1".into(),
+        eu_api_url: String::new(),
         device_fingerprint: "fixture-device".into(),
         cloud: Arc::new(|| {
             Box::pin(async {
