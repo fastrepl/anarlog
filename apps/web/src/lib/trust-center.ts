@@ -1,4 +1,4 @@
-export const TRUST_CENTER_UPDATED_ON = "2026-11-25";
+export const TRUST_CENTER_UPDATED_ON = "2026-12-04";
 
 export const securityReviewAnswers = [
   {
@@ -11,9 +11,9 @@ export const securityReviewAnswers = [
   {
     question: "Where does data live, and which jurisdiction applies?",
     summary:
-      "Canonical meeting data stays on employee devices. Fastrepl-operated cloud services run in the United States, while Local-Only, EU BYOK, and customer-hosted deployments keep data out of US cloud servers.",
+      "Canonical meeting data stays on employee devices. Fastrepl-operated cloud services run in the United States, except that for EU accounts using the Anarlog desktop app, audio is transcribed and AI notes are generated in the EU. Local-Only, EU BYOK, and customer-hosted deployments keep data out of US cloud servers.",
     detail:
-      "Local notes, transcripts, and recordings live on the employee's computer in local SQLite (for example, ~/Library/Application Support/anarlog/app.db on macOS or %APPDATA%\\anarlog\\app.db on Windows). Fastrepl-operated cloud — accounts, optional Cloud Sync ciphertext, shared notes, and hosted AI/transcription gateways — currently runs in the United States, and we do not offer a certified-cloud EU SKU today. For EU, EEA, Swiss, and UK organizations that cannot send meeting data to US servers, lock cloud_sync_enabled and telemetry_consent to false via managed_settings.json and use on-device transcription (25 European languages via Soniqo on Apple Silicon) plus local models (Ollama/LM Studio), EU-hosted BYOK endpoints (Mistral, Gladia, Speechmatics EU, Azure EU), an internal gateway (such as Bifrost or LiteLLM), or the customer-hosted enterprise capture data plane.",
+      "Local notes, transcripts, and recordings live on the employee's computer in local SQLite (for example, ~/Library/Application Support/anarlog/app.db on macOS or %APPDATA%\\anarlog\\app.db on Windows). Fastrepl-operated cloud — accounts, optional Cloud Sync ciphertext, shared notes, and hosted AI/transcription gateways — currently runs in the United States, and we do not offer a certified-cloud EU SKU today. For EU accounts using the Anarlog desktop app, audio is transcribed and AI notes are generated in the EU, on our providers' EU infrastructure. Your account, billing and end-to-end-encrypted sync data are hosted in the US. Notes you share by link or publish to the Cloud API are stored in the US. For EU, EEA, Swiss, and UK organizations that cannot send meeting data to US servers, lock cloud_sync_enabled and telemetry_consent to false via managed_settings.json and use on-device transcription (25 European languages via Soniqo on Apple Silicon) plus local models (Ollama/LM Studio), EU-hosted BYOK endpoints (Mistral, Gladia, Speechmatics EU, Azure EU), an internal gateway (such as Bifrost or LiteLLM), or the customer-hosted enterprise capture data plane.",
   },
   {
     question: "How long do you keep data?",
@@ -217,7 +217,7 @@ export const euDeploymentModes = [
   {
     mode: "Anarlog Cloud (Optional)",
     whereDataGoes:
-      "Fastrepl-operated cloud services (auth, optional E2EE Cloud Sync ciphertext, shared notes, and managed AI gateways) currently run in the United States. We do not offer a certified EU cloud SKU today.",
+      "For EU accounts using the Anarlog desktop app, audio is transcribed and AI notes are generated in the EU, on our providers' EU infrastructure. Your account, billing and end-to-end-encrypted sync data are hosted in the US. Notes you share by link or publish to the Cloud API are stored in the US. Other Fastrepl-operated cloud services (auth, optional E2EE Cloud Sync ciphertext, shared notes, and managed AI gateways) run in the United States. We do not offer a certified EU cloud SKU today.",
     fastreplSubprocessors:
       "Listed in the subprocessor table on our Security page. Cloud Sync remains end-to-end encrypted; recovery keys never reach Fastrepl.",
     bestFor:
