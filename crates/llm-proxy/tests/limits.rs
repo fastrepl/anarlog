@@ -34,6 +34,7 @@ async fn upstream_bodies(server: &MockServer) -> Vec<Value> {
         .await
         .unwrap()
         .iter()
+        .filter(|request| request.method == wiremock::http::Method::POST)
         .map(|request| serde_json::from_slice(&request.body).unwrap())
         .collect()
 }

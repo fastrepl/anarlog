@@ -28,6 +28,34 @@ pub const SELECTABLE_MODELS: &[&str] = &[
     "~z-ai/glm-flash-latest",
 ];
 
+const EU_DEFAULT_MODEL: &str = "anthropic/claude-sonnet-5.5";
+const EU_GEMINI_NEON: &str = "google/gemini-4-neon";
+pub(crate) const EU_GEMINI_HYDROGEN: &str = "google/gemini-4-hydrogen";
+
+/// `eu.openrouter.ai` rejects the `~…-latest` aliases and serves only models with an
+/// EU endpoint, so EU deployments map each selectable id to a concrete EU slug. Grok,
+/// Kimi, DeepSeek Pro and the Gemini Pro and Flash families have no EU endpoint.
+const EU_SELECTABLE_MODELS: &[(&str, &str)] = &[
+    (MODEL_LATEST_SONNET, EU_DEFAULT_MODEL),
+    ("~anthropic/claude-opus-latest", "anthropic/claude-opus-5.5"),
+    (
+        "~anthropic/claude-haiku-latest",
+        "anthropic/claude-haiku-5.5",
+    ),
+    ("~openai/gpt-sol-latest", "openai/gpt-6.2-sol"),
+    ("~openai/gpt-astra-latest", "openai/gpt-6.2-astra"),
+    ("~openai/gpt-terra-latest", "openai/gpt-6.1-terra"),
+    ("~openai/gpt-luna-latest", "openai/gpt-6-luna"),
+    (EU_GEMINI_NEON, EU_GEMINI_NEON),
+    (EU_GEMINI_HYDROGEN, EU_GEMINI_HYDROGEN),
+    (
+        "~deepseek/deepseek-flash-latest",
+        "deepseek/deepseek-v4.1-flash-1017",
+    ),
+    ("~z-ai/glm-latest", "z-ai/glm-5.3"),
+    ("~z-ai/glm-flash-latest", "z-ai/glm-5.3-flash"),
+];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 pub struct SelectableModel {
     pub id: &'static str,
@@ -153,6 +181,35 @@ pub const ANARLOG_MODELS: &[SelectableModel] = &[
     },
 ];
 
+const EU_ONLY_MODELS: &[SelectableModel] = &[
+    SelectableModel {
+        id: EU_GEMINI_NEON,
+        label: "Gemini Neon",
+        input_modalities: &["text", "image"],
+        object: "model",
+        owned_by: "google",
+    },
+    SelectableModel {
+        id: EU_GEMINI_HYDROGEN,
+        label: "Gemini Hydrogen",
+        input_modalities: &["text", "image"],
+        object: "model",
+        owned_by: "google",
+    },
+];
+
+/// Hosted models an EU deployment offers, in display order, starting with `"Auto"`.
+pub fn anarlog_eu_models() -> Vec<SelectableModel> {
+    ANARLOG_MODELS
+        .iter()
+        .chain(EU_ONLY_MODELS)
+        .filter(|model| {
+            model.id == "Auto" || EU_SELECTABLE_MODELS.iter().any(|(id, _)| *id == model.id)
+        })
+        .copied()
+        .collect()
+}
+
 #[derive(
     Debug,
     Clone,
@@ -188,6 +245,7 @@ pub trait ModelResolver: Send + Sync {
 #[derive(Clone)]
 pub struct StaticModelResolver {
     pub(crate) models: HashMap<String, Vec<String>>,
+    selectable: HashMap<&'static str, &'static str>,
 }
 
 impl Default for StaticModelResolver {
@@ -220,11 +278,38 @@ impl Default for StaticModelResolver {
             ],
         );
 
-        Self { models }
+        Self {
+            models,
+            selectable: SELECTABLE_MODELS.iter().map(|id| (*id, *id)).collect(),
+        }
     }
 }
 
 impl StaticModelResolver {
+    pub fn eu() -> Self {
+        let text_defaults = [
+            CharTask::Chat.to_string(),
+            CharTask::Title.to_string(),
+            CharTask::Enhance.to_string(),
+            MODEL_KEY_TOOL_CALLING.to_owned(),
+            MODEL_KEY_DEFAULT.to_owned(),
+        ]
+        .map(|key| (key, vec![EU_DEFAULT_MODEL.to_owned()]));
+        let audio = (
+            MODEL_KEY_AUDIO.to_owned(),
+            vec![
+                EU_GEMINI_HYDROGEN.into(),
+                "google/gemini-3.5-flash-lite".into(),
+                "mistralai/voxtral-small-24b-2507".into(),
+            ],
+        );
+
+        Self {
+            models: text_defaults.into_iter().chain([audio]).collect(),
+            selectable: EU_SELECTABLE_MODELS.iter().copied().collect(),
+        }
+    }
+
     pub fn with_models(mut self, key: impl Into<String>, models: Vec<String>) -> Self {
         self.models.insert(key.into(), models);
         self
@@ -256,9 +341,9 @@ impl ModelResolver for StaticModelResolver {
         match ctx
             .requested_model
             .as_deref()
-            .filter(|model| SELECTABLE_MODELS.contains(model))
+            .and_then(|model| self.selectable.get(model))
         {
-            Some(requested) => std::iter::once(requested.to_owned())
+            Some(requested) => std::iter::once(requested.to_string())
                 .chain(defaults.into_iter().filter(|model| model != requested))
                 .collect(),
             None => defaults,
@@ -379,6 +464,44 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn eu_resolution_never_sends_aliases_or_models_without_eu_endpoints() {
+        let resolver = StaticModelResolver::eu();
+        let ctx = |requested: Option<&str>, has_audio: bool| ModelContext {
+            task: Some(CharTask::Chat),
+            requested_model: requested.map(str::to_owned),
+            needs_tool_calling: false,
+            has_audio,
+        };
+        let listed: Vec<_> = anarlog_eu_models().iter().map(|model| model.id).collect();
+        assert_eq!(listed.len(), EU_SELECTABLE_MODELS.len() + 1);
+
+        for requested in listed.iter().map(|id| Some(*id)).chain([None]) {
+            for has_audio in [false, true] {
+                for model in resolver.resolve(&ctx(requested, has_audio)) {
+                    assert!(!model.starts_with('~'), "{requested:?} resolved to {model}");
+                }
+            }
+        }
+        assert_eq!(
+            resolver.resolve(&ctx(Some("~anthropic/claude-opus-latest"), false)),
+            ["anthropic/claude-opus-5.5", EU_DEFAULT_MODEL],
+        );
+        for hidden in [
+            "~x-ai/grok-latest",
+            "~moonshotai/kimi-latest",
+            "~deepseek/deepseek-pro-latest",
+            "~google/gemini-pro-latest",
+            "~google/gemini-flash-latest",
+        ] {
+            assert!(!listed.contains(&hidden), "{hidden}");
+            assert_eq!(
+                resolver.resolve(&ctx(Some(hidden), false)),
+                [EU_DEFAULT_MODEL]
+            );
+        }
+    }
+
     #[test]
     fn requested_model_is_used_only_when_selectable() {
         let ctx = |requested: Option<&str>, has_audio: bool| ModelContext {

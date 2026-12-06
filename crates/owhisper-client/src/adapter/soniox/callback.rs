@@ -16,7 +16,7 @@ async fn submit(
         "enable_language_identification": true,
     });
 
-    soniox::create_transcription(client, &body, api_key)
+    soniox::create_transcription(client, soniox::API_HOST, &body, api_key)
         .await
         .map_err(|e| Error::provider_failure(e.message, e.is_retryable))
 }
@@ -35,11 +35,11 @@ async fn process(
         ));
     }
 
-    let transcript = soniox::fetch_transcript_raw(client, &callback.id, api_key)
+    let transcript = soniox::fetch_transcript_raw(client, soniox::API_HOST, &callback.id, api_key)
         .await
         .map_err(|e| Error::provider_failure(e.message, e.is_retryable))?;
 
-    if soniox::delete_transcription(client, &callback.id, api_key)
+    if soniox::delete_transcription(client, soniox::API_HOST, &callback.id, api_key)
         .await
         .is_err()
     {

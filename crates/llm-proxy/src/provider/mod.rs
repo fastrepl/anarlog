@@ -1,6 +1,6 @@
 mod openrouter;
 
-pub use openrouter::OpenRouterProvider;
+pub use openrouter::{OPENROUTER_EU_URL, OpenRouterProvider};
 
 use reqwest::Client;
 use serde::{Deserialize, Serialize};

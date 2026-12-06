@@ -41,6 +41,14 @@ AI = {
     "AQUAVOICE_API_KEY",
     "COHERE_API_KEY",
 }
+# The EU deployment routes only to providers with an EU endpoint and runs no research.
+EU_AI = {
+    "OPENROUTER_API_KEY",
+    "SONIOX_API_KEY",
+    "DEEPGRAM_API_KEY",
+    "PYANNOTE_API_KEY",
+    "PYANNOTE_API_BASE",
+}
 BILLING = {
     "STRIPE_SECRET_KEY",
     "STRIPE_MONTHLY_PRICE_ID",
@@ -57,7 +65,13 @@ SYNC = {
     "RESEND_API_KEY",
     "RESEND_FROM_EMAIL",
 }
-ROLES = {"ai": AI, "sync": SYNC, "core": CORE | SYNC, "billing": BILLING}
+ROLES = {
+    "ai": AI,
+    "eu-ai": EU_AI,
+    "sync": SYNC,
+    "core": CORE | SYNC,
+    "billing": BILLING,
+}
 
 
 def select(
@@ -97,6 +111,10 @@ def select(
             }
         ):
             raise ValueError("At least one transcription provider is required")
+    if service == "eu-ai":
+        required |= {"OPENROUTER_API_KEY", "POSTHOG_API_KEY"}
+        if not (values.get("SONIOX_API_KEY") or values.get("DEEPGRAM_API_KEY")):
+            raise ValueError("At least one transcription provider is required")
     if service in {"billing", "core", "all", "gateway", "legacy"}:
         required |= BILLING
     if service in {"core", "all", "gateway", "legacy"}:
@@ -125,6 +143,9 @@ def select(
         raise ValueError("Missing required service secrets: " + ", ".join(missing))
     if service == "ai":
         values["API_BASE_URL"] = "https://anarlog-inference.fly.dev"
+    if service == "eu-ai":
+        # The AI runtime requires it, though the EU deployment refuses async jobs.
+        values["API_BASE_URL"] = "https://anarlog-eu-inference.fly.dev"
     return values
 
 
