@@ -18,7 +18,7 @@ pub enum Route {
     Folder(Arc<str>),
     Human(Arc<str>),
     Organization(Arc<str>),
-    Empty,
+    Home,
     Calendar,
     Changelog,
     Settings(Arc<str>),
@@ -74,16 +74,24 @@ impl Route {
         )
     }
 
+    /// Note pages hide the sidebar, as the note takes the window.
+    pub fn note(&self) -> bool {
+        matches!(
+            self,
+            Self::Session(_) | Self::SharedSession(_) | Self::SharedPreview(_)
+        )
+    }
+
     pub fn pinnable(&self) -> bool {
         !matches!(self, Self::SharedSession(_) | Self::SharedPreview(_))
     }
 
     pub fn persistent_pin(&self) -> bool {
-        self.pinnable() && !matches!(self, Self::Empty | Self::Task(_) | Self::DailySummary(_))
+        self.pinnable() && !matches!(self, Self::Home | Self::Task(_) | Self::DailySummary(_))
     }
 
     fn historic(&self) -> bool {
-        !matches!(self, Self::Empty | Self::SharedPreview(_))
+        !matches!(self, Self::Home | Self::SharedPreview(_))
     }
 
     pub fn label(&self) -> &'static str {
@@ -96,7 +104,7 @@ impl Route {
             Self::Automations => "Automations",
             Self::Folders => "Folders",
             Self::Folder(_) => "Folder",
-            Self::Empty => "New tab",
+            Self::Home => "Home",
             Self::Calendar => "Calendar",
             Self::Changelog => "What's new",
             Self::Settings(_) => "Settings",
@@ -127,9 +135,9 @@ impl Route {
             | Self::Folder(_)
             | Self::Calendar
             | Self::Settings(_)
-            | Self::Edit(_) => crate::i18n::t_resolved(self.label(), cx),
+            | Self::Edit(_)
+            | Self::Home => crate::i18n::t_resolved(self.label(), cx),
             Self::SharedPreview(_)
-            | Self::Empty
             | Self::Changelog
             | Self::Onboarding
             | Self::Task(_)
@@ -150,7 +158,7 @@ impl Route {
             Self::Settings(_) => "settings",
             Self::Onboarding => "onboarding",
             Self::DailySummary(_) => "daily_summary",
-            Self::Empty => "empty",
+            Self::Home => "empty",
             Self::Edit(_) | Self::Task(_) => return None,
         })
     }
@@ -337,7 +345,7 @@ impl Navigation {
             self.invalidate(&Route::Session(id.clone()));
         }
         if self.tabs.is_empty() {
-            self.open(Route::Empty, true, false);
+            self.open(Route::Home, true, false);
         }
     }
 
@@ -394,9 +402,9 @@ impl Navigation {
                 .min(tab.history.len().saturating_sub(1));
             if tab.route.same_resource(resource) {
                 tab.route = if matches!(resource, Route::Session(_)) {
-                    Route::Empty
+                    Route::Home
                 } else {
-                    tab.history.get(tab.cursor).cloned().unwrap_or(Route::Empty)
+                    tab.history.get(tab.cursor).cloned().unwrap_or(Route::Home)
                 };
                 tab.pinned = false;
             }
@@ -431,7 +439,12 @@ pub struct SidebarState {
     container_width: f32,
     proportion: Option<f32>,
     pub expanded: bool,
+    /// The navigation sidebar's expansion while a custom sidebar or a note page overrides it.
     saved_expanded: Option<bool>,
+    /// A custom sidebar is open: always expanded, at the default width.
+    custom: bool,
+    /// The route last applied, so a resync of the same route keeps a sidebar shown by hand.
+    route: Option<Route>,
     note_body_width: Option<f32>,
 }
 
@@ -443,6 +456,8 @@ impl Default for SidebarState {
             proportion: None,
             expanded: true,
             saved_expanded: None,
+            custom: false,
+            route: None,
             note_body_width: None,
         }
     }
@@ -453,7 +468,7 @@ impl SidebarState {
         self.resize_container(width);
         if !matches!(
             route,
-            Route::Session(_) | Route::SharedSession(_) | Route::SharedPreview(_) | Route::Empty
+            Route::Session(_) | Route::SharedSession(_) | Route::SharedPreview(_) | Route::Home
         ) || !self.expanded
         {
             self.note_body_width = None;
@@ -483,7 +498,7 @@ impl SidebarState {
     }
 
     pub fn can_resize(&self) -> bool {
-        self.saved_expanded.is_none()
+        !self.custom
     }
 
     pub fn resize_container(&mut self, width: f32) {
@@ -496,24 +511,28 @@ impl SidebarState {
     }
 
     pub fn set_route(&mut self, route: &Route) {
+        if self.route.as_ref() == Some(route) {
+            return;
+        }
+        self.route = Some(route.clone());
         if !matches!(
             route,
-            Route::Session(_) | Route::SharedSession(_) | Route::SharedPreview(_) | Route::Empty
+            Route::Session(_) | Route::SharedSession(_) | Route::SharedPreview(_) | Route::Home
         ) {
             self.note_body_width = None;
         }
-        if route.custom_sidebar() {
-            if self.saved_expanded.is_none() {
-                self.saved_expanded = Some(self.expanded);
-            }
-            self.expanded = true;
+        self.custom = route.custom_sidebar();
+        if self.custom || route.note() {
+            self.saved_expanded.get_or_insert(self.expanded);
+            self.expanded = self.custom;
         } else if let Some(saved) = self.saved_expanded.take() {
             self.expanded = saved;
         }
     }
 
+    /// A note page's sidebar can still be shown for the visit; leaving restores the saved state.
     pub fn toggle(&mut self) {
-        if self.saved_expanded.is_none() {
+        if !self.custom {
             self.expanded = !self.expanded;
             self.note_body_width = None;
         }
@@ -624,7 +643,7 @@ mod tests {
         assert!(nav.tabs[0].pinned);
         assert!(nav.tabs[1..].iter().all(|tab| !tab.pinned));
         assert_eq!(nav.active, Some(b));
-        assert_eq!(nav.current().unwrap().route, Route::Empty);
+        assert_eq!(nav.current().unwrap().route, Route::Home);
     }
 
     #[test]
@@ -640,7 +659,7 @@ mod tests {
         assert_eq!(nav.history_target(false), None);
         assert_eq!(nav.restore_target(), None);
         nav.remove_sessions(&[SessionId("survivor".into())]);
-        assert_eq!(nav.current().unwrap().route, Route::Empty);
+        assert_eq!(nav.current().unwrap().route, Route::Home);
         assert_eq!(nav.restore_target(), None);
     }
 
@@ -650,7 +669,7 @@ mod tests {
         let slot = nav.open(note("a"), true, false);
         nav.open(note("b"), false, false);
         nav.invalidate(&note("b"));
-        assert_eq!(nav.current().unwrap().route, Route::Empty);
+        assert_eq!(nav.current().unwrap().route, Route::Home);
         nav.close(slot);
         nav.restore();
         assert_ne!(nav.current().unwrap().route, note("b"));
@@ -704,7 +723,7 @@ mod tests {
     fn note_width_guard_collapses_only_after_shrinking_below_the_minimum() {
         for route in [
             note("a"),
-            Route::Empty,
+            Route::Home,
             Route::SharedSession("a".into()),
             Route::SharedPreview("a".into()),
         ] {
@@ -786,8 +805,8 @@ mod tests {
             assert_eq!(sidebar.layout(500., &route), None);
             assert!(sidebar.expanded);
         }
-        sidebar.set_route(&note("a"));
-        assert_eq!(sidebar.layout(600., &note("a")), Some(104.));
+        sidebar.set_route(&Route::Home);
+        assert_eq!(sidebar.layout(600., &Route::Home), Some(104.));
         assert!(sidebar.expanded);
     }
 
@@ -831,7 +850,7 @@ mod tests {
         sidebar.set_route(&Route::Contacts);
         assert_eq!(sidebar.width(), 200.);
         sidebar.resize_container(800.);
-        sidebar.set_route(&Route::Empty);
+        sidebar.set_route(&Route::Home);
         assert!(!sidebar.expanded);
         assert!(sidebar.can_resize());
         sidebar.toggle();
@@ -846,7 +865,7 @@ mod tests {
         sidebar.toggle();
         assert!(sidebar.expanded);
         sidebar.set_route(&Route::Contacts);
-        sidebar.set_route(&Route::Empty);
+        sidebar.set_route(&Route::Home);
         assert!(!sidebar.expanded);
         sidebar.resize(50.);
         assert_eq!(sidebar.width, 200.);
@@ -854,5 +873,32 @@ mod tests {
         assert_eq!(sidebar.width, 360.);
         sidebar.resize(f32::NAN);
         assert_eq!(sidebar.width, 360.);
+    }
+
+    #[test]
+    fn note_routes_hide_the_sidebar_and_home_restores_it_after_custom_routes() {
+        let mut sidebar = SidebarState::default();
+        sidebar.set_route(&note("a"));
+        assert!(!sidebar.expanded);
+        sidebar.set_route(&Route::Home);
+        assert!(sidebar.expanded);
+        sidebar.toggle();
+        sidebar.set_route(&Route::Calendar);
+        assert!(sidebar.expanded);
+        sidebar.set_route(&Route::SharedSession("a".into()));
+        assert!(!sidebar.expanded);
+        sidebar.toggle();
+        assert!(sidebar.expanded, "a note page can still show the sidebar");
+        sidebar.set_route(&Route::SharedSession("a".into()));
+        assert!(sidebar.expanded, "resyncing the same note keeps it shown");
+        sidebar.set_route(&Route::Templates);
+        sidebar.set_route(&note("b"));
+        assert!(!sidebar.expanded);
+        sidebar.set_route(&Route::Home);
+        assert!(!sidebar.expanded);
+        sidebar.toggle();
+        sidebar.set_route(&Route::SharedPreview("a".into()));
+        sidebar.set_route(&Route::Home);
+        assert!(sidebar.expanded);
     }
 }

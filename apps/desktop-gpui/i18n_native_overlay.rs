@@ -108,6 +108,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "You can change this later in Settings.",
                 "나중에 설정에서 변경할 수 있습니다.",
             ),
+            ("Home", "홈"),
         ],
     ),
     (
@@ -216,6 +217,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "You can change this later in Settings.",
                 "後から「設定」で変更できます。",
             ),
+            ("Home", "ホーム"),
         ],
     ),
     (
@@ -330,6 +332,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "You can change this later in Settings.",
                 "Puedes cambiarlo más tarde en Ajustes.",
             ),
+            ("Home", "Inicio"),
         ],
     ),
     (
@@ -444,6 +447,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "You can change this later in Settings.",
                 "Vous pourrez modifier ce choix plus tard dans Réglages.",
             ),
+            ("Home", "Accueil"),
         ],
     ),
     (
@@ -555,6 +559,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "You can change this later in Settings.",
                 "Sie können dies später in den Einstellungen ändern.",
             ),
+            ("Home", "Startseite"),
         ],
     ),
     (
@@ -657,6 +662,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "You can change this later in Settings.",
                 "您可以稍后在“设置”中更改。",
             ),
+            ("Home", "首页"),
         ],
     ),
     (
@@ -771,6 +777,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "You can change this later in Settings.",
                 "Você pode alterar isso depois em Configurações.",
             ),
+            ("Home", "Início"),
         ],
     ),
     (
@@ -885,6 +892,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "You can change this later in Settings.",
                 "Puoi modificarlo in seguito in Impostazioni.",
             ),
+            ("Home", "Home"),
         ],
     ),
     (
@@ -996,6 +1004,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "You can change this later in Settings.",
                 "Это можно изменить позже в разделе Настройки.",
             ),
+            ("Home", "Главная"),
         ],
     ),
     (
@@ -1101,6 +1110,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "You can change this later in Settings.",
                 "يمكنك تغيير ذلك لاحقًا من الإعدادات.",
             ),
+            ("Home", "الرئيسية"),
         ],
     ),
     (
@@ -1212,6 +1222,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "You can change this later in Settings.",
                 "Je kunt dit later wijzigen in Instellingen.",
             ),
+            ("Home", "Home"),
         ],
     ),
     (
@@ -1323,6 +1334,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "You can change this later in Settings.",
                 "Można to później zmienić w Ustawieniach.",
             ),
+            ("Home", "Strona główna"),
         ],
     ),
     (
@@ -1434,6 +1446,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "You can change this later in Settings.",
                 "Bunu daha sonra Ayarlar'dan değiştirebilirsiniz.",
             ),
+            ("Home", "Ana sayfa"),
         ],
     ),
     (
@@ -1548,6 +1561,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "You can change this later in Settings.",
                 "Bạn có thể thay đổi điều này sau trong Cài đặt.",
             ),
+            ("Home", "Trang chủ"),
         ],
     ),
     (
@@ -1659,6 +1673,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "You can change this later in Settings.",
                 "Du kan ändra detta senare under Inställningar.",
             ),
+            ("Home", "Hem"),
         ],
     ),
     (
@@ -1764,6 +1779,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "You can change this later in Settings.",
                 "Це можна змінити пізніше в розділі Налаштування.",
             ),
+            ("Home", "Головна"),
         ],
     ),
     (
@@ -1872,6 +1888,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "You can change this later in Settings.",
                 "Anda dapat mengubahnya nanti di Pengaturan.",
             ),
+            ("Home", "Beranda"),
         ],
     ),
     (
@@ -1977,6 +1994,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "You can change this later in Settings.",
                 "คุณเปลี่ยนได้ภายหลังใน การตั้งค่า",
             ),
+            ("Home", "หน้าหลัก"),
         ],
     ),
     (
@@ -2079,6 +2097,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "You can change this later in Settings.",
                 "आप इसे बाद में सेटिंग्स में बदल सकते हैं।",
             ),
+            ("Home", "होम"),
         ],
     ),
 ];

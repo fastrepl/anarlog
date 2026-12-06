@@ -1,13 +1,15 @@
 //! Sidebar chrome ported from `main/sidebar-timeline-chrome.tsx` and
-//! `sidebar/note-filter-menu.tsx`: the timeline header row (toggle, search, new note and the
-//! sort menu) and the toggle that stays visible while the sidebar is collapsed.
+//! `sidebar/note-filter-menu.tsx`: the header row (toggle, search and new note), the navigation
+//! below it, Home's sort menu, and the control that stays visible while the sidebar is
+//! collapsed.
 
 use gpui::{
     AnyElement, Context, KeyDownEvent, Window, anchored, deferred, div, prelude::*, px, svg,
 };
 
 use super::{
-    shell::WorkspaceView,
+    navigation::Route,
+    shell::{Navigate, WorkspaceView},
     timeline::{Grouping, Ordering, View},
 };
 use crate::ui::a11y::Accessible;
@@ -151,6 +153,12 @@ fn menu_item(
         .hover(|style| style.bg(colors.accent))
 }
 
+/// Where a note page's header starts, clear of the back-to-Home control that replaces the
+/// collapsed sidebar there.
+pub(crate) fn back_home_inset(cx: &gpui::App) -> gpui::Pixels {
+    crate::zoom::window_controls_gutter(cx) + px(58.)
+}
+
 /// The shipping `AppFloatingPanel` inside its chrome ring.
 pub(super) fn floating_panel(width: f32, colors: Theme) -> gpui::Div {
     div()
@@ -177,8 +185,6 @@ pub(super) fn floating_panel_body(colors: Theme) -> gpui::Div {
 impl WorkspaceView {
     pub(super) fn sidebar_header(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let colors = theme(window);
-        let view = self.library.read(cx).view();
-        let filtered = view != View::default();
         let hide_sidebar = crate::i18n::t_resolved("Hide sidebar", cx);
         let search = crate::i18n::t_resolved("Search", cx);
         let new_note = crate::i18n::t_resolved("New Note", cx);
@@ -187,7 +193,6 @@ impl WorkspaceView {
         } else {
             new_note.text
         };
-        let sort_notes = crate::i18n::t_resolved("Sort notes", cx);
         div()
             .min_h(px(36.))
             .flex_shrink_0()
@@ -225,40 +230,185 @@ impl WorkspaceView {
                             .a11y_button(new_note_label)
                             .a11y_language(new_note.locale)
                             .on_click(cx.listener(|this, _, _, cx| this.create(false, cx))),
-                    )
-                    .child(
-                        chrome_button(
-                            "sort-notes",
-                            if filtered {
-                                "workspace/FilterIconFilled.svg"
-                            } else {
-                                "workspace/FilterIcon.svg"
-                            },
-                            15.,
-                            filtered,
-                            colors,
-                        )
-                        .a11y_button(sort_notes.text)
-                        .a11y_language(sort_notes.locale)
-                        .aria_expanded(self.sort_menu.is_some())
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.sort_menu = match this.sort_menu {
-                                Some(_) => None,
-                                None => Some(SortMenu::default()),
-                            };
-                            cx.notify();
-                        }))
-                        .when_some(self.sort_menu, |button, menu| {
-                            button.child(
-                                div().absolute().top(px(32.)).left_0().child(deferred(
-                                    anchored()
-                                        .snap_to_window()
-                                        .child(self.sort_menu(menu, view, colors, cx)),
-                                )),
-                            )
-                        }),
                     ),
             )
+    }
+
+    /// Home's sort and filter button. It sits at the right edge, so the menu hangs from its
+    /// right corner and the submenu opens to the left.
+    pub(super) fn sort_button(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let colors = theme(window);
+        let view = self.library.read(cx).view();
+        let filtered = view != View::default();
+        let sort_notes = crate::i18n::t_resolved("Sort notes", cx);
+        chrome_button(
+            "sort-notes",
+            if filtered {
+                "workspace/FilterIconFilled.svg"
+            } else {
+                "workspace/FilterIcon.svg"
+            },
+            15.,
+            filtered,
+            colors,
+        )
+        .a11y_button(sort_notes.text)
+        .a11y_language(sort_notes.locale)
+        .aria_expanded(self.sort_menu.is_some())
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.sort_menu = match this.sort_menu {
+                Some(_) => None,
+                None => Some(SortMenu::default()),
+            };
+            cx.notify();
+        }))
+        .when_some(self.sort_menu, |button, menu| {
+            button.child(
+                div().absolute().top(px(32.)).right_0().child(deferred(
+                    anchored()
+                        .anchor(gpui::Anchor::TopRight)
+                        .snap_to_window()
+                        .child(self.sort_menu(menu, view, colors, cx)),
+                )),
+            )
+        })
+    }
+
+    /// The navigation that replaces the timeline in the sidebar: destinations, then Settings
+    /// pinned to the bottom.
+    pub(super) fn navigation(
+        &self,
+        route: &Route,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let colors = theme(window);
+        let label = crate::i18n::t_resolved("Workspace", cx);
+        let rows = [
+            ("nav-home", Route::Home, "Home", "workspace/Home03Icon.svg"),
+            (
+                "nav-calendar",
+                Route::Calendar,
+                "Calendar",
+                "workspace/Calendar03Icon.svg",
+            ),
+            (
+                "nav-templates",
+                Route::Templates,
+                "Templates",
+                "workspace/FileTextIcon.svg",
+            ),
+            (
+                "nav-contacts",
+                Route::Contacts,
+                "Contacts",
+                "workspace/UsersIcon.svg",
+            ),
+            (
+                "nav-folders",
+                Route::Folders,
+                "Folders",
+                "workspace/Folder01Icon.svg",
+            ),
+        ];
+        div()
+            .id("navigation")
+            .a11y_group(gpui::Role::Navigation, label.text)
+            .a11y_language(label.locale)
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .id("navigation-destinations")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .px_2()
+                    .pt_2()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .children(rows.into_iter().map(|(id, target, label, icon)| {
+                        let active = route.same_resource(&target);
+                        self.nav_row(id, label, icon, active, colors, cx)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.navigate(Navigate::Open(target.clone(), false), cx)
+                            }))
+                    })),
+            )
+            .child(
+                div().flex_shrink_0().px_2().py_2().child(
+                    self.nav_row(
+                        "nav-settings",
+                        "Settings",
+                        "product/Settings02Icon.svg",
+                        false,
+                        colors,
+                        cx,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.navigate(Navigate::Open(Route::settings("app"), false), cx)
+                    })),
+                ),
+            )
+    }
+
+    fn nav_row(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        icon: &'static str,
+        active: bool,
+        colors: Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let label = crate::i18n::t_resolved(label, cx);
+        let tint = if active {
+            colors.foreground
+        } else {
+            colors.muted_foreground
+        };
+        div()
+            .id(id)
+            .group(id)
+            .a11y_row(label.text, active)
+            .a11y_language(label.locale)
+            .h(px(28.))
+            .px_2()
+            .flex()
+            .items_center()
+            .gap_2()
+            .rounded(radius::MD)
+            .text_size(px(13.))
+            .line_height(px(20.))
+            .text_color(tint)
+            .cursor_pointer()
+            .when(active, |row| {
+                row.bg(colors.sidebar_accent)
+                    .font_weight(crate::ui::theme::MEDIUM)
+            })
+            .when(!active, |row| {
+                row.hover(|style| {
+                    style
+                        .bg(colors.sidebar_accent.opacity(0.5))
+                        .text_color(colors.foreground)
+                })
+            })
+            .child(
+                svg()
+                    .path(icon)
+                    .size(px(16.))
+                    .flex_shrink_0()
+                    .text_color(tint)
+                    .group_hover(id, |style| style.text_color(colors.foreground)),
+            )
+            .child(div().flex_1().min_w_0().truncate().child(label.text))
     }
 
     fn sort_menu(
@@ -324,6 +474,7 @@ impl WorkspaceView {
             .a11y_group(gpui::Role::Menu, sort_notes.text)
             .a11y_language(sort_notes.locale)
             .flex()
+            .flex_row_reverse()
             .items_start()
             .occlude()
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
@@ -346,7 +497,7 @@ impl WorkspaceView {
                         .id("sort-submenu")
                         .a11y_group(gpui::Role::Menu, submenu_label.text)
                         .a11y_language(submenu_label.locale)
-                        .ml(px(-9.))
+                        .mr(px(-9.))
                         .mt(px(9. + MENU_ITEM_HEIGHT * row as f32))
                         .child(floating_panel(SUBMENU_WIDTH, colors).child(
                             floating_panel_body(colors).children(
@@ -415,6 +566,9 @@ impl WorkspaceView {
 
     /// Routes keys to the open sort menu; returns whether the menu consumed them.
     pub(super) fn sort_menu_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+        if self.current_route() != Route::Home || !self.home_shows_timeline(cx) {
+            self.sort_menu = None;
+        }
         if self.sort_menu.is_none() {
             return false;
         }
@@ -426,16 +580,60 @@ impl WorkspaceView {
         true
     }
 
-    /// The sidebar toggle shown over the main surface while the sidebar is collapsed, with the
-    /// shipping red dot when a meeting is about to start.
+    /// The control shown over the main surface while the sidebar is collapsed: the sidebar
+    /// toggle, or on a note page a way back to Home. Either carries the shipping red dot when a
+    /// meeting is about to start.
     pub(super) fn collapsed_sidebar_chrome(
         &self,
+        route: &Route,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let colors = theme(window);
         let upcoming = self.library.read(cx).has_upcoming_meeting();
-        let show_sidebar = crate::i18n::t_resolved("Show sidebar", cx);
+        let control = if route.note() {
+            let home = crate::i18n::t_resolved("Home", cx);
+            let icon = |path| {
+                svg()
+                    .path(path)
+                    .flex_shrink_0()
+                    .text_color(colors.muted_foreground)
+                    .group_hover("back-home", |style| style.text_color(colors.foreground))
+            };
+            div()
+                .id("back-home")
+                .group("back-home")
+                .relative()
+                .h(px(28.))
+                .px_2()
+                .rounded(radius::FULL)
+                .border_1()
+                .border_color(colors.border)
+                .flex()
+                .items_center()
+                .gap(px(2.))
+                .cursor_pointer()
+                .hover(|style| style.bg(colors.accent))
+                .a11y_button(home.text)
+                .a11y_language(home.locale)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.navigate(Navigate::Open(Route::Home, false), cx)
+                }))
+                .child(icon("workspace/ArrowLeft01Icon.svg").size(px(14.)))
+                .child(icon("workspace/Home03Icon.svg").size(px(16.)))
+        } else {
+            let show_sidebar = crate::i18n::t_resolved("Show sidebar", cx);
+            chrome_button(
+                "show-sidebar",
+                "workspace/ViewSidebarLeftIcon.svg",
+                16.,
+                false,
+                colors,
+            )
+            .a11y_button(show_sidebar.text)
+            .a11y_language(show_sidebar.locale)
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)))
+        };
         div()
             .absolute()
             .top_0()
@@ -443,38 +641,26 @@ impl WorkspaceView {
             .h(px(48.))
             .pt(crate::zoom::window_controls_top(cx))
             .pl(crate::zoom::window_controls_gutter(cx))
-            .child(
-                chrome_button(
-                    "show-sidebar",
-                    "workspace/ViewSidebarLeftIcon.svg",
-                    16.,
-                    false,
-                    colors,
+            .child(control.when(upcoming, |control| {
+                control.child(
+                    div()
+                        .absolute()
+                        .top(px(2.))
+                        .right(px(2.))
+                        .size(px(10.))
+                        .rounded(radius::FULL)
+                        .bg(colors.background)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            div()
+                                .size(px(6.))
+                                .rounded(radius::FULL)
+                                .bg(gpui::rgb(0xfb2c36)),
+                        ),
                 )
-                .a11y_button(show_sidebar.text)
-                .a11y_language(show_sidebar.locale)
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)))
-                .when(upcoming, |button| {
-                    button.child(
-                        div()
-                            .absolute()
-                            .top(px(2.))
-                            .right(px(2.))
-                            .size(px(10.))
-                            .rounded(radius::FULL)
-                            .bg(colors.background)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(
-                                div()
-                                    .size(px(6.))
-                                    .rounded(radius::FULL)
-                                    .bg(gpui::rgb(0xfb2c36)),
-                            ),
-                    )
-                }),
-            )
+            }))
     }
 }
 

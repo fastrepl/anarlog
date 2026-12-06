@@ -293,6 +293,11 @@ impl LibraryView {
         self.timeline.next_refresh()
     }
 
+    /// Whether the library has no notes and no events, whatever the view filters out.
+    pub fn is_empty(&self) -> bool {
+        self.page.items.is_empty() && self.events.events.is_empty() && !self.events.later
+    }
+
     /// The meeting the collapsed sidebar badge points at, unless it is the open note.
     pub fn has_upcoming_meeting(&self) -> bool {
         self.timeline.upcoming.as_ref().is_some_and(|upcoming| {
@@ -1221,7 +1226,7 @@ fn heading(label: Arc<str>, colors: Theme) -> gpui::Div {
         .pr_1()
         .pb_1()
         .pl_3()
-        .bg(colors.background)
+        .bg(colors.card)
         .text_color(colors.foreground)
         .text_base()
         .line_height(px(24.))
@@ -1454,9 +1459,7 @@ impl Render for LibraryView {
                 .size_full(),
             )
             .when_some(now_indicator, |view, layer| view.child(layer))
-            .when(remaining > px(12.), |view| {
-                view.child(fade(colors.background))
-            })
+            .when(remaining > px(12.), |view| view.child(fade(colors.card)))
             .when_some(sticky, |view, sticky| view.child(sticky))
             .when_some(chips, |view, chips| view.child(chips))
             .when_some(bottom_now, |view, chip| view.child(chip))
@@ -1908,6 +1911,51 @@ mod tests {
                 .effective_language(),
             Some(no_folder.locale)
         );
+    }
+
+    #[gpui::test]
+    fn events_the_timeline_does_not_list_leave_the_library_non_empty(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(|cx| cx.set_global(crate::i18n::LocaleState::default()));
+        let start = Utc::now() + chrono::Duration::hours(1);
+        let library = cx.new(LibraryView::new);
+        library.update(cx, |library, cx| {
+            library.set_events(
+                EventWindow {
+                    events: Arc::from([]),
+                    later: true,
+                },
+                cx,
+            );
+            assert!(
+                !library.is_empty(),
+                "an event past the window still offers the calendar"
+            );
+            library.set_events(
+                EventWindow {
+                    events: Arc::from([super::timeline::TimelineEvent {
+                        id: "ev".into(),
+                        title: "Standup".into(),
+                        start,
+                        end: Some(start + chrono::Duration::minutes(30)),
+                        all_day: false,
+                        tracking: "".into(),
+                        series: "".into(),
+                    }]),
+                    later: false,
+                },
+                cx,
+            );
+            library.set_view(
+                View {
+                    grouping: Grouping::Folder,
+                    ordering: super::timeline::Ordering::Newest,
+                },
+                cx,
+            );
+            assert!(!library.is_empty());
+        });
     }
 
     #[gpui::test]

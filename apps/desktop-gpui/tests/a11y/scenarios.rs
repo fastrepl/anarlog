@@ -65,6 +65,18 @@ fn sidebar_names_its_controls_and_lists_the_timeline() {
     for name in ["Hide sidebar", "Search", "New note", "Sort notes"] {
         assert!(tree.find(Role::Button, name).clickable(), "{name}");
     }
+    let navigation = tree.find(Role::Navigation, "Workspace");
+    for name in [
+        "Home",
+        "Calendar",
+        "Templates",
+        "Contacts",
+        "Folders",
+        "Settings",
+    ] {
+        let row = navigation.find(Role::Button, name);
+        assert_eq!(row.selected(), Some(name == "Home"), "{name}");
+    }
     let timeline = tree.find(Role::List, "Timeline");
     let rows = timeline.items(Role::Button);
     assert!(
@@ -75,7 +87,7 @@ fn sidebar_names_its_controls_and_lists_the_timeline() {
     );
     assert!(timeline.items(Role::Heading).len() > 1);
 
-    // Opening a note from its row marks the row selected and the note's title appears.
+    // Opening a note from its row shows the note's title in place of Home, with a way back.
     let row = rows
         .iter()
         .find(|row| row.label().contains("Weekly product sync"))
@@ -83,17 +95,14 @@ fn sidebar_names_its_controls_and_lists_the_timeline() {
         .id;
     app.press(row);
     let tree = app.tree();
-    let timeline = tree.find(Role::List, "Timeline");
-    let row = timeline
-        .items(Role::Button)
-        .into_iter()
-        .find(|row| row.label().contains("Weekly product sync"))
-        .unwrap();
-    assert_eq!(row.selected(), Some(true));
+    assert!(tree.try_find(Role::List, "Timeline").is_none());
+    assert!(tree.try_find(Role::Navigation, "Workspace").is_none());
     assert_eq!(
         tree.root().items(Role::TextInput)[0].value(),
         Some("Weekly product sync")
     );
+    app.press(tree.find(Role::Button, "Home").id);
+    app.tree().find(Role::List, "Timeline");
 }
 
 #[test]
@@ -119,6 +128,39 @@ fn sort_menu_is_a_menu_with_checked_choices() {
     assert!(tree.try_find(Role::Menu, "Sort notes").is_none());
     app.press(tree.find(Role::Button, "Sort notes").id);
     app.tree().find(Role::MenuItem, "Grouping, Folder");
+
+    // Leaving Home takes the button away, so the menu closes instead of capturing keys.
+    app.open(Route::Calendar);
+    app.open(Route::Home);
+    let tree = app.tree();
+    assert!(tree.try_find(Role::Menu, "Sort notes").is_none());
+    assert_eq!(
+        tree.find(Role::Button, "Sort notes").expanded(),
+        Some(false)
+    );
+}
+
+#[test]
+fn opening_a_note_from_home_with_the_right_panel_open_keeps_its_sidebar_hidden() {
+    use desktop_gpui::chat::state::ChatEvent;
+    let app = Harness::start();
+    app.chat(|chat, window, cx| chat.event(ChatEvent::OpenRightPanel, window, cx));
+    let row = app
+        .tree()
+        .find(Role::List, "Timeline")
+        .items(Role::Button)
+        .iter()
+        .find(|row| row.label().contains("Weekly product sync"))
+        .unwrap()
+        .id;
+    app.press(row);
+    let tree = app.tree();
+    assert!(
+        tree.try_find(Role::Navigation, "Workspace").is_none(),
+        "{}",
+        tree.outline()
+    );
+    tree.find(Role::Button, "Home");
 }
 
 #[test]
