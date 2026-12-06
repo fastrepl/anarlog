@@ -454,7 +454,7 @@ async fn snapshot(
         let chat = services.executor.execute(super::schedule::records::CHAT_SQL.into(), vec![json!(session)]).await.map_err(failure)?;
         let meeting_chat = Some(super::schedule::records::chat_markdown(&super::schedule::records::parse_chat(&chat))).filter(|chat| !chat.is_empty());
         let rows = services.executor.execute("SELECT memo FROM transcripts WHERE session_id = ? AND deleted_at IS NULL ORDER BY started_at_ms, id LIMIT 1".into(), vec![json!(session)]).await.map_err(failure)?;
-        let pre_memo = rows.first().and_then(|row| row["memo"].as_str()).unwrap_or_default().to_owned();
+        let pre_memo = transcript_memo(rows.first().and_then(|row| row["memo"].as_str()).unwrap_or_default());
         let rows = services.executor.execute("SELECT id, role, content, parts_json FROM chat_messages WHERE chat_group_id = ? AND deleted_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 20".into(), vec![json!(session)]).await.map_err(failure)?;
         let mut history = Vec::new();
         for row in rows.into_iter().rev() {
@@ -483,6 +483,21 @@ pub fn markdown(body: &str, format: &str) -> Result<String> {
         }
         _ => Err(failure("Document format cannot be used as AI context.")),
     }
+}
+
+/// `transcripts.memo` has no format column. Capture now stores the note as
+/// Markdown, but transcripts recorded by earlier releases hold the editor's
+/// ProseMirror JSON, which would otherwise reach the model verbatim.
+fn transcript_memo(memo: &str) -> String {
+    let trimmed = memo.trim_start();
+    if trimmed.starts_with('{')
+        && let Ok(doc) = serde_json::from_str::<Value>(trimmed)
+        && doc["type"] == "doc"
+        && let Ok(md) = anlg_tiptap::tiptap_json_to_md(&doc)
+    {
+        return md;
+    }
+    memo.to_owned()
 }
 
 fn history_parts(encoded: &str) -> Result<Vec<Part>> {
@@ -882,6 +897,25 @@ mod tests {
         );
 
         runtime.shutdown().await.unwrap();
+    }
+
+    #[test]
+    fn transcript_memo_converts_legacy_prosemirror_json() {
+        let legacy = r#"{"type":"doc","content":[{"type":"heading","attrs":{"level":1},"content":[{"type":"text","text":"Prep"}]},{"type":"paragraph","content":[{"type":"text","text":"Ask about scope"}]}]}"#;
+        let md = transcript_memo(legacy);
+        assert!(md.contains("# Prep"));
+        assert!(md.contains("Ask about scope"));
+        assert!(!md.contains("\"type\""));
+        assert_eq!(
+            transcript_memo("# Prep\n\n- Ask about scope"),
+            "# Prep\n\n- Ask about scope"
+        );
+        assert_eq!(transcript_memo("{not json"), "{not json");
+        assert_eq!(
+            transcript_memo(r#"{"type":"other"}"#),
+            r#"{"type":"other"}"#
+        );
+        assert_eq!(transcript_memo(""), "");
     }
 
     #[test]
