@@ -341,6 +341,11 @@ impl ChatView {
 
     /// Called after each workspace navigation.
     pub fn set_route(&mut self, route: Route, cx: &mut Context<Self>) {
+        // The sidebar to restore belonged to the page the panel opened on; a note page keeps its
+        // own hidden sidebar.
+        if route != self.route {
+            self.restore_sidebar = false;
+        }
         let mode = self.mode.after_navigation(&self.route, &route);
         self.context = state::context_session(self.context.take(), &route);
         self.route = route;

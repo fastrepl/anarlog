@@ -131,6 +131,29 @@ fn sort_menu_is_a_menu_with_checked_choices() {
 }
 
 #[test]
+fn opening_a_note_from_home_with_the_right_panel_open_keeps_its_sidebar_hidden() {
+    use desktop_gpui::chat::state::ChatEvent;
+    let app = Harness::start();
+    app.chat(|chat, window, cx| chat.event(ChatEvent::OpenRightPanel, window, cx));
+    let row = app
+        .tree()
+        .find(Role::List, "Timeline")
+        .items(Role::Button)
+        .iter()
+        .find(|row| row.label().contains("Weekly product sync"))
+        .unwrap()
+        .id;
+    app.press(row);
+    let tree = app.tree();
+    assert!(
+        tree.try_find(Role::Navigation, "Workspace").is_none(),
+        "{}",
+        tree.outline()
+    );
+    tree.find(Role::Button, "Home");
+}
+
+#[test]
 fn note_header_has_view_tabs_folder_and_a_more_menu() {
     let app = Harness::start();
     app.open(Route::Session(SessionId("s-critique".into())));
