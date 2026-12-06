@@ -194,7 +194,7 @@ impl Render for WorkspaceView {
             .navigation
             .current()
             .map(|tab| tab.route.clone())
-            .unwrap_or(Route::Empty);
+            .unwrap_or(Route::Home);
         let layout_route = route.clone();
         let layout_sidebar = self.sidebar.clone();
         let chat_width = crate::chat::reserved_width(&self.chat, window, cx);
@@ -306,7 +306,7 @@ impl Render for WorkspaceView {
                         Route::DailySummary(_) => view,
                         Route::Edit(id) => view.child(self.edit_review(id.clone(), cx)),
                         Route::Changelog => view.child(self.changelog(window, cx)),
-                        Route::Empty => view.child(
+                        Route::Home => view.child(
                             div()
                                 .size_full()
                                 .flex()
@@ -443,7 +443,7 @@ impl Render for WorkspaceView {
                                         .navigation
                                         .current()
                                         .map(|tab| tab.route.clone())
-                                        .unwrap_or(Route::Empty);
+                                        .unwrap_or(Route::Home);
                                     let old_width = this.sidebar.width();
                                     let was_expanded = this.sidebar.expanded;
                                     if let Some(expansion) = this.sidebar.layout(width, &route) {

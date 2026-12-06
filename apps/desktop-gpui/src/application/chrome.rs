@@ -184,7 +184,7 @@ impl ApplicationView {
         match command {
             Command::NewNote => {
                 if self.product.is_some() {
-                    self.leave_product(Route::Empty, cx);
+                    self.leave_product(Route::Home, cx);
                 }
                 if self.product.is_none() {
                     self.workspace.update(cx, |view, cx| view.create(false, cx));

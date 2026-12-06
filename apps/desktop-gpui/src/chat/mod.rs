@@ -209,7 +209,7 @@ impl ChatView {
             workspace,
             note: None,
             mode: ChatMode::FloatingClosed,
-            route: Route::Empty,
+            route: Route::Home,
             context: None,
             dropped: Vec::new(),
             group: None,

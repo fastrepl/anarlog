@@ -728,7 +728,7 @@ fn toasts(
     out: &std::path::Path,
 ) {
     use desktop_gpui::application::toasts::{self, Toast};
-    open(cx, window, Route::Empty);
+    open(cx, window, Route::Home);
     // "Welcome to Anarlog" in the timeline: Delete Note is its menu's third item.
     right_click(cx, window, 100., 368.);
     type_text(cx, window, &["down", "down", "enter"]);
@@ -737,7 +737,7 @@ fn toasts(
     capture(cx, window, out, "toast-undo-hover");
     click(cx, window, 597., 558.);
     capture(cx, window, out, "toast-undo-restored");
-    open(cx, window, Route::Empty);
+    open(cx, window, Route::Home);
     modified_click(cx, window, 100., 314.);
     modified_click(cx, window, 100., 368.);
     type_text(cx, window, &["backspace"]);
@@ -1149,7 +1149,7 @@ fn chat_edits(
     open(cx, window, Route::Edit("p-critique-summary".into()));
     capture(cx, window, out, "edit-review-summary");
 
-    open(cx, window, Route::Empty);
+    open(cx, window, Route::Home);
     chat(cx, window, |chat, window, cx| {
         chat.event(ChatEvent::Open, window, cx)
     });
@@ -1372,7 +1372,7 @@ fn polish(
     click(cx, window, 383., 310.);
     cx.update(|cx| account::set(Account::default(), cx));
     click(cx, window, 94., 23.);
-    open(cx, window, Route::Empty);
+    open(cx, window, Route::Home);
     // The timeline scrolled away from the top, then a recent note opens and comes into view.
     pointer(cx, window, 100., 400.);
     scroll(cx, window, -2000.);
@@ -1704,7 +1704,7 @@ fn timeline_details(
     window: WindowHandle<ApplicationView>,
     out: &std::path::Path,
 ) {
-    open(cx, window, Route::Empty);
+    open(cx, window, Route::Home);
     pointer(cx, window, 520., 253.);
     capture(cx, window, out, "empty-hover");
     let mut live = LiveMeeting::new(SessionId("s-standup".into()), SessionMode::Active);
@@ -2899,7 +2899,7 @@ fn chat_composer(
         runtime,
         "INSERT INTO app_settings (id, value_json) VALUES ('current_stt_provider', '\"deepgram\"'), ('current_stt_model', '\"nova-3\"')",
     );
-    open(cx, window, Route::Empty);
+    open(cx, window, Route::Home);
     chat(cx, window, |chat, window, cx| {
         chat.new_chat(cx);
         chat.event(ChatEvent::Open, window, cx)
@@ -3059,7 +3059,7 @@ fn chat_composer(
         runtime,
         "UPDATE app_settings SET value_json = '\"openai\"' WHERE id = 'current_llm_provider'",
     );
-    open(cx, window, Route::Empty);
+    open(cx, window, Route::Home);
     chat(cx, window, |chat, window, cx| {
         chat.event(ChatEvent::Open, window, cx)
     });

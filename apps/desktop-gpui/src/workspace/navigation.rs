@@ -18,7 +18,7 @@ pub enum Route {
     Folder(Arc<str>),
     Human(Arc<str>),
     Organization(Arc<str>),
-    Empty,
+    Home,
     Calendar,
     Changelog,
     Settings(Arc<str>),
@@ -79,11 +79,11 @@ impl Route {
     }
 
     pub fn persistent_pin(&self) -> bool {
-        self.pinnable() && !matches!(self, Self::Empty | Self::Task(_) | Self::DailySummary(_))
+        self.pinnable() && !matches!(self, Self::Home | Self::Task(_) | Self::DailySummary(_))
     }
 
     fn historic(&self) -> bool {
-        !matches!(self, Self::Empty | Self::SharedPreview(_))
+        !matches!(self, Self::Home | Self::SharedPreview(_))
     }
 
     pub fn label(&self) -> &'static str {
@@ -96,7 +96,7 @@ impl Route {
             Self::Automations => "Automations",
             Self::Folders => "Folders",
             Self::Folder(_) => "Folder",
-            Self::Empty => "New tab",
+            Self::Home => "New tab",
             Self::Calendar => "Calendar",
             Self::Changelog => "What's new",
             Self::Settings(_) => "Settings",
@@ -129,7 +129,7 @@ impl Route {
             | Self::Settings(_)
             | Self::Edit(_) => crate::i18n::t_resolved(self.label(), cx),
             Self::SharedPreview(_)
-            | Self::Empty
+            | Self::Home
             | Self::Changelog
             | Self::Onboarding
             | Self::Task(_)
@@ -150,7 +150,7 @@ impl Route {
             Self::Settings(_) => "settings",
             Self::Onboarding => "onboarding",
             Self::DailySummary(_) => "daily_summary",
-            Self::Empty => "empty",
+            Self::Home => "empty",
             Self::Edit(_) | Self::Task(_) => return None,
         })
     }
@@ -337,7 +337,7 @@ impl Navigation {
             self.invalidate(&Route::Session(id.clone()));
         }
         if self.tabs.is_empty() {
-            self.open(Route::Empty, true, false);
+            self.open(Route::Home, true, false);
         }
     }
 
@@ -394,9 +394,9 @@ impl Navigation {
                 .min(tab.history.len().saturating_sub(1));
             if tab.route.same_resource(resource) {
                 tab.route = if matches!(resource, Route::Session(_)) {
-                    Route::Empty
+                    Route::Home
                 } else {
-                    tab.history.get(tab.cursor).cloned().unwrap_or(Route::Empty)
+                    tab.history.get(tab.cursor).cloned().unwrap_or(Route::Home)
                 };
                 tab.pinned = false;
             }
@@ -453,7 +453,7 @@ impl SidebarState {
         self.resize_container(width);
         if !matches!(
             route,
-            Route::Session(_) | Route::SharedSession(_) | Route::SharedPreview(_) | Route::Empty
+            Route::Session(_) | Route::SharedSession(_) | Route::SharedPreview(_) | Route::Home
         ) || !self.expanded
         {
             self.note_body_width = None;
@@ -498,7 +498,7 @@ impl SidebarState {
     pub fn set_route(&mut self, route: &Route) {
         if !matches!(
             route,
-            Route::Session(_) | Route::SharedSession(_) | Route::SharedPreview(_) | Route::Empty
+            Route::Session(_) | Route::SharedSession(_) | Route::SharedPreview(_) | Route::Home
         ) {
             self.note_body_width = None;
         }
@@ -624,7 +624,7 @@ mod tests {
         assert!(nav.tabs[0].pinned);
         assert!(nav.tabs[1..].iter().all(|tab| !tab.pinned));
         assert_eq!(nav.active, Some(b));
-        assert_eq!(nav.current().unwrap().route, Route::Empty);
+        assert_eq!(nav.current().unwrap().route, Route::Home);
     }
 
     #[test]
@@ -640,7 +640,7 @@ mod tests {
         assert_eq!(nav.history_target(false), None);
         assert_eq!(nav.restore_target(), None);
         nav.remove_sessions(&[SessionId("survivor".into())]);
-        assert_eq!(nav.current().unwrap().route, Route::Empty);
+        assert_eq!(nav.current().unwrap().route, Route::Home);
         assert_eq!(nav.restore_target(), None);
     }
 
@@ -650,7 +650,7 @@ mod tests {
         let slot = nav.open(note("a"), true, false);
         nav.open(note("b"), false, false);
         nav.invalidate(&note("b"));
-        assert_eq!(nav.current().unwrap().route, Route::Empty);
+        assert_eq!(nav.current().unwrap().route, Route::Home);
         nav.close(slot);
         nav.restore();
         assert_ne!(nav.current().unwrap().route, note("b"));
@@ -704,7 +704,7 @@ mod tests {
     fn note_width_guard_collapses_only_after_shrinking_below_the_minimum() {
         for route in [
             note("a"),
-            Route::Empty,
+            Route::Home,
             Route::SharedSession("a".into()),
             Route::SharedPreview("a".into()),
         ] {
@@ -831,7 +831,7 @@ mod tests {
         sidebar.set_route(&Route::Contacts);
         assert_eq!(sidebar.width(), 200.);
         sidebar.resize_container(800.);
-        sidebar.set_route(&Route::Empty);
+        sidebar.set_route(&Route::Home);
         assert!(!sidebar.expanded);
         assert!(sidebar.can_resize());
         sidebar.toggle();
@@ -846,7 +846,7 @@ mod tests {
         sidebar.toggle();
         assert!(sidebar.expanded);
         sidebar.set_route(&Route::Contacts);
-        sidebar.set_route(&Route::Empty);
+        sidebar.set_route(&Route::Home);
         assert!(!sidebar.expanded);
         sidebar.resize(50.);
         assert_eq!(sidebar.width, 200.);

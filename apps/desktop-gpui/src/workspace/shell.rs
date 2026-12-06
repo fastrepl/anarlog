@@ -435,7 +435,7 @@ impl WorkspaceView {
         })
         .detach();
         let mut navigation = Navigation::default();
-        navigation.open(Route::Empty, true, false);
+        navigation.open(Route::Home, true, false);
         Self {
             runtime: context.runtime,
             focus,
@@ -670,7 +670,7 @@ impl WorkspaceView {
             self.navigation.close(slot);
         }
         if self.navigation.tabs.is_empty() {
-            self.navigation.open(Route::Empty, true, false);
+            self.navigation.open(Route::Home, true, false);
         }
         // The tab now shown may be another note than the one last opened.
         if let Some(Route::Session(id)) = self.navigation.current().map(|tab| tab.route.clone())
@@ -690,7 +690,7 @@ impl WorkspaceView {
         self.navigation
             .current()
             .map(|tab| tab.route.clone())
-            .unwrap_or(Route::Empty)
+            .unwrap_or(Route::Home)
     }
 
     pub fn open_native_route(&mut self, route: Route, cx: &mut Context<Self>) {
@@ -817,7 +817,7 @@ impl WorkspaceView {
                 self.navigation
                     .tabs
                     .iter()
-                    .find(|tab| tab.route == Route::Empty)
+                    .find(|tab| tab.route == Route::Home)
                     .map(|tab| tab.slot)
             });
         cx.notify();
@@ -953,7 +953,7 @@ impl WorkspaceView {
         }
         self.navigation.close(slot);
         if self.navigation.tabs.is_empty() {
-            self.navigation.open(Route::Empty, true, false);
+            self.navigation.open(Route::Home, true, false);
         }
         let Some(active) = self.navigation.active else {
             return;
@@ -1033,7 +1033,7 @@ impl WorkspaceView {
             .navigation
             .current()
             .map(|tab| tab.route.clone())
-            .unwrap_or(Route::Empty);
+            .unwrap_or(Route::Home);
         self.sidebar.set_route(&route);
         self.chat
             .update(cx, |chat, cx| chat.set_route(route.clone(), cx));
@@ -1392,7 +1392,7 @@ impl WorkspaceView {
                         );
                         if this.can_navigate(cx) {
                             let id = session.summary.id.clone();
-                            let new_slot = this.navigation.current().is_none_or(|tab| tab.route != Route::Empty);
+                            let new_slot = this.navigation.current().is_none_or(|tab| tab.route != Route::Home);
                             this.pending = Some(Navigate::Open(Route::Session(id.clone()), new_slot));
                             this.auto_start = listen.then_some(id);
                             this.note.update(cx, |note, cx| note.show(session, cx));
@@ -1510,7 +1510,7 @@ impl WorkspaceView {
         let Some(current) = self.navigation.current() else {
             return;
         };
-        if matches!(current.route, Route::Empty | Route::Onboarding) {
+        if matches!(current.route, Route::Home | Route::Onboarding) {
             return;
         }
         if let Some((slot, route)) = &current.return_to {
@@ -1533,11 +1533,11 @@ impl WorkspaceView {
             .navigation
             .tabs
             .iter()
-            .find(|tab| tab.route == Route::Empty)
+            .find(|tab| tab.route == Route::Home)
         {
             self.navigate(Navigate::Select(home.slot), cx);
         } else {
-            self.navigate(Navigate::Open(Route::Empty, false), cx);
+            self.navigate(Navigate::Open(Route::Home, false), cx);
         }
     }
 }
