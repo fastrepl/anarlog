@@ -14,7 +14,7 @@ Configure or rotate your workspace SCIM bearer token in the desktop app:
 
 1. Open **Settings → Teams** and select your Enterprise workspace.
 2. Scroll to **Admin → Policies**.
-3. Enter your claimed workspace domain under **Claim email domain**.
+3. Claim and verify your workspace domain under **Claim email domain**. See [Claim a domain and require SSO](/enterprise/sso-and-mfa#claim-a-domain-and-require-sso).
 4. Enter a new 32–512 character secret under **SCIM bearer token**.
 5. Click **Save SCIM token**, then configure that same bearer token in your identity provider.
 
@@ -67,7 +67,7 @@ Errors use the SCIM `urn:ietf:params:scim:api:messages:2.0:Error` payload format
 | --- | --- | --- |
 | `400` | `userName or emails.value is required` or `active replace operation is required` | Missing email/userName or invalid `PATCH` `replace` operation |
 | `401` | `invalid bearer token` | Missing, malformed, or unmatched SCIM bearer token |
-| `404` | `user not found` | No existing Anarlog account matches that email address or user ID |
+| `404` | `user not found` | No Anarlog account in this workspace or on its verified domains matches that email address or user ID |
 | `502` | `directory update failed` | Upstream database or RPC failure while applying the update |
 
 ## What deactivation does
