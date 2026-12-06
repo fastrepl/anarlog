@@ -293,6 +293,11 @@ impl LibraryView {
         self.timeline.next_refresh()
     }
 
+    /// Whether the timeline has no notes and no events to show.
+    pub fn is_empty(&self) -> bool {
+        self.timeline.items.is_empty()
+    }
+
     /// The meeting the collapsed sidebar badge points at, unless it is the open note.
     pub fn has_upcoming_meeting(&self) -> bool {
         self.timeline.upcoming.as_ref().is_some_and(|upcoming| {
@@ -1221,7 +1226,7 @@ fn heading(label: Arc<str>, colors: Theme) -> gpui::Div {
         .pr_1()
         .pb_1()
         .pl_3()
-        .bg(colors.background)
+        .bg(colors.card)
         .text_color(colors.foreground)
         .text_base()
         .line_height(px(24.))
@@ -1454,9 +1459,7 @@ impl Render for LibraryView {
                 .size_full(),
             )
             .when_some(now_indicator, |view, layer| view.child(layer))
-            .when(remaining > px(12.), |view| {
-                view.child(fade(colors.background))
-            })
+            .when(remaining > px(12.), |view| view.child(fade(colors.card)))
             .when_some(sticky, |view, sticky| view.child(sticky))
             .when_some(chips, |view, chips| view.child(chips))
             .when_some(bottom_now, |view, chip| view.child(chip))

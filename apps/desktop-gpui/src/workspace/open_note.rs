@@ -3629,13 +3629,10 @@ impl NoteView {
             .flex_shrink_0()
             .pb(px(2.))
             // A standalone window's header starts after the macOS traffic lights.
-            .pl(if !cfg!(target_os = "macos") {
-                px(12.)
-            } else if self.standalone {
+            .pl(if self.standalone && cfg!(target_os = "macos") {
                 crate::zoom::window_controls_gutter(cx) + px(4.)
-            } else if !self.sidebar_expanded {
-                // Shipping's header gutter clears the collapsed sidebar's toggle.
-                crate::zoom::window_controls_gutter(cx) + px(36.)
+            } else if !self.standalone && !self.sidebar_expanded {
+                super::back_home_inset(cx)
             } else {
                 px(12.)
             })

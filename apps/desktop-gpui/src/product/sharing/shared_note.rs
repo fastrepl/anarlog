@@ -2609,7 +2609,10 @@ impl Render for SharedNoteView {
                             div()
                                 .h(px(48.))
                                 .min_w_0()
-                                .px_3()
+                                // Shared notes open as note pages, behind the back-to-Home
+                                // control instead of the sidebar.
+                                .pl(crate::workspace::back_home_inset(cx) - px(4.))
+                                .pr_3()
                                 .flex()
                                 .items_center()
                                 .gap_2()

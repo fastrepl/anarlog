@@ -74,6 +74,14 @@ impl Route {
         )
     }
 
+    /// Note pages hide the sidebar, as the note takes the window.
+    pub fn note(&self) -> bool {
+        matches!(
+            self,
+            Self::Session(_) | Self::SharedSession(_) | Self::SharedPreview(_)
+        )
+    }
+
     pub fn pinnable(&self) -> bool {
         !matches!(self, Self::SharedSession(_) | Self::SharedPreview(_))
     }
@@ -96,7 +104,7 @@ impl Route {
             Self::Automations => "Automations",
             Self::Folders => "Folders",
             Self::Folder(_) => "Folder",
-            Self::Home => "New tab",
+            Self::Home => "Home",
             Self::Calendar => "Calendar",
             Self::Changelog => "What's new",
             Self::Settings(_) => "Settings",
@@ -127,9 +135,9 @@ impl Route {
             | Self::Folder(_)
             | Self::Calendar
             | Self::Settings(_)
-            | Self::Edit(_) => crate::i18n::t_resolved(self.label(), cx),
+            | Self::Edit(_)
+            | Self::Home => crate::i18n::t_resolved(self.label(), cx),
             Self::SharedPreview(_)
-            | Self::Home
             | Self::Changelog
             | Self::Onboarding
             | Self::Task(_)
@@ -431,7 +439,10 @@ pub struct SidebarState {
     container_width: f32,
     proportion: Option<f32>,
     pub expanded: bool,
+    /// The navigation sidebar's expansion while a custom sidebar or a note page overrides it.
     saved_expanded: Option<bool>,
+    /// A custom sidebar is open: always expanded, at the default width.
+    custom: bool,
     note_body_width: Option<f32>,
 }
 
@@ -443,6 +454,7 @@ impl Default for SidebarState {
             proportion: None,
             expanded: true,
             saved_expanded: None,
+            custom: false,
             note_body_width: None,
         }
     }
@@ -483,7 +495,7 @@ impl SidebarState {
     }
 
     pub fn can_resize(&self) -> bool {
-        self.saved_expanded.is_none()
+        !self.custom
     }
 
     pub fn resize_container(&mut self, width: f32) {
@@ -502,18 +514,18 @@ impl SidebarState {
         ) {
             self.note_body_width = None;
         }
-        if route.custom_sidebar() {
-            if self.saved_expanded.is_none() {
-                self.saved_expanded = Some(self.expanded);
-            }
-            self.expanded = true;
+        self.custom = route.custom_sidebar();
+        if self.custom || route.note() {
+            self.saved_expanded.get_or_insert(self.expanded);
+            self.expanded = self.custom;
         } else if let Some(saved) = self.saved_expanded.take() {
             self.expanded = saved;
         }
     }
 
+    /// A note page's sidebar can still be shown for the visit; leaving restores the saved state.
     pub fn toggle(&mut self) {
-        if self.saved_expanded.is_none() {
+        if !self.custom {
             self.expanded = !self.expanded;
             self.note_body_width = None;
         }
@@ -786,8 +798,8 @@ mod tests {
             assert_eq!(sidebar.layout(500., &route), None);
             assert!(sidebar.expanded);
         }
-        sidebar.set_route(&note("a"));
-        assert_eq!(sidebar.layout(600., &note("a")), Some(104.));
+        sidebar.set_route(&Route::Home);
+        assert_eq!(sidebar.layout(600., &Route::Home), Some(104.));
         assert!(sidebar.expanded);
     }
 
@@ -854,5 +866,30 @@ mod tests {
         assert_eq!(sidebar.width, 360.);
         sidebar.resize(f32::NAN);
         assert_eq!(sidebar.width, 360.);
+    }
+
+    #[test]
+    fn note_routes_hide_the_sidebar_and_home_restores_it_after_custom_routes() {
+        let mut sidebar = SidebarState::default();
+        sidebar.set_route(&note("a"));
+        assert!(!sidebar.expanded);
+        sidebar.set_route(&Route::Home);
+        assert!(sidebar.expanded);
+        sidebar.toggle();
+        sidebar.set_route(&Route::Calendar);
+        assert!(sidebar.expanded);
+        sidebar.set_route(&Route::SharedSession("a".into()));
+        assert!(!sidebar.expanded);
+        sidebar.toggle();
+        assert!(sidebar.expanded, "a note page can still show the sidebar");
+        sidebar.set_route(&Route::Templates);
+        sidebar.set_route(&note("b"));
+        assert!(!sidebar.expanded);
+        sidebar.set_route(&Route::Home);
+        assert!(!sidebar.expanded);
+        sidebar.toggle();
+        sidebar.set_route(&Route::SharedPreview("a".into()));
+        sidebar.set_route(&Route::Home);
+        assert!(sidebar.expanded);
     }
 }
