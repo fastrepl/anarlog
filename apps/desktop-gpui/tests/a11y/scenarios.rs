@@ -128,6 +128,16 @@ fn sort_menu_is_a_menu_with_checked_choices() {
     assert!(tree.try_find(Role::Menu, "Sort notes").is_none());
     app.press(tree.find(Role::Button, "Sort notes").id);
     app.tree().find(Role::MenuItem, "Grouping, Folder");
+
+    // Leaving Home takes the button away, so the menu closes instead of capturing keys.
+    app.open(Route::Calendar);
+    app.open(Route::Home);
+    let tree = app.tree();
+    assert!(tree.try_find(Role::Menu, "Sort notes").is_none());
+    assert_eq!(
+        tree.find(Role::Button, "Sort notes").expanded(),
+        Some(false)
+    );
 }
 
 #[test]

@@ -566,6 +566,9 @@ impl WorkspaceView {
 
     /// Routes keys to the open sort menu; returns whether the menu consumed them.
     pub(super) fn sort_menu_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+        if self.current_route() != Route::Home || !self.home_shows_timeline(cx) {
+            self.sort_menu = None;
+        }
         if self.sort_menu.is_none() {
             return false;
         }

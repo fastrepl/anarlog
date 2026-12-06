@@ -1034,6 +1034,9 @@ impl WorkspaceView {
             .current()
             .map(|tab| tab.route.clone())
             .unwrap_or(Route::Home);
+        if route != Route::Home {
+            self.sort_menu = None;
+        }
         self.sidebar.set_route(&route);
         self.chat
             .update(cx, |chat, cx| chat.set_route(route.clone(), cx));
