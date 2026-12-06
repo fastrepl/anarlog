@@ -261,6 +261,48 @@ fn find_override(app: &MicApp) -> Option<&'static Override> {
         })
 }
 
+/// Helper processes report their own bundle id (`com.microsoft.teams2.modulehost` carries the
+/// new Teams' audio); they count as the app they belong to, so detection, triggers, auto-stop
+/// and the session's sources agree on one id.
+pub fn canonical(app: MicApp) -> MicApp {
+    let parents = OVERRIDES
+        .iter()
+        .flat_map(|entry| entry.ids.iter().copied())
+        .chain(BROWSER_APP_IDS.iter().copied())
+        .filter(|id| !id.starts_with('/') && id.contains('.'));
+    let mut parent: Option<&'static str> = None;
+    for candidate in parents {
+        if candidate == app.id {
+            return app;
+        }
+        if app
+            .id
+            .strip_prefix(candidate)
+            .is_some_and(|rest| rest.starts_with('.'))
+            && parent.is_none_or(|parent| candidate.len() > parent.len())
+        {
+            parent = Some(candidate);
+        }
+    }
+    let Some(parent) = parent else {
+        return app;
+    };
+    let name =
+        find_override(&MicApp::new(parent, "")).map_or(app.name, |entry| entry.name.to_owned());
+    MicApp::new(parent, name)
+}
+
+/// Detection reports each process; helpers merge into their app, listed once.
+pub fn canonical_apps(apps: impl IntoIterator<Item = MicApp>) -> Vec<MicApp> {
+    let mut merged: Vec<MicApp> = Vec::new();
+    for app in apps.into_iter().map(canonical) {
+        if !merged.iter().any(|known| known.id == app.id) {
+            merged.push(app);
+        }
+    }
+    merged
+}
+
 pub fn display_name(app: &MicApp) -> String {
     find_override(app).map_or_else(|| app.name.clone(), |entry| entry.name.into())
 }
@@ -700,6 +742,28 @@ mod tests {
             Some(CAL_VIDEO)
         );
         assert_eq!(browser_platform(&[chrome], None), None);
+    }
+
+    #[test]
+    fn teams_helper_processes_count_as_teams() {
+        let teams = MicApp::new("com.microsoft.teams2", "Microsoft Teams");
+        let merged = canonical_apps([
+            MicApp::new(
+                "com.microsoft.teams2.modulehost",
+                "Microsoft Teams ModuleHost",
+            ),
+            teams.clone(),
+            MicApp::new("com.microsoft.teamsfoo", "Other"),
+            MicApp::new("com.apple.TelephonyUtilities.callservicesd", "x"),
+        ]);
+        assert_eq!(
+            merged,
+            vec![
+                teams,
+                MicApp::new("com.microsoft.teamsfoo", "Other"),
+                MicApp::new("com.apple.TelephonyUtilities.callservicesd", "x"),
+            ]
+        );
     }
 
     #[test]
