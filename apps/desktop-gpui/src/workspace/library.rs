@@ -295,7 +295,7 @@ impl LibraryView {
 
     /// Whether the library has no notes and no events, whatever the view filters out.
     pub fn is_empty(&self) -> bool {
-        self.page.items.is_empty() && self.events.events.is_empty()
+        self.page.items.is_empty() && self.events.events.is_empty() && !self.events.later
     }
 
     /// The meeting the collapsed sidebar badge points at, unless it is the open note.
@@ -1914,11 +1914,24 @@ mod tests {
     }
 
     #[gpui::test]
-    fn events_hidden_by_folder_grouping_leave_the_library_non_empty(cx: &mut gpui::TestAppContext) {
+    fn events_the_timeline_does_not_list_leave_the_library_non_empty(
+        cx: &mut gpui::TestAppContext,
+    ) {
         cx.update(|cx| cx.set_global(crate::i18n::LocaleState::default()));
         let start = Utc::now() + chrono::Duration::hours(1);
         let library = cx.new(LibraryView::new);
         library.update(cx, |library, cx| {
+            library.set_events(
+                EventWindow {
+                    events: Arc::from([]),
+                    later: true,
+                },
+                cx,
+            );
+            assert!(
+                !library.is_empty(),
+                "an event past the window still offers the calendar"
+            );
             library.set_events(
                 EventWindow {
                     events: Arc::from([super::timeline::TimelineEvent {
