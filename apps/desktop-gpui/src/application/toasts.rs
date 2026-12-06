@@ -475,17 +475,18 @@ fn button(
         .a11y_button(label.clone())
         .child(label);
     if primary {
+        // The dark theme's primary is the popover color, so a primary fill would vanish into
+        // the card.
         button
-            .bg(colors.primary)
-            .text_color(colors.primary_foreground)
-            .hover(|style| style.bg(colors.primary.opacity(0.9)))
+            .bg(colors.foreground)
+            .text_color(colors.background)
+            .hover(|style| style.bg(colors.foreground.opacity(0.9)))
     } else {
+        // Muted foreground falls below 4.5:1 on the dark card; 60% foreground clears it in both
+        // themes.
         button
-            .border_1()
-            .border_color(colors.border)
-            .bg(colors.background)
-            .text_color(colors.foreground)
-            .hover(|style| style.bg(colors.accent))
+            .text_color(colors.foreground.opacity(0.6))
+            .hover(|style| style.text_color(colors.foreground))
     }
 }
 
@@ -749,7 +750,7 @@ impl Toasts {
                     progress,
                     4.,
                     colors.muted,
-                    colors.primary,
+                    colors.foreground,
                 )))
             });
         let leaving = item.leaving.map(|left| now.saturating_duration_since(left));

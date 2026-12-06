@@ -132,6 +132,10 @@ fn main() {
         teams_and_sync(&mut cx, window, &out);
         return;
     }
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("toasts") {
+        toasts(&mut cx, window, &out);
+        return;
+    }
 
     capture(&mut cx, window, &out, "main");
     // The open-note dialog before any note was opened: fresh, filtered, and without a match.
@@ -761,6 +765,29 @@ fn toasts(
         toasts::dismiss("failed", cx);
     });
     pointer(cx, window, 300., 300.);
+    // Notices as the registry shows them, each with its action and Dismiss.
+    for (name, toast) in [
+        (
+            "toast-sign-in",
+            Toast::info("Sign in to get the most out of Anarlog")
+                .id("sign-in-benefits")
+                .image("product/AnarlogIcon.png")
+                .action("Sign in", |_, _| {}),
+        ),
+        (
+            "toast-upgrade",
+            Toast::info("Pro features available")
+                .id("upgrade-to-pro")
+                .action("Upgrade", |_, _| {}),
+        ),
+    ] {
+        let id = toast.id_ref().clone();
+        cx.update(|cx| toasts::show(toast.sticky(), cx));
+        pointer(cx, window, 300., 300.);
+        capture(cx, window, out, name);
+        cx.update(|cx| toasts::dismiss(&id, cx));
+        pointer(cx, window, 300., 300.);
+    }
 }
 
 fn modified_click(
