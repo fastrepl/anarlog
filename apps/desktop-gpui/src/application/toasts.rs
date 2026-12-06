@@ -475,17 +475,16 @@ fn button(
         .a11y_button(label.clone())
         .child(label);
     if primary {
+        // The dark theme's primary is the popover color, so a primary fill would vanish into
+        // the card.
         button
-            .bg(colors.primary)
-            .text_color(colors.primary_foreground)
-            .hover(|style| style.bg(colors.primary.opacity(0.9)))
+            .bg(colors.foreground)
+            .text_color(colors.background)
+            .hover(|style| style.bg(colors.foreground.opacity(0.9)))
     } else {
         button
-            .border_1()
-            .border_color(colors.border)
-            .bg(colors.background)
-            .text_color(colors.foreground)
-            .hover(|style| style.bg(colors.accent))
+            .text_color(colors.muted_foreground)
+            .hover(|style| style.text_color(colors.foreground))
     }
 }
 
