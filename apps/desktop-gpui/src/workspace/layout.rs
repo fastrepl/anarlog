@@ -96,7 +96,7 @@ impl WorkspaceView {
     fn home(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let colors = theme(window);
         let column = div().size_full().flex().justify_center();
-        if self.page.is_some() && self.library.read(cx).is_empty() {
+        if !self.home_shows_timeline(cx) {
             return column.items_center().child(
                 div()
                     .min_w(px(280.))
@@ -159,6 +159,11 @@ impl WorkspaceView {
                         .child(self.library.clone()),
                 ),
         )
+    }
+
+    /// Home shows the timeline, and with it the sort button, unless the library is empty.
+    pub(super) fn home_shows_timeline(&self, cx: &gpui::App) -> bool {
+        self.page.is_none() || !self.library.read(cx).is_empty()
     }
 }
 

@@ -293,9 +293,9 @@ impl LibraryView {
         self.timeline.next_refresh()
     }
 
-    /// Whether the timeline has no notes and no events to show.
+    /// Whether the library has no notes and no events, whatever the view filters out.
     pub fn is_empty(&self) -> bool {
-        self.timeline.items.is_empty()
+        self.page.items.is_empty() && self.events.events.is_empty()
     }
 
     /// The meeting the collapsed sidebar badge points at, unless it is the open note.
@@ -1911,6 +1911,38 @@ mod tests {
                 .effective_language(),
             Some(no_folder.locale)
         );
+    }
+
+    #[gpui::test]
+    fn events_hidden_by_folder_grouping_leave_the_library_non_empty(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| cx.set_global(crate::i18n::LocaleState::default()));
+        let start = Utc::now() + chrono::Duration::hours(1);
+        let library = cx.new(LibraryView::new);
+        library.update(cx, |library, cx| {
+            library.set_events(
+                EventWindow {
+                    events: Arc::from([super::timeline::TimelineEvent {
+                        id: "ev".into(),
+                        title: "Standup".into(),
+                        start,
+                        end: Some(start + chrono::Duration::minutes(30)),
+                        all_day: false,
+                        tracking: "".into(),
+                        series: "".into(),
+                    }]),
+                    later: false,
+                },
+                cx,
+            );
+            library.set_view(
+                View {
+                    grouping: Grouping::Folder,
+                    ordering: super::timeline::Ordering::Newest,
+                },
+                cx,
+            );
+            assert!(!library.is_empty());
+        });
     }
 
     #[gpui::test]
