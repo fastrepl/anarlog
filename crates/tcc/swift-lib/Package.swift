@@ -9,7 +9,7 @@ let package = Package(
     .library(
       name: "tcc-swift",
       type: .static,
-      targets: ["swift-lib"])
+      targets: ["tcc-bridge"])
   ],
   dependencies: [
     .package(
@@ -18,7 +18,7 @@ let package = Package(
   ],
   targets: [
     .target(
-      name: "swift-lib",
+      name: "tcc-bridge",
       dependencies: [
         .product(name: "SwiftRs", package: "swift-rs")
       ],
