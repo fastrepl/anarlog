@@ -1,6 +1,6 @@
 # Maintainer: Anarlog <support@anarlog.so>
 pkgname=anarlog-bin
-pkgver=2.0.8
+pkgver=2.0.9
 pkgrel=1
 pkgdesc="AI notepad for meetings — local-first, E2EE desktop note-taking app"
 arch=('x86_64' 'aarch64')
@@ -39,8 +39,8 @@ source=("LICENSE-${pkgver}::https://raw.githubusercontent.com/fastrepl/anarlog/$
 source_x86_64=("anarlog-${pkgver}-x86_64.deb::https://github.com/fastrepl/anarlog/releases/download/${_release}/anarlog-linux-x86_64.deb")
 source_aarch64=("anarlog-${pkgver}-aarch64.deb::https://github.com/fastrepl/anarlog/releases/download/${_release}/anarlog-linux-aarch64.deb")
 sha256sums=('ba9cc3a7e074c5cfe3985d6956f24c9f7575592a0483e314c9fcb4f72ee1b615')
-sha256sums_x86_64=('bed93e6a4436a0aa419da64359709c6e34e22c0e59fb7a242796ffe59b8be3cb')
-sha256sums_aarch64=('44509d29800412f2d032e499da6e4644078ac441561ca979fb257283c310d8c5')
+sha256sums_x86_64=('99723d053322a3001620e649c9785d087858a0d87b0b102986f9bae2ad1c37d8')
+sha256sums_aarch64=('018dae1504b0cce597be33025f347d41810158db27af82f411aa5e9ef3452418')
 
 package() {
   bsdtar -xf data.tar.zst -C "$pkgdir"
