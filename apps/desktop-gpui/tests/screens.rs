@@ -810,7 +810,7 @@ fn toasts(
     capture(cx, window, out, "delete-confirm");
     type_text(cx, window, &["escape"]);
     // An empty spot beside the timeline clears the selection.
-    click(cx, window, 600., 30.);
+    click(cx, window, 895., 150.);
     cx.update(|cx| {
         toasts::show(Toast::success("Note copied to clipboard").id("copied"), cx);
         toasts::show(
