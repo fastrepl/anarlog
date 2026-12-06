@@ -482,8 +482,10 @@ fn button(
             .text_color(colors.background)
             .hover(|style| style.bg(colors.foreground.opacity(0.9)))
     } else {
+        // Muted foreground falls below 4.5:1 on the dark card; 60% foreground clears it in both
+        // themes.
         button
-            .text_color(colors.muted_foreground)
+            .text_color(colors.foreground.opacity(0.6))
             .hover(|style| style.text_color(colors.foreground))
     }
 }
