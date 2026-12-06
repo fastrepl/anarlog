@@ -114,6 +114,40 @@ mod tests {
     use anlg_askama_utils::tpl_snapshot;
 
     #[test]
+    fn test_user_prompt_is_not_html_escaped() {
+        let rendered = crate::render(crate::Template::EnhanceUser(Box::new(EnhanceUser {
+            session: Session {
+                title: Some("Q3 M&A <review>".to_string()),
+                started_at: None,
+                ended_at: None,
+                event: None,
+            },
+            participants: Vec::new(),
+            template: None,
+            transcripts: vec![Transcript {
+                segments: vec![Segment {
+                    text: "I'm \"sure\" it's R&D".to_string(),
+                    speaker: "Speaker 1".to_string(),
+                    start_ms: Some(0),
+                }],
+                started_at: None,
+                ended_at: None,
+                now_ms: None,
+            }],
+            pre_meeting_memo: "Ask about P&L".to_string(),
+            post_meeting_memo: "<b>not</b> markup".to_string(),
+        })))
+        .unwrap();
+
+        assert!(rendered.contains("Q3 M&A <review>"));
+        assert!(rendered.contains("I'm \"sure\" it's R&D"));
+        assert!(rendered.contains("Ask about P&L"));
+        assert!(rendered.contains("<b>not</b> markup"));
+        assert!(!rendered.contains("&#"));
+        assert!(!rendered.contains("&amp;"));
+    }
+
+    #[test]
     fn test_language_as_specified() {
         let rendered = render_enhance_system(&EnhanceSystem {
             language: Some("ko".to_string()),
