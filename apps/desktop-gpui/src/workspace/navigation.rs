@@ -443,6 +443,8 @@ pub struct SidebarState {
     saved_expanded: Option<bool>,
     /// A custom sidebar is open: always expanded, at the default width.
     custom: bool,
+    /// The route last applied, so a resync of the same route keeps a sidebar shown by hand.
+    route: Option<Route>,
     note_body_width: Option<f32>,
 }
 
@@ -455,6 +457,7 @@ impl Default for SidebarState {
             expanded: true,
             saved_expanded: None,
             custom: false,
+            route: None,
             note_body_width: None,
         }
     }
@@ -508,6 +511,10 @@ impl SidebarState {
     }
 
     pub fn set_route(&mut self, route: &Route) {
+        if self.route.as_ref() == Some(route) {
+            return;
+        }
+        self.route = Some(route.clone());
         if !matches!(
             route,
             Route::Session(_) | Route::SharedSession(_) | Route::SharedPreview(_) | Route::Home
@@ -882,6 +889,8 @@ mod tests {
         assert!(!sidebar.expanded);
         sidebar.toggle();
         assert!(sidebar.expanded, "a note page can still show the sidebar");
+        sidebar.set_route(&Route::SharedSession("a".into()));
+        assert!(sidebar.expanded, "resyncing the same note keeps it shown");
         sidebar.set_route(&Route::Templates);
         sidebar.set_route(&note("b"));
         assert!(!sidebar.expanded);
