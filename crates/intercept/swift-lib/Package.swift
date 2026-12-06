@@ -9,7 +9,7 @@ let package = Package(
     .library(
       name: "intercept-swift",
       type: .static,
-      targets: ["swift-lib"])
+      targets: ["intercept-bridge"])
   ],
   dependencies: [
     .package(
@@ -18,7 +18,7 @@ let package = Package(
   ],
   targets: [
     .target(
-      name: "swift-lib",
+      name: "intercept-bridge",
       dependencies: [
         .product(name: "SwiftRs", package: "swift-rs")
       ],

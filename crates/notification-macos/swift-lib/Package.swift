@@ -9,7 +9,7 @@ let package = Package(
     .library(
       name: "notification-swift",
       type: .static,
-      targets: ["swift-lib"])
+      targets: ["notification-bridge"])
   ],
   dependencies: [
     .package(
@@ -18,7 +18,7 @@ let package = Package(
   ],
   targets: [
     .target(
-      name: "swift-lib",
+      name: "notification-bridge",
       dependencies: [
         .product(name: "SwiftRs", package: "swift-rs")
       ],
@@ -26,7 +26,7 @@ let package = Package(
     ),
     .testTarget(
       name: "swift-lib-tests",
-      dependencies: ["swift-lib"],
+      dependencies: ["notification-bridge"],
       path: "tests"
     ),
   ]
