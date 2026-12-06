@@ -57,16 +57,26 @@ private final class DictationTarget {
 
   func focusedElement() -> AXUIElement? {
     guard AXIsProcessTrusted() else { return nil }
-    let system = AXUIElementCreateSystemWide()
-    AXUIElementSetMessagingTimeout(system, 1)
-    var value: CFTypeRef?
-    guard
-      AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &value)
-        == .success,
-      let value, CFGetTypeID(value) == AXUIElementGetTypeID()
+    func focused(in root: AXUIElement) -> AXUIElement? {
+      AXUIElementSetMessagingTimeout(root, 1)
+      var value: CFTypeRef?
+      guard
+        AXUIElementCopyAttributeValue(root, kAXFocusedUIElementAttribute as CFString, &value)
+          == .success, let value, CFGetTypeID(value) == AXUIElementGetTypeID()
+      else { return nil }
+      let element = value as! AXUIElement
+      AXUIElementSetMessagingTimeout(element, 1)
+      return element
+    }
+    if let element = focused(in: AXUIElementCreateSystemWide()) { return element }
+    // Chromium can expose its focused field through the application while the system query fails.
+    guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+      let element = focused(in: AXUIElementCreateApplication(pid))
     else { return nil }
-    let element = unsafeBitCast(value, to: AXUIElement.self)
-    AXUIElementSetMessagingTimeout(element, 1)
+    var owner: pid_t = 0
+    guard AXUIElementGetPid(element, &owner) == .success, owner == pid,
+      NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+    else { return nil }
     return element
   }
 
@@ -192,10 +202,30 @@ private final class DictationTarget {
     return setSelectedText(element, text)
   }
 
+  // Web editors can acknowledge AXSelectedText without updating their document.
+  private func isWebEditor(_ element: AXUIElement) -> Bool {
+    var node = element
+    for _ in 0..<128 {
+      switch string(node, kAXRoleAttribute) {
+      case "AXWebArea": return true
+      case kAXWindowRole, kAXApplicationRole: return false
+      default: break
+      }
+      var parent: CFTypeRef?
+      guard
+        AXUIElementCopyAttributeValue(node, kAXParentAttribute as CFString, &parent) == .success,
+        let parent, CFGetTypeID(parent) == AXUIElementGetTypeID()
+      else { return false }
+      node = parent as! AXUIElement
+    }
+    return false
+  }
+
   /// Replaces the selection, or inserts at the caret, without touching the clipboard. Never
   /// sent where the selected text isn't settable: macOS 27 AppKit answers success there and
   /// changes nothing.
   private func setSelectedText(_ element: AXUIElement, _ text: String) -> DirectWrite {
+    guard !isWebEditor(element) else { return .refused }
     var settable = DarwinBoolean(false)
     guard
       AXUIElementIsAttributeSettable(element, kAXSelectedTextAttribute as CFString, &settable)
@@ -325,6 +355,9 @@ private final class DictationTarget {
       return
         "The app did not confirm the dictation. If it is missing, copy it from Settings > Dictation."
     case .refused: break
+    }
+    guard isFocused(token) else {
+      return "The focused text field changed. Copy your last dictation from Settings > Dictation."
     }
     switch startPaste(text) {
     case .success: return ""
