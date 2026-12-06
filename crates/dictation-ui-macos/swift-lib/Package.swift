@@ -9,7 +9,7 @@ let package = Package(
     .library(
       name: "dictation-ui-swift",
       type: .static,
-      targets: ["swift-lib"])
+      targets: ["dictation-ui-bridge"])
   ],
   dependencies: [
     .package(
@@ -18,7 +18,7 @@ let package = Package(
   ],
   targets: [
     .target(
-      name: "swift-lib",
+      name: "dictation-ui-bridge",
       dependencies: [
         .product(name: "SwiftRs", package: "swift-rs")
       ],
@@ -26,7 +26,7 @@ let package = Package(
     ),
     .testTarget(
       name: "ClipboardSnapshotTests",
-      dependencies: ["swift-lib"],
+      dependencies: ["dictation-ui-bridge"],
       path: "Tests"
     ),
   ]
