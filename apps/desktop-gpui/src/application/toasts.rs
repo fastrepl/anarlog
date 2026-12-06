@@ -750,7 +750,7 @@ impl Toasts {
                     progress,
                     4.,
                     colors.muted,
-                    colors.primary,
+                    colors.foreground,
                 )))
             });
         let leaving = item.leaving.map(|left| now.saturating_duration_since(left));
