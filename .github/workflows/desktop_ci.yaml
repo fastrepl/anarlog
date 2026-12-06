@@ -96,6 +96,8 @@ jobs:
       # but with dev-dependency features on (gpui test-support, hyper full). Check the shipping
       # feature set without compiling the app a second time.
       - run: cargo check --locked
+      - working-directory: .
+        run: python3 .github/scripts/check_swift_bridge_modules.py --archives apps/desktop-gpui/target/debug
 
   gpui_linux:
     if: ${{ !startsWith(github.head_ref || '', 'blog/') }}
