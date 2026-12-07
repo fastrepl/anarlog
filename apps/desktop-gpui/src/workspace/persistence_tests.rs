@@ -312,10 +312,6 @@ fn timeline_events_skip_ignored_declined_and_noted_events() {
             .map(|event| event.id.as_ref())
             .collect::<Vec<_>>();
         assert_eq!(ids, ["upcoming"]);
-        assert!(
-            window.later,
-            "next week's event leaves more for the calendar"
-        );
         runtime.shutdown().await.unwrap();
     });
 }

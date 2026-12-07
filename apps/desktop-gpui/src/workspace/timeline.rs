@@ -46,12 +46,6 @@ const EVENT_QUERY: &str = concat!(
     ORDER BY e.started_at, e.id LIMIT 200"
 );
 
-const LATER_QUERY: &str = concat!(
-    "SELECT EXISTS(SELECT 1 FROM events e WHERE ",
-    event_filter!(),
-    " AND julianday(e.started_at) >= julianday('now','+3 days')) AS later"
-);
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct TimelineEvent {
     pub id: Arc<str>,
@@ -68,8 +62,20 @@ pub struct TimelineEvent {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EventWindow {
     pub events: Arc<[TimelineEvent]>,
-    /// An event starts after the queried window, so the calendar has more to show.
-    pub later: bool,
+}
+
+impl EventWindow {
+    /// Whether the timeline lists any of these events by date. The query also loads events
+    /// that ended in the last day or start after tomorrow, which Home leaves to Calendar.
+    pub fn lists_any(&self, now: DateTime<Utc>, timezone: Option<Tz>) -> bool {
+        let upper = tomorrow_upper_bound(now, timezone);
+        self.events.iter().any(|event| listed(event, now, upper))
+    }
+}
+
+/// Not over yet and starting before the day after tomorrow.
+fn listed(event: &TimelineEvent, now: DateTime<Utc>, upper: DateTime<Utc>) -> bool {
+    event.start < upper && event.end.unwrap_or(event.start) > now
 }
 
 pub fn load_events(
@@ -82,17 +88,8 @@ pub fn load_events(
             .execute(EVENT_QUERY.into(), vec![])
             .await
             .map_err(failure)?;
-        let later = services
-            .executor
-            .execute(LATER_QUERY.into(), vec![])
-            .await
-            .map_err(failure)?;
         Ok(EventWindow {
             events: rows.iter().filter_map(event_row).collect(),
-            later: later
-                .first()
-                .and_then(|row| row["later"].as_i64())
-                .is_some_and(|later| later != 0),
         })
     })
 }
@@ -341,8 +338,6 @@ pub struct Item {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Row {
-    /// Room for the "Open calendar" chip above the first bucket.
-    TopSpacer,
     Heading {
         label: Arc<str>,
         /// Resolved BCP 47 locale for translated headings (`None` for user-named folders).
@@ -368,8 +363,6 @@ pub struct Upcoming {
 pub struct Timeline {
     pub rows: Vec<Row>,
     pub items: Vec<Item>,
-    /// Sessions or events exist past tomorrow (shipping `hasMoreFutureItems`).
-    pub later: bool,
     pub upcoming: Option<Upcoming>,
     pub now: Option<DateTime<Utc>>,
     today_heading: Option<usize>,
@@ -556,7 +549,6 @@ pub fn build_for_locale(
     let today = local_time(now, timezone).date_naive();
     let upper = tomorrow_upper_bound(now, timezone);
     let date_grouping = view.grouping == Grouping::Date;
-    let mut later = date_grouping && events.later;
     let mut items = Vec::new();
     for (index, session) in sessions.iter().enumerate() {
         if is_empty_past_session(session, now, locale) && !keep_empty(&session.id) {
@@ -565,7 +557,6 @@ pub fn build_for_locale(
         // Notes created from a calendar event sit at the event's time, like shipping.
         let start = parse_time(session.starts_at());
         if date_grouping && start.is_some_and(|start| start >= upper) {
-            later = true;
             continue;
         }
         items.push(Item {
@@ -577,9 +568,7 @@ pub fn build_for_locale(
     }
     if date_grouping {
         for (index, event) in events.events.iter().enumerate() {
-            if event.start >= upper {
-                later = true;
-            } else if event.end.unwrap_or(event.start) > now {
+            if listed(event, now, upper) {
                 items.push(Item {
                     source: Source::Event(index),
                     start: Some(event.start),
@@ -678,9 +667,6 @@ pub fn build_for_locale(
     }
 
     let mut rows = Vec::new();
-    if later {
-        rows.push(Row::TopSpacer);
-    }
     let today_bucket = buckets.iter().position(|bucket| bucket.is_today);
     let mut today_heading = None;
     let fallback = (date_grouping && today_bucket.is_none())
@@ -739,7 +725,6 @@ pub fn build_for_locale(
     Timeline {
         rows,
         items,
-        later,
         upcoming: upcoming.filter(|_| date_grouping),
         now: Some(now),
         today_heading,
@@ -948,7 +933,6 @@ mod tests {
             .rows
             .iter()
             .map(|row| match row {
-                Row::TopSpacer => "spacer".into(),
                 Row::Heading { label, .. } => format!("# {label}"),
                 Row::Now { .. } => "now".into(),
                 Row::Item { item, indicator } => {
@@ -982,14 +966,11 @@ mod tests {
                 event("Finished", "2026-11-16T08:00:00Z", "2026-11-16T09:00:00Z"),
             ]
             .into(),
-            later: false,
         };
         let timeline = build(&sessions, &events, View::default(), now, UTC);
-        assert!(timeline.later, "Planning starts after tomorrow");
         assert_eq!(
             labels(&timeline, &sessions, &events),
             [
-                "spacer",
                 "# Tomorrow",
                 "Standup",
                 "# Today",
@@ -1041,7 +1022,6 @@ mod tests {
                 "2026-11-16T13:00:00Z",
             )]
             .into(),
-            later: false,
         };
         let timeline = build(&[], &events, View::default(), now, UTC);
         assert_eq!(
@@ -1077,7 +1057,6 @@ mod tests {
                 event("Later", "2026-11-16T12:01:00Z", "2026-11-16T12:30:00Z"),
             ]
             .into(),
-            later: false,
         };
         let timeline = build(&[], &events, View::default(), now, UTC);
         let upcoming = timeline.upcoming.clone().unwrap();
@@ -1107,13 +1086,11 @@ mod tests {
                 "2026-11-17T09:45:00Z",
             )]
             .into(),
-            later: true,
         };
         let timeline = build(&sessions, &events, View::default(), now, UTC);
         assert_eq!(
             labels(&timeline, &sessions, &events),
             [
-                "spacer",
                 "# Tomorrow",
                 "Standup",
                 "now",
@@ -1124,7 +1101,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            timeline.rows[3],
+            timeline.rows[2],
             Row::Now {
                 above: 12.,
                 below: 12.
@@ -1136,9 +1113,9 @@ mod tests {
                 .sticky(row)
                 .map(|(index, label, end)| (index, label.to_string(), end))
         };
-        assert_eq!(sticky(2), Some((1, "Tomorrow".into(), Some(3))));
-        assert_eq!(sticky(3), None);
-        assert_eq!(sticky(5), Some((4, "Yesterday".into(), Some(6))));
+        assert_eq!(sticky(1), Some((0, "Tomorrow".into(), Some(2))));
+        assert_eq!(sticky(2), None);
+        assert_eq!(sticky(4), Some((3, "Yesterday".into(), Some(5))));
 
         let past_only = build(
             &sessions[1..],
@@ -1154,7 +1131,6 @@ mod tests {
                 below: 12.
             }
         );
-        assert!(!past_only.later);
     }
 
     #[test]
@@ -1174,14 +1150,12 @@ mod tests {
                 "2026-11-16T15:00:00Z",
             )]
             .into(),
-            later: true,
         };
         let view = View {
             grouping: Grouping::Folder,
             ordering: Ordering::Oldest,
         };
         let timeline = build(&sessions, &events, view, now, UTC);
-        assert!(!timeline.later);
         assert_eq!(
             labels(&timeline, &sessions, &events),
             [
@@ -1211,7 +1185,6 @@ mod tests {
                 "2026-11-16T15:00:00Z",
             )]
             .into(),
-            later: false,
         };
         let view = View {
             grouping: Grouping::Date,
@@ -1322,7 +1295,6 @@ mod tests {
                 event("Standup", "2026-11-17T09:30:00Z", "2026-11-17T09:45:00Z"),
             ]
             .into(),
-            later: false,
         };
         for (locale, expected_tomorrow, expected_today) in
             [("ko", "# 내일", "# 오늘"), ("es", "# Mañana", "# Hoy")]
@@ -1355,7 +1327,6 @@ mod tests {
                 &sessions[1..],
                 &EventWindow {
                     events: vec![events.events[1].clone()].into(),
-                    later: false,
                 },
                 View::default(),
                 now,
@@ -1369,7 +1340,6 @@ mod tests {
                     &sessions[1..],
                     &EventWindow {
                         events: vec![events.events[1].clone()].into(),
-                        later: false,
                     }
                 ),
                 [

@@ -116,7 +116,6 @@ pub enum OpenNote {
     Event(Arc<str>),
     /// Hide a calendar event or its recurring series.
     Ignore(anlg_db_app::IgnoredCalendarItemKind, Arc<str>),
-    Calendar,
     /// The live item's stop control.
     StopListening,
 }
@@ -163,7 +162,6 @@ impl Selection {
 /// Stable row identity, so a new note or a passing minute does not reset the scroll.
 #[derive(Clone, PartialEq)]
 enum RowKey {
-    Spacer,
     Heading(Arc<str>),
     Session(SessionId),
     Event(Arc<str>),
@@ -175,7 +173,6 @@ fn row_keys(timeline: &Timeline, page: &LibraryPage, events: &EventWindow) -> Ve
         .rows
         .iter()
         .map(|row| match row {
-            Row::TopSpacer => RowKey::Spacer,
             Row::Heading { label, .. } => RowKey::Heading(label.clone()),
             Row::Now { above, below } => RowKey::Now(*above as u32, *below as u32),
             Row::Item { item, .. } => match timeline.items[*item].source {
@@ -293,9 +290,10 @@ impl LibraryView {
         self.timeline.next_refresh()
     }
 
-    /// Whether the library has no notes and no events, whatever the view filters out.
+    /// Whether the library has no notes and no events the timeline lists by date, whatever the
+    /// view groups by.
     pub fn is_empty(&self) -> bool {
-        self.page.items.is_empty() && self.events.events.is_empty() && !self.events.later
+        self.page.items.is_empty() && !self.events.lists_any(Utc::now(), self.timezone)
     }
 
     /// The meeting the collapsed sidebar badge points at, unless it is the open note.
@@ -529,9 +527,10 @@ impl LibraryView {
         }
     }
 
-    fn scroll_offset(&self) -> (Pixels, Pixels) {
+    /// How far the timeline can still scroll down.
+    fn remaining_scroll(&self) -> Pixels {
         let offset = -self.scroll.scroll_px_offset_for_scrollbar().y;
-        (offset, self.scroll.max_offset_for_scrollbar().y - offset)
+        self.scroll.max_offset_for_scrollbar().y - offset
     }
 
     fn render_row(
@@ -544,7 +543,6 @@ impl LibraryView {
         let date_grouping = self.view.grouping == Grouping::Date;
         match self.timeline.rows.get(row).cloned() {
             None => div().into_any_element(),
-            Some(Row::TopSpacer) => div().h(px(36.)).into_any_element(),
             Some(Row::Heading { label, locale }) => heading(label.clone(), colors)
                 .id(("timeline-heading", row))
                 .a11y_heading(gpui::SharedString::from(label), 3)
@@ -1072,8 +1070,6 @@ impl LibraryView {
         if self.view.grouping != Grouping::Date {
             return (None, None);
         }
-        let (offset, _) = self.scroll_offset();
-        let open_calendar = self.timeline.later && offset <= px(12.);
         let upcoming = self.timeline.upcoming.as_ref().and_then(|upcoming| {
             let row = self.timeline.item_row(upcoming.item)?;
             (self.visibility(row) != Visibility::Visible)
@@ -1097,7 +1093,7 @@ impl LibraryView {
                     .child(self.now_chip(row, false, colors, cx))
             });
         let now = now.filter(|(_, visibility)| *visibility == Visibility::Above);
-        if !open_calendar && upcoming.is_none() && now.is_none() {
+        if upcoming.is_none() && now.is_none() {
             return (None, bottom);
         }
         let top = Some(
@@ -1110,27 +1106,6 @@ impl LibraryView {
                 .flex_col()
                 .items_center()
                 .gap_2()
-                .when(open_calendar, |view| {
-                    let open_calendar = crate::i18n::t_resolved("Open calendar", cx);
-                    view.child(
-                        chip("open-calendar", colors)
-                            .text_color(colors.muted_foreground)
-                            .font_weight(crate::ui::theme::MEDIUM)
-                            .shadow_xs()
-                            .hover(|style| style.bg(colors.accent).text_color(colors.foreground))
-                            .child(
-                                chip_icon("workspace/Calendar03Icon.svg", 12.)
-                                    .text_color(colors.muted_foreground)
-                                    .group_hover("open-calendar", |style| {
-                                        style.text_color(colors.foreground)
-                                    }),
-                            )
-                            .child(open_calendar.text)
-                            .a11y_button(open_calendar.text)
-                            .a11y_language(open_calendar.locale)
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(OpenNote::Calendar))),
-                    )
-                })
                 .when_some(upcoming, |view, (row, label, locale)| {
                     view.child(
                         chip("upcoming-meeting", colors)
@@ -1373,7 +1348,7 @@ impl Render for LibraryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.centre_row(window);
         let colors = theme(window);
-        let (_, remaining) = self.scroll_offset();
+        let remaining = self.remaining_scroll();
         let (chips, bottom_now) = self.chips(colors, cx);
         let sticky = self.sticky_heading(colors);
         let now_indicator = self.now_indicator(cx);
@@ -1714,7 +1689,6 @@ mod tests {
                 tracking: "".into(),
                 series: "".into(),
             }]),
-            later: false,
         };
         let page = Arc::new(LibraryPage {
             items: Arc::from([desktop_runtime::SessionSummary {
@@ -1846,7 +1820,6 @@ mod tests {
                 tracking: "".into(),
                 series: "".into(),
             }]),
-            later: false,
         };
 
         let window = crate::ui::a11y::TestA11yWindow::open(
@@ -1914,39 +1887,27 @@ mod tests {
     }
 
     #[gpui::test]
-    fn events_the_timeline_does_not_list_leave_the_library_non_empty(
-        cx: &mut gpui::TestAppContext,
-    ) {
+    fn only_events_the_timeline_lists_leave_the_library_non_empty(cx: &mut gpui::TestAppContext) {
         cx.update(|cx| cx.set_global(crate::i18n::LocaleState::default()));
-        let start = Utc::now() + chrono::Duration::hours(1);
+        let event = |start: chrono::DateTime<Utc>| EventWindow {
+            events: Arc::from([super::timeline::TimelineEvent {
+                id: "ev".into(),
+                title: "Standup".into(),
+                start,
+                end: Some(start + chrono::Duration::minutes(30)),
+                all_day: false,
+                tracking: "".into(),
+                series: "".into(),
+            }]),
+        };
         let library = cx.new(LibraryView::new);
         library.update(cx, |library, cx| {
-            library.set_events(
-                EventWindow {
-                    events: Arc::from([]),
-                    later: true,
-                },
-                cx,
-            );
+            library.set_events(event(Utc::now() + chrono::Duration::days(2)), cx);
             assert!(
-                !library.is_empty(),
-                "an event past the window still offers the calendar"
+                library.is_empty(),
+                "an event after tomorrow is left to Calendar, so Home shows its shortcuts"
             );
-            library.set_events(
-                EventWindow {
-                    events: Arc::from([super::timeline::TimelineEvent {
-                        id: "ev".into(),
-                        title: "Standup".into(),
-                        start,
-                        end: Some(start + chrono::Duration::minutes(30)),
-                        all_day: false,
-                        tracking: "".into(),
-                        series: "".into(),
-                    }]),
-                    later: false,
-                },
-                cx,
-            );
+            library.set_events(event(Utc::now() + chrono::Duration::hours(1)), cx);
             library.set_view(
                 View {
                     grouping: Grouping::Folder,
