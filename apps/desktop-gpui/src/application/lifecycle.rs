@@ -3296,6 +3296,102 @@ mod tests {
                 .update(|cx| cx.update_window(main_window, |_, window, _| window.remove_window()));
             let _ = futures::executor::block_on(runtime.shutdown());
         }
+
+        let retry_shown = |window: gpui::AnyWindowHandle, cx: &mut gpui::TestAppContext| {
+            let mut visual = gpui::VisualTestContext::from_window(window, cx);
+            visual.update(|window, cx| window.draw(cx).clear(cx));
+            visual.run_until_parked();
+            visual.debug_bounds("native-startup-retry").is_some()
+        };
+
+        // Case 5: a failed native startup shows its error and Retry instead of loading forever.
+        {
+            let _quit_guard = QUIT_TEST_LOCK
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            let (release, held) = futures::channel::oneshot::channel();
+            cx.update(|cx| {
+                cx.set_global(crate::application::HeldStartup(std::sync::Mutex::new(
+                    Some(held),
+                )))
+            });
+            let (_profile, runtime, window, app) = start_app(cx);
+            let main_window: gpui::AnyWindowHandle = window.into();
+            cx.update(|cx| {
+                app.update(cx, |app, cx| {
+                    app.workspace.update(cx, |workspace, cx| {
+                        workspace.open_route(
+                            crate::workspace::navigation::Route::settings("transcription"),
+                            false,
+                            cx,
+                        );
+                    });
+                });
+            });
+            assert!(!retry_shown(main_window, cx));
+            release
+                .send(Err(ServiceError::Failed("disk is full".into())))
+                .unwrap();
+            wait_until(cx, |cx| cx.read(|cx| app.read(cx).startup_error.is_some()));
+            cx.read(|cx| {
+                let app = app.read(cx);
+                assert!(!app.native_ready());
+                assert!(app.product.is_none());
+            });
+            assert!(retry_shown(main_window, cx));
+            let _ = cx
+                .update(|cx| cx.update_window(main_window, |_, window, _| window.remove_window()));
+            let _ = futures::executor::block_on(runtime.shutdown());
+        }
+
+        // Case 6: a stalled native startup turns into an error with Retry once it times out, and
+        // still opens the requested Settings section if it finishes later.
+        {
+            let _quit_guard = QUIT_TEST_LOCK
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            let (release, held) = futures::channel::oneshot::channel();
+            cx.update(|cx| {
+                cx.set_global(crate::application::HeldStartup(std::sync::Mutex::new(
+                    Some(held),
+                )))
+            });
+            let (_profile, runtime, window, app) = start_app(cx);
+            let main_window: gpui::AnyWindowHandle = window.into();
+            cx.update(|cx| {
+                app.update(cx, |app, cx| {
+                    app.workspace.update(cx, |workspace, cx| {
+                        workspace.open_route(
+                            crate::workspace::navigation::Route::settings("transcription"),
+                            false,
+                            cx,
+                        );
+                    });
+                });
+            });
+            cx.run_until_parked();
+            cx.executor()
+                .advance_clock(crate::application::NATIVE_STARTUP_TIMEOUT);
+            wait_until(cx, |cx| cx.read(|cx| app.read(cx).startup_error.is_some()));
+            assert!(retry_shown(main_window, cx));
+            release.send(Ok(())).unwrap();
+            wait_until(cx, |cx| {
+                cx.executor().advance_clock(Duration::from_millis(5));
+                cx.read(|cx| {
+                    let app = app.read(cx);
+                    app.native_ready() && app.product.is_some()
+                })
+            });
+            cx.read(|cx| {
+                let app = app.read(cx);
+                assert!(app.startup_error.is_none());
+                let product = app.product.as_ref().unwrap().read(cx);
+                assert_eq!(product.active_section(), "transcription");
+            });
+            let _ = cx
+                .update(|cx| cx.update_window(main_window, |_, window, _| window.remove_window()));
+            let _ = futures::executor::block_on(runtime.shutdown());
+        }
     }
 
     #[gpui::test]

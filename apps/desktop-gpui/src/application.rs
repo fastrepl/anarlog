@@ -72,6 +72,19 @@ impl anlg_storage::StorageRuntime for ProfileStorage {
     }
 }
 
+/// How long native services may take after the runtime is ready before startup counts as failed.
+/// A start that finishes later still installs.
+const NATIVE_STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Tests hold native startup here, after the runtime is ready, and release it with a result.
+#[cfg(test)]
+struct HeldStartup(
+    std::sync::Mutex<Option<futures::channel::oneshot::Receiver<Result<(), ServiceError>>>>,
+);
+
+#[cfg(test)]
+impl gpui::Global for HeldStartup {}
+
 struct PendingProduct {
     route: ProductRoute,
     workspace_route: Route,
@@ -246,6 +259,7 @@ impl ApplicationView {
                 WorkspaceAction::OpenShared(id) => this.mount_shared(id.to_string(), false, cx),
                 WorkspaceAction::NewNoteWindow => this.open_note_window(None, cx),
                 WorkspaceAction::OpenNoteWindow(id) => this.open_note_window(Some(id.clone()), cx),
+                WorkspaceAction::RetryStartup => this.relaunch(cx),
                 WorkspaceAction::PinnedChanged(routes) => this.save_pins(routes.clone(), cx),
                 WorkspaceAction::OpenFloatingPanel => {
                     this.floating_pinned_session = this
@@ -441,6 +455,13 @@ impl ApplicationView {
         let test_capture = cx
             .try_global::<crate::meeting::capture::TestCapture>()
             .cloned();
+        #[cfg(test)]
+        let held_startup = cx.try_global::<HeldStartup>().and_then(|held| {
+            held.0
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .take()
+        });
         let startup = cx.background_executor().spawn(async move {
             let mut state = startup_runtime.state();
             loop {
@@ -452,6 +473,10 @@ impl ApplicationView {
                     _ => {}
                 }
                 state.changed().await.map_err(|_| ServiceError::Closed)?;
+            }
+            #[cfg(test)]
+            if let Some(held) = held_startup {
+                held.await.map_err(|_| ServiceError::Closed)??;
             }
             if let Some(store) = shipping_store {
                 let imported =
@@ -534,10 +559,38 @@ impl ApplicationView {
                 .ai_services(Arc::new(move |session| capture.is_active(session)))?;
             Ok((services, native, ai, interrupted, recovery_error))
         });
+        let ready_runtime = runtime.clone();
+        let executor = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
-            let result = startup.await;
+            let deadline = async move {
+                if runtime_bridge::ready(&ready_runtime).await {
+                    executor.timer(NATIVE_STARTUP_TIMEOUT).await;
+                } else {
+                    futures::future::pending::<()>().await;
+                }
+            };
+            futures::pin_mut!(deadline);
+            let mut startup = startup;
+            let result = match futures::future::select(&mut startup, deadline).await {
+                futures::future::Either::Left((result, _)) => result,
+                futures::future::Either::Right(_) => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.native_startup_failed(
+                            format!(
+                                "native services did not start within {} seconds",
+                                NATIVE_STARTUP_TIMEOUT.as_secs()
+                            ),
+                            cx,
+                        )
+                    });
+                    startup.await
+                }
+            };
             let _ = this.update(cx, |this, cx| match result {
                 Ok((services, native, ai, interrupted, recovery_error)) => {
+                    this.startup_error = None;
+                    this.workspace
+                        .update(cx, |workspace, cx| workspace.set_native_startup(Ok(()), cx));
                     cx.set_global(services.clone());
                     cx.set_global(ai);
                     cx.set_global(native.providers.clone());
@@ -605,8 +658,7 @@ impl ApplicationView {
                 }
                 Err(error) => {
                     this.pending_product = None;
-                    this.startup_error = Some(error.to_string());
-                    this.status(&format!("Meeting startup failed: {error}"), cx);
+                    this.native_startup_failed(error.to_string(), cx);
                 }
             });
         })
@@ -1537,6 +1589,33 @@ impl ApplicationView {
         toasts::error(message.to_owned(), cx);
     }
 
+    fn native_startup_failed(&mut self, error: String, cx: &mut Context<Self>) {
+        self.workspace.update(cx, |workspace, cx| {
+            workspace.set_native_startup(Err(error.clone().into()), cx)
+        });
+        self.startup_failed_toast(format!("Meeting startup failed: {error}"), cx);
+        self.startup_error = Some(error);
+    }
+
+    /// Native services start once per launch, so retrying relaunches the app.
+    fn startup_failed_toast(&mut self, message: String, cx: &mut Context<Self>) {
+        let view = cx.weak_entity();
+        let retry = crate::i18n::t_resolved("Retry", cx);
+        toasts::show(
+            toasts::Toast::error(message.clone())
+                .id(message)
+                .localized_action(retry, move |_, cx| {
+                    let _ = view.update(cx, |this, cx| this.relaunch(cx));
+                }),
+            cx,
+        );
+    }
+
+    fn relaunch(&mut self, cx: &mut Context<Self>) {
+        crate::platform::windows::request_restart(crate::platform::windows::Restart::App);
+        self.request_quit(cx);
+    }
+
     fn workspace_event(
         &mut self,
         event: &WorkspaceEvent,
@@ -1766,7 +1845,14 @@ impl ApplicationView {
             return;
         }
         let Some(services) = self.services.clone() else {
-            self.status("Meeting services are still starting or recovery failed. Retry after resolving the startup error.", cx);
+            match &self.startup_error {
+                Some(error) => self
+                    .startup_failed_toast(format!("Meeting services failed to start: {error}"), cx),
+                None => self.status(
+                    "Meeting services are still starting. Try again shortly.",
+                    cx,
+                ),
+            }
             return;
         };
         self.pending_product = None;
@@ -1829,19 +1915,19 @@ impl ApplicationView {
     ) {
         let Some(native) = &self.native else {
             if let Some(error) = &self.startup_error {
-                self.status(&format!("Native services failed to start: {error}"), cx);
-            } else {
-                let workspace_route = self.workspace.read(cx).current_route();
-                let settings_section = section.or_else(|| match (&route, &workspace_route) {
-                    (ProductRoute::Settings, Route::Settings(section)) => Some(section.to_string()),
-                    _ => None,
-                });
-                self.pending_product = Some(PendingProduct {
-                    route,
-                    workspace_route,
-                    settings_section,
-                });
+                self.startup_failed_toast(format!("Native services failed to start: {error}"), cx);
             }
+            // A start that timed out can still finish and open the queued page.
+            let workspace_route = self.workspace.read(cx).current_route();
+            let settings_section = section.or_else(|| match (&route, &workspace_route) {
+                (ProductRoute::Settings, Route::Settings(section)) => Some(section.to_string()),
+                _ => None,
+            });
+            self.pending_product = Some(PendingProduct {
+                route,
+                workspace_route,
+                settings_section,
+            });
             return;
         };
         self.pending_product = None;
