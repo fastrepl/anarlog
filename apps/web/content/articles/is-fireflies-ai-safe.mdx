@@ -35,7 +35,7 @@ If your bar is "no extra participant, transcripts on our hardware, AI under our 
 
 Yes, unless you choose a different capture path. The default product is the **Fireflies.ai Notetaker** bot, which can auto-join Zoom, Google Meet, or Microsoft Teams from a connected calendar. Fireflies also offers a **Google Meet SDK** path and desktop **Take Notes** capture that skip a visible bot. Removing the bot does not make Fireflies an on-device transcription service. Meeting content still goes through its cloud.
 
-[Auto-join](https://guide.fireflies.ai/articles/5074225515-fix-fireflies-auto-join-settings) can invite the bot to every calendar event with a conferencing link, only meetings you own, only meetings with teammates, or only when you invite `fred@fireflies.ai`. Joining is not the same as capturing: the host still has to admit the bot from a lobby.
+[Auto-join](https://guide.fireflies.ai/articles/5074225515-fix-fireflies-auto-join-settings) can invite the bot to every calendar event with a conferencing link, only meetings you own, only meetings with teammates, or only when you invite `fred@fireflies.ai`. Joining is not the same as capturing. If the meeting has a waiting room or lobby, the host must admit the bot before capture starts. Without one, the bot can join and record without that extra host step.
 
 Consent is your job. Fireflies' [terms](https://fireflies.ai/terms-of-service) (last updated September 28, 2026) require participant permission before you share someone else's speech. Its [recording-consent guide](https://guide.fireflies.ai/articles/7003995379-Recording+Consent+and+Meeting+Compliance+in+Fireflies%3A+Opt-In%2C+Opt-Out%2C+and+Controls) is explicit that a visible bot plus a chat message **may not meet consent laws**. Controls it documents:
 
@@ -119,7 +119,7 @@ The content license in the terms is perpetual, irrevocable, and sublicensable, s
 
 ## What is a safer alternative if your company bans cloud notetakers?
 
-If the ban is about **bots**, a desktop recorder that still uploads to a US workspace does not solve it. If the ban is about **training**, Fireflies' no-training terms are stronger than vendors that train by default, and they still leave a cloud archive. If the ban is about **sovereignty** (CLOUD Act, GDPR Chapter V, Works Council), the architecture that changes the answer is local storage plus AI you contract for yourself.
+Match the ban to the architecture. If the ban is only about **bots**, Fireflies desktop Take Notes or Meet SDK removes the extra participant; the recording still goes to Fireflies' US cloud. If the ban is about **cloud uploads**, that desktop path does not solve it. If the ban is about **training**, Fireflies' no-training terms are stronger than vendors that train by default, and they still leave a cloud archive. If the ban is about **sovereignty** (CLOUD Act, GDPR Chapter V, Works Council), the architecture that changes the answer is local storage plus AI you contract for yourself.
 
 [Anarlog](/) is an open-source (MIT) AI meeting notetaker. Canonical sessions, notes, and transcripts live in local SQLite on the user's device (`app.db`). Capture is microphone plus system audio. No bot joins Zoom, Teams, or Meet. Markdown is an export format, not the database.
 
