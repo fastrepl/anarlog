@@ -41,4 +41,3 @@ pub use contacts::facehash;
 pub use open_note::meeting_records::MeetingRecords;
 pub(crate) use open_note::{NoteEvent, NoteView, SummaryEvent, SummaryJobs, summary_has_content};
 pub use shell::{WorkspaceAction, WorkspaceView};
-pub(crate) use sidebar::back_home_inset;

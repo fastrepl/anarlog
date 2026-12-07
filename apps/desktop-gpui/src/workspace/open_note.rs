@@ -256,8 +256,6 @@ pub struct NoteView {
     versions: versions::Versions,
     /// Shown in its own window, which has no "Open in New Window" and clears the traffic lights.
     standalone: bool,
-    /// Whether the main window's sidebar is open; when it is collapsed its toggle sits over the header.
-    sidebar_expanded: bool,
     /// Shipping's ⌘F / ⌘H find & replace bar over the shown tab.
     find: Entity<FindBar>,
     /// The open note's pre-meeting brief sources, and a brief being written.
@@ -839,7 +837,6 @@ impl NoteView {
             pending_edits,
             versions: Default::default(),
             standalone: false,
-            sidebar_expanded: true,
             find: cx.new(FindBar::new),
             brief: None,
             brief_job: brief::BriefJob::default(),
@@ -857,10 +854,6 @@ impl NoteView {
 
     pub fn set_standalone(&mut self) {
         self.standalone = true;
-    }
-
-    pub fn set_sidebar_expanded(&mut self, expanded: bool) {
-        self.sidebar_expanded = expanded;
     }
 
     /// Shipping's `SessionShareButton` toggles its popover under the button.
@@ -3631,8 +3624,6 @@ impl NoteView {
             // A standalone window's header starts after the macOS traffic lights.
             .pl(if self.standalone && cfg!(target_os = "macos") {
                 crate::zoom::window_controls_gutter(cx) + px(4.)
-            } else if !self.standalone && !self.sidebar_expanded {
-                super::back_home_inset(cx)
             } else {
                 px(12.)
             })

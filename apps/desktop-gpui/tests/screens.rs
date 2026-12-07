@@ -96,7 +96,7 @@ fn main() {
     settle(&mut cx);
     // Before seeding Home has no notes or events, so it shows its keyboard shortcuts.
     capture(&mut cx, window, &out, "home-empty");
-    pointer(&mut cx, window, 520., 253.);
+    pointer(&mut cx, window, 520., 277.);
     capture(&mut cx, window, &out, "empty-hover");
     pointer(&mut cx, window, 600., 30.);
     // Before seeding there is no language model, so chat shows its setup prompt.
@@ -157,17 +157,17 @@ fn main() {
     type_text(&mut cx, window, &["escape"]);
     // Home's sort menu and its Grouping submenu, which opens to the left, then the sidebar
     // toggle, by window position.
-    click(&mut cx, window, 861., 23.);
-    pointer(&mut cx, window, 760., 67.);
+    click(&mut cx, window, 892., 23.);
+    pointer(&mut cx, window, 791., 67.);
     capture(&mut cx, window, &out, "sort-menu");
-    click(&mut cx, window, 572., 108.);
+    click(&mut cx, window, 603., 108.);
     capture(&mut cx, window, &out, "folder-grouping");
-    click(&mut cx, window, 861., 23.);
-    pointer(&mut cx, window, 760., 67.);
-    click(&mut cx, window, 572., 76.);
-    click(&mut cx, window, 94., 23.);
+    click(&mut cx, window, 892., 23.);
+    pointer(&mut cx, window, 791., 67.);
+    click(&mut cx, window, 603., 76.);
+    click(&mut cx, window, 90., 23.);
     capture(&mut cx, window, &out, "sidebar-collapsed");
-    click(&mut cx, window, 94., 23.);
+    click(&mut cx, window, 90., 23.);
     pointer(&mut cx, window, 700., 590.);
     scroll(&mut cx, window, -260.);
     capture(&mut cx, window, &out, "timeline-scrolled");
@@ -199,7 +199,7 @@ fn main() {
     chat_composer(&mut cx, window, &runtime, &out);
     // The note's more button and its tabs, by window position.
     open(&mut cx, window, Route::Session(SessionId("s-sync".into())));
-    click(&mut cx, window, 888., 23.);
+    click(&mut cx, window, 888., 70.);
     capture(&mut cx, window, &out, "note-menu");
     open(
         &mut cx,
@@ -207,9 +207,9 @@ fn main() {
         Route::Session(SessionId("s-critique".into())),
     );
     capture(&mut cx, window, &out, "note-summary");
-    click(&mut cx, window, 263., 23.);
+    click(&mut cx, window, 141., 70.);
     capture(&mut cx, window, &out, "note-memos");
-    click(&mut cx, window, 276., 23.);
+    click(&mut cx, window, 154., 70.);
     capture(&mut cx, window, &out, "note-transcript");
     // Note pages hide the sidebar; its shortcut still shows it for the visit.
     type_text(&mut cx, window, &["cmd-\\"]);
@@ -221,7 +221,7 @@ fn main() {
         window,
         Route::Session(SessionId("s-customer".into())),
     );
-    click(&mut cx, window, 850., 70.);
+    click(&mut cx, window, 850., 117.);
     type_text(&mut cx, window, &["space", "/"]);
     capture(&mut cx, window, &out, "note-slash");
     // Later captures (find and replace) show this memo as seeded.
@@ -510,15 +510,15 @@ fn app_links_and_transcript_selection(
     capture(cx, window, out, "note-app-links");
     open(cx, window, Route::Session(SessionId("s-vendor".into())));
     click(cx, window, TRANSCRIPT_TAB_AFTER.0, TRANSCRIPT_TAB_AFTER.1);
-    click(cx, window, 244., 23.);
+    click(cx, window, 122., 70.);
     // The select circles of "It does." (Speaker 2) and the Speaker 3 segment after it.
-    click(cx, window, 229., 436.);
-    click(cx, window, 229., 505.);
+    click(cx, window, 20., 483.);
+    click(cx, window, 20., 552.);
     capture(cx, window, out, "transcript-selection-bar");
-    click(cx, window, 497., 521.);
+    click(cx, window, 393., 521.);
     capture(cx, window, out, "transcript-selection-speaker");
     type_text(cx, window, &["escape"]);
-    click(cx, window, 244., 23.);
+    click(cx, window, 122., 70.);
 }
 
 /// Settings › Transcription's provider and model menus, which are at least as wide as their
@@ -795,8 +795,10 @@ fn toasts(
 ) {
     use desktop_gpui::application::toasts::{self, Toast};
     open(cx, window, Route::Home);
+    // Home reveals the last opened note; the rows below are counted from the top.
+    scroll(cx, window, 5000.);
     // "Welcome to Anarlog" in the timeline: Delete Note is its menu's third item.
-    right_click(cx, window, 335., 376.);
+    right_click(cx, window, 335., 383.);
     type_text(cx, window, &["down", "down", "enter"]);
     capture(cx, window, out, "toast-undo");
     pointer(cx, window, 734., 560.);
@@ -804,8 +806,8 @@ fn toasts(
     click(cx, window, 597., 558.);
     capture(cx, window, out, "toast-undo-restored");
     open(cx, window, Route::Home);
-    modified_click(cx, window, 335., 322.);
-    modified_click(cx, window, 335., 376.);
+    modified_click(cx, window, 335., 329.);
+    modified_click(cx, window, 335., 383.);
     type_text(cx, window, &["backspace"]);
     capture(cx, window, out, "delete-confirm");
     type_text(cx, window, &["escape"]);
@@ -1046,11 +1048,11 @@ fn locks(
     );
     open(cx, window, Route::Home);
     capture(cx, window, out, "lock-timeline");
-    right_click(cx, window, 335., 278.);
+    right_click(cx, window, 335., 285.);
     capture(cx, window, out, "lock-context-menu");
     type_text(cx, window, &["escape"]);
     open(cx, window, Route::Session(SessionId("s-sync".into())));
-    click(cx, window, 888., 23.);
+    click(cx, window, 888., 70.);
     capture(cx, window, out, "lock-note-menu");
     type_text(cx, window, &["escape"]);
     open(cx, window, Route::Session(SessionId("s-standup".into())));
@@ -1355,7 +1357,7 @@ fn find_replace(
     out: &std::path::Path,
 ) {
     open(cx, window, Route::Session(SessionId("s-customer".into())));
-    click(cx, window, 850., 70.);
+    click(cx, window, 850., 117.);
     type_text(cx, window, &["cmd-f"]);
     write(cx, window, "an");
     capture(cx, window, out, "note-find");
@@ -1785,7 +1787,7 @@ fn timeline_details(
     let mut live = LiveMeeting::new(SessionId("s-standup".into()), SessionMode::Active);
     live.amplitude = 0.35;
     set_live(cx, Some(live));
-    pointer(cx, window, 335., 330.);
+    pointer(cx, window, 335., 337.);
     capture(cx, window, out, "timeline-live-hover");
     set_live(cx, None);
 }
@@ -1820,15 +1822,15 @@ fn sharing(
         })
     };
     open(cx, window, Route::Session(critique()));
-    click(cx, window, 860., 23.);
+    click(cx, window, 860., 70.);
     capture(cx, window, out, "share-signed-out");
     type_text(cx, window, &["escape"]);
     cx.update(|cx| account::set(signed_in(Claims::default()), cx));
-    click(cx, window, 860., 23.);
+    click(cx, window, 860., 70.);
     capture(cx, window, out, "share-upgrade");
     type_text(cx, window, &["escape"]);
     cx.update(|cx| account::set(pro(), cx));
-    click(cx, window, 860., 23.);
+    click(cx, window, 860., 70.);
     capture(cx, window, out, "share-draft");
     type_text(cx, window, &["escape"]);
     let entry = |kind, id: &str, email: Option<&str>, capability| AccessEntry {
@@ -1870,7 +1872,7 @@ fn sharing(
             cx,
         )
     });
-    click(cx, window, 860., 23.);
+    click(cx, window, 860., 70.);
     capture(cx, window, out, "share-managed");
     type_text(cx, window, &["escape"]);
     cx.update(|cx| {
@@ -1917,7 +1919,7 @@ fn note_depth(
 ) {
     // The active summary tab opens the template picker.
     open(cx, window, Route::Session(SessionId("s-critique".into())));
-    click(cx, window, 184., 23.);
+    click(cx, window, 62., 70.);
     capture(cx, window, out, "summary-picker");
     type_text(cx, window, &["escape"]);
     // A transcript without a summary offers to generate one.
@@ -1927,12 +1929,12 @@ fn note_depth(
     // opens the speaker picker.
     click(cx, window, TRANSCRIPT_TAB_AFTER.0, TRANSCRIPT_TAB_AFTER.1);
     capture(cx, window, out, "transcript-vendor");
-    click(cx, window, 244., 23.);
+    click(cx, window, 122., 70.);
     capture(cx, window, out, "transcript-edit");
-    click(cx, window, 290., 68.);
+    click(cx, window, 44., 115.);
     capture(cx, window, out, "transcript-speaker");
     type_text(cx, window, &["escape"]);
-    click(cx, window, 244., 23.);
+    click(cx, window, 122., 70.);
     // A note without a memo document: the empty editor with suggested templates.
     open(cx, window, Route::Session(SessionId("s-intro".into())));
     capture(cx, window, out, "memo-templates");
@@ -1971,7 +1973,7 @@ fn memo_templates_narrow(
     );
     resize(cx, WINDOW.0);
     // The note page's back-to-Home control.
-    click(cx, window, 94., 23.);
+    click(cx, window, 100., 23.);
 }
 
 /// The note header's folder picker, Meeting info, Export modal and the summary tab's menu.
@@ -1981,33 +1983,33 @@ fn note_header(
     out: &std::path::Path,
 ) {
     open(cx, window, Route::Session(SessionId("s-sync".into())));
-    click(cx, window, 174., 23.);
+    click(cx, window, 52., 70.);
     capture(cx, window, out, "folder-picker");
     type_text(cx, window, &["n", "e", "w"]);
     capture(cx, window, out, "folder-picker-create");
     type_text(cx, window, &["escape"]);
     // The more menu's Meeting info submenu: the date and participants of a note without an event.
-    click(cx, window, 888., 23.);
-    click(cx, window, 800., 66.);
+    click(cx, window, 888., 70.);
+    click(cx, window, 800., 113.);
     capture(cx, window, out, "meeting-info");
-    click(cx, window, 560., 139.);
+    click(cx, window, 560., 186.);
     type_text(cx, window, &["p", "r"]);
     capture(cx, window, out, "meeting-info-search");
     type_text(cx, window, &["escape", "escape"]);
     // A calendar event's details with its Join link.
     open(cx, window, Route::Session(SessionId("s-hiring".into())));
-    click(cx, window, 888., 23.);
-    click(cx, window, 800., 66.);
+    click(cx, window, 888., 70.);
+    click(cx, window, 800., 113.);
     capture(cx, window, out, "meeting-info-event");
     type_text(cx, window, &["escape"]);
     open(cx, window, Route::Session(SessionId("s-sync".into())));
-    click(cx, window, 888., 23.);
-    click(cx, window, 800., 180.);
+    click(cx, window, 888., 70.);
+    click(cx, window, 800., 227.);
     capture(cx, window, out, "export-modal");
     type_text(cx, window, &["escape"]);
     // The active summary tab's right-click menu.
     open(cx, window, Route::Session(SessionId("s-critique".into())));
-    right_click(cx, window, 184., 23.);
+    right_click(cx, window, 62., 70.);
     capture(cx, window, out, "summary-tab-menu");
     click(cx, window, 700., 400.);
 }
@@ -2280,7 +2282,7 @@ fn transcript_files(
     open(cx, window, Route::Session(SessionId("s-voice-memo".into())));
     click(cx, window, TRANSCRIPT_TAB_LIVE.0, TRANSCRIPT_TAB_LIVE.1);
     capture(cx, window, out, "transcript-audio-empty");
-    click(cx, window, 888., 23.);
+    click(cx, window, 888., 70.);
     capture(cx, window, out, "note-menu-audio");
     type_text(cx, window, &["escape"]);
 
@@ -2320,7 +2322,7 @@ fn transcript_files(
         window,
         Route::Session(SessionId("s-blank-upload".into())),
     );
-    click(cx, window, 888., 23.);
+    click(cx, window, 888., 70.);
     capture(cx, window, out, "note-menu-upload");
     type_text(cx, window, &["escape"]);
     // One audio file dragged over the memo shows the drop overlay; it leaves without dropping.
@@ -2343,30 +2345,30 @@ fn transcript_files(
 
     open(cx, window, Route::Session(SessionId("s-retro".into())));
     click(cx, window, TRANSCRIPT_TAB_AFTER.0, TRANSCRIPT_TAB_AFTER.1);
-    right_click(cx, window, 254., 23.);
+    right_click(cx, window, 132., 70.);
     capture(cx, window, out, "transcript-tab-menu");
-    right_click(cx, window, 600., 73.);
+    right_click(cx, window, 600., 120.);
     capture(cx, window, out, "timeline-menu");
     click(cx, window, 600., 400.);
     // In edit mode a click selects the second segment; ⌘⇧↓ extends to the last one.
-    click(cx, window, 254., 23.);
-    click(cx, window, 230., 191.);
+    click(cx, window, 132., 70.);
+    click(cx, window, 230., 238.);
     type_text(cx, window, &["cmd-shift-down"]);
     capture(cx, window, out, "transcript-selection");
     type_text(cx, window, &["escape"]);
-    click(cx, window, 254., 23.);
+    click(cx, window, 132., 70.);
 }
 
 type Pending = futures::future::BoxFuture<'static, desktop_runtime::Result<Transcription>>;
 
 /// The empty transcript's Re-transcribe and the batching screen's Stop transcription.
-const RETRANSCRIBE: (f32, f32) = (495., 422.);
-const STOP_TRANSCRIPTION: (f32, f32) = (559., 425.);
+const RETRANSCRIBE: (f32, f32) = (391., 446.);
+const STOP_TRANSCRIPTION: (f32, f32) = (455., 449.);
 
 /// The transcript tab of a finished meeting (Summary, Memos, Transcript) and of a live one
 /// (Memos, Transcript), by window position.
-const TRANSCRIPT_TAB_AFTER: (f32, f32) = (296., 23.);
-const TRANSCRIPT_TAB_LIVE: (f32, f32) = (229., 23.);
+const TRANSCRIPT_TAB_AFTER: (f32, f32) = (174., 70.);
+const TRANSCRIPT_TAB_LIVE: (f32, f32) = (107., 70.);
 
 fn set_live(cx: &mut HeadlessAppContext, live: Option<LiveMeeting>) {
     cx.update(|cx| {
@@ -3505,9 +3507,9 @@ fn note_windows(
 ) {
     open(cx, window, Route::Session(SessionId("s-offsite".into())));
     capture(cx, window, out, "note-conflict");
-    click(cx, window, 888., 23.);
+    click(cx, window, 888., 70.);
     capture(cx, window, out, "note-menu-history");
-    click(cx, window, 800., 96.);
+    click(cx, window, 800., 143.);
     capture(cx, window, out, "version-history");
     type_text(cx, window, &["escape"]);
     let open_window = |cx: &mut HeadlessAppContext, id: &str| {

@@ -1,7 +1,6 @@
 //! Sidebar chrome ported from `main/sidebar-timeline-chrome.tsx` and
-//! `sidebar/note-filter-menu.tsx`: the header row (toggle, search and new note), the navigation
-//! below it, Home's sort menu, and the control that stays visible while the sidebar is
-//! collapsed.
+//! `sidebar/note-filter-menu.tsx`: the top row's controls (the sidebar toggle or the way back to
+//! Home, search, new note, and Home's sort menu) and the navigation sidebar.
 
 use gpui::{
     AnyElement, Context, KeyDownEvent, Window, anchored, deferred, div, prelude::*, px, svg,
@@ -153,12 +152,6 @@ fn menu_item(
         .hover(|style| style.bg(colors.accent))
 }
 
-/// Where a note page's header starts, clear of the back-to-Home control that replaces the
-/// collapsed sidebar there.
-pub(crate) fn back_home_inset(cx: &gpui::App) -> gpui::Pixels {
-    crate::zoom::window_controls_gutter(cx) + px(58.)
-}
-
 /// The shipping `AppFloatingPanel` inside its chrome ring.
 pub(super) fn floating_panel(width: f32, colors: Theme) -> gpui::Div {
     div()
@@ -183,9 +176,12 @@ pub(super) fn floating_panel_body(colors: Theme) -> gpui::Div {
 }
 
 impl WorkspaceView {
-    pub(super) fn sidebar_header(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
+    /// The top row's leading controls: the sidebar toggle, or on a note page with the sidebar
+    /// hidden the way back to Home, then search and a new note. The toggle or Home control
+    /// carries the shipping red dot while the sidebar is hidden and a meeting is about to start.
+    pub(crate) fn toolbar_leading(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let colors = theme(window);
-        let hide_sidebar = crate::i18n::t_resolved("Hide sidebar", cx);
+        let expanded = self.sidebar.expanded;
         let search = crate::i18n::t_resolved("Search", cx);
         let new_note = crate::i18n::t_resolved("New Note", cx);
         let new_note_label = if new_note.locale == crate::i18n::SOURCE_LOCALE {
@@ -193,45 +189,108 @@ impl WorkspaceView {
         } else {
             new_note.text
         };
+        let control = if !expanded && self.current_route().note() {
+            let home = crate::i18n::t_resolved("Home", cx);
+            let icon = |path| {
+                svg()
+                    .path(path)
+                    .flex_shrink_0()
+                    .text_color(colors.muted_foreground)
+                    .group_hover("back-home", |style| style.text_color(colors.foreground))
+            };
+            div()
+                .id("back-home")
+                .group("back-home")
+                .relative()
+                .h(px(28.))
+                .px_2()
+                .rounded(radius::FULL)
+                .border_1()
+                .border_color(colors.border)
+                .flex()
+                .items_center()
+                .gap(px(2.))
+                .cursor_pointer()
+                .hover(|style| style.bg(colors.accent))
+                .a11y_button(home.text)
+                .a11y_language(home.locale)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.navigate(Navigate::Open(Route::Home, false), cx)
+                }))
+                .child(icon("workspace/ArrowLeft01Icon.svg").size(px(14.)))
+                .child(icon("workspace/Home03Icon.svg").size(px(16.)))
+        } else {
+            let (id, icon, label) = if expanded {
+                (
+                    "hide-sidebar",
+                    "workspace/SidebarLeftIcon.svg",
+                    "Hide sidebar",
+                )
+            } else {
+                (
+                    "show-sidebar",
+                    "workspace/ViewSidebarLeftIcon.svg",
+                    "Show sidebar",
+                )
+            };
+            let label = crate::i18n::t_resolved(label, cx);
+            chrome_button(id, icon, 16., false, colors)
+                .a11y_button(label.text)
+                .a11y_language(label.locale)
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)))
+        };
+        let upcoming = !expanded && self.library.read(cx).has_upcoming_meeting();
         div()
-            .min_h(px(36.))
-            .flex_shrink_0()
-            .pt(crate::zoom::window_controls_top(cx))
-            .pl(crate::zoom::window_controls_gutter(cx))
-            .pr_1()
             .flex()
-            .items_start()
+            .items_center()
+            .child(control.when(upcoming, |control| {
+                control.child(
+                    div()
+                        .absolute()
+                        .top(px(2.))
+                        .right(px(2.))
+                        .size(px(10.))
+                        .rounded(radius::FULL)
+                        .bg(colors.background)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            div()
+                                .size(px(6.))
+                                .rounded(radius::FULL)
+                                .bg(gpui::rgb(0xfb2c36)),
+                        ),
+                )
+            }))
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .child(
-                        chrome_button(
-                            "hide-sidebar",
-                            "workspace/SidebarLeftIcon.svg",
-                            16.,
-                            false,
-                            colors,
-                        )
-                        .a11y_button(hide_sidebar.text)
-                        .a11y_language(hide_sidebar.locale)
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
-                    )
-                    .child(
-                        chrome_button("open-picker", "Search01Icon.svg", 15., false, colors)
-                            .a11y_button(search.text)
-                            .a11y_language(search.locale)
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.show_picker(window, cx)),
-                            ),
-                    )
-                    .child(
-                        chrome_button("new-note", "NoteEditIcon.svg", 15., false, colors)
-                            .a11y_button(new_note_label)
-                            .a11y_language(new_note.locale)
-                            .on_click(cx.listener(|this, _, _, cx| this.create(false, cx))),
-                    ),
+                chrome_button("open-picker", "Search01Icon.svg", 15., false, colors)
+                    .a11y_button(search.text)
+                    .a11y_language(search.locale)
+                    .on_click(cx.listener(|this, _, window, cx| this.show_picker(window, cx))),
             )
+            .child(
+                chrome_button("new-note", "NoteEditIcon.svg", 15., false, colors)
+                    .a11y_button(new_note_label)
+                    .a11y_language(new_note.locale)
+                    .on_click(cx.listener(|this, _, _, cx| this.create(false, cx))),
+            )
+    }
+
+    /// The top row's trailing control: Home's sort button while Home lists the timeline.
+    pub(crate) fn toolbar_trailing(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Stateful<gpui::Div>> {
+        (self.current_route() == Route::Home && self.home_shows_timeline(cx))
+            .then(|| self.sort_button(window, cx))
+    }
+
+    /// Whether the route keeps the top row; custom sidebars carry their own header beside the
+    /// window controls instead.
+    pub(crate) fn has_toolbar(&self) -> bool {
+        !self.current_route().custom_sidebar()
     }
 
     /// Home's sort and filter button. It sits at the right edge, so the menu hangs from its
@@ -578,89 +637,6 @@ impl WorkspaceView {
         }
         cx.notify();
         true
-    }
-
-    /// The control shown over the main surface while the sidebar is collapsed: the sidebar
-    /// toggle, or on a note page a way back to Home. Either carries the shipping red dot when a
-    /// meeting is about to start.
-    pub(super) fn collapsed_sidebar_chrome(
-        &self,
-        route: &Route,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
-        let colors = theme(window);
-        let upcoming = self.library.read(cx).has_upcoming_meeting();
-        let control = if route.note() {
-            let home = crate::i18n::t_resolved("Home", cx);
-            let icon = |path| {
-                svg()
-                    .path(path)
-                    .flex_shrink_0()
-                    .text_color(colors.muted_foreground)
-                    .group_hover("back-home", |style| style.text_color(colors.foreground))
-            };
-            div()
-                .id("back-home")
-                .group("back-home")
-                .relative()
-                .h(px(28.))
-                .px_2()
-                .rounded(radius::FULL)
-                .border_1()
-                .border_color(colors.border)
-                .flex()
-                .items_center()
-                .gap(px(2.))
-                .cursor_pointer()
-                .hover(|style| style.bg(colors.accent))
-                .a11y_button(home.text)
-                .a11y_language(home.locale)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.navigate(Navigate::Open(Route::Home, false), cx)
-                }))
-                .child(icon("workspace/ArrowLeft01Icon.svg").size(px(14.)))
-                .child(icon("workspace/Home03Icon.svg").size(px(16.)))
-        } else {
-            let show_sidebar = crate::i18n::t_resolved("Show sidebar", cx);
-            chrome_button(
-                "show-sidebar",
-                "workspace/ViewSidebarLeftIcon.svg",
-                16.,
-                false,
-                colors,
-            )
-            .a11y_button(show_sidebar.text)
-            .a11y_language(show_sidebar.locale)
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)))
-        };
-        div()
-            .absolute()
-            .top_0()
-            .left_1()
-            .h(px(48.))
-            .pt(crate::zoom::window_controls_top(cx))
-            .pl(crate::zoom::window_controls_gutter(cx))
-            .child(control.when(upcoming, |control| {
-                control.child(
-                    div()
-                        .absolute()
-                        .top(px(2.))
-                        .right(px(2.))
-                        .size(px(10.))
-                        .rounded(radius::FULL)
-                        .bg(colors.background)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(
-                            div()
-                                .size(px(6.))
-                                .rounded(radius::FULL)
-                                .bg(gpui::rgb(0xfb2c36)),
-                        ),
-                )
-            }))
     }
 }
 

@@ -1,6 +1,8 @@
+use std::{cell::Cell, rc::Rc};
+
 use gpui::{
-    AnyElement, Context, FocusHandle, KeyDownEvent, Keystroke, MouseButton, Window, anchored,
-    deferred, div, point, prelude::*, px, svg,
+    AnyElement, Bounds, Context, FocusHandle, KeyDownEvent, Keystroke, MouseButton, Pixels, Window,
+    anchored, canvas, deferred, div, point, prelude::*, px,
 };
 
 use super::ApplicationView;
@@ -17,6 +19,8 @@ pub(super) struct Chrome {
     menu: Option<usize>,
     item: usize,
     return_focus: Option<FocusHandle>,
+    /// Where the menu titles were drawn; the workspace controls before them vary by route.
+    menu_bar: Rc<Cell<Bounds<Pixels>>>,
 }
 
 #[derive(Clone, Copy)]
@@ -267,8 +271,61 @@ impl ApplicationView {
         true
     }
 
-    pub(super) fn title_bar(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement {
+    /// The workspace's top-row controls: the sidebar toggle, search and new note, and Home's sort
+    /// button. None while another page replaces the workspace or input is blocked.
+    fn toolbar(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<(AnyElement, Option<AnyElement>)> {
+        if self.product.is_some() || self.closing || self.writers_paused {
+            return None;
+        }
+        Some(self.workspace.update(cx, |workspace, cx| {
+            (
+                workspace.toolbar_leading(window, cx).into_any_element(),
+                workspace
+                    .toolbar_trailing(window, cx)
+                    .map(IntoElement::into_any_element),
+            )
+        }))
+    }
+
+    /// Without a title bar (macOS), the workspace's top row sits beside the traffic lights on
+    /// the routes whose sidebar is the navigation; custom sidebars keep their own header there.
+    pub(super) fn top_row(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.has_window_chrome()
+            || self.product.is_some()
+            || !self.workspace.read(cx).has_toolbar()
+        {
+            return None;
+        }
+        let (leading, trailing) = self.toolbar(window, cx).unzip();
         let colors = theme(window);
+        let inset = crate::zoom::window_controls_top(cx);
+        Some(
+            div()
+                .min_h(inset + inset + px(29.))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .pt(inset)
+                .pb(inset)
+                .pl(crate::zoom::window_controls_gutter(cx))
+                .pr_1()
+                .border_b_1()
+                .border_color(colors.border)
+                .children(leading)
+                .child(div().flex_1())
+                .children(trailing.flatten())
+                .into_any_element(),
+        )
+    }
+
+    pub(super) fn title_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = theme(window);
+        let (leading, trailing) = self.toolbar(window, cx).unzip();
+        let menu_bar = self.chrome.menu_bar.clone();
         div()
             .h(px(40.))
             .flex_shrink_0()
@@ -280,66 +337,57 @@ impl ApplicationView {
             .text_sm()
             .line_height(px(20.))
             .text_color(colors.muted_foreground)
+            .when_some(leading, |bar, leading| {
+                bar.child(div().ml_2().child(leading))
+            })
             .child(
                 div()
+                    .relative()
                     .ml_2()
-                    .size(px(28.))
-                    .id("title-sidebar")
-                    .rounded(radius::FULL)
                     .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .hover(|style| style.bg(colors.accent).text_color(colors.foreground))
-                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.workspace
-                            .update(cx, |view, cx| view.toggle_sidebar(cx));
-                    }))
                     .child(
-                        svg()
-                            .path("workspace/SidebarLeftIcon.svg")
-                            .size(px(16.))
-                            .text_color(colors.muted_foreground),
-                    ),
+                        canvas(move |bounds, _, _| menu_bar.set(bounds), |_, (), _, _| {})
+                            .absolute()
+                            .size_full(),
+                    )
+                    .children(MENUS.iter().enumerate().map(|(index, (label, _))| {
+                        let label = crate::i18n::t_resolved(label, cx);
+                        div()
+                            .id(("application-menu", index))
+                            .a11y_button(label.text)
+                            .a11y_language(label.locale)
+                            .w(px(46.))
+                            .h(px(28.))
+                            .rounded(radius::FULL)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .when(self.chrome.menu == Some(index), |view| {
+                                view.bg(colors.accent).text_color(colors.foreground)
+                            })
+                            .hover(|style| style.bg(colors.accent).text_color(colors.foreground))
+                            .on_mouse_down(MouseButton::Left, |_, window, _| {
+                                window.prevent_default()
+                            })
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                if this.chrome.menu == Some(index) {
+                                    this.close_menu(window, cx);
+                                } else {
+                                    this.open_menu(index, window, cx);
+                                }
+                            }))
+                            .on_hover(cx.listener(move |this, hovered, window, cx| {
+                                if *hovered
+                                    && this.chrome.menu.is_some()
+                                    && this.chrome.menu != Some(index)
+                                {
+                                    this.open_menu(index, window, cx);
+                                }
+                            }))
+                            .child(label.text)
+                    })),
             )
-            .child(div().ml_2().flex().children(MENUS.iter().enumerate().map(
-                |(index, (label, _))| {
-                    let label = crate::i18n::t_resolved(label, cx);
-                    div()
-                        .id(("application-menu", index))
-                        .a11y_button(label.text)
-                        .a11y_language(label.locale)
-                        .w(px(46.))
-                        .h(px(28.))
-                        .rounded(radius::FULL)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .when(self.chrome.menu == Some(index), |view| {
-                            view.bg(colors.accent).text_color(colors.foreground)
-                        })
-                        .hover(|style| style.bg(colors.accent).text_color(colors.foreground))
-                        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            if this.chrome.menu == Some(index) {
-                                this.close_menu(window, cx);
-                            } else {
-                                this.open_menu(index, window, cx);
-                            }
-                        }))
-                        .on_hover(cx.listener(move |this, hovered, window, cx| {
-                            if *hovered
-                                && this.chrome.menu.is_some()
-                                && this.chrome.menu != Some(index)
-                            {
-                                this.open_menu(index, window, cx);
-                            }
-                        }))
-                        .child(label.text)
-                },
-            )))
             .child(
                 div()
                     .flex_1()
@@ -357,6 +405,11 @@ impl ApplicationView {
                             let _ = window;
                         }
                     }),
+            )
+            .children(
+                trailing
+                    .flatten()
+                    .map(|trailing| div().mr_1().child(trailing)),
             )
             .children(
                 ["Minimize", "Maximize", "Close"]
@@ -417,7 +470,10 @@ impl ApplicationView {
         Some(
             deferred(
                 anchored()
-                    .position(point(px(44. + menu as f32 * 46.), px(40.)))
+                    .position(point(
+                        self.chrome.menu_bar.get().origin.x + px(menu as f32 * 46.),
+                        px(40.),
+                    ))
                     .snap_to_window()
                     .child(
                         div()
@@ -444,9 +500,8 @@ impl ApplicationView {
                             })
                             .on_mouse_down_out(cx.listener(
                                 |this, event: &gpui::MouseDownEvent, window, cx| {
-                                    let in_menu_bar = event.position.y < px(40.)
-                                        && (px(44.)..px(44. + MENUS.len() as f32 * 46.))
-                                            .contains(&event.position.x);
+                                    let in_menu_bar =
+                                        this.chrome.menu_bar.get().contains(&event.position);
                                     if !in_menu_bar {
                                         this.close_menu(window, cx);
                                     }

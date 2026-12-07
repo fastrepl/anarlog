@@ -91,8 +91,8 @@ impl WorkspaceView {
 }
 
 impl WorkspaceView {
-    /// Home: the timeline in a centred column under its sort button, or the keyboard
-    /// shortcuts while the library has no notes or events.
+    /// Home: the timeline in a centred column, or the keyboard shortcuts while the library has
+    /// no notes or events. Its sort button sits in the top row.
     fn home(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let colors = theme(window);
         let column = div().size_full().flex().justify_center();
@@ -137,17 +137,7 @@ impl WorkspaceView {
                 .h_full()
                 .flex()
                 .flex_col()
-                .child(
-                    div()
-                        .h(px(48.))
-                        .flex_shrink_0()
-                        .pt(crate::zoom::window_controls_top(cx))
-                        .px_1()
-                        .flex()
-                        .items_start()
-                        .justify_end()
-                        .child(self.sort_button(window, cx)),
-                )
+                .pt_2()
                 .child(
                     div()
                         .flex_1()
@@ -327,7 +317,6 @@ impl Render for WorkspaceView {
                 .flex_shrink_0()
                 .flex()
                 .flex_col()
-                .child(self.sidebar_header(window, cx))
                 .child(self.navigation(&route, window, cx))
         };
         let surface = div()
@@ -364,12 +353,7 @@ impl Render for WorkspaceView {
                     )
                     .when(self.route_content.is_none(), |view| match &route {
                         _ if contacts.is_some() => view.child(contacts.clone().unwrap()),
-                        Route::Session(_) => {
-                            let expanded = self.sidebar.expanded;
-                            self.note
-                                .update(cx, |note, _| note.set_sidebar_expanded(expanded));
-                            view.child(self.note.clone())
-                        }
+                        Route::Session(_) => view.child(self.note.clone()),
                         Route::Calendar => view.child(self.calendar.clone()),
                         Route::Templates => view.child(self.templates.clone()),
                         Route::Folders | Route::Folder(_) => view.child(self.folders.clone()),
@@ -454,9 +438,6 @@ impl Render for WorkspaceView {
                     .child(surface)
                     .children(crate::chat::right_panel(&self.chat, window, cx)),
             )
-            .when(!self.sidebar.expanded, |view| {
-                view.child(self.collapsed_sidebar_chrome(&route, window, cx))
-            })
             .child(
                 canvas(
                     move |bounds, window, cx| {
