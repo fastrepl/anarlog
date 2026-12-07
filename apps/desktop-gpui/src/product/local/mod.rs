@@ -151,7 +151,7 @@ impl LocalServices {
                     .map_err(failure)?;
                 permissions_ready = states
                     .iter()
-                    .filter(|(id, _, _)| id != "calendar")
+                    .filter(|(id, _, _)| !matches!(id.as_str(), "calendar" | "screen_recording"))
                     .all(|(_, _, status)| matches!(status, Status::Granted | Status::NotRequired));
                 for (id, title, status) in states {
                     let detail = match status {
@@ -783,6 +783,8 @@ fn permission(id: &str) -> Result<Permission> {
     match id {
         "microphone" => Ok(Permission::Microphone),
         "system_audio" => Ok(Permission::SystemAudio),
+        #[cfg(target_os = "macos")]
+        "screen_recording" => Ok(Permission::ScreenRecording),
         "accessibility" => Ok(Permission::Accessibility),
         "calendar" => Ok(Permission::Calendar),
         _ => Err(ServiceError::Conflict),
@@ -793,6 +795,12 @@ fn permission_rows(permissions: &NativePermissions) -> Vec<(String, &'static str
     [
         ("microphone", "Microphone", Permission::Microphone),
         ("system_audio", "System audio", Permission::SystemAudio),
+        #[cfg(target_os = "macos")]
+        (
+            "screen_recording",
+            "Screen recording",
+            Permission::ScreenRecording,
+        ),
         ("accessibility", "Accessibility", Permission::Accessibility),
         ("calendar", "Calendar", Permission::Calendar),
     ]

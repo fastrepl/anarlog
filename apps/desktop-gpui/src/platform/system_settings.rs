@@ -21,6 +21,8 @@ pub enum Effect {
     ShowInDock(bool),
     /// `tray::set_tray_icon_visible`.
     ShowTrayIcon(bool),
+    #[cfg(target_os = "macos")]
+    RequestScreenRecording,
     /// `icon::set_dock_icon`: one of shipping's bundled icons by resource name.
     DockIcon(&'static str),
 }
@@ -76,6 +78,8 @@ pub fn effect(key: &str, value: &Value) -> Option<Effect> {
         "autostart" => Some(Effect::LaunchAtLogin(on)),
         "show_app_in_dock" if cfg!(target_os = "macos") => Some(Effect::ShowInDock(on)),
         "show_tray_icon" => Some(Effect::ShowTrayIcon(on)),
+        #[cfg(target_os = "macos")]
+        "capture_shared_screens" if on => Some(Effect::RequestScreenRecording),
         _ => None,
     }
 }
@@ -120,6 +124,8 @@ impl SystemSettings for NativeSettings {
         match effect {
             Effect::LaunchAtLogin(on) => self.login_item.set(on),
             Effect::ShowInDock(on) => set_show_in_dock(on),
+            #[cfg(target_os = "macos")]
+            Effect::RequestScreenRecording => super::permissions::enable_screen_recording(),
             Effect::ShowTrayIcon(on) => {
                 super::tray::set_visible(on);
                 Ok(())
@@ -797,6 +803,21 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn screen_recording_access_is_requested_only_on_explicit_enable() {
+        let key = "capture_shared_screens";
+        assert_eq!(
+            effect(key, &json!(true)),
+            Some(Effect::RequestScreenRecording)
+        );
+        assert_eq!(effect(key, &json!(false)), None);
+        assert!(
+            !KEYS.contains(&key),
+            "startup must not request screen access"
+        );
+    }
 
     #[test]
     fn only_boolean_toggles_have_side_effects() {

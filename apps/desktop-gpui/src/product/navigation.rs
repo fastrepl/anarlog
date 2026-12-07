@@ -282,7 +282,14 @@ pub const PAGES: &[Page] = &[
         "Advanced",
         "Permissions",
         "product/LockPasswordIcon.svg",
-        &["Microphone", "System audio", "Accessibility", "Calendar"],
+        &[
+            "Microphone",
+            "System audio",
+            #[cfg(target_os = "macos")]
+            "Screen recording",
+            "Accessibility",
+            "Calendar",
+        ],
         false,
     ),
     page_entry(
