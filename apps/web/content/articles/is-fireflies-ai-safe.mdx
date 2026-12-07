@@ -1,117 +1,143 @@
 ---
-meta_title: "Is Fireflies AI Safe? What Its Current Privacy Policy Actually Says"
-meta_description: "We read Fireflies' privacy policy, terms of service, and security page. Here's what it collects, what changed, and what to know before you use it."
+meta_title: "Is Fireflies AI Safe to Use? Data Privacy and Security"
+display_title: "Is Fireflies AI Safe to Use?"
+meta_description: "Is Fireflies AI safe to use? It is a US-hosted cloud notetaker that does not train on meetings. Safety depends on consent, sharing, storage, and your contract."
 author:
   - "John Jeong"
 featured: false
 category: "Comparisons"
-date: "2026-09-02"
+date: "2026-12-07"
 ---
 
-"Fred from Fireflies" can join your call, record the conversation, and generate a recap. Before recording a sensitive meeting, check where that content goes and who can open it.
+**Fireflies AI is safe to use only if a US-hosted cloud archive of your meetings is acceptable.** It documents no generative-AI training on meeting content, AES-256 encryption at rest plus TLS in transit, a public DPA, and SOC 2 Type II. Safety still depends on bot or desktop capture and consent, default recap sharing, US processing (including when you pick an EU storage bucket), retention you actually enable, and which AI tools you connect.
 
-Fireflies documents safeguards against AI training and vendor retention, but those promises don't mean your meeting disappears after processing. Sharing permissions, storage, connected AI tools, and your organization's requirements still matter. I checked its current policies and help guides on **October 25, 2026**; here's how those boundaries work.
+People also search this as **Firefly AI**. This article is about [Fireflies.ai](https://fireflies.ai/), the meeting notetaker, not Adobe Firefly. I co-founded [Anarlog](/), an MIT-licensed local-first alternative, so the bias toward keeping transcripts on the device is explicit. Primary sources were checked on December 7, 2026. Nothing here is legal advice.
 
-## What Is Fireflies AI Today?
+For storage and residency in more depth, see [Where does Fireflies store data?](/blog/where-does-fireflies-store-data/). For the IT questionnaire, see [AI notetaker security review](/blog/ai-notetaker-security-review/). For GDPR, Works Councils, and the CLOUD Act, see [GDPR-compliant AI notetaker](/blog/gdpr-compliant-ai-notetaker/).
+
+## Is Fireflies AI safe to use?
+
+For a team that wants a searchable cloud recap workspace, Fireflies is a documented product: SOC 2 Type II, a [GDPR DPA](https://fireflies.ai/data-processing-agreement) (last updated March 6, 2026), vendor zero-data-retention for core meeting processing, and a public [security page](https://fireflies.ai/security). For a team that cannot send meeting speech to a US vendor, those badges do not change the architecture.
 
 ![Fireflies' security page displaying SOC 2 Type II, GDPR, HIPAA, and Zero Data Retention claims](anarlog/blog/articles/is-fireflies-ai-safe/fireflies-security-compliance.png)
 *Fireflies' security and compliance claims. Source: [Fireflies security page](https://fireflies.ai/security).*
 
+What "safe" actually means here:
 
-Fireflies is a cloud meeting assistant. Its "Fireflies.ai Notetaker" bot can join Zoom, Google Meet, or Microsoft Teams calls to record, transcribe, and summarize them.
+- **Safe as in "the vendor published controls."** Fireflies lists SOC 2 Type II, ISO/IEC 42001 (AI governance, not ISO 27001), GDPR, and [EU-U.S. Data Privacy Framework](https://www.dataprivacyframework.gov/participant/8701) participation (active as of this check; original certification May 9, 2024).
+- **Safe as in "end-to-end encryption."** Fireflies' help center uses that phrase for [AES-256 at rest and TLS 1.2+ in transit](https://guide.fireflies.ai/articles/2154538358-policy-on-keeping-information-safe). That is disk and transport encryption. It is not client-held keys that keep Fireflies from reading transcripts.
+- **Safe as in "HIPAA."** Fireflies is [HIPAA-ready on Enterprise with Private Storage and a signed Business Associate Agreement](https://guide.fireflies.ai/articles/3704059205-set-up-hipaa-compliance-for-your-workspace?lang=en). A badge on the security page is not a signed BAA.
+- **Safe as in "your meeting stays private."** The default recap audience is [Teammates & anyone with the link](https://guide.fireflies.ai/articles/5319481450-how-to-configure-privacy-settings-for-your-meeting-recaps). Auto-delete is [Enterprise, off by default, and applies to future meetings](https://guide.fireflies.ai/articles/7870593373-learn-about-the-auto-delete-meeting-feature).
 
-It also offers a **Google Meet SDK integration** and a **desktop "Take Notes" mode** for capture without a visible bot. These are different capture methods with different limits. In particular, [Live Assist works with both desktop bot capture and Take Notes](https://guide.fireflies.ai/articles/7066927951-bot-vs-no-bot-which-capture-am-i-using); it isn't exclusive to the bot.
+If your bar is "no extra participant, transcripts on our hardware, AI under our contract," Fireflies is the wrong category. If your bar is "cloud notetaker with no training on our meetings and an Enterprise BAA path," it can be in scope after a configuration review.
 
-Removing the bot doesn't make Fireflies an on-device transcription service. Meeting content still goes through its cloud processing.
+## Does the Fireflies bot join calls, and who is responsible for consent?
 
-## What Fireflies Actually Collects
+Yes, unless you choose a different capture path. The default product is the **Fireflies.ai Notetaker** bot, which can auto-join Zoom, Google Meet, or Microsoft Teams from a connected calendar. Fireflies also offers a **Google Meet SDK** path and desktop **Take Notes** capture that skip a visible bot. Removing the bot does not make Fireflies an on-device transcription service. Meeting content still goes through its cloud.
 
-Fireflies' [privacy policy](https://fireflies.ai/privacy-policy) is dated **September 28, 2026**. It covers account and service-related personal information; business customers' meeting content is governed separately by their [terms of service](https://fireflies.ai/terms-of-service), [Data Processing Addendum](https://fireflies.ai/data-processing-agreement), and other agreements.
+[Auto-join](https://guide.fireflies.ai/articles/5074225515-fix-fireflies-auto-join-settings) can invite the bot to every calendar event with a conferencing link, only meetings you own, only meetings with teammates, or only when you invite `fred@fireflies.ai`. Joining is not the same as capturing: the host still has to admit the bot from a lobby.
 
-**From meetings:** audio and visual recordings, transcripts, summaries, participant names and emails, meeting titles and URLs.
+Consent is your job. Fireflies' [terms](https://fireflies.ai/terms-of-service) (last updated September 28, 2026) require participant permission before you share someone else's speech. Its [recording-consent guide](https://guide.fireflies.ai/articles/7003995379-Recording+Consent+and+Meeting+Compliance+in+Fireflies%3A+Opt-In%2C+Opt-Out%2C+and+Controls) is explicit that a visible bot plus a chat message **may not meet consent laws**. Controls it documents:
 
-**From your account:** name, company, email, phone number, physical address, and payment details.
-
-**Automatically:** IP address, browser and device data, usage logs, and approximate location inferred from your IP.
-
-**From integrations:** if you connect Google Calendar, Slack, or similar tools, Fireflies can access "any content that you have provided to and stored in your Third-Party Account", including contacts and calendar data, depending on the integration you enable.
-
-Fireflies also discloses personal information to categories of third parties, per its state-privacy-law disclosures: vendors and service providers, integration partners, corporate affiliates, law enforcement when legally required, professional advisors, and parties involved in a corporate transaction such as an acquisition.
-
-Check the permissions for the integrations you actually enable rather than assuming every connection has the same access.
-
-## What Fireflies Has Fixed
-
-Fireflies states that it **does not train AI models on personal information** and prohibits its vendors from doing so. Its terms also exclude using customer content to train or improve generative AI models.
-
-For core meeting features, its [Zero Data Retention policy](https://guide.fireflies.ai/articles/2154538358-policy-on-keeping-information-safe) means processing vendors cannot retain meeting audio, video, transcripts, or summaries after processing or use them for training. **This is a vendor-processing promise, not a promise that Fireflies deletes your meeting history immediately.** Its terms describe deletion after you remove content, with exceptions for copies in other users' accounts, backups, and legal obligations.
-
-Account personal information follows a separate rule: the privacy policy says it is kept while your account is active and deleted within 30 days of closure. Other personal information can be retained for the purposes described in the policy; don't apply the account timeline to every meeting copy or connected service.
-
-**MCP has a separate boundary.** Fireflies' [MCP guide](https://guide.fireflies.ai/articles/3039542843-learn-about-fireflies-mcp-server-connect-your-ai-tool?lang=en) says its ZDR promise does not cover data shared with external AI tools through MCP. The destination's retention and training terms apply. Review that tool before making meeting transcripts available to it.
-
-Fireflies' [security page](https://fireflies.ai/security) lists SOC 2 Type II and describes GDPR and HIPAA controls. A vendor's compliance badges don't establish that every account configuration is suitable for your meeting. The Enterprise healthcare setup has additional requirements, covered below.
-
-### Where Are Fireflies' Servers and Meeting Records?
-
-For its Enterprise storage options, Fireflies' [Private Storage guide](https://guide.fireflies.ai/articles/3687416644-learn-about-private-storage) says processing happens on U.S. servers even when data is stored in a designated bucket. It describes managed Private Storage on Google Cloud in US West Los Angeles and a separate bring-your-own-storage option with more customization. Storage location and processing location are different questions. Confirm both for your account and contract if data residency matters; choosing a storage bucket doesn't turn transcription into local processing.
-
-## Where the Real Friction Still Is
-
-![Fireflies' meeting recap sharing settings, with 'Teammates & anyone with the link' set as the default access level](anarlog/blog/library/products/fireflies/privacy/2026-09-22-recap-audience.png)
-*Fireflies' meeting recap sharing settings. Source: [Fireflies](https://fireflies.ai/).*
-
-
-**Check who can open a recap, separately from who receives its email.** Fireflies' [sharing guide](https://guide.fireflies.ai/articles/5319481450-how-to-configure-privacy-settings-for-your-meeting-recaps) documents "Teammates & anyone with the link" as the default: workspace teammates can find the meeting in #AllMeetings, and a forwarded link can grant access. Available content for unauthenticated visitors depends on the plan and Public Meeting Access setting. Review your actual workspace default and each sensitive meeting's Share settings. [Recap email recipients and viewing permissions are separate controls](https://guide.fireflies.ai/articles/7339665361-how-to-configure-meeting-recap-emails-and-privacy-settings); sending fewer emails doesn't by itself restrict link access.
-
-**The content license is broad but purpose-limited.** The terms describe a perpetual, irrevocable, sublicensable license scoped to providing the service to you and authorized users. That license does not override the separate no-AI-training commitment.
-
-**The standard terms limit liability, with exceptions.** Section 18 generally caps liability at the greater of $100 or the preceding six months' fees. Exceptions include gross negligence, fraud, intentional misconduct, and liabilities that applicable law doesn't allow the parties to exclude. Review your signed agreement rather than assuming the cap settles every possible claim.
-
-**Recording consent remains your responsibility.** The terms require participant consent. A bot, recording banner, or enabled calendar integration doesn't replace meeting your organization's recording rules and applicable consent requirements.
-
-**Enterprise alone isn't the full HIPAA setup.** Fireflies' [HIPAA instructions](https://guide.fireflies.ai/articles/3704059205-set-up-hipaa-compliance-for-your-workspace?lang=en) require the Enterprise plan, enabled Private Storage, and a signed Business Associate Agreement (BAA). A badge on the security page doesn't establish that those conditions are enabled for your workspace.
-
-## The Bot-Free Option, and Its Limits
+- **Platform opt-in.** Some Zoom and Google Meet SDK flows show an approve/decline prompt before Fireflies can join.
+- **Email notice.** "Notify participants via email" sends a one-hour warning with a decline link. Fireflies' [settings overview](https://guide.fireflies.ai/articles/7665784907-fireflies-settings-complete-overview-configuration-guide) lists this as **off by default**.
+- **Chat notice, pause, and leave.** An in-meeting chat notification, plus `/ff pause` and `/ff leave` on supported platforms.
+- **Desktop Take Notes.** Watermark, spoken consent message, and (on macOS) a chat message. Fireflies says those signals ship on by default in the first-use modal; if you turn one off, notice is on you.
 
 ![The consent banner Fireflies shows when recording through its Google Meet SDK integration instead of sending a visible bot](anarlog/blog/articles/is-fireflies-ai-safe/fireflies-botfree-consent-banner.png)
 *Fireflies' bot-free consent banner. Source: [Fireflies](https://fireflies.ai/).*
 
+A bot on the roster is a consent, lobby, and procurement problem. A silent desktop recorder is a different consent problem. Neither is a substitute for your recording policy. In Germany, [section 201 StGB](https://www.gesetze-im-internet.de/stgb/__201.html) makes unauthorized recording of another person's non-public speech a criminal offense. See [Is AI note-taking legal?](/blog/is-ai-notetaking-legal/).
 
-Fireflies' [Google Meet SDK guide](https://guide.fireflies.ai/articles/3309351579-integrate-google-meet-sdk-with-fireflies-for-bot-free-meeting-recording) says capture starts after approval by a participant from the host's domain; other attendees can stop sharing. It captures up to three active participants' audio/video streams at a time and doesn't capture meeting chat or captions.
+## Where does Fireflies store meeting data, and does the US CLOUD Act apply?
 
-Desktop Take Notes has different limits: it creates a transcript and summary without saving a separate audio/video recording, and lacks named speaker labels and Sales Assist. [Live Assist is available in Take Notes](https://guide.fireflies.ai/articles/1208704416-getting-started-with-the-fireflies-desktop-app?lang=en). Choose the capture method based on the record you need, then review where that record is processed and shared.
+**By default, Fireflies stores and processes meeting data in the United States on AWS and GCP.** That is the opening sentence of its [data storage and transfer guide](https://guide.fireflies.ai/articles/9596505232-learn-about-data-storage-and-transfer). Fireflies.ai Corp is a US company. The US Department of Commerce [Data Privacy Framework listing](https://www.dataprivacyframework.gov/participant/8701) gives a Miami address.
 
-## Should You Trust Fireflies With Sensitive Information?
+Enterprise **Private Storage** changes the bucket, not the processing country:
 
-Use these checks before your first sensitive meeting:
+- Fireflies-managed Private Storage stores new meeting data on [Google Cloud US West (Los Angeles)](https://guide.fireflies.ai/articles/3687416644-learn-about-private-storage).
+- Bring-your-own storage on AWS S3 or Google Cloud Storage is Enterprise and is set up with Fireflies' customer teams.
+- The storage guide's EU note is blunt: **"Your data will be stored in the EU, but processed in the US."**
 
-1. **Approve the data path.** Confirm that your organization permits Fireflies, its processing locations, and any connected AI tools for this information. Legal and financial confidentiality requirements need their own review; a healthcare BAA doesn't answer them.
-2. **Restrict the audience.** Consider "Only Owner" with explicit invitations for confidential meetings. Check workspace defaults, the meeting's Share settings, and recap email recipients separately.
-3. **Set the retention expectations.** Confirm how long meeting records stay in your workspace, what deletion covers, and whether copies exist in other accounts or integrations.
-4. **For healthcare workflows involving PHI, verify all three vendor prerequisites:** Enterprise, Private Storage, and an executed BAA. Have the responsible team approve the workflow before recording.
-5. **Arrange participant consent.** Tell people what will be captured and shared before starting. Recheck automatic capture settings when the meeting audience or purpose changes.
+The [US CLOUD Act](https://www.law.cornell.edu/uscode/text/18/2713), codified at 18 U.S.C. section 2713, requires a US provider of electronic communication or remote computing services to preserve or disclose customer records in its "possession, custody, or control, regardless of whether such communication, record, or other information is located within or outside of the United States." An EU disk volume does not remove a US parent from that statute. GDPR [Article 48](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng) pulls the other way: a third-country court order is recognized only if it rests on an international agreement such as an MLAT.
 
-## A Private Alternative: Anarlog
+Fireflies' DPA uses the Data Privacy Framework for EEA, UK, and Swiss transfers to the United States, with EU Standard Contractual Clauses as backup if DPF cannot be relied on. That is a transfer mechanism. It is not EU-only processing.
 
-If you want an on-device option, our [local AI meeting notes guide](/blog/local-ai-meeting-notes/) explains how local speech and language models change the data path. That depends on configuration, not just a "local-first" label.
+User content Fireflies lists in that storage guide: transcripts, summaries, audio and video, AskFred chats, soundbites, and derivatives. Metadata includes calendar data, participant names and emails, usage logs, and settings.
+
+## Does Fireflies train AI on your meetings?
+
+**Fireflies says it does not use meeting data to train AI models, and it bars its AI vendors from doing so.** The [privacy policy](https://fireflies.ai/privacy-policy) (September 28, 2026) states it does not use personal information for AI model training and contractually prohibits vendors from using it for their own training. The terms add that Fireflies will not use User Content "to train, retrain, fine-tune or otherwise improve any generative artificial intelligence models."
+
+Read the nearby clauses too:
+
+- **Zero Data Retention is a vendor-processing promise.** The privacy policy's ZDR rule means third-party vendors do not keep meeting audio, video, transcripts, summaries, or Fireflies Talk data after processing, do not access it after the job, and do not train on it. Fireflies can still keep the recap in your workspace. ZDR is not "the meeting disappears."
+- **Deidentified data is a separate DPA clause.** Section 2.6 of the [DPA](https://fireflies.ai/data-processing-agreement) lets Fireflies create deidentified data "to improve Fireflies.ai's products and services and for other business purposes," with a commitment not to re-identify it except as permitted by law. That is not the same sentence as "we do not train generative models on User Content." Ask counsel how those two statements sit together for your use case.
+- **MCP leaves Fireflies' ZDR.** The [MCP guide](https://guide.fireflies.ai/articles/3039542843-learn-about-fireflies-mcp-server-connect-your-ai-tool?lang=en) says data shared with ChatGPT, Claude, or other MCP tools is processed under **those** tools' terms. Fireflies cannot guarantee deletion, retention, or training once the transcript leaves its platform.
+- **Integrations inherit the destination.** Connecting Slack, a CRM, or an external AI connector sends whatever that integration needs under the partner's policy.
+
+Fireflies publishes the live subprocessor list at [trust.fireflies.ai/subprocessors](https://trust.fireflies.ai/subprocessors). The DPA authorizes that list, with 30 days to object to additions. Its own storage guide names **AWS and GCP** as the default US infrastructure. Confirm the current AI vendors on the trust-center list before you treat a screenshot as the contract.
+
+## Is Fireflies GDPR compliant for EU teams?
+
+Fireflies **publishes GDPR controls**. Whether a given workspace is a lawful processing operation is still your DPIA.
+
+What the documents actually give you:
+
+- A [DPA](https://fireflies.ai/data-processing-agreement) that treats Fireflies as processor (or subprocessor) for User Content, with DPF and SCCs for US transfers, UK IDTA, and Swiss FADP mappings. SCC disputes are seated in France.
+- A claim of GDPR compliance on the security page and storage guide.
+- Active [EU-U.S., UK Extension, and Swiss-U.S. DPF](https://www.dataprivacyframework.gov/participant/8701) participation.
+- Account personal information deleted within 30 days of closure; other personal information kept for the policy's stated purposes. Meeting deletion follows workspace and auto-delete settings, plus copies in other users' accounts, backups, and legal holds.
+
+What they do not give you:
+
+- EU-only transcription and summarization. Private Storage can put a bucket in the EU and still process in the US.
+- A guarantee that employee "consent" is a valid Article 6 basis. EDPB guidance treats employee consent as rarely freely given.
+- An answer for German Works Councils. [Section 87(1) No. 6 BetrVG](https://www.gesetze-im-internet.de/betrvg/__87.html) gives the Betriebsrat co-determination over technical systems **designed to** monitor behavior or performance. Fireflies' Business tier lists team analytics; its pricing page lists speaker talk-time analytics. A searchable org-wide recap archive plus talk-time metrics is the kind of system Works Councils review even if HR promises not to look.
+
+Per-meeting downloads (transcript PDF/DOCX/SRT/CSV/JSON/Markdown, summary, MP3, MP4) are documented on [Pro and higher](https://guide.fireflies.ai/articles/3319752033-how-to-download-transcripts-summaries-and-meeting-recordings-from-fireflies). A full account export is available [on request](https://guide.fireflies.ai/articles/8915664468-how-to-export-your-fireflies-account-data) (zip of recordings, TXT transcripts and summaries, attendees, JSON metadata; link valid 7 days). Export is not the same as "the canonical record already lives on our laptops." Leaving Fireflies means leaving a vendor-hosted workspace.
+
+## What do security teams check before approving Fireflies?
+
+Use this as a configuration review, not a logo review. The longer questionnaire lives in [AI notetaker security review](/blog/ai-notetaker-security-review/).
+
+1. **Capture path.** Bot auto-join, Meet SDK, or desktop Take Notes? Who admits the bot? Are email and chat notices on?
+2. **Audience.** Default is [Teammates & anyone with the link](https://guide.fireflies.ai/articles/5319481450-how-to-configure-privacy-settings-for-your-meeting-recaps). Recap email recipients are a separate control. Confidential meetings need "Only Owner" plus explicit invites, and a workspace default that matches that, not hope.
+3. **Storage vs processing.** US AWS/GCP by default. Private Storage bucket location vs US processing. CLOUD Act exposure for a US company.
+4. **Retention.** Auto-delete is Enterprise, future meetings only, off by default. Account closure is 30 days for account personal information, not a universal meeting purge.
+5. **Training and MCP.** No generative-AI training on User Content, plus vendor ZDR, plus deidentified-data language in the DPA, plus MCP destinations that are outside ZDR.
+6. **Subprocessors and LLM providers.** Current list at the [trust center](https://trust.fireflies.ai/subprocessors). You do not pick those models the way you pick a BYOK key. See [BYOK AI notetaker](/blog/byok-ai-notetaker/).
+7. **Encryption, correctly named.** AES-256 at rest, TLS in transit. Do not file this as client-side E2EE.
+8. **SSO and HIPAA, as the pages write them.** Fireflies' [pricing page](https://fireflies.ai/pricing) lists SSO and SCIM on the Enterprise column, alongside Private Storage, custom data retention, and "HIPAA-ready (Enterprise, with BAA)." The in-product settings guide documents SAML SSO under Team Security. Confirm both on the order form. HIPAA still needs Enterprise + Private Storage + a signed BAA.
+9. **DPA / DPIA / Works Council.** Execute the DPA. Run an Article 35 DPIA if this is systematic processing of speech. Brief the Betriebsrat before a searchable employee-speech archive goes live.
+10. **Lock-in.** Can you export every transcript and recording you need, on the plan you bought, and keep working if the workspace is closed?
+
+![Fireflies' meeting recap sharing settings, with 'Teammates & anyone with the link' set as the default access level](anarlog/blog/library/products/fireflies/privacy/2026-09-22-recap-audience.png)
+*Fireflies' meeting recap sharing settings. Source: [Fireflies](https://fireflies.ai/).*
+
+The content license in the terms is perpetual, irrevocable, and sublicensable, scoped to providing the service, and it does not override the no-generative-AI-training clause. Section 18 generally caps liability at the greater of $100 or the preceding six months' fees, with exceptions for gross negligence, fraud, intentional misconduct, and liabilities the law will not let the parties exclude. Read the signed agreement.
+
+## What is a safer alternative if your company bans cloud notetakers?
+
+If the ban is about **bots**, a desktop recorder that still uploads to a US workspace does not solve it. If the ban is about **training**, Fireflies' no-training terms are stronger than vendors that train by default, and they still leave a cloud archive. If the ban is about **sovereignty** (CLOUD Act, GDPR Chapter V, Works Council), the architecture that changes the answer is local storage plus AI you contract for yourself.
+
+[Anarlog](/) is an open-source (MIT) AI meeting notetaker. Canonical sessions, notes, and transcripts live in local SQLite on the user's device (`app.db`). Capture is microphone plus system audio. No bot joins Zoom, Teams, or Meet. Markdown is an export format, not the database.
+
+**Your choice of AI:** on-device models, [bring-your-own keys](/blog/byok-ai-notetaker/) to providers your security team already approved, or optional hosted Anarlog Cloud. Hosted and BYOK paths send only what that request needs to the provider you selected. Fastrepl does not train on notes, transcripts, audio, or connected calendar data.
+
+**What Anarlog does not offer:** no SOC 2, ISO 27001, or HIPAA/BAA certification; no certified EU Fastrepl cloud (hosted accounts, CloudSync ciphertext, sharing, and managed AI run in the United States today); no self-hosted CloudSync or auth backend; no conversation-intelligence CRM; no Google Drive export (Slack, Notion, and Linear automations are the native desktop integrations). Built-in on-device speech (Soniqo Parakeet, Apple Speech, whisper.cpp `.bin`) is **Apple Silicon only**. Windows and Linux desktop builds are **beta**. Local-only still requires consent, device encryption, and MDM locks if IT needs fail-closed cloud-off.
 
 ![Anarlog's meeting summary view](anarlog/blog/library/products/anarlog/desktop/2026-08-20-meeting-summary.jpg)
 
-Anarlog is an open-source AI notepad for meetings that stores your canonical meeting record locally in SQLite instead of a vendor-hosted workspace. Markdown export is available when you want a portable copy. See our [Fireflies AI Alternatives](/blog/fireflies-ai-alternatives) article for a full Anarlog-vs-Fireflies comparison.
+*Anarlog keeps transcripts and notes in local SQLite. Source: Anarlog.*
 
-**Your choice of AI stack:** use hosted AI, bring your own API keys, or run local models via Ollama. Hosted or bring-your-own-key processing sends content to the provider you select; choose local models for on-device processing.
+A local-only configuration (on-device or EU/internal BYOK, signed out of Anarlog Cloud, CloudSync and telemetry locked off) is the path that keeps meeting content off Fastrepl servers. Optional CloudSync is end-to-end encrypted; sharing and Cloud API create server-readable copies on purpose. Review [Anarlog's privacy policy](/privacy) and [security page](/security/). For the Anarlog-vs-Fireflies product comparison, see [Fireflies AI alternatives](/blog/fireflies-ai-alternatives/).
 
-**Bot-free capture:** Anarlog captures system audio and microphone for Zoom, Teams, Google Meet, phone calls, or in-person conversations, without a bot joining and without needing a separate SDK integration per meeting platform.
+Fireflies is a capable cloud notetaker with unusually clear no-training language. "Is Fireflies AI safe to use?" is still a configuration and jurisdiction question, not a badge question. If the requirement is that the transcript never becomes a US vendor's system of record, use a local-first client and approve the AI path separately.
 
-**You control distribution:** export Markdown when you want a portable copy. Optional CloudSync and sharing have separate data paths; review those settings as well as your AI provider.
-
-**What Anarlog itself collects, for the same transparency this article asks of Fireflies:** pseudonymous usage and diagnostic data, device and log data, whatever content you deliberately send to optional cloud features (hosted transcription, AI, sharing, or connectors), website analytics, and payment data processed by Stripe. Meeting audio, transcripts, notes, and summaries aren't part of Anarlog's own analytics or telemetry. [Read Anarlog's privacy policy](/privacy) for the full breakdown.
-
-A local-only configuration reduces how much of your meeting content leaves your device, but it doesn't replace getting consent, securing your own device, or reviewing every cloud feature you turn on.
-
-## Is Fireflies AI Safe?
-
-Fireflies documents useful safeguards: no AI training on customer content, ZDR for its core processing vendors, and controls over meeting access. Whether it fits your meeting depends on your sharing configuration, storage and processing requirements, connected AI tools, and contractual obligations. Check those together before treating a bot-free mode or compliance badge as sufficient approval.
-
-&nbsp;
+<CtaCard
+  href="/download/"
+  title="Keep meeting transcripts on the device, not in a US recap workspace"
+  description="Download Anarlog (MIT-licensed) for bot-free capture, local SQLite, and on-device or BYOK AI. Windows and Linux are beta."
+  cta="Download Anarlog"
+/>
