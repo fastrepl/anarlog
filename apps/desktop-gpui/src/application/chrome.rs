@@ -274,6 +274,8 @@ impl ApplicationView {
             .flex_shrink_0()
             .flex()
             .items_center()
+            .border_b_1()
+            .border_color(colors.border)
             .font_family(system_font(cx))
             .text_sm()
             .line_height(px(20.))
