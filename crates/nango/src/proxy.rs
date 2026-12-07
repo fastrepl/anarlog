@@ -266,6 +266,9 @@ fn apply_proxy_headers(
 
 fn make_proxy_url(base: &url::Url, path: impl std::fmt::Display) -> Result<url::Url, crate::Error> {
     let mut url = base.clone();
+    if url.cannot_be_a_base() {
+        return Err(crate::Error::InvalidUrl);
+    }
     let path_str = path.to_string();
 
     let (path_part, query_part) = match path_str.split_once('?') {
@@ -273,16 +276,32 @@ fn make_proxy_url(base: &url::Url, path: impl std::fmt::Display) -> Result<url::
         None => (path_str.as_str(), None),
     };
 
-    url.path_segments_mut()
-        .map_err(|_| crate::Error::InvalidUrl)?
-        .push("proxy")
-        .extend(path_part.split('/').filter(|s| !s.is_empty()));
+    // Use `set_path` instead of `path_segments_mut().extend(...)` so already percent-encoded
+    // path segments (such as base64 Graph IDs with `%2B`, `%2F`, `%3D`) are not double-encoded.
+    let mut full_path = format!("{}/proxy", url.path().trim_end_matches('/'));
+    for segment in path_part.split('/').filter(|s| !s.is_empty()) {
+        if segment.contains(['\\', '\t', '\n', '\r']) || is_dot_segment(segment) {
+            return Err(crate::Error::InvalidUrl);
+        }
+        full_path.push('/');
+        full_path.push_str(segment);
+    }
+    url.set_path(&full_path);
 
     if let Some(query) = query_part {
         url.set_query(Some(query));
     }
 
     Ok(url)
+}
+
+fn is_dot_segment(segment: &str) -> bool {
+    segment == "."
+        || segment == ".."
+        || segment.eq_ignore_ascii_case("%2e")
+        || segment.eq_ignore_ascii_case(".%2e")
+        || segment.eq_ignore_ascii_case("%2e.")
+        || segment.eq_ignore_ascii_case("%2e%2e")
 }
 
 #[cfg(test)]
@@ -313,5 +332,43 @@ mod tests {
                 .to_string(),
             "https://api.nango.dev/proxy/users?page=1&limit=10"
         );
+    }
+
+    #[test]
+    fn make_proxy_url_preserves_percent_encoded_segments_and_rejects_traversal() {
+        let base = "https://api.nango.dev".parse().unwrap();
+
+        assert_eq!(
+            make_proxy_url(
+                &base,
+                "/me/calendars/AAMk%2B123%2F456%3D/calendarView?startDateTime=2026-10-01T00%3A00%3A00Z"
+            )
+            .unwrap()
+            .to_string(),
+            "https://api.nango.dev/proxy/me/calendars/AAMk%2B123%2F456%3D/calendarView?startDateTime=2026-10-01T00%3A00%3A00Z"
+        );
+        assert_eq!(
+            make_proxy_url(
+                &base,
+                "/users('user-1')/calendars('AAMk%2B123%2F456%3D')/calendarView?$skip=10"
+            )
+            .unwrap()
+            .to_string(),
+            "https://api.nango.dev/proxy/users('user-1')/calendars('AAMk%2B123%2F456%3D')/calendarView?$skip=10"
+        );
+
+        for invalid in [
+            "/me/calendars/../messages",
+            "/me/calendars/%2e%2e/messages",
+            "/me/calendars/..\\messages",
+            "/%2e\t%2e/connections",
+            "/%2e\n%2e/connections",
+            "/%2e\r%2e/connections",
+        ] {
+            assert!(matches!(
+                make_proxy_url(&base, invalid),
+                Err(crate::Error::InvalidUrl)
+            ));
+        }
     }
 }

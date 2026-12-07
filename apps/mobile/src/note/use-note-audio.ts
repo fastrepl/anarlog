@@ -10,10 +10,12 @@ import {
   restoreSessionAudioFromCloud,
   restoreSessionAudioFromPicker,
 } from "@/data/restore-session-audio";
+import { transcribeSession } from "@/data/transcribe";
 import { captureAnalytics } from "@/lib/analytics";
 import { env } from "@/lib/env";
 import { captureOperationalError } from "@/lib/error-reporting";
 import { useMountEffect } from "@/lib/use-mount-effect";
+import { requestAiDataSharingConsent } from "@/settings/ai-consent";
 
 export function useNoteAudio(sessionId: string, hasTranscript: boolean) {
   const auth = useAuth();
@@ -30,7 +32,22 @@ export function useNoteAudio(sessionId: string, hasTranscript: boolean) {
       try {
         if (controller.signal.aborted) return;
         if (action === "import") {
-          await importRecordingIntoSession(sessionId, auth.session?.user.id);
+          const imported = await importRecordingIntoSession(
+            sessionId,
+            auth.session?.user.id,
+          );
+          if (imported && !controller.signal.aborted) {
+            const decision = await requestAiDataSharingConsent({
+              accountId: auth.session?.user.id ?? null,
+              kinds: ["stt"],
+              entryPoint: "transcription",
+              hasPro: auth.billing.isPro,
+              bypass: auth.bypass,
+            });
+            if (decision === "allowed" && !controller.signal.aborted) {
+              void transcribeSession(sessionId);
+            }
+          }
           return;
         }
         const recording = audio.data;

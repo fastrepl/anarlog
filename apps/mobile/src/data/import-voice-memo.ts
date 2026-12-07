@@ -139,7 +139,7 @@ async function importAsset(
     throw error;
   }
 
-  void transcribeSession(sessionId);
+  void transcribeSession(sessionId, { automatic: true });
 
   return sessionId;
 }
@@ -211,7 +211,7 @@ export async function importWatchRecording(
     }
     if (existing.has_audio === 1) {
       if (existing.transcript_status !== "complete") {
-        void transcribeSession(recording.id);
+        void transcribeSession(recording.id, { automatic: true });
       }
       return recording.id;
     }

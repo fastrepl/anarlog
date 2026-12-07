@@ -4,6 +4,7 @@
 
 use std::{sync::Arc, time::Duration};
 
+use anlg_http::ANARLOG_USER_AGENT;
 use desktop_runtime::{Result, RuntimeHandle, SessionId};
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
@@ -141,6 +142,7 @@ pub async fn test(pool: &SqlitePool, id: &str) -> Result<WebhookDelivery> {
 /// retrying failures after 5 and 30 seconds like shipping's dispatcher.
 pub fn dispatch(runtime: &RuntimeHandle, trigger: Trigger, session: SessionId) {
     let event = match trigger {
+        Trigger::BeforeMeeting => return,
         Trigger::MeetingCompleted => EVENT_MEETING_COMPLETED,
         Trigger::NoteEnhanced => EVENT_NOTE_ENHANCED,
     };
@@ -233,6 +235,7 @@ async fn deliver(
     delivery_id: &str,
 ) -> WebhookDelivery {
     let client = match reqwest::Client::builder()
+        .user_agent(ANARLOG_USER_AGENT)
         .timeout(Duration::from_secs(10))
         .build()
     {

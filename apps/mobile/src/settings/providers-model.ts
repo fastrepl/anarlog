@@ -8,6 +8,12 @@ export const TRANSCRIPTION_PROVIDERS = [
     model: "cloud",
   },
   {
+    id: "apple_speech",
+    name: "On device",
+    baseUrl: "",
+    model: "apple-speech",
+  },
+  {
     id: "deepgram",
     name: "Deepgram",
     baseUrl: "https://api.deepgram.com/v1",
@@ -408,6 +414,31 @@ export type ProviderConfig = {
   model: string;
 };
 
+// Apple SpeechTranscriber on the phone: needs no key or account, and sends no
+// audio anywhere, so every signed-in account can use it.
+export const ON_DEVICE_TRANSCRIPTION_PROVIDER = "apple_speech";
+
+export function isBuiltInProvider(provider: string) {
+  return (
+    provider === "anarlog" || provider === ON_DEVICE_TRANSCRIPTION_PROVIDER
+  );
+}
+
+// Anarlog Pro stays the default. An account that can't use it transcribes on
+// the device instead, when the device can.
+export function activeTranscriptionConfig(
+  saved: ProviderConfig,
+  access: { canUseAnarlog: boolean; onDeviceAvailable: boolean },
+): ProviderConfig {
+  if (
+    saved.provider === "anarlog" &&
+    !access.canUseAnarlog &&
+    access.onDeviceAvailable
+  )
+    return defaultProviderConfig("stt", ON_DEVICE_TRANSCRIPTION_PROVIDER);
+  return saved;
+}
+
 export function providersFor(kind: ProviderKind) {
   return kind === "stt" ? TRANSCRIPTION_PROVIDERS : SUMMARY_PROVIDERS;
 }
@@ -426,7 +457,8 @@ export function validateProviderConfig(
   config: ProviderConfig,
 ): ProviderConfig {
   const connection = validateProviderConnection(kind, config);
-  if (config.provider === "anarlog") return defaultProviderConfig(kind);
+  if (isBuiltInProvider(config.provider))
+    return defaultProviderConfig(kind, config.provider);
   let model = config.model.trim();
   // Nari retired its :free beta IDs on 2026-09-16 in favor of the GA models.
   if (config.provider === "nari" && /^qwen3-asr(?:-fast)?:free$/.test(model))
@@ -441,7 +473,7 @@ export function validateProviderConnection(
   config: { provider: string; baseUrl: string },
 ) {
   const definition = defaultProviderConfig(kind, config.provider);
-  if (config.provider === "anarlog") return definition;
+  if (isBuiltInProvider(config.provider)) return definition;
   let url: URL;
   try {
     url = new URL(definition.baseUrl || config.baseUrl.trim());
@@ -488,21 +520,81 @@ export function validateProviderApiKey(value: string): string {
   return key;
 }
 
+function validateTranscriptionWords(words: unknown): void {
+  if (!Array.isArray(words)) throw new Error("Invalid transcription response");
+  for (const entry of words) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      throw new Error("Invalid transcription response");
+    }
+    const word = (entry as { word?: unknown }).word;
+    if (typeof word !== "string" || word.trim() === "") {
+      throw new Error("Invalid transcription response");
+    }
+  }
+}
+
 export function normalizeTranscriptionResponse(
   provider: string,
   payload: unknown,
 ): unknown {
-  if (provider === "anarlog" || provider === "deepgram") return payload;
-  if (!payload || typeof payload !== "object")
+  if (!payload || typeof payload !== "object" || Array.isArray(payload))
     throw new Error("Invalid transcription response");
   const data = payload as {
     text?: unknown;
     words?: unknown;
     results?: unknown;
   };
-  if (data.results && typeof data.results === "object") return payload;
+  if (
+    data.results &&
+    typeof data.results === "object" &&
+    !Array.isArray(data.results)
+  ) {
+    const results = data.results as { channels?: unknown };
+    if (!Array.isArray(results.channels) || results.channels.length === 0)
+      throw new Error("Invalid transcription response");
+    for (const channel of results.channels) {
+      if (
+        !channel ||
+        typeof channel !== "object" ||
+        Array.isArray(channel) ||
+        !Array.isArray((channel as { alternatives?: unknown }).alternatives) ||
+        (channel as { alternatives: unknown[] }).alternatives.length === 0
+      ) {
+        throw new Error("Invalid transcription response");
+      }
+      for (const alternative of (channel as { alternatives: unknown[] })
+        .alternatives) {
+        if (
+          !alternative ||
+          typeof alternative !== "object" ||
+          Array.isArray(alternative)
+        ) {
+          throw new Error("Invalid transcription response");
+        }
+        const alt = alternative as { transcript?: unknown; words?: unknown };
+        if (
+          alt.transcript !== undefined &&
+          typeof alt.transcript !== "string"
+        ) {
+          throw new Error("Invalid transcription response");
+        }
+        if (alt.words !== undefined) {
+          validateTranscriptionWords(alt.words);
+        }
+        const hasTranscript = typeof alt.transcript === "string";
+        const hasWords = Array.isArray(alt.words) && alt.words.length > 0;
+        if (!hasTranscript && !hasWords) {
+          throw new Error("Invalid transcription response");
+        }
+      }
+    }
+    return payload;
+  }
+  if (provider === "anarlog" || provider === "deepgram")
+    throw new Error("Invalid transcription response");
   if (typeof data.text !== "string")
     throw new Error("Invalid transcription response");
+  if (data.words !== undefined) validateTranscriptionWords(data.words);
   return {
     results: {
       channels: [

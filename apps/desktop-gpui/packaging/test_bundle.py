@@ -70,6 +70,7 @@ def write_fake_appdir_contents(
     include_resource: bool = True,
     apprun_mode: int = 0o755,
     apprun_is_dir: bool = False,
+    desktop_entry: str | None = None,
 ):
     root.mkdir(parents=True, exist_ok=True)
     apprun = root / "AppRun"
@@ -101,6 +102,17 @@ def write_fake_appdir_contents(
         res_dir = root / "usr/lib" / product / "icons"
         res_dir.mkdir(parents=True, exist_ok=True)
         (res_dir / "staging.icns").write_bytes(b"icns")
+    rendered_desktop = (
+        desktop_entry
+        if desktop_entry is not None
+        else bundle.render_linux_desktop_entry(
+            make_config(product=product, exe=exe), "appimage"
+        )
+    )
+    apps_dir = root / "usr/share/applications"
+    apps_dir.mkdir(parents=True, exist_ok=True)
+    (apps_dir / f"{product}.desktop").write_text(rendered_desktop)
+    (root / f"{product}.desktop").write_text(rendered_desktop)
 
 
 def write_self_extracting_appimage(
@@ -115,6 +127,7 @@ def write_self_extracting_appimage(
     include_resource: bool = True,
     apprun_mode: int = 0o755,
     apprun_is_dir: bool = False,
+    desktop_entry: str | None = None,
 ):
     payload_dir = path.parent / "_payload_src"
     payload_dir.mkdir(parents=True, exist_ok=True)
@@ -129,6 +142,7 @@ def write_self_extracting_appimage(
         include_resource=include_resource,
         apprun_mode=apprun_mode,
         apprun_is_dir=apprun_is_dir,
+        desktop_entry=desktop_entry,
     )
     script = f"""#!/usr/bin/env python3
 import os, shutil, sys
@@ -236,12 +250,24 @@ class ConfigAndGeneratorTests(unittest.TestCase):
 
     def test_render_linux_desktop_entry_and_deb_control(self):
         config = bundle.load_config("stable", "x86_64-unknown-linux-gnu")
-        desktop = bundle.render_linux_desktop_entry(config)
-        self.assertIn("Exec=anarlog %u", desktop)
-        self.assertIn("StartupWMClass=anarlog", desktop)
+        deb_desktop = bundle.render_linux_desktop_entry(config, "deb")
+        self.assertIn("Exec=/usr/bin/anarlog %u\n", deb_desktop)
+        self.assertIn("StartupWMClass=anarlog", deb_desktop)
         self.assertIn(
-            "MimeType=x-scheme-handler/anarlog;x-scheme-handler/hyprnote;", desktop
+            "MimeType=x-scheme-handler/anarlog;x-scheme-handler/hyprnote;", deb_desktop
         )
+
+        appimage_desktop = bundle.render_linux_desktop_entry(config, "appimage")
+        self.assertIn("Exec=anarlog %u\n", appimage_desktop)
+        self.assertNotIn("Exec=/usr/bin/anarlog", appimage_desktop)
+        self.assertIn("StartupWMClass=anarlog", appimage_desktop)
+        self.assertIn(
+            "MimeType=x-scheme-handler/anarlog;x-scheme-handler/hyprnote;",
+            appimage_desktop,
+        )
+
+        with self.assertRaises(ValueError):
+            bundle.render_linux_desktop_entry(config, "rpm")
 
         control = bundle.render_deb_control(config, "2.1.0", "amd64", 42000)
         self.assertIn("Package: anarlog\n", control)
@@ -275,6 +301,34 @@ class ConfigAndGeneratorTests(unittest.TestCase):
             'WriteUninstaller "$INSTDIR\\uninstall.exe"',
         ):
             self.assertIn(expected, script)
+
+    def test_render_nsis_script_removes_tauri_uninstall_entry_left_by_upgrade(self):
+        config = bundle.load_config("stable", "x86_64-pc-windows-msvc")
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp)
+            (stage / "CabinSketch-OFL.txt").write_text("still shipped")
+            script = bundle.render_nsis_script(
+                config, "2.1.0", stage, Path("/out/setup.exe"), None
+            )
+        install = script.split('Section "Uninstall"')[0]
+        tauri_key = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Anarlog"
+        gpui_key = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\com.hyprnote.stable"
+
+        cleanup = install.index(f'ReadRegStr $R0 HKCU "{tauri_key}" "InstallLocation"')
+        self.assertLess(
+            install.index(f'WriteRegStr HKCU "{gpui_key}" "UninstallString"'), cleanup
+        )
+        self.assertIn("StrCmp $R0 '\"$INSTDIR\"' tauri_install_found", install)
+        self.assertIn(
+            'StrCmp $R0 "$INSTDIR" tauri_install_found tauri_install_done', install
+        )
+        self.assertIn(
+            "  tauri_install_found:\n"
+            f'    DeleteRegKey HKCU "{tauri_key}"\n'
+            '    Delete "$INSTDIR\\CabinSketch-Regular.ttf"\n'
+            "  tauri_install_done:",
+            install,
+        )
 
     def test_patch_bundle_type_marker_patches_once_and_preserves_prestamped_binary(
         self,
@@ -314,6 +368,79 @@ class ConfigAndGeneratorTests(unittest.TestCase):
             )
             self.assertEqual(sig, artifact.with_name(artifact.name + ".sig"))
             self.assertEqual(sig.read_text(), "sig-body\n")
+
+    def test_bundle_linux_shared_libs_copies_libthai_transitive_and_libkeyutils_while_skipping_host_libs(
+        self,
+    ):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sys_lib = root / "syslib"
+            sys_lib.mkdir()
+            appdir = root / "Anarlog.AppDir"
+            exe = appdir / "usr/bin/anarlog"
+            exe.parent.mkdir(parents=True)
+            exe.write_bytes(b"elf")
+
+            libs = {}
+            for name in (
+                "libpango-1.0.so.0",
+                "libthai.so.0",
+                "libdatrie.so.1",
+                "libkrb5.so.3",
+                "libkeyutils.so.1",
+                "libc.so.6",
+                "libwayland-client.so.0",
+                "libpipewire-0.3.so.0",
+                "libEGL.so.1",
+            ):
+                path = sys_lib / name
+                path.write_bytes(name.encode())
+                libs[name] = path
+
+            deps = {
+                exe.name: [
+                    "libpango-1.0.so.0",
+                    "libkrb5.so.3",
+                    "libc.so.6",
+                    "libwayland-client.so.0",
+                    "libpipewire-0.3.so.0",
+                    "libEGL.so.1",
+                ],
+                "libpango-1.0.so.0": ["libthai.so.0", "libc.so.6"],
+                "libthai.so.0": ["libdatrie.so.1", "libc.so.6"],
+                "libdatrie.so.1": ["libc.so.6"],
+                "libkrb5.so.3": ["libkeyutils.so.1", "libc.so.6"],
+                "libkeyutils.so.1": ["libc.so.6"],
+            }
+
+            def fake_run(cmd, capture_output=False, text=False, check=False):
+                target_name = Path(cmd[1]).name
+                lines = [
+                    f"\t{dep} => {libs[dep]} (0x00007f0000000000)"
+                    for dep in deps.get(target_name, [])
+                ]
+                return mock.Mock(returncode=0, stdout="\n".join(lines) + "\n")
+
+            def fake_which(name):
+                return "/usr/bin/ldd" if name == "ldd" else None
+
+            with (
+                mock.patch.object(bundle.shutil, "which", side_effect=fake_which),
+                mock.patch.object(bundle.subprocess, "run", side_effect=fake_run),
+            ):
+                bundle.bundle_linux_shared_libs(appdir, [exe])
+
+            bundled = {p.name for p in (appdir / "usr/lib").iterdir()}
+            self.assertEqual(
+                bundled,
+                {
+                    "libpango-1.0.so.0",
+                    "libthai.so.0",
+                    "libdatrie.so.1",
+                    "libkrb5.so.3",
+                    "libkeyutils.so.1",
+                },
+            )
 
 
 class VerifyLinuxAppImageTests(unittest.TestCase):
@@ -525,6 +652,94 @@ shutil.copytree({str(payload_dir)!r}, dest)
                     self.assertTrue(
                         any(
                             expected_fragment in failure for failure in checks.failures
+                        ),
+                        checks.failures,
+                    )
+
+    def test_verify_linux_enforces_deb_absolute_and_appimage_relative_desktop_exec(
+        self,
+    ):
+        config = make_config()
+        deb_desktop = bundle.render_linux_desktop_entry(config, "deb")
+        appimage_desktop = bundle.render_linux_desktop_entry(config, "appimage")
+
+        # AppImage must reject an absolute /usr/bin Exec line.
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle_dir = Path(tmp) / "bundle"
+            appimage_dir = bundle_dir / "appimage"
+            appimage_dir.mkdir(parents=True)
+            appimage = appimage_dir / "Anarlog Staging_1.5.0_amd64.AppImage"
+            write_self_extracting_appimage(
+                appimage,
+                product="Anarlog Staging",
+                exe="anarlog-staging",
+                channel="staging",
+                version="1.5.0",
+                bundle_type="AppImage",
+                desktop_entry=deb_desktop,
+            )
+
+            checks = bundle.Checks()
+            with mock.patch.object(bundle, "can_run_linux_target", return_value=True):
+                bundle.verify_linux(config, make_args(bundle_dir), checks)
+
+            self.assertTrue(
+                any(
+                    "Exec=anarlog-staging %u" in failure for failure in checks.failures
+                ),
+                checks.failures,
+            )
+
+        # .deb must accept Exec=/usr/bin/<exe> %u and reject bare Exec=<exe> %u.
+        for label, rendered_desktop, expect_ok in [
+            ("deb_absolute_exec", deb_desktop, True),
+            ("deb_relative_exec", appimage_desktop, False),
+        ]:
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
+                tmp_path = Path(tmp)
+                bundle_dir = tmp_path / "bundle"
+                deb_dir = bundle_dir / "deb"
+                deb_dir.mkdir(parents=True)
+                (deb_dir / "Anarlog Staging_1.5.0_amd64.deb").write_bytes(b"deb")
+
+                def fake_run(*command):
+                    field_name = command[-1]
+                    stdout = "1.5.0\n" if field_name == "Version" else "\n"
+                    return mock.Mock(returncode=0, stdout=stdout, stderr="")
+
+                def fake_extract(cmd, check=False):
+                    root = Path(cmd[-1])
+                    write_fake_appdir_contents(
+                        root,
+                        product="Anarlog Staging",
+                        exe="anarlog-staging",
+                        channel="staging",
+                        version="1.5.0",
+                        bundle_type="Deb",
+                        marker=b"__TAURI_BUNDLE_TYPE_VAR_DEB",
+                        desktop_entry=rendered_desktop,
+                    )
+                    return mock.Mock(returncode=0)
+
+                args = make_args(bundle_dir)
+                args.bundles = "deb"
+                checks = bundle.Checks()
+                with (
+                    mock.patch.object(bundle, "run", side_effect=fake_run),
+                    mock.patch.object(
+                        bundle.subprocess, "run", side_effect=fake_extract
+                    ),
+                    mock.patch.object(bundle, "check_binary"),
+                ):
+                    bundle.verify_linux(config, args, checks)
+
+                if expect_ok:
+                    self.assertEqual(checks.failures, [])
+                else:
+                    self.assertTrue(
+                        any(
+                            "Exec=/usr/bin/anarlog-staging %u" in failure
+                            for failure in checks.failures
                         ),
                         checks.failures,
                     )
@@ -894,6 +1109,20 @@ int main(int argc, char **argv) {
             self.assertIsNotNone(capture_calls[0][2])
             self.assertEqual(signed_calls[-1][0], app)
             self.assertIsNotNone(signed_calls[-1][2])
+
+    def test_staged_dmg_size_mb_pads_payload_without_following_symlinks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            external = root / "external"
+            external.mkdir()
+            (external / "huge.bin").write_bytes(b"\x00" * (8 * 1024 * 1024))
+
+            stage = root / "stage"
+            stage.mkdir()
+            (stage / "payload.bin").write_bytes(b"\x00" * (2 * 1024 * 1024))
+            (stage / "Applications").symlink_to(external)
+
+            self.assertEqual(bundle.staged_dmg_size_mb(stage), 66)
 
 
 if __name__ == "__main__":

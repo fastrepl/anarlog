@@ -5,14 +5,19 @@ import {
   type Session,
   type SupabaseClient,
 } from "@supabase/supabase-js";
-import { randomUUID } from "expo-crypto";
+import {
+  CryptoDigestAlgorithm,
+  CryptoEncoding,
+  digestStringAsync,
+  getRandomBytes,
+  randomUUID,
+} from "expo-crypto";
 import * as Linking from "expo-linking";
 import * as WebBrowser from "expo-web-browser";
 import {
   createContext,
   useCallback,
   useContext,
-  useEffect,
   useMemo,
   useRef,
   useState,
@@ -20,7 +25,10 @@ import {
 } from "react";
 
 import {
+  base64ToBase64Url,
+  codeVerifierFromBytes,
   consumeAuthCallback,
+  exchangeAuthCode,
   pendingAuthStorageKey,
 } from "@/auth/auth-callback";
 import {
@@ -30,7 +38,12 @@ import {
 } from "@/auth/billing";
 import { refreshBillingEntitlement as retryBillingEntitlement } from "@/auth/billing-handoff";
 import { authStorageKey, supabase } from "@/auth/client";
-import { requiresPro } from "@/auth/companion";
+import { iosCompanion } from "@/auth/companion";
+import {
+  AuthSessionMachine,
+  type AuthSessionState,
+} from "@/auth/session-machine";
+import { AuthSessionOperations } from "@/auth/session-operations";
 import {
   buildSignInUrl,
   lastSignInMethodStorageKey,
@@ -51,7 +64,10 @@ import {
   setErrorReportingUser,
 } from "@/lib/error-reporting";
 import { useMountEffect } from "@/lib/use-mount-effect";
-import { suspendMobileSync } from "@/sync/mobile-sync";
+import {
+  refreshMobileSyncSession,
+  suspendMobileSync,
+} from "@/sync/mobile-sync";
 import { updateWatchAccount } from "@/watch-connectivity";
 
 export type AuthState = {
@@ -79,61 +95,6 @@ const isFatalSessionError = (error: unknown): boolean => {
   }
   return false;
 };
-
-function acceptAuthTokens(
-  accessToken: string,
-  refreshToken: string,
-): Promise<boolean> {
-  const client = supabase;
-  if (!client) {
-    return Promise.resolve(false);
-  }
-
-  const request = client.auth
-    .setSession({ access_token: accessToken, refresh_token: refreshToken })
-    .then(
-      ({ error }) => {
-        if (error) {
-          captureOperationalError(error, {
-            operation: "auth_session_set",
-            tags: { method: "browser_handoff" },
-          });
-          captureAnalytics("auth_failed", {
-            method: "browser_handoff",
-            failure_stage: "set_session",
-          });
-          return false;
-        }
-        return true;
-      },
-      (error) => {
-        captureOperationalError(error, {
-          operation: "auth_session_set",
-          tags: { method: "browser_handoff" },
-        });
-        captureAnalytics("auth_failed", {
-          method: "browser_handoff",
-          failure_stage: "set_session",
-        });
-        return false;
-      },
-    );
-  return request;
-}
-
-async function handleAuthCallbackUrl(url: string): Promise<boolean> {
-  const tokens = await consumeAuthCallback({
-    url,
-    scheme: env.appScheme,
-    storage: AsyncStorage,
-    installSession: ({ accessToken, refreshToken }) =>
-      acceptAuthTokens(accessToken, refreshToken),
-  });
-  if (!tokens) {
-    return Promise.resolve(false);
-  }
-  return true;
-}
 
 // Offline fallback: a retryable getSession error must not lock a Pro user out
 // of their local data — fall back to the persisted session.
@@ -170,25 +131,38 @@ async function clearInvalidSession(
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const bypass = !hasSupabaseEnv;
-  const [session, setSessionState] = useState<Session | null | undefined>(
-    bypass ? null : undefined,
+  const machineRef = useRef<AuthSessionMachine | null>(null);
+  if (!machineRef.current) {
+    machineRef.current = new AuthSessionMachine();
+  }
+  const [machineState, setMachineState] = useState<AuthSessionState>(() =>
+    machineRef.current!.getState(),
   );
   const [lastSignInMethod, setLastSignInMethod] = useState<SignInMethod | null>(
     null,
   );
-  const sessionRef = useRef<Session | null | undefined>(session);
+  const lastCommittedUserIdRef = useRef<string | null>(null);
   const identifiedUserIdRef = useRef<string | null>(null);
   const reportedUndecodableUserIdRef = useRef<string | null>(null);
   const billingRefreshRef = useRef<Promise<boolean> | null>(null);
+  const operationsRef = useRef<AuthSessionOperations | null>(null);
   // Prevents double init in React StrictMode (refresh token races)
   const initStartedRef = useRef(false);
 
-  const setSession = useCallback((next: Session | null) => {
-    if (sessionRef.current?.user.id !== next?.user.id)
-      billingRefreshRef.current = null;
-    sessionRef.current = next;
-    setSessionState(next);
+  const syncSideEffectsForState = useCallback((nextState: AuthSessionState) => {
+    const next = nextState.session;
     const userId = next?.user.id ?? null;
+    if (lastCommittedUserIdRef.current !== userId) {
+      billingRefreshRef.current = null;
+      lastCommittedUserIdRef.current = userId;
+    }
+    setMachineState(nextState);
+    if (nextState.status === "signed_in") {
+      refreshMobileSyncSession({
+        accountUserId: nextState.session.user.id,
+        accessToken: nextState.session.access_token,
+      });
+    }
     setErrorReportingUser(userId);
     updateWatchAccount(
       next
@@ -219,6 +193,139 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const runStartupRestore = useCallback(
+    (client: SupabaseClient) => {
+      const machine = machineRef.current!;
+      const startupEpoch = machine.beginStartupRestore();
+      const handleGetSessionFailure = async (
+        error: unknown,
+        reason: "fatal_error" | "rejected",
+      ) => {
+        if (!machine.canApplyStartupRestore(startupEpoch)) {
+          machine.discardSuppressedStartupRestore(startupEpoch);
+          return;
+        }
+        if (isFatalSessionError(error)) {
+          await clearInvalidSession(client, reason);
+          const result = machine.commitStartupRestore(startupEpoch, {
+            kind: "fatal_error",
+          });
+          if (result.applied) syncSideEffectsForState(result.state);
+          return;
+        }
+        addOperationalBreadcrumb("auth_session_restore", {
+          outcome: "persisted_fallback",
+          reason:
+            reason === "fatal_error"
+              ? "get_session_error"
+              : "get_session_rejected",
+        });
+        const persisted = await readPersistedSession();
+        const result = machine.commitStartupRestore(startupEpoch, {
+          kind: "persisted_fallback",
+          session: persisted,
+        });
+        if (result.applied) syncSideEffectsForState(result.state);
+      };
+
+      void client.auth.getSession().then(
+        async ({ data, error }) => {
+          if (error) {
+            await handleGetSessionFailure(error, "fatal_error");
+            return;
+          }
+          const result = machine.commitStartupRestore(startupEpoch, {
+            kind: "resolved",
+            session: data.session ?? null,
+          });
+          if (result.applied) syncSideEffectsForState(result.state);
+        },
+        async (error) => {
+          await handleGetSessionFailure(error, "rejected");
+        },
+      );
+    },
+    [syncSideEffectsForState],
+  );
+
+  if (supabase && !operationsRef.current) {
+    const client = supabase;
+    operationsRef.current = new AuthSessionOperations({
+      machine: machineRef.current,
+      client,
+      storage: AsyncStorage,
+      storageKey: authStorageKey,
+      onStateChange: syncSideEffectsForState,
+      onSignOutStarted: () => {
+        suspendMobileSync();
+        captureAnalytics("user_signed_out");
+        resetAnalytics();
+      },
+      onNeedsStartupRestore: () => runStartupRestore(client),
+      onSetSessionError: (error) => {
+        captureOperationalError(error, {
+          operation: "auth_session_set",
+          tags: { method: "browser_handoff" },
+        });
+        captureAnalytics("auth_failed", {
+          method: "browser_handoff",
+          failure_stage: "set_session",
+        });
+      },
+      onSignOutError: (error) => {
+        captureOperationalError(error, {
+          operation: "auth_sign_out",
+          level: "warning",
+        });
+      },
+      onStorageClearError: (storageError) => {
+        captureOperationalError(storageError, {
+          operation: "auth_storage_clear",
+          level: "warning",
+        });
+      },
+    });
+  }
+
+  const handleCompletedAuthCallback = useCallback(
+    async (url: string, expectedSignInMethod?: SignInMethod) => {
+      const grant = await consumeAuthCallback({
+        url,
+        scheme: env.appScheme,
+        storage: AsyncStorage,
+        installSession: async (grant) => {
+          const operations = operationsRef.current;
+          if (!operations) return false;
+          const signOutEpoch = operations.signOutEpoch();
+          const tokens = await exchangeAuthCode({ appUrl: env.appUrl, grant });
+          if (!tokens) return false;
+          return operations.installDeepLinkSession(
+            tokens.accessToken,
+            tokens.refreshToken,
+            signOutEpoch,
+          );
+        },
+      });
+      if (!grant) return false;
+
+      const signInMethod =
+        parseAuthCallbackSignInMethod(url) ?? expectedSignInMethod;
+      if (!signInMethod) return true;
+
+      setLastSignInMethod(signInMethod);
+      try {
+        await AsyncStorage.setItem(lastSignInMethodStorageKey, signInMethod);
+      } catch (error) {
+        captureOperationalError(error, {
+          operation: "auth_last_sign_in_method_write",
+          level: "warning",
+        });
+      }
+      return true;
+    },
+    [],
+  );
+
   useMountEffect(() => {
     let active = true;
     void AsyncStorage.getItem(lastSignInMethodStorageKey).then(
@@ -239,30 +346,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   });
 
-  const handleCompletedAuthCallback = useCallback(
-    async (url: string, expectedSignInMethod?: SignInMethod) => {
-      const signedIn = await handleAuthCallbackUrl(url);
-      if (!signedIn) return false;
-
-      const signInMethod =
-        parseAuthCallbackSignInMethod(url) ?? expectedSignInMethod;
-      if (!signInMethod) return true;
-
-      setLastSignInMethod(signInMethod);
-      try {
-        await AsyncStorage.setItem(lastSignInMethodStorageKey, signInMethod);
-      } catch (error) {
-        captureOperationalError(error, {
-          operation: "auth_last_sign_in_method_write",
-          level: "warning",
-        });
-      }
-      return true;
-    },
-    [],
-  );
-
-  useEffect(() => {
+  useMountEffect(() => {
     const client = supabase;
     if (!client) {
       return;
@@ -270,47 +354,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     if (!initStartedRef.current) {
       initStartedRef.current = true;
-      void client.auth.getSession().then(
-        async ({ data, error }) => {
-          if (error) {
-            if (isFatalSessionError(error)) {
-              await clearInvalidSession(client, "fatal_error");
-              setSession(null);
-              return;
-            }
-            addOperationalBreadcrumb("auth_session_restore", {
-              outcome: "persisted_fallback",
-              reason: "get_session_error",
-            });
-            setSession(await readPersistedSession());
-            return;
-          }
-          setSession(data.session ?? null);
-        },
-        async (error) => {
-          if (isFatalSessionError(error)) {
-            await clearInvalidSession(client, "rejected");
-            setSession(null);
-            return;
-          }
-          addOperationalBreadcrumb("auth_session_restore", {
-            outcome: "persisted_fallback",
-            reason: "get_session_rejected",
-          });
-          setSession(await readPersistedSession());
-        },
-      );
+      runStartupRestore(client);
     }
 
     const {
       data: { subscription },
     } = client.auth.onAuthStateChange((event, nextSession) => {
-      // INITIAL_SESSION can race the offline fallback with null; don't let it
-      // clobber a session we already restored.
-      if (event === "INITIAL_SESSION" && !nextSession && sessionRef.current) {
-        return;
-      }
-      setSession(nextSession);
+      const result = machineRef.current!.applyAuthStateChange(
+        event,
+        nextSession,
+      );
+      if (!result.applied) return;
+      syncSideEffectsForState(result.state);
       if (event === "SIGNED_IN" && nextSession) {
         captureAnalytics("user_signed_in", {
           method: "browser_handoff",
@@ -323,7 +378,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => {
       subscription.unsubscribe();
     };
-  }, [setSession]);
+  });
 
   useMountEffect(() => {
     if (!supabase) {
@@ -365,9 +420,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       });
       try {
         const state = randomUUID();
+        const codeVerifier = codeVerifierFromBytes(getRandomBytes(43));
+        const codeChallenge = base64ToBase64Url(
+          await digestStringAsync(CryptoDigestAlgorithm.SHA256, codeVerifier, {
+            encoding: CryptoEncoding.BASE64,
+          }),
+        );
         await AsyncStorage.setItem(
           pendingAuthStorageKey,
-          JSON.stringify({ state, createdAt: Date.now() }),
+          JSON.stringify({ state, codeVerifier, createdAt: Date.now() }),
         );
         const result = await WebBrowser.openAuthSessionAsync(
           buildSignInUrl(
@@ -375,7 +436,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             signInMethod,
             env.appScheme,
             state,
-            requiresPro ? "ios" : undefined,
+            iosCompanion ? "ios" : undefined,
+            codeChallenge,
           ),
           `${env.appScheme}://auth/callback`,
         );
@@ -408,28 +470,37 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const client = supabase;
     if (!client) return Promise.resolve(true);
     if (billingRefreshRef.current) return billingRefreshRef.current;
-    const accountId = sessionRef.current?.user.id;
-    if (!accountId) return Promise.resolve(false);
+    const machine = machineRef.current!;
+    const guard = machine.captureRefreshGuard();
+    if (!guard) return Promise.resolve(false);
 
     let lastError: unknown;
     const task = retryBillingEntitlement({
       refresh: async () => {
-        if (sessionRef.current?.user.id !== accountId) return false;
+        const current = machine.getState();
+        if (
+          current.status !== "signed_in" ||
+          current.session.user.id !== guard.accountId
+        ) {
+          return false;
+        }
         const { data, error } = await client.auth.refreshSession();
         if (error) {
           lastError = error;
           return false;
         }
 
-        const nextSession = data.session;
-        if (
-          nextSession?.user.id !== accountId ||
-          sessionRef.current?.user.id !== accountId
-        )
+        const committed = machine.commitTokenRefresh(
+          guard,
+          data.session ?? null,
+        );
+        if (!committed.applied || committed.state.status !== "signed_in") {
           return false;
-        setSession(nextSession);
-        return deriveBillingInfo(decodeJwtPayload(nextSession.access_token))
-          .isPro;
+        }
+        syncSideEffectsForState(committed.state);
+        return deriveBillingInfo(
+          decodeJwtPayload(committed.state.session.access_token),
+        ).isPro;
       },
     })
       .then((unlocked) => {
@@ -447,38 +518,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       });
     billingRefreshRef.current = task;
     return task;
-  }, [setSession]);
+  }, [syncSideEffectsForState]);
 
   const signOut = useCallback(async () => {
-    if (!supabase) {
+    const operations = operationsRef.current;
+    if (!operations) {
       return;
     }
+    await operations.signOut();
+  }, []);
 
-    suspendMobileSync();
-    captureAnalytics("user_signed_out");
-    const { error } = await supabase.auth
-      .signOut({ scope: "local" })
-      .catch((error: unknown) => ({ error }));
-    if (error) {
-      captureOperationalError(error, {
-        operation: "auth_sign_out",
-        level: "warning",
-      });
-      // auth-js can early-return without clearing storage; force local cleanup
-      // so the session cannot silently resurrect on next launch.
-      supabase.auth.stopAutoRefresh();
-      await AsyncStorage.removeItem(authStorageKey).catch((storageError) => {
-        captureOperationalError(storageError, {
-          operation: "auth_storage_clear",
-          level: "warning",
-        });
-      });
-    }
-    setSession(null);
-    setErrorReportingUser(null);
-    resetAnalytics();
-  }, [setSession]);
-
+  const session = bypass ? null : machineState.session;
   const accessToken = session?.access_token ?? null;
   const payload = useMemo(
     () => (accessToken ? decodeJwtPayload(accessToken) : null),
@@ -488,11 +538,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const status: AuthState["status"] = bypass
     ? "signed_in"
-    : session === undefined
-      ? "loading"
-      : session
-        ? "signed_in"
-        : "signed_out";
+    : machineState.status;
   // `payload` is derived from the session in the same render, so it is only ever
   // null here because the token failed to decode. Gating on it would wedge the
   // app on a loading spinner with no way out, so an undecodable token resolves
@@ -503,7 +549,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     () => ({
       status,
       bypass,
-      session: session ?? null,
+      session,
       billing,
       billingReady,
       lastSignInMethod,

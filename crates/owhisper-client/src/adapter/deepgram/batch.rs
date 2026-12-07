@@ -59,15 +59,17 @@ async fn do_transcribe_file(
         &DeepgramKeywordStrategy,
     );
 
-    let response = client
+    let mut request = client
         .post(url)
-        .header("Authorization", format!("Token {}", api_key))
         .header("Accept", "application/json")
         .header("Content-Type", content_type)
         .header("Content-Length", content_length.to_string())
-        .body(audio_body)
-        .send()
-        .await?;
+        .body(audio_body);
+    let api_key = api_key.trim();
+    if !api_key.is_empty() {
+        request = request.header("Authorization", format!("Token {}", api_key));
+    }
+    let response = request.send().await?;
 
     let status = response.status();
     if status.is_success() {

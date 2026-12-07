@@ -141,6 +141,13 @@ pub fn is_delete_too_late(error: &Error) -> bool {
     )
 }
 
+pub fn is_backup_not_found(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::Gateway { status: 404, code } if code == "attachment_backup_not_found"
+    )
+}
+
 #[derive(Clone)]
 pub struct AttachmentBackupClient {
     base_url: Url,
@@ -311,6 +318,9 @@ impl AttachmentBackupClient {
             .await
         {
             Ok(cancelled) => Ok(cancelled),
+            Err(Error::Gateway { status: 404, code }) if code == "attachment_backup_not_found" => {
+                Err(Error::Gateway { status: 404, code })
+            }
             Err(Error::Gateway { status: 404, .. }) => Err(Error::Gateway {
                 status: 503,
                 code: "attachment_backup_cancel_unavailable".to_string(),
@@ -445,6 +455,14 @@ mod tests {
         assert!(is_delete_too_late(&Error::Gateway {
             status: 409,
             code: "attachment_backup_delete_too_late".to_string(),
+        }));
+        assert!(is_backup_not_found(&Error::Gateway {
+            status: 404,
+            code: "attachment_backup_not_found".to_string(),
+        }));
+        assert!(!is_backup_not_found(&Error::Gateway {
+            status: 404,
+            code: "request_failed".to_string(),
         }));
         assert!(!is_dependency_appeared(&Error::Gateway {
             status: 500,

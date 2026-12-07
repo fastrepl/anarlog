@@ -31,14 +31,12 @@ impl DashScopeAdapter {
 
     pub(crate) fn build_ws_url_from_base(api_base: &str) -> (url::Url, Vec<(String, String)>) {
         super::build_ws_url_from_base_with(Provider::DashScope, api_base, |parsed| {
-            let host = parsed
-                .host_str()
-                .unwrap_or(Provider::DashScope.default_ws_host());
-            let mut url: url::Url = format!("wss://{}{}", host, Provider::DashScope.ws_path())
-                .parse()
-                .expect("invalid_ws_url");
-            super::set_scheme_from_host(&mut url);
-            url
+            super::build_url_with_scheme(
+                parsed,
+                Provider::DashScope.default_ws_host(),
+                Provider::DashScope.ws_path(),
+                true,
+            )
         })
     }
 }

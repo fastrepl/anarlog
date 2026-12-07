@@ -8,9 +8,10 @@ mod upstream_error;
 use std::collections::HashMap;
 use std::time::Duration;
 
+use anlg_http::ANARLOG_USER_AGENT;
 use axum::body::Body;
 use axum::extract::ws::{WebSocket, WebSocketUpgrade};
-use axum::http::Response;
+use axum::http::{HeaderMap, HeaderValue, Response};
 use owhisper_client::Auth;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
@@ -25,6 +26,37 @@ pub use upstream_error::{UpstreamError, detect_upstream_error};
 
 use crate::provider_selector::SelectedProvider;
 use channel_split::ChannelSplitProxy;
+
+fn append_anarlog_user_agent(headers: &mut HeaderMap) {
+    let Some(existing) = headers.get("user-agent") else {
+        headers.insert("user-agent", HeaderValue::from_static(ANARLOG_USER_AGENT));
+        return;
+    };
+
+    let existing_bytes = existing.as_bytes().trim_ascii();
+    if existing_bytes.is_empty() {
+        headers.insert("user-agent", HeaderValue::from_static(ANARLOG_USER_AGENT));
+        return;
+    }
+
+    let already_present = existing_bytes
+        .split(|byte| byte.is_ascii_whitespace())
+        .any(|product| {
+            product.split(|byte| *byte == b'/').next() == Some(ANARLOG_USER_AGENT.as_bytes())
+        });
+    if already_present {
+        return;
+    }
+
+    let mut value = Vec::with_capacity(existing_bytes.len() + 1 + ANARLOG_USER_AGENT.len());
+    value.extend_from_slice(existing_bytes);
+    value.push(b' ');
+    value.extend_from_slice(ANARLOG_USER_AGENT.as_bytes());
+    headers.insert(
+        "user-agent",
+        HeaderValue::from_bytes(&value).expect("appended User-Agent value is valid"),
+    );
+}
 
 #[derive(Clone, Copy)]
 pub enum StreamingTransport {
@@ -67,6 +99,7 @@ impl StreamingTransport {
 
 pub struct StreamingProxyPlan {
     transport: StreamingTransport,
+    provider_name: Option<String>,
     headers: HashMap<String, String>,
     control_message_types: Vec<&'static str>,
     transform_first_message: Option<FirstMessageTransformer>,
@@ -107,6 +140,7 @@ impl StreamingProxyPlan {
     pub fn new(transport: StreamingTransport) -> Self {
         Self {
             transport,
+            provider_name: None,
             headers: HashMap::new(),
             control_message_types: Vec::new(),
             transform_first_message: None,
@@ -206,6 +240,7 @@ impl StreamingProxyPlan {
     pub fn apply_auth(mut self, selected: &SelectedProvider) -> Self {
         let provider = selected.provider();
         let api_key = selected.api_key();
+        self.provider_name = Some(format!("{:?}", provider).to_lowercase());
 
         match provider.auth() {
             Auth::Header { .. } => {
@@ -273,6 +308,9 @@ impl StreamingProxyPlan {
                 if let Some(readiness) = self.upstream_readiness {
                     proxy = proxy.with_upstream_readiness(readiness);
                 }
+                if let Some(provider_name) = self.provider_name {
+                    proxy = proxy.with_provider_name(provider_name);
+                }
                 StreamingProxy::Single(proxy)
             }
             StreamingTransport::SplitStereo => {
@@ -325,6 +363,9 @@ impl StreamingProxyPlan {
         }
         if let Some(completion) = self.upstream_completion {
             proxy = proxy.with_upstream_completion(completion);
+        }
+        if let Some(provider_name) = self.provider_name {
+            proxy = proxy.with_provider_name(provider_name);
         }
         StreamingProxy::ChannelSplit(proxy)
     }

@@ -4,7 +4,14 @@ import { useMutation } from "@tanstack/react-query";
 import { Image } from "expo-image";
 import * as WebBrowser from "expo-web-browser";
 import { useState } from "react";
-import { Platform, Text, useWindowDimensions, View } from "react-native";
+import {
+  Platform,
+  Share,
+  Switch,
+  Text,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import type { BillingInfo } from "@/auth/billing";
@@ -12,7 +19,7 @@ import {
   buildMobileBillingReturnUrl,
   parseBillingCallbackUrl,
 } from "@/auth/billing-handoff";
-import { accountPageUrl } from "@/auth/companion";
+import { iosCompanion } from "@/auth/companion";
 import { isAppleSignInAvailable, type SignInMethod } from "@/auth/sign-in";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
@@ -27,7 +34,15 @@ import { captureAnalytics } from "@/lib/analytics";
 import { env } from "@/lib/env";
 import { captureOperationalError } from "@/lib/error-reporting";
 import { useMountEffect } from "@/lib/use-mount-effect";
-import { createStyleHook } from "@/settings/theme-provider";
+import {
+  setUsageDataSharing,
+  usePrivacyPreferences,
+} from "@/settings/privacy-store";
+import {
+  createStyleHook,
+  LightTheme,
+  useColors,
+} from "@/settings/theme-provider";
 
 const signInMethods = [
   {
@@ -62,6 +77,29 @@ const signInMethods = [
   },
 ] as const;
 
+const desktopDownloadUrl = "https://anarlog.so/download";
+// The web download page leaves out pricing and plan links for the iOS app.
+const iosDesktopDownloadUrl = `${desktopDownloadUrl}?client=ios`;
+const desktopDownloadSubject = "Set up Anarlog on your computer";
+const usageDataCaption =
+  "Covers usage events and error reports. You can change this later in Settings → Privacy.";
+
+async function shareDesktopDownloadLink() {
+  try {
+    await Share.share(
+      Platform.OS === "ios"
+        ? { url: iosDesktopDownloadUrl }
+        : { title: desktopDownloadSubject, message: desktopDownloadUrl },
+      { subject: desktopDownloadSubject },
+    );
+  } catch (error) {
+    captureOperationalError(error, {
+      operation: "desktop_link_share",
+      tags: { entry_point: "mobile_sign_in" },
+    });
+  }
+}
+
 export function SignInScreen({
   onSignIn,
   busy,
@@ -84,18 +122,46 @@ export function SignInScreen({
           style={styles.wordmark}
         />
         <Text style={styles.signInTitle}>
-          The AI notepad for{"\n"}private meetings.
+          Set up Anarlog on your computer first
+        </Text>
+        <Text style={styles.signInCopy}>
+          The desktop app records your meetings and turns them into notes.
+          Create your account there, then sign in here.
         </Text>
       </View>
 
-      <Button
-        label="Get started"
-        onPress={() => setShowSignInMethods(true)}
-        disabled={busy}
-        loading={busy}
-        size="large"
-        style={styles.cta}
-      />
+      <LightTheme>
+        <Button
+          label="Send link to my computer"
+          onPress={() => void shareDesktopDownloadLink()}
+          disabled={busy}
+          size="large"
+          style={styles.cta}
+          testID="send-desktop-link"
+        />
+        <Button
+          label="I already have an account"
+          variant="secondary"
+          onPress={() => setShowSignInMethods(true)}
+          disabled={busy}
+          loading={busy}
+          size="large"
+          style={styles.cta}
+          testID="existing-account"
+        />
+        {!iosCompanion && (
+          <Text
+            accessibilityRole="button"
+            disabled={busy}
+            onPress={() => setShowSignInMethods(true)}
+            style={styles.createAccountLink}
+            testID="create-account"
+          >
+            Create an account on this phone
+          </Text>
+        )}
+        <UsageDataSwitch />
+      </LightTheme>
 
       <BottomSheet
         isPresented={showSignInMethods}
@@ -155,6 +221,41 @@ export function SignInScreen({
   );
 }
 
+function UsageDataSwitch() {
+  const styles = useStyles();
+  const Colors = useColors();
+  const preferences = usePrivacyPreferences();
+  const save = useMutation({ mutationFn: setUsageDataSharing });
+
+  return (
+    <View style={styles.usageDataRow}>
+      <View
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+        style={styles.usageDataText}
+      >
+        <Text style={styles.usageDataLabel}>Share usage data</Text>
+        <Text style={styles.usageDataCaption}>{usageDataCaption}</Text>
+      </View>
+      <Switch
+        accessibilityLabel="Share usage data"
+        accessibilityHint={usageDataCaption}
+        value={
+          save.isPending
+            ? save.variables
+            : preferences.analytics || preferences.errorReports
+        }
+        onValueChange={(enabled) => save.mutate(enabled)}
+        disabled={save.isPending}
+        trackColor={{ false: Colors.muted, true: Colors.ink }}
+        thumbColor={Colors.surface}
+        ios_backgroundColor={Colors.muted}
+        testID="usage-data-switch"
+      />
+    </View>
+  );
+}
+
 function SignInMethodButton({
   method,
   label,
@@ -187,6 +288,7 @@ function SignInMethodButton({
         leading={<ProviderIcon source={iconSource} />}
         variant="outline"
         style={styles.signInMethod}
+        testID={`sign-in-${method}`}
       />
       {isLastUsed && (
         <View
@@ -339,87 +441,6 @@ export function ProScreen({
   );
 }
 
-export function ProRequiredScreen({
-  email,
-  onRefreshBilling,
-  onSignOut,
-}: {
-  email: string;
-  onRefreshBilling: () => Promise<boolean>;
-  onSignOut: () => Promise<void>;
-}) {
-  const styles = useStyles();
-  const refresh = useMutation({ mutationFn: onRefreshBilling });
-  const signOut = useMutation({ mutationFn: onSignOut });
-  const account = useMutation({
-    mutationFn: () =>
-      WebBrowser.openBrowserAsync(accountPageUrl(env.appUrl, "danger")),
-  });
-  const busy = refresh.isPending || signOut.isPending;
-
-  return (
-    <SafeAreaView style={styles.safeArea}>
-      <View style={styles.body}>
-        <View style={styles.titleRow}>
-          <Text style={styles.paywallTitle}>Anarlog Pro required</Text>
-          <View style={styles.accentDot} />
-        </View>
-        <Text style={styles.copy}>
-          Anarlog for iPhone is included with Anarlog Pro. This account does not
-          have Pro.
-        </Text>
-        {refresh.data === false && (
-          <Text style={styles.trialLine}>
-            This account still does not have Pro.
-          </Text>
-        )}
-        {(refresh.error || signOut.error || account.error) && (
-          <Text style={styles.pendingCopy}>
-            Something went wrong. Please try again.
-          </Text>
-        )}
-      </View>
-
-      <Button
-        label="Check again"
-        onPress={() => {
-          if (!busy) refresh.mutate();
-        }}
-        disabled={busy}
-        loading={refresh.isPending}
-        size="large"
-        style={styles.cta}
-      />
-      <Button
-        label="Sign out"
-        variant="secondary"
-        onPress={() => {
-          if (!busy) signOut.mutate();
-        }}
-        disabled={busy}
-        loading={signOut.isPending}
-        size="large"
-        style={styles.cta}
-      />
-      <Button
-        label="Delete account"
-        variant="ghost"
-        onPress={() => {
-          if (!account.isPending) account.mutate();
-        }}
-        disabled={account.isPending}
-        style={styles.cta}
-      />
-
-      <View style={styles.footer}>
-        <Text style={styles.footerEmail} numberOfLines={1}>
-          {email}
-        </Text>
-      </View>
-    </SafeAreaView>
-  );
-}
-
 const useStyles = createStyleHook((Colors) => ({
   safeArea: {
     flex: 1,
@@ -452,6 +473,38 @@ const useStyles = createStyleHook((Colors) => ({
     lineHeight: 36,
     letterSpacing: -0.6,
     textAlign: "center",
+  },
+  signInCopy: {
+    maxWidth: 320,
+    ...Typography.body,
+    color: "#272321",
+    textAlign: "center",
+  },
+  createAccountLink: {
+    alignSelf: "center",
+    marginBottom: Spacing.md,
+    paddingVertical: Spacing.xs,
+    ...Typography.label,
+    color: "#272321",
+    textDecorationLine: "underline",
+  },
+  usageDataRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: Spacing.md,
+    marginBottom: Spacing.sm,
+  },
+  usageDataText: {
+    flex: 1,
+    gap: Spacing.xs,
+  },
+  usageDataLabel: {
+    ...Typography.label,
+    color: "#272321",
+  },
+  usageDataCaption: {
+    ...Typography.caption,
+    color: "#272321",
   },
   signInMethodList: {
     gap: Spacing.sm,

@@ -68,6 +68,8 @@ runs:
         curl --fail --show-error --location \
           --proto "=https" \
           --proto-redir "=https" \
+          --retry 5 \
+          --retry-delay 10 \
           "https://cdn.crabnebula.app/asset/$ASSET_ID" \
           --output "$OUTPUT"
         echo "success=true" >> $GITHUB_OUTPUT

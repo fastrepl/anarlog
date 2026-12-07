@@ -1,4 +1,5 @@
 mod accumulator;
+mod bleed;
 mod consolidate;
 mod diarize;
 mod progressive;
@@ -13,6 +14,7 @@ use owhisper_client::{AdapterKind, OpenAIAdapter};
 
 use crate::{BatchEvent, BatchRuntime};
 
+use bleed::suppress_cross_channel_bleed;
 use consolidate::consolidate_hosted_speakers;
 pub use diarize::KnownSpeaker;
 use diarize::apply_local_diarization;
@@ -257,7 +259,8 @@ async fn run_batch_inner(
             if supports_progressive_batch(adapter_kind, listen_params.model.as_deref()) {
                 run_progressive_batch_session(runtime, params, listen_params).await
             } else {
-                run_direct_batch_for_adapter_kind(adapter_kind, params, listen_params).await
+                run_direct_batch_for_adapter_kind(runtime, adapter_kind, params, listen_params)
+                    .await
             }
         }
         BatchProvider::WhisperLocal => {
@@ -273,11 +276,12 @@ async fn run_batch_inner(
             let adapter_kind = provider
                 .to_adapter_kind()
                 .expect("all non-special BatchProvider variants have an AdapterKind mapping");
-            run_direct_batch_for_adapter_kind(adapter_kind, params, listen_params).await
+            run_direct_batch_for_adapter_kind(runtime, adapter_kind, params, listen_params).await
         }
     }?;
 
     let (runtime, params, listen_params) = post_process;
+    suppress_cross_channel_bleed(&mut output.response);
     apply_local_diarization(runtime.clone(), &params, &listen_params, &mut output).await;
     consolidate_hosted_speakers(runtime, &params, &listen_params, &mut output).await;
     Ok(output)
@@ -515,5 +519,105 @@ mod tests {
             let message = format_user_friendly_error(error);
             assert!(message.starts_with("This recording is too large"));
         }
+    }
+
+    #[tokio::test]
+    async fn run_batch_suppresses_stereo_bleed_for_direct_multichannel_providers() {
+        let source = tempfile::Builder::new().suffix(".wav").tempfile().unwrap();
+        let mut writer = hound::WavWriter::create(
+            source.path(),
+            hound::WavSpec {
+                channels: 2,
+                sample_rate: 16_000,
+                bits_per_sample: 16,
+                sample_format: hound::SampleFormat::Int,
+            },
+        )
+        .unwrap();
+        for _ in 0..16_000 {
+            writer.write_sample(1000_i16).unwrap();
+            writer.write_sample(-1000_i16).unwrap();
+        }
+        writer.finalize().unwrap();
+
+        let deepgram_body = serde_json::json!({
+            "metadata": { "channels": 2 },
+            "results": {
+                "channels": [
+                    {
+                        "alternatives": [{
+                            "transcript": "Sounds good. Let's ship Friday. Yeah.",
+                            "confidence": 0.99,
+                            "words": [
+                                { "word": "sounds", "punctuated_word": "Sounds", "start": 0.0, "end": 0.3, "confidence": 0.99, "speaker": 0 },
+                                { "word": "good", "punctuated_word": "good.", "start": 0.3, "end": 0.6, "confidence": 0.99, "speaker": 0 },
+                                { "word": "let's", "punctuated_word": "Let's", "start": 2.08, "end": 2.35, "confidence": 0.95, "speaker": 0 },
+                                { "word": "ship", "punctuated_word": "ship", "start": 2.35, "end": 2.65, "confidence": 0.95, "speaker": 0 },
+                                { "word": "friday", "punctuated_word": "Friday.", "start": 2.65, "end": 3.05, "confidence": 0.95, "speaker": 0 },
+                                { "word": "yeah", "punctuated_word": "Yeah.", "start": 5.05, "end": 5.35, "confidence": 0.99, "speaker": 0 }
+                            ]
+                        }]
+                    },
+                    {
+                        "alternatives": [{
+                            "transcript": "Let's ship Friday. Yeah",
+                            "confidence": 0.99,
+                            "words": [
+                                { "word": "let's", "punctuated_word": "Let's", "start": 2.00, "end": 2.30, "confidence": 0.99, "speaker": 1 },
+                                { "word": "ship", "punctuated_word": "ship", "start": 2.30, "end": 2.60, "confidence": 0.99, "speaker": 1 },
+                                { "word": "friday", "punctuated_word": "Friday.", "start": 2.60, "end": 3.00, "confidence": 0.99, "speaker": 1 },
+                                { "word": "yeah", "punctuated_word": "Yeah", "start": 5.00, "end": 5.30, "confidence": 0.99, "speaker": 1 }
+                            ]
+                        }]
+                    }
+                ]
+            }
+        });
+
+        let app = axum::Router::new().fallback(move || {
+            let body = deepgram_body.clone();
+            async move { axum::Json(body) }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let emitted = Arc::new(std::sync::Mutex::new(Vec::new()));
+        struct CaptureRuntime(Arc<std::sync::Mutex<Vec<BatchEvent>>>);
+        impl BatchRuntime for CaptureRuntime {
+            fn emit(&self, event: BatchEvent) {
+                self.0.lock().unwrap().push(event);
+            }
+            fn is_cancelled(&self) -> bool {
+                false
+            }
+        }
+
+        let mut params = batch_params(BatchProvider::Deepgram, &format!("http://{address}/v1"));
+        params.file_path = source.path().to_string_lossy().into_owned();
+        let output = run_batch(Arc::new(CaptureRuntime(emitted.clone())), params)
+            .await
+            .unwrap();
+        server.abort();
+
+        let mic_alt = &output.response.results.channels[0].alternatives[0];
+        let mic_words: Vec<&str> = mic_alt.words.iter().map(|w| w.word.as_str()).collect();
+        assert_eq!(mic_words, vec!["sounds", "good", "yeah"]);
+        assert_eq!(mic_alt.transcript, "Sounds good. Yeah.");
+
+        let remote_alt = &output.response.results.channels[1].alternatives[0];
+        let remote_words: Vec<&str> = remote_alt.words.iter().map(|w| w.word.as_str()).collect();
+        assert_eq!(remote_words, vec!["let's", "ship", "friday", "yeah"]);
+
+        let emitted_response = emitted
+            .lock()
+            .unwrap()
+            .iter()
+            .find_map(|event| match event {
+                BatchEvent::BatchResponse { response, .. } => Some(response.clone()),
+                _ => None,
+            })
+            .expect("BatchResponse event must be emitted");
+        assert_eq!(emitted_response, output.response);
     }
 }

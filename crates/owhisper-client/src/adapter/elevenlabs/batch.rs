@@ -8,6 +8,7 @@ use owhisper_interface::batch::{
 use serde::Deserialize;
 
 use super::{ElevenLabsAdapter, ElevenLabsWord};
+use crate::adapter::parsing::parse_speaker_id;
 use crate::adapter::{BatchFuture, BatchSttAdapter, ClientWithMiddleware, MIXED_CAPTURE_CHANNEL};
 use crate::error::Error;
 
@@ -120,7 +121,8 @@ impl ElevenLabsAdapter {
         let default = crate::providers::Provider::ElevenLabs.default_batch_model();
         match model {
             Some(m) if crate::providers::is_meta_model(m) => default,
-            Some("scribe_v2" | "scribe_v2_realtime") => default,
+            Some("scribe_v2" | "scribe_v2_realtime") => "scribe_v2",
+            Some("scribe_v3" | "scribe_v3_live") => "scribe_v3",
             Some(m) => m,
             None => default,
         }
@@ -130,16 +132,15 @@ impl ElevenLabsAdapter {
         let words: Vec<BatchWord> = response
             .words
             .iter()
-            .filter(|w| w.word_type.as_deref() == Some("word"))
+            .filter(|w| {
+                w.word_type.as_deref().is_none_or(|t| t == "word") && !w.text.trim().is_empty()
+            })
             .map(|w| {
-                let speaker = w
-                    .speaker_id
-                    .as_ref()
-                    .and_then(|s| s.trim_start_matches("speaker_").parse::<usize>().ok());
+                let speaker = w.speaker_id.as_deref().and_then(parse_speaker_id);
                 BatchWord {
                     word: w.text.clone(),
-                    start: w.start,
-                    end: w.end,
+                    start: w.start.unwrap_or(0.0),
+                    end: w.end.unwrap_or(0.0),
                     confidence: 1.0,
                     channel: MIXED_CAPTURE_CHANNEL,
                     speaker,
@@ -195,10 +196,19 @@ mod tests {
 
     #[test]
     fn batch_realtime_model_alias_uses_batch_model() {
-        assert_eq!(
-            ElevenLabsAdapter::resolve_batch_model(Some("scribe_v2_realtime")),
-            "scribe_v2"
-        );
+        for (input, expected) in [
+            (None, "scribe_v2"),
+            (Some("scribe_v2"), "scribe_v2"),
+            (Some("scribe_v2_realtime"), "scribe_v2"),
+            (Some("scribe_v3"), "scribe_v3"),
+            (Some("scribe_v3_live"), "scribe_v3"),
+        ] {
+            assert_eq!(
+                ElevenLabsAdapter::resolve_batch_model(input),
+                expected,
+                "model: {input:?}"
+            );
+        }
     }
 
     #[test]
@@ -209,15 +219,15 @@ mod tests {
             words: vec![
                 ElevenLabsWord {
                     text: "hello".to_string(),
-                    start: 0.0,
-                    end: 0.5,
+                    start: Some(0.0),
+                    end: Some(0.5),
                     word_type: Some("word".to_string()),
                     speaker_id: Some("speaker_0".to_string()),
                 },
                 ElevenLabsWord {
                     text: "there".to_string(),
-                    start: 0.5,
-                    end: 1.0,
+                    start: Some(0.5),
+                    end: Some(1.0),
                     word_type: Some("word".to_string()),
                     speaker_id: Some("speaker_1".to_string()),
                 },

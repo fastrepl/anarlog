@@ -19,7 +19,7 @@ use crate::{
     },
     ui::{
         input::{InputEvent, TextInput},
-        theme::theme,
+        theme::{radius, theme},
     },
 };
 
@@ -400,6 +400,7 @@ impl Render for CloudView {
                             let operation = operation.clone();
                             div()
                                 .id(SharedString::from(operation.id.clone()))
+                                .rounded(radius::FULL)
                                 .border_1()
                                 .border_color(colors.border)
                                 .px_3()
@@ -494,6 +495,7 @@ impl Render for CloudView {
                     .map(|(kind, label, action)| {
                         div()
                             .id(kind)
+                            .rounded(radius::FULL)
                             .border_1()
                             .border_color(colors.border)
                             .px_3()
@@ -524,16 +526,17 @@ impl Render for CloudView {
                 .child(snapshot("remote-snapshot", format!("Published: {}", review.remote_title), review.remote_preview)))
                 .child(div().text_xs().child("Both original documents remain intact. Publishing local changes replaces the reviewed web revision; newer edits produce another conflict."))
                 .child(div().flex().gap_3()
-                    .child(div().id("keep-remote").px_3().py_2().border_1().border_color(colors.border).child("Keep web copy; retain local draft")
+                    .child(div().id("keep-remote").px_3().py_2().rounded(radius::FULL).border_1().border_color(colors.border).child("Keep web copy; retain local draft")
                     .a11y_button("Keep web copy; retain local draft")
                         .when(!busy, |view| view.cursor_pointer().on_click(cx.listener(|this, _, _, cx| this.resolve(ConflictDecision::KeepRemote, cx)))))
-                    .child(div().id("publish-local").px_3().py_2().bg(colors.accent).child("Replace reviewed web copy with local draft")
+                    .child(div().id("publish-local").px_3().py_2().rounded(radius::FULL).bg(colors.accent).child("Replace reviewed web copy with local draft")
                     .a11y_button("Replace reviewed web copy with local draft")
                         .when(!busy, |view| view.cursor_pointer().on_click(cx.listener(|this, _, _, cx| this.resolve(ConflictDecision::PublishLocal, cx))))));
         }
         if let Some(operation) = &self.dialog {
             let mut dialog = div()
                 .p_4()
+                .rounded(radius::LG)
                 .border_1()
                 .border_color(colors.border)
                 .flex()
@@ -565,6 +568,7 @@ impl Render for CloudView {
                                         .id(SharedString::from(format!("{}-{choice}", field.id)))
                                         .px_3()
                                         .py_1()
+                                        .rounded(radius::FULL)
                                         .border_1()
                                         .border_color(colors.border)
                                         .when(input.read(cx).buffer.text == choice, |view| {
@@ -607,6 +611,7 @@ impl Render for CloudView {
                                 .a11y_language(cancel.locale)
                                 .px_3()
                                 .py_2()
+                                .rounded(radius::FULL)
                                 .child(cancel.text)
                                 .when(!busy, |view| {
                                     view.cursor_pointer()
@@ -624,6 +629,7 @@ impl Render for CloudView {
                                 .a11y_language(confirm.locale)
                                 .px_3()
                                 .py_2()
+                                .rounded(radius::FULL)
                                 .bg(colors.accent)
                                 .child(confirm.text)
                                 .when(!busy, |view| {
@@ -664,7 +670,6 @@ fn selection_allows(action: &Action, selected: Option<&str>) -> bool {
             matches!(selected, Some("invitation" | "share-invitation"))
         }
         Action::SetMemberRole | Action::TransferOwnership => selected == Some("member"),
-        Action::ApproveDevice => selected == Some("enrollment"),
         Action::RenameDevice | Action::RemoveDevice => selected == Some("device"),
         Action::ReplaceDevice => matches!(selected, None | Some("device")),
         Action::SetShareRole => selected == Some("share-grant"),

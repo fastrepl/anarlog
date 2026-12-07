@@ -25,6 +25,10 @@ pub enum Auth {
 
 impl Auth {
     pub fn build_header(&self, api_key: &str) -> Option<(&'static str, String)> {
+        let api_key = api_key.trim();
+        if api_key.is_empty() {
+            return None;
+        }
         match self {
             Auth::Header { name, prefix } => {
                 let value = match prefix {
@@ -704,7 +708,7 @@ impl Provider {
             Self::Soniox => from_adapter(&crate::adapter::SonioxAdapter, msg),
             Self::Fireworks => from_adapter(&crate::adapter::FireworksAdapter, msg),
             Self::Gladia => from_adapter(&crate::adapter::GladiaAdapter, msg),
-            Self::ElevenLabs => from_adapter(&crate::adapter::ElevenLabsAdapter, msg),
+            Self::ElevenLabs => from_adapter(&crate::adapter::ElevenLabsAdapter::default(), msg),
             Self::DashScope => from_adapter(&crate::adapter::DashScopeAdapter, msg),
             Self::Mistral => from_adapter(&crate::adapter::MistralAdapter::default(), msg),
             Self::Meta => from_adapter(&crate::adapter::MetaAdapter::default(), msg),

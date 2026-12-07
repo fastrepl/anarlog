@@ -56,6 +56,7 @@ async fn record_audio(recorder: &ractor::ActorCell) {
 
 #[tokio::test]
 async fn next_recorder_runs_while_previous_listener_finalizes() {
+    let _writer_slots = crate::actors::recorder::reserve_test_writer_slots(2).await;
     let vault = tempfile::tempdir().unwrap();
     let (supervisor, supervisor_task) = Actor::spawn(None, SessionStopProbe, ()).await.unwrap();
     let mut previous_ctx = test_ctx();
@@ -222,6 +223,7 @@ enum StreamFailure {
 async fn refreshed_credentials_resume_live_transcription_after_authentication_failure() {
     use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
 
+    let _writer_slots = crate::actors::recorder::reserve_test_writer_slots(1).await;
     let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = socket.local_addr().unwrap();
     let (rejected_tx, rejected_rx) = oneshot::channel();
@@ -319,6 +321,7 @@ async fn refreshed_credentials_resume_live_transcription_after_authentication_fa
 
 #[tokio::test]
 async fn live_words_resume_after_stalled_streams_without_restarting_recorder() {
+    let _writer_slots = crate::actors::recorder::reserve_test_writer_slots(1).await;
     for failure in [
         StreamFailure::Silent,
         StreamFailure::Unfinalized,

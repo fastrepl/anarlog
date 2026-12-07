@@ -1,17 +1,19 @@
 Package: anarlog
-Version: 1.4.36
+Version: 2.0.9
 Architecture: amd64
-Installed-Size: 1141369
-Maintainer: you
+Installed-Size: 1102488
+Maintainer: Fastrepl
 Priority: optional
-Depends: libwebkit2gtk-4.1-0, libgtk-3-0, libpipewire-0.3-0, libpulse0, libasound2, libssl3, libstdc++6, ca-certificates, desktop-file-utils, xdg-utils, libayatana-appindicator3-1, libwebkit2gtk-4.1-0, libgtk-3-0
+Section: utils
+Depends: libayatana-appindicator3-1, libgtk-3-0, libpipewire-0.3-0, libpulse0, libasound2, libssl3, libstdc++6, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libx11-6, libx11-xcb1, libxcb1, libfontconfig1, libfreetype6, ca-certificates, desktop-file-utils, xdg-utils
+Recommends: libvulkan1, mesa-vulkan-drivers | vulkan-icd
 Provides: char
 Conflicts: char
 Replaces: char
-Description: Anarlog Desktop App
- (none)
-Filename: pool/desktop_v1.4.36/amd64/anarlog.deb
-Size: 341740488
-MD5sum: def2d123e0ab473bca92f1350a3ef1c3
-SHA1: 16f6778f70d46597eff7a86782ff6a72e2ce4835
-SHA256: a50c716efaec4d9184075e41683af2a082bc7e6516cc85db369a3b1e3bcc9b8f
+Description: Anarlog
+ Anarlog desktop application.
+Filename: pool/desktop_v2.0.9/amd64/anarlog.deb
+Size: 234998050
+MD5sum: f90fc76303b7e9d5a7966df3bac1d914
+SHA1: 3d75cbbbe5b7d3e5401b5060ad2c84267cd92426
+SHA256: 99723d053322a3001620e649c9785d087858a0d87b0b102986f9bae2ad1c37d8

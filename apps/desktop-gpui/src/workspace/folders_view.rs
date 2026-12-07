@@ -28,7 +28,7 @@ use crate::{
     },
     ui::{
         input::{InputEvent, TextInput},
-        theme::{Theme, theme},
+        theme::{Theme, radius, theme},
     },
 };
 
@@ -656,6 +656,7 @@ impl FoldersView {
                                     true,
                                     colors,
                                 )
+                                .rounded(radius::FULL)
                                 .aria_label(path.clone())
                                 .when(selected, |row| row.font_weight(crate::ui::theme::MEDIUM))
                                 .on_click(cx.listener({
@@ -727,6 +728,7 @@ impl FoldersView {
                                     .flex()
                                     .items_center()
                                     .justify_center()
+                                    .rounded(radius::FULL)
                                     .cursor_pointer()
                                     .hover(|style| style.bg(colors.accent))
                                     .on_click(cx.listener(|this, _, _, cx| this.open_picker(cx)))
@@ -854,6 +856,7 @@ impl FoldersView {
                                             .px_3()
                                             .py(px(10.))
                                             .line_height(px(20.))
+                                            .rounded(radius::MD)
                                             .border_1()
                                             .border_color(if instructions_focused {
                                                 colors.ring
@@ -897,6 +900,7 @@ impl FoldersView {
                 .items_center()
                 .justify_center()
                 .gap(px(6.))
+                .rounded(radius::LG)
                 .border_1()
                 .border_color(colors.border)
         };
@@ -953,6 +957,7 @@ impl FoldersView {
                                     .flex()
                                     .items_center()
                                     .justify_center()
+                                    .rounded(radius::FULL)
                                     .cursor_pointer()
                                     .hover(|style| style.bg(colors.accent))
                                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -982,6 +987,7 @@ impl FoldersView {
                             .px_3()
                             .flex()
                             .items_center()
+                            .rounded(radius::FULL)
                             .border_1()
                             .border_color(if input.focus_handle(cx).is_focused(window) {
                                 colors.ring

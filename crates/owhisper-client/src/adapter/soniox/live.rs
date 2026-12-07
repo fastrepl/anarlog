@@ -3,7 +3,7 @@ use owhisper_interface::ListenParams;
 use owhisper_interface::stream::{Alternatives, Channel, Metadata, StreamResponse};
 use serde::Serialize;
 
-use super::{SonioxAdapter, words};
+use super::{SonioxAdapter, language, words};
 use crate::adapter::RealtimeSttAdapter;
 use crate::adapter::parsing::{WordBuilder, calculate_time_span, ms_to_secs_opt};
 
@@ -67,11 +67,9 @@ impl RealtimeSttAdapter for SonioxAdapter {
             })
         };
 
-        let language_hints: Vec<String> = params
-            .languages
-            .iter()
-            .map(|lang| lang.iso639().code().to_string())
-            .collect();
+        let language_hints = language::language_hints(&params.languages);
+        // A second spoken language Soniox can't hint still rules out restricting it to the first.
+        let language_hints_strict = language_hints.len() == 1 && params.languages.len() == 1;
 
         // The realtime API has no speaker-count fields; declaring exactly one speaker
         // makes diarization pointless, so that is how a single-speaker stream opts out.
@@ -83,7 +81,7 @@ impl RealtimeSttAdapter for SonioxAdapter {
             audio_format: "pcm_s16le",
             num_channels: channels,
             sample_rate: params.sample_rate,
-            language_hints_strict: language_hints.len() == 1,
+            language_hints_strict,
             language_hints,
             enable_endpoint_detection: false,
             enable_speaker_diarization: !single_speaker,
@@ -393,6 +391,35 @@ mod tests {
                 || !json["language_hints_strict"].as_bool().unwrap_or(false),
             "Empty languages should not have language_hints_strict=true"
         );
+    }
+
+    #[test]
+    fn initial_message_hints_only_languages_soniox_knows() {
+        let adapter = SonioxAdapter;
+
+        for (languages, expected_hints, expected_strict) in [
+            (vec!["en-US"], vec!["en"], Some(true)),
+            (vec!["ko-KR", "is", "en-US"], vec!["ko", "en"], None),
+            (vec!["en", "is"], vec!["en"], None),
+        ] {
+            let params = owhisper_interface::ListenParams {
+                languages: languages.iter().map(|code| code.parse().unwrap()).collect(),
+                ..Default::default()
+            };
+
+            let json = extract_initial_message_json(&adapter, &params);
+
+            assert_eq!(json["language_hints"], serde_json::json!(expected_hints));
+            assert_eq!(json["language_hints_strict"].as_bool(), expected_strict);
+        }
+
+        let params = owhisper_interface::ListenParams {
+            languages: vec!["is".parse().unwrap(), "nb".parse().unwrap()],
+            ..Default::default()
+        };
+        let json = extract_initial_message_json(&adapter, &params);
+        assert!(json.get("language_hints").is_none());
+        assert!(json.get("language_hints_strict").is_none());
     }
 
     #[test]

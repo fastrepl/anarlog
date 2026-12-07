@@ -73,6 +73,7 @@ pub enum Write {
     TogglePin(Kind, String),
     Reorder(Vec<(Kind, String)>),
     Delete(Kind, String),
+    SetSelfHuman(Option<String>),
     Avatar(Kind, String, Option<String>),
     Merge {
         selected: String,
@@ -174,6 +175,15 @@ async fn run(conn: &mut SqliteConnection, write: Write, now: &str) -> Result<()>
             db::soft_delete_contact(conn, kind.table(), &id, now)
                 .await
                 .map_err(failure)?;
+            if kind == Kind::Human {
+                crate::meeting::speaker::clear_self_human_id_if_matches(conn, &id).await?;
+            }
+        }
+        Write::SetSelfHuman(Some(id)) => {
+            crate::meeting::speaker::set_self_human_id(conn, &id, now).await?;
+        }
+        Write::SetSelfHuman(None) => {
+            crate::meeting::speaker::clear_self_human_id(conn).await?;
         }
         Write::Avatar(kind, id, avatar) => {
             db::update_contact_avatar(conn, kind.table(), avatar.as_deref(), &id, now)
@@ -350,6 +360,8 @@ async fn merge(
     db::soft_delete_contact(conn, "humans", duplicate_id, now)
         .await
         .map_err(failure)?;
+    crate::meeting::speaker::remap_self_human_id_if_matches(conn, duplicate_id, primary_id, now)
+        .await?;
     Ok(())
 }
 
@@ -415,6 +427,26 @@ async fn reassign_speakers(
             .map_err(failure)?;
         }
     }
+    let transcript_metadata: Vec<(String, String)> = sqlx::query_as(
+        "SELECT id, metadata_json FROM transcripts WHERE instr(metadata_json, ?) > 0",
+    )
+    .bind(duplicate)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(failure)?;
+    for (id, json) in transcript_metadata {
+        if let Some(updated) =
+            crate::meeting::speaker::remap_metadata_self_human_id(&json, duplicate, primary)?
+        {
+            sqlx::query("UPDATE transcripts SET metadata_json = ?, updated_at = ? WHERE id = ?")
+                .bind(updated)
+                .bind(now)
+                .bind(id)
+                .execute(&mut *conn)
+                .await
+                .map_err(failure)?;
+        }
+    }
     let sessions: Vec<(String, String)> =
         sqlx::query_as("SELECT id, metadata_json FROM sessions WHERE instr(metadata_json, ?) > 0")
             .bind(duplicate)
@@ -425,25 +457,37 @@ async fn reassign_speakers(
         let Ok(mut metadata) = serde_json::from_str::<Value>(&json) else {
             continue;
         };
-        let Some(intervals) = metadata
+        let mut changed = false;
+        if let Some(object) = metadata.as_object_mut()
+            && object
+                .get(crate::meeting::speaker::SELF_HUMAN_ID_SETTING_KEY)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                == Some(duplicate)
+        {
+            object.insert(
+                crate::meeting::speaker::SELF_HUMAN_ID_SETTING_KEY.to_owned(),
+                Value::String(primary.to_owned()),
+            );
+            changed = true;
+        }
+        if let Some(intervals) = metadata
             .pointer_mut("/speaker_context/intervals")
             .and_then(Value::as_array_mut)
-        else {
-            continue;
-        };
-        let mut changed = false;
-        for participant in intervals
-            .iter_mut()
-            .filter_map(|interval| interval.get_mut("participants")?.as_array_mut())
-            .flatten()
         {
-            changed |= reassign(participant, primary, duplicate);
-            if !primary_name.trim().is_empty()
-                && participant.get("human_id").and_then(Value::as_str) == Some(primary)
-                && participant.get("name").and_then(Value::as_str) != Some(primary_name)
+            for participant in intervals
+                .iter_mut()
+                .filter_map(|interval| interval.get_mut("participants")?.as_array_mut())
+                .flatten()
             {
-                participant["name"] = Value::String(primary_name.to_owned());
-                changed = true;
+                changed |= reassign(participant, primary, duplicate);
+                if !primary_name.trim().is_empty()
+                    && participant.get("human_id").and_then(Value::as_str) == Some(primary)
+                    && participant.get("name").and_then(Value::as_str) != Some(primary_name)
+                {
+                    participant["name"] = Value::String(primary_name.to_owned());
+                    changed = true;
+                }
             }
         }
         if changed {
@@ -641,6 +685,97 @@ mod tests {
                 sql(&runtime, "SELECT (SELECT pin_order FROM humans) || (SELECT pin_order FROM organizations) AS value").await,
                 "01"
             );
+            runtime.shutdown().await.unwrap();
+        });
+    }
+
+    #[test]
+    fn setting_switching_clearing_deleting_and_merging_self_human_keeps_setting_consistent() {
+        block_on(async {
+            let (_directory, runtime) = start().await;
+            runtime
+                .submit(|services| async move {
+                    sqlx::raw_sql(
+                        "INSERT INTO humans (id, owner_user_id, name) VALUES
+                           ('a', 'owner', 'Alice'),
+                           ('b', 'owner', 'Bob'),
+                           ('c', 'owner', 'Carol');",
+                    )
+                    .execute(services.db.pool())
+                    .await
+                    .map_err(failure)
+                    .map(|_| ())
+                })
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+
+            let self_setting = || {
+                sql(
+                    &runtime,
+                    "SELECT value_json AS value FROM app_settings WHERE id = 'self_human_id'",
+                )
+            };
+
+            apply(&runtime, Write::SetSelfHuman(Some("a".into()))).await;
+            assert_eq!(self_setting().await, r#""a""#);
+
+            apply(&runtime, Write::SetSelfHuman(Some("b".into()))).await;
+            assert_eq!(self_setting().await, r#""b""#);
+
+            apply(&runtime, Write::SetSelfHuman(None)).await;
+            assert_eq!(self_setting().await, Value::Null);
+
+            // Deleting the marked contact clears self_human_id in the same transaction.
+            apply(&runtime, Write::SetSelfHuman(Some("a".into()))).await;
+            apply(&runtime, Write::Delete(Kind::Human, "a".into())).await;
+            assert_eq!(self_setting().await, Value::Null);
+
+            // Merging the marked duplicate into a surviving contact remaps self_human_id,
+            // plus per-transcript and session self_human_id metadata even without speaker_context intervals.
+            runtime
+                .submit(|services| async move {
+                    sqlx::raw_sql(
+                        "INSERT INTO sessions (id, metadata_json) VALUES ('s-meta', '{\"self_human_id\":\"b\"}');
+                         INSERT INTO transcripts (id, session_id, metadata_json) VALUES ('t-meta', 's-meta', '{\"self_human_id\":\"b\"}');",
+                    )
+                    .execute(services.db.pool())
+                    .await
+                    .map_err(failure)
+                    .map(|_| ())
+                })
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+            apply(&runtime, Write::SetSelfHuman(Some("b".into()))).await;
+            apply(
+                &runtime,
+                Write::Merge {
+                    selected: "c".into(),
+                    duplicate: "b".into(),
+                },
+            )
+            .await;
+            assert_eq!(self_setting().await, r#""c""#);
+            assert_eq!(
+                sql(
+                    &runtime,
+                    "SELECT json_extract(metadata_json, '$.self_human_id') AS value FROM transcripts WHERE id = 't-meta'",
+                )
+                .await,
+                "c"
+            );
+            assert_eq!(
+                sql(
+                    &runtime,
+                    "SELECT json_extract(metadata_json, '$.self_human_id') AS value FROM sessions WHERE id = 's-meta'",
+                )
+                .await,
+                "c"
+            );
+
             runtime.shutdown().await.unwrap();
         });
     }

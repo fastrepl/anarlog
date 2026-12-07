@@ -14,7 +14,16 @@ import { captureOperationalError } from "@/lib/error-reporting";
 import { nowIso } from "@/lib/ids";
 import { queryClient } from "@/lib/query-client";
 import { showToast } from "@/lib/toast";
+import {
+  AiConsentRequiredError,
+  hasAiRecipientConsent,
+} from "@/settings/ai-consent-model";
 import { readPreferences } from "@/settings/preferences";
+import {
+  assertAiDataSharingConsent,
+  getPrivacyPreferences,
+  subscribePrivacyPreferences,
+} from "@/settings/privacy-store";
 import { resolveProvider } from "@/settings/providers";
 import { isSubscriptionProvider } from "@/settings/providers-model";
 
@@ -64,6 +73,16 @@ async function runSummary(
     [sessionId],
   );
   if (!session) throw new Error("This note no longer exists.");
+  if (automatic) {
+    const [audioPolicy] = await execute<{ skip_auto_summary: number }>(
+      `SELECT COALESCE(json_extract(metadata_json, '$.skip_auto_summary'), 0) AS skip_auto_summary
+       FROM session_attachments
+       WHERE session_id = ? AND source_type = 'session_audio' AND source_id = 'primary' AND deleted_at IS NULL
+       LIMIT 1`,
+      [sessionId],
+    );
+    if (audioPolicy?.skip_auto_summary === 1) return;
+  }
   const existing = await execute<{
     id: string;
     updated_at: string;
@@ -143,8 +162,30 @@ async function runSummary(
     source: string,
     task: "enhance" | "title",
   ) {
+    const recipient = await assertAiDataSharingConsent("llm", provider);
     const request = summaryRequest(provider, system, source, env.apiUrl, task);
     const controller = new AbortController();
+    let revoked = false;
+    const abortIfRevoked = () => {
+      if (
+        !hasAiRecipientConsent(
+          getPrivacyPreferences().aiConsentedRecipients,
+          recipient.key,
+        )
+      ) {
+        revoked = true;
+        if (!controller.signal.aborted) {
+          controller.abort(new AiConsentRequiredError(recipient));
+        }
+        return true;
+      }
+      return false;
+    };
+    const unsubscribePrivacy = subscribePrivacyPreferences(abortIfRevoked);
+    if (abortIfRevoked()) {
+      unsubscribePrivacy();
+      throw new AiConsentRequiredError(recipient);
+    }
     const timeout = setTimeout(() => controller.abort(), 120_000);
     try {
       const response = await fetch(request.url, {
@@ -154,6 +195,10 @@ async function runSummary(
         headers: request.headers,
         body: JSON.stringify(request.body),
       });
+      if (revoked) {
+        await response.body?.cancel().catch(() => {});
+        throw new AiConsentRequiredError(recipient);
+      }
       if (!response.ok) {
         await response.body?.cancel();
         throw new Error(
@@ -168,16 +213,23 @@ async function runSummary(
                 : `The summary provider could not complete the request (${response.status}).`,
         );
       }
-      return provider.provider === "chatgpt"
-        ? await readChatgptSummary(response)
-        : readSummaryText(
-            provider.provider,
-            JSON.parse(
-              await readBoundedTranscriptionResponse(response, 1024 * 1024),
-            ),
-          );
+      const result =
+        provider.provider === "chatgpt"
+          ? await readChatgptSummary(response)
+          : readSummaryText(
+              provider.provider,
+              JSON.parse(
+                await readBoundedTranscriptionResponse(response, 1024 * 1024),
+              ),
+            );
+      if (revoked) throw new AiConsentRequiredError(recipient);
+      return result;
+    } catch (error) {
+      if (revoked) throw new AiConsentRequiredError(recipient);
+      throw error;
     } finally {
       clearTimeout(timeout);
+      unsubscribePrivacy();
     }
   }
   const summary = await generate(
@@ -292,7 +344,11 @@ export function summarizeSession(
     },
     retry: false,
     onError: (error) => {
-      if (error instanceof SummarySkippedError) return;
+      if (
+        error instanceof SummarySkippedError ||
+        error instanceof AiConsentRequiredError
+      )
+        return;
       captureOperationalError(error, { operation: "session_summary" });
     },
   });
@@ -305,9 +361,10 @@ export function summarizeSession(
 
 export function generateSummaryAfterTranscription(sessionId: string): void {
   // Summary failures are visible in the note; they must never fail audio persistence.
-  void summarizeSession(sessionId, { automatic: true }).catch((error) =>
-    notifySummarySkipped(sessionId, error),
-  );
+  void summarizeSession(sessionId, { automatic: true }).catch((error) => {
+    if (error instanceof AiConsentRequiredError) return;
+    notifySummarySkipped(sessionId, error);
+  });
 }
 
 export function summaryRecoveryOptions(sessionId: string, enabled = true) {
@@ -326,6 +383,7 @@ export function summaryRecoveryOptions(sessionId: string, enabled = true) {
            SELECT 1 FROM session_attachments WHERE session_id = ?
              AND source_type = 'session_audio' AND deleted_at IS NULL
              AND json_extract(metadata_json, '$.transcript_status') = 'complete'
+             AND COALESCE(json_extract(metadata_json, '$.skip_auto_summary'), 0) <> 1
          )`,
         [
           `${PENDING_SUMMARY_PREFIX}${sessionId}`,
@@ -334,7 +392,14 @@ export function summaryRecoveryOptions(sessionId: string, enabled = true) {
           sessionId,
         ],
       );
-      if (jobs.length) await summarizeSession(sessionId, { automatic: true });
+      if (jobs.length) {
+        await summarizeSession(sessionId, { automatic: true }).catch(
+          (error) => {
+            if (error instanceof AiConsentRequiredError) return;
+            throw error;
+          },
+        );
+      }
       return null;
     },
     retry: false,
@@ -350,6 +415,7 @@ export function useSessionSummaryState(sessionId: string) {
     select: (mutation) => ({
       status: mutation.state.status,
       error: mutation.state.error,
+      submittedAt: mutation.state.submittedAt,
     }),
   });
   return states.at(-1);

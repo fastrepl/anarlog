@@ -225,6 +225,7 @@ mod tests {
         Mock::given(method("POST"))
             .and(path("/stt/listen"))
             .and(header("x-device-fingerprint", "dev-fp-1"))
+            .and(header("user-agent", "Anarlog"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
                 "metadata": {},
                 "results": { "channels": [] }
@@ -245,6 +246,7 @@ mod tests {
 
         Mock::given(method("POST"))
             .and(path("/v1/listen"))
+            .and(header("user-agent", "Anarlog"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
                 "metadata": {},
                 "results": { "channels": [] }
@@ -384,5 +386,69 @@ mod tests {
             .transcribe_file(anlg_data::english_1::AUDIO_PATH)
             .await
             .expect("same-origin proxy redirect should succeed");
+    }
+
+    #[tokio::test]
+    async fn keyless_deepgram_batch_upload_omits_authorization_header() {
+        use wiremock::matchers::{header, header_exists, method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        let ok_body = serde_json::json!({
+            "metadata": {},
+            "results": { "channels": [] }
+        });
+        Mock::given(method("POST"))
+            .and(path("/v1/listen"))
+            .and(header("authorization", "Token dg-secret"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(ok_body.clone()))
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/v1/listen"))
+            .and(header_exists("authorization"))
+            .respond_with(ResponseTemplate::new(401))
+            .with_priority(2)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/v1/listen"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(ok_body))
+            .with_priority(3)
+            .mount(&server)
+            .await;
+
+        for blank_key in ["", "   "] {
+            let client = BatchClient::<DeepgramAdapter>::builder()
+                .api_base(format!("{}/v1", server.uri()))
+                .api_key(blank_key)
+                .build();
+            client
+                .transcribe_file(anlg_data::english_1::AUDIO_PATH)
+                .await
+                .expect("anonymous gateway should accept keyless batch upload");
+        }
+
+        let keyed_client = BatchClient::<DeepgramAdapter>::builder()
+            .api_base(format!("{}/v1", server.uri()))
+            .api_key("dg-secret")
+            .build();
+        keyed_client
+            .transcribe_file(anlg_data::english_1::AUDIO_PATH)
+            .await
+            .expect("keyed batch upload should send Token authorization");
+
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(requests.len(), 3);
+        assert!(!requests[0].headers.contains_key("authorization"));
+        assert!(!requests[1].headers.contains_key("authorization"));
+        assert_eq!(
+            requests[2]
+                .headers
+                .get("authorization")
+                .and_then(|value| value.to_str().ok()),
+            Some("Token dg-secret")
+        );
     }
 }

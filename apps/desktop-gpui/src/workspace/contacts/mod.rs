@@ -34,7 +34,7 @@ use person::PersonPage;
 
 use super::sidebar::{floating_panel, floating_panel_body};
 use crate::ui::a11y::Accessible;
-use crate::ui::theme::{Theme, theme};
+use crate::ui::theme::{Theme, radius, theme};
 
 pub enum ContactsEvent {
     Back,
@@ -128,6 +128,7 @@ pub(super) fn menu_trigger(
         .id(id.clone())
         .group(id.clone())
         .size(px(28.))
+        .rounded(radius::FULL)
         .flex_shrink_0()
         .flex()
         .items_center()
@@ -199,7 +200,8 @@ pub(super) fn radio_item(
         .relative()
         .py(px(6.))
         .pl(px(32.))
-        .pr_2()
+        .pr_3()
+        .rounded(radius::FULL)
         .flex()
         .items_center()
         .text_color(colors.popover_foreground)
@@ -214,7 +216,12 @@ pub(super) fn radio_item(
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(div().size(px(8.)).bg(colors.popover_foreground)),
+                    .child(
+                        div()
+                            .size(px(8.))
+                            .rounded(radius::FULL)
+                            .bg(colors.popover_foreground),
+                    ),
             )
         })
         .child(label);
@@ -355,6 +362,10 @@ impl Contacts {
 
     fn toggle_pin(&mut self, kind: Kind, id: SharedString, cx: &mut Context<Self>) {
         self.write(Write::TogglePin(kind, id.to_string()), cx);
+    }
+
+    fn set_self_human(&mut self, id: Option<SharedString>, cx: &mut Context<Self>) {
+        self.write(Write::SetSelfHuman(id.map(|id| id.to_string())), cx);
     }
 
     fn delete(&mut self, kind: Kind, id: SharedString, cx: &mut Context<Self>) {
@@ -634,6 +645,7 @@ impl Contacts {
     fn header(
         &self,
         title: SharedString,
+        badge: Option<AnyElement>,
         compact: impl IntoElement,
         read_only: bool,
         pinned: bool,
@@ -666,9 +678,10 @@ impl Contacts {
                             .truncate()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .child(title),
-                    ),
+                    )
+                    .children(badge),
             )
-            .when(!read_only, |view| {
+            .when(actions.is_some() || !read_only, |view| {
                 view.child(
                     div()
                         .flex_shrink_0()
@@ -676,38 +689,41 @@ impl Contacts {
                         .items_center()
                         .gap_1()
                         .children(actions)
-                        .child(
-                            div()
-                                .relative()
-                                .child({
-                                    let options = crate::i18n::t_resolved("Contact options", cx);
-                                    menu_trigger(
-                                        "contact-options",
-                                        "workspace/MoreHorizontalIcon.svg",
-                                        16.,
-                                        self.menu,
-                                        colors,
-                                    )
-                                    .a11y_button(options.text)
-                                    .a11y_language(options.locale)
-                                    .aria_expanded(self.menu)
-                                    .on_click(cx.listener(
-                                        |this, event, _, cx| {
-                                            if !this.menu_dismissal.closed_by(event) {
-                                                this.menu = !this.menu;
-                                            }
-                                            cx.notify();
-                                        },
-                                    ))
-                                })
-                                .when(self.menu, |view| {
-                                    view.child(dropdown(
-                                        true,
-                                        32.,
-                                        self.options_menu(pinned, avatar, colors, cx),
-                                    ))
-                                }),
-                        ),
+                        .when(!read_only, |view| {
+                            view.child(
+                                div()
+                                    .relative()
+                                    .child({
+                                        let options =
+                                            crate::i18n::t_resolved("Contact options", cx);
+                                        menu_trigger(
+                                            "contact-options",
+                                            "workspace/MoreHorizontalIcon.svg",
+                                            16.,
+                                            self.menu,
+                                            colors,
+                                        )
+                                        .a11y_button(options.text)
+                                        .a11y_language(options.locale)
+                                        .aria_expanded(self.menu)
+                                        .on_click(
+                                            cx.listener(|this, event, _, cx| {
+                                                if !this.menu_dismissal.closed_by(event) {
+                                                    this.menu = !this.menu;
+                                                }
+                                                cx.notify();
+                                            }),
+                                        )
+                                    })
+                                    .when(self.menu, |view| {
+                                        view.child(dropdown(
+                                            true,
+                                            32.,
+                                            self.options_menu(pinned, avatar, colors, cx),
+                                        ))
+                                    }),
+                            )
+                        }),
                 )
             })
     }
@@ -739,7 +755,8 @@ impl Contacts {
                 .a11y_language(resolved.locale)
                 .group(id)
                 .h(px(32.))
-                .px_2()
+                .px_3()
+                .rounded(radius::FULL)
                 .flex()
                 .items_center()
                 .gap_2()
@@ -766,7 +783,8 @@ impl Contacts {
                 )
                 .child(resolved.text)
         };
-        let (pin_id, remove_id, delete_id) = (id.clone(), id.clone(), id);
+        let is_self = kind == Kind::Human && self.data.is_self(&id);
+        let (pin_id, self_id, remove_id, delete_id) = (id.clone(), id.clone(), id.clone(), id);
         floating_panel(192., colors)
             .id("contact-options-menu")
             .occlude()
@@ -793,6 +811,26 @@ impl Contacts {
                             this.toggle_pin(kind, pin_id.clone(), cx);
                         })),
                     )
+                    .when(kind == Kind::Human, |menu| {
+                        menu.child(
+                            item(
+                                "contact-menu-this-is-me",
+                                if is_self {
+                                    "product/CheckIcon.svg"
+                                } else {
+                                    "product/UserIcon.svg"
+                                },
+                                if is_self { "Not me" } else { "This is me" },
+                                false,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    this.menu = false;
+                                    this.set_self_human((!is_self).then(|| self_id.clone()), cx);
+                                },
+                            )),
+                        )
+                    })
                     .when(avatar, |menu| {
                         menu.child(
                             item(
@@ -842,6 +880,7 @@ impl Contacts {
                 div()
                     .absolute()
                     .inset_0()
+                    .rounded(radius::FULL)
                     .flex()
                     .items_center()
                     .justify_center()
@@ -1288,6 +1327,130 @@ mod tests {
                 Page::Person(page) if page.id.as_ref() == "p2" && page.notes.is_some()
             ));
         });
+        drop(view);
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn contacts_this_is_me_button_sets_switches_clears_and_updates_on_delete(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use futures::executor::block_on;
+
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        block_on(
+            runtime
+                .submit(|services| async move {
+                    sqlx::raw_sql(
+                        "INSERT INTO humans (id, name) VALUES
+                           ('p1', 'Alice'),
+                           ('p2', 'Bob');",
+                    )
+                    .execute(services.db.pool())
+                    .await
+                    .map_err(|error| {
+                        desktop_runtime::ServiceError::Failed(error.to_string().into())
+                    })
+                    .map(|_| ())
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+
+        let (view, cx) = cx.add_window_view(|_, cx| {
+            let mut view = Contacts::new(runtime.clone(), cx);
+            view.activate(cx);
+            view
+        });
+        cx.simulate_resize(gpui::size(px(640.), px(480.)));
+
+        let settle = |cx: &mut gpui::VisualTestContext,
+                      done: &dyn Fn(&mut gpui::VisualTestContext) -> bool| {
+            for _ in 0..400 {
+                cx.update(|window, cx| window.draw(cx).clear(cx));
+                cx.run_until_parked();
+                if done(cx) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            panic!("contacts state did not settle");
+        };
+
+        settle(cx, &|cx| {
+            view.read_with(cx, |contacts, _| contacts.data.humans.len() == 2)
+        });
+        view.update(cx, |contacts, cx| {
+            contacts.select(Some(Selection::Person("p1".into())), cx);
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("contact-self-badge").is_none());
+
+        // Click "This is me" on Alice.
+        let button = cx
+            .debug_bounds("contact-this-is-me")
+            .expect("This is me button should be mounted");
+        cx.simulate_click(button.center(), gpui::Modifiers::none());
+        settle(cx, &|cx| {
+            view.read_with(cx, |contacts, _| {
+                contacts.data.self_human_id.as_deref() == Some("p1")
+            })
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("contact-self-badge").is_some());
+
+        // Switch to Bob and mark Bob as "This is me".
+        view.update(cx, |contacts, cx| {
+            contacts.select(Some(Selection::Person("p2".into())), cx);
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("contact-self-badge").is_none());
+        let button = cx.debug_bounds("contact-this-is-me").unwrap();
+        cx.simulate_click(button.center(), gpui::Modifiers::none());
+        settle(cx, &|cx| {
+            view.read_with(cx, |contacts, _| {
+                contacts.data.self_human_id.as_deref() == Some("p2")
+            })
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("contact-self-badge").is_some());
+
+        // Click "Not me" on Bob to clear self_human_id.
+        let button = cx.debug_bounds("contact-this-is-me").unwrap();
+        cx.simulate_click(button.center(), gpui::Modifiers::none());
+        settle(cx, &|cx| {
+            view.read_with(cx, |contacts, _| contacts.data.self_human_id.is_none())
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("contact-self-badge").is_none());
+
+        // Mark Bob again and delete Bob: self_human_id clears automatically.
+        let button = cx.debug_bounds("contact-this-is-me").unwrap();
+        cx.simulate_click(button.center(), gpui::Modifiers::none());
+        settle(cx, &|cx| {
+            view.read_with(cx, |contacts, _| {
+                contacts.data.self_human_id.as_deref() == Some("p2")
+            })
+        });
+        view.update(cx, |contacts, cx| {
+            contacts.delete(Kind::Human, "p2".into(), cx);
+        });
+        settle(cx, &|cx| {
+            view.read_with(cx, |contacts, _| {
+                contacts.data.humans.len() == 1 && contacts.data.self_human_id.is_none()
+            })
+        });
+
         drop(view);
         block_on(runtime.shutdown()).unwrap();
     }

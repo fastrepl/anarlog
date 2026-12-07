@@ -140,8 +140,10 @@ fn setup_pulseaudio(stop_rx: &mpsc::Receiver<()>) -> Option<PulseAudioHandles> {
         return None;
     }
 
+    let start = std::time::Instant::now();
     loop {
-        match context.borrow().get_state() {
+        let state = context.borrow().get_state();
+        match state {
             libpulse_binding::context::State::Ready => {
                 tracing::info!("PulseAudio context ready");
                 break;
@@ -150,11 +152,24 @@ fn setup_pulseaudio(stop_rx: &mpsc::Receiver<()>) -> Option<PulseAudioHandles> {
             | libpulse_binding::context::State::Terminated => {
                 tracing::warn!("PulseAudio context failed");
                 mainloop.borrow_mut().unlock();
+                cleanup_pulseaudio(mainloop, context);
                 return None;
             }
             _ => {
                 mainloop.borrow_mut().unlock();
-                std::thread::sleep(std::time::Duration::from_millis(50));
+                let remaining = std::time::Duration::from_secs(2).saturating_sub(start.elapsed());
+                if remaining.is_zero() {
+                    tracing::warn!("PulseAudio context did not become ready in time");
+                    cleanup_pulseaudio(mainloop, context);
+                    return None;
+                }
+                match stop_rx.recv_timeout(remaining.min(std::time::Duration::from_millis(50))) {
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+                        cleanup_pulseaudio(mainloop, context);
+                        return None;
+                    }
+                }
                 mainloop.borrow_mut().lock();
             }
         }
@@ -165,9 +180,11 @@ fn setup_pulseaudio(stop_rx: &mpsc::Receiver<()>) -> Option<PulseAudioHandles> {
 
 fn cleanup_pulseaudio(mainloop: Rc<RefCell<Mainloop>>, context: Rc<RefCell<Context>>) {
     mainloop.borrow_mut().lock();
+    context.borrow_mut().set_subscribe_callback(None);
     context.borrow_mut().disconnect();
     mainloop.borrow_mut().unlock();
     mainloop.borrow_mut().stop();
+    drop(context);
 }
 
 fn refresh_default_devices(

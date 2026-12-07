@@ -531,10 +531,75 @@ impl MobileDbBridge {
         Ok(key.public_key())
     }
 
+    pub fn generate_e2ee_device_enrollment_approver(&self) -> Result<String, BridgeError> {
+        self.with_state(|_| Ok(()))?;
+        let approver = anlg_e2ee::DeviceEnrollmentApprover::generate().map_err(cloudsync_error)?;
+        Ok(approver.expose_code().to_string())
+    }
+
+    pub fn inspect_e2ee_device_enrollment_approver(
+        &self,
+        approver_key_code: String,
+    ) -> Result<String, BridgeError> {
+        self.with_state(|_| Ok(()))?;
+        let approver = anlg_e2ee::DeviceEnrollmentApprover::parse(&approver_key_code)
+            .map_err(cloudsync_error)?;
+        Ok(approver.public_key())
+    }
+
+    pub fn generate_e2ee_device_enrollment_nonce(&self) -> Result<String, BridgeError> {
+        self.with_state(|_| Ok(()))?;
+        let nonce = anlg_e2ee::DeviceEnrollmentNonce::generate().map_err(cloudsync_error)?;
+        Ok(nonce.encode())
+    }
+
+    pub fn prepare_e2ee_device_enrollment(
+        &self,
+        key_code: String,
+        nonce: String,
+    ) -> Result<String, BridgeError> {
+        self.with_state(|_| Ok(()))?;
+        let key = anlg_e2ee::DeviceEnrollmentKey::parse(&key_code).map_err(cloudsync_error)?;
+        let nonce = anlg_e2ee::DeviceEnrollmentNonce::parse(&nonce).map_err(cloudsync_error)?;
+        serde_json::to_string(&serde_json::json!({
+            "commitment": key.commitment(&nonce),
+            "pickupToken": key.pickup_token(),
+        }))
+        .map_err(serialization_error)
+    }
+
+    pub fn derive_e2ee_device_enrollment_code(
+        &self,
+        account_user_id: String,
+        request_id: String,
+        public_key: String,
+        commitment: String,
+        approver_public_key: String,
+        requester_nonce: String,
+    ) -> Result<String, BridgeError> {
+        self.with_state(|_| Ok(()))?;
+        let account_user_id = uuid::Uuid::parse_str(account_user_id.trim())
+            .map(|value| value.to_string())
+            .map_err(cloudsync_error)?;
+        let request_id = uuid::Uuid::parse_str(request_id.trim())
+            .map(|value| value.to_string())
+            .map_err(cloudsync_error)?;
+        anlg_e2ee::device_enrollment_code(
+            &account_user_id,
+            &request_id,
+            &public_key,
+            &commitment,
+            &approver_public_key,
+            &requester_nonce,
+        )
+        .map_err(cloudsync_error)
+    }
+
     pub fn seal_e2ee_device_enrollment(
         &self,
         account_user_id: String,
         request_id: String,
+        approver_key_code: String,
         recovery_key_code: String,
         recipient_public_key: String,
     ) -> Result<String, BridgeError> {
@@ -545,15 +610,18 @@ impl MobileDbBridge {
         let request_id = uuid::Uuid::parse_str(request_id.trim())
             .map(|value| value.to_string())
             .map_err(cloudsync_error)?;
+        let approver = anlg_e2ee::DeviceEnrollmentApprover::parse(&approver_key_code)
+            .map_err(cloudsync_error)?;
         let recovery_key =
             anlg_e2ee::RecoveryKey::parse(&recovery_key_code).map_err(cloudsync_error)?;
-        let package = anlg_e2ee::seal_recovery_key_for_device(
-            &recovery_key,
-            &recipient_public_key,
-            &account_user_id,
-            &request_id,
-        )
-        .map_err(cloudsync_error)?;
+        let package = approver
+            .seal_recovery_key(
+                &recovery_key,
+                &recipient_public_key,
+                &account_user_id,
+                &request_id,
+            )
+            .map_err(cloudsync_error)?;
         serde_json::to_string(&package).map_err(serialization_error)
     }
 
@@ -562,6 +630,7 @@ impl MobileDbBridge {
         account_user_id: String,
         request_id: String,
         key_code: String,
+        approver_public_key: String,
         package_json: String,
     ) -> Result<String, BridgeError> {
         self.with_state(|_| Ok(()))?;
@@ -575,7 +644,12 @@ impl MobileDbBridge {
         let package: anlg_e2ee::DeviceEnrollmentPackage =
             serde_json::from_str(&package_json).map_err(cloudsync_error)?;
         let recovery_key = key
-            .open_recovery_key(&account_user_id, &request_id, &package)
+            .open_approved_recovery_key(
+                &account_user_id,
+                &request_id,
+                &approver_public_key,
+                &package,
+            )
             .map_err(cloudsync_error)?;
         Ok(recovery_key.expose_code().to_string())
     }
@@ -1316,7 +1390,7 @@ mod tests {
     }
 
     #[test]
-    fn device_enrollment_opens_a_recovery_key() {
+    fn device_enrollment_opens_only_the_approvers_package() {
         let (_dir, bridge) = new_bridge(None);
         let account_user_id = "2f5c055c-15d1-4704-8cb9-4caa7aa491f8";
         let request_id = "72e4b975-e6cb-4c00-a8a0-e61c55272377";
@@ -1324,36 +1398,95 @@ mod tests {
         let public_key = bridge
             .inspect_e2ee_device_enrollment_key(key_code.clone())
             .unwrap();
+        let approver = bridge.generate_e2ee_device_enrollment_approver().unwrap();
+        let approver_public_key = bridge
+            .inspect_e2ee_device_enrollment_approver(approver.clone())
+            .unwrap();
+        let other_approver_public_key = bridge
+            .inspect_e2ee_device_enrollment_approver(
+                bridge.generate_e2ee_device_enrollment_approver().unwrap(),
+            )
+            .unwrap();
         let recovery_key = anlg_e2ee::RecoveryKey::generate().unwrap();
         let package = bridge
             .seal_e2ee_device_enrollment(
                 account_user_id.to_string(),
                 request_id.to_string(),
+                approver,
                 recovery_key.expose_code().to_string(),
                 public_key,
             )
             .unwrap();
-        assert!(
-            bridge
-                .open_e2ee_device_enrollment(
-                    uuid::Uuid::new_v4().to_string(),
-                    request_id.to_string(),
-                    key_code.clone(),
-                    package.clone(),
-                )
-                .is_err()
-        );
-
-        let opened = bridge
-            .open_e2ee_device_enrollment(
-                account_user_id.to_string(),
+        let open = |account_user_id: String, approver_public_key: &str| {
+            bridge.open_e2ee_device_enrollment(
+                account_user_id,
                 request_id.to_string(),
-                key_code,
-                package,
+                key_code.clone(),
+                approver_public_key.to_string(),
+                package.clone(),
+            )
+        };
+
+        assert!(open(uuid::Uuid::new_v4().to_string(), &approver_public_key).is_err());
+        assert!(open(account_user_id.to_string(), &other_approver_public_key).is_err());
+        assert_eq!(
+            open(account_user_id.to_string(), &approver_public_key).unwrap(),
+            recovery_key.expose_code().as_str()
+        );
+    }
+
+    #[test]
+    fn device_enrollment_code_requires_the_committed_nonce() {
+        let (_dir, bridge) = new_bridge(None);
+        let account_user_id = "2f5c055c-15d1-4704-8cb9-4caa7aa491f8";
+        let request_id = "72e4b975-e6cb-4c00-a8a0-e61c55272377";
+        let key_code = bridge.generate_e2ee_device_enrollment_key().unwrap();
+        let public_key = bridge
+            .inspect_e2ee_device_enrollment_key(key_code.clone())
+            .unwrap();
+        let requester_nonce = bridge.generate_e2ee_device_enrollment_nonce().unwrap();
+        let approver_public_key = bridge
+            .inspect_e2ee_device_enrollment_approver(
+                bridge.generate_e2ee_device_enrollment_approver().unwrap(),
             )
             .unwrap();
+        let request: serde_json::Value = serde_json::from_str(
+            &bridge
+                .prepare_e2ee_device_enrollment(key_code.clone(), requester_nonce.clone())
+                .unwrap(),
+        )
+        .unwrap();
+        let commitment = request["commitment"].as_str().unwrap().to_string();
+        assert_eq!(
+            request["pickupToken"],
+            anlg_e2ee::DeviceEnrollmentKey::parse(&key_code)
+                .unwrap()
+                .pickup_token()
+        );
+        let code = |nonce: &str| {
+            bridge.derive_e2ee_device_enrollment_code(
+                account_user_id.to_string(),
+                request_id.to_string(),
+                public_key.clone(),
+                commitment.clone(),
+                approver_public_key.clone(),
+                nonce.to_string(),
+            )
+        };
 
-        assert_eq!(opened, recovery_key.expose_code().as_str());
+        assert_eq!(
+            code(&requester_nonce).unwrap(),
+            anlg_e2ee::device_enrollment_code(
+                account_user_id,
+                request_id,
+                &public_key,
+                &commitment,
+                &approver_public_key,
+                &requester_nonce,
+            )
+            .unwrap()
+        );
+        assert!(code(&bridge.generate_e2ee_device_enrollment_nonce().unwrap()).is_err());
     }
 
     #[test]

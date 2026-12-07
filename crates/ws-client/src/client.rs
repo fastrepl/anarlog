@@ -1,3 +1,4 @@
+use hyper_util::client::proxy::matcher::Matcher;
 use serde::de::DeserializeOwned;
 
 use futures_util::{
@@ -72,6 +73,7 @@ pub struct WebSocketClient {
     keep_alive: Option<KeepAliveConfig>,
     connect_policy: WebSocketConnectPolicy,
     on_retry: Option<WebSocketRetryCallback>,
+    proxy: Matcher,
     initial_response_type: Option<&'static str>,
     initial_response_field: &'static str,
     initial_response_ignored_types: &'static [&'static str],
@@ -84,6 +86,7 @@ impl WebSocketClient {
             keep_alive: None,
             connect_policy: WebSocketConnectPolicy::default(),
             on_retry: None,
+            proxy: Matcher::from_system(),
             initial_response_type: None,
             initial_response_field: "type",
             initial_response_ignored_types: &[],
@@ -124,6 +127,11 @@ impl WebSocketClient {
         self
     }
 
+    pub fn with_proxy(mut self, proxy: Matcher) -> Self {
+        self.proxy = proxy;
+        self
+    }
+
     pub async fn from_audio<T: WebSocketIO, S: Stream<Item = T::Data> + Send + Unpin + 'static>(
         &self,
         initial_message: Option<Message>,
@@ -139,6 +147,7 @@ impl WebSocketClient {
         let ws_stream = crate::retry::connect_with_retry(
             self.request.clone(),
             &self.connect_policy,
+            &self.proxy,
             self.on_retry.as_ref(),
         )
         .await?;

@@ -30,7 +30,7 @@ use crate::{
     ui::{
         a11y::Accessible,
         input::{InputEvent, TextInput},
-        theme::{MEDIUM, Theme, theme},
+        theme::{MEDIUM, Theme, radius, theme},
     },
     workspace::{contacts::facehash, resource_list as list},
 };
@@ -215,6 +215,7 @@ struct Panel {
     policy: Option<Policy>,
     policy_form: Option<PolicyForm>,
     policy_error: Option<String>,
+    domain_claim: Option<client::DomainClaim>,
     auto_join: Load<AutoJoin>,
     auto_join_error: Option<String>,
     name: Entity<TextInput>,
@@ -421,6 +422,7 @@ impl TeamsView {
             policy: None,
             policy_form: None,
             policy_error: None,
+            domain_claim: None,
             auto_join: None,
             auto_join_error: None,
             name,
@@ -1010,11 +1012,15 @@ impl TeamsView {
             return;
         }
         let id = panel.workspace.id.clone();
-        self.workspace_call(
+        let calls = self.calls.clone();
+        self.mutate(
             Busy::Domain,
-            "claim_workspace_domain",
-            json!({"p_workspace_id": id.as_ref(), "p_domain": domain}),
-            |_, (), _| {},
+            async move { client::verify_domain(&*calls, &id, &domain).await },
+            |this, claim, _| {
+                if let Some(panel) = &mut this.panel {
+                    panel.domain_claim = Some(claim);
+                }
+            },
             cx,
         );
     }
@@ -1300,9 +1306,10 @@ pub(super) fn button(
         .items_center()
         .justify_center()
         .gap_2()
+        .rounded(radius::FULL)
         .font_weight(MEDIUM)
         .text_color(foreground)
-        .when(small, |view| view.h(px(28.)).px_2().text_xs())
+        .when(small, |view| view.h(px(28.)).px_3().text_xs())
         .when(!small, |view| view.h(px(36.)).px_4().text_sm())
         .when_some(background, |view, background| view.bg(background))
         .when(variant != Variant::Ghost, |view| view.shadow_xs())
@@ -1328,6 +1335,79 @@ pub(super) fn button(
         })
 }
 
+/// The DNS TXT record that proves a claimed email domain, or that it is already verified.
+fn domain_record(claim: &client::DomainClaim, colors: &Theme, cx: &App) -> Div {
+    let note = |text: String| {
+        div()
+            .text_xs()
+            .line_height(px(20.))
+            .text_color(colors.muted_foreground)
+            .child(text)
+    };
+    if claim.verified {
+        return note(i18n::tf("{0} is verified.", &[("0", &claim.domain)], cx));
+    }
+    let row = |id: &'static str, label: &'static str, value: &Arc<str>| {
+        let copied = value.to_string();
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .w(px(48.))
+                    .flex_shrink_0()
+                    .text_xs()
+                    .text_color(colors.muted_foreground)
+                    .child(i18n::t(label, cx)),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .overflow_hidden()
+                    .px(px(6.))
+                    .py(px(2.))
+                    .rounded(radius::SM)
+                    .bg(colors.muted)
+                    .font_family(crate::ui::theme::monospace_font(cx))
+                    .text_xs()
+                    .line_height(px(16.))
+                    .whitespace_nowrap()
+                    .child(SharedString::from(value.clone())),
+            )
+            .child(
+                button(
+                    id,
+                    i18n::t("Copy", cx),
+                    Variant::Ghost,
+                    true,
+                    None,
+                    true,
+                    colors,
+                )
+                .on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(copied.clone()))
+                }),
+            )
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .p_3()
+        .rounded(radius::LG)
+        .border_1()
+        .border_color(colors.border)
+        .child(note(i18n::tf(
+            "Add this TXT record to the DNS for {0}, then select Verify domain again. Once it's verified, new sign-ups on {0} join this team and you can turn on Require SSO.",
+            &[("0", &claim.domain)],
+            cx,
+        )))
+        .child(row("domain-record-name", "Name", &claim.record_name))
+        .child(row("domain-record-value", "Value", &claim.record_value))
+}
+
 /// A bordered single-line field (`Input` with `bg-card h-9 shadow-none`).
 pub(super) fn field(input: &Entity<TextInput>, colors: &Theme) -> Div {
     div()
@@ -1336,6 +1416,7 @@ pub(super) fn field(input: &Entity<TextInput>, colors: &Theme) -> Div {
         .px_3()
         .flex()
         .items_center()
+        .rounded(radius::FULL)
         .border_1()
         .border_color(colors.input)
         .bg(colors.card)
@@ -1449,6 +1530,7 @@ fn logo_mark(logo: Option<&str>, size: f32, colors: &Theme) -> Div {
         .flex()
         .items_center()
         .justify_center()
+        .rounded(radius::FULL)
         .bg(colors.primary.opacity(0.1))
         .child(controls::icon(
             "product/Building03Icon.svg",
@@ -1472,11 +1554,12 @@ fn menu_item(
     div()
         .id(id)
         .w_full()
-        .px_2()
+        .px_3()
         .py(px(6.))
         .flex()
         .items_center()
         .gap_2()
+        .rounded(radius::FULL)
         .text_sm()
         .text_color(color)
         .cursor_pointer()
@@ -1492,7 +1575,7 @@ fn skeleton(colors: &Theme) -> Div {
         .flex()
         .flex_col()
         .gap_2()
-        .children((0..3).map(|_| div().h(px(44.)).bg(colors.muted)))
+        .children((0..3).map(|_| div().h(px(44.)).rounded(radius::LG).bg(colors.muted)))
 }
 
 // ---- Rendering ----------------------------------------------------------------------------
@@ -1618,6 +1701,7 @@ impl TeamsView {
                     .py(px(6.))
                     .pr_3()
                     .pl(px(6.))
+                    .rounded(radius::FULL)
                     .text_sm()
                     .line_height(px(20.))
                     .cursor_pointer()
@@ -1649,6 +1733,7 @@ impl TeamsView {
                     .flex()
                     .items_center()
                     .justify_center()
+                    .rounded(radius::FULL)
                     .cursor_pointer()
                     .when(self.creating, |view| view.bg(colors.muted))
                     .when(!self.creating, |view| {
@@ -1793,13 +1878,14 @@ impl TeamsView {
                 .flex()
                 .flex_col()
                 .gap_3()
+                .rounded(radius::LG)
                 .border_1()
                 .border_color(colors.border)
                 .p_4()
                 .child(
                     div()
                         .child(if pending {
-                            div().h(px(20.)).w(px(80.)).bg(colors.muted)
+                            div().h(px(20.)).w(px(80.)).rounded(radius::SM).bg(colors.muted)
                         } else {
                             div()
                                 .text_sm()
@@ -1942,6 +2028,7 @@ impl TeamsView {
                             .flex()
                             .items_center()
                             .justify_center()
+                            .rounded(radius::FULL)
                             .bg(gpui::black().opacity(0.4))
                             .when(!pending, |view| {
                                 view.opacity(0.)
@@ -1972,6 +2059,7 @@ impl TeamsView {
                         .flex()
                         .items_center()
                         .justify_center()
+                        .rounded(radius::FULL)
                         .border_1()
                         .border_color(colors.border)
                         .bg(colors.background)
@@ -2097,6 +2185,7 @@ impl TeamsView {
                 .flex_wrap()
                 .items_center()
                 .gap_3()
+                .rounded(radius::LG)
                 .border_1()
                 .border_color(colors.border)
                 .p_3()
@@ -2430,6 +2519,7 @@ impl TeamsView {
         let count = rows.len();
         div()
             .overflow_hidden()
+            .rounded(radius::LG)
             .border_1()
             .border_color(border)
             .children(rows.into_iter().enumerate().map(|(index, row)| {
@@ -2572,6 +2662,7 @@ impl TeamsView {
             .flex()
             .items_center()
             .justify_center()
+            .rounded(radius::FULL)
             .child(controls::icon(
                 "product/MoreHorizontalIcon.svg",
                 16.,
@@ -2652,6 +2743,7 @@ impl TeamsView {
         let policy = panel.policy_form.as_ref().filter(|_| panel.policy.is_some()).map(|form| {
             let gated = caps.sso || caps.scim || caps.retention;
             let domain = form.domain.read(cx).buffer.text.trim().to_owned();
+            let domain_claim = panel.domain_claim.clone();
             let token = form.scim.read(cx).buffer.text.trim().len();
             let allow_link = form.allow_link;
             let allow_public = form.allow_public;
@@ -2713,7 +2805,8 @@ impl TeamsView {
                                         .when(enabled && busy.is_none(), |view| view.on_click(cx.listener(|this, _, _, cx| this.save_scim(cx))))
                                 })),
                         ),
-                );
+                )
+                .when_some(domain_claim, |enterprise, claim| enterprise.child(domain_record(&claim, colors, cx)));
             div()
                 .flex()
                 .flex_col()
@@ -2796,6 +2889,7 @@ impl TeamsView {
                         .flex()
                         .items_center()
                         .overflow_hidden()
+                        .rounded(radius::FULL)
                         .border_1()
                         .border_color(colors.input)
                         .bg(colors.card)
@@ -2810,9 +2904,11 @@ impl TeamsView {
                         .child(
                             div()
                                 .h_full()
-                                .px_3()
+                                .pl_3()
+                                .pr_4()
                                 .flex()
                                 .items_center()
+                                .rounded_r(radius::FULL)
                                 .border_l_1()
                                 .border_color(colors.input)
                                 .bg(colors.muted)

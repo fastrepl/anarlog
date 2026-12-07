@@ -20,7 +20,7 @@ use crate::{
         controls::{self, dropdown, icon, menu_panel},
         integrations::{self, Connection, Integrations},
     },
-    ui::theme::{MEDIUM, Theme, theme},
+    ui::theme::{MEDIUM, Theme, radius, theme},
 };
 
 const SYNC_INTERVAL: Duration = Duration::from_secs(5 * 60);
@@ -252,7 +252,19 @@ impl ImportsView {
                     )
                     .await
                 }
-                Err(_) => Err(integrations::failure(integrations::SETUP_ERROR)),
+                Err(ServiceError::Cancelled) => Err(ServiceError::Cancelled),
+                Err(error) => {
+                    let message = cx.update(|cx| {
+                        let message = integrations::setup_error_message(&error, cx);
+                        if integrations::is_pro_required(&error) {
+                            account::notify_plan_required(cx);
+                        } else {
+                            toasts::error(message.clone(), cx);
+                        }
+                        message
+                    });
+                    Err(integrations::failure(message))
+                }
             };
             let _ = this.update(cx, |this, cx| {
                 let row = this.row(provider);
@@ -268,7 +280,10 @@ impl ImportsView {
                         this.sync(provider, cx);
                     }
                     Err(ServiceError::Cancelled) => {}
-                    Err(error) => row.error = Some(error.to_string()),
+                    Err(error) => {
+                        row.open = true;
+                        row.error = Some(error.to_string());
+                    }
                 }
                 cx.notify();
             });
@@ -294,16 +309,17 @@ impl ImportsView {
             let _ = this.update(cx, |this, cx| {
                 let row = this.row(provider);
                 row.disconnecting = false;
-                if result.is_ok() {
-                    row.result = None;
-                    row.warnings.clear();
-                    this.load_connections(cx);
-                } else {
-                    let message = i18n::t_resolved(integrations::SETUP_ERROR, cx);
-                    toasts::show(
-                        toasts::Toast::error(message.text).locale(message.locale),
-                        cx,
-                    );
+                match result {
+                    Ok(()) => {
+                        row.result = None;
+                        row.warnings.clear();
+                        this.load_connections(cx);
+                    }
+                    Err(ServiceError::Cancelled) => {}
+                    Err(error) => {
+                        let message = integrations::setup_error_message(&error, cx);
+                        toasts::error(message, cx);
+                    }
                 }
                 cx.notify();
             });
@@ -460,6 +476,7 @@ pub(crate) fn provider_icon(name: &str, logo: Option<&'static str>, colors: &The
                     .flex()
                     .items_center()
                     .justify_center()
+                    .rounded(radius::MD)
                     .bg(colors.muted)
                     .text_color(colors.muted_foreground)
                     .text_xs()
@@ -484,6 +501,7 @@ pub(crate) fn connect_group(
         .h(px(28.))
         .flex_none()
         .flex()
+        .rounded(radius::FULL)
         .overflow_hidden()
         .map(|group| {
             if primary {
@@ -499,18 +517,21 @@ pub(crate) fn connect_group(
                     .top_0()
                     .bottom_0()
                     .w(relative(1. / 3.))
+                    .rounded(radius::FULL)
                     .bg(colors.primary_foreground.opacity(0.2))
                     .with_animation(
                         ElementId::Name(format!("{id}-busy").into()),
                         Animation::new(Duration::from_millis(1400)).repeat(),
-                        |bar, delta| bar.left(relative(-1. / 3. + delta * 4. / 3.)),
+                        |bar, delta| {
+                            let edge = (delta * 5.).min((1. - delta) * 5.).clamp(0., 1.);
+                            bar.left(relative(delta * 2. / 3.)).opacity(edge)
+                        },
                     ),
             )
         })
 }
 
-/// A `size="sm"` button inside a connect group.
-pub(crate) fn group_button(
+fn group_segment(
     id: impl Into<ElementId>,
     primary: bool,
     enabled: bool,
@@ -540,6 +561,18 @@ pub(crate) fn group_button(
         })
 }
 
+/// A `size="sm"` button inside a connect group.
+pub(crate) fn group_button(
+    id: impl Into<ElementId>,
+    primary: bool,
+    enabled: bool,
+    colors: &Theme,
+) -> Stateful<Div> {
+    group_segment(id, primary, enabled, colors)
+        .px_1()
+        .rounded_l(radius::FULL)
+}
+
 /// The caret half of a connect group, with the divider shipping draws in `before:`.
 pub(crate) fn group_caret(
     id: impl Into<ElementId>,
@@ -552,9 +585,11 @@ pub(crate) fn group_caret(
     } else {
         colors.foreground
     };
-    group_button(id, primary, enabled, colors)
+    group_segment(id, primary, enabled, colors)
         .w(px(24.))
+        .pr(px(1.))
         .flex_none()
+        .rounded_r(radius::FULL)
         .when(enabled, |button| button.cursor_pointer())
         .child(
             div()
@@ -586,8 +621,9 @@ pub(crate) fn menu_entry(
         .flex()
         .items_center()
         .gap_2()
-        .px_2()
+        .px_3()
         .py(px(6.))
+        .rounded(radius::FULL)
         .text_sm()
         .line_height(px(20.))
         .when(!enabled, |item| item.opacity(0.5))
@@ -666,6 +702,7 @@ impl ImportsView {
                 .items_center()
                 .justify_center()
                 .gap_2()
+                .rounded(radius::FULL)
                 .border_1()
                 .border_color(colors.input)
                 .bg(colors.background)
@@ -837,13 +874,13 @@ impl ImportsView {
                     } else {
                         icon("product/ElectricPlugsIcon.svg", 14., text).into_any_element()
                     })
-                    .child(if connecting {
+                    .child(div().min_w_0().truncate().child(if connecting {
                         cancel_label
                     } else if checking {
                         checking_label
                     } else {
                         connect_label
-                    })
+                    }))
             });
             let group =
                 connect_group(format!("import-{id}"), signed_in, false, colors).child(button);
@@ -1064,10 +1101,11 @@ impl Render for ImportsView {
                     .a11y_button(documentation.text)
                     .a11y_language(documentation.locale)
                     .h(px(28.))
-                    .px_2()
+                    .px_3()
                     .flex()
                     .items_center()
                     .gap_2()
+                    .rounded(radius::FULL)
                     .text_xs()
                     .font_weight(MEDIUM)
                     .cursor_pointer()
@@ -1117,6 +1155,7 @@ impl Render for ImportsView {
             .when(settled, |view| {
                 view.child(
                     div()
+                        .rounded(radius::LG)
                         .border_1()
                         .border_color(colors.border)
                         .bg(colors.card)

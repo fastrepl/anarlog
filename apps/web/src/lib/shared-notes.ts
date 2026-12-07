@@ -716,6 +716,577 @@ export function withoutDuplicateLeadingTitle(
   };
 }
 
+const NODE_KEYS = new Set(["type", "attrs", "content"]);
+const TEXT_NODE_KEYS = new Set(["type", "text", "marks"]);
+const MARK_KEYS = new Set(["type", "attrs"]);
+const HEADING_EDITOR_ATTRS = new Set(["level"]);
+const ORDERED_LIST_EDITOR_ATTRS = new Set(["start"]);
+const TASK_ITEM_EDITOR_ATTRS = new Set([
+  "status",
+  "checked",
+  "taskId",
+  "taskItemId",
+]);
+const TABLE_CELL_EDITOR_ATTRS = new Set(["colspan", "rowspan", "colwidth"]);
+const IMAGE_EDITOR_ATTRS = new Set([
+  "src",
+  "alt",
+  "title",
+  "attachmentId",
+  "sharedAttachmentId",
+  "editorWidth",
+]);
+const FILE_ATTACHMENT_EDITOR_ATTRS = new Set([
+  "attachmentId",
+  "sharedAttachmentId",
+  "name",
+  "mimeType",
+  "src",
+  "path",
+  "size",
+]);
+const CLIP_EDITOR_ATTRS = new Set(["src", "sharedAttachmentId"]);
+const LINK_EDITOR_ATTRS = new Set(["href", "target"]);
+
+/**
+ * Strips editor-only default attributes and normalizes supported shared-note
+ * nodes and marks to the canonical shape accepted by the web-edit API
+ * (`crates/api-sync/src/snapshot.rs`). Unsupported nodes, marks, or unexpected
+ * attributes are left intact so the API still rejects non-editable content.
+ */
+export function canonicalizeSharedNoteWebEditBody(
+  body: unknown,
+  allowedAttachmentIds?: ReadonlySet<string>,
+): unknown {
+  if (
+    !isRecord(body) ||
+    body.type !== "doc" ||
+    !hasOnlyKeys(body, NODE_KEYS) ||
+    !hasNoNonEmptyAttrs(body.attrs) ||
+    (body.content !== undefined && !Array.isArray(body.content))
+  ) {
+    return body;
+  }
+
+  const content = (body.content ?? []).map((child) =>
+    canonicalizeBlock(child, 1, allowedAttachmentIds),
+  );
+  return {
+    type: "doc",
+    content: content.length > 0 ? content : [{ type: "paragraph" }],
+  };
+}
+
+function canonicalizeBlock(
+  node: unknown,
+  depth: number,
+  allowedAttachmentIds?: ReadonlySet<string>,
+): unknown {
+  if (
+    depth > MAX_BODY_DEPTH ||
+    !isRecord(node) ||
+    typeof node.type !== "string" ||
+    !hasOnlyKeys(node, NODE_KEYS)
+  ) {
+    return node;
+  }
+  if (node.content !== undefined && !Array.isArray(node.content)) {
+    return node;
+  }
+  const rawContent = node.content ?? [];
+
+  switch (node.type) {
+    case "paragraph": {
+      if (!hasNoNonEmptyAttrs(node.attrs)) return node;
+      const content = rawContent.flatMap((child) =>
+        canonicalizeInline(child, depth + 1),
+      );
+      return content.length > 0
+        ? { type: "paragraph", content }
+        : { type: "paragraph" };
+    }
+    case "heading": {
+      if (
+        node.attrs !== undefined &&
+        (!isRecord(node.attrs) ||
+          !hasOnlyKeys(node.attrs, HEADING_EDITOR_ATTRS))
+      ) {
+        return node;
+      }
+      const level = canonicalPositiveInt(
+        isRecord(node.attrs) ? node.attrs : undefined,
+        "level",
+        6,
+        1,
+      );
+      if (level === null) return node;
+      const content = rawContent.flatMap((child) =>
+        canonicalizeInline(child, depth + 1),
+      );
+      return content.length > 0
+        ? { type: "heading", attrs: { level }, content }
+        : { type: "heading", attrs: { level } };
+    }
+    case "blockquote": {
+      if (!hasNoNonEmptyAttrs(node.attrs)) return node;
+      const content = rawContent.map((child) =>
+        canonicalizeBlock(child, depth + 1, allowedAttachmentIds),
+      );
+      return {
+        type: "blockquote",
+        content: content.length > 0 ? content : [{ type: "paragraph" }],
+      };
+    }
+    case "codeBlock": {
+      if (!hasNoNonEmptyAttrs(node.attrs)) return node;
+      const content: unknown[] = [];
+      for (const child of rawContent) {
+        if (
+          isRecord(child) &&
+          child.type === "text" &&
+          hasOnlyKeys(child, TEXT_NODE_KEYS) &&
+          typeof child.text === "string" &&
+          (child.marks === undefined ||
+            (Array.isArray(child.marks) && child.marks.length === 0))
+        ) {
+          if (child.text.length > 0) {
+            content.push({ type: "text", text: child.text });
+          }
+        } else {
+          content.push(child);
+        }
+      }
+      return content.length > 0
+        ? { type: "codeBlock", content }
+        : { type: "codeBlock" };
+    }
+    case "horizontalRule": {
+      if (!hasNoNonEmptyAttrs(node.attrs) || rawContent.length > 0) {
+        return node;
+      }
+      return { type: "horizontalRule" };
+    }
+    case "bulletList": {
+      if (!hasNoNonEmptyAttrs(node.attrs) || rawContent.length === 0) {
+        return node;
+      }
+      const content = rawContent.map((child) =>
+        canonicalizeListItem(child, depth + 1, allowedAttachmentIds),
+      );
+      return { type: "bulletList", content };
+    }
+    case "orderedList": {
+      if (
+        rawContent.length === 0 ||
+        (node.attrs !== undefined &&
+          (!isRecord(node.attrs) ||
+            !hasOnlyKeys(node.attrs, ORDERED_LIST_EDITOR_ATTRS)))
+      ) {
+        return node;
+      }
+      const start = canonicalPositiveInt(
+        isRecord(node.attrs) ? node.attrs : undefined,
+        "start",
+        1_000_000,
+        1,
+      );
+      if (start === null) return node;
+      const content = rawContent.map((child) =>
+        canonicalizeListItem(child, depth + 1, allowedAttachmentIds),
+      );
+      return { type: "orderedList", attrs: { start }, content };
+    }
+    case "taskList": {
+      if (!hasNoNonEmptyAttrs(node.attrs) || rawContent.length === 0) {
+        return node;
+      }
+      const content = rawContent.map((child) =>
+        canonicalizeTaskItem(child, depth + 1, allowedAttachmentIds),
+      );
+      return { type: "taskList", content };
+    }
+    case "table": {
+      if (!hasNoNonEmptyAttrs(node.attrs) || rawContent.length === 0) {
+        return node;
+      }
+      const content = rawContent.map((child) =>
+        canonicalizeTableRow(child, depth + 1, allowedAttachmentIds),
+      );
+      return { type: "table", content };
+    }
+    case "image":
+    case "fileAttachment":
+    case "clip":
+      return canonicalAttachmentNode(node, node.type, allowedAttachmentIds);
+    default:
+      return node;
+  }
+}
+
+function canonicalizeListItem(
+  node: unknown,
+  depth: number,
+  allowedAttachmentIds?: ReadonlySet<string>,
+): unknown {
+  if (
+    depth > MAX_BODY_DEPTH ||
+    !isRecord(node) ||
+    node.type !== "listItem" ||
+    !hasOnlyKeys(node, NODE_KEYS) ||
+    !hasNoNonEmptyAttrs(node.attrs) ||
+    (node.content !== undefined && !Array.isArray(node.content))
+  ) {
+    return node;
+  }
+  const content = (node.content ?? []).map((child) =>
+    canonicalizeBlock(child, depth + 1, allowedAttachmentIds),
+  );
+  return {
+    type: "listItem",
+    content: content.length > 0 ? content : [{ type: "paragraph" }],
+  };
+}
+
+function canonicalizeTaskItem(
+  node: unknown,
+  depth: number,
+  allowedAttachmentIds?: ReadonlySet<string>,
+): unknown {
+  if (
+    depth > MAX_BODY_DEPTH ||
+    !isRecord(node) ||
+    node.type !== "taskItem" ||
+    !hasOnlyKeys(node, NODE_KEYS) ||
+    (node.content !== undefined && !Array.isArray(node.content))
+  ) {
+    return node;
+  }
+  if (node.attrs !== undefined && !isRecord(node.attrs)) {
+    return node;
+  }
+  const attrs = canonicalTaskItemAttrs(
+    isRecord(node.attrs) ? node.attrs : undefined,
+  );
+  if (attrs === null) {
+    return node;
+  }
+  const content = (node.content ?? []).map((child) =>
+    canonicalizeBlock(child, depth + 1, allowedAttachmentIds),
+  );
+  return {
+    type: "taskItem",
+    attrs,
+    content: content.length > 0 ? content : [{ type: "paragraph" }],
+  };
+}
+
+function canonicalizeTableRow(
+  node: unknown,
+  depth: number,
+  allowedAttachmentIds?: ReadonlySet<string>,
+): unknown {
+  if (
+    depth > MAX_BODY_DEPTH ||
+    !isRecord(node) ||
+    node.type !== "tableRow" ||
+    !hasOnlyKeys(node, NODE_KEYS) ||
+    !hasNoNonEmptyAttrs(node.attrs) ||
+    !Array.isArray(node.content) ||
+    node.content.length === 0
+  ) {
+    return node;
+  }
+  return {
+    type: "tableRow",
+    content: node.content.map((child) =>
+      canonicalizeTableCell(child, depth + 1, allowedAttachmentIds),
+    ),
+  };
+}
+
+function canonicalizeTableCell(
+  node: unknown,
+  depth: number,
+  allowedAttachmentIds?: ReadonlySet<string>,
+): unknown {
+  if (
+    depth > MAX_BODY_DEPTH ||
+    !isRecord(node) ||
+    (node.type !== "tableCell" && node.type !== "tableHeader") ||
+    !hasOnlyKeys(node, NODE_KEYS) ||
+    (node.content !== undefined && !Array.isArray(node.content))
+  ) {
+    return node;
+  }
+  if (
+    node.attrs !== undefined &&
+    (!isRecord(node.attrs) || !hasOnlyKeys(node.attrs, TABLE_CELL_EDITOR_ATTRS))
+  ) {
+    return node;
+  }
+  const rawAttrs = isRecord(node.attrs) ? node.attrs : undefined;
+  const colspan = canonicalPositiveInt(rawAttrs, "colspan", 1000, 1);
+  const rowspan = canonicalPositiveInt(rawAttrs, "rowspan", 1000, 1);
+  if (colspan === null || rowspan === null) {
+    return node;
+  }
+  const content = (node.content ?? []).map((child) =>
+    canonicalizeBlock(child, depth + 1, allowedAttachmentIds),
+  );
+  return {
+    type: node.type,
+    attrs: { colspan, rowspan },
+    content: content.length > 0 ? content : [{ type: "paragraph" }],
+  };
+}
+
+function canonicalAttachmentNode(
+  node: Record<string, unknown>,
+  nodeType: "image" | "fileAttachment" | "clip",
+  allowedAttachmentIds?: ReadonlySet<string>,
+): unknown {
+  if (
+    !hasOnlyKeys(node, NODE_KEYS) ||
+    (node.content !== undefined &&
+      (!Array.isArray(node.content) || node.content.length > 0)) ||
+    !isRecord(node.attrs)
+  ) {
+    return node;
+  }
+  const attrs = node.attrs;
+  const sharedAttachmentId = attrs.sharedAttachmentId;
+  if (
+    typeof sharedAttachmentId !== "string" ||
+    sharedAttachmentId.length === 0 ||
+    (allowedAttachmentIds !== undefined &&
+      !allowedAttachmentIds.has(sharedAttachmentId))
+  ) {
+    return node;
+  }
+  if (nodeType === "image") {
+    if (
+      !hasOnlyKeys(attrs, IMAGE_EDITOR_ATTRS) ||
+      attrs.src != null ||
+      attrs.alt != null ||
+      attrs.title != null ||
+      attrs.attachmentId != null ||
+      (attrs.editorWidth != null && typeof attrs.editorWidth !== "number")
+    ) {
+      return node;
+    }
+  } else if (nodeType === "fileAttachment") {
+    if (
+      !hasOnlyKeys(attrs, FILE_ATTACHMENT_EDITOR_ATTRS) ||
+      attrs.attachmentId != null ||
+      (attrs.name != null && attrs.name !== "") ||
+      (attrs.mimeType != null && attrs.mimeType !== "") ||
+      attrs.src != null ||
+      attrs.path != null ||
+      attrs.size != null
+    ) {
+      return node;
+    }
+  } else if (!hasOnlyKeys(attrs, CLIP_EDITOR_ATTRS) || attrs.src != null) {
+    return node;
+  }
+  return {
+    type: nodeType,
+    attrs: { sharedAttachmentId },
+  };
+}
+
+function canonicalizeInline(node: unknown, depth: number): unknown[] {
+  if (
+    depth > MAX_BODY_DEPTH ||
+    !isRecord(node) ||
+    typeof node.type !== "string"
+  ) {
+    return [node];
+  }
+  if (node.type === "text") {
+    if (!hasOnlyKeys(node, TEXT_NODE_KEYS) || typeof node.text !== "string") {
+      return [node];
+    }
+    if (node.text.length === 0) {
+      return [];
+    }
+    const marks = canonicalizeMarks(node.marks);
+    return [
+      marks !== undefined
+        ? { type: "text", text: node.text, marks }
+        : { type: "text", text: node.text },
+    ];
+  }
+  if (node.type === "hardBreak") {
+    if (
+      hasOnlyKeys(node, NODE_KEYS) &&
+      hasNoNonEmptyAttrs(node.attrs) &&
+      (node.content === undefined ||
+        (Array.isArray(node.content) && node.content.length === 0))
+    ) {
+      return [{ type: "hardBreak" }];
+    }
+    return [node];
+  }
+  return [node];
+}
+
+function canonicalizeMarks(rawMarks: unknown): unknown {
+  if (rawMarks === undefined) {
+    return undefined;
+  }
+  if (!Array.isArray(rawMarks)) {
+    return rawMarks;
+  }
+  const canonical: unknown[] = [];
+  const seenKnown = new Set<string>();
+  let hasCode = false;
+  let hasUnsupported = false;
+
+  for (const mark of rawMarks) {
+    if (
+      !isRecord(mark) ||
+      typeof mark.type !== "string" ||
+      !hasOnlyKeys(mark, MARK_KEYS)
+    ) {
+      hasUnsupported = true;
+      canonical.push(mark);
+      continue;
+    }
+    switch (mark.type) {
+      case "bold":
+      case "italic":
+      case "strike":
+      case "highlight": {
+        if (!hasNoNonEmptyAttrs(mark.attrs)) {
+          hasUnsupported = true;
+          canonical.push(mark);
+          continue;
+        }
+        if (!seenKnown.has(mark.type)) {
+          seenKnown.add(mark.type);
+          canonical.push({ type: mark.type });
+        }
+        break;
+      }
+      case "code": {
+        if (!hasNoNonEmptyAttrs(mark.attrs)) {
+          hasUnsupported = true;
+          canonical.push(mark);
+          continue;
+        }
+        hasCode = true;
+        if (!seenKnown.has("code")) {
+          seenKnown.add("code");
+          canonical.push({ type: "code" });
+        }
+        break;
+      }
+      case "link": {
+        if (
+          !isRecord(mark.attrs) ||
+          !hasOnlyKeys(mark.attrs, LINK_EDITOR_ATTRS)
+        ) {
+          hasUnsupported = true;
+          canonical.push(mark);
+          continue;
+        }
+        const safeHref = getSafeSharedNoteHref(mark.attrs.href);
+        if (!safeHref) {
+          hasUnsupported = true;
+          canonical.push(mark);
+          continue;
+        }
+        if (!seenKnown.has("link")) {
+          seenKnown.add("link");
+          canonical.push({ type: "link", attrs: { href: safeHref } });
+        }
+        break;
+      }
+      default: {
+        hasUnsupported = true;
+        canonical.push(mark);
+      }
+    }
+  }
+
+  if (hasCode && !hasUnsupported) {
+    return [{ type: "code" }];
+  }
+  return canonical.length > 0 ? canonical : undefined;
+}
+
+function canonicalPositiveInt(
+  attrs: Record<string, unknown> | undefined,
+  key: string,
+  max: number,
+  fallback: number,
+): number | null {
+  if (!attrs || attrs[key] === undefined) {
+    return fallback;
+  }
+  const value = attrs[key];
+  if (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= 1 &&
+    value <= max
+  ) {
+    return value;
+  }
+  return null;
+}
+
+function canonicalTaskItemAttrs(
+  attrs: Record<string, unknown> | undefined,
+): { status: "todo" | "in_progress" | "done"; checked: boolean } | null {
+  if (attrs !== undefined && !hasOnlyKeys(attrs, TASK_ITEM_EDITOR_ATTRS)) {
+    return null;
+  }
+  const rawStatus = attrs?.status;
+  const rawChecked = attrs?.checked;
+  if (
+    rawChecked !== undefined &&
+    rawChecked !== null &&
+    typeof rawChecked !== "boolean"
+  ) {
+    return null;
+  }
+  let status: "todo" | "in_progress" | "done";
+  if (
+    rawStatus === "todo" ||
+    rawStatus === "in_progress" ||
+    rawStatus === "done"
+  ) {
+    status = rawStatus;
+  } else if (rawStatus === undefined || rawStatus === null) {
+    status = rawChecked === true ? "done" : "todo";
+  } else {
+    return null;
+  }
+  return { status, checked: status === "done" };
+}
+
+function hasOnlyKeys(
+  record: Record<string, unknown>,
+  allowed: ReadonlySet<string>,
+): boolean {
+  for (const [key, value] of Object.entries(record)) {
+    if (value !== undefined && !allowed.has(key)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function hasNoNonEmptyAttrs(value: unknown): boolean {
+  return (
+    value === undefined ||
+    (isRecord(value) &&
+      Object.values(value).every((entry) => entry === undefined))
+  );
+}
+
 function parseTitle(value: string) {
   const title = value.trim();
   if (new TextEncoder().encode(title).byteLength > MAX_TITLE_BYTES) {

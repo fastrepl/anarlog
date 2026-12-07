@@ -1,9 +1,16 @@
 import {
   AttachmentBackupGatewayError,
   createAttachmentBackupClient,
+  isAttachmentBackupDeleteCancelled,
+  isAttachmentBackupDependencyAppeared,
 } from "@anlg/supabase/attachment-backups";
 import { uploadPrivateAttachment } from "@anlg/supabase/storage";
 
+import { retainSessionAudioReader } from "@/audio/audio-file-readers";
+import {
+  retireAllSupersededSessionAudio,
+  retireSupersededSessionAudio,
+} from "@/data/session-audio-retirement";
 import {
   cleanupAttachmentUploadCache,
   describeAttachmentUpload,
@@ -20,6 +27,8 @@ import {
 } from "./upload-policy";
 import {
   MOBILE_ATTACHMENT_UPLOAD_PAUSED,
+  type MobileAttachmentDeleteJob,
+  type MobileAttachmentUploadCompletion,
   type MobileAttachmentUploadJob,
   mobileAttachmentUploadStore,
 } from "./upload-store";
@@ -30,11 +39,41 @@ const PASS_INTERVAL_MS = 20_000;
 type AttachmentBackupClient = ReturnType<typeof createAttachmentBackupClient>;
 type UploadStore = typeof mobileAttachmentUploadStore;
 
+export type MobileAttachmentUploadBridge = {
+  describeUpload: typeof describeAttachmentUpload;
+  prepareUpload: typeof prepareAttachmentUpload;
+  readUploadRange: typeof readAttachmentUploadRange;
+  cleanupCache: typeof cleanupAttachmentUploadCache;
+};
+
 type RunnerDependencies = {
   client: AttachmentBackupClient;
   store: UploadStore;
   uploader: typeof uploadPrivateAttachment;
   supabaseUrl: string;
+  bridge?: MobileAttachmentUploadBridge;
+};
+
+type RunnerState =
+  | { readonly kind: "paused"; readonly initialized: boolean }
+  | {
+      readonly kind: "idle";
+      readonly initialized: boolean;
+      readonly timer: ReturnType<typeof setTimeout> | undefined;
+    }
+  | {
+      readonly kind: "running";
+      readonly initialized: boolean;
+      readonly controller: AbortController;
+      readonly runAgain: boolean;
+    }
+  | { readonly kind: "stopped" };
+
+const defaultBridge: MobileAttachmentUploadBridge = {
+  describeUpload: describeAttachmentUpload,
+  prepareUpload: prepareAttachmentUpload,
+  readUploadRange: readAttachmentUploadRange,
+  cleanupCache: cleanupAttachmentUploadCache,
 };
 
 let requestActiveRunner: (() => void) | null = null;
@@ -43,55 +82,69 @@ export function requestMobileAttachmentUploads(): void {
   requestActiveRunner?.();
 }
 
-export function activateMobileAttachmentUploads(input: {
-  accessToken: string;
-  onActivity?: () => void;
-}): {
+export function activateMobileAttachmentUploads(
+  input: (
+    | { accessToken: string; getAccessToken?: never }
+    | { getAccessToken: () => string; accessToken?: never }
+  ) & {
+    onActivity?: () => void;
+  },
+): {
   resume: () => void;
   pause: () => void;
   stop: () => void;
 } {
+  const getAccessToken = input.getAccessToken ?? (() => input.accessToken);
   const dependencies: RunnerDependencies = {
     client: createAttachmentBackupClient({
       apiBaseUrl: env.apiUrl,
-      getAccessToken: () => input.accessToken,
+      getAccessToken,
     }),
     store: mobileAttachmentUploadStore,
     uploader: uploadPrivateAttachment,
     supabaseUrl: env.supabaseUrl,
+    bridge: defaultBridge,
   };
-  let enabled = false;
-  let stopped = false;
-  let running = false;
-  let initialized = false;
-  let runAgain = false;
-  let timeout: ReturnType<typeof setTimeout> | undefined;
-  let controller: AbortController | undefined;
+  let state: RunnerState = { kind: "paused", initialized: false };
 
   const schedule = () => {
-    clearTimeout(timeout);
-    timeout = undefined;
-    if (!enabled || stopped || running) return;
-    timeout = setTimeout(request, PASS_INTERVAL_MS);
+    if (state.kind !== "idle") return;
+    if (state.timer !== undefined) clearTimeout(state.timer);
+    state = {
+      kind: "idle",
+      initialized: state.initialized,
+      timer: setTimeout(request, PASS_INTERVAL_MS),
+    };
   };
 
   const tick = async () => {
-    if (!enabled || stopped || running) return;
-    running = true;
-    clearTimeout(timeout);
-    timeout = undefined;
-    controller = new AbortController();
+    if (state.kind !== "idle") return;
+    if (state.timer !== undefined) clearTimeout(state.timer);
+    const controller = new AbortController();
+    let initialized = state.initialized;
+    let shouldRunAgain = false;
+    state = {
+      kind: "running",
+      initialized,
+      controller,
+      runAgain: false,
+    };
+
     try {
       if (!initialized) {
         await dependencies.store.resetInterrupted();
         initialized = true;
+        if (state.kind === "running" && state.controller === controller) {
+          state = { ...state, initialized: true };
+        }
+        void retireAllSupersededSessionAudio().catch(() => {});
       }
       const processed = await runMobileAttachmentUploadPass(
         dependencies,
         controller.signal,
         input.onActivity,
       );
-      if (processed === MAX_JOBS_PER_PASS) runAgain = true;
+      if (processed >= MAX_JOBS_PER_PASS) shouldRunAgain = true;
     } catch (error) {
       if (!controller.signal.aborted) {
         captureOperationalError(error, {
@@ -100,13 +153,15 @@ export function activateMobileAttachmentUploads(input: {
         });
       }
     } finally {
-      controller = undefined;
-      running = false;
       input.onActivity?.();
     }
 
-    if (enabled && !stopped && runAgain) {
-      runAgain = false;
+    if (state.kind !== "running" || state.controller !== controller) {
+      return;
+    }
+    const runAgain = shouldRunAgain || state.runAgain;
+    state = { kind: "idle", initialized, timer: undefined };
+    if (runAgain) {
       void tick();
     } else {
       schedule();
@@ -114,32 +169,49 @@ export function activateMobileAttachmentUploads(input: {
   };
 
   function request() {
-    if (!enabled || stopped) return;
-    if (running) {
-      runAgain = true;
+    if (state.kind === "stopped" || state.kind === "paused") return;
+    if (state.kind === "running") {
+      state = { ...state, runAgain: true };
       return;
     }
     void tick();
   }
 
   const pause = () => {
-    enabled = false;
-    runAgain = false;
-    clearTimeout(timeout);
-    timeout = undefined;
-    controller?.abort(abortError("Attachment upload paused"));
+    if (state.kind === "stopped" || state.kind === "paused") return;
+    if (state.kind === "idle") {
+      if (state.timer !== undefined) clearTimeout(state.timer);
+      state = { kind: "paused", initialized: state.initialized };
+      return;
+    }
+    const { controller, initialized } = state;
+    state = { kind: "paused", initialized };
+    controller.abort(abortError("Attachment upload paused"));
   };
+
   const stop = () => {
-    stopped = true;
-    pause();
+    if (state.kind === "stopped") return;
+    if (state.kind === "idle" && state.timer !== undefined) {
+      clearTimeout(state.timer);
+    }
+    const runningController =
+      state.kind === "running" ? state.controller : undefined;
+    state = { kind: "stopped" };
+    runningController?.abort(abortError("Attachment upload paused"));
     if (requestActiveRunner === request) requestActiveRunner = null;
   };
   requestActiveRunner = request;
 
   return {
     resume: () => {
-      if (stopped) return;
-      enabled = true;
+      if (state.kind === "stopped") return;
+      if (state.kind === "paused") {
+        state = {
+          kind: "idle",
+          initialized: state.initialized,
+          timer: undefined,
+        };
+      }
       request();
     },
     pause,
@@ -152,20 +224,98 @@ export async function runMobileAttachmentUploadPass(
   signal?: AbortSignal,
   onJobClaimed?: () => void,
 ): Promise<number> {
+  if (signal?.aborted) return 0;
   await dependencies.store.reconcile();
-  let processed = 0;
-  while (processed < MAX_JOBS_PER_PASS && !signal?.aborted) {
+  let processedUploads = 0;
+  while (processedUploads < MAX_JOBS_PER_PASS && !signal?.aborted) {
     const job = await dependencies.store.claimNext();
     if (!job) break;
     onJobClaimed?.();
+    const isSessionAudio =
+      job.attachmentId === `session-audio:${job.sessionId}`;
+    const releaseReader =
+      isSessionAudio && job.localRelativePath
+        ? retainSessionAudioReader(job.sessionId, job.localRelativePath)
+        : null;
     try {
       await runMobileAttachmentUpload(dependencies, job, signal);
     } catch (error) {
       await persistFailure(dependencies.store, job, error, signal?.aborted);
+    } finally {
+      releaseReader?.();
+      if (isSessionAudio) {
+        void retireSupersededSessionAudio(job.sessionId).catch(() => {});
+      }
     }
-    processed += 1;
+    processedUploads += 1;
   }
-  return processed;
+
+  const processedDeletes = await runMobileAttachmentDeletePass(
+    dependencies,
+    signal,
+    onJobClaimed,
+  );
+  return processedUploads + processedDeletes;
+}
+
+export async function runMobileAttachmentDeletePass(
+  dependencies: Pick<RunnerDependencies, "client" | "store">,
+  signal?: AbortSignal,
+  onJobClaimed?: () => void,
+): Promise<number> {
+  let processedDeletes = 0;
+  while (processedDeletes < MAX_JOBS_PER_PASS && !signal?.aborted) {
+    const deleteJob = await dependencies.store.claimNextDelete();
+    if (!deleteJob) break;
+    onJobClaimed?.();
+    try {
+      await runMobileAttachmentDelete(dependencies, deleteJob, signal);
+    } catch (error) {
+      await persistDeleteFailure(
+        dependencies.store,
+        deleteJob,
+        error,
+        signal?.aborted,
+      );
+    }
+    processedDeletes += 1;
+  }
+  return processedDeletes;
+}
+
+async function runMobileAttachmentDelete(
+  dependencies: Pick<RunnerDependencies, "client" | "store">,
+  job: MobileAttachmentDeleteJob,
+  signal?: AbortSignal,
+): Promise<void> {
+  throwIfAborted(signal);
+  const stillOrphaned = await dependencies.store.isDeleteStillOrphaned(job);
+  if (!stillOrphaned) {
+    await dependencies.store.completeDelete(job);
+    return;
+  }
+
+  try {
+    // scheduleDelete converts 404 (backup already gone or never promoted to
+    // current) into null, which falls through to terminal completion below.
+    await dependencies.client.scheduleDelete(
+      {
+        objectKey: job.objectKey,
+        attachmentRef: job.attachmentRef,
+        versionRef: job.versionRef,
+        deleteRequestId: job.id,
+      },
+      signal,
+    );
+  } catch (error) {
+    if (
+      !isAttachmentBackupDependencyAppeared(error) &&
+      !isAttachmentBackupDeleteCancelled(error)
+    ) {
+      throw error;
+    }
+  }
+  await dependencies.store.completeDelete(job);
 }
 
 async function runMobileAttachmentUpload(
@@ -173,6 +323,7 @@ async function runMobileAttachmentUpload(
   job: MobileAttachmentUploadJob,
   signal?: AbortSignal,
 ): Promise<void> {
+  const bridge = dependencies.bridge ?? defaultBridge;
   throwIfAborted(signal);
   if (
     !job.cloudSyncEnabled ||
@@ -182,11 +333,11 @@ async function runMobileAttachmentUpload(
     job.currentObjectKey
   ) {
     await dependencies.store.completeWithoutTransfer(job);
-    if (job.cacheId) await cleanupCache(job, job.cacheId);
+    if (job.cacheId) await cleanupCache(bridge, job, job.cacheId);
     return;
   }
 
-  const descriptor = await describeAttachmentUpload(
+  const descriptor = await bridge.describeUpload(
     job.id,
     job.attemptCount,
     signal,
@@ -196,11 +347,38 @@ async function runMobileAttachmentUpload(
   validateReservation(reservation, descriptor);
   await dependencies.store.setReservation(job, reservation);
 
+  const deleteRefs = {
+    attachmentRef: descriptor.attachmentRef,
+    versionRef: descriptor.versionRef,
+  };
+
   if (
     reservation.objectState === "current" ||
     reservation.objectState === "ready"
   ) {
-    await requireCurrentVersion(dependencies.store, job);
+    const eligibility = await dependencies.store.inspectEligibility(job);
+    if (eligibility !== "eligible") {
+      if (reservation.objectState === "current") {
+        // The remote object is already promoted as current on the server.
+        // Record completion via complete() so an orphan delete job is
+        // atomically enqueued instead of silently abandoning it.
+        const completion = await dependencies.store.complete(
+          job,
+          reservation.objectKey,
+          deleteRefs,
+        );
+        handleUploadCompletion(completion);
+      } else {
+        // Unpromoted `ready` reservations are rejected by the current-only
+        // deletion scheduler and are reaped automatically by server cleanup.
+        await dependencies.store.completeWithoutTransfer(job);
+        if (eligibility === "version_changed") {
+          requestMobileAttachmentUploads();
+        }
+      }
+      if (job.cacheId) await cleanupCache(bridge, job, job.cacheId);
+      return;
+    }
     const objectKey =
       reservation.objectState === "current"
         ? reservation.objectKey
@@ -211,15 +389,19 @@ async function runMobileAttachmentUpload(
             reservation.objectKey,
             signal,
           );
-    const completedCurrent = await dependencies.store.complete(job, objectKey);
-    if (!completedCurrent) requestMobileAttachmentUploads();
-    if (job.cacheId) await cleanupCache(job, job.cacheId);
+    const completion = await dependencies.store.complete(
+      job,
+      objectKey,
+      deleteRefs,
+    );
+    handleUploadCompletion(completion);
+    if (job.cacheId) await cleanupCache(bridge, job, job.cacheId);
     return;
   }
 
   let cacheId: string | undefined;
   try {
-    const prepared = await prepareAttachmentUpload(
+    const prepared = await bridge.prepareUpload(
       {
         jobId: job.id,
         attemptCount: job.attemptCount,
@@ -245,6 +427,7 @@ async function runMobileAttachmentUpload(
 
     if (grant.uploadToken) {
       await dependencies.store.markPhase(job, "transferring");
+      throwIfAborted(signal);
       const upload = dependencies.uploader({
         objectKey: grant.objectKey,
         signedUploadToken: grant.uploadToken,
@@ -252,7 +435,7 @@ async function runMobileAttachmentUpload(
         ciphertextSizeBytes: prepared.ciphertextSizeBytes,
         supabaseUrl: dependencies.supabaseUrl,
         readRange: (start, end) =>
-          readAttachmentUploadRange(
+          bridge.readUploadRange(
             {
               jobId: job.id,
               attemptCount: job.attemptCount,
@@ -272,7 +455,20 @@ async function runMobileAttachmentUpload(
       }
     }
 
-    await requireCurrentVersion(dependencies.store, job);
+    throwIfAborted(signal);
+    const eligibility = await dependencies.store.inspectEligibility(job);
+    if (eligibility === "opted_out_or_deleted") {
+      // Do not finalize or promote an unfinalized reservation after opt-out or
+      // tombstone; unfinalized uploads expire without becoming private backups.
+      await dependencies.store.completeWithoutTransfer(job);
+      return;
+    }
+    if (eligibility === "version_changed") {
+      await dependencies.store.completeWithoutTransfer(job);
+      requestMobileAttachmentUploads();
+      return;
+    }
+
     await dependencies.store.markPhase(job, "finalizing");
     await dependencies.client.finalize(reservation.objectKey, signal);
     const objectKey = await promoteUpload(
@@ -282,10 +478,28 @@ async function runMobileAttachmentUpload(
       reservation.objectKey,
       signal,
     );
-    const completedCurrent = await dependencies.store.complete(job, objectKey);
-    if (!completedCurrent) requestMobileAttachmentUploads();
+    const completion = await dependencies.store.complete(
+      job,
+      objectKey,
+      deleteRefs,
+    );
+    handleUploadCompletion(completion);
   } finally {
-    if (cacheId) await cleanupCache(job, cacheId);
+    if (cacheId) await cleanupCache(bridge, job, cacheId);
+  }
+}
+
+function handleUploadCompletion(
+  completion: MobileAttachmentUploadCompletion,
+): void {
+  switch (completion.outcome) {
+    case "committed":
+      return;
+    case "orphaned_by_opt_out_or_delete":
+      return;
+    case "superseded":
+      requestMobileAttachmentUploads();
+      return;
   }
 }
 
@@ -361,17 +575,6 @@ function validateGrant(
   }
 }
 
-async function requireCurrentVersion(
-  store: UploadStore,
-  job: MobileAttachmentUploadJob,
-) {
-  if (!(await store.isCurrentVersion(job))) {
-    throw new PermanentAttachmentUploadError(
-      "Local recording changed during upload",
-    );
-  }
-}
-
 async function persistFailure(
   store: UploadStore,
   job: MobileAttachmentUploadJob,
@@ -398,6 +601,32 @@ async function persistFailure(
   );
 }
 
+async function persistDeleteFailure(
+  store: UploadStore,
+  job: MobileAttachmentDeleteJob,
+  error: unknown,
+  aborted = false,
+) {
+  const message = error instanceof Error ? error.message : String(error);
+  if (aborted) {
+    await store.retryDelete(job, MOBILE_ATTACHMENT_UPLOAD_PAUSED, new Date());
+    return;
+  }
+  if (error instanceof AttachmentBackupGatewayError && error.status === 400) {
+    await store.failDelete(job, message);
+    return;
+  }
+  const status =
+    error instanceof AttachmentBackupGatewayError ? error.status : undefined;
+  await store.retryDelete(
+    job,
+    message,
+    new Date(
+      Date.now() + attachmentUploadRetryDelayMs(job.attemptCount, status),
+    ),
+  );
+}
+
 function isPermanentFailure(error: unknown): boolean {
   if (error instanceof PermanentAttachmentUploadError) return true;
   if (error instanceof AttachmentBackupGatewayError) {
@@ -408,9 +637,13 @@ function isPermanentFailure(error: unknown): boolean {
   );
 }
 
-async function cleanupCache(job: MobileAttachmentUploadJob, cacheId: string) {
+async function cleanupCache(
+  bridge: MobileAttachmentUploadBridge,
+  job: MobileAttachmentUploadJob,
+  cacheId: string,
+) {
   try {
-    await cleanupAttachmentUploadCache({
+    await bridge.cleanupCache({
       jobId: job.id,
       attemptCount: job.attemptCount,
       cacheId,

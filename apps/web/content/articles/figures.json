@@ -2,6 +2,7 @@
   "grok-bot-vs-dots-vs-muse-meetings": [],
   "ai-meeting-notes-without-bot": [],
   "ai-meeting-summary-tools": [],
+  "ai-notetaker-security-review": [],
   "anthropic-data-retention-policy": [
     {
       "filename": "claude-data-paths.png",
@@ -66,6 +67,7 @@
   ],
   "best-multilingual-ai-notetaker": [],
   "bot-free-ai-meeting-assistants": [],
+  "byok-ai-notetaker": [],
   "can-you-transcribe-meetings-without-sending-data-to-cloud": [
     {
       "filename": "cloud-vs-local-transcription.png",

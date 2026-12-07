@@ -14,6 +14,7 @@ import { useMountEffect } from "@/hooks/useMountEffect";
 import { accountWorkspacePlanQueryKey } from "@/lib/account-plan";
 import {
   ACCOUNT_SECTIONS,
+  type AccountClient,
   type AccountSectionId,
   type AccountTabId,
   accountTabForSection,
@@ -228,9 +229,15 @@ function Component() {
   return (
     <main className="surface text-color min-h-screen">
       <div className="mx-auto w-full max-w-[700px] px-5 pt-10 pb-16 md:px-8 md:pt-12 md:pb-24">
-        <Link to="/" aria-label="Anarlog home" className="inline-flex">
-          <AnarlogLogo className="h-8 w-auto" />
-        </Link>
+        {search.client === "ios" ? (
+          <div className="inline-flex">
+            <AnarlogLogo className="h-8 w-auto" />
+          </div>
+        ) : (
+          <Link to="/" aria-label="Anarlog home" className="inline-flex">
+            <AnarlogLogo className="h-8 w-auto" />
+          </Link>
+        )}
 
         <header className="mt-12 md:mt-16">
           <p className="text-brand-dark text-sm leading-snug font-medium tracking-tight">
@@ -259,12 +266,17 @@ function Component() {
             aria-labelledby={`account-tab-${activeTab}`}
             className="mt-10 flex min-w-0 flex-col gap-14"
           >
-            <Suspense fallback={<AccountTabFallback tabId={activeTab} />}>
+            <Suspense
+              fallback={
+                <AccountTabFallback tabId={activeTab} client={search.client} />
+              }
+            >
               {sectionsForAccountTab(activeTab, search.client).map(
                 (section) => (
                   <AccountSection key={section.id} id={section.id}>
                     <AccountSectionBody
                       id={section.id}
+                      client={search.client}
                       email={user?.email}
                       expectedUserId={search.account_user_id ?? user!.id}
                       identityLinkResult={search.identity_link}
@@ -282,13 +294,19 @@ function Component() {
   );
 }
 
-function AccountTabFallback({ tabId }: { tabId: AccountTabId }) {
+function AccountTabFallback({
+  tabId,
+  client,
+}: {
+  tabId: AccountTabId;
+  client?: AccountClient;
+}) {
   return (
     <>
       <span role="status" className="sr-only">
         Loading account sections...
       </span>
-      {sectionsForAccountTab(tabId).map((section) => (
+      {sectionsForAccountTab(tabId, client).map((section) => (
         <section key={section.id} aria-hidden="true">
           <h2 className="text-brand-dark text-2xl leading-tight font-semibold tracking-tight">
             {section.label}
@@ -323,6 +341,7 @@ function AccountSection({
 
 function AccountSectionBody({
   id,
+  client,
   email,
   perk,
   referralIneligible,
@@ -330,6 +349,7 @@ function AccountSectionBody({
   identityLinkResult,
 }: {
   id: AccountSectionId;
+  client?: AccountClient;
   email?: string;
   perk?: "applied" | "claimed" | "invalid";
   referralIneligible: boolean;
@@ -342,6 +362,7 @@ function AccountSectionBody({
     case "connected-accounts":
       return (
         <AccountIdentitiesSection
+          client={client}
           expectedUserId={expectedUserId}
           result={identityLinkResult}
         />

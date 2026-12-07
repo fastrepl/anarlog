@@ -1,3 +1,4 @@
+mod account_refresh;
 pub(crate) mod attachment_sync;
 mod automation;
 mod chrome;
@@ -80,6 +81,12 @@ struct PendingProduct {
 pub struct ApplicationView {
     runtime: RuntimeHandle,
     window: gpui::AnyWindowHandle,
+    focus: gpui::FocusHandle,
+    restore_focus: Option<gpui::FocusHandle>,
+    pre_gate_focus: Option<gpui::FocusHandle>,
+    gate_active: bool,
+    #[cfg(test)]
+    force_window_chrome: bool,
     notifications: notifications::Notifications,
     schedule: meeting_schedule::MeetingSchedule,
     preferences_task: Option<gpui::Task<()>>,
@@ -92,10 +99,12 @@ pub struct ApplicationView {
     floating_pinned_session: Option<SessionId>,
     automation: Entity<crate::meeting::automation::MeetingAutomation>,
     dictation: Option<Entity<crate::dictation::Dictation>>,
+    _recording_shortcut: Entity<crate::recording_shortcut::RecordingShortcut>,
     product: Option<Entity<ProductPane>>,
     pending_product: Option<PendingProduct>,
     startup_error: Option<String>,
     trial_dialogs: Entity<crate::product::trial::TrialDialogs>,
+    device_approval: Entity<crate::product::cloud::device_approval_view::DeviceApproval>,
     instruction: Entity<instruction::Instruction>,
     services: Option<MeetingServices>,
     native: Option<NativeServices>,
@@ -111,6 +120,7 @@ pub struct ApplicationView {
     meeting_open: bool,
     capture_session: Option<SessionId>,
     closing: bool,
+    drain_timed_out: bool,
     drained: bool,
     subscriptions: Vec<Subscription>,
     editor_subscriptions: Vec<Subscription>,
@@ -158,6 +168,7 @@ impl ApplicationView {
         // Installed first: the note and transcript views read the live meeting from it.
         let meeting_host = MeetingHost::install(cx);
         let toasts = toasts::install(cx);
+        let device_approval = crate::product::cloud::device_approval_view::install(cx);
         let live = meeting_host.live().clone();
         let automation = cx.new(|cx| {
             crate::meeting::automation::MeetingAutomation::new(
@@ -202,12 +213,20 @@ impl ApplicationView {
                     this.main_window_active = active;
                     if active {
                         this.floating_pinned_session = None;
+                    } else if let Some(product) = &this.product {
+                        product.update(cx, |product, cx| product.cancel_shortcut_capture(cx));
                     }
                     this.sync_floating_bar(cx);
                 }
             }),
             cx.on_focus_lost(window, |this, window, cx| {
-                if this.product.is_none() && !this.closing && !this.writers_paused {
+                if this.closing || this.writers_paused {
+                    this.focus.focus(window, cx);
+                } else if this.product.is_none()
+                    && !this.instruction.read(cx).is_active()
+                    && !startup::is_active(cx)
+                    && !lock::is_gated(cx)
+                {
                     cx.focus_view(&this.workspace, window);
                     cx.notify();
                 }
@@ -241,7 +260,10 @@ impl ApplicationView {
                 }
             }),
             // Plan-gated surfaces read the account while rendering.
-            cx.observe_global::<crate::product::account::Account>(|_, cx| cx.notify()),
+            cx.observe_global::<crate::product::account::Account>(|this, cx| {
+                this.refresh_brief_after_account_or_client(false, cx);
+                cx.notify();
+            }),
             // Re-resolve open editor attachments and audio playback when cloud hydration downloads finish.
             cx.observe_global::<crate::product::cloud::attachments::AttachmentsSynced>(
                 |this, cx| {
@@ -291,6 +313,8 @@ impl ApplicationView {
         subscriptions.push(lock::install(&runtime, window, cx));
         startup::install(&runtime, cx);
         subscriptions.push(cx.observe_global::<startup::StartupGate>(|_, cx| cx.notify()));
+        let recording_shortcut =
+            crate::recording_shortcut::RecordingShortcut::install(runtime.clone(), cx);
         let dictation = match crate::dictation::Dictation::install(runtime.clone(), cx) {
             Ok(dictation) => {
                 subscriptions.push(cx.subscribe(&dictation, |this, _, failed, cx| {
@@ -413,6 +437,10 @@ impl ApplicationView {
         })
         .detach();
         let vault = editor_vault.clone();
+        #[cfg(debug_assertions)]
+        let test_capture = cx
+            .try_global::<crate::meeting::capture::TestCapture>()
+            .cloned();
         let startup = cx.background_executor().spawn(async move {
             let mut state = startup_runtime.state();
             loop {
@@ -439,9 +467,7 @@ impl ApplicationView {
                     crate::product::settings::decode(&watch.snapshots.borrow().rows).ok();
                 let _ = watch.unsubscribe().await;
                 if let Some(snapshot) = snapshot {
-                    let (telemetry, crash) = crate::telemetry::consent_from_settings(&snapshot);
-                    crate::telemetry::set_telemetry_enabled(telemetry);
-                    crate::telemetry::set_crash_reporting_enabled(crash);
+                    crate::telemetry::apply_consent(&snapshot);
                     crate::telemetry::sync_settings_properties(&snapshot);
                 }
             }
@@ -459,17 +485,16 @@ impl ApplicationView {
                 vault: vault.clone(),
             });
             let audio_vault = vault.clone();
-            let capture = CaptureService::spawn(
-                startup_runtime.clone(),
-                Arc::new(anlg_audio_actual::ActualAudio),
-                storage,
-                native.providers.start_resolver(),
-            )?;
-            let activities = capture.activities.clone();
             let recovery_runtime = startup_runtime.clone();
             let resolver = native.providers.recovery_resolver();
             let recovery_result = match startup_runtime.service(move |_| async move {
-                recovery::recover_startup(&recovery_runtime, vault, activities, resolver).await
+                recovery::recover_startup(
+                    &recovery_runtime,
+                    vault,
+                    retention::Activities::default(),
+                    resolver,
+                )
+                .await
             }) {
                 Ok(reply) => reply.receive().await,
                 Err(error) => Err(error),
@@ -487,6 +512,16 @@ impl ApplicationView {
                     (Vec::new(), Some(error))
                 }
             };
+            // Spawn CaptureService after startup recovery inspects SQLite retention markers so
+            // RootActor's startup janitor cannot race ahead of recovery.
+            let (audio, resolver): (Arc<dyn anlg_audio::AudioProvider>, _) = (
+                Arc::new(anlg_audio_actual::ActualAudio),
+                native.providers.start_resolver(),
+            );
+            #[cfg(debug_assertions)]
+            let (audio, resolver) =
+                test_capture.map_or((audio, resolver), |test| test.wire(&native.providers));
+            let capture = CaptureService::spawn(startup_runtime.clone(), audio, storage, resolver)?;
             let services = MeetingServices {
                 capture,
                 playback: Playback::spawn()?,
@@ -509,6 +544,7 @@ impl ApplicationView {
                     this.subscriptions
                         .push(crate::product::providers::configure_when_paid(
                             native.providers.clone(),
+                            crate::product::processing::os_in_eu(),
                             cx,
                         ));
                     if let Some(dictation) = &this.dictation {
@@ -565,6 +601,7 @@ impl ApplicationView {
                     for capture in interrupted {
                         this.offer_discard(capture, vault.clone(), cx);
                     }
+                    lock::resume_deferred_recoveries(cx);
                 }
                 Err(error) => {
                     this.pending_product = None;
@@ -584,8 +621,46 @@ impl ApplicationView {
                 })
             },
         ));
+        subscriptions.push(cx.subscribe(
+            &trial_dialogs,
+            |this, _, _: &crate::product::trial::OpenProviderSettings, cx| {
+                this.workspace.update(cx, |workspace, cx| {
+                    workspace.open_route(Route::settings("transcription"), true, cx)
+                })
+            },
+        ));
+        #[cfg(not(target_os = "macos"))]
+        cx.set_global(QuitDrainClosing(false));
+        let app_weak = cx.weak_entity();
+        subscriptions.push(cx.intercept_keystrokes(move |event, window, cx| {
+            let _ = app_weak.update(cx, |this, cx| {
+                if !(this.closing || this.writers_paused) {
+                    return;
+                }
+                // Let quit shortcuts pass through to raw `KeyDownEvent` handlers so held
+                // auto-repeat events (`event.is_held`) cannot trigger force-quit. Once the drain
+                // deadline has passed, bypass keybindings (which don't carry `is_held`) so raw
+                // `KeyDownEvent` handlers enforce the repeat guard before force-quitting.
+                if is_quit_shortcut(&event.keystroke) {
+                    if this.drain_timed_out && crate::ui::a11y::is_window_input_blocked(window, cx)
+                    {
+                        cx.stop_propagation();
+                    }
+                    return;
+                }
+                if crate::ui::a11y::is_window_input_blocked(window, cx) {
+                    cx.stop_propagation();
+                }
+            });
+        }));
         Self {
             window: window.window_handle(),
+            focus: cx.focus_handle(),
+            restore_focus: None,
+            pre_gate_focus: None,
+            gate_active: false,
+            #[cfg(test)]
+            force_window_chrome: false,
             notifications: notifications::Notifications::default(),
             schedule: Default::default(),
             preferences_task: None,
@@ -599,10 +674,12 @@ impl ApplicationView {
             floating_pinned_session: None,
             automation,
             dictation,
+            _recording_shortcut: recording_shortcut,
             product: None,
             pending_product: None,
             startup_error: None,
             trial_dialogs,
+            device_approval,
             instruction,
             services: None,
             native: None,
@@ -618,6 +695,7 @@ impl ApplicationView {
             capture_session: None,
             meeting_open: false,
             closing: false,
+            drain_timed_out: false,
             drained: false,
             subscriptions,
             editor_subscriptions: Vec::new(),
@@ -644,20 +722,31 @@ impl ApplicationView {
                 self.workspace.update(cx, |view, cx| view.create(false, cx));
             }
             NativeEvent::About => self.show_about(cx),
-            NativeEvent::CloseMain => self.close_main(window, cx),
             NativeEvent::Quit => self.quit_now(window, cx),
             NativeEvent::Action(action) => self.lifecycle_action(action, window, cx),
             NativeEvent::DeepLink { raw, .. } => {
-                if let Ok(link) = desktop_runtime::deeplink::DeepLink::parse(&raw)
-                    && instruction::dismissed_by(&link)
+                let link = desktop_runtime::deeplink::DeepLink::parse(&raw);
+                if let Ok(desktop_runtime::deeplink::DeepLink::Integration(callback)) = &link
+                    && !crate::product::cloud::accept_integration_callback(callback)
+                {
+                    tracing::warn!(
+                        "Ignored an integration callback for a page this app did not open"
+                    );
+                    return;
+                }
+                if let Ok(link) = &link
+                    && instruction::dismissed_by(link)
                 {
                     self.instruction.update(cx, |card, cx| card.dismiss(cx));
-                    if matches!(link, desktop_runtime::deeplink::DeepLink::Integration(_)) {
+                    if let desktop_runtime::deeplink::DeepLink::Integration(callback) = link {
                         self.workspace
                             .update(cx, |view, cx| view.integrations_changed(cx));
+                        if callback.disconnected_connection_id.is_none() {
+                            self.refresh_brief_after_integrations_changed(cx);
+                        }
                     }
                 }
-                match desktop_runtime::deeplink::DeepLink::parse(&raw) {
+                match link {
                     Ok(desktop_runtime::deeplink::DeepLink::ShareAccount { share_id }) => {
                         self.open_shared(share_id, false, cx)
                     }
@@ -701,6 +790,10 @@ impl ApplicationView {
                         };
                         let calendar = native.local.calendar.clone();
                         let runtime = self.runtime.clone();
+                        let is_calendar = matches!(
+                            callback.integration_id.as_str(),
+                            "google-calendar" | "outlook"
+                        );
                         let return_to = callback.return_to.clone();
                         let job = runtime.clone().service(move |services| async move {
                             calendar
@@ -711,6 +804,11 @@ impl ApplicationView {
                             let result = async { job?.receive().await }.await;
                             let _ = this.update(cx, |this, cx| match result {
                                 Ok(()) => {
+                                    if is_calendar {
+                                        this.workspace.update(cx, |view, cx| {
+                                            view.refresh_calendar_accounts(cx)
+                                        });
+                                    }
                                     if matches!(
                                         return_to.as_deref(),
                                         Some("calendar" | "settings-calendar")
@@ -736,21 +834,29 @@ impl ApplicationView {
                         cx.spawn(async move |this, cx| {
                             let is_auth =
                                 matches!(link, desktop_runtime::deeplink::DeepLink::Auth { .. });
+                            let billing =
+                                matches!(link, desktop_runtime::deeplink::DeepLink::BillingRefresh);
                             let result = match url::Url::parse(&raw) {
-                                Ok(url) if is_auth => cloud.handle_deep_link(url).await.map(|_| ()),
-                                Ok(_) => {
-                                    let billing = matches!(
-                                        link,
-                                        desktop_runtime::deeplink::DeepLink::BillingRefresh
-                                    );
-                                    cloud.refresh(billing).await
+                                Ok(url) if is_auth => {
+                                    use crate::product::processing;
+                                    let in_eu = processing::sign_in_country(&url)
+                                        .is_some_and(|country| processing::is_eu_country(&country));
+                                    if in_eu {
+                                        cx.update(|cx| {
+                                            cx.set_global(processing::SignedInFromEu(true))
+                                        });
+                                    }
+                                    cloud.handle_deep_link(url).await.map(|_| ())
                                 }
+                                Ok(_) => cloud.refresh(billing).await,
                                 Err(_) => Err(ServiceError::Failed("Invalid deep link".into())),
                             };
                             let _ = this.update(cx, |this, cx| match result {
                                 Ok(_) => {
                                     if is_auth {
                                         crate::telemetry::track("user_signed_in", &[]);
+                                    } else if !billing {
+                                        cloud.notify_manual_refresh(false);
                                     }
                                     cloud.publish_account(cx);
                                     toasts::success("Account updated.", cx)
@@ -884,21 +990,60 @@ impl ApplicationView {
         self.schedule_capture_phase(cx);
     }
 
+    pub(super) fn has_window_chrome(&self) -> bool {
+        #[cfg(test)]
+        if self.force_window_chrome {
+            return true;
+        }
+        !cfg!(target_os = "macos")
+    }
+
+    fn sync_input_blocked(&self, cx: &mut gpui::App) {
+        #[cfg(not(target_os = "macos"))]
+        cx.set_global(QuitDrainClosing(self.closing));
+        crate::ui::a11y::set_window_input_blocked(
+            self.window,
+            self.closing || self.writers_paused,
+            cx,
+        );
+    }
+
     pub(super) fn resume_writers(&mut self, cx: &mut Context<Self>) {
         self.writers_paused = false;
+        self.sync_input_blocked(cx);
         if self.closing || self.drained || self.shutdown_begun() {
             cx.notify();
             return;
         }
         self.background_cancel = desktop_runtime::CancellationToken::new();
+        self.refresh_brief_after_account_or_client(false, cx);
         crate::editor::AttachmentService::resume_imports(&self.editor_vault);
+        if let Some(ai) = cx.try_global::<crate::meeting::ai_view::AiViewServices>() {
+            ai.ai.resume_chat();
+        }
+        if let Some(jobs) = crate::workspace::SummaryJobs::try_global(cx) {
+            jobs.update(cx, |jobs, cx| jobs.resume_all(cx));
+        }
         if let Some(editor) = &self.editor {
-            editor.update(cx, |editor, cx| editor.set_read_only(false, cx));
+            editor.update(cx, |editor, cx| {
+                editor.unlock_read_only(crate::editor::EditorReadOnlyReason::WritersPaused, cx);
+            });
         }
         let note = self.workspace.read(cx).note().clone();
         note.update(cx, |note, cx| note.resume_summaries(cx));
         for window in self.note_windows.values() {
             let _ = window.update(cx, |view, _, cx| view.resume(cx));
+        }
+        if let Some(cloud) = self.native.as_ref().and_then(|n| n.cloud.service.clone()) {
+            cx.spawn(async move |this, cx| {
+                let paused = this
+                    .update(cx, |this, _| this.writers_paused || this.closing)
+                    .unwrap_or(true);
+                if !paused && cloud.refresh(false).await.is_ok() {
+                    cloud.notify_manual_refresh(false);
+                }
+            })
+            .detach();
         }
         cx.notify();
     }
@@ -939,13 +1084,14 @@ impl ApplicationView {
         let editor_flush = self.editor.as_ref().map(|editor| {
             editor.update(cx, |editor, cx| {
                 if pause {
-                    editor.set_read_only(true, cx);
+                    editor.lock_read_only(crate::editor::EditorReadOnlyReason::WritersPaused, cx);
                 }
                 editor.flush()
             })
         });
         let main_note = self.workspace.read(cx).note().clone();
         let summaries = main_note.update(cx, |note, cx| note.flush_summaries(pause, cx));
+        let transcript = main_note.update(cx, |note, cx| note.flush_transcript(pause, cx));
         let mut dirty_notes = Vec::new();
         if pause {
             if !summaries.is_empty() {
@@ -1010,7 +1156,7 @@ impl ApplicationView {
             {
                 first_error.get_or_insert(error);
             }
-            for summary in summaries {
+            for summary in summaries.into_iter().chain(transcript) {
                 if let Err(error) = summary
                     .await
                     .map_err(|_| ServiceError::Closed)
@@ -1122,12 +1268,15 @@ impl ApplicationView {
                     let runtime = this.runtime.clone();
                     let vault = this.editor_vault.clone();
                     let workspace = this.workspace.downgrade();
+                    let app = cx.weak_entity();
                     let window = cx
                         .open_window(options, move |window, cx| {
                             cx.new(|cx| {
-                                crate::note_window::NoteWindow::new(
+                                let mut view = crate::note_window::NoteWindow::new(
                                     runtime, note, vault, workspace, window, cx,
-                                )
+                                );
+                                view.set_app(app);
+                                view
                             })
                         })
                         .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
@@ -1165,16 +1314,37 @@ impl ApplicationView {
             return Box::pin(async { Err(ServiceError::Busy) });
         }
         self.writers_paused = true;
+        self.sync_input_blocked(cx);
         self.background_cancel.cancel();
+        self.cancel_brief_schedule();
+        let drain_summaries = crate::workspace::SummaryJobs::try_global(cx)
+            .map(|jobs| jobs.update(cx, |jobs, cx| jobs.pause_all(cx)));
+        let drain_chat = cx
+            .try_global::<crate::meeting::ai_view::AiViewServices>()
+            .map(|ai| ai.ai.pause_chat());
+        cx.notify();
         let drain_imports = crate::editor::AttachmentService::pause_imports(&self.editor_vault);
-        let import_drain_timeout = cx.background_executor().timer(Duration::from_secs(10));
+        let drain_timeout = cx.background_executor().timer(Duration::from_secs(10));
         let flush = self.start_draft_flushes(true, cx);
         let cloud = self.native.as_ref().and_then(|n| n.cloud.service.clone());
         let runtime = self.runtime.clone();
         Box::pin(async move {
+            let drain_background = futures::future::join3(
+                drain_imports,
+                async move {
+                    if let Some(drain_summaries) = drain_summaries {
+                        drain_summaries.await;
+                    }
+                },
+                async move {
+                    if let Some(drain_chat) = drain_chat {
+                        drain_chat.await;
+                    }
+                },
+            );
             let drained = {
-                let drain = std::pin::pin!(drain_imports);
-                let timeout = std::pin::pin!(import_drain_timeout);
+                let drain = std::pin::pin!(drain_background);
+                let timeout = std::pin::pin!(drain_timeout);
                 matches!(
                     futures::future::select(drain, timeout).await,
                     futures::future::Either::Left(_)
@@ -1182,7 +1352,7 @@ impl ApplicationView {
             };
             if !drained {
                 return Err(ServiceError::Failed(
-                    "Attachment import did not finish in time; try again once the transfer completes."
+                    "Background writes did not finish in time; try again once the transfer completes."
                         .into(),
                 ));
             }
@@ -1231,6 +1401,9 @@ impl ApplicationView {
         cx.spawn(async move |this, cx| {
             loop {
                 let identity = identities.borrow_and_update().clone();
+                let client = identity_cloud
+                    .automation_client_for_identity(&identity)
+                    .ok();
                 let _ = this.update(cx, |this, cx| {
                     let status = identity_cloud.clone();
                     this.automation.update(cx, |automation, cx| {
@@ -1242,50 +1415,24 @@ impl ApplicationView {
                     });
                     this.workspace.update(cx, |view, cx| {
                         view.set_viewer(identity.account_id.clone(), cx);
-                        view.set_automation_client(None, cx);
+                        view.set_automation_client(client.clone(), cx);
                     });
                     if let Some(product) = &this.product {
                         product.update(cx, |view, cx| view.set_scope(identity_cloud.scope(), cx));
                     }
                     identity_cloud.publish_account(cx);
+                    if client.is_some() {
+                        this.refresh_brief_after_account_or_client(true, cx);
+                    }
                     cx.notify();
                 });
-                if identity.account_id.is_some() {
-                    let client = identity_cloud.automation_client().await.ok();
-                    let _ = this.update(cx, |this, cx| {
-                        this.workspace
-                            .update(cx, |view, cx| view.set_automation_client(client, cx))
-                    });
-                }
                 if identities.changed().await.is_err() {
                     break;
                 }
             }
         })
         .detach();
-        cx.spawn(async move |this, cx| {
-            loop {
-                let paused = this
-                    .update(cx, |this, _| this.writers_paused || this.closing)
-                    .unwrap_or(true);
-                if !paused {
-                    let result = cloud.refresh(false).await;
-                    let _ = this.update(cx, |_, cx| cloud.publish_account(cx));
-                    if let Err(error) = result {
-                        let _ = this.update(cx, |this, cx| {
-                            this.status(&format!("Account refresh: {error}"), cx)
-                        });
-                    }
-                }
-                cx.background_executor()
-                    .timer(Duration::from_secs(60))
-                    .await;
-                if this.upgrade().is_none() {
-                    break;
-                }
-            }
-        })
-        .detach();
+        account_refresh::watch(cloud, cx);
     }
 
     fn save_pins(&mut self, routes: Arc<[Route]>, cx: &mut Context<Self>) {
@@ -1340,15 +1487,25 @@ impl ApplicationView {
         let runtime = self.runtime.clone();
         cx.spawn(async move |this, cx| {
             loop {
-                let (work, vault, activities) =
-                    (runtime.clone(), vault.clone(), activities.clone());
-                let reply = runtime.service(move |_| async move {
-                    retention::sweep(&work, vault, activities).await
-                });
-                match async { reply?.receive().await }.await {
-                    Err(ServiceError::Closed) => break,
-                    Err(error) => tracing::warn!(%error, "audio retention sweep failed"),
-                    Ok(()) => {}
+                let paused = this
+                    .update(cx, |this, _| this.writers_paused || this.closing)
+                    .unwrap_or(true);
+                if !paused {
+                    let (work, vault, activities) =
+                        (runtime.clone(), vault.clone(), activities.clone());
+                    let reply = runtime.service(move |services| async move {
+                        let shutdown = services.shutdown_requested.clone();
+                        tokio::select! {
+                            biased;
+                            _ = shutdown.cancelled() => Err(ServiceError::Cancelled),
+                            result = retention::sweep(&work, vault, activities) => result,
+                        }
+                    });
+                    match async { reply?.receive().await }.await {
+                        Err(ServiceError::Closed | ServiceError::Cancelled) => break,
+                        Err(error) => tracing::warn!(%error, "audio retention sweep failed"),
+                        Ok(()) => {}
+                    }
                 }
                 cx.background_executor().timer(retention::SWEEP_EVERY).await;
                 if this.update(cx, |_, _| ()).is_err() {
@@ -1367,57 +1524,12 @@ impl ApplicationView {
         vault: PathBuf,
         cx: &mut Context<Self>,
     ) {
-        let error = capture
-            .result
-            .err()
-            .map(|error| error.to_string())
-            .unwrap_or_default();
-        let title = if capture.title.is_empty() {
-            crate::i18n::t("Untitled", cx)
-        } else {
-            &capture.title
-        };
-        let runtime = self.runtime.clone();
-        let session_audio_locks = self
+        let activities = self
             .services
             .as_ref()
-            .map(|services| services.capture.activities.session_audio_locks())
+            .map(|services| services.capture.activities.clone())
             .unwrap_or_default();
-        let (session, transcript, retained) =
-            (capture.session, capture.transcript, capture.retained);
-        let discard_label = crate::i18n::t_resolved("Discard", cx);
-        toasts::show(
-            toasts::Toast::warning(format!(
-                "The interrupted recording in “{title}” could not be recovered"
-            ))
-            .id(format!("capture-recovery-{}", session.0))
-            .description(format!(
-                "{error} Anarlog retries at the next launch, or you can discard its unrecovered audio."
-            ))
-            .sticky()
-            .localized_action(discard_label, move |_, cx| {
-                let work = runtime.clone();
-                let locks = session_audio_locks.clone();
-                let (vault, session, transcript) =
-                    (vault.clone(), session.clone(), transcript.clone());
-                let reply = runtime.service(move |_| async move {
-                    let _audio_guard = locks.lock(session.0.as_ref()).await;
-                    recovery::discard(&work, &vault, session, transcript, retained).await
-                });
-                cx.spawn(async move |cx| {
-                    if let Err(error) = async { reply?.receive().await }.await {
-                        cx.update(|cx| {
-                            toasts::error(
-                                format!("The interrupted recording could not be discarded: {error}"),
-                                cx,
-                            )
-                        });
-                    }
-                })
-                .detach();
-            }),
-            cx,
-        );
+        offer_discard(self.runtime.clone(), vault, activities, capture, cx);
     }
 
     /// App errors appear as shipping's error toasts.
@@ -1502,6 +1614,9 @@ impl ApplicationView {
                 cx,
             );
             editor.configure_attachments(self.editor_vault.clone(), cx);
+            if self.writers_paused || self.closing {
+                editor.lock_read_only(crate::editor::EditorReadOnlyReason::WritersPaused, cx);
+            }
             let records = cx.new(|cx| {
                 crate::workspace::MeetingRecords::new(
                     self.runtime.clone(),
@@ -1620,7 +1735,8 @@ impl ApplicationView {
         if active_session != self.floating_pinned_session.as_ref() {
             self.floating_pinned_session = None;
         }
-        let enabled = self.notifications.floating_bar_enabled()
+        let enabled = !self.lifecycle.quit_hidden
+            && self.notifications.floating_bar_enabled()
             && (!self.main_window_active
                 || (active_session.is_some()
                     && active_session == self.floating_pinned_session.as_ref()));
@@ -1851,7 +1967,22 @@ impl ApplicationView {
     }
 
     pub fn request_quit(&mut self, cx: &mut Context<Self>) {
+        if !self.closing && !self.drained && self.recording_in_progress() {
+            self.confirm_quit_while_recording(cx);
+            return;
+        }
+        self.request_quit_inner(false, cx);
+    }
+
+    pub(super) fn request_quit_after_update(&mut self, cx: &mut Context<Self>) {
+        self.request_quit_inner(true, cx);
+    }
+
+    fn request_quit_inner(&mut self, release_writer_pause_on_abort: bool, cx: &mut Context<Self>) {
         if self.closing {
+            if self.drain_timed_out {
+                self.force_quit_after_drain(cx);
+            }
             return;
         }
         // A runtime that closed (or never started) has nothing left to drain.
@@ -1866,6 +1997,9 @@ impl ApplicationView {
             return;
         }
         if self.pins_saving || self.pins_pending.is_some() {
+            if release_writer_pause_on_abort && self.writers_paused {
+                self.resume_writers(cx);
+            }
             if !self.pins_saving
                 && let Some(routes) = self.pins_pending.take()
             {
@@ -1882,6 +2016,9 @@ impl ApplicationView {
             .as_ref()
             .is_some_and(|product| !product.update(cx, |product, cx| product.can_close(cx)))
         {
+            if release_writer_pause_on_abort && self.writers_paused {
+                self.resume_writers(cx);
+            }
             self.status("Save or restore product edits before quitting.", cx);
             return;
         }
@@ -1891,34 +2028,74 @@ impl ApplicationView {
             .filter(|editor| editor.read(cx).is_dirty())
             .map(|editor| editor.update(cx, |editor, _| editor.flush()));
         let note = self.workspace.read(cx).note().clone();
-        let summaries = note.update(cx, |note, cx| note.flush_summaries(true, cx));
+        let mut summaries = note.update(cx, |note, cx| note.flush_summaries(true, cx));
+        summaries.extend(note.update(cx, |note, cx| note.flush_transcript(true, cx)));
         let notes = self
             .note_windows
             .values()
-            .filter_map(|window| window.update(cx, |view, _, cx| view.flush(true, cx)).ok())
+            .filter_map(|window| window.update(cx, |view, _, cx| view.pause(cx)).ok())
             .collect::<Vec<_>>();
         let pending = self
             .workspace
             .update(cx, |workspace, cx| workspace.save_pending(cx));
         self.closing = true;
+        self.drain_timed_out = false;
+        self.sync_input_blocked(cx);
         self.background_cancel.cancel();
+        self.cancel_brief_schedule();
+        let drain_summaries = crate::workspace::SummaryJobs::try_global(cx)
+            .map(|jobs| jobs.update(cx, |jobs, cx| jobs.pause_all(cx)));
+        let drain_chat = cx
+            .try_global::<crate::meeting::ai_view::AiViewServices>()
+            .map(|ai| ai.ai.pause_chat());
+        cx.notify();
         crate::telemetry::track("app_exit_requested", &[]);
         // Undo windows end at quit so deleted notes do not keep their folders.
         self.workspace
             .update(cx, |workspace, cx| workspace.confirm_pending_deletions(cx));
         if let Some(editor) = &self.editor {
-            editor.update(cx, |editor, cx| editor.set_read_only(true, cx));
+            editor.update(cx, |editor, cx| {
+                editor.lock_read_only(crate::editor::EditorReadOnlyReason::WritersPaused, cx);
+            });
         }
-        toasts::show(
-            toasts::Toast::loading("Finishing saves and capture before quitting…").id("quit"),
-            cx,
-        );
+        toasts::dismiss("quit", cx);
+        if self.meeting_live() {
+            self.hide_windows_for_quit(cx);
+        }
         let services = self.services.clone();
         cx.spawn(async move |this, cx| {
+            // A recording still finalizing at the cap is left to the next launch's recovery.
+            let mut finalized = true;
+            let mut draining = false;
             let result: desktop_runtime::Result<()> = async {
-                // Every started save finishes before the first error stops the quit: dropping
-                // the template save would cancel it, and its failed edits restore only from it.
+                // Every started save finishes before any error (including a summary/chat drain
+                // timeout) stops the quit: dropping the template save would cancel it, and its
+                // failed edits restore only from it.
                 let mut saved = Vec::new();
+                if drain_summaries.is_some() || drain_chat.is_some() {
+                    let drain = futures::future::join(
+                        async move {
+                            if let Some(drain_summaries) = drain_summaries {
+                                drain_summaries.await;
+                            }
+                        },
+                        async move {
+                            if let Some(drain_chat) = drain_chat {
+                                drain_chat.await;
+                            }
+                        },
+                    );
+                    let drain = std::pin::pin!(drain);
+                    let timeout = std::pin::pin!(cx.background_executor().timer(Duration::from_secs(10)));
+                    if matches!(
+                        futures::future::select(drain, timeout).await,
+                        futures::future::Either::Right(_)
+                    ) {
+                        saved.push(Err(ServiceError::Failed(
+                            "Summary generation did not stop in time; retry quitting.".into(),
+                        )));
+                    }
+                }
                 for flush in flush.into_iter().chain(summaries) { saved.push(flush.await.map_err(|_| ServiceError::Closed).and_then(|result| result)); }
                 for flush in notes { saved.push(flush.await); }
                 saved.push(pending.await);
@@ -1927,43 +2104,115 @@ impl ApplicationView {
                     services.playback.send(playback::Command::Pause)?;
                     let update = services.capture.take_update(u64::MAX);
                     if matches!(update.phase, Phase::Loading | Phase::Listening | Phase::Finalizing) {
-                        services.capture.stop()?.await.map_err(|_| ServiceError::Closed)??;
                         let deadline = std::time::Instant::now() + Duration::from_secs(30);
-                        loop {
+                        let stop = services.capture.stop()?;
+                        let cap = std::pin::pin!(cx.background_executor().timer(Duration::from_secs(30)));
+                        match futures::future::select(stop, cap).await {
+                            futures::future::Either::Left((stopped, _)) => stopped.map_err(|_| ServiceError::Closed)??,
+                            futures::future::Either::Right(_) => finalized = false,
+                        }
+                        while finalized {
                             let update = services.capture.take_update(u64::MAX);
                             match update.phase {
                                 Phase::Idle => break,
+                                Phase::Failed if matches!(update.error, Some(ServiceError::Cancelled)) => break,
                                 Phase::Failed => return Err(update.error.unwrap_or(ServiceError::Closed)),
-                                _ if std::time::Instant::now() >= deadline => return Err(ServiceError::Failed("Capture is still finalizing; retry after it completes.".into())),
+                                _ if std::time::Instant::now() >= deadline => finalized = false,
                                 _ => { cx.background_executor().timer(Duration::from_millis(50)).await; }
                             }
                         }
                     }
                 }
                 let runtime = this.update(cx, |this, cx| {
-                    if !this.workspace.update(cx, |workspace, cx| workspace.can_close(cx)) {
+                    // The mounted editor's flush finished above; its dirty flag can lag that save.
+                    let mounted = this.editor.as_ref().map(|editor| editor.read(cx).init.session_id.clone());
+                    let can_close = this.workspace.update(cx, |workspace, cx| {
+                        if finalized {
+                            workspace.can_flush_to_close(mounted.as_ref(), cx)
+                        } else {
+                            workspace.can_flush_drafts_to_close(mounted.as_ref(), cx)
+                        }
+                    });
+                    if !can_close {
                         return Err(ServiceError::Failed("Save or restore the title and finish pending work before quitting.".into()));
                     }
                     Ok(this.runtime.clone())
                 }).map_err(|_| ServiceError::Closed)??;
                 let drain = cx.update(|cx| runtime_bridge::drain_before_quit(runtime, cx));
+                draining = true;
                 drain.await
             }.await;
             let _ = this.update(cx, |this, cx| match result {
                 Ok(()) => {
                     this.closing = false;
+                    this.drain_timed_out = false;
                     this.drained = true;
+                    this.sync_input_blocked(cx);
+                    toasts::dismiss("quit", cx);
                     quit_drained(cx);
                 }
-                Err(error) if this.shutdown_begun() => this.finish_drain(error, cx),
+                Err(error) if draining && !finalized => {
+                    tracing::warn!(%error, "quit before the recording finalized; the next launch recovers it");
+                    this.drain_timed_out = true;
+                    let runtime = this.runtime.clone();
+                    cx.spawn(async move |this, cx| {
+                        if let Err(error) = runtime.shutdown().await {
+                            tracing::warn!(%error, "shutdown drain ended with an error");
+                        }
+                        let _ = this.update(cx, |this, cx| {
+                            if !this.drained {
+                                this.force_quit_after_drain(cx);
+                            }
+                        });
+                    })
+                    .detach();
+                }
+                Err(error) if draining || this.shutdown_begun() => {
+                    this.show_windows_after_quit_stopped(cx);
+                    this.finish_drain(error, cx);
+                }
                 Err(error) => {
+                    this.show_windows_after_quit_stopped(cx);
                     this.closing = false;
-                    // A storage move holds its pause until the relaunch.
-                    if !this.writers_paused {
+                    this.drain_timed_out = false;
+                    this.sync_input_blocked(cx);
+                    // An update-triggered quit owns the pause taken by `install_update`; a storage
+                    // move or still-running install keeps its pause until relaunch or abort.
+                    if release_writer_pause_on_abort && this.writers_paused {
+                        this.resume_writers(cx);
+                    } else if !this.writers_paused {
                         this.background_cancel = desktop_runtime::CancellationToken::new();
-                        if let Some(editor) = &this.editor { editor.update(cx, |editor, cx| editor.set_read_only(false, cx)); }
+                        if let Some(ai) = cx.try_global::<crate::meeting::ai_view::AiViewServices>()
+                        {
+                            ai.ai.resume_chat();
+                        }
+                        if let Some(jobs) = crate::workspace::SummaryJobs::try_global(cx) {
+                            jobs.update(cx, |jobs, cx| jobs.resume_all(cx));
+                        }
+                        if let Some(editor) = &this.editor {
+                            editor.update(cx, |editor, cx| {
+                                editor.unlock_read_only(
+                                    crate::editor::EditorReadOnlyReason::WritersPaused,
+                                    cx,
+                                );
+                            });
+                        }
                         note.update(cx, |note, cx| note.resume_summaries(cx));
                         for window in this.note_windows.values() { let _ = window.update(cx, |view, _, cx| view.resume(cx)); }
+                        this.refresh_brief_after_account_or_client(false, cx);
+                        cx.notify();
+                    } else {
+                        cx.notify();
+                    }
+                    if !this.writers_paused {
+                        note.update(cx, |note, cx| {
+                            note.reveal_transcript_conflict(cx);
+                        });
+                        for window in this.note_windows.values() {
+                            let _ = window.update(cx, |view, _, cx| {
+                                view.reveal_transcript_conflict(cx);
+                            });
+                        }
                     }
                     toasts::dismiss("quit", cx);
                     this.status(&format!("Quit paused: {error}"), cx);
@@ -1980,26 +2229,153 @@ impl ApplicationView {
         )
     }
 
+    fn show_quit_paused_toast(&self, error: &ServiceError, cx: &mut Context<Self>) {
+        let app = cx.entity().downgrade();
+        toasts::show(
+            toasts::Toast::error(format!("Quit paused: {error}"))
+                .id("quit")
+                .sticky()
+                .action("Quit Anyway", move |_, cx| {
+                    if app
+                        .update(cx, |this, cx| this.force_quit_after_drain(cx))
+                        .is_err()
+                    {
+                        quit_drained(cx);
+                    }
+                }),
+            cx,
+        );
+    }
+
+    pub(super) fn force_quit_after_drain(&mut self, cx: &mut Context<Self>) {
+        self.closing = false;
+        self.drain_timed_out = false;
+        self.drained = true;
+        self.sync_input_blocked(cx);
+        toasts::dismiss("quit", cx);
+        cx.notify();
+        crate::telemetry::track("app_exit_requested", &[]);
+        quit_drained(cx);
+    }
+
+    /// Handles a raw quit-shortcut `KeyDownEvent` while input is blocked. Returns `true` when
+    /// the drain deadline has already passed (force-quitting on a fresh press and swallowing
+    /// held repeats so auto-repeat cannot bypass the drain).
+    pub(crate) fn handle_quit_shortcut_key_down(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.drain_timed_out {
+            return false;
+        }
+        if !event.is_held {
+            self.force_quit_after_drain(cx);
+        }
+        true
+    }
+
     /// Notes stay read-only once the runtime began shutting down. The drain keeps running and
-    /// the app quits when it finishes; if it fails, the next quit request does not wait again.
+    /// the app quits when it finishes; once the drain deadline is exceeded, "Quit Anyway" or a
+    /// second explicit quit exits immediately without waiting further.
     fn finish_drain(&mut self, error: ServiceError, cx: &mut Context<Self>) {
-        self.status(&format!("Quit paused: {error}"), cx);
+        self.drain_timed_out = true;
+        cx.notify();
+        self.show_quit_paused_toast(&error, cx);
         let runtime = self.runtime.clone();
         cx.spawn(async move |this, cx| {
             let result = runtime.shutdown().await;
             let _ = this.update(cx, |this, cx| {
+                if this.drained {
+                    return;
+                }
                 this.closing = false;
+                this.drain_timed_out = false;
                 this.drained = true;
+                this.sync_input_blocked(cx);
+                cx.notify();
                 match result {
-                    Ok(()) => quit_drained(cx),
-                    Err(error) => {
+                    Ok(()) => {
                         toasts::dismiss("quit", cx);
-                        this.status(&format!("Quit paused: {error}"), cx);
+                        quit_drained(cx);
+                    }
+                    Err(error) => {
+                        this.show_quit_paused_toast(&error, cx);
                     }
                 }
             });
         })
         .detach();
+    }
+    fn schedule_post_gate_focus_restore(
+        &mut self,
+        candidate: Option<gpui::FocusHandle>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let view = cx.entity().downgrade();
+        window.defer(cx, move |window, cx| {
+            let _ = view.update(cx, |this, cx| {
+                let candidate = candidate.filter(|handle| handle != &this.focus);
+                if this.closing || this.writers_paused {
+                    if this.restore_focus.is_none() {
+                        this.restore_focus = candidate;
+                    }
+                    return;
+                }
+                if this.gate_active
+                    || startup::is_active(cx)
+                    || lock::is_gated(cx)
+                    || this.instruction.read(cx).is_active()
+                {
+                    if this.pre_gate_focus.is_none() {
+                        this.pre_gate_focus = candidate;
+                    }
+                    return;
+                }
+                if window
+                    .focused(cx)
+                    .is_some_and(|focused| focused.is_rendered(window))
+                {
+                    return;
+                }
+                if let Some(previous) = candidate.filter(|handle| handle.is_rendered(window)) {
+                    previous.focus(window, cx);
+                } else if this.product.is_none() {
+                    this.workspace.focus_handle(cx).focus(window, cx);
+                }
+            });
+        });
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+#[derive(Default)]
+struct QuitDrainClosing(bool);
+
+#[cfg(not(target_os = "macos"))]
+impl gpui::Global for QuitDrainClosing {}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn is_quit_drain_closing(cx: &gpui::App) -> bool {
+    cx.try_global::<QuitDrainClosing>()
+        .is_some_and(|closing| closing.0)
+}
+
+pub(crate) fn is_quit_shortcut(keystroke: &gpui::Keystroke) -> bool {
+    let key = keystroke.key.as_str();
+    let modifiers = &keystroke.modifiers;
+    if cfg!(target_os = "macos") {
+        modifiers.platform && !modifiers.control && !modifiers.alt && key.eq_ignore_ascii_case("q")
+    } else {
+        (modifiers.alt
+            && !modifiers.control
+            && !modifiers.platform
+            && key.eq_ignore_ascii_case("f4"))
+            || (modifiers.control
+                && !modifiers.alt
+                && !modifiers.platform
+                && key.eq_ignore_ascii_case("q"))
     }
 }
 
@@ -2008,11 +2384,79 @@ impl Render for ApplicationView {
         let colors = theme(window);
         let _ = &self.subscriptions;
         self.sync_notice(window, cx);
+        let input_blocked = self.closing || self.writers_paused;
+        self.sync_input_blocked(cx);
+        let startup_active = startup::is_active(cx);
+        let lock_gate = (!startup_active).then(|| lock::gate(window, cx)).flatten();
+        let instruction_active =
+            !startup_active && lock_gate.is_none() && self.instruction.read(cx).is_active();
+        let gate_active = startup_active || lock_gate.is_some() || instruction_active;
+        let was_gated = std::mem::replace(&mut self.gate_active, gate_active);
+        let gate_entered = !was_gated && gate_active;
+        let gate_cleared = was_gated && !gate_active;
+        if gate_entered
+            && let Some(focused) = window
+                .focused(cx)
+                .filter(|focused| focused != &self.focus && focused.is_rendered(window))
+                .or_else(|| self.restore_focus.clone())
+        {
+            self.pre_gate_focus = Some(focused);
+        }
+        let pre_gate = gate_cleared.then(|| self.pre_gate_focus.take()).flatten();
+        if input_blocked {
+            if self.restore_focus.is_none()
+                && let Some(focused) = window.focused(cx)
+                && focused != self.focus
+                && focused.is_rendered(window)
+            {
+                self.restore_focus = Some(focused);
+            }
+            if gate_cleared && self.restore_focus.is_none() {
+                self.restore_focus = pre_gate;
+            }
+            if window
+                .focused(cx)
+                .is_none_or(|focused| !focused.is_rendered(window))
+                || (self.focus.is_rendered(window) && !self.focus.contains_focused(window, cx))
+            {
+                self.focus.focus(window, cx);
+            }
+        } else {
+            let restore = self.restore_focus.take();
+            if self.focus.is_focused(window) {
+                if gate_cleared {
+                    let candidate = restore.filter(|handle| handle != &self.focus).or(pre_gate);
+                    window.blur(cx);
+                    self.schedule_post_gate_focus_restore(candidate, window, cx);
+                } else if !startup_active
+                    && lock_gate.is_none()
+                    && !gate_entered
+                    && let Some(previous) = restore
+                        .as_ref()
+                        .filter(|handle| **handle != self.focus && handle.is_rendered(window))
+                {
+                    previous.focus(window, cx);
+                } else if !gate_active && self.product.is_none() {
+                    self.workspace.focus_handle(cx).focus(window, cx);
+                } else {
+                    if gate_active && self.pre_gate_focus.is_none() {
+                        self.pre_gate_focus = restore.filter(|handle| handle != &self.focus);
+                    }
+                    window.blur(cx);
+                }
+            } else if lock_gate.is_some() {
+                if window.focused(cx).is_some() {
+                    window.blur(cx);
+                }
+            } else if gate_cleared {
+                self.schedule_post_gate_focus_restore(pre_gate, window, cx);
+            }
+        }
         let body = if let Some(gate) = startup::gate(window, cx) {
             gate.into_any_element()
-        } else if let Some(gate) = lock::gate(window, cx) {
+        } else if let Some(gate) = lock_gate {
             gate.into_any_element()
-        } else if self.instruction.read(cx).is_active() {
+        } else if instruction_active {
             // Shipping's `/app/instruction` route replaces the app while the browser hand-off runs.
             self.instruction_root(cx).into_any_element()
         } else {
@@ -2024,86 +2468,215 @@ impl Render for ApplicationView {
                 .bg(colors.background)
                 .text_color(colors.foreground)
                 .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                    if this.closing || this.writers_paused {
-                        cx.stop_propagation();
-                        return;
-                    }
-                    if this.chrome_key(event, window, cx) {
+                    if !(this.closing || this.writers_paused) && this.chrome_key(event, window, cx)
+                    {
                         cx.stop_propagation();
                     }
                 }))
-                .when(!cfg!(target_os = "macos"), |view| {
+                .when(self.has_window_chrome(), |view| {
                     view.child(self.title_bar(window, cx))
                 })
                 .child(
                     div()
+                        .id("application-content-scope")
+                        .relative()
                         .flex_1()
                         .min_h_0()
                         .flex()
-                        .when_some(
-                            self.product
-                                .clone()
-                                .filter(|_| !self.closing && !self.writers_paused),
-                            |view, product| view.child(product),
-                        )
-                        .when(
-                            self.product.is_none() && !self.closing && !self.writers_paused,
-                            |view| {
-                                view.child(
-                                    div()
-                                        .flex()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .child(self.workspace.clone()),
-                                )
-                                .when_some(
-                                    self.meeting.clone().filter(|_| self.meeting_open),
-                                    |view, meeting| {
-                                        view.child(
-                                            div()
-                                                .w(px(420.))
-                                                .h_full()
-                                                .flex()
-                                                .flex_col()
-                                                .child({
-                                                    let hide = crate::i18n::t_resolved(
-                                                        "Hide transcript",
-                                                        cx,
-                                                    );
-                                                    div()
-                                                        .id("hide-meeting")
-                                                        .a11y_button(hide.text)
-                                                        .a11y_language(hide.locale)
-                                                        .p_2()
-                                                        .cursor_pointer()
-                                                        .child(hide.text)
-                                                        .on_click(cx.listener(|this, _, _, cx| {
-                                                            this.meeting_open = false;
-                                                            cx.notify();
-                                                        }))
-                                                })
-                                                .child(div().flex_1().min_h_0().child(meeting)),
-                                        )
-                                    },
-                                )
-                            },
-                        ),
+                        .when(input_blocked, |view| {
+                            view.role(gpui::Role::Group)
+                                .a11y_synthetic_children(|builder| {
+                                    let node = builder.parent_node();
+                                    node.set_hidden();
+                                    node.set_disabled();
+                                })
+                                .capture_any_mouse_down(|_, window, cx| {
+                                    window.prevent_default();
+                                    cx.stop_propagation();
+                                })
+                                .capture_any_mouse_up(|_, window, cx| {
+                                    window.prevent_default();
+                                    cx.stop_propagation();
+                                })
+                        })
+                        .when_some(self.product.clone(), |view, product| view.child(product))
+                        .when(self.product.is_none(), |view| {
+                            view.child(
+                                div()
+                                    .flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(self.workspace.clone()),
+                            )
+                            .when_some(
+                                self.meeting.clone().filter(|_| self.meeting_open),
+                                |view, meeting| {
+                                    view.child(
+                                        div()
+                                            .w(px(420.))
+                                            .h_full()
+                                            .flex()
+                                            .flex_col()
+                                            .child({
+                                                let hide =
+                                                    crate::i18n::t_resolved("Hide transcript", cx);
+                                                div()
+                                                    .id("hide-meeting")
+                                                    .a11y_button(hide.text)
+                                                    .a11y_language(hide.locale)
+                                                    .px_3()
+                                                    .py_2()
+                                                    .rounded(crate::ui::theme::radius::FULL)
+                                                    .cursor_pointer()
+                                                    .child(hide.text)
+                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                        this.meeting_open = false;
+                                                        cx.notify();
+                                                    }))
+                                            })
+                                            .child(div().flex_1().min_h_0().child(meeting)),
+                                    )
+                                },
+                            )
+                        })
+                        .when(input_blocked, |view| {
+                            view.child(
+                                div()
+                                    .id("application-input-block")
+                                    .absolute()
+                                    .inset_0()
+                                    .bg(colors.background.opacity(0.35))
+                                    .occlude()
+                                    .on_any_mouse_down(|_, window, cx| {
+                                        window.prevent_default();
+                                        cx.stop_propagation();
+                                    })
+                                    .on_scroll(|_, _, cx| {
+                                        cx.stop_propagation();
+                                    }),
+                            )
+                        }),
                 )
                 .child(self.toasts.clone())
-                .when_some(self.title_menu(window, cx), |view, menu| view.child(menu))
-                .child(self.trial_dialogs.clone())
+                .when_some(
+                    self.title_menu(window, cx).filter(|_| !input_blocked),
+                    |view, menu| view.child(menu),
+                )
+                .when(!input_blocked, |view| {
+                    view.child(self.trial_dialogs.clone())
+                        .child(self.device_approval.clone())
+                })
                 .into_any_element()
         };
+        let root = div()
+            .size_full()
+            .when(input_blocked, |view| view.track_focus(&self.focus))
+            .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                if this.closing || this.writers_paused {
+                    if is_quit_shortcut(&event.keystroke) {
+                        if this.handle_quit_shortcut_key_down(event, cx) {
+                            cx.stop_propagation();
+                        }
+                        return;
+                    }
+                    cx.stop_propagation();
+                }
+            }))
+            .child(body);
         // Untranslated workspace subtrees stay tagged as English; localized views wrap themselves
         // in `LocalizedRoot` / resolved-language scopes.
-        crate::i18n::locale_scope("app-locale-root", crate::i18n::SOURCE_LOCALE, body)
+        crate::i18n::locale_scope("app-locale-root", crate::i18n::SOURCE_LOCALE, root)
     }
+}
+
+pub(crate) fn recovery_toast_id(session: &SessionId) -> String {
+    format!("capture-recovery-{}", session.0)
+}
+
+pub(crate) fn offer_discard(
+    runtime: RuntimeHandle,
+    vault: PathBuf,
+    activities: retention::Activities,
+    capture: recovery::InterruptedCapture,
+    cx: &mut gpui::App,
+) {
+    let (session, transcript, retained) = (
+        capture.session.clone(),
+        capture.transcript.clone(),
+        capture.retained,
+    );
+    toasts::show(
+        interrupted_recovery_toast(
+            &capture,
+            move |_, cx| {
+                let work = runtime.clone();
+                let activities = activities.clone();
+                let (vault, session, transcript) =
+                    (vault.clone(), session.clone(), transcript.clone());
+                let reply = runtime.service(move |_| async move {
+                    recovery::discard(&work, &vault, session, transcript, retained, activities)
+                        .await
+                });
+                cx.spawn(async move |cx| {
+                    if let Err(error) = async { reply?.receive().await }.await {
+                        cx.update(|cx| {
+                            toasts::error(
+                                format!(
+                                    "The interrupted recording could not be discarded: {error}"
+                                ),
+                                cx,
+                            )
+                        });
+                    }
+                })
+                .detach();
+            },
+            cx,
+        ),
+        cx,
+    );
+}
+
+fn interrupted_recovery_toast(
+    capture: &recovery::InterruptedCapture,
+    on_discard: impl Fn(&mut Window, &mut gpui::App) + 'static,
+    cx: &gpui::App,
+) -> toasts::Toast {
+    let error = capture
+        .result
+        .as_ref()
+        .err()
+        .map(ToString::to_string)
+        .unwrap_or_default();
+    let error = error.trim();
+    let title = if capture.title.is_empty() {
+        crate::i18n::t("Untitled", cx)
+    } else {
+        &capture.title
+    };
+    let retry_guidance =
+        "Anarlog retries at the next launch, or you can discard its unrecovered audio.";
+    let description = if error.is_empty() {
+        retry_guidance.to_owned()
+    } else if error.ends_with(['.', '!', '?']) {
+        format!("{error} {retry_guidance}")
+    } else {
+        format!("{error}. {retry_guidance}")
+    };
+    let discard_label = crate::i18n::t_resolved("Discard", cx);
+    toasts::Toast::warning(format!(
+        "The interrupted recording in “{title}” could not be recovered"
+    ))
+    .id(recovery_toast_id(&capture.session))
+    .description(description)
+    .sticky()
+    .dismissible(false)
+    .localized_action(discard_label, on_discard)
 }
 
 /// Quits after the drain, starting a requested restart first on macOS, where quitting ends
 /// the process before `main` regains control.
 fn quit_drained(cx: &mut gpui::App) {
-    crate::telemetry::flush(Duration::from_secs(2));
     #[cfg(target_os = "macos")]
     if let Err(error) = crate::platform::windows::run_requested_restart() {
         crate::telemetry::capture_operational_error(
@@ -2545,6 +3118,582 @@ mod attachment_pause_tests {
         assert!(recovered.is_ok());
 
         let _ = release_tx.send(());
+        let _ = futures::executor::block_on(runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn pause_writers_pauses_and_drains_active_summary_jobs_without_late_writes(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::sync::Mutex;
+
+        use futures::StreamExt;
+        use serde_json::{Value, json};
+
+        struct PausingSummaryProvider {
+            started: Mutex<Option<mpsc::Sender<CancellationToken>>>,
+        }
+
+        impl crate::meeting::ai::ProviderAdapter for PausingSummaryProvider {
+            fn stream(
+                &self,
+                request: crate::meeting::ai::Request,
+            ) -> BoxFuture<
+                'static,
+                desktop_runtime::Result<
+                    futures::stream::BoxStream<
+                        'static,
+                        desktop_runtime::Result<crate::meeting::ai::ProviderEvent>,
+                    >,
+                >,
+            > {
+                let cancel = request.cancellation.clone();
+                if let Some(tx) = self.started.lock().unwrap().take() {
+                    let _ = tx.send(cancel.clone());
+                }
+                Box::pin(async move {
+                    let stream = futures::stream::once(async move {
+                        cancel.cancelled().await;
+                        Ok(crate::meeting::ai::ProviderEvent::Text(
+                            "# Late summary that must never save".into(),
+                        ))
+                    })
+                    .boxed();
+                    Ok(stream)
+                })
+            }
+        }
+
+        let PauseTestApp {
+            _profile,
+            runtime,
+            session_id,
+            app_entity,
+            ..
+        } = start_pause_test_app(cx);
+
+        let sql = |query: &'static str, params: Vec<Value>| {
+            let runtime = runtime.clone();
+            futures::executor::block_on(
+                runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(query.into(), params)
+                            .await
+                            .map_err(|e| ServiceError::Failed(e.to_string().into()))
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()
+        };
+        let transcript = json!(
+            "We agreed to ship the pricing page next week after legal review. "
+                .repeat(4)
+                .split_whitespace()
+                .enumerate()
+                .map(|(index, word)| {
+                    json!({
+                        "id": format!("w-{index}"),
+                        "text": word,
+                        "start_ms": index as i64 * 100,
+                        "end_ms": index as i64 * 100 + 80,
+                        "channel": 0,
+                    })
+                })
+                .collect::<Vec<_>>()
+        )
+        .to_string();
+        let empty_body = json!({"type": "doc", "content": []}).to_string();
+        sql(
+            "INSERT OR REPLACE INTO app_settings(id,value_json) VALUES ('current_llm_provider','\"openai\"'),('current_llm_model','\"gpt-5\"')",
+            vec![],
+        );
+        sql(
+            "INSERT INTO transcripts(id,session_id,words_json) VALUES ('t-pause', ?, ?)",
+            vec![json!(&session_id), json!(transcript)],
+        );
+        sql(
+            "INSERT INTO session_documents(id,session_id,kind,template_id,title,body_format,body) VALUES ('d-pause', ?, 'summary', '', 'Summary', 'prosemirror_json', ?)",
+            vec![json!(&session_id), json!(empty_body)],
+        );
+
+        let (started_tx, started_rx) = mpsc::channel::<CancellationToken>();
+        let provider: Arc<dyn crate::meeting::ai::ProviderAdapter> =
+            Arc::new(PausingSummaryProvider {
+                started: Mutex::new(Some(started_tx)),
+            });
+        let ai = Arc::new(
+            crate::meeting::ai::AiServices::new(
+                runtime.clone(),
+                Arc::new(move |_| {
+                    let provider = provider.clone();
+                    Box::pin(async move { Ok(provider) })
+                }),
+                Arc::new(|_, _, _| Box::pin(async { Ok(Value::Null) })),
+                Arc::new(|_| false),
+            )
+            .unwrap(),
+        );
+        cx.update(|cx| {
+            cx.set_global(crate::meeting::ai_view::AiViewServices {
+                ai,
+                context: crate::meeting::context::resolver(runtime.clone()),
+                approvals: crate::meeting::tools::Approvals::default(),
+            });
+            let jobs = crate::workspace::SummaryJobs::global(cx);
+            jobs.update(cx, |jobs, cx| {
+                assert!(jobs.start_manual_for_test(
+                    runtime.clone(),
+                    session_id.clone(),
+                    Some(desktop_runtime::DocumentId("d-pause".into())),
+                    cx,
+                ));
+            });
+        });
+
+        let token = {
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            loop {
+                cx.executor().advance_clock(Duration::from_millis(5));
+                cx.run_until_parked();
+                if let Ok(token) = started_rx.try_recv() {
+                    break token;
+                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "summary provider should start streaming"
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+
+        let pause = cx.update(|cx| app_entity.update(cx, |app, cx| app.pause_writers(cx)));
+        let (pause_done_tx, mut pause_done_rx) = oneshot::channel();
+        cx.spawn(async move |_| {
+            let _ = pause_done_tx.send(pause.await);
+        })
+        .detach();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let pause_result = loop {
+            cx.executor().advance_clock(Duration::from_millis(5));
+            cx.run_until_parked();
+            if let Some(result) = pause_done_rx.try_recv().unwrap() {
+                break result;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "pause_writers should cancel and drain the active summary job"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        pause_result.unwrap();
+
+        assert!(token.is_cancelled());
+        cx.update(|cx| {
+            let jobs = crate::workspace::SummaryJobs::global(cx);
+            assert!(jobs.read(cx).is_paused());
+            assert!(!jobs.read(cx).has_job(&session_id));
+            jobs.update(cx, |jobs, cx| {
+                assert!(
+                    !jobs.start_manual_for_test(
+                        runtime.clone(),
+                        session_id.clone(),
+                        Some(desktop_runtime::DocumentId("d-pause".into())),
+                        cx,
+                    ),
+                    "new summary jobs must be refused while writers are paused"
+                );
+            });
+        });
+        let rows = sql(
+            "SELECT body FROM session_documents WHERE id = 'd-pause'",
+            vec![],
+        );
+        assert_eq!(rows[0]["body"].as_str(), Some(empty_body.as_str()));
+
+        // Resuming writers unpauses SummaryJobs so future summary runs can start again.
+        cx.update(|cx| app_entity.update(cx, |app, cx| app.resume_writers(cx)));
+        cx.read(|cx| {
+            let jobs = crate::workspace::SummaryJobs::try_global(cx).unwrap();
+            assert!(!jobs.read(cx).is_paused());
+        });
+
+        let _ = futures::executor::block_on(runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn pause_writers_during_streaming_brief_rolls_back_partial_preview_and_keeps_brief_retryable(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let PauseTestApp {
+            _profile,
+            runtime,
+            session_id,
+            app_entity,
+            ..
+        } = start_pause_test_app(cx);
+
+        cx.update(|cx| {
+            crate::workspace::NoteView::install_pausing_brief_provider(&runtime, cx);
+            let workspace = app_entity.read(cx).workspace.clone();
+            workspace.update(cx, |workspace, cx| {
+                workspace.open_session(session_id.clone(), cx);
+            });
+        });
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let memo = loop {
+            cx.executor().advance_clock(Duration::from_millis(5));
+            cx.run_until_parked();
+            let ready = cx.read(|cx| {
+                let app = app_entity.read(cx);
+                app.editor
+                    .as_ref()
+                    .filter(|editor| {
+                        editor.read(cx).init.session_id == session_id
+                            && editor.read(cx).is_pristine()
+                    })
+                    .cloned()
+            });
+            if let Some(editor) = ready {
+                break editor;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for main window memo editor"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        };
+
+        let note = cx.read(|cx| app_entity.read(cx).workspace.read(cx).note().clone());
+        cx.update(|cx| note.update(cx, |note, cx| note.start_test_brief(cx)));
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while cx.read(|cx| memo.read(cx).is_pristine()) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for partial brief preview to stream"
+            );
+            cx.executor().advance_clock(Duration::from_millis(5));
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        let pause = cx.update(|cx| app_entity.update(cx, |app, cx| app.pause_writers(cx)));
+        let (pause_done_tx, mut pause_done_rx) = oneshot::channel();
+        cx.spawn(async move |_| {
+            let _ = pause_done_tx.send(pause.await);
+        })
+        .detach();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let pause_result = loop {
+            cx.executor().advance_clock(Duration::from_millis(5));
+            cx.run_until_parked();
+            if let Some(result) = pause_done_rx.try_recv().unwrap() {
+                break result;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for pause_writers during streaming brief"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        pause_result.unwrap();
+
+        cx.read(|cx| {
+            let editor = memo.read(cx);
+            assert!(editor.is_pristine());
+            assert!(!editor.is_dirty());
+            assert!(
+                editor.has_read_only_reason(crate::editor::EditorReadOnlyReason::WritersPaused)
+            );
+            assert!(
+                !editor.has_read_only_reason(crate::editor::EditorReadOnlyReason::BriefGenerating)
+            );
+        });
+        let persisted = futures::executor::block_on(
+            runtime
+                .open_session(session_id.clone(), CancellationToken::new())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        assert!(!persisted.note.unwrap().body.contains("Confirm pricing"));
+
+        cx.update(|cx| app_entity.update(cx, |app, cx| app.resume_writers(cx)));
+        cx.read(|cx| {
+            assert!(memo.read(cx).is_pristine());
+            assert!(!memo.read(cx).is_read_only());
+            assert!(note.read(cx).brief_available_for_test(cx));
+        });
+
+        // Retrying after resume completes the brief and persists it to SQLite.
+        cx.update(|cx| note.update(cx, |note, cx| note.create_brief_for_test(cx)));
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            cx.executor().advance_clock(Duration::from_millis(5));
+            cx.run_until_parked();
+            let done = cx.read(|cx| {
+                !note.read(cx).brief_generating_for_test()
+                    && memo
+                        .read(cx)
+                        .document_body()
+                        .unwrap_or_default()
+                        .contains("Confirm final pricing")
+            });
+            if done {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for retried brief to complete after resume"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let flush = cx.update(|cx| memo.update(cx, |editor, _| editor.flush()));
+        futures::executor::block_on(flush).unwrap().unwrap();
+        let saved = futures::executor::block_on(
+            runtime
+                .open_session(session_id, CancellationToken::new())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        assert!(saved.note.unwrap().body.contains("Confirm final pricing"));
+
+        let _ = futures::executor::block_on(runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn pause_writers_cancels_and_gates_chat_writes_with_queued_summary(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::sync::Mutex;
+
+        use futures::StreamExt;
+        use serde_json::{Value, json};
+
+        struct GatedChatProvider {
+            started: Mutex<Option<mpsc::Sender<CancellationToken>>>,
+            release: Mutex<Option<oneshot::Receiver<()>>>,
+        }
+
+        impl crate::meeting::ai::ProviderAdapter for GatedChatProvider {
+            fn stream(
+                &self,
+                request: crate::meeting::ai::Request,
+            ) -> BoxFuture<
+                'static,
+                desktop_runtime::Result<
+                    futures::stream::BoxStream<
+                        'static,
+                        desktop_runtime::Result<crate::meeting::ai::ProviderEvent>,
+                    >,
+                >,
+            > {
+                let cancel = request.cancellation.clone();
+                if let Some(tx) = self.started.lock().unwrap().take() {
+                    let _ = tx.send(cancel);
+                }
+                let release = self.release.lock().unwrap().take();
+                Box::pin(async move {
+                    let stream = futures::stream::once(async move {
+                        if let Some(release) = release {
+                            let _ = release.await;
+                        }
+                        Ok(crate::meeting::ai::ProviderEvent::Text(
+                            "Late chat reply that must never persist while paused".into(),
+                        ))
+                    })
+                    .boxed();
+                    Ok(stream)
+                })
+            }
+        }
+
+        let PauseTestApp {
+            _profile,
+            runtime,
+            session_id,
+            app_entity,
+            ..
+        } = start_pause_test_app(cx);
+
+        let sql = |query: &'static str, params: Vec<Value>| {
+            let runtime = runtime.clone();
+            futures::executor::block_on(
+                runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(query.into(), params)
+                            .await
+                            .map_err(|e| ServiceError::Failed(e.to_string().into()))
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()
+        };
+        let transcript = json!(
+            "We agreed to ship the pricing page next week after legal review. "
+                .repeat(4)
+                .split_whitespace()
+                .enumerate()
+                .map(|(index, word)| {
+                    json!({
+                        "id": format!("w-{index}"),
+                        "text": word,
+                        "start_ms": index as i64 * 100,
+                        "end_ms": index as i64 * 100 + 80,
+                        "channel": 0,
+                    })
+                })
+                .collect::<Vec<_>>()
+        )
+        .to_string();
+        let empty_body = json!({"type": "doc", "content": []}).to_string();
+        sql(
+            "INSERT OR REPLACE INTO app_settings(id,value_json) VALUES ('current_llm_provider','\"openai\"'),('current_llm_model','\"gpt-5\"')",
+            vec![],
+        );
+        sql(
+            "INSERT INTO transcripts(id,session_id,words_json) VALUES ('t-chat-pause', ?, ?)",
+            vec![json!(&session_id), json!(transcript)],
+        );
+        sql(
+            "INSERT INTO session_documents(id,session_id,kind,template_id,title,body_format,body) VALUES ('d-chat-pause', ?, 'summary', '', 'Summary', 'prosemirror_json', ?)",
+            vec![json!(&session_id), json!(empty_body)],
+        );
+
+        let (started_tx, started_rx) = mpsc::channel::<CancellationToken>();
+        let (release_tx, release_rx) = oneshot::channel::<()>();
+        let provider: Arc<dyn crate::meeting::ai::ProviderAdapter> = Arc::new(GatedChatProvider {
+            started: Mutex::new(Some(started_tx)),
+            release: Mutex::new(Some(release_rx)),
+        });
+        let ai = Arc::new(
+            crate::meeting::ai::AiServices::new(
+                runtime.clone(),
+                Arc::new(move |_| {
+                    let provider = provider.clone();
+                    Box::pin(async move { Ok(provider) })
+                }),
+                Arc::new(|_, _, _| Box::pin(async { Ok(Value::Null) })),
+                Arc::new(|_| false),
+            )
+            .unwrap(),
+        );
+        let chat = ai
+            .chat(session_id.clone(), session_id.0.clone())
+            .expect("chat session");
+        let chat_reply = chat
+            .queue_send(
+                crate::meeting::ai::Message {
+                    id: "u-pause-1".into(),
+                    role: crate::meeting::ai::Role::User,
+                    parts: vec![crate::meeting::ai::Part::Text {
+                        text: "Summarize pricing".into(),
+                    }],
+                },
+                Vec::new(),
+                None,
+                Arc::new(|_| {}),
+            )
+            .expect("queue chat");
+        let chat_cancel = started_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("chat provider should start streaming");
+
+        // Queue a summary behind the active chat turn on the shared serial AI worker.
+        cx.update(|cx| {
+            cx.set_global(crate::meeting::ai_view::AiViewServices {
+                ai: ai.clone(),
+                context: crate::meeting::context::resolver(runtime.clone()),
+                approvals: crate::meeting::tools::Approvals::default(),
+            });
+            let jobs = crate::workspace::SummaryJobs::global(cx);
+            jobs.update(cx, |jobs, cx| {
+                assert!(jobs.start_manual_for_test(
+                    runtime.clone(),
+                    session_id.clone(),
+                    Some(desktop_runtime::DocumentId("d-chat-pause".into())),
+                    cx,
+                ));
+            });
+        });
+
+        // `pause_writers` cancels the streaming chat, drains promptly without waiting for the
+        // queued summary, and prevents any late assistant reply from saving to SQLite.
+        let pause = cx.update(|cx| app_entity.update(cx, |app, cx| app.pause_writers(cx)));
+        let (pause_done_tx, mut pause_done_rx) = oneshot::channel();
+        cx.spawn(async move |_| {
+            let _ = pause_done_tx.send(pause.await);
+        })
+        .detach();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let pause_result = loop {
+            cx.executor().advance_clock(Duration::from_millis(5));
+            cx.run_until_parked();
+            if let Some(result) = pause_done_rx.try_recv().unwrap() {
+                break result;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "pause_writers should cancel active chat and drain without stalling on queued summary"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        pause_result.unwrap();
+        assert!(chat_cancel.is_cancelled());
+
+        // New chat sends are rejected while paused, and releasing the stale stream never writes.
+        assert!(matches!(
+            chat.queue_send(
+                crate::meeting::ai::Message {
+                    id: "u-pause-2".into(),
+                    role: crate::meeting::ai::Role::User,
+                    parts: vec![crate::meeting::ai::Part::Text {
+                        text: "Blocked while paused".into(),
+                    }],
+                },
+                Vec::new(),
+                None,
+                Arc::new(|_| {}),
+            ),
+            Err(ServiceError::Busy)
+        ));
+        let _ = release_tx.send(());
+        let reply_result = futures::executor::block_on(chat_reply).unwrap();
+        assert!(matches!(reply_result, Err(ServiceError::Cancelled)));
+        let assistant_rows = sql(
+            "SELECT id FROM chat_messages WHERE chat_group_id = ? AND role = 'assistant'",
+            vec![json!(&session_id)],
+        );
+        assert!(
+            assistant_rows.is_empty(),
+            "paused chat stream must never persist an assistant message after pause_writers"
+        );
+
+        // Resuming writers re-enables chat persistence.
+        cx.update(|cx| app_entity.update(cx, |app, cx| app.resume_writers(cx)));
+        let resumed_reply = chat
+            .queue_send(
+                crate::meeting::ai::Message {
+                    id: "u-pause-3".into(),
+                    role: crate::meeting::ai::Role::User,
+                    parts: vec![crate::meeting::ai::Part::Text {
+                        text: "After resume".into(),
+                    }],
+                },
+                Vec::new(),
+                None,
+                Arc::new(|_| {}),
+            )
+            .expect("chat should accept sends after resume_writers");
+        assert!(futures::executor::block_on(resumed_reply).unwrap().is_ok());
+
         let _ = futures::executor::block_on(runtime.shutdown());
     }
 }

@@ -1,0 +1,69 @@
+{
+  "$schema": "https://api.capy.ai/schemas/setup.v1.json",
+  "format_version": 1,
+  "scripts": {
+    "initialize": "bash .capy/initialize.sh",
+    "refresh": "bash .capy/refresh.sh"
+  },
+  "timeouts": {
+    "initialize": 3600,
+    "refresh": 900
+  },
+  "startup": [],
+  "commands": [
+    {
+      "name": "typecheck",
+      "command": "pnpm -F @anlg/ui build && pnpm -r typecheck"
+    },
+    {
+      "name": "lint",
+      "command": "pnpm exec oxlint --quiet --format=github apps/web/src/ apps/mobile/src/ packages/"
+    },
+    {
+      "name": "fmt-check",
+      "command": "base=\"$(git fetch -q origin main && git merge-base origin/main HEAD)\" && { git diff --name-only --diff-filter=ACMR -z \"$base\"; git ls-files --others --exclude-standard -z; } | grep -zv '\\.swift$' | xargs -0 --no-run-if-empty pnpm exec dprint check --allow-no-files"
+    },
+    {
+      "name": "ci",
+      "command": "python3 .github/scripts/test_check_license_boundary.py && python3 .github/scripts/check_license_boundary.py && node --test scripts/*.test.mjs apps/desktop-gpui/packaging/prepare-meeting-helpers.test.mjs && python3 -m unittest discover -s apps/desktop-gpui/packaging"
+    },
+    {
+      "name": "web-check",
+      "command": "pnpm -F @anlg/ui build && pnpm -F @anlg/supabase typecheck && pnpm -F @anlg/supabase test && pnpm -F @anlg/web typecheck && pnpm -F @anlg/web test && pnpm -F @anlg/web media:figures:check"
+    },
+    {
+      "name": "cargo-check",
+      "command": "cargo check --locked -p api -p anarlog-cli"
+    },
+    {
+      "name": "desktop-check",
+      "command": "cd apps/desktop-gpui && cargo check --locked"
+    },
+    {
+      "name": "env-api",
+      "command": "infisical export --env=dev --secret-overriding=false --format=dotenv --output-file=apps/api/.env --projectId=2c657781-c315-4082-b5e1-33ab5755cfcf --path=/anarlog/ai"
+    },
+    {
+      "name": "env-web",
+      "command": "infisical export --env=dev --secret-overriding=false --format=dotenv --output-file=apps/web/.env --projectId=2c657781-c315-4082-b5e1-33ab5755cfcf --path=/anarlog/web"
+    },
+    {
+      "name": "supabase-start",
+      "command": "infisical run --env=dev --projectId=2c657781-c315-4082-b5e1-33ab5755cfcf --path=/supabase -- task supabase-start"
+    },
+    {
+      "name": "dev-web",
+      "command": "PC_DISABLE_TUI=1 pnpm dev:web",
+      "port": 3000
+    },
+    {
+      "name": "dev-api",
+      "command": "[ -f apps/api/.env ] || infisical export --env=dev --secret-overriding=false --format=dotenv --output-file=apps/api/.env --projectId=2c657781-c315-4082-b5e1-33ab5755cfcf --path=/anarlog/ai && infisical run --env=dev --projectId=2c657781-c315-4082-b5e1-33ab5755cfcf --path=/supabase -- env PC_DISABLE_TUI=1 pnpm dev:api",
+      "port": 3001
+    },
+    {
+      "name": "dev-desktop",
+      "command": "LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe PC_DISABLE_TUI=1 pnpm dev:desktop"
+    }
+  ]
+}

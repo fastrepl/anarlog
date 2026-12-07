@@ -21,6 +21,7 @@ import {
 import { useRef } from "react";
 
 import { Spacing } from "@/constants/theme";
+import { useMountEffect } from "@/lib/use-mount-effect";
 import { useAppColorScheme, useColors } from "@/settings/theme-provider";
 
 import type { NoteActionsSheetProps } from "./note-actions-sheet";
@@ -33,40 +34,73 @@ export function NoteActionsSheet({
   onExport,
   onImportRecording,
   onSelectFolder,
-  onToggleListening,
+  onStartListening,
+  onStopListening,
   onVersionHistory,
   visible,
 }: NoteActionsSheetProps) {
   const Colors = useColors();
   const colorScheme = useAppColorScheme();
-  const pendingAction = useRef<(() => void) | null>(null);
+  const handlers = {
+    selectFolder: onSelectFolder,
+    export: onExport,
+    versionHistory: onVersionHistory,
+    importRecording: onImportRecording,
+    startListening: onStartListening,
+    stopListening: onStopListening,
+    delete: onDelete,
+  };
+  const mountedRef = useRef(true);
+  const visibleRef = useRef(visible);
+  const pendingAction = useRef<keyof typeof handlers | null>(null);
+  const handlersRef = useRef(handlers);
+  handlersRef.current = handlers;
+
+  if (visible && !visibleRef.current) {
+    pendingAction.current = null;
+  }
+  visibleRef.current = visible;
+
+  useMountEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      pendingAction.current = null;
+    };
+  });
+
   const actions = [
-    { label: "Folder", icon: "folder", onPress: onSelectFolder },
-    { label: "Export", icon: "square.and.arrow.up", onPress: onExport },
+    { label: "Folder", icon: "folder", key: "selectFolder" as const },
+    { label: "Export", icon: "square.and.arrow.up", key: "export" as const },
     {
       label: "Version history",
       icon: "clock.arrow.circlepath",
-      onPress: onVersionHistory,
+      key: "versionHistory" as const,
     },
     ...(!listening && !hasRecordingHistory
       ? [
           {
             label: "Import recording",
             icon: "icloud.and.arrow.up" as const,
-            onPress: onImportRecording,
+            key: "importRecording" as const,
           },
         ]
       : []),
-    ...(listening || !hasRecordingHistory
-      ? [
-          {
-            label: listening ? "Stop listening" : "Start listening",
-            icon: listening ? ("mic.slash" as const) : ("mic" as const),
-            onPress: onToggleListening,
-          },
-        ]
-      : []),
-    { label: "Delete", icon: "trash", onPress: onDelete, destructive: true },
+    {
+      label: listening
+        ? "Stop listening"
+        : hasRecordingHistory
+          ? "Resume listening"
+          : "Start listening",
+      icon: listening ? ("mic.slash" as const) : ("mic" as const),
+      key: listening ? ("stopListening" as const) : ("startListening" as const),
+    },
+    {
+      label: "Delete",
+      icon: "trash",
+      key: "delete" as const,
+      destructive: true,
+    },
   ] as const;
 
   return (
@@ -82,10 +116,12 @@ export function NoteActionsSheet({
           if (!presented) onClose();
         }}
         onDismiss={() => {
-          // Native share and document pickers need the presenting sheet fully dismissed.
+          // Native share, document pickers, and consent modals need the presenting sheet fully dismissed.
+          if (visibleRef.current) return;
           const action = pendingAction.current;
           pendingAction.current = null;
-          action?.();
+          if (!action || !mountedRef.current) return;
+          handlersRef.current[action]();
         }}
       >
         <VStack
@@ -110,9 +146,10 @@ export function NoteActionsSheet({
                 <Button
                   role={destructive ? "destructive" : "default"}
                   modifiers={[buttonStyle("plain")]}
+                  testID={`note-action-${action.key}`}
                   onPress={() => {
-                    if (pendingAction.current) return;
-                    pendingAction.current = action.onPress;
+                    if (!visible || pendingAction.current) return;
+                    pendingAction.current = action.key;
                     onClose();
                   }}
                 >

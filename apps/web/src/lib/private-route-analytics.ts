@@ -1,4 +1,5 @@
 import { env } from "@/env";
+import { readCookieConsent } from "@/lib/cookie-consent";
 import { hasGlobalPrivacyControl } from "@/lib/global-privacy-control";
 
 import { sanitizeAnalyticsEventName } from "./analytics-sanitization";
@@ -77,7 +78,8 @@ function analyticsSuppressed() {
     typeof window === "undefined" ||
     import.meta.env.DEV ||
     !env.VITE_POSTHOG_API_KEY ||
-    hasGlobalPrivacyControl()
+    hasGlobalPrivacyControl() ||
+    !readCookieConsent().analytics
   );
 }
 

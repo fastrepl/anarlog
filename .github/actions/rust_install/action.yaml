@@ -79,3 +79,6 @@ runs:
       with:
         cache-targets: "true"
         prefix-key: v0-rust${{ steps.cache-key.outputs.suffix }}
+        # PRs and branches restore main's cache. A cache they save is scoped to their ref, so no
+        # other run can restore it, and it evicts the caches that main runs share.
+        save-if: ${{ github.ref == 'refs/heads/main' }}

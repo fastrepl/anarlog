@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 
 import { captureBillingEvent, captureTrialEndingEmailSent } from "../analytics";
+import { enableAutomaticTaxForEvent } from "../automatic-tax";
 import { syncBillingBridge } from "../billing-bridge";
 import { withDatabaseRetry } from "../database-retry";
 import { env } from "../env";
@@ -79,6 +80,16 @@ webhook.post("/stripe", async (c) => {
   }
 
   try {
+    await enableAutomaticTaxForEvent(stripeEvent);
+  } catch (error) {
+    captureOperationalError(error, {
+      operation: "automatic_tax_enable",
+      level: "warning",
+      tags: { event_type: stripeEvent.type },
+    });
+  }
+
+  try {
     await recordReferralTrial(stripeEvent);
     await issueReferralReward(stripeEvent);
   } catch (error) {
@@ -102,7 +113,26 @@ webhook.post("/stripe", async (c) => {
   }
 
   try {
-    await sendSubscriptionAcknowledgment(stripeEvent);
+    const acknowledgment = await sendSubscriptionAcknowledgment(stripeEvent);
+    if (acknowledgment?.state === "needs_review") {
+      captureOperationalError(
+        new Error(
+          `Subscription email delivery requires review: ${acknowledgment.key}`,
+        ),
+        {
+          operation: "subscription_acknowledgment_needs_review",
+          tags: { event_type: stripeEvent.type },
+          context: { delivery_key: acknowledgment.key },
+        },
+      );
+    } else if (acknowledgment?.state === "retryable_failed") {
+      captureOperationalError(acknowledgment.error, {
+        operation: "subscription_acknowledgment_send",
+        tags: { event_type: stripeEvent.type },
+        context: { delivery_key: acknowledgment.key },
+      });
+      return c.json({ error: "subscription_acknowledgment_failed" }, 500);
+    }
   } catch (error) {
     captureOperationalError(error, {
       operation: "subscription_acknowledgment_send",

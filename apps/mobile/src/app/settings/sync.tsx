@@ -2,7 +2,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
 import { useSyncExternalStore } from "react";
 
-import { requiresPro } from "@/auth/companion";
+import { iosCompanion } from "@/auth/companion";
 import { useAuth } from "@/auth/context";
 import { useSyncHealth } from "@/data/conflicts";
 import {
@@ -16,13 +16,17 @@ import { Button, Switch, Text } from "@/settings/fields";
 import { formatStorageBytes, useRecordingStorage } from "@/settings/storage";
 import { requestSyncDeviceList } from "@/settings/sync-devices";
 import { SyncLog } from "@/settings/sync-log";
+import { formatDeviceEnrollmentCode } from "@/sync/device-enrollment";
 import {
+  cancelMobileSyncEnrollment,
+  confirmMobileSyncEnrollmentCode,
   getMobileSyncSnapshot,
   retryMobileSync,
   subscribeMobileSync,
   syncMobileNow,
 } from "@/sync/mobile-sync";
 import { setCloudSyncOptIn, useCloudSyncOptIn } from "@/sync/opt-in";
+import { RecoveryKeyEntry } from "@/sync/recovery-key-entry";
 import { syncStatusPresentation } from "@/sync/status-presentation";
 
 export default function SyncSettings() {
@@ -34,6 +38,8 @@ export default function SyncSettings() {
     getMobileSyncSnapshot,
   );
   const presentation = syncStatusPresentation(snapshot);
+  const verification =
+    snapshot.phase === "approval_pending" ? snapshot.verification : null;
   const storage = useRecordingStorage();
   const health = useSyncHealth();
   const data = storage.data?.[0];
@@ -53,6 +59,7 @@ export default function SyncSettings() {
     <SettingsPage title="Sync & storage">
       <FieldGroup.Section>
         <SettingsRow
+          testID="sync-status"
           title={
             !auth.billing.isPro
               ? "Saved on this device"
@@ -64,7 +71,9 @@ export default function SyncSettings() {
           }
           description={
             !auth.billing.isPro
-              ? "Cloud sync is available during your Pro trial and with a Pro subscription. Your local notes and recordings are still available."
+              ? iosCompanion
+                ? "Cloud sync requires Anarlog Pro. Notes on this device are still available."
+                : "Cloud sync is available during your Pro trial and with a Pro subscription. Your local notes and recordings are still available."
               : optedOut
                 ? "Your notes stay on this device. Turn on cloud sync to keep them end-to-end encrypted across your devices."
                 : presentation.description
@@ -78,14 +87,48 @@ export default function SyncSettings() {
             onValueChange={(value) => optIn.mutate(value)}
           />
         )}
-        {!requiresPro && !auth.bypass && !auth.billing.isPro && (
+        {!iosCompanion && !auth.bypass && !auth.billing.isPro && (
           <SettingsRow
             title="Explore Anarlog Pro"
             onPress={() => router.push("/settings/pro")}
+            testID="explore-pro"
           />
         )}
         {auth.billing.isPro && presentation.detail && (
           <Text>{presentation.detail}</Text>
+        )}
+        {verification && (
+          <>
+            <Text
+              textStyle={{
+                fontSize: 34,
+                fontWeight: "700",
+                letterSpacing: 4,
+                textAlign: "center",
+              }}
+            >
+              {formatDeviceEnrollmentCode(verification.code)}
+            </Text>
+            {verification.finishing ? (
+              <Text>Finishing setup…</Text>
+            ) : (
+              <>
+                {!verification.confirmed && (
+                  <Button
+                    label="Codes match"
+                    onPress={() =>
+                      confirmMobileSyncEnrollmentCode(verification.code)
+                    }
+                  />
+                )}
+                <Button
+                  label="Cancel"
+                  variant="outlined"
+                  onPress={cancelMobileSyncEnrollment}
+                />
+              </>
+            )}
+          </>
         )}
         {showOptIn && cloudSyncEnabled && (
           <SettingsRow
@@ -118,17 +161,19 @@ export default function SyncSettings() {
             "error",
             "device_limit",
             "identity_mismatch",
-            "approval_pending",
+            "approval_denied",
+            "approval_interrupted",
+            "approval_cancelled",
           ].includes(snapshot.phase) && (
-            <Button
-              label={
-                snapshot.phase === "approval_pending"
-                  ? "Check connection"
-                  : "Try again"
-              }
-              onPress={retryMobileSync}
-            />
+            <Button label="Try again" onPress={retryMobileSync} />
           )}
+        {auth.billing.isPro &&
+          [
+            "approval_pending",
+            "approval_denied",
+            "approval_interrupted",
+            "approval_cancelled",
+          ].includes(snapshot.phase) && <RecoveryKeyEntry />}
         {snapshot.phase === "reauth_required" && (
           <SettingsRow
             title="Sign in again"

@@ -87,7 +87,9 @@ fn build_upstream_url_with_adapter(
         Provider::Fireworks => FireworksAdapter.build_ws_url(api_base, params, channels),
         Provider::OpenAI => OpenAIAdapter::default().build_ws_url(api_base, params, channels),
         Provider::Gladia => GladiaAdapter.build_ws_url(api_base, params, channels),
-        Provider::ElevenLabs => ElevenLabsAdapter.build_ws_url(api_base, params, channels),
+        Provider::ElevenLabs => {
+            ElevenLabsAdapter::default().build_ws_url(api_base, params, channels)
+        }
         Provider::DashScope => DashScopeAdapter.build_ws_url(api_base, params, channels),
         Provider::Mistral => MistralAdapter::default().build_ws_url(api_base, params, channels),
         Provider::AquaVoice => unreachable!("aquavoice only supports batch transcription"),
@@ -136,7 +138,9 @@ fn build_initial_message_with_adapter(
         Provider::Fireworks => FireworksAdapter.initial_message(api_key, params, channels),
         Provider::OpenAI => OpenAIAdapter::default().initial_message(api_key, params, channels),
         Provider::Gladia => GladiaAdapter.initial_message(api_key, params, channels),
-        Provider::ElevenLabs => ElevenLabsAdapter.initial_message(api_key, params, channels),
+        Provider::ElevenLabs => {
+            ElevenLabsAdapter::default().initial_message(api_key, params, channels)
+        }
         Provider::DashScope => DashScopeAdapter.initial_message(api_key, params, channels),
         Provider::Mistral => MistralAdapter::default().initial_message(api_key, params, channels),
         Provider::AquaVoice => unreachable!("aquavoice only supports batch transcription"),
@@ -170,6 +174,7 @@ fn build_response_transformer(
 ) -> impl Fn(&str) -> Option<String> + Send + Sync + 'static {
     let mistral_adapter = MistralAdapter::default();
     let openai_adapter = OpenAIAdapter::default();
+    let elevenlabs_adapter = ElevenLabsAdapter::for_live_model(model);
     let is_deepgram_flux =
         provider == Provider::Deepgram && model.is_some_and(DeepgramFluxAdapter::is_model);
     let dashscope_streaming = dashscope_streaming_sessions(provider, model).map(|[mic, _]| mic);
@@ -187,7 +192,7 @@ fn build_response_transformer(
             Provider::Fireworks => FireworksAdapter.parse_response(raw),
             Provider::OpenAI => openai_adapter.parse_response(raw),
             Provider::Gladia => GladiaAdapter.parse_response(raw),
-            Provider::ElevenLabs => ElevenLabsAdapter.parse_response(raw),
+            Provider::ElevenLabs => elevenlabs_adapter.parse_response(raw),
             Provider::DashScope => DashScopeAdapter.parse_response(raw),
             Provider::Mistral => mistral_adapter.parse_response(raw),
             Provider::AquaVoice => {
@@ -308,7 +313,6 @@ fn build_client_binary_message_mapper(
 }
 
 fn build_proxy_plan(
-    provider: Provider,
     selected: &SelectedProvider,
     channels: u8,
     sample_rate: u32,
@@ -317,6 +321,7 @@ fn build_proxy_plan(
     analytics_ctx: AnalyticsContext,
     dashscope_streaming: Option<&DashScopeStreamingSessions>,
 ) -> Result<StreamingProxyPlan, crate::ProxyError> {
+    let provider = selected.provider();
     let mut plan = StreamingProxyPlan::new(StreamingTransport::for_channels(
         channels,
         provider.supports_native_multichannel()
@@ -432,7 +437,6 @@ pub async fn build_proxy(
     let dashscope_streaming =
         dashscope_streaming_sessions(provider, listen_params.model.as_deref());
     let plan = build_proxy_plan(
-        provider,
         selected,
         channels,
         listen_params.sample_rate,

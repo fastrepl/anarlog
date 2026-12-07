@@ -103,6 +103,8 @@ fn recording(session_id: &str) -> SessionParams {
         participant_human_ids: vec![],
         self_human_id: None,
         speaker_assignments: vec![],
+        capture_started_at_ms: None,
+        preserve_existing_archive: false,
     }
 }
 
@@ -230,6 +232,63 @@ async fn a_capture_stopped_before_its_start_arrives_never_records() {
     .unwrap();
     assert!(ractor::call!(root, RootMsg::StopCaptureIfActive, "second".to_string()).unwrap());
     wait_until_inactive(&root).await;
+    root.stop(None);
+    task.await.unwrap();
+}
+
+#[tokio::test]
+async fn dont_save_retry_over_retained_archive_skips_stop_marker_and_post_stop_delete() {
+    let vault = tempfile::tempdir().unwrap();
+    let session_id = uuid::Uuid::new_v4().to_string();
+    let session_dir = vault.path().join("sessions").join(&session_id);
+    let archive = session_dir.join("audio.mp3");
+    let stop_marker = session_dir.join(listener_core::actors::recorder::DELETE_ON_STOP);
+
+    let runtime = std::sync::Arc::new(Runtime {
+        vault: vault.path().to_path_buf(),
+        events: Default::default(),
+        ended: Default::default(),
+    });
+    let (root, task) = Actor::spawn(
+        None,
+        RootActor,
+        RootArgs {
+            runtime: runtime.clone(),
+            audio: runtime.clone(),
+        },
+    )
+    .await
+    .unwrap();
+    // Prepare the retained archive and a stale stop marker after RootActor::pre_start completes:
+    // preserve_existing_archive must clear any stale marker without deleting the archive, avoid
+    // writing a new stop marker, and suppress post_stop deletion even with zero recovery chunks.
+    std::fs::create_dir_all(&session_dir).unwrap();
+    std::fs::write(&archive, b"retained archive").unwrap();
+    std::fs::write(&stop_marker, b"").unwrap();
+
+    let mut params = recording(&session_id);
+    params.retain_audio = Some(false);
+    params.preserve_existing_archive = true;
+    ractor::call!(root, RootMsg::StartCapture, params, "retry".to_string())
+        .unwrap()
+        .unwrap();
+
+    assert!(
+        !stop_marker.exists(),
+        "a Don't save retry over a retained archive must clear/skip .delete-audio-on-stop"
+    );
+
+    // Stopping with zero audio frames written (no recovery chunks) runs SessionActor::post_stop;
+    // it must leave the earlier retained archive intact.
+    assert!(ractor::call!(root, RootMsg::StopCaptureIfActive, "retry".to_string()).unwrap());
+    wait_until_inactive(&root).await;
+    assert_eq!(std::fs::read(&archive).unwrap(), b"retained archive");
+    assert!(!stop_marker.exists());
+
+    listener_core::actors::recorder::recover_interrupted_captures(&vault.path().join("sessions"))
+        .unwrap();
+    assert_eq!(std::fs::read(&archive).unwrap(), b"retained archive");
+
     root.stop(None);
     task.await.unwrap();
 }

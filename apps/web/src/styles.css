@@ -73,20 +73,6 @@
   --shadow-ring-left: -1px 0 0 1px var(--color-border);
 }
 
-/* Sharp, Bloomberg-style interface: every corner is square, pills and avatars
-   included. Base-layer `!important` also wins over important utilities. */
-@layer base {
-  *,
-  ::before,
-  ::after,
-  ::backdrop,
-  ::file-selector-button,
-  ::-webkit-scrollbar-thumb,
-  ::-webkit-scrollbar-track {
-    border-radius: 0 !important;
-  }
-}
-
 @theme inline {
   @keyframes anarlog-dancing-stick {
     0%,
@@ -1100,4 +1086,22 @@
 
 .brackets-footer {
   color: var(--color-page);
+}
+
+:root #cc-main {
+  --cc-font-family: inherit;
+  --cc-bg: var(--color-surface);
+  --cc-primary-color: var(--color-fg);
+  --cc-secondary-color: var(--color-fg-secondary);
+  --cc-link-color: var(--color-fg);
+  --cc-btn-primary-bg: var(--color-brand-dark);
+  --cc-btn-primary-border-color: var(--color-brand-dark);
+  --cc-btn-primary-hover-bg: var(--color-fg);
+  --cc-btn-primary-hover-border-color: var(--color-fg);
+  --cc-btn-secondary-bg: var(--color-surface);
+  --cc-btn-secondary-border-color: var(--color-border-subtle);
+  --cc-btn-secondary-hover-bg: var(--color-surface-subtle);
+  --cc-btn-secondary-hover-border-color: var(--color-border);
+  --cc-toggle-on-bg: var(--color-brand-dark);
+  --cc-modal-transition-duration: 70ms;
 }

@@ -4,7 +4,7 @@ infisical export \
   --secret-overriding=false \
   --format=dotenv \
   --output-file="apps/web/.env" \
-  --projectId=87dad7b5-72a6-4791-9228-b3b86b169db1 \
+  --projectId=2c657781-c315-4082-b5e1-33ab5755cfcf \
   --path="/anarlog/web"
 ```
 
@@ -62,7 +62,7 @@ Secondary / ghost uses surface + border:
 
 ### Shape and motion
 
-Corners are square everywhere; a base rule in `src/styles.css` forces `border-radius: 0`, so don't add `rounded-*` classes. Transitions default to 70ms; use `duration-75` when a duration is needed, with no decorative easing or slow reveals. See `BRAND.md`.
+Single-line interactive controls (buttons, icon buttons, single-line inputs, selects, segmented controls, chips/badges, and single-line menu/nav rows) use pill or circle shapes (`rounded-full` with `corner-shape: round` from `corners.css`), while containers (cards, popovers, dialogs, textareas, code blocks, and multi-line rows) stay rounded rectangles. Transitions default to 70ms; use `duration-75` when a duration is needed, with no decorative easing or slow reveals. See `BRAND.md`.
 
 ## Component structure
 

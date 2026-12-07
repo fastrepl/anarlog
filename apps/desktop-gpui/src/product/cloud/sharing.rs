@@ -1,22 +1,24 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex as StdMutex, OnceLock, Weak},
     time::{Duration, Instant},
 };
 
-use desktop_runtime::{Result, ServiceError, Services, SessionId};
+use desktop_runtime::{CancellationToken, Result, ServiceError, Services, SessionId};
 use futures::{channel::mpsc, future::BoxFuture};
 use reqwest::{Method, StatusCode, Url};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sqlx::Row as _;
-use tokio::sync::Notify;
+use sqlx::{Row as _, SqlitePool};
+use tokio::sync::{MutexGuard, Notify};
 use zeroize::Zeroizing;
 
 use super::{
-    CloudServices, Core, account,
+    CloudHost, CloudServices, Core, account,
     auth::AuthLease,
-    choice, field, target,
+    choice, field,
+    sync::SyncTicket,
+    target,
     transport::{Transport, failure, first, text, uuid},
 };
 use crate::{
@@ -31,9 +33,253 @@ use crate::{
                 SharedNoteConflictRecovery, SharedNoteDraft, SharedNoteSaveSnapshot,
                 SharedNoteSaveUpdate, WebEditBase, WebEditOutcome, hash_share_projection,
             },
+            recap_invitees,
         },
     },
 };
+
+/// Outcome of flushing editor drafts via `CloudHost::flush_editor` before entering a
+/// `Core::mutations` or `ShareReconciliationCoordinator` critical section. Keeping draft flushes
+/// outside `Core::mutations` prevents lock cycles with the single-threaded host dispatcher during
+/// `pause_writers` / `cloud.shutdown()`, while the snapshotted edit epoch ensures unsaved edits
+/// arriving after the flush cannot be clobbered or omitted.
+pub(super) struct EditorFlush {
+    session: Option<SessionId>,
+    result: Option<Result<u64>>,
+}
+
+impl EditorFlush {
+    pub(super) async fn run(host: &dyn CloudHost, session: &SessionId) -> Self {
+        let epoch_before = host.editor_edit_epoch(session);
+        let result = host
+            .flush_editor(session.clone())
+            .await
+            .map(|()| epoch_before);
+        Self {
+            session: Some(session.clone()),
+            result: Some(result),
+        }
+    }
+
+    pub(super) fn ok() -> Self {
+        Self {
+            session: None,
+            result: Some(Ok(0)),
+        }
+    }
+
+    pub(super) fn is_ok(&self) -> bool {
+        matches!(self.result, Some(Ok(_)))
+    }
+
+    pub(super) fn is_current(&self, host: &dyn CloudHost, session: &SessionId) -> bool {
+        match &self.result {
+            Some(Ok(flushed_epoch)) => match &self.session {
+                Some(flushed_session) => {
+                    flushed_session == session && host.editor_edit_epoch(session) == *flushed_epoch
+                }
+                None => true,
+            },
+            Some(Err(_)) | None => false,
+        }
+    }
+
+    pub(super) fn check(&mut self, host: &dyn CloudHost, session: &SessionId) -> Result<()> {
+        match &self.result {
+            Some(Ok(flushed_epoch)) => {
+                if let Some(flushed_session) = &self.session
+                    && (flushed_session != session
+                        || host.editor_edit_epoch(session) != *flushed_epoch)
+                {
+                    return Err(ServiceError::Busy);
+                }
+                Ok(())
+            }
+            Some(Err(_)) => match self.result.take() {
+                Some(Err(error)) => Err(error),
+                _ => unreachable!(),
+            },
+            None => Err(ServiceError::Busy),
+        }
+    }
+}
+
+const INTERACTIVE_REFLUSH_REACQUIRE_TIMEOUT: Duration = Duration::from_millis(250);
+const AUTO_PUBLISH_STALE_RETRY_DELAY: Duration = Duration::from_millis(250);
+const MAX_AUTO_PUBLISH_STALE_RETRIES: u8 = 4;
+const MAX_INITIAL_SHARE_REFLUSH_ATTEMPTS: u8 = 2;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ReflushOutcome {
+    Acquired,
+    Contended,
+}
+
+pub(super) struct AutoPublishFollowUp {
+    account_id: String,
+    session_id: SessionId,
+    delay: Duration,
+}
+
+async fn cancelled_or_pending(cancel: Option<&CancellationToken>) {
+    match cancel {
+        Some(cancel) => cancel.cancelled().await,
+        None => std::future::pending().await,
+    }
+}
+
+async fn ticket_cancelled_or_pending(ticket: Option<&SyncTicket>) {
+    match ticket {
+        Some(ticket) => ticket.cancelled().await,
+        None => std::future::pending().await,
+    }
+}
+
+/// Holds the active `Core::mutations` guard alongside the cancellation/account context needed to
+/// temporarily drop `Core::mutations` for a fresh host editor flush (such as after replaying a
+/// pending share snapshot or creating a share) without risking host-dispatcher lock cycles.
+pub(super) struct MutationSession<'a> {
+    guard: Option<MutexGuard<'a, ()>>,
+    cancel: Option<&'a CancellationToken>,
+    ticket: Option<&'a SyncTicket>,
+    expected_account: Option<Arc<str>>,
+    blocking: bool,
+    auto_publish_follow_up: Option<AutoPublishFollowUp>,
+}
+
+impl<'a> MutationSession<'a> {
+    pub(super) fn locked(guard: MutexGuard<'a, ()>) -> Self {
+        Self {
+            guard: Some(guard),
+            cancel: None,
+            ticket: None,
+            expected_account: None,
+            blocking: false,
+            auto_publish_follow_up: None,
+        }
+    }
+
+    pub(super) fn interactive(
+        guard: MutexGuard<'a, ()>,
+        cancel: Option<&'a CancellationToken>,
+        ticket: Option<&'a SyncTicket>,
+        expected_account: Option<Arc<str>>,
+    ) -> Self {
+        Self {
+            guard: Some(guard),
+            cancel,
+            ticket,
+            expected_account,
+            blocking: false,
+            auto_publish_follow_up: None,
+        }
+    }
+
+    pub(super) fn blocking(
+        guard: MutexGuard<'a, ()>,
+        ticket: Option<&'a SyncTicket>,
+        expected_account: Option<Arc<str>>,
+    ) -> Self {
+        Self {
+            guard: Some(guard),
+            cancel: None,
+            ticket,
+            expected_account,
+            blocking: true,
+            auto_publish_follow_up: None,
+        }
+    }
+
+    fn is_locked(&self) -> bool {
+        self.guard.is_some()
+    }
+
+    fn request_auto_publish_follow_up(
+        &mut self,
+        account_id: &str,
+        session: &SessionId,
+        delay: Duration,
+    ) {
+        self.auto_publish_follow_up = Some(AutoPublishFollowUp {
+            account_id: account_id.to_owned(),
+            session_id: session.clone(),
+            delay,
+        });
+    }
+
+    pub(super) fn take_auto_publish_follow_up(&mut self) -> Option<AutoPublishFollowUp> {
+        self.auto_publish_follow_up.take()
+    }
+
+    /// Releases `Core::mutations`, performs a fresh `EditorFlush::run` outside all cloud locks,
+    /// re-acquires `Core::mutations`, and revalidates shutdown, cancellation, teardown ticket, and
+    /// signed-in account before returning. Callers must drop any `ShareReconciliationGuard` first.
+    ///
+    /// Interactive callers use a bounded blocking reacquire and return `ReflushOutcome::Contended`
+    /// if another mutation keeps `Core::mutations` busy, so an already-committed retried snapshot
+    /// is never reported to the user as `ServiceError::Busy`.
+    async fn reflush_editor(
+        &mut self,
+        core: &'a Core,
+        services: &Services,
+        session: &SessionId,
+        flush: &mut EditorFlush,
+    ) -> Result<ReflushOutcome> {
+        drop(self.guard.take());
+
+        if services.shutdown_requested.is_cancelled()
+            || self.cancel.is_some_and(CancellationToken::is_cancelled)
+            || self.ticket.is_some_and(|t| t.check(&core.sync).is_err())
+        {
+            return Err(ServiceError::Cancelled);
+        }
+
+        let next_flush = tokio::select! {
+            biased;
+            _ = cancelled_or_pending(self.cancel) => return Err(ServiceError::Cancelled),
+            _ = services.shutdown_requested.cancelled() => return Err(ServiceError::Cancelled),
+            _ = ticket_cancelled_or_pending(self.ticket) => return Err(ServiceError::Cancelled),
+            res = EditorFlush::run(core.host.as_ref(), session) => res,
+        };
+
+        let guard = if self.blocking {
+            tokio::select! {
+                biased;
+                _ = cancelled_or_pending(self.cancel) => return Err(ServiceError::Cancelled),
+                _ = services.shutdown_requested.cancelled() => return Err(ServiceError::Cancelled),
+                _ = ticket_cancelled_or_pending(self.ticket) => return Err(ServiceError::Cancelled),
+                guard = core.mutations.lock() => Some(guard),
+            }
+        } else {
+            tokio::select! {
+                biased;
+                _ = cancelled_or_pending(self.cancel) => return Err(ServiceError::Cancelled),
+                _ = services.shutdown_requested.cancelled() => return Err(ServiceError::Cancelled),
+                _ = ticket_cancelled_or_pending(self.ticket) => return Err(ServiceError::Cancelled),
+                guard = core.mutations.lock() => Some(guard),
+                _ = tokio::time::sleep(INTERACTIVE_REFLUSH_REACQUIRE_TIMEOUT) => None,
+            }
+        };
+
+        if services.shutdown_requested.is_cancelled()
+            || self.cancel.is_some_and(CancellationToken::is_cancelled)
+            || self.ticket.is_some_and(|t| t.check(&core.sync).is_err())
+            || self.expected_account.as_deref().is_some_and(|expected| {
+                core.auth.identity().account_id.as_deref() != Some(expected)
+            })
+        {
+            return Err(ServiceError::Cancelled);
+        }
+
+        let Some(guard) = guard else {
+            return Ok(ReflushOutcome::Contended);
+        };
+
+        self.guard = Some(guard);
+        *flush = next_flush;
+        Ok(ReflushOutcome::Acquired)
+    }
+}
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct LocalSourceBaseline {
@@ -89,6 +335,70 @@ pub(super) struct Publication {
     /// local desktop draft, surviving ephemeral shared-cache eviction across account switches.
     #[serde(default)]
     pub kept_web_snapshot: Option<KeptWebSnapshot>,
+    /// Monotonic local journal version used for optimistic CAS writes to `app_settings`.
+    #[serde(default)]
+    pub journal_version: u64,
+}
+
+type ShareReconciliationLocks = HashMap<(String, String), Weak<tokio::sync::Mutex<()>>>;
+
+#[derive(Default)]
+pub(super) struct ShareReconciliationCoordinator {
+    per_share: StdMutex<ShareReconciliationLocks>,
+    #[cfg(test)]
+    contentions: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
+    contended: Notify,
+}
+
+pub(super) struct ShareReconciliationGuard {
+    _guard: tokio::sync::OwnedMutexGuard<()>,
+}
+
+impl ShareReconciliationCoordinator {
+    pub(super) async fn lock(&self, account_id: &str, share_id: &str) -> ShareReconciliationGuard {
+        let mutex = {
+            let mut map = self.per_share.lock().unwrap_or_else(|e| e.into_inner());
+            map.retain(|_, weak| weak.strong_count() > 0);
+            let key = (account_id.to_owned(), share_id.to_owned());
+            if let Some(existing) = map.get(&key).and_then(Weak::upgrade) {
+                existing
+            } else {
+                let created = Arc::new(tokio::sync::Mutex::new(()));
+                map.insert(key, Arc::downgrade(&created));
+                created
+            }
+        };
+        let guard = match mutex.clone().try_lock_owned() {
+            Ok(guard) => guard,
+            Err(_) => {
+                #[cfg(test)]
+                {
+                    self.contentions
+                        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    self.contended.notify_waiters();
+                }
+                mutex.lock_owned().await
+            }
+        };
+        ShareReconciliationGuard { _guard: guard }
+    }
+
+    #[cfg(test)]
+    pub(super) fn contentions(&self) -> usize {
+        self.contentions.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    #[cfg(test)]
+    pub(super) async fn wait_for_contention_after(&self, previous: usize) {
+        loop {
+            let notified = self.contended.notified();
+            if self.contentions() > previous {
+                return;
+            }
+            notified.await;
+        }
+    }
 }
 
 pub(super) struct ShareSource {
@@ -107,7 +417,19 @@ pub(super) enum ConflictSource {
 
 enum PublishTrackOutcome {
     Published,
+    PublishedNeedsFollowUp,
     Unchanged { matched_hash: String },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PendingAutoPublishAction {
+    Clear,
+    Persist,
+}
+
+enum InternalAutoPublishOutcome {
+    Completed(AutoPublishOutcome),
+    PublishedNeedsFollowUp,
 }
 
 impl Core {
@@ -143,9 +465,19 @@ impl Core {
         lease: &AuthLease,
         session: &SessionId,
     ) -> Result<Option<Publication>> {
+        self.share_state_for_account(services, account(lease)?, session)
+            .await
+    }
+
+    pub(super) async fn share_state_for_account(
+        &self,
+        services: &Services,
+        account_id: &str,
+        session: &SessionId,
+    ) -> Result<Option<Publication>> {
         let value: Option<String> =
             sqlx::query_scalar("SELECT value_json FROM app_settings WHERE id = ?")
-                .bind(journal_id(account(lease)?, session))
+                .bind(journal_id(account_id, session))
                 .fetch_optional(services.db.pool())
                 .await
                 .map_err(|_| failure("Cannot load share publication journal"))?;
@@ -163,13 +495,19 @@ impl Core {
         services: &Services,
         lease: &AuthLease,
         session: &SessionId,
-        publication: &Publication,
+        publication: &mut Publication,
     ) -> Result<()> {
         lease.check()?;
-        sqlx::query("INSERT INTO app_settings (id, value_json) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET value_json = excluded.value_json")
-            .bind(journal_id(account(lease)?, session))
-            .bind(serde_json::to_string(publication).map_err(|_| failure("Cannot serialize share publication"))?)
-            .execute(services.db.pool()).await.map_err(|_| failure("Cannot save publication state; retry without closing the app"))?;
+        let mut tx = services
+            .db
+            .pool()
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(|_| failure("Cannot save publication state; retry without closing the app"))?;
+        save_share_state_tx(&mut tx, account(lease)?, session, publication).await?;
+        tx.commit()
+            .await
+            .map_err(|_| failure("Cannot save publication state; retry without closing the app"))?;
         Ok(())
     }
 
@@ -178,8 +516,9 @@ impl Core {
         services: &Services,
         lease: &AuthLease,
         scope: &Scope,
+        flush: &mut EditorFlush,
     ) -> Result<ShareSource> {
-        self.share_source_for_summary(services, lease, scope, None)
+        self.share_source_for_summary(services, lease, scope, None, flush)
             .await
     }
 
@@ -189,9 +528,10 @@ impl Core {
         lease: &AuthLease,
         scope: &Scope,
         preferred_summary_id: Option<&str>,
+        flush: &mut EditorFlush,
     ) -> Result<ShareSource> {
         match self
-            .conflict_source_for_summary(services, lease, scope, preferred_summary_id)
+            .conflict_source_for_summary(services, lease, scope, preferred_summary_id, flush)
             .await?
         {
             ConflictSource::Available(source) => Ok(source),
@@ -207,12 +547,13 @@ impl Core {
         lease: &AuthLease,
         scope: &Scope,
         preferred_summary_id: Option<&str>,
+        flush: &mut EditorFlush,
     ) -> Result<ConflictSource> {
         let session = scope
             .session_id
             .as_ref()
             .ok_or_else(|| failure("Open a meeting to share"))?;
-        self.host.flush_editor(session.clone()).await?;
+        flush.check(self.host.as_ref(), session)?;
         lease.check()?;
         let session_row = sqlx::query(
             "SELECT workspace_id, owner_user_id, title,
@@ -355,12 +696,14 @@ impl Core {
         }))
     }
 
-    pub(super) async fn share_action(
-        &self,
+    pub(super) async fn share_action<'a>(
+        &'a self,
         services: &Services,
         lease: &AuthLease,
         scope: &Scope,
         mutation: &Mutation,
+        flush: &mut EditorFlush,
+        mutation_session: &mut MutationSession<'a>,
     ) -> Result<()> {
         let session = scope
             .session_id
@@ -374,6 +717,7 @@ impl Core {
                     lease,
                     scope,
                     existing.as_ref().and_then(|p| p.summary_id.as_deref()),
+                    flush,
                 )
                 .await?
                 .workspace;
@@ -385,6 +729,9 @@ impl Core {
                 )
                 .await?;
             let share = uuid(text(first(&value)?, "share_id")?)?;
+            let viewer = account(lease)?.to_owned();
+            let mut share_guard = Some(self.share_reconciliation.lock(&viewer, share).await);
+            let existing = self.share_state(services, lease, session).await?;
             if existing
                 .as_ref()
                 .is_some_and(|old| old.share_id != share && old.pending.is_some())
@@ -393,7 +740,7 @@ impl Core {
                     "Existing publication has pending changes; resolve it before creating another share",
                 ));
             }
-            let publication = existing.unwrap_or(Publication {
+            let mut publication = existing.unwrap_or(Publication {
                 share_id: share.into(),
                 workspace_id: workspace,
                 revision: 0,
@@ -405,16 +752,47 @@ impl Core {
                 summary_id: None,
                 pending_summary_id: None,
                 kept_web_snapshot: None,
+                journal_version: 0,
             });
-            self.save_share_state(services, lease, session, &publication)
+            self.save_share_state(services, lease, session, &mut publication)
                 .await?;
-            return self.publish(services, lease, scope, publication).await;
+            return self
+                .publish_created_share_locked(
+                    services,
+                    lease,
+                    scope,
+                    session,
+                    &viewer,
+                    publication,
+                    &mut share_guard,
+                    flush,
+                    mutation_session,
+                )
+                .await;
         }
         let publication = existing.ok_or_else(|| failure("Create a share first"))?;
         let share = &publication.share_id;
         let id = || uuid(target(mutation)?);
         let (rpc, body) = match mutation.operation.action {
-            Action::PublishShare => return self.publish(services, lease, scope, publication).await,
+            Action::PublishShare => {
+                let viewer = account(lease)?.to_owned();
+                let mut share_guard = Some(self.share_reconciliation.lock(&viewer, share).await);
+                let publication = self
+                    .share_state(services, lease, session)
+                    .await?
+                    .ok_or_else(|| failure("Create a share first"))?;
+                return self
+                    .publish_locked(
+                        services,
+                        lease,
+                        scope,
+                        publication,
+                        &mut share_guard,
+                        flush,
+                        mutation_session,
+                    )
+                    .await;
+            }
             Action::SetShareScope => {
                 let next = choice(mutation, "scope", &["restricted", "workspace", "public"])?;
                 (
@@ -454,6 +832,8 @@ impl Core {
                 json!({"p_invitation_id": id()?}),
             ),
             Action::DeleteShare => {
+                let viewer = account(lease)?.to_owned();
+                let _share_guard = self.share_reconciliation.lock(&viewer, share).await;
                 self.rpc(lease, "delete_session_share_by_session", json!({"p_workspace_id": publication.workspace_id, "p_session_id": session.0.as_ref()})).await?;
                 sqlx::query("DELETE FROM app_settings WHERE id = ?")
                     .bind(journal_id(account(lease)?, session))
@@ -462,14 +842,42 @@ impl Core {
                     .map_err(|_| {
                         failure("Share deleted remotely; local journal cleanup needs retry")
                     })?;
+                let mut tx = services
+                    .db
+                    .pool()
+                    .begin_with("BEGIN IMMEDIATE")
+                    .await
+                    .map_err(|_| {
+                        failure("Share deleted remotely; local cache cleanup needs retry")
+                    })?;
                 sqlx::query(
                     "DELETE FROM shared_session_cache WHERE viewer_user_id = ? AND share_id = ?",
                 )
                 .bind(account(lease)?)
                 .bind(share)
-                .execute(services.db.pool())
+                .execute(&mut *tx)
                 .await
                 .map_err(|_| failure("Share deleted remotely; local cache cleanup needs retry"))?;
+                super::shared_view::clear_provisional_web_edit_base_tx(
+                    &mut tx,
+                    account(lease)?,
+                    share,
+                )
+                .await
+                .map_err(|_| failure("Share deleted remotely; local cache cleanup needs retry"))?;
+                sqlx::query("DELETE FROM app_settings WHERE id = ?")
+                    .bind(pending_auto_publish_key(
+                        account(lease)?,
+                        session.0.as_ref(),
+                    ))
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|_| {
+                        failure("Share deleted remotely; local cache cleanup needs retry")
+                    })?;
+                tx.commit().await.map_err(|_| {
+                    failure("Share deleted remotely; local cache cleanup needs retry")
+                })?;
                 return Ok(());
             }
             Action::EnableShareLink | Action::RotateShareLink | Action::CopyShareLink => {
@@ -503,7 +911,9 @@ impl Core {
                         scope,
                         share,
                         publication.summary_id.as_deref(),
+                        None,
                         mutation,
+                        flush,
                     )
                     .await
                     .map(|_| ());
@@ -514,6 +924,7 @@ impl Core {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn invite_to_share(
         &self,
         services: &Services,
@@ -521,9 +932,19 @@ impl Core {
         scope: &Scope,
         share: &str,
         summary_id: Option<&str>,
+        preloaded_title: Option<&str>,
         mutation: &Mutation,
+        flush: &mut EditorFlush,
     ) -> Result<&'static str> {
         let id = || uuid(target(mutation)?);
+        let title = match preloaded_title {
+            Some(title) => title.to_owned(),
+            None => {
+                self.share_source_for_summary(services, lease, scope, summary_id, flush)
+                    .await?
+                    .title
+            }
+        };
         let mut response = if mutation.operation.action == Action::InviteToShare {
             self.rpc(
                 lease,
@@ -553,10 +974,6 @@ impl Core {
         }
         let token = text(first(&response)?, "invite_token")?;
         let url = self.capability_url(&format!("/share/invite/{invitation}/"), token)?;
-        let title = self
-            .share_source_for_summary(services, lease, scope, summary_id)
-            .await?
-            .title;
         let sent = self.api(lease, Method::POST, &format!("/shared-notes/invitations/{invitation}/email"),
             Some(&json!({"shareId":share,"inviteToken":token,"noteTitle":title,"fromName":lease.identity.email.as_deref().unwrap_or_default()}))).await;
         if sent.is_err() {
@@ -646,13 +1063,14 @@ impl Core {
         lease: &AuthLease,
         scope: &Scope,
         state: &Publication,
+        flush: &mut EditorFlush,
     ) -> Result<(Value, String, String)> {
         let session = scope
             .session_id
             .as_ref()
             .ok_or_else(|| failure("Select a meeting"))?;
         let source = self
-            .share_source_for_summary(services, lease, scope, state.summary_id.as_deref())
+            .share_source_for_summary(services, lease, scope, state.summary_id.as_deref(), flush)
             .await?;
         let legacy_raw_fingerprint = Self::legacy_raw_fingerprint(&source, state)?;
         let projected_body = self
@@ -662,25 +1080,185 @@ impl Core {
         Ok((draft, legacy_raw_fingerprint, source.summary_id))
     }
 
-    pub(super) async fn publish(
-        &self,
+    #[allow(clippy::too_many_arguments)]
+    async fn publish_created_share_locked<'a>(
+        &'a self,
+        services: &Services,
+        lease: &AuthLease,
+        scope: &Scope,
+        session: &SessionId,
+        viewer: &str,
+        mut publication: Publication,
+        share_guard: &mut Option<ShareReconciliationGuard>,
+        flush: &mut EditorFlush,
+        mutation_session: &mut MutationSession<'a>,
+    ) -> Result<()> {
+        let expected_share_id = publication.share_id.clone();
+        let mut reflush_attempts: u8 = 0;
+        let mut persisted_continuation = false;
+        loop {
+            if !flush.is_current(self.host.as_ref(), session) {
+                if !persisted_continuation {
+                    persist_pending_auto_publish(services.db.pool(), viewer, session).await?;
+                    persisted_continuation = true;
+                }
+                if reflush_attempts >= MAX_INITIAL_SHARE_REFLUSH_ATTEMPTS {
+                    mutation_session.request_auto_publish_follow_up(
+                        viewer,
+                        session,
+                        AUTO_PUBLISH_STALE_RETRY_DELAY,
+                    );
+                    return Err(ServiceError::Busy);
+                }
+                reflush_attempts += 1;
+                drop(share_guard.take());
+                match mutation_session
+                    .reflush_editor(self, services, session, flush)
+                    .await
+                {
+                    Ok(ReflushOutcome::Acquired) => {}
+                    Ok(ReflushOutcome::Contended) => {
+                        mutation_session.request_auto_publish_follow_up(
+                            viewer,
+                            session,
+                            Duration::ZERO,
+                        );
+                        return Err(ServiceError::Busy);
+                    }
+                    Err(error) => return Err(error),
+                }
+                lease.check()?;
+                *share_guard = Some(
+                    self.share_reconciliation
+                        .lock(viewer, &expected_share_id)
+                        .await,
+                );
+                let Some(reloaded) = self.share_state(services, lease, session).await? else {
+                    clear_persisted_auto_publish(services.db.pool(), viewer, session).await;
+                    return Err(ServiceError::Cancelled);
+                };
+                if reloaded.share_id != expected_share_id {
+                    return Err(ServiceError::Conflict);
+                }
+                if reloaded.conflict.is_some() {
+                    clear_persisted_auto_publish(services.db.pool(), viewer, session).await;
+                    return Err(failure(
+                        "The web copy changed. Review the saved remote snapshot before retrying; your local draft is intact",
+                    ));
+                }
+                publication = reloaded;
+                if !flush.is_ok() {
+                    mutation_session.request_auto_publish_follow_up(
+                        viewer,
+                        session,
+                        AUTO_PUBLISH_STALE_RETRY_DELAY,
+                    );
+                    return flush.check(self.host.as_ref(), session);
+                }
+                if !flush.is_current(self.host.as_ref(), session) {
+                    continue;
+                }
+            }
+
+            match self
+                .publish_tracking_send_locked(
+                    services,
+                    lease,
+                    scope,
+                    publication,
+                    None,
+                    share_guard,
+                    flush,
+                    mutation_session,
+                )
+                .await
+            {
+                Ok(
+                    PublishTrackOutcome::Published | PublishTrackOutcome::PublishedNeedsFollowUp,
+                ) => {
+                    return Ok(());
+                }
+                Ok(PublishTrackOutcome::Unchanged { .. }) => {
+                    if persisted_continuation {
+                        clear_persisted_auto_publish(services.db.pool(), viewer, session).await;
+                    }
+                    return Ok(());
+                }
+                Err(ServiceError::Busy) if !flush.is_current(self.host.as_ref(), session) => {
+                    if !persisted_continuation {
+                        persist_pending_auto_publish(services.db.pool(), viewer, session).await?;
+                        persisted_continuation = true;
+                    }
+                    if reflush_attempts >= MAX_INITIAL_SHARE_REFLUSH_ATTEMPTS {
+                        mutation_session.request_auto_publish_follow_up(
+                            viewer,
+                            session,
+                            AUTO_PUBLISH_STALE_RETRY_DELAY,
+                        );
+                        return Err(ServiceError::Busy);
+                    }
+                    let Some(reloaded) = self.share_state(services, lease, session).await? else {
+                        clear_persisted_auto_publish(services.db.pool(), viewer, session).await;
+                        return Err(ServiceError::Cancelled);
+                    };
+                    if reloaded.share_id != expected_share_id {
+                        return Err(ServiceError::Conflict);
+                    }
+                    if reloaded.conflict.is_some() {
+                        clear_persisted_auto_publish(services.db.pool(), viewer, session).await;
+                        return Err(failure(
+                            "The web copy changed. Review the saved remote snapshot before retrying; your local draft is intact",
+                        ));
+                    }
+                    publication = reloaded;
+                }
+                Err(ServiceError::Conflict) => {
+                    if persisted_continuation {
+                        clear_persisted_auto_publish(services.db.pool(), viewer, session).await;
+                    }
+                    return Err(ServiceError::Conflict);
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn publish_locked<'a>(
+        &'a self,
         services: &Services,
         lease: &AuthLease,
         scope: &Scope,
         state: Publication,
+        guard: &mut Option<ShareReconciliationGuard>,
+        flush: &mut EditorFlush,
+        mutation_session: &mut MutationSession<'a>,
     ) -> Result<()> {
-        self.publish_tracking_send(services, lease, scope, state, None)
-            .await
-            .map(|_| ())
+        self.publish_tracking_send_locked(
+            services,
+            lease,
+            scope,
+            state,
+            None,
+            guard,
+            flush,
+            mutation_session,
+        )
+        .await
+        .map(|_| ())
     }
 
-    async fn publish_tracking_send(
-        &self,
+    #[allow(clippy::too_many_arguments)]
+    async fn publish_tracking_send_locked<'a>(
+        &'a self,
         services: &Services,
         lease: &AuthLease,
         scope: &Scope,
         mut state: Publication,
         mut initial_source: Option<(ShareSource, Value)>,
+        share_guard: &mut Option<ShareReconciliationGuard>,
+        flush: &mut EditorFlush,
+        mutation_session: &mut MutationSession<'a>,
     ) -> Result<PublishTrackOutcome> {
         let session = scope
             .session_id
@@ -691,8 +1269,9 @@ impl Core {
                 "The web copy changed. Review the saved remote snapshot before retrying; your local draft is intact",
             ));
         }
-        // A mutation left pending by a failed attempt is retried as it was, then the note's
-        // current content is published if it changed since.
+        // A mutation left pending by a failed attempt is retried as it was, then we perform a
+        // fresh editor flush outside `Core::mutations` and `share_reconciliation` before checking
+        // whether edits made while the retry was in flight still need to be published.
         let mut sent_any = false;
         loop {
             let retried = state.pending.is_some();
@@ -707,12 +1286,35 @@ impl Core {
                             Self::draft_from_projected_body(&source, projected_body, &state)?;
                         (draft, legacy_fp, source.summary_id)
                     } else {
-                        self.draft_with_legacy_fingerprint(services, lease, scope, &state)
-                            .await?
+                        match self
+                            .draft_with_legacy_fingerprint(services, lease, scope, &state, flush)
+                            .await
+                        {
+                            Ok(draft) => draft,
+                            Err(error) => {
+                                if sent_any
+                                    && !mutation_session.blocking
+                                    && (!flush.is_ok()
+                                        || !flush.is_current(self.host.as_ref(), session))
+                                    && let Ok(viewer) = account(lease)
+                                {
+                                    mutation_session.request_auto_publish_follow_up(
+                                        viewer,
+                                        session,
+                                        AUTO_PUBLISH_STALE_RETRY_DELAY,
+                                    );
+                                }
+                                return Err(error);
+                            }
+                        }
                     };
                 if state.source.as_deref() == Some(fingerprint(&pending).as_str())
                     || state.source.as_deref() == Some(legacy_raw_fingerprint.as_str())
                 {
+                    if sent_any {
+                        clear_persisted_auto_publish(services.db.pool(), account(lease)?, session)
+                            .await;
+                    }
                     return Ok(if sent_any {
                         PublishTrackOutcome::Published
                     } else {
@@ -726,28 +1328,63 @@ impl Core {
                 state.pending = Some(pending);
                 state.pending_local_baseline = None;
                 state.pending_summary_id = Some(summary_id);
-                self.save_share_state(services, lease, session, &state)
+                self.save_share_state(services, lease, session, &mut state)
                     .await?;
             }
-            self.send_pending(services, lease, session, &mut state)
+            self.send_pending(services, lease, session, &mut state, retried)
                 .await?;
             sent_any = true;
             if !retried {
                 return Ok(PublishTrackOutcome::Published);
             }
+            let expected_share_id = state.share_id.clone();
+            let viewer = account(lease)?.to_owned();
+            drop(share_guard.take());
+            if mutation_session
+                .reflush_editor(self, services, session, flush)
+                .await?
+                == ReflushOutcome::Contended
+            {
+                mutation_session.request_auto_publish_follow_up(&viewer, session, Duration::ZERO);
+                return Ok(PublishTrackOutcome::PublishedNeedsFollowUp);
+            }
+            lease.check()?;
+            *share_guard = Some(
+                self.share_reconciliation
+                    .lock(&viewer, &expected_share_id)
+                    .await,
+            );
+            let Some(reloaded) = self.share_state(services, lease, session).await? else {
+                clear_persisted_auto_publish(services.db.pool(), &viewer, session).await;
+                return Ok(PublishTrackOutcome::Published);
+            };
+            if reloaded.share_id != expected_share_id {
+                return Ok(PublishTrackOutcome::Published);
+            }
+            if reloaded.conflict.is_some() {
+                clear_persisted_auto_publish(services.db.pool(), &viewer, session).await;
+                return Err(failure(
+                    "The web copy changed. Review the saved remote snapshot before retrying; your local draft is intact",
+                ));
+            }
+            state = reloaded;
         }
     }
 
     /// Publishes the desktop copy to resolve a reviewed conflict while keeping the reviewed
     /// snapshot and retryable mutation intact until the snapshot PUT returns 200 OK.
-    pub(super) async fn publish_conflict_resolution(
-        &self,
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn publish_conflict_resolution_locked<'a>(
+        &'a self,
         services: &Services,
         lease: &AuthLease,
         scope: &Scope,
         mut state: Publication,
         reviewed_revision: u64,
         remote_attachments: Vec<Value>,
+        guard: &mut Option<ShareReconciliationGuard>,
+        flush: &mut EditorFlush,
+        mutation_session: &mut MutationSession<'a>,
     ) -> Result<()> {
         let session = scope
             .session_id
@@ -763,18 +1400,59 @@ impl Core {
             draft_state.revision = reviewed_revision;
             draft_state.attachments = remote_attachments;
             let (pending, _legacy_fp, summary_id) = self
-                .draft_with_legacy_fingerprint(services, lease, scope, &draft_state)
+                .draft_with_legacy_fingerprint(services, lease, scope, &draft_state, flush)
                 .await?;
             state.pending = Some(pending);
             state.pending_local_baseline = None;
             state.pending_summary_id = Some(summary_id);
-            self.save_share_state(services, lease, session, &state)
+            self.save_share_state(services, lease, session, &mut state)
                 .await?;
         }
-        self.send_pending(services, lease, session, &mut state)
+        self.send_pending(services, lease, session, &mut state, retried)
             .await?;
         if retried {
-            self.publish(services, lease, scope, state).await?;
+            let expected_share_id = state.share_id.clone();
+            let viewer = account(lease)?.to_owned();
+            drop(guard.take());
+            if mutation_session
+                .reflush_editor(self, services, session, flush)
+                .await?
+                == ReflushOutcome::Contended
+            {
+                mutation_session.request_auto_publish_follow_up(&viewer, session, Duration::ZERO);
+                return Ok(());
+            }
+            lease.check()?;
+            *guard = Some(
+                self.share_reconciliation
+                    .lock(&viewer, &expected_share_id)
+                    .await,
+            );
+            let Some(reloaded) = self.share_state(services, lease, session).await? else {
+                clear_persisted_auto_publish(services.db.pool(), &viewer, session).await;
+                return Ok(());
+            };
+            if reloaded.share_id != expected_share_id {
+                return Ok(());
+            }
+            match self
+                .publish_tracking_send_locked(
+                    services,
+                    lease,
+                    scope,
+                    reloaded,
+                    None,
+                    guard,
+                    flush,
+                    mutation_session,
+                )
+                .await?
+            {
+                PublishTrackOutcome::Published | PublishTrackOutcome::PublishedNeedsFollowUp => {}
+                PublishTrackOutcome::Unchanged { .. } => {
+                    clear_persisted_auto_publish(services.db.pool(), &viewer, session).await;
+                }
+            }
         }
         Ok(())
     }
@@ -785,6 +1463,7 @@ impl Core {
         lease: &AuthLease,
         session: &SessionId,
         state: &mut Publication,
+        retain_follow_up: bool,
     ) -> Result<()> {
         let url = self
             .auth
@@ -881,14 +1560,19 @@ impl Core {
                 .await?
             }
         };
-        self.commit_publication_receipt(
+        self.commit_publication_receipt_with_auto_publish(
             services,
             lease,
             session,
-            &next_state,
+            &mut next_state,
             &snapshot,
             &baseline_hash,
             false,
+            if retain_follow_up {
+                PendingAutoPublishAction::Persist
+            } else {
+                PendingAutoPublishAction::Clear
+            },
         )
         .await?;
         if let Ok(account_id) = account(lease) {
@@ -910,10 +1594,35 @@ impl Core {
         services: &Services,
         lease: &AuthLease,
         session: &SessionId,
-        publication: &Publication,
+        publication: &mut Publication,
         snapshot: &Value,
         baseline_hash: &str,
         allow_overwrite_pending_at_same_revision: bool,
+    ) -> Result<()> {
+        self.commit_publication_receipt_with_auto_publish(
+            services,
+            lease,
+            session,
+            publication,
+            snapshot,
+            baseline_hash,
+            allow_overwrite_pending_at_same_revision,
+            PendingAutoPublishAction::Clear,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn commit_publication_receipt_with_auto_publish(
+        &self,
+        services: &Services,
+        lease: &AuthLease,
+        session: &SessionId,
+        publication: &mut Publication,
+        snapshot: &Value,
+        baseline_hash: &str,
+        allow_overwrite_pending_at_same_revision: bool,
+        auto_publish_action: PendingAutoPublishAction,
     ) -> Result<()> {
         lease.check()?;
         let viewer = account(lease)?;
@@ -943,6 +1652,28 @@ impl Core {
             "clean",
         )
         .await?;
+        match auto_publish_action {
+            PendingAutoPublishAction::Clear => {
+                sqlx::query("DELETE FROM app_settings WHERE id = ?")
+                    .bind(pending_auto_publish_key(viewer, session.0.as_ref()))
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|_| {
+                        failure(
+                            "Share published but local receipt could not be saved. Retry to reconcile",
+                        )
+                    })?;
+            }
+            PendingAutoPublishAction::Persist => {
+                persist_pending_auto_publish_tx(&mut tx, viewer, session)
+                    .await
+                    .map_err(|_| {
+                        failure(
+                            "Share published but local receipt could not be saved. Retry to reconcile",
+                        )
+                    })?;
+            }
+        }
         tx.commit().await.map_err(|_| {
             failure("Share published but local receipt could not be saved. Retry to reconcile")
         })?;
@@ -1035,14 +1766,45 @@ async fn save_share_state_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     account: &str,
     session: &SessionId,
-    publication: &Publication,
+    publication: &mut Publication,
 ) -> Result<()> {
+    let existing = read_share_state_tx(tx, account, session).await?;
+    let next_version = match existing {
+        Some(existing) if existing.share_id == publication.share_id => {
+            if publication.revision < existing.revision
+                || publication.journal_version != existing.journal_version
+            {
+                return Err(ServiceError::Conflict);
+            }
+            if publication.revision == existing.revision
+                && let Some(incoming_conflict) = &publication.conflict
+            {
+                let incoming_conflict_rev =
+                    incoming_conflict["contentRevision"].as_u64().unwrap_or(0);
+                let existing_conflict_rev = existing
+                    .conflict
+                    .as_ref()
+                    .and_then(|c| c["contentRevision"].as_u64())
+                    .unwrap_or(0);
+                if incoming_conflict_rev < existing.revision
+                    || incoming_conflict_rev < existing_conflict_rev
+                {
+                    return Err(ServiceError::Conflict);
+                }
+            }
+            existing.journal_version.saturating_add(1)
+        }
+        _ => 1,
+    };
+    let mut persisted = publication.clone();
+    persisted.journal_version = next_version;
     sqlx::query("INSERT INTO app_settings (id, value_json) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET value_json = excluded.value_json")
         .bind(journal_id(account, session))
-        .bind(serde_json::to_string(publication).map_err(|_| failure("Cannot serialize share publication"))?)
+        .bind(serde_json::to_string(&persisted).map_err(|_| failure("Cannot serialize share publication"))?)
         .execute(&mut **tx)
         .await
         .map_err(|_| failure("Cannot save publication state; retry without closing the app"))?;
+    publication.journal_version = next_version;
     Ok(())
 }
 
@@ -1175,6 +1937,16 @@ async fn persist_snapshot_tx(
             "A newer or edited shared cache exists. Its draft was retained; reconcile it before publishing again",
         ));
     }
+    super::shared_view::clear_provisional_web_edit_base_up_to_tx(
+        &mut *tx,
+        account,
+        share_id,
+        content_revision,
+    )
+    .await
+    .map_err(|_| {
+        failure("Share published but local receipt could not be saved. Retry to reconcile")
+    })?;
     if let Some(attachments) = parsed_attachments.as_deref() {
         super::shared_view::reconcile_attachment_cache_tx(
             &mut *tx,
@@ -1206,9 +1978,16 @@ pub enum ShareCommand {
     KeepDesktop,
     /// Opens the shared note's web copy in the browser.
     OpenWebCopy,
-    /// Emails the published summary to each address (`deliverSessionShareRecapEmail`).
+    /// Invites each address that has no access yet as a viewer, then emails the published
+    /// summary to every address (`deliverSessionShareRecapEmail`).
     EmailRecap(Vec<String>),
 }
+
+pub const RECAP_INVITE_FAILED: &str =
+    "Could not invite everyone, so the meeting notes were not sent.";
+pub const RECAP_RECIPIENT_NOT_INVITED: &str =
+    "Some recipients don't have access to this note yet. Invite them, then email the notes.";
+pub const EMAIL_QUOTA_EXCEEDED: &str = "You've reached today's email limit. Try again tomorrow.";
 
 impl CloudServices {
     /// Starts browser sign-in, as the share surfaces' Sign in buttons do.
@@ -1246,6 +2025,36 @@ impl CloudServices {
         })
     }
 
+    /// Of the recipients, those a recap of the note reaches without an invitation, none before
+    /// the note is shared. `None` when the API predates that rule, so nobody is invited.
+    pub fn recap_recipients(
+        &self,
+        scope: Scope,
+        recipients: Vec<String>,
+    ) -> BoxFuture<'static, Result<Option<Vec<String>>>> {
+        let this = self.clone();
+        Box::pin(async move {
+            this.runtime
+                .service(move |services| async move {
+                    let lease = this.core.lease(&scope).await?;
+                    let session = scope
+                        .session_id
+                        .as_ref()
+                        .ok_or_else(|| failure("Open a meeting to share"))?;
+                    let Some(publication) =
+                        this.core.share_state(&services, &lease, session).await?
+                    else {
+                        return Ok(Some(Vec::new()));
+                    };
+                    this.core
+                        .recap_recipients(&lease, &publication.share_id, &recipients)
+                        .await
+                })?
+                .receive()
+                .await
+        })
+    }
+
     /// Shipping's draft panel shares the note on its first action; later actions manage it.
     /// The outer result is the command's; the inner one is the share read back after it, whose
     /// failure doesn't undo a command that already took effect, such as a sent email.
@@ -1255,23 +2064,92 @@ impl CloudServices {
         command: ShareCommand,
     ) -> BoxFuture<'static, Result<Result<Option<ManagedShare>>>> {
         let this = self.clone();
+        let runtime = self.runtime.clone();
         Box::pin(async move {
-            this.runtime
+            runtime
                 .service(move |services| async move {
-                    let _guard = this
+                    if services.shutdown_requested.is_cancelled() {
+                        return Err(ServiceError::Cancelled);
+                    }
+                    if this.core.mutations.try_lock().is_err() {
+                        return Err(ServiceError::Busy);
+                    }
+                    let ticket = this.core.sync.begin_ticket();
+                    let needs_flush = match (&scope.account_id, &scope.session_id) {
+                        (Some(account_id), Some(session)) => match &command {
+                            ShareCommand::Remove(_)
+                            | ShareCommand::Review(_, false)
+                            | ShareCommand::Access(
+                                GeneralAccess::Restricted | GeneralAccess::Public,
+                            )
+                            | ShareCommand::OpenWebCopy => this
+                                .core
+                                .share_state_for_account(&services, account_id, session)
+                                .await?
+                                .is_none(),
+                            _ => true,
+                        },
+                        _ => false,
+                    };
+                    let mut flush = if needs_flush && let Some(session) = &scope.session_id {
+                        tokio::select! {
+                            biased;
+                            _ = services.shutdown_requested.cancelled() => {
+                                return Err(ServiceError::Cancelled);
+                            }
+                            _ = ticket.cancelled() => return Err(ServiceError::Cancelled),
+                            flush = EditorFlush::run(this.core.host.as_ref(), session) => flush,
+                        }
+                    } else {
+                        EditorFlush::ok()
+                    };
+                    let guard = this
                         .core
                         .mutations
                         .try_lock()
                         .map_err(|_| ServiceError::Busy)?;
+                    if services.shutdown_requested.is_cancelled()
+                        || ticket.check(&this.core.sync).is_err()
+                    {
+                        return Err(ServiceError::Cancelled);
+                    }
+                    let mut mutation_session = MutationSession::interactive(
+                        guard,
+                        None,
+                        Some(&ticket),
+                        scope.account_id.clone(),
+                    );
                     let lease = this.core.lease(&scope).await?;
-                    this.core
-                        .share_command(&services, &lease, &scope, command)
-                        .await?;
-                    let session = scope
-                        .session_id
-                        .as_ref()
-                        .ok_or_else(|| failure("Open a meeting to share"))?;
-                    Ok(this.core.managed_share(&services, &lease, session).await)
+                    let command_result = this
+                        .core
+                        .share_command(
+                            &services,
+                            &lease,
+                            &scope,
+                            command,
+                            &mut flush,
+                            &mut mutation_session,
+                        )
+                        .await;
+                    let follow_up = mutation_session.take_auto_publish_follow_up();
+                    let result = match command_result {
+                        Ok(()) => match scope
+                            .session_id
+                            .as_ref()
+                            .ok_or_else(|| failure("Open a meeting to share"))
+                        {
+                            Ok(session) => {
+                                Ok(this.core.managed_share(&services, &lease, session).await)
+                            }
+                            Err(error) => Err(error),
+                        },
+                        Err(error) => Err(error),
+                    };
+                    drop(mutation_session);
+                    if let Some(follow_up) = follow_up {
+                        this.schedule_auto_publish_follow_up(&services, follow_up, Some(&ticket));
+                    }
+                    result
                 })?
                 .receive()
                 .await
@@ -1319,7 +2197,8 @@ impl CloudServices {
             session_id: Some(session.clone()),
             ..self.scope()
         };
-        let _guard = self.core.mutations.lock().await;
+        let guard = self.core.mutations.lock().await;
+        let mut mutation_session = MutationSession::locked(guard);
         let lease = self.core.lease(&scope).await?;
         if self
             .core
@@ -1333,7 +2212,14 @@ impl CloudServices {
             };
             return self
                 .core
-                .share_action(services, &lease, &scope, &delete)
+                .share_action(
+                    services,
+                    &lease,
+                    &scope,
+                    &delete,
+                    &mut EditorFlush::ok(),
+                    &mut mutation_session,
+                )
                 .await;
         }
         // Only the publishing device keeps a journal, so the server finds a share published from
@@ -1359,10 +2245,33 @@ impl CloudServices {
             tracing::warn!(%error, "a deleted note's share could not be revoked by its note");
             return Ok(());
         }
+        let viewer = account(&lease)?;
+        let mut tx = services
+            .db
+            .pool()
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(|_| failure("Share deleted remotely; local cache cleanup needs retry"))?;
+        let deleted_shares: Vec<String> = sqlx::query_scalar(
+            "SELECT share_id FROM shared_session_cache WHERE viewer_user_id = ? AND session_id = ?",
+        )
+        .bind(viewer)
+        .bind(session.0.as_ref())
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(|_| failure("Share deleted remotely; local cache cleanup needs retry"))?;
         sqlx::query("DELETE FROM shared_session_cache WHERE viewer_user_id = ? AND session_id = ?")
-            .bind(account(&lease)?)
+            .bind(viewer)
             .bind(session.0.as_ref())
-            .execute(services.db.pool())
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| failure("Share deleted remotely; local cache cleanup needs retry"))?;
+        for share_id in &deleted_shares {
+            super::shared_view::clear_provisional_web_edit_base_tx(&mut tx, viewer, share_id)
+                .await
+                .map_err(|_| failure("Share deleted remotely; local cache cleanup needs retry"))?;
+        }
+        tx.commit()
             .await
             .map_err(|_| failure("Share deleted remotely; local cache cleanup needs retry"))?;
         Ok(())
@@ -1406,12 +2315,62 @@ impl Core {
         }))
     }
 
-    async fn share_command(
+    /// Of the recipients, those a recap reaches without an invitation: grants, pending
+    /// invitations, the share's managers and members of the workspace the note is shared with,
+    /// lowercased. `None` when the API predates that rule and emails any recipient.
+    async fn recap_recipients(
         &self,
+        lease: &AuthLease,
+        share: &str,
+        recipients: &[String],
+    ) -> Result<Option<Vec<String>>> {
+        fn checked(response: super::transport::Response) -> Result<Value> {
+            if response.status == StatusCode::NOT_FOUND || response.body["code"] == "PGRST202" {
+                return Err(ServiceError::Unsupported("recap recipients".into()));
+            }
+            Transport::checked(response)
+        }
+        let owner = lease.identity.email.as_deref().unwrap_or_default().trim();
+        let mut emails: Vec<String> = Vec::new();
+        for email in recipients {
+            let email = email.trim().to_lowercase();
+            if !email.eq_ignore_ascii_case(owner) && !emails.contains(&email) {
+                emails.push(email);
+            }
+        }
+        if emails.is_empty() {
+            return Ok(Some(Vec::new()));
+        }
+        let rows = match self
+            .rpc_with(
+                lease,
+                "list_session_share_recap_recipients",
+                json!({"p_share_id": share, "p_emails": emails}),
+                checked,
+            )
+            .await
+        {
+            Ok(rows) => rows,
+            Err(ServiceError::Unsupported(_)) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        rows.as_array()
+            .ok_or_else(|| failure("Invalid recap recipients"))?
+            .iter()
+            .map(|row| row["email"].as_str().map(str::to_owned))
+            .collect::<Option<Vec<_>>>()
+            .map(Some)
+            .ok_or_else(|| failure("Invalid recap recipients"))
+    }
+
+    async fn share_command<'a>(
+        &'a self,
         services: &Services,
         lease: &AuthLease,
         scope: &Scope,
         command: ShareCommand,
+        flush: &mut EditorFlush,
+        mutation_session: &mut MutationSession<'a>,
     ) -> Result<()> {
         let session = scope
             .session_id
@@ -1432,12 +2391,22 @@ impl Core {
                 .collect(),
         };
         if self.share_state(services, lease, session).await?.is_none() {
-            self.share_action(services, lease, scope, &run(Action::CreateShare, None, &[]))
-                .await?;
+            self.share_action(
+                services,
+                lease,
+                scope,
+                &run(Action::CreateShare, None, &[]),
+                flush,
+                mutation_session,
+            )
+            .await?;
             crate::telemetry::track(
                 "share_created",
                 &[("entry_point", serde_json::json!("session_header"))],
             );
+            if !mutation_session.is_locked() {
+                return Err(ServiceError::Busy);
+            }
         }
         let mut publication = self
             .share_state(services, lease, session)
@@ -1458,7 +2427,30 @@ impl Core {
             _ => true,
         };
         if publishes {
-            self.publish(services, lease, scope, publication).await?;
+            let viewer = account(lease)?.to_owned();
+            let mut share_guard = Some(
+                self.share_reconciliation
+                    .lock(&viewer, &publication.share_id)
+                    .await,
+            );
+            publication = self
+                .share_state(services, lease, session)
+                .await?
+                .ok_or_else(|| failure("Create a share first"))?;
+            self.publish_locked(
+                services,
+                lease,
+                scope,
+                publication,
+                &mut share_guard,
+                flush,
+                mutation_session,
+            )
+            .await?;
+            drop(share_guard);
+            if !mutation_session.is_locked() {
+                return Err(ServiceError::Busy);
+            }
             publication = self
                 .share_state(services, lease, session)
                 .await?
@@ -1470,35 +2462,32 @@ impl Core {
                 if emails.is_empty() || emails.len() > 32 {
                     return Err(failure("Invite between 1 and 32 people at a time"));
                 }
-                for email in emails {
-                    let delivery_method = self
-                        .invite_to_share(
-                            services,
-                            lease,
-                            scope,
-                            share,
-                            publication.summary_id.as_deref(),
-                            &run(
-                                Action::InviteToShare,
-                                None,
-                                &[("email", &email), ("role", "viewer")],
-                            ),
-                        )
-                        .await?;
-                    crate::telemetry::track(
-                        "share_invitation_sent",
-                        &[
-                            ("delivery_method", serde_json::json!(delivery_method)),
-                            ("capability", serde_json::json!("viewer")),
-                        ],
-                    );
-                }
-                return Ok(());
+                return self
+                    .invite_viewers(services, lease, scope, &publication, &emails, flush)
+                    .await;
             }
             ShareCommand::CopyLink => return self.copy_share_url(lease, share).await,
             ShareCommand::EmailRecap(recipients) => {
+                if recipients.is_empty() || recipients.len() > 20 {
+                    return Err(failure("Email between 1 and 20 people at a time"));
+                }
+                let (title, body) = self.recap_content(services, lease, share).await?;
+                // The API only emails people who can open the note, so the rest are invited
+                // first and nothing is sent when an invitation fails.
+                if let Some(eligible) = self.recap_recipients(lease, share, &recipients).await? {
+                    let owner = lease.identity.email.as_deref().unwrap_or_default();
+                    let invitees = recap_invitees(&recipients, owner, &eligible);
+                    if !invitees.is_empty() {
+                        self.invite_viewers(services, lease, scope, &publication, &invitees, flush)
+                            .await
+                            .map_err(|error| match error {
+                                ServiceError::Failed(_) => failure(RECAP_INVITE_FAILED),
+                                error => error,
+                            })?;
+                    }
+                }
                 let count = recipients.len();
-                self.email_recap(services, lease, share, &recipients)
+                self.email_recap(lease, share, &recipients, &title, &body)
                     .await?;
                 crate::telemetry::track(
                     "share_recap_sent",
@@ -1527,6 +2516,8 @@ impl Core {
                         scope,
                         revision,
                         super::ConflictDecision::PublishLocal,
+                        flush,
+                        mutation_session,
                     )
                     .await;
             }
@@ -1605,21 +2596,63 @@ impl Core {
                 ],
             ),
         };
-        self.share_action(services, lease, scope, &mutation).await
+        self.share_action(services, lease, scope, &mutation, flush, mutation_session)
+            .await
     }
 
-    /// `deliverSessionShareRecapEmail`: the published title and summary, as Markdown, sent by
-    /// the API from the account's address.
-    async fn email_recap(
+    /// Invites each address as a viewer and emails them the invitation.
+    async fn invite_viewers(
+        &self,
+        services: &Services,
+        lease: &AuthLease,
+        scope: &Scope,
+        publication: &Publication,
+        emails: &[String],
+        flush: &mut EditorFlush,
+    ) -> Result<()> {
+        let summary = publication.summary_id.as_deref();
+        let title = self
+            .share_source_for_summary(services, lease, scope, summary, flush)
+            .await?
+            .title;
+        for email in emails {
+            let invite = Mutation {
+                operation: super::panels::operation(Action::InviteToShare, "Share"),
+                fields: Arc::from([
+                    (Arc::from("email"), Arc::from(email.as_str())),
+                    (Arc::from("role"), Arc::from("viewer")),
+                ]),
+            };
+            let delivery_method = self
+                .invite_to_share(
+                    services,
+                    lease,
+                    scope,
+                    &publication.share_id,
+                    summary,
+                    Some(&title),
+                    &invite,
+                    flush,
+                )
+                .await?;
+            crate::telemetry::track(
+                "share_invitation_sent",
+                &[
+                    ("delivery_method", serde_json::json!(delivery_method)),
+                    ("capability", serde_json::json!("viewer")),
+                ],
+            );
+        }
+        Ok(())
+    }
+
+    /// The published title and summary, as Markdown, that a recap carries.
+    async fn recap_content(
         &self,
         services: &Services,
         lease: &AuthLease,
         share: &str,
-        recipients: &[String],
-    ) -> Result<()> {
-        if recipients.is_empty() || recipients.len() > 20 {
-            return Err(failure("Email between 1 and 20 people at a time"));
-        }
+    ) -> Result<(String, String)> {
         let (title, body): (String, String) = sqlx::query_as(
             "SELECT title, body_json FROM shared_session_cache WHERE viewer_user_id = ? AND share_id = ?",
         )
@@ -1637,16 +2670,36 @@ impl Core {
         if body.is_empty() || body.len() > 100 * 1024 {
             return Err(failure("The published note cannot be emailed"));
         }
-        self.api(
-            lease,
-            Method::POST,
-            &format!("/shared-notes/{share}/recap/email"),
-            Some(&json!({"recipients": recipients,
+        Ok((title, body.to_owned()))
+    }
+
+    /// `deliverSessionShareRecapEmail`: the recap, sent by the API from the account's address.
+    /// Newer APIs build the email from the published note and ignore the content fields.
+    async fn email_recap(
+        &self,
+        lease: &AuthLease,
+        share: &str,
+        recipients: &[String],
+        title: &str,
+        body: &str,
+    ) -> Result<()> {
+        let response = self
+            .api_response(
+                lease,
+                Method::POST,
+                &format!("/shared-notes/{share}/recap/email"),
+                Some(&json!({"recipients": recipients,
                 "senderName": lease.identity.email.as_deref().unwrap_or("An Anarlog user"),
                 "noteTitle": title, "noteBody": body, "deliveryId": uuid::Uuid::new_v4().to_string()})),
-        )
-        .await?;
-        Ok(())
+            )
+            .await?;
+        match response.body["error"]["code"].as_str() {
+            Some("shared_note_recap_recipient_not_invited") => {
+                Err(failure(RECAP_RECIPIENT_NOT_INVITED))
+            }
+            Some("email_quota_exceeded") => Err(failure(EMAIL_QUOTA_EXCEEDED)),
+            _ => Transport::checked(response).map(drop),
+        }
     }
 
     /// `copySessionShareUrl`: the account URL people with access open.
@@ -1789,12 +2842,22 @@ async fn update_cached_share_snapshot(
     services: &Services,
     account: &str,
     snapshot: &PublishedShareSnapshot,
+    _share_guard: &ShareReconciliationGuard,
 ) -> Result<()> {
     let body_json = serde_json::to_string(&snapshot.body)
         .map_err(|_| failure("Cannot serialize shared note body"))?;
     let attachments_json = serde_json::to_string(&snapshot.attachments)
         .map_err(|_| failure("Cannot serialize shared note attachments"))?;
-    sqlx::query(
+    let content_revision = snapshot.content_revision as i64;
+    let access_version = snapshot.access_version as i64;
+    let unwritable = |_| failure("Cannot update local shared note cache");
+    let mut tx = services
+        .db
+        .pool()
+        .begin_with("BEGIN IMMEDIATE")
+        .await
+        .map_err(unwritable)?;
+    let updated = sqlx::query(
         "UPDATE shared_session_cache
          SET content_revision = ?,
              title = ?,
@@ -1803,22 +2866,56 @@ async fn update_cached_share_snapshot(
              web_editable = ?,
              access_version = ?,
              published_at = ?,
+             web_edit_base_content_revision = NULL,
+             web_edit_base_title = NULL,
+             web_edit_base_body_json = NULL,
              cached_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-         WHERE viewer_user_id = ? AND share_id = ? AND content_revision <= ?",
+         WHERE viewer_user_id = ? AND share_id = ? AND content_revision < ?",
     )
-    .bind(snapshot.content_revision as i64)
+    .bind(content_revision)
     .bind(snapshot.title.trim())
     .bind(body_json)
     .bind(attachments_json)
     .bind(snapshot.web_editable)
-    .bind(snapshot.access_version as i64)
+    .bind(access_version)
     .bind(&snapshot.published_at)
     .bind(account)
     .bind(&snapshot.share_id)
-    .bind(snapshot.content_revision as i64)
-    .execute(services.db.pool())
+    .bind(content_revision)
+    .execute(&mut *tx)
     .await
-    .map_err(|_| failure("Cannot update local shared note cache"))?;
+    .map_err(unwritable)?;
+    if updated.rows_affected() > 0 {
+        // Save/conflict receipts omit `web_edit_base_*`; mark this revision provisional so the
+        // next authoritative refresh repairs the pending-edit base for owner reconciliation.
+        super::shared_view::mark_provisional_web_edit_base_tx(
+            &mut tx,
+            account,
+            &snapshot.share_id,
+            content_revision,
+        )
+        .await
+        .map_err(unwritable)?;
+    } else {
+        sqlx::query(
+            "UPDATE shared_session_cache
+             SET web_editable = ?,
+                 access_version = ?,
+                 cached_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+             WHERE viewer_user_id = ? AND share_id = ?
+               AND content_revision = ? AND access_version <= ?",
+        )
+        .bind(snapshot.web_editable)
+        .bind(access_version)
+        .bind(account)
+        .bind(&snapshot.share_id)
+        .bind(content_revision)
+        .bind(access_version)
+        .execute(&mut *tx)
+        .await
+        .map_err(unwritable)?;
+    }
+    tx.commit().await.map_err(unwritable)?;
     Ok(())
 }
 
@@ -1966,6 +3063,34 @@ impl<T: Default> CoreRegistry<T> {
     }
 }
 
+struct InFlightSave {
+    draft: SharedNoteDraft,
+    fingerprint: String,
+    mutation_id: String,
+}
+
+struct QueuedDraft {
+    base_revision: u64,
+    draft: SharedNoteDraft,
+}
+
+#[derive(Default)]
+enum ShareEditPhase {
+    #[default]
+    Idle,
+    Saving {
+        in_flight: Option<InFlightSave>,
+        queued: Option<QueuedDraft>,
+        retry_mutation: Option<(String, String)>,
+    },
+    Conflict(SharedNoteConflictRecovery),
+    Error {
+        message: String,
+        draft: SharedNoteDraft,
+        retry_mutation: Option<(String, String)>,
+    },
+}
+
 #[derive(Default)]
 struct ShareEditSlot {
     base_revision: u64,
@@ -1973,29 +3098,57 @@ struct ShareEditSlot {
     /// are only substituted when rebasing a draft onto that specific save receipt.
     latest_attachment_ids: Option<(u64, Vec<String>)>,
     latest_generation: u64,
-    in_flight: Option<SharedNoteDraft>,
-    /// Queued draft paired with the caller-supplied `base_revision` it was built against.
-    queued: Option<(u64, SharedNoteDraft)>,
-    last_mutation: Option<(String, String)>,
-    conflict: Option<SharedNoteConflictRecovery>,
-    last_error: Option<(String, SharedNoteDraft)>,
-    running: bool,
+    /// Highest draft generation already committed (or explicitly cleared on conflict reload).
+    /// Prevents a stale `Drop` enqueue from rebasing an already-saved draft onto a newer revision.
+    acknowledged_generation: u64,
+    phase: ShareEditPhase,
     listeners: Vec<mpsc::UnboundedSender<SharedNoteSaveUpdate>>,
 }
 
 impl ShareEditSlot {
     fn snapshot(&self) -> SharedNoteSaveSnapshot {
-        SharedNoteSaveSnapshot {
-            saving: self.running,
-            pending_draft: self
-                .queued
-                .as_ref()
-                .map(|(_, draft)| draft.clone())
-                .or_else(|| self.in_flight.clone()),
-            conflict: self.conflict.clone(),
-            error: self.last_error.clone(),
-            latest_revision: (self.base_revision > 0).then_some(self.base_revision),
-            latest_generation: self.latest_generation,
+        match &self.phase {
+            ShareEditPhase::Idle => SharedNoteSaveSnapshot {
+                saving: false,
+                pending_draft: None,
+                conflict: None,
+                error: None,
+                latest_revision: (self.base_revision > 0).then_some(self.base_revision),
+                latest_generation: self.latest_generation,
+                acknowledged_generation: self.acknowledged_generation,
+            },
+            ShareEditPhase::Saving {
+                in_flight, queued, ..
+            } => SharedNoteSaveSnapshot {
+                saving: true,
+                pending_draft: queued
+                    .as_ref()
+                    .map(|item| item.draft.clone())
+                    .or_else(|| in_flight.as_ref().map(|item| item.draft.clone())),
+                conflict: None,
+                error: None,
+                latest_revision: (self.base_revision > 0).then_some(self.base_revision),
+                latest_generation: self.latest_generation,
+                acknowledged_generation: self.acknowledged_generation,
+            },
+            ShareEditPhase::Conflict(recovery) => SharedNoteSaveSnapshot {
+                saving: false,
+                pending_draft: None,
+                conflict: Some(recovery.clone()),
+                error: None,
+                latest_revision: (self.base_revision > 0).then_some(self.base_revision),
+                latest_generation: self.latest_generation,
+                acknowledged_generation: self.acknowledged_generation,
+            },
+            ShareEditPhase::Error { message, draft, .. } => SharedNoteSaveSnapshot {
+                saving: false,
+                pending_draft: None,
+                conflict: None,
+                error: Some((message.clone(), draft.clone())),
+                latest_revision: (self.base_revision > 0).then_some(self.base_revision),
+                latest_generation: self.latest_generation,
+                acknowledged_generation: self.acknowledged_generation,
+            },
         }
     }
 
@@ -2019,9 +3172,29 @@ fn shared_note_edit_coordinator(core: &Arc<Core>) -> Arc<SharedNoteEditCoordinat
         .get_or_init(core)
 }
 
+const PENDING_AUTO_PUBLISH_PREFIX: &str = "gpui.share_auto_publish.pending.";
+
+fn pending_auto_publish_key(account_id: &str, session_id: &str) -> String {
+    format!("{PENDING_AUTO_PUBLISH_PREFIX}{account_id}.{session_id}")
+}
+
+#[derive(Serialize, Deserialize)]
+struct PersistedAutoPublish {
+    account_id: String,
+    session_id: String,
+}
+
 #[derive(Default)]
 struct AutoPublishState {
     pending: HashMap<(String, String), Instant>,
+    /// Consecutive stale-flush reschedules per key; reset on any fresh schedule or completed run.
+    stale_retries: HashMap<(String, String), u8>,
+    /// Key currently being processed by the background worker, cleared once finished or moved to
+    /// `interrupted` on shutdown/teardown so in-flight work is never dropped silently.
+    in_flight: Option<(String, String)>,
+    /// Queued or in-flight keys cancelled by `pause_pending_auto_publishes()` / shutdown, to be
+    /// persisted to SQLite under `Core::mutations` before storage pauses.
+    interrupted: HashSet<(String, String)>,
     running: bool,
 }
 
@@ -2045,6 +3218,184 @@ fn auto_publish_coordinator(core: &Arc<Core>) -> Arc<AutoPublishCoordinator> {
     AUTO_PUBLISH_COORDINATORS
         .get_or_init(CoreRegistry::new)
         .get_or_init(core)
+}
+
+/// Stops active in-memory auto-publish timers before storage pause / shutdown without discarding
+/// queued publish intent; `persist_interrupted_auto_publishes` writes the interrupted entries to
+/// SQLite under `Core::mutations` so they replay safely on resume or restart.
+pub(super) fn pause_pending_auto_publishes(core: &Arc<Core>) {
+    let coordinator = auto_publish_coordinator(core);
+    {
+        let mut state = coordinator.state.lock().unwrap_or_else(|e| e.into_inner());
+        let drained: Vec<_> = state.pending.drain().map(|(key, _)| key).collect();
+        state.interrupted.extend(drained);
+        state.stale_retries.clear();
+        if let Some(key) = state.in_flight.clone() {
+            state.interrupted.insert(key);
+        }
+    }
+    coordinator.notify.notify_one();
+}
+
+async fn has_managed_share_for_account(
+    pool: &SqlitePool,
+    account_id: &str,
+    session_id: &str,
+) -> std::result::Result<bool, sqlx::Error> {
+    let journal_exists: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM app_settings WHERE id = ?)")
+            .bind(journal_id(account_id, &SessionId(session_id.into())))
+            .fetch_one(pool)
+            .await?;
+    if journal_exists {
+        return Ok(true);
+    }
+    sqlx::query_scalar(
+        "SELECT EXISTS(
+             SELECT 1
+             FROM shared_session_cache
+             WHERE viewer_user_id = ? AND session_id = ? AND manage_access = 1
+         )",
+    )
+    .bind(account_id)
+    .bind(session_id)
+    .fetch_one(pool)
+    .await
+}
+
+/// Persists any queued or interrupted auto-publish entries that belong to a managed share into
+/// `app_settings` before storage pauses or the process exits. Failed entries are retained in
+/// memory for retry and surfaced as an error so shutdown never reports success after losing a
+/// pending publication.
+pub(super) async fn persist_interrupted_auto_publishes(
+    core: &Arc<Core>,
+    pool: &SqlitePool,
+) -> Result<()> {
+    let coordinator = auto_publish_coordinator(core);
+    let keys: Vec<(String, String)> = {
+        let mut state = coordinator.state.lock().unwrap_or_else(|e| e.into_inner());
+        let drained: Vec<_> = state.pending.drain().map(|(key, _)| key).collect();
+        state.interrupted.extend(drained);
+        if let Some(key) = state.in_flight.clone() {
+            state.interrupted.insert(key);
+        }
+        state.interrupted.drain().collect()
+    };
+    let mut failed = Vec::new();
+    for (account_id, session_id) in keys {
+        match has_managed_share_for_account(pool, &account_id, &session_id).await {
+            Ok(false) => continue,
+            Ok(true) => {}
+            Err(_) => {
+                failed.push((account_id, session_id));
+                continue;
+            }
+        }
+        let Ok(payload) = serde_json::to_string(&PersistedAutoPublish {
+            account_id: account_id.clone(),
+            session_id: session_id.clone(),
+        }) else {
+            failed.push((account_id, session_id));
+            continue;
+        };
+        if sqlx::query(
+            "INSERT INTO app_settings (id, value_json) VALUES (?, ?)
+             ON CONFLICT(id) DO UPDATE SET value_json = excluded.value_json",
+        )
+        .bind(pending_auto_publish_key(&account_id, &session_id))
+        .bind(payload)
+        .execute(pool)
+        .await
+        .is_err()
+        {
+            failed.push((account_id, session_id));
+        }
+    }
+    if !failed.is_empty() {
+        let mut state = coordinator.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.interrupted.extend(failed);
+        return Err(failure("Cannot persist pending share auto-publish"));
+    }
+    Ok(())
+}
+
+pub(super) async fn load_persisted_auto_publishes(
+    pool: &SqlitePool,
+    account_id: &str,
+) -> Vec<SessionId> {
+    let rows: Vec<String> = sqlx::query_scalar(
+        "SELECT value_json FROM app_settings WHERE id LIKE 'gpui.share_auto_publish.pending.%'",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+    let mut sessions = Vec::new();
+    for raw in rows {
+        if let Ok(entry) = serde_json::from_str::<PersistedAutoPublish>(&raw)
+            && entry.account_id == account_id
+            && !entry.session_id.is_empty()
+        {
+            sessions.push(SessionId(entry.session_id.into()));
+        }
+    }
+    sessions
+}
+
+async fn persist_pending_auto_publish_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    account_id: &str,
+    session_id: &SessionId,
+) -> std::result::Result<(), sqlx::Error> {
+    let payload = serde_json::to_string(&PersistedAutoPublish {
+        account_id: account_id.to_owned(),
+        session_id: session_id.0.to_string(),
+    })
+    .expect("PersistedAutoPublish serialization is infallible");
+    sqlx::query(
+        "INSERT INTO app_settings (id, value_json) VALUES (?, ?)
+         ON CONFLICT(id) DO UPDATE SET value_json = excluded.value_json",
+    )
+    .bind(pending_auto_publish_key(account_id, session_id.0.as_ref()))
+    .bind(payload)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+async fn persist_pending_auto_publish(
+    pool: &SqlitePool,
+    account_id: &str,
+    session_id: &SessionId,
+) -> Result<()> {
+    let payload = serde_json::to_string(&PersistedAutoPublish {
+        account_id: account_id.to_owned(),
+        session_id: session_id.0.to_string(),
+    })
+    .map_err(|_| failure("Cannot serialize pending share auto-publish"))?;
+    sqlx::query(
+        "INSERT INTO app_settings (id, value_json) VALUES (?, ?)
+         ON CONFLICT(id) DO UPDATE SET value_json = excluded.value_json",
+    )
+    .bind(pending_auto_publish_key(account_id, session_id.0.as_ref()))
+    .bind(payload)
+    .execute(pool)
+    .await
+    .map_err(|_| failure("Cannot persist pending share auto-publish"))?;
+    Ok(())
+}
+
+async fn clear_persisted_auto_publish(pool: &SqlitePool, account_id: &str, session_id: &SessionId) {
+    let _ = sqlx::query("DELETE FROM app_settings WHERE id = ?")
+        .bind(pending_auto_publish_key(account_id, session_id.0.as_ref()))
+        .execute(pool)
+        .await;
+}
+
+#[cfg(test)]
+pub(super) fn has_active_auto_publish(core: &Arc<Core>) -> bool {
+    let coordinator = auto_publish_coordinator(core);
+    let state = coordinator.state.lock().unwrap_or_else(|e| e.into_inner());
+    state.running || !state.pending.is_empty() || state.in_flight.is_some()
 }
 
 fn shared_draft_fingerprint(
@@ -2151,10 +3502,8 @@ impl CloudServices {
         let coordinator = shared_note_edit_coordinator(&self.core);
         let mut slots = coordinator.slots.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(slot) = slots.get_mut(&(account_id.to_owned(), share_id.to_owned())) {
-            slot.conflict = None;
-            slot.last_error = None;
-            slot.queued = None;
-            slot.last_mutation = None;
+            slot.acknowledged_generation = slot.acknowledged_generation.max(slot.latest_generation);
+            slot.phase = ShareEditPhase::Idle;
             slot.latest_attachment_ids = None;
         }
     }
@@ -2189,16 +3538,30 @@ impl CloudServices {
         if let Some(err) = validation_err {
             let mut slots = coordinator.slots.lock().unwrap_or_else(|e| e.into_inner());
             let slot = slots.entry(key).or_default();
+            if matches!(slot.phase, ShareEditPhase::Conflict(_)) {
+                return;
+            }
             slot.latest_generation = slot.latest_generation.max(draft.generation);
             let message = err.to_string();
-            slot.last_error = Some((message.clone(), draft.clone()));
+            if !matches!(slot.phase, ShareEditPhase::Saving { .. }) {
+                slot.phase = ShareEditPhase::Error {
+                    message: message.clone(),
+                    draft: draft.clone(),
+                    retry_mutation: None,
+                };
+            }
             slot.notify(SharedNoteSaveUpdate::Error { message, draft });
             return;
         }
         let should_spawn = {
             let mut slots = coordinator.slots.lock().unwrap_or_else(|e| e.into_inner());
             let slot = slots.entry(key.clone()).or_default();
-            if slot.conflict.is_some() {
+            if matches!(slot.phase, ShareEditPhase::Conflict(_)) {
+                return;
+            }
+            // Never re-enqueue a draft generation that was already committed (for example when
+            // `SharedNoteView::drop` fires before the UI task polls a completed `Saved` event).
+            if draft.generation > 0 && draft.generation <= slot.acknowledged_generation {
                 return;
             }
             slot.latest_generation = slot.latest_generation.max(draft.generation);
@@ -2206,29 +3569,78 @@ impl CloudServices {
             if advanced_base {
                 slot.base_revision = base_revision;
                 slot.latest_attachment_ids = None;
-                slot.last_mutation = None;
             }
-            slot.last_error = None;
-            if !advanced_base
-                && let Some(in_flight) = &mut slot.in_flight
-                && slot.queued.is_none()
-                && in_flight.title.trim() == draft.title.trim()
-                && in_flight.body == draft.body
-                && in_flight.attachment_ids == draft.attachment_ids
-            {
-                if draft.generation >= in_flight.generation {
-                    in_flight.generation = draft.generation;
-                    in_flight.editor_revision = draft.editor_revision;
+            match &mut slot.phase {
+                ShareEditPhase::Conflict(_) => return,
+                ShareEditPhase::Saving {
+                    in_flight,
+                    queued,
+                    retry_mutation,
+                } => {
+                    if advanced_base {
+                        *retry_mutation = None;
+                    } else {
+                        if let Some(existing_queued) = queued
+                            && draft.generation > 0
+                            && draft.generation <= existing_queued.draft.generation
+                        {
+                            return;
+                        }
+                        if queued.is_none()
+                            && let Some(active) = in_flight
+                        {
+                            if draft.generation > 0 && draft.generation <= active.draft.generation {
+                                return;
+                            }
+                            if active.draft.title.trim() == draft.title.trim()
+                                && active.draft.body == draft.body
+                                && active.draft.attachment_ids == draft.attachment_ids
+                            {
+                                if draft.generation >= active.draft.generation {
+                                    active.draft.generation = draft.generation;
+                                    active.draft.editor_revision = draft.editor_revision;
+                                }
+                                return;
+                            }
+                        }
+                    }
+                    *queued = Some(QueuedDraft {
+                        base_revision,
+                        draft,
+                    });
+                    false
                 }
-                return;
-            }
-            slot.queued = Some((base_revision, draft));
-            if slot.running {
-                false
-            } else {
-                slot.running = true;
-                slot.notify(SharedNoteSaveUpdate::Saving);
-                true
+                ShareEditPhase::Idle => {
+                    let generation = draft.generation;
+                    slot.phase = ShareEditPhase::Saving {
+                        in_flight: None,
+                        queued: Some(QueuedDraft {
+                            base_revision,
+                            draft,
+                        }),
+                        retry_mutation: None,
+                    };
+                    slot.notify(SharedNoteSaveUpdate::Saving { generation });
+                    true
+                }
+                ShareEditPhase::Error { retry_mutation, .. } => {
+                    let generation = draft.generation;
+                    let carried_mutation = if advanced_base {
+                        None
+                    } else {
+                        retry_mutation.take()
+                    };
+                    slot.phase = ShareEditPhase::Saving {
+                        in_flight: None,
+                        queued: Some(QueuedDraft {
+                            base_revision,
+                            draft,
+                        }),
+                        retry_mutation: carried_mutation,
+                    };
+                    slot.notify(SharedNoteSaveUpdate::Saving { generation });
+                    true
+                }
             }
         };
         if !should_spawn {
@@ -2247,17 +3659,26 @@ impl CloudServices {
                     let Some(slot) = slots.get_mut(&spawn_key) else {
                         return Ok(());
                     };
-                    if slot.conflict.is_some() {
-                        slot.queued = None;
-                        slot.in_flight = None;
-                        slot.running = false;
-                        return Ok(());
-                    }
-                    let Some((draft_base_rev, mut next)) = slot.queued.take() else {
-                        slot.in_flight = None;
-                        slot.running = false;
+                    let ShareEditPhase::Saving {
+                        in_flight,
+                        queued,
+                        retry_mutation,
+                    } = &mut slot.phase
+                    else {
                         return Ok(());
                     };
+                    let Some(QueuedDraft {
+                        base_revision: draft_base_rev,
+                        draft: mut next,
+                    }) = queued.take()
+                    else {
+                        slot.phase = ShareEditPhase::Idle;
+                        return Ok(());
+                    };
+                    if next.generation > 0 && next.generation <= slot.acknowledged_generation {
+                        slot.phase = ShareEditPhase::Idle;
+                        return Ok(());
+                    }
                     let base_rev = slot.base_revision.max(1);
                     if draft_base_rev < base_rev
                         && let Some((acked_rev, latest_atts)) = &slot.latest_attachment_ids
@@ -2271,19 +3692,18 @@ impl CloudServices {
                         &next.body,
                         &next.attachment_ids,
                     );
-                    let mutation_id = match &slot.last_mutation {
-                        Some((existing_fp, existing_id)) if existing_fp == &fp => {
-                            existing_id.clone()
-                        }
-                        _ => {
-                            let id = uuid::Uuid::new_v4().to_string();
-                            slot.last_mutation = Some((fp, id.clone()));
-                            id
-                        }
+                    let mutation_id = match retry_mutation.take() {
+                        Some((existing_fp, existing_id)) if existing_fp == fp => existing_id,
+                        _ => uuid::Uuid::new_v4().to_string(),
                     };
                     let atts = next.attachment_ids.clone();
-                    slot.in_flight = Some(next.clone());
-                    slot.notify(SharedNoteSaveUpdate::Saving);
+                    let generation = next.generation;
+                    *in_flight = Some(InFlightSave {
+                        draft: next.clone(),
+                        fingerprint: fp,
+                        mutation_id: mutation_id.clone(),
+                    });
+                    slot.notify(SharedNoteSaveUpdate::Saving { generation });
                     (next, base_rev, mutation_id, atts)
                 };
 
@@ -2309,10 +3729,24 @@ impl CloudServices {
                     let Some(slot) = slots.get_mut(&spawn_key) else {
                         return Ok(());
                     };
-                    let completed = slot.in_flight.take().unwrap_or(draft);
+                    let ShareEditPhase::Saving {
+                        in_flight,
+                        queued,
+                        retry_mutation,
+                    } = &mut slot.phase
+                    else {
+                        return Ok(());
+                    };
+                    let completed_in_flight = in_flight.take();
+                    let completed = completed_in_flight
+                        .as_ref()
+                        .map(|active| active.draft.clone())
+                        .unwrap_or(draft);
                     match result {
                         Ok(WebEditOutcome::Saved(snapshot)) => {
                             slot.base_revision = snapshot.content_revision;
+                            slot.acknowledged_generation =
+                                slot.acknowledged_generation.max(completed.generation);
                             let receipt_atts: Vec<String> = snapshot
                                 .attachments
                                 .iter()
@@ -2320,12 +3754,16 @@ impl CloudServices {
                                 .collect();
                             slot.latest_attachment_ids =
                                 Some((snapshot.content_revision, receipt_atts));
-                            slot.last_mutation = None;
-                            slot.last_error = None;
-                            slot.conflict = None;
-                            let has_more_pending = slot.queued.is_some();
+                            *retry_mutation = None;
+                            if queued.as_ref().is_some_and(|pending| {
+                                pending.draft.generation > 0
+                                    && pending.draft.generation <= slot.acknowledged_generation
+                            }) {
+                                *queued = None;
+                            }
+                            let has_more_pending = queued.is_some();
                             if !has_more_pending {
-                                slot.running = false;
+                                slot.phase = ShareEditPhase::Idle;
                             }
                             slot.notify(SharedNoteSaveUpdate::Saved {
                                 snapshot,
@@ -2336,10 +3774,9 @@ impl CloudServices {
                             has_more_pending
                         }
                         Ok(WebEditOutcome::Conflict(remote)) => {
-                            let unsaved = slot
-                                .queued
+                            let unsaved = queued
                                 .take()
-                                .map(|(_, queued)| queued)
+                                .map(|pending| pending.draft)
                                 .unwrap_or(completed);
                             let recovery = SharedNoteConflictRecovery {
                                 draft: unsaved,
@@ -2347,22 +3784,25 @@ impl CloudServices {
                             };
                             slot.base_revision = remote.content_revision;
                             slot.latest_attachment_ids = None;
-                            slot.last_mutation = None;
-                            slot.last_error = None;
-                            slot.conflict = Some(recovery.clone());
-                            slot.running = false;
+                            slot.phase = ShareEditPhase::Conflict(recovery.clone());
                             slot.notify(SharedNoteSaveUpdate::Conflict(recovery));
                             false
                         }
                         Err(error) => {
-                            let unsaved = slot
-                                .queued
-                                .take()
-                                .map(|(_, queued)| queued)
-                                .unwrap_or(completed);
+                            let (unsaved, next_retry) = match queued.take() {
+                                Some(pending) => (pending.draft, None),
+                                None => (
+                                    completed,
+                                    completed_in_flight
+                                        .map(|active| (active.fingerprint, active.mutation_id)),
+                                ),
+                            };
                             let message = error.to_string();
-                            slot.last_error = Some((message.clone(), unsaved.clone()));
-                            slot.running = false;
+                            slot.phase = ShareEditPhase::Error {
+                                message: message.clone(),
+                                draft: unsaved.clone(),
+                                retry_mutation: next_retry,
+                            };
                             slot.notify(SharedNoteSaveUpdate::Error {
                                 message,
                                 draft: unsaved,
@@ -2379,14 +3819,24 @@ impl CloudServices {
         if let Err(err) = admitted {
             let mut slots = coordinator.slots.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(slot) = slots.get_mut(&key) {
-                slot.running = false;
                 let message = err.to_string();
-                if let Some((_, unsaved)) = slot.queued.take() {
-                    slot.last_error = Some((message.clone(), unsaved.clone()));
+                let unsaved = if let ShareEditPhase::Saving { queued, .. } = &mut slot.phase {
+                    queued.take().map(|pending| pending.draft)
+                } else {
+                    None
+                };
+                if let Some(unsaved) = unsaved {
+                    slot.phase = ShareEditPhase::Error {
+                        message: message.clone(),
+                        draft: unsaved.clone(),
+                        retry_mutation: None,
+                    };
                     slot.notify(SharedNoteSaveUpdate::Error {
                         message,
                         draft: unsaved,
                     });
+                } else {
+                    slot.phase = ShareEditPhase::Idle;
                 }
             }
         }
@@ -2409,6 +3859,11 @@ impl CloudServices {
                 .service(move |services| async move {
                     let lease = this.core.lease(&this.scope()).await?;
                     let viewer = account(&lease)?.to_owned();
+                    let _share_guard = this
+                        .core
+                        .share_reconciliation
+                        .lock(&viewer, &share_id)
+                        .await;
                     let response = this
                         .core
                         .rpc(
@@ -2421,6 +3876,12 @@ impl CloudServices {
                         )
                         .await?;
                     let was_pending = first(&response)?["was_pending"].as_bool().unwrap_or(false);
+                    let mut tx = services
+                        .db
+                        .pool()
+                        .begin_with("BEGIN IMMEDIATE")
+                        .await
+                        .map_err(|_| failure("Cannot clear local web-edit base"))?;
                     sqlx::query(
                         "UPDATE shared_session_cache
                          SET web_edit_base_content_revision = NULL,
@@ -2431,9 +3892,20 @@ impl CloudServices {
                     .bind(&viewer)
                     .bind(&share_id)
                     .bind(content_revision as i64)
-                    .execute(services.db.pool())
+                    .execute(&mut *tx)
                     .await
                     .map_err(|_| failure("Cannot clear local web-edit base"))?;
+                    super::shared_view::clear_provisional_web_edit_base_up_to_tx(
+                        &mut tx,
+                        &viewer,
+                        &share_id,
+                        content_revision as i64,
+                    )
+                    .await
+                    .map_err(|_| failure("Cannot clear local web-edit base"))?;
+                    tx.commit()
+                        .await
+                        .map_err(|_| failure("Cannot clear local web-edit base"))?;
                     Ok(was_pending)
                 })?
                 .receive()
@@ -2475,8 +3947,21 @@ impl CloudServices {
                         ..Scope::default()
                     };
                     let lease = this.core.lease(&target_scope).await?;
+                    let session = SessionId(snapshot.session_id.as_str().into());
+                    let mut flush = EditorFlush::run(this.core.host.as_ref(), &session).await;
+                    let share_guard = this
+                        .core
+                        .share_reconciliation
+                        .lock(&snapshot.account_id, &snapshot.share_id)
+                        .await;
                     this.core
-                        .reconcile_managed_share_snapshot(&services, &lease, &snapshot)
+                        .reconcile_managed_share_snapshot_locked(
+                            &services,
+                            &lease,
+                            &snapshot,
+                            &share_guard,
+                            &mut flush,
+                        )
                         .await
                 })?
                 .receive()
@@ -2491,13 +3976,82 @@ impl CloudServices {
         let Some(account_id) = self.scope().account_id else {
             return;
         };
+        self.schedule_managed_share_auto_publish_for_account(
+            account_id.to_string(),
+            session_id,
+            delay,
+            None,
+        );
+    }
+
+    /// Replays a persisted auto-publish strictly bound to the account that persisted it,
+    /// skipping enqueue if the account or teardown ticket is no longer current.
+    pub(super) fn schedule_replayed_managed_share_auto_publish(
+        &self,
+        account_id: &str,
+        session_id: SessionId,
+        ticket: &SyncTicket,
+    ) {
+        if ticket.check(&self.core.sync).is_err()
+            || self.core.auth.identity().account_id.as_deref() != Some(account_id)
+        {
+            return;
+        }
+        self.schedule_managed_share_auto_publish_for_account(
+            account_id.to_owned(),
+            session_id,
+            Duration::ZERO,
+            Some(ticket),
+        );
+    }
+
+    /// Schedules a follow-up auto-publish continuation after a reflush could not complete
+    /// synchronously (for example due to lock contention or sustained editing), skipping enqueue
+    /// if shutdown, teardown, or an account switch has already invalidated this run.
+    pub(super) fn schedule_auto_publish_follow_up(
+        &self,
+        services: &Services,
+        follow_up: AutoPublishFollowUp,
+        ticket: Option<&SyncTicket>,
+    ) {
+        if services.shutdown_requested.is_cancelled() {
+            return;
+        }
+        if ticket.is_some_and(|t| t.check(&self.core.sync).is_err())
+            || self.core.auth.identity().account_id.as_deref()
+                != Some(follow_up.account_id.as_str())
+        {
+            return;
+        }
+        self.schedule_managed_share_auto_publish_for_account(
+            follow_up.account_id,
+            follow_up.session_id,
+            follow_up.delay,
+            ticket,
+        );
+    }
+
+    fn schedule_managed_share_auto_publish_for_account(
+        &self,
+        account_id: String,
+        session_id: SessionId,
+        delay: Duration,
+        ticket: Option<&SyncTicket>,
+    ) {
         let coordinator = auto_publish_coordinator(&self.core);
         let deadline = Instant::now() + delay;
+        let key = (account_id.clone(), session_id.0.to_string());
         let should_spawn = {
             let mut state = coordinator.state.lock().unwrap_or_else(|e| e.into_inner());
-            state
-                .pending
-                .insert((account_id.to_string(), session_id.0.to_string()), deadline);
+            if let Some(ticket) = ticket
+                && (ticket.check(&self.core.sync).is_err()
+                    || self.core.auth.identity().account_id.as_deref() != Some(account_id.as_str()))
+            {
+                return;
+            }
+            state.interrupted.remove(&key);
+            state.stale_retries.remove(&key);
+            state.pending.insert(key, deadline);
             if state.running {
                 false
             } else {
@@ -2518,7 +4072,9 @@ impl CloudServices {
                         .state
                         .lock()
                         .unwrap_or_else(|e| e.into_inner());
-                    state.pending.clear();
+                    let drained: Vec<_> = state.pending.drain().map(|(key, _)| key).collect();
+                    state.interrupted.extend(drained);
+                    state.stale_retries.clear();
                     state.running = false;
                     return Ok(());
                 }
@@ -2528,17 +4084,16 @@ impl CloudServices {
                         .lock()
                         .unwrap_or_else(|e| e.into_inner());
                     let now = Instant::now();
-                    let due: Vec<(String, String)> = state
+                    let next_due = state
                         .pending
                         .iter()
                         .filter(|&(_, at)| *at <= now)
-                        .map(|(key, _)| key.clone())
-                        .collect();
-                    if !due.is_empty() {
-                        for key in &due {
-                            state.pending.remove(key);
-                        }
-                        Ok(due)
+                        .min_by_key(|(_, at)| **at)
+                        .map(|(key, _)| key.clone());
+                    if let Some(key) = next_due {
+                        state.pending.remove(&key);
+                        state.in_flight = Some(key.clone());
+                        Ok(key)
                     } else if let Some(&earliest) = state.pending.values().min() {
                         Err(earliest)
                     } else {
@@ -2547,29 +4102,275 @@ impl CloudServices {
                     }
                 };
                 match next_action {
-                    Ok(due) => {
-                        for (account_id, session_raw) in due {
-                            if services.shutdown_requested.is_cancelled() {
-                                break;
-                            }
-                            let session_id = SessionId(session_raw.into());
-                            let _guard = this.core.mutations.lock().await;
-                            let scope = Scope {
-                                account_id: Some(account_id.into()),
-                                session_id: Some(session_id.clone()),
-                                ..Scope::default()
+                    Ok((account_id, session_raw)) => {
+                        let key = (account_id.clone(), session_raw.clone());
+                        let finish_in_flight =
+                            |preserve_interrupted: bool, clear_interrupted: bool| {
+                                let mut state = worker_coordinator
+                                    .state
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner());
+                                if state.in_flight.as_ref() == Some(&key) {
+                                    state.in_flight = None;
+                                }
+                                state.stale_retries.remove(&key);
+                                if preserve_interrupted {
+                                    state.interrupted.insert(key.clone());
+                                } else if clear_interrupted {
+                                    state.interrupted.remove(&key);
+                                }
                             };
-                            if let Ok(lease) = this.core.lease(&scope).await {
-                                let _ = this
-                                    .core
-                                    .publish_managed_share_if_changed(
-                                        &services,
-                                        &lease,
-                                        &scope,
+
+                        if services.shutdown_requested.is_cancelled() {
+                            finish_in_flight(true, false);
+                            continue;
+                        }
+                        if this.core.auth.identity().account_id.as_deref()
+                            != Some(account_id.as_str())
+                        {
+                            finish_in_flight(false, false);
+                            continue;
+                        }
+                        let session_id = SessionId(session_raw.into());
+                        let ticket = this.core.sync.begin_ticket();
+                        let reschedule_stale_flush = || {
+                            let mut state = worker_coordinator
+                                .state
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner());
+                            if state.in_flight.as_ref() == Some(&key) {
+                                state.in_flight = None;
+                            }
+                            if services.shutdown_requested.is_cancelled() {
+                                state.interrupted.insert(key.clone());
+                                state.stale_retries.remove(&key);
+                                return;
+                            }
+                            if ticket.check(&this.core.sync).is_err()
+                                || this.core.auth.identity().account_id.as_deref()
+                                    != Some(account_id.as_str())
+                            {
+                                state.stale_retries.remove(&key);
+                                return;
+                            }
+                            // Coalesce with any newer queued save rather than overwriting its deadline.
+                            if state.pending.contains_key(&key) {
+                                state.stale_retries.remove(&key);
+                                return;
+                            }
+                            let attempts = state.stale_retries.entry(key.clone()).or_insert(0);
+                            if *attempts < MAX_AUTO_PUBLISH_STALE_RETRIES {
+                                *attempts += 1;
+                                state.pending.insert(
+                                    key.clone(),
+                                    Instant::now() + AUTO_PUBLISH_STALE_RETRY_DELAY,
+                                );
+                            } else {
+                                state.stale_retries.remove(&key);
+                            }
+                        };
+                        match this
+                            .core
+                            .auto_publish_precheck(&services, &account_id, &session_id)
+                            .await
+                        {
+                            Ok(AutoPublishPrecheck::Ready) => {}
+                            Ok(AutoPublishPrecheck::Skipped | AutoPublishPrecheck::Conflict) => {
+                                if !services.shutdown_requested.is_cancelled()
+                                    && ticket.check(&this.core.sync).is_ok()
+                                {
+                                    clear_persisted_auto_publish(
+                                        services.db.pool(),
+                                        &account_id,
                                         &session_id,
                                     )
                                     .await;
+                                    finish_in_flight(false, true);
+                                } else {
+                                    finish_in_flight(true, false);
+                                }
+                                continue;
                             }
+                            Err(_) => {
+                                finish_in_flight(false, false);
+                                continue;
+                            }
+                        }
+                        let mut flush = tokio::select! {
+                            biased;
+                            _ = services.shutdown_requested.cancelled() => {
+                                finish_in_flight(true, false);
+                                continue;
+                            }
+                            _ = ticket.cancelled() => {
+                                finish_in_flight(false, false);
+                                continue;
+                            }
+                            flush = EditorFlush::run(this.core.host.as_ref(), &session_id) => {
+                                flush
+                            }
+                        };
+                        if !flush.is_ok() {
+                            finish_in_flight(false, false);
+                            continue;
+                        }
+                        let guard = tokio::select! {
+                            biased;
+                            _ = services.shutdown_requested.cancelled() => {
+                                finish_in_flight(true, false);
+                                continue;
+                            }
+                            _ = ticket.cancelled() => {
+                                finish_in_flight(false, false);
+                                continue;
+                            }
+                            guard = this.core.mutations.lock() => guard,
+                        };
+                        if services.shutdown_requested.is_cancelled() {
+                            finish_in_flight(true, false);
+                            continue;
+                        }
+                        if ticket.check(&this.core.sync).is_err()
+                            || this.core.auth.identity().account_id.as_deref()
+                                != Some(account_id.as_str())
+                        {
+                            finish_in_flight(false, false);
+                            continue;
+                        }
+                        if !flush.is_current(this.core.host.as_ref(), &session_id) {
+                            drop(guard);
+                            reschedule_stale_flush();
+                            continue;
+                        }
+                        let scope = Scope {
+                            account_id: Some(account_id.as_str().into()),
+                            session_id: Some(session_id.clone()),
+                            ..Scope::default()
+                        };
+                        let lease = tokio::select! {
+                            biased;
+                            _ = services.shutdown_requested.cancelled() => {
+                                finish_in_flight(true, false);
+                                continue;
+                            }
+                            _ = ticket.cancelled() => {
+                                finish_in_flight(false, false);
+                                continue;
+                            }
+                            result = this.core.lease(&scope) => result,
+                        };
+                        if services.shutdown_requested.is_cancelled() {
+                            finish_in_flight(true, false);
+                            continue;
+                        }
+                        if ticket.check(&this.core.sync).is_err()
+                            || this.core.auth.identity().account_id.as_deref()
+                                != Some(account_id.as_str())
+                        {
+                            finish_in_flight(false, false);
+                            continue;
+                        }
+                        let mut mutation_session = MutationSession::blocking(
+                            guard,
+                            Some(&ticket),
+                            Some(account_id.as_str().into()),
+                        );
+                        if let Ok(lease) = lease {
+                            let publish_result = this
+                                .core
+                                .publish_managed_share_if_changed(
+                                    &services,
+                                    &lease,
+                                    &scope,
+                                    &session_id,
+                                    &mut flush,
+                                    &mut mutation_session,
+                                )
+                                .await;
+                            let follow_up = mutation_session.take_auto_publish_follow_up();
+                            match publish_result {
+                                Ok(InternalAutoPublishOutcome::Completed(
+                                    AutoPublishOutcome::Published
+                                    | AutoPublishOutcome::Unchanged
+                                    | AutoPublishOutcome::Conflict,
+                                )) => {
+                                    clear_persisted_auto_publish(
+                                        services.db.pool(),
+                                        &account_id,
+                                        &session_id,
+                                    )
+                                    .await;
+                                    finish_in_flight(false, true);
+                                }
+                                Ok(InternalAutoPublishOutcome::PublishedNeedsFollowUp) => {
+                                    drop(mutation_session);
+                                    let delay = follow_up
+                                        .map(|entry| entry.delay)
+                                        .unwrap_or(Duration::ZERO);
+                                    let mut state = worker_coordinator
+                                        .state
+                                        .lock()
+                                        .unwrap_or_else(|e| e.into_inner());
+                                    if state.in_flight.as_ref() == Some(&key) {
+                                        state.in_flight = None;
+                                    }
+                                    state.stale_retries.remove(&key);
+                                    if services.shutdown_requested.is_cancelled() {
+                                        state.interrupted.insert(key.clone());
+                                    } else if ticket.check(&this.core.sync).is_ok()
+                                        && this.core.auth.identity().account_id.as_deref()
+                                            == Some(account_id.as_str())
+                                    {
+                                        state
+                                            .pending
+                                            .entry(key.clone())
+                                            .or_insert_with(|| Instant::now() + delay);
+                                    }
+                                }
+                                Ok(InternalAutoPublishOutcome::Completed(
+                                    AutoPublishOutcome::Skipped,
+                                )) => {
+                                    if !flush.is_current(this.core.host.as_ref(), &session_id) {
+                                        drop(mutation_session);
+                                        reschedule_stale_flush();
+                                    } else if matches!(
+                                        has_managed_share_for_account(
+                                            services.db.pool(),
+                                            &account_id,
+                                            session_id.0.as_ref(),
+                                        )
+                                        .await,
+                                        Ok(false)
+                                    ) {
+                                        clear_persisted_auto_publish(
+                                            services.db.pool(),
+                                            &account_id,
+                                            &session_id,
+                                        )
+                                        .await;
+                                        finish_in_flight(false, true);
+                                    } else {
+                                        finish_in_flight(false, false);
+                                    }
+                                }
+                                Err(ServiceError::Busy)
+                                    if !flush.is_current(this.core.host.as_ref(), &session_id) =>
+                                {
+                                    drop(mutation_session);
+                                    reschedule_stale_flush();
+                                }
+                                Err(ServiceError::Cancelled) => {
+                                    finish_in_flight(
+                                        services.shutdown_requested.is_cancelled(),
+                                        false,
+                                    );
+                                }
+                                Err(_) => {
+                                    finish_in_flight(false, false);
+                                }
+                            }
+                        } else {
+                            finish_in_flight(false, false);
                         }
                     }
                     Err(earliest) => {
@@ -2580,7 +4381,10 @@ impl CloudServices {
                                     .state
                                     .lock()
                                     .unwrap_or_else(|e| e.into_inner());
-                                state.pending.clear();
+                                let drained: Vec<_> =
+                                    state.pending.drain().map(|(key, _)| key).collect();
+                                state.interrupted.extend(drained);
+                                state.stale_retries.clear();
                                 state.running = false;
                                 return Ok(());
                             }
@@ -2609,25 +4413,107 @@ impl CloudServices {
         Box::pin(async move {
             runtime
                 .service(move |services| async move {
-                    if this.scope().account_id.is_none() {
+                    if services.shutdown_requested.is_cancelled() {
+                        return Err(ServiceError::Cancelled);
+                    }
+                    let Some(account_id) = this.scope().account_id else {
+                        return Ok(AutoPublishOutcome::Skipped);
+                    };
+                    if this.core.mutations.try_lock().is_err() {
                         return Ok(AutoPublishOutcome::Skipped);
                     }
-                    let Ok(_guard) = this.core.mutations.try_lock() else {
+                    let ticket = this.core.sync.begin_ticket();
+                    match this
+                        .core
+                        .auto_publish_precheck(&services, &account_id, &session_id)
+                        .await?
+                    {
+                        AutoPublishPrecheck::Skipped => return Ok(AutoPublishOutcome::Skipped),
+                        AutoPublishPrecheck::Conflict => return Ok(AutoPublishOutcome::Conflict),
+                        AutoPublishPrecheck::Ready => {}
+                    }
+                    let mut flush = tokio::select! {
+                        biased;
+                        _ = services.shutdown_requested.cancelled() => {
+                            return Err(ServiceError::Cancelled);
+                        }
+                        _ = ticket.cancelled() => return Ok(AutoPublishOutcome::Skipped),
+                        flush = EditorFlush::run(this.core.host.as_ref(), &session_id) => flush,
+                    };
+                    let Ok(guard) = this.core.mutations.try_lock() else {
                         return Ok(AutoPublishOutcome::Skipped);
                     };
+                    if services.shutdown_requested.is_cancelled() {
+                        return Err(ServiceError::Cancelled);
+                    }
+                    if ticket.check(&this.core.sync).is_err()
+                        || this.core.auth.identity().account_id.as_deref()
+                            != Some(account_id.as_ref())
+                    {
+                        return Ok(AutoPublishOutcome::Skipped);
+                    }
                     let scope = Scope {
+                        account_id: Some(account_id.clone()),
                         session_id: Some(session_id.clone()),
-                        ..this.scope()
+                        ..Scope::default()
                     };
                     let lease = this.core.lease(&scope).await?;
-                    this.core
-                        .publish_managed_share_if_changed(&services, &lease, &scope, &session_id)
-                        .await
+                    let mut mutation_session = MutationSession::interactive(
+                        guard,
+                        None,
+                        Some(&ticket),
+                        Some(account_id.clone()),
+                    );
+                    let publish_result = this
+                        .core
+                        .publish_managed_share_if_changed(
+                            &services,
+                            &lease,
+                            &scope,
+                            &session_id,
+                            &mut flush,
+                            &mut mutation_session,
+                        )
+                        .await;
+                    let follow_up = mutation_session.take_auto_publish_follow_up();
+                    drop(mutation_session);
+                    if let Some(follow_up) = follow_up {
+                        this.schedule_auto_publish_follow_up(&services, follow_up, Some(&ticket));
+                    }
+                    match publish_result? {
+                        InternalAutoPublishOutcome::Completed(outcome) => {
+                            if matches!(
+                                outcome,
+                                AutoPublishOutcome::Published
+                                    | AutoPublishOutcome::Unchanged
+                                    | AutoPublishOutcome::Conflict
+                            ) {
+                                clear_persisted_auto_publish(
+                                    services.db.pool(),
+                                    &account_id,
+                                    &session_id,
+                                )
+                                .await;
+                            }
+                            Ok(outcome)
+                        }
+                        InternalAutoPublishOutcome::PublishedNeedsFollowUp => {
+                            // Keep the durable auto-publish row committed with the retried
+                            // receipt until the follow-up worker confirms the saved summary.
+                            Ok(AutoPublishOutcome::Published)
+                        }
+                    }
                 })?
                 .receive()
                 .await
         })
     }
+}
+
+enum AutoPublishPrecheck {
+    Skipped,
+    Conflict,
+    Ready,
 }
 
 struct CachedManagedShare {
@@ -2661,6 +4547,7 @@ impl Core {
         };
         let lease = self.lease(&scope).await?;
         let viewer = account(&lease)?.to_owned();
+        let share_guard = self.share_reconciliation.lock(&viewer, share_id).await;
         let url = self
             .auth
             .transport
@@ -2692,12 +4579,12 @@ impl Core {
                 return Err(failure("Web edit conflict response is malformed"));
             }
             let snapshot = parse_published_snapshot(&response.body["snapshot"], share_id)?;
-            update_cached_share_snapshot(services, &viewer, &snapshot).await?;
+            update_cached_share_snapshot(services, &viewer, &snapshot, &share_guard).await?;
             return Ok(WebEditOutcome::Conflict(snapshot));
         }
         let body = Transport::checked(response)?;
         let snapshot = parse_published_snapshot(&body, share_id)?;
-        update_cached_share_snapshot(services, &viewer, &snapshot).await?;
+        update_cached_share_snapshot(services, &viewer, &snapshot, &share_guard).await?;
         Ok(WebEditOutcome::Saved(snapshot))
     }
 
@@ -2964,10 +4851,10 @@ impl Core {
                 pub_state.kept_web_snapshot = None;
                 pub_state.attachments = snapshot.attachments.clone();
                 pub_state.summary_id = Some(doc_id.to_owned());
-                save_share_state_tx(&mut tx, viewer, session, &pub_state).await?;
+                save_share_state_tx(&mut tx, viewer, session, &mut pub_state).await?;
             }
             None => {
-                let pub_state = Publication {
+                let mut pub_state = Publication {
                     share_id: snapshot.share_id.clone(),
                     workspace_id: snapshot.workspace_id.clone(),
                     revision: snapshot.content_revision,
@@ -2979,8 +4866,9 @@ impl Core {
                     summary_id: Some(doc_id.to_owned()),
                     pending_summary_id: None,
                     kept_web_snapshot: None,
+                    journal_version: 0,
                 };
-                save_share_state_tx(&mut tx, viewer, session, &pub_state).await?;
+                save_share_state_tx(&mut tx, viewer, session, &mut pub_state).await?;
             }
             Some(_) => {}
         }
@@ -3104,14 +4992,14 @@ impl Core {
                     && pub_state.revision < snapshot.content_revision
                 {
                     pub_state.conflict = Some(conflict_snapshot);
-                    save_share_state_tx(&mut tx, viewer, session, &pub_state).await?;
+                    save_share_state_tx(&mut tx, viewer, session, &mut pub_state).await?;
                 }
             }
             None => {
                 // Second device reconciling from synced cache without an existing journal:
                 // persist a reviewable conflict journal entry atomically while keeping the
                 // acknowledged revision distinct from the conflicting revision.
-                let pub_state = Publication {
+                let mut pub_state = Publication {
                     share_id: snapshot.share_id.clone(),
                     workspace_id: snapshot.workspace_id.clone(),
                     revision: ack_rev,
@@ -3123,8 +5011,9 @@ impl Core {
                     summary_id: matched_summary_id.map(str::to_owned),
                     pending_summary_id: None,
                     kept_web_snapshot: None,
+                    journal_version: 0,
                 };
-                save_share_state_tx(&mut tx, viewer, session, &pub_state).await?;
+                save_share_state_tx(&mut tx, viewer, session, &mut pub_state).await?;
             }
             Some(_) => {}
         }
@@ -3135,11 +5024,13 @@ impl Core {
         Ok(ReconciliationOutcome::Conflict)
     }
 
-    async fn reconcile_managed_share_snapshot(
+    async fn reconcile_managed_share_snapshot_locked(
         &self,
         services: &Services,
         lease: &AuthLease,
         snapshot: &ManagedShareSnapshotInput,
+        _share_guard: &ShareReconciliationGuard,
+        flush: &mut EditorFlush,
     ) -> Result<ReconciliationOutcome> {
         lease.check()?;
         let viewer = account(lease)?;
@@ -3147,7 +5038,7 @@ impl Core {
             return Ok(ReconciliationOutcome::Skipped);
         }
         let session = SessionId(snapshot.session_id.as_str().into());
-        if self.host.flush_editor(session.clone()).await.is_err() {
+        if !flush.is_current(self.host.as_ref(), &session) {
             return Ok(ReconciliationOutcome::Deferred);
         }
         lease.check()?;
@@ -3278,6 +5169,9 @@ impl Core {
 
         let Some(base) = &snapshot.web_edit_base else {
             if local_hash == remote_hash {
+                if !flush.is_current(self.host.as_ref(), &session) {
+                    return Ok(ReconciliationOutcome::Deferred);
+                }
                 let (outcome, _) = self
                     .accept_matching_revision(
                         services,
@@ -3294,6 +5188,9 @@ impl Core {
         };
 
         if local_hash == remote_hash {
+            if !flush.is_current(self.host.as_ref(), &session) {
+                return Ok(ReconciliationOutcome::Deferred);
+            }
             let (outcome, should_ack) = self
                 .accept_matching_revision(
                     services,
@@ -3411,6 +5308,11 @@ impl Core {
                     .await;
             }
 
+            if !flush.is_current(self.host.as_ref(), &session) {
+                let _ = tx.rollback().await;
+                return Ok(ReconciliationOutcome::Deferred);
+            }
+
             let session_updated = sqlx::query(
                 "UPDATE sessions
                  SET title = ?, updated_at = ?
@@ -3475,10 +5377,10 @@ impl Core {
                     pub_state.attachments = snapshot.attachments.clone();
                     pub_state.source = None;
                     pub_state.summary_id = Some(doc_id.clone());
-                    save_share_state_tx(&mut tx, viewer, &session, &pub_state).await?;
+                    save_share_state_tx(&mut tx, viewer, &session, &mut pub_state).await?;
                 }
                 None => {
-                    let pub_state = Publication {
+                    let mut pub_state = Publication {
                         share_id: snapshot.share_id.clone(),
                         workspace_id: snapshot.workspace_id.clone(),
                         revision: snapshot.content_revision,
@@ -3490,8 +5392,9 @@ impl Core {
                         summary_id: Some(doc_id.clone()),
                         pending_summary_id: None,
                         kept_web_snapshot: None,
+                        journal_version: 0,
                     };
-                    save_share_state_tx(&mut tx, viewer, &session, &pub_state).await?;
+                    save_share_state_tx(&mut tx, viewer, &session, &mut pub_state).await?;
                 }
                 Some(_) => {}
             }
@@ -3543,8 +5446,9 @@ impl Core {
                 )
                 .await
                 .is_ok()
+            && let Ok(mut tx) = services.db.pool().begin_with("BEGIN IMMEDIATE").await
         {
-            let _ = sqlx::query(
+            let updated = sqlx::query(
                 "UPDATE shared_session_cache
                  SET web_edit_base_content_revision = NULL,
                      web_edit_base_title = NULL,
@@ -3554,19 +5458,99 @@ impl Core {
             .bind(viewer)
             .bind(share_id)
             .bind(content_revision as i64)
-            .execute(services.db.pool())
+            .execute(&mut *tx)
             .await;
+            if updated.is_ok()
+                && super::shared_view::clear_provisional_web_edit_base_up_to_tx(
+                    &mut tx,
+                    viewer,
+                    share_id,
+                    content_revision as i64,
+                )
+                .await
+                .is_ok()
+            {
+                let _ = tx.commit().await;
+            }
         }
     }
 
-    async fn publish_managed_share_if_changed(
+    async fn auto_publish_precheck(
         &self,
+        services: &Services,
+        viewer: &str,
+        session: &SessionId,
+    ) -> Result<AutoPublishPrecheck> {
+        let journal = self
+            .share_state_for_account(services, viewer, session)
+            .await?;
+        let cached = self
+            .read_cached_managed_share(
+                services,
+                viewer,
+                journal.as_ref().map(|existing| existing.share_id.as_str()),
+                session,
+            )
+            .await?;
+        let Some(share_id) = journal
+            .as_ref()
+            .map(|existing| existing.share_id.clone())
+            .or_else(|| cached.as_ref().map(|row| row.share_id.clone()))
+        else {
+            return Ok(AutoPublishPrecheck::Skipped);
+        };
+        if journal
+            .as_ref()
+            .is_some_and(|existing| existing.conflict.is_some())
+        {
+            return Ok(AutoPublishPrecheck::Conflict);
+        }
+        let sync_state = self.read_sync_state(services, viewer, &share_id).await?;
+        if sync_state
+            .as_ref()
+            .is_some_and(|state| state.status == "conflict")
+        {
+            return Ok(AutoPublishPrecheck::Conflict);
+        }
+        Ok(AutoPublishPrecheck::Ready)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn publish_managed_share_if_changed<'a>(
+        &'a self,
         services: &Services,
         lease: &AuthLease,
         scope: &Scope,
         session: &SessionId,
-    ) -> Result<AutoPublishOutcome> {
+        flush: &mut EditorFlush,
+        mutation_session: &mut MutationSession<'a>,
+    ) -> Result<InternalAutoPublishOutcome> {
         let viewer = account(lease)?;
+        let initial_journal = self.share_state(services, lease, session).await?;
+        let initial_cached = self
+            .read_cached_managed_share(
+                services,
+                viewer,
+                initial_journal
+                    .as_ref()
+                    .map(|existing| existing.share_id.as_str()),
+                session,
+            )
+            .await?;
+
+        let Some(share_id) = initial_journal
+            .as_ref()
+            .map(|existing| existing.share_id.clone())
+            .or_else(|| initial_cached.as_ref().map(|row| row.share_id.clone()))
+        else {
+            return Ok(InternalAutoPublishOutcome::Completed(
+                AutoPublishOutcome::Skipped,
+            ));
+        };
+
+        // Serialize owner auto-publish + reconciliation against concurrent shared-note cache
+        // sync and foreground owner reconciliation for the same `(viewer, share_id)`.
+        let mut share_guard = Some(self.share_reconciliation.lock(viewer, &share_id).await);
         let mut journal = self.share_state(services, lease, session).await?;
         let mut cached = self
             .read_cached_managed_share(
@@ -3577,19 +5561,13 @@ impl Core {
             )
             .await?;
 
-        let Some(share_id) = journal
-            .as_ref()
-            .map(|existing| existing.share_id.clone())
-            .or_else(|| cached.as_ref().map(|row| row.share_id.clone()))
-        else {
-            return Ok(AutoPublishOutcome::Skipped);
-        };
-
         if journal
             .as_ref()
             .is_some_and(|existing| existing.conflict.is_some())
         {
-            return Ok(AutoPublishOutcome::Conflict);
+            return Ok(InternalAutoPublishOutcome::Completed(
+                AutoPublishOutcome::Conflict,
+            ));
         }
 
         let mut sync_state = self.read_sync_state(services, viewer, &share_id).await?;
@@ -3597,7 +5575,9 @@ impl Core {
             .as_ref()
             .is_some_and(|state| state.status == "conflict")
         {
-            return Ok(AutoPublishOutcome::Conflict);
+            return Ok(InternalAutoPublishOutcome::Completed(
+                AutoPublishOutcome::Conflict,
+            ));
         }
 
         // If a pending web edit is waiting in the cache (for example because an earlier
@@ -3608,7 +5588,9 @@ impl Core {
         {
             let (Some(body), Some(web_edit_base)) = (row.body.clone(), row.web_edit_base.clone())
             else {
-                return Ok(AutoPublishOutcome::Conflict);
+                return Ok(InternalAutoPublishOutcome::Completed(
+                    AutoPublishOutcome::Conflict,
+                ));
             };
             let input = ManagedShareSnapshotInput {
                 account_id: viewer.to_owned(),
@@ -3622,11 +5604,19 @@ impl Core {
                 web_edit_base: Some(web_edit_base),
             };
             match self
-                .reconcile_managed_share_snapshot(services, lease, &input)
+                .reconcile_managed_share_snapshot_locked(
+                    services,
+                    lease,
+                    &input,
+                    share_guard.as_ref().expect("share_guard held"),
+                    flush,
+                )
                 .await?
             {
                 ReconciliationOutcome::Imported => {
-                    return Ok(AutoPublishOutcome::Unchanged);
+                    return Ok(InternalAutoPublishOutcome::Completed(
+                        AutoPublishOutcome::Unchanged,
+                    ));
                 }
                 ReconciliationOutcome::UpToDate => {
                     journal = self.share_state(services, lease, session).await?;
@@ -3646,17 +5636,27 @@ impl Core {
                             .as_ref()
                             .is_some_and(|state| state.status == "conflict")
                     {
-                        return Ok(AutoPublishOutcome::Conflict);
+                        return Ok(InternalAutoPublishOutcome::Completed(
+                            AutoPublishOutcome::Conflict,
+                        ));
                     }
                     if cached.as_ref().is_some_and(|row| row.has_web_edit_base) {
                         // Acknowledgement retry did not clear the pending web-edit base; stay
                         // blocked instead of publishing over an unacknowledged web revision.
-                        return Ok(AutoPublishOutcome::Skipped);
+                        return Ok(InternalAutoPublishOutcome::Completed(
+                            AutoPublishOutcome::Skipped,
+                        ));
                     }
                 }
-                ReconciliationOutcome::Conflict => return Ok(AutoPublishOutcome::Conflict),
+                ReconciliationOutcome::Conflict => {
+                    return Ok(InternalAutoPublishOutcome::Completed(
+                        AutoPublishOutcome::Conflict,
+                    ));
+                }
                 ReconciliationOutcome::Deferred | ReconciliationOutcome::Skipped => {
-                    return Ok(AutoPublishOutcome::Skipped);
+                    return Ok(InternalAutoPublishOutcome::Completed(
+                        AutoPublishOutcome::Skipped,
+                    ));
                 }
             }
         }
@@ -3666,14 +5666,20 @@ impl Core {
         if let Some(row) = &cached {
             if let Some(state) = &sync_state {
                 if state.acknowledged_content_revision != row.content_revision {
-                    return Ok(AutoPublishOutcome::Skipped);
+                    return Ok(InternalAutoPublishOutcome::Completed(
+                        AutoPublishOutcome::Skipped,
+                    ));
                 }
             } else if let Some(existing) = &journal {
                 if row.content_revision > existing.revision {
-                    return Ok(AutoPublishOutcome::Skipped);
+                    return Ok(InternalAutoPublishOutcome::Completed(
+                        AutoPublishOutcome::Skipped,
+                    ));
                 }
             } else if row.web_editable {
-                return Ok(AutoPublishOutcome::Skipped);
+                return Ok(InternalAutoPublishOutcome::Completed(
+                    AutoPublishOutcome::Skipped,
+                ));
             }
         }
 
@@ -3682,7 +5688,9 @@ impl Core {
             Some(existing) => existing,
             None => {
                 let Some(row) = cached.as_ref() else {
-                    return Ok(AutoPublishOutcome::Skipped);
+                    return Ok(InternalAutoPublishOutcome::Completed(
+                        AutoPublishOutcome::Skipped,
+                    ));
                 };
                 Publication {
                     share_id: row.share_id.clone(),
@@ -3696,12 +5704,19 @@ impl Core {
                     summary_id: None,
                     pending_summary_id: None,
                     kept_web_snapshot: None,
+                    journal_version: 0,
                 }
             }
         };
 
         let source = self
-            .share_source_for_summary(services, lease, scope, publication.summary_id.as_deref())
+            .share_source_for_summary(
+                services,
+                lease,
+                scope,
+                publication.summary_id.as_deref(),
+                flush,
+            )
             .await?;
         let projected_body = self
             .project_local_body(services, session, &source.body, &publication.attachments)
@@ -3717,7 +5732,9 @@ impl Core {
                 .as_ref()
                 .map(|body| hash_share_projection(&row.title, body));
             if cached_hash.as_deref() != Some(local_hash.as_str()) {
-                return Ok(AutoPublishOutcome::Skipped);
+                return Ok(InternalAutoPublishOutcome::Completed(
+                    AutoPublishOutcome::Skipped,
+                ));
             }
         }
 
@@ -3726,23 +5743,33 @@ impl Core {
                 state.status == "clean" && state.baseline_source_hash == local_hash
             })
         {
-            return Ok(AutoPublishOutcome::Unchanged);
+            return Ok(InternalAutoPublishOutcome::Completed(
+                AutoPublishOutcome::Unchanged,
+            ));
         }
 
         let previous_rev = publication.revision;
         match self
-            .publish_tracking_send(
+            .publish_tracking_send_locked(
                 services,
                 lease,
                 scope,
                 publication,
                 Some((source, projected_body)),
+                &mut share_guard,
+                flush,
+                mutation_session,
             )
             .await
         {
             Ok(PublishTrackOutcome::Published) => {
                 // `send_pending` already committed cache, journal, and sync_state atomically.
-                Ok(AutoPublishOutcome::Published)
+                Ok(InternalAutoPublishOutcome::Completed(
+                    AutoPublishOutcome::Published,
+                ))
+            }
+            Ok(PublishTrackOutcome::PublishedNeedsFollowUp) => {
+                Ok(InternalAutoPublishOutcome::PublishedNeedsFollowUp)
             }
             Ok(PublishTrackOutcome::Unchanged { matched_hash }) => {
                 if sync_state.is_none() {
@@ -3763,7 +5790,9 @@ impl Core {
                     )
                     .await?;
                 }
-                Ok(AutoPublishOutcome::Unchanged)
+                Ok(InternalAutoPublishOutcome::Completed(
+                    AutoPublishOutcome::Unchanged,
+                ))
             }
             Err(ServiceError::Conflict) => {
                 let ack_rev = sync_state
@@ -3785,7 +5814,9 @@ impl Core {
                     "conflict",
                 )
                 .await?;
-                Ok(AutoPublishOutcome::Conflict)
+                Ok(InternalAutoPublishOutcome::Completed(
+                    AutoPublishOutcome::Conflict,
+                ))
             }
             Err(error) => Err(error),
         }

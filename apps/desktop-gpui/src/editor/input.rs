@@ -717,13 +717,43 @@ impl EntityInputHandler for EditorPane {
     }
     fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         Caret::reset_entity(&self.caret, cx);
-        if let Some(model) = &mut self.model {
+        let (model_read_only, revision, document) = {
+            let Some(model) = &mut self.model else {
+                return;
+            };
+            if !model.composing() {
+                return;
+            }
             model.commit_composition();
-            if let Some(journal) = &self.journal {
-                journal.publish(model.revision, model.document.clone());
+            (model.read_only, model.revision, model.document.clone())
+        };
+        if self.is_remotely_deleted() || self.read_only || model_read_only {
+            if self.is_dirty() {
+                self.pending_composition_publish = true;
+                if matches!(self.backend(), super::pane::EditorBackend::LocalJournal)
+                    && self.journal.is_some()
+                {
+                    self.record_share_source_edit(cx);
+                }
             }
             cx.notify();
+            return;
         }
+        self.pending_composition_publish = false;
+        if self.is_dirty() {
+            match self.backend() {
+                super::pane::EditorBackend::LocalJournal => {
+                    if let Some(journal) = &self.journal {
+                        self.record_share_source_edit(cx);
+                        journal.publish(revision, document);
+                    }
+                }
+                super::pane::EditorBackend::External => {
+                    self.emit_external_change(revision, cx);
+                }
+            }
+        }
+        cx.notify();
     }
     fn replace_text_in_range(
         &mut self,

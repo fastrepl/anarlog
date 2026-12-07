@@ -22,8 +22,11 @@ fn provider_supports_model(
         Provider::Soniox => SonioxModel::from_str(model).is_ok(),
         Provider::AssemblyAI => matches!(
             model,
-            "universal-3-5-pro"
+            "assemblyai-stt-3-7"
+                | "assemblyai-stt-3-7-realtime"
+                | "universal-3-5-pro"
                 | "universal-3-5-pro-realtime"
+                | "universal-3-6-pro-realtime"
                 | "universal-3-pro"
                 | "u3-rt-pro"
                 | "universal-2"
@@ -39,7 +42,10 @@ fn provider_supports_model(
                     && model == "solaria-3"
                     && GladiaAdapter::is_supported_languages_batch(languages, Some("solaria-3")))
         }
-        Provider::ElevenLabs => matches!(model, "scribe_v2_realtime" | "scribe_v2" | "scribe_v1"),
+        Provider::ElevenLabs => matches!(
+            model,
+            "scribe_v3_live" | "scribe_v3" | "scribe_v2_realtime" | "scribe_v2" | "scribe_v1"
+        ),
         Provider::OpenAI => matches!(
             model,
             "gpt-live-transcribe"
@@ -184,6 +190,36 @@ mod tests {
         };
         resolve_model_batch(Provider::Gladia, &mut gladia_solaria3_multi_lang);
         assert_eq!(gladia_solaria3_multi_lang.model, None);
+
+        let mut assemblyai_u36_live = ListenParams {
+            model: Some("universal-3-6-pro-realtime".to_string()),
+            languages: vec![ISO639::En.into()],
+            ..Default::default()
+        };
+        resolve_model_live(Provider::AssemblyAI, &mut assemblyai_u36_live);
+        assert_eq!(
+            assemblyai_u36_live.model.as_deref(),
+            Some("universal-3-6-pro-realtime")
+        );
+
+        for (provider, model, for_batch) in [
+            (Provider::AssemblyAI, "assemblyai-stt-3-7-realtime", false),
+            (Provider::AssemblyAI, "assemblyai-stt-3-7", true),
+            (Provider::ElevenLabs, "scribe_v3_live", false),
+            (Provider::ElevenLabs, "scribe_v3", true),
+        ] {
+            let mut params = ListenParams {
+                model: Some(model.to_string()),
+                languages: vec![ISO639::En.into()],
+                ..Default::default()
+            };
+            if for_batch {
+                resolve_model_batch(provider, &mut params);
+            } else {
+                resolve_model_live(provider, &mut params);
+            }
+            assert_eq!(params.model.as_deref(), Some(model));
+        }
 
         let mut gladia_solaria1 = ListenParams {
             model: Some("solaria-1".to_string()),

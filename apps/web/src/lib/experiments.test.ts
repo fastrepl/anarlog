@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   EXPERIMENTS,
+  createExperimentSubscription,
   experimentProperties,
   resolveExperimentVariant,
 } from "./experiments.ts";
@@ -39,4 +40,46 @@ test("experiment properties are analytics-safe tokens", () => {
     experiment: "web-download-layout",
     variant: "three-column",
   });
+});
+
+test("activates experiment variant when analytics client becomes ready in-place after consent", () => {
+  const preConsent = createExperimentSubscription("downloadLayout", null);
+  assert.deepEqual(preConsent.getSnapshot(), {
+    variant: "control",
+    ready: false,
+  });
+
+  let flagsCallback: (() => void) | null = null;
+  let unsubscribed = false;
+  const postConsent = createExperimentSubscription("downloadLayout", {
+    onFeatureFlags: (cb) => {
+      flagsCallback = cb;
+      return () => {
+        unsubscribed = true;
+        flagsCallback = null;
+      };
+    },
+    getFeatureFlag: (flag) =>
+      flag === "web-download-layout" ? "three-column" : undefined,
+  });
+
+  let updates = 0;
+  const unsubscribe = postConsent.subscribe(() => {
+    updates += 1;
+  });
+  assert.deepEqual(postConsent.getSnapshot(), {
+    variant: "control",
+    ready: false,
+  });
+
+  assert.ok(flagsCallback);
+  (flagsCallback as () => void)();
+  assert.equal(updates, 1);
+  assert.deepEqual(postConsent.getSnapshot(), {
+    variant: "three-column",
+    ready: true,
+  });
+
+  unsubscribe();
+  assert.equal(unsubscribed, true);
 });

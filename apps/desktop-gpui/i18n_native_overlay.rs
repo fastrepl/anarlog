@@ -44,7 +44,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Open Anarlog", "Anarlog 열기"),
             ("Start a new meeting", "새 회의 시작"),
             ("Hide", "가리기"),
-            ("Quit Completely…", "완전히 종료…"),
             ("Today", "오늘"),
             ("Tomorrow", "내일"),
             ("Background", "배경"),
@@ -69,7 +68,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Keyboard cancel shortcut is not assigned by your desktop. Use the Cancel button to cancel dictation.",
                 "데스크톱에 키보드 취소 단축키가 지정되어 있지 않습니다. 받아쓰기를 취소하려면 취소 버튼을 사용하세요.",
             ),
-            ("Press ⌘Q again to Quit", "종료하려면 ⌘Q를 다시 누르세요"),
             ("Local only", "로컬 전용"),
             ("Removing…", "제거 중…"),
             ("Backup failed", "백업 실패"),
@@ -78,6 +76,37 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             (
                 "Remove attachment from cloud backup",
                 "클라우드 백업에서 첨부 파일 제거",
+            ),
+            (
+                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
+                "사용 이벤트와 민감한 정보를 제거한 오류 보고서가 포함됩니다. 나중에 설정 → 개인정보 보호에서 변경할 수 있습니다.",
+            ),
+            (
+                "Where should your meetings be processed?",
+                "회의를 어디에서 처리할까요?",
+            ),
+            (
+                "Pro includes transcription and summaries on Anarlog Cloud, which runs in the United States. Nothing is sent there unless you choose it.",
+                "Pro에는 미국에서 운영되는 Anarlog Cloud의 전사와 요약이 포함됩니다. 직접 선택하지 않으면 아무것도 전송되지 않습니다.",
+            ),
+            ("Anarlog Cloud (US)", "Anarlog Cloud (미국)"),
+            (
+                "Audio and transcripts are processed on Anarlog's servers in the US and by its AI providers.",
+                "오디오와 전사본은 미국에 있는 Anarlog 서버와 해당 AI 제공업체에서 처리됩니다.",
+            ),
+            ("This device", "이 기기"),
+            (
+                "Transcription and summaries run on this Mac, so nothing is sent out for processing. You pick and download the on-device models next.",
+                "전사와 요약이 이 Mac에서 실행되므로 처리를 위해 외부로 전송되는 데이터가 없습니다. 다음 단계에서 온디바이스 모델을 선택하고 다운로드합니다.",
+            ),
+            ("Use my own provider", "내 제공업체 사용"),
+            (
+                "Pick a transcription and AI provider in Settings, including ones that process data in the EU.",
+                "설정에서 EU에서 데이터를 처리하는 제공업체를 포함해 전사 및 AI 제공업체를 선택하세요.",
+            ),
+            (
+                "You can change this later in Settings.",
+                "나중에 설정에서 변경할 수 있습니다.",
             ),
         ],
     ),
@@ -120,7 +149,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Open Anarlog", "Anarlogを開く"),
             ("Start a new meeting", "新しい会議を開始"),
             ("Hide", "隠す"),
-            ("Quit Completely…", "完全に終了…"),
             ("Today", "今日"),
             ("Tomorrow", "明日"),
             ("Background", "背景"),
@@ -145,10 +173,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Keyboard cancel shortcut is not assigned by your desktop. Use the Cancel button to cancel dictation.",
                 "キーボードのキャンセルショートカットがデスクトップで割り当てられていません。音声入力をキャンセルするには「キャンセル」ボタンを使用してください。",
             ),
-            (
-                "Press ⌘Q again to Quit",
-                "終了するにはもう一度⌘Qを押してください",
-            ),
             ("Local only", "ローカルのみ"),
             ("Removing…", "削除中…"),
             ("Backup failed", "バックアップに失敗しました"),
@@ -160,6 +184,37 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             (
                 "Remove attachment from cloud backup",
                 "クラウドバックアップから添付ファイルを削除",
+            ),
+            (
+                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
+                "利用状況イベントと、機密情報を取り除いたエラーレポートが含まれます。後から「設定」→「プライバシー」で変更できます。",
+            ),
+            (
+                "Where should your meetings be processed?",
+                "会議をどこで処理しますか？",
+            ),
+            (
+                "Pro includes transcription and summaries on Anarlog Cloud, which runs in the United States. Nothing is sent there unless you choose it.",
+                "Proには、米国で運用されるAnarlog Cloudでの文字起こしと要約が含まれます。ご自身で選択しない限り、データは送信されません。",
+            ),
+            ("Anarlog Cloud (US)", "Anarlog Cloud（米国）"),
+            (
+                "Audio and transcripts are processed on Anarlog's servers in the US and by its AI providers.",
+                "音声と文字起こしは、米国にあるAnarlogのサーバーと、そのAIプロバイダーで処理されます。",
+            ),
+            ("This device", "このデバイス"),
+            (
+                "Transcription and summaries run on this Mac, so nothing is sent out for processing. You pick and download the on-device models next.",
+                "文字起こしと要約はこのMac上で実行されるため、処理のために外部へ送信されるデータはありません。次の画面で、オンデバイスモデルを選んでダウンロードします。",
+            ),
+            ("Use my own provider", "自分のプロバイダーを使う"),
+            (
+                "Pick a transcription and AI provider in Settings, including ones that process data in the EU.",
+                "「設定」で、EU内でデータを処理するものも含め、文字起こしとAIのプロバイダーを選べます。",
+            ),
+            (
+                "You can change this later in Settings.",
+                "後から「設定」で変更できます。",
             ),
         ],
     ),
@@ -208,7 +263,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Open Anarlog", "Abrir Anarlog"),
             ("Start a new meeting", "Iniciar una nueva reunión"),
             ("Hide", "Ocultar"),
-            ("Quit Completely…", "Salir por completo…"),
             ("Today", "Hoy"),
             ("Tomorrow", "Mañana"),
             ("Background", "Fondo"),
@@ -233,7 +287,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Keyboard cancel shortcut is not assigned by your desktop. Use the Cancel button to cancel dictation.",
                 "Tu escritorio no tiene asignado un atajo de teclado para cancelar. Usa el botón Cancelar para cancelar el dictado.",
             ),
-            ("Press ⌘Q again to Quit", "Pulsa ⌘Q otra vez para salir"),
             ("Local only", "Solo local"),
             ("Removing…", "Quitando…"),
             ("Backup failed", "Error en la copia"),
@@ -245,6 +298,37 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             (
                 "Remove attachment from cloud backup",
                 "Quitar adjunto de la copia de seguridad en la nube",
+            ),
+            (
+                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
+                "Incluye eventos de uso e informes de errores sin datos sensibles. Puedes cambiarlo más tarde en Ajustes → Privacidad.",
+            ),
+            (
+                "Where should your meetings be processed?",
+                "¿Dónde quieres procesar tus reuniones?",
+            ),
+            (
+                "Pro includes transcription and summaries on Anarlog Cloud, which runs in the United States. Nothing is sent there unless you choose it.",
+                "Pro incluye transcripción y resúmenes en Anarlog Cloud, que funciona en Estados Unidos. No se envía nada allí a menos que lo elijas.",
+            ),
+            ("Anarlog Cloud (US)", "Anarlog Cloud (EE. UU.)"),
+            (
+                "Audio and transcripts are processed on Anarlog's servers in the US and by its AI providers.",
+                "El audio y las transcripciones se procesan en los servidores de Anarlog en EE. UU. y por sus proveedores de IA.",
+            ),
+            ("This device", "Este dispositivo"),
+            (
+                "Transcription and summaries run on this Mac, so nothing is sent out for processing. You pick and download the on-device models next.",
+                "La transcripción y los resúmenes se ejecutan en este Mac, así que no se envía nada para procesarlo. A continuación elegirás y descargarás los modelos del dispositivo.",
+            ),
+            ("Use my own provider", "Usar mi propio proveedor"),
+            (
+                "Pick a transcription and AI provider in Settings, including ones that process data in the EU.",
+                "Elige un proveedor de transcripción y de IA en Ajustes, incluidos los que procesan los datos en la UE.",
+            ),
+            (
+                "You can change this later in Settings.",
+                "Puedes cambiarlo más tarde en Ajustes.",
             ),
         ],
     ),
@@ -293,7 +377,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Open Anarlog", "Ouvrir Anarlog"),
             ("Start a new meeting", "Démarrer une nouvelle réunion"),
             ("Hide", "Masquer"),
-            ("Quit Completely…", "Quitter complètement…"),
             ("Today", "Aujourd'hui"),
             ("Tomorrow", "Demain"),
             ("Background", "Arrière-plan"),
@@ -318,10 +401,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Keyboard cancel shortcut is not assigned by your desktop. Use the Cancel button to cancel dictation.",
                 "Aucun raccourci clavier d'annulation n'est attribué par votre bureau. Utilisez le bouton Annuler pour annuler la dictée.",
             ),
-            (
-                "Press ⌘Q again to Quit",
-                "Appuyez de nouveau sur ⌘Q pour quitter",
-            ),
             ("Local only", "Local uniquement"),
             ("Removing…", "Suppression…"),
             ("Backup failed", "Échec de la sauvegarde"),
@@ -333,6 +412,37 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             (
                 "Remove attachment from cloud backup",
                 "Retirer la pièce jointe de la sauvegarde cloud",
+            ),
+            (
+                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
+                "Comprend les événements d'utilisation et les rapports d'erreur expurgés. Vous pourrez modifier ce choix plus tard dans Réglages → Confidentialité.",
+            ),
+            (
+                "Where should your meetings be processed?",
+                "Où vos réunions doivent-elles être traitées ?",
+            ),
+            (
+                "Pro includes transcription and summaries on Anarlog Cloud, which runs in the United States. Nothing is sent there unless you choose it.",
+                "Pro inclut la transcription et les résumés sur Anarlog Cloud, qui fonctionne aux États-Unis. Rien n'y est envoyé sans votre choix.",
+            ),
+            ("Anarlog Cloud (US)", "Anarlog Cloud (É.-U.)"),
+            (
+                "Audio and transcripts are processed on Anarlog's servers in the US and by its AI providers.",
+                "L'audio et les transcriptions sont traités sur les serveurs d'Anarlog aux É.-U. et par ses fournisseurs d'IA.",
+            ),
+            ("This device", "Cet appareil"),
+            (
+                "Transcription and summaries run on this Mac, so nothing is sent out for processing. You pick and download the on-device models next.",
+                "La transcription et les résumés s'exécutent sur ce Mac : rien n'est envoyé à l'extérieur pour être traité. Vous choisirez et téléchargerez ensuite les modèles sur l'appareil.",
+            ),
+            ("Use my own provider", "Utiliser mon propre fournisseur"),
+            (
+                "Pick a transcription and AI provider in Settings, including ones that process data in the EU.",
+                "Choisissez un fournisseur de transcription et d'IA dans Réglages, y compris des fournisseurs qui traitent les données dans l'UE.",
+            ),
+            (
+                "You can change this later in Settings.",
+                "Vous pourrez modifier ce choix plus tard dans Réglages.",
             ),
         ],
     ),
@@ -381,7 +491,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Open Anarlog", "Anarlog öffnen"),
             ("Start a new meeting", "Neues Meeting starten"),
             ("Hide", "Ausblenden"),
-            ("Quit Completely…", "Vollständig beenden…"),
             ("Today", "Heute"),
             ("Tomorrow", "Morgen"),
             ("Background", "Hintergrund"),
@@ -406,7 +515,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Keyboard cancel shortcut is not assigned by your desktop. Use the Cancel button to cancel dictation.",
                 "Ihr Desktop hat keinen Tastaturkurzbefehl zum Abbrechen zugewiesen. Verwenden Sie zum Abbrechen des Diktats die Schaltfläche „Abbrechen“.",
             ),
-            ("Press ⌘Q again to Quit", "Zum Beenden erneut ⌘Q drücken"),
             ("Local only", "Nur lokal"),
             ("Removing…", "Wird entfernt…"),
             ("Backup failed", "Backup fehlgeschlagen"),
@@ -415,6 +523,37 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             (
                 "Remove attachment from cloud backup",
                 "Anhang aus Cloud-Backup entfernen",
+            ),
+            (
+                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
+                "Umfasst Nutzungsereignisse und bereinigte Fehlerberichte. Sie können dies später unter Einstellungen → Datenschutz ändern.",
+            ),
+            (
+                "Where should your meetings be processed?",
+                "Wo sollen Ihre Meetings verarbeitet werden?",
+            ),
+            (
+                "Pro includes transcription and summaries on Anarlog Cloud, which runs in the United States. Nothing is sent there unless you choose it.",
+                "Pro enthält Transkription und Zusammenfassungen in Anarlog Cloud, die in den USA betrieben wird. Es wird nichts dorthin gesendet, es sei denn, Sie wählen es aus.",
+            ),
+            ("Anarlog Cloud (US)", "Anarlog Cloud (USA)"),
+            (
+                "Audio and transcripts are processed on Anarlog's servers in the US and by its AI providers.",
+                "Audio und Transkripte werden auf den Servern von Anarlog in den USA und von den KI-Anbietern von Anarlog verarbeitet.",
+            ),
+            ("This device", "Dieses Gerät"),
+            (
+                "Transcription and summaries run on this Mac, so nothing is sent out for processing. You pick and download the on-device models next.",
+                "Transkription und Zusammenfassungen laufen auf diesem Mac, daher wird nichts zur Verarbeitung gesendet. Als Nächstes wählen Sie die Modelle auf dem Gerät aus und laden sie herunter.",
+            ),
+            ("Use my own provider", "Eigenen Anbieter verwenden"),
+            (
+                "Pick a transcription and AI provider in Settings, including ones that process data in the EU.",
+                "Wählen Sie in den Einstellungen einen Transkriptions- und KI-Anbieter aus, auch solche, die Daten in der EU verarbeiten.",
+            ),
+            (
+                "You can change this later in Settings.",
+                "Sie können dies später in den Einstellungen ändern.",
             ),
         ],
     ),
@@ -457,7 +596,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Open Anarlog", "打开 Anarlog"),
             ("Start a new meeting", "开始新会议"),
             ("Hide", "隐藏"),
-            ("Quit Completely…", "完全退出…"),
             ("Today", "今天"),
             ("Tomorrow", "明天"),
             ("Background", "背景"),
@@ -479,7 +617,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Keyboard cancel shortcut is not assigned by your desktop. Use the Cancel button to cancel dictation.",
                 "您的桌面未分配键盘取消快捷键。请使用“取消”按钮取消听写。",
             ),
-            ("Press ⌘Q again to Quit", "再次按下 ⌘Q 以退出"),
             ("Local only", "仅本地"),
             ("Removing…", "正在移除…"),
             ("Backup failed", "备份失败"),
@@ -488,6 +625,37 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             (
                 "Remove attachment from cloud backup",
                 "从云端备份中移除附件",
+            ),
+            (
+                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
+                "包括使用事件和已去除敏感信息的错误报告。您可以稍后在“设置”→“隐私”中更改。",
+            ),
+            (
+                "Where should your meetings be processed?",
+                "您希望在哪里处理会议？",
+            ),
+            (
+                "Pro includes transcription and summaries on Anarlog Cloud, which runs in the United States. Nothing is sent there unless you choose it.",
+                "Pro 包含在 Anarlog Cloud 上进行的转录和摘要，该服务运行在美国。除非您选择，否则不会向其发送任何内容。",
+            ),
+            ("Anarlog Cloud (US)", "Anarlog Cloud（美国）"),
+            (
+                "Audio and transcripts are processed on Anarlog's servers in the US and by its AI providers.",
+                "音频和转录文本会在 Anarlog 位于美国的服务器上处理，并由其 AI 提供商处理。",
+            ),
+            ("This device", "此设备"),
+            (
+                "Transcription and summaries run on this Mac, so nothing is sent out for processing. You pick and download the on-device models next.",
+                "转录和摘要在此 Mac 上运行，因此不会发送任何内容进行处理。接下来您将选择并下载设备端模型。",
+            ),
+            ("Use my own provider", "使用我自己的提供商"),
+            (
+                "Pick a transcription and AI provider in Settings, including ones that process data in the EU.",
+                "在“设置”中选择转录和 AI 提供商，包括在欧盟处理数据的提供商。",
+            ),
+            (
+                "You can change this later in Settings.",
+                "您可以稍后在“设置”中更改。",
             ),
         ],
     ),
@@ -536,7 +704,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Open Anarlog", "Abrir Anarlog"),
             ("Start a new meeting", "Iniciar uma nova reunião"),
             ("Hide", "Ocultar"),
-            ("Quit Completely…", "Sair completamente…"),
             ("Today", "Hoje"),
             ("Tomorrow", "Amanhã"),
             ("Background", "Plano de fundo"),
@@ -561,7 +728,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Keyboard cancel shortcut is not assigned by your desktop. Use the Cancel button to cancel dictation.",
                 "O atalho de teclado para cancelar não está atribuído pela área de trabalho. Use o botão Cancelar para cancelar o ditado.",
             ),
-            ("Press ⌘Q again to Quit", "Pressione ⌘Q novamente para sair"),
             ("Local only", "Somente local"),
             ("Removing…", "Removendo…"),
             ("Backup failed", "Falha no backup"),
@@ -573,6 +739,37 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             (
                 "Remove attachment from cloud backup",
                 "Remover anexo do backup na nuvem",
+            ),
+            (
+                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
+                "Inclui eventos de uso e relatórios de erros sem dados sensíveis. Você pode alterar isso depois em Configurações → Privacidade.",
+            ),
+            (
+                "Where should your meetings be processed?",
+                "Onde suas reuniões devem ser processadas?",
+            ),
+            (
+                "Pro includes transcription and summaries on Anarlog Cloud, which runs in the United States. Nothing is sent there unless you choose it.",
+                "O Pro inclui transcrição e resumos no Anarlog Cloud, que funciona nos Estados Unidos. Nada é enviado para lá, a menos que você escolha.",
+            ),
+            ("Anarlog Cloud (US)", "Anarlog Cloud (EUA)"),
+            (
+                "Audio and transcripts are processed on Anarlog's servers in the US and by its AI providers.",
+                "O áudio e as transcrições são processados nos servidores da Anarlog nos EUA e por seus provedores de IA.",
+            ),
+            ("This device", "Este dispositivo"),
+            (
+                "Transcription and summaries run on this Mac, so nothing is sent out for processing. You pick and download the on-device models next.",
+                "A transcrição e os resumos são executados neste Mac, então nada é enviado para processamento. Em seguida, você escolhe e baixa os modelos no dispositivo.",
+            ),
+            ("Use my own provider", "Usar meu próprio provedor"),
+            (
+                "Pick a transcription and AI provider in Settings, including ones that process data in the EU.",
+                "Escolha um provedor de transcrição e de IA em Configurações, inclusive os que processam dados na UE.",
+            ),
+            (
+                "You can change this later in Settings.",
+                "Você pode alterar isso depois em Configurações.",
             ),
         ],
     ),
@@ -621,7 +818,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Open Anarlog", "Apri Anarlog"),
             ("Start a new meeting", "Avvia una nuova riunione"),
             ("Hide", "Nascondi"),
-            ("Quit Completely…", "Esci completamente…"),
             ("Today", "Oggi"),
             ("Tomorrow", "Domani"),
             ("Background", "Sfondo"),
@@ -646,7 +842,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Keyboard cancel shortcut is not assigned by your desktop. Use the Cancel button to cancel dictation.",
                 "La scorciatoia da tastiera per annullare non è assegnata dal desktop. Usa il pulsante Annulla per annullare la dettatura.",
             ),
-            ("Press ⌘Q again to Quit", "Premi di nuovo ⌘Q per uscire"),
             ("Local only", "Solo locale"),
             ("Removing…", "Rimozione…"),
             ("Backup failed", "Backup non riuscito"),
@@ -658,6 +853,37 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             (
                 "Remove attachment from cloud backup",
                 "Rimuovi allegato dal backup cloud",
+            ),
+            (
+                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
+                "Include eventi di utilizzo e segnalazioni di errore prive di dati sensibili. Puoi modificarlo in seguito in Impostazioni → Privacy.",
+            ),
+            (
+                "Where should your meetings be processed?",
+                "Dove vuoi elaborare le tue riunioni?",
+            ),
+            (
+                "Pro includes transcription and summaries on Anarlog Cloud, which runs in the United States. Nothing is sent there unless you choose it.",
+                "Pro include trascrizione e riepiloghi su Anarlog Cloud, che opera negli Stati Uniti. Non viene inviato nulla a meno che tu non lo scelga.",
+            ),
+            ("Anarlog Cloud (US)", "Anarlog Cloud (USA)"),
+            (
+                "Audio and transcripts are processed on Anarlog's servers in the US and by its AI providers.",
+                "Audio e trascrizioni vengono elaborati sui server di Anarlog negli USA e dai suoi provider di IA.",
+            ),
+            ("This device", "Questo dispositivo"),
+            (
+                "Transcription and summaries run on this Mac, so nothing is sent out for processing. You pick and download the on-device models next.",
+                "Trascrizione e riepiloghi vengono eseguiti su questo Mac, quindi nulla viene inviato all'esterno per l'elaborazione. Subito dopo sceglierai e scaricherai i modelli sul dispositivo.",
+            ),
+            ("Use my own provider", "Usa il mio provider"),
+            (
+                "Pick a transcription and AI provider in Settings, including ones that process data in the EU.",
+                "Scegli un provider di trascrizione e di IA in Impostazioni, compresi quelli che elaborano i dati nell'UE.",
+            ),
+            (
+                "You can change this later in Settings.",
+                "Puoi modificarlo in seguito in Impostazioni.",
             ),
         ],
     ),
@@ -703,7 +929,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Open Anarlog", "Открыть Anarlog"),
             ("Start a new meeting", "Начать новую встречу"),
             ("Hide", "Скрыть"),
-            ("Quit Completely…", "Завершить полностью…"),
             ("Today", "Сегодня"),
             ("Tomorrow", "Завтра"),
             ("Background", "Фон"),
@@ -728,10 +953,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Keyboard cancel shortcut is not assigned by your desktop. Use the Cancel button to cancel dictation.",
                 "В вашей среде рабочего стола не назначено сочетание клавиш для отмены. Используйте кнопку «Отмена», чтобы отменить диктовку.",
             ),
-            (
-                "Press ⌘Q again to Quit",
-                "Нажмите ⌘Q ещё раз, чтобы завершить",
-            ),
             ("Local only", "Только локально"),
             ("Removing…", "Удаление…"),
             ("Backup failed", "Ошибка копирования"),
@@ -740,6 +961,40 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             (
                 "Remove attachment from cloud backup",
                 "Удалить вложение из облачной копии",
+            ),
+            (
+                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
+                "Включает события использования и очищенные от личных данных отчёты об ошибках. Это можно изменить позже в разделе Настройки → Конфиденциальность.",
+            ),
+            (
+                "Where should your meetings be processed?",
+                "Где обрабатывать ваши встречи?",
+            ),
+            (
+                "Pro includes transcription and summaries on Anarlog Cloud, which runs in the United States. Nothing is sent there unless you choose it.",
+                "В Pro входят транскрипция и сводки в Anarlog Cloud, который работает в США. Ничего не отправляется туда, пока вы это не выберете.",
+            ),
+            ("Anarlog Cloud (US)", "Anarlog Cloud (США)"),
+            (
+                "Audio and transcripts are processed on Anarlog's servers in the US and by its AI providers.",
+                "Аудио и транскрипты обрабатываются на серверах Anarlog в США и его ИИ-провайдерами.",
+            ),
+            ("This device", "Это устройство"),
+            (
+                "Transcription and summaries run on this Mac, so nothing is sent out for processing. You pick and download the on-device models next.",
+                "Транскрипция и сводки выполняются на этом Mac, поэтому для обработки ничего не отправляется. Далее вы выберете и скачаете модели для устройства.",
+            ),
+            (
+                "Use my own provider",
+                "Использовать собственного провайдера",
+            ),
+            (
+                "Pick a transcription and AI provider in Settings, including ones that process data in the EU.",
+                "Выберите провайдера транскрипции и ИИ в разделе Настройки, в том числе тех, кто обрабатывает данные в ЕС.",
+            ),
+            (
+                "You can change this later in Settings.",
+                "Это можно изменить позже в разделе Настройки.",
             ),
         ],
     ),
@@ -782,7 +1037,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Open Anarlog", "فتح Anarlog"),
             ("Start a new meeting", "بدء اجتماع جديد"),
             ("Hide", "إخفاء"),
-            ("Quit Completely…", "إنهاء بالكامل…"),
             ("Today", "اليوم"),
             ("Tomorrow", "غدًا"),
             ("Background", "الخلفية"),
@@ -804,7 +1058,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Keyboard cancel shortcut is not assigned by your desktop. Use the Cancel button to cancel dictation.",
                 "لم يقم سطح المكتب بتعيين اختصار لوحة مفاتيح للإلغاء. استخدم زر الإلغاء لإلغاء الإملاء.",
             ),
-            ("Press ⌘Q again to Quit", "اضغط على ⌘Q مرة أخرى للإنهاء"),
             ("Local only", "محلي فقط"),
             ("Removing…", "جارٍ الإزالة…"),
             ("Backup failed", "فشل النسخ الاحتياطي"),
@@ -816,6 +1069,37 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             (
                 "Remove attachment from cloud backup",
                 "إزالة المرفق من النسخ الاحتياطي السحابي",
+            ),
+            (
+                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
+                "يشمل أحداث الاستخدام وتقارير الأخطاء بعد إزالة البيانات الحساسة. يمكنك تغيير ذلك لاحقًا من الإعدادات ← الخصوصية.",
+            ),
+            (
+                "Where should your meetings be processed?",
+                "أين تريد معالجة اجتماعاتك؟",
+            ),
+            (
+                "Pro includes transcription and summaries on Anarlog Cloud, which runs in the United States. Nothing is sent there unless you choose it.",
+                "تتضمن Pro النسخ النصي والملخصات على Anarlog Cloud، الذي يعمل في الولايات المتحدة. لا يُرسل أي شيء إليه ما لم تختر ذلك.",
+            ),
+            ("Anarlog Cloud (US)", "Anarlog Cloud (الولايات المتحدة)"),
+            (
+                "Audio and transcripts are processed on Anarlog's servers in the US and by its AI providers.",
+                "تُعالج الملفات الصوتية والنصوص المنسوخة على خوادم Anarlog في الولايات المتحدة ومن قبل مزوّدي الذكاء الاصطناعي التابعين لها.",
+            ),
+            ("This device", "هذا الجهاز"),
+            (
+                "Transcription and summaries run on this Mac, so nothing is sent out for processing. You pick and download the on-device models next.",
+                "يعمل النسخ النصي والتلخيص على هذا Mac، لذلك لا يُرسل أي شيء إلى الخارج للمعالجة. بعد ذلك تختار النماذج الموجودة على الجهاز وتنزّلها.",
+            ),
+            ("Use my own provider", "استخدام مزوّدي الخاص"),
+            (
+                "Pick a transcription and AI provider in Settings, including ones that process data in the EU.",
+                "اختر مزوّد نسخ نصي ومزوّد ذكاء اصطناعي من الإعدادات، بما في ذلك المزوّدون الذين يعالجون البيانات في الاتحاد الأوروبي.",
+            ),
+            (
+                "You can change this later in Settings.",
+                "يمكنك تغيير ذلك لاحقًا من الإعدادات.",
             ),
         ],
     ),
@@ -861,7 +1145,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Open Anarlog", "Open Anarlog"),
             ("Start a new meeting", "Start een nieuwe vergadering"),
             ("Hide", "Verberg"),
-            ("Quit Completely…", "Volledig stoppen…"),
             ("Today", "Vandaag"),
             ("Tomorrow", "Morgen"),
             ("Background", "Achtergrond"),
@@ -886,10 +1169,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Keyboard cancel shortcut is not assigned by your desktop. Use the Cancel button to cancel dictation.",
                 "Er is geen sneltoets voor annuleren toegewezen door je bureaublad. Gebruik de knop Annuleren om het dicteren te annuleren.",
             ),
-            (
-                "Press ⌘Q again to Quit",
-                "Druk nogmaals op ⌘Q om te stoppen",
-            ),
             ("Local only", "Alleen lokaal"),
             ("Removing…", "Verwijderen…"),
             ("Backup failed", "Back-up mislukt"),
@@ -901,6 +1180,37 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             (
                 "Remove attachment from cloud backup",
                 "Verwijder bijlage uit cloudback-up",
+            ),
+            (
+                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
+                "Omvat gebruiksgebeurtenissen en opgeschoonde foutrapporten. Je kunt dit later wijzigen in Instellingen → Privacy.",
+            ),
+            (
+                "Where should your meetings be processed?",
+                "Waar moeten je vergaderingen worden verwerkt?",
+            ),
+            (
+                "Pro includes transcription and summaries on Anarlog Cloud, which runs in the United States. Nothing is sent there unless you choose it.",
+                "Pro omvat transcriptie en samenvattingen in Anarlog Cloud, dat in de Verenigde Staten draait. Daar wordt niets naartoe gestuurd tenzij je dat kiest.",
+            ),
+            ("Anarlog Cloud (US)", "Anarlog Cloud (VS)"),
+            (
+                "Audio and transcripts are processed on Anarlog's servers in the US and by its AI providers.",
+                "Audio en transcripties worden verwerkt op de servers van Anarlog in de VS en door de AI-providers van Anarlog.",
+            ),
+            ("This device", "Dit apparaat"),
+            (
+                "Transcription and summaries run on this Mac, so nothing is sent out for processing. You pick and download the on-device models next.",
+                "Transcriptie en samenvattingen worden uitgevoerd op deze Mac, dus er wordt niets voor verwerking verstuurd. Hierna kies en download je de modellen op het apparaat.",
+            ),
+            ("Use my own provider", "Mijn eigen provider gebruiken"),
+            (
+                "Pick a transcription and AI provider in Settings, including ones that process data in the EU.",
+                "Kies in Instellingen een transcriptie- en AI-provider, ook providers die gegevens in de EU verwerken.",
+            ),
+            (
+                "You can change this later in Settings.",
+                "Je kunt dit later wijzigen in Instellingen.",
             ),
         ],
     ),
@@ -946,7 +1256,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Open Anarlog", "Otwórz Anarlog"),
             ("Start a new meeting", "Rozpocznij nowe spotkanie"),
             ("Hide", "Ukryj"),
-            ("Quit Completely…", "Zakończ całkowicie…"),
             ("Today", "Dzisiaj"),
             ("Tomorrow", "Jutro"),
             ("Background", "Tło"),
@@ -971,10 +1280,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Keyboard cancel shortcut is not assigned by your desktop. Use the Cancel button to cancel dictation.",
                 "Środowisko graficzne nie przypisało skrótu klawiszowego do anulowania. Użyj przycisku Anuluj, aby anulować dyktowanie.",
             ),
-            (
-                "Press ⌘Q again to Quit",
-                "Naciśnij ponownie ⌘Q, aby zakończyć",
-            ),
             ("Local only", "Tylko lokalnie"),
             ("Removing…", "Usuwanie…"),
             ("Backup failed", "Błąd kopii zapasowej"),
@@ -986,6 +1291,37 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             (
                 "Remove attachment from cloud backup",
                 "Usuń załącznik z kopii w chmurze",
+            ),
+            (
+                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
+                "Obejmuje zdarzenia użytkowania i raporty o błędach pozbawione danych wrażliwych. Można to później zmienić w Ustawienia → Prywatność.",
+            ),
+            (
+                "Where should your meetings be processed?",
+                "Gdzie mają być przetwarzane Twoje spotkania?",
+            ),
+            (
+                "Pro includes transcription and summaries on Anarlog Cloud, which runs in the United States. Nothing is sent there unless you choose it.",
+                "Pro obejmuje transkrypcję i podsumowania w Anarlog Cloud, który działa w Stanach Zjednoczonych. Nic tam nie jest wysyłane, chyba że to wybierzesz.",
+            ),
+            ("Anarlog Cloud (US)", "Anarlog Cloud (USA)"),
+            (
+                "Audio and transcripts are processed on Anarlog's servers in the US and by its AI providers.",
+                "Dźwięk i transkrypcje są przetwarzane na serwerach Anarlog w USA oraz przez jego dostawców AI.",
+            ),
+            ("This device", "To urządzenie"),
+            (
+                "Transcription and summaries run on this Mac, so nothing is sent out for processing. You pick and download the on-device models next.",
+                "Transkrypcja i podsumowania działają na tym Macu, więc nic nie jest wysyłane do przetworzenia. Następnie wybierzesz i pobierzesz modele działające na urządzeniu.",
+            ),
+            ("Use my own provider", "Użyj własnego dostawcy"),
+            (
+                "Pick a transcription and AI provider in Settings, including ones that process data in the EU.",
+                "Wybierz dostawcę transkrypcji i AI w Ustawieniach, także takiego, który przetwarza dane w UE.",
+            ),
+            (
+                "You can change this later in Settings.",
+                "Można to później zmienić w Ustawieniach.",
             ),
         ],
     ),
@@ -1034,7 +1370,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Open Anarlog", "Anarlog'u Aç"),
             ("Start a new meeting", "Yeni bir toplantı başlat"),
             ("Hide", "Gizle"),
-            ("Quit Completely…", "Tamamen Çık…"),
             ("Today", "Bugün"),
             ("Tomorrow", "Yarın"),
             ("Background", "Arka plan"),
@@ -1059,7 +1394,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Keyboard cancel shortcut is not assigned by your desktop. Use the Cancel button to cancel dictation.",
                 "Masaüstünüz tarafından klavye iptal kısayolu atanmamış. Dikteyi iptal etmek için İptal düğmesini kullanın.",
             ),
-            ("Press ⌘Q again to Quit", "Çıkmak için tekrar ⌘Q'ya basın"),
             ("Local only", "Yalnızca yerel"),
             ("Removing…", "Kaldırılıyor…"),
             ("Backup failed", "Yedekleme başarısız"),
@@ -1068,6 +1402,37 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             (
                 "Remove attachment from cloud backup",
                 "Eki bulut yedeklemesinden kaldır",
+            ),
+            (
+                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
+                "Kullanım olaylarını ve hassas verilerden arındırılmış hata raporlarını kapsar. Bunu daha sonra Ayarlar → Gizlilik bölümünden değiştirebilirsiniz.",
+            ),
+            (
+                "Where should your meetings be processed?",
+                "Toplantılarınız nerede işlensin?",
+            ),
+            (
+                "Pro includes transcription and summaries on Anarlog Cloud, which runs in the United States. Nothing is sent there unless you choose it.",
+                "Pro, ABD'de çalışan Anarlog Cloud üzerinde yazıya dökme ve özet özelliklerini içerir. Siz seçmedikçe oraya hiçbir şey gönderilmez.",
+            ),
+            ("Anarlog Cloud (US)", "Anarlog Cloud (ABD)"),
+            (
+                "Audio and transcripts are processed on Anarlog's servers in the US and by its AI providers.",
+                "Ses ve transkriptler, Anarlog'un ABD'deki sunucularında ve yapay zekâ sağlayıcıları tarafından işlenir.",
+            ),
+            ("This device", "Bu cihaz"),
+            (
+                "Transcription and summaries run on this Mac, so nothing is sent out for processing. You pick and download the on-device models next.",
+                "Yazıya dökme ve özetler bu Mac'te çalışır, bu yüzden işlenmek üzere dışarı hiçbir şey gönderilmez. Sırada cihaz üzerindeki modelleri seçip indirmek var.",
+            ),
+            ("Use my own provider", "Kendi sağlayıcımı kullan"),
+            (
+                "Pick a transcription and AI provider in Settings, including ones that process data in the EU.",
+                "Ayarlar'dan, verileri AB'de işleyenler de dahil olmak üzere bir yazıya dökme ve yapay zekâ sağlayıcısı seçin.",
+            ),
+            (
+                "You can change this later in Settings.",
+                "Bunu daha sonra Ayarlar'dan değiştirebilirsiniz.",
             ),
         ],
     ),
@@ -1116,7 +1481,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Open Anarlog", "Mở Anarlog"),
             ("Start a new meeting", "Bắt đầu cuộc họp mới"),
             ("Hide", "Ẩn"),
-            ("Quit Completely…", "Thoát hoàn toàn…"),
             ("Today", "Hôm nay"),
             ("Tomorrow", "Ngày mai"),
             ("Background", "Nền"),
@@ -1141,7 +1505,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Keyboard cancel shortcut is not assigned by your desktop. Use the Cancel button to cancel dictation.",
                 "Môi trường máy tính của bạn chưa gán phím tắt hủy. Hãy dùng nút Hủy để hủy đọc chính tả.",
             ),
-            ("Press ⌘Q again to Quit", "Nhấn ⌘Q lần nữa để thoát"),
             ("Local only", "Chỉ lưu cục bộ"),
             ("Removing…", "Đang xóa…"),
             ("Backup failed", "Sao lưu thất bại"),
@@ -1153,6 +1516,37 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             (
                 "Remove attachment from cloud backup",
                 "Xóa tệp đính kèm khỏi bản sao lưu đám mây",
+            ),
+            (
+                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
+                "Bao gồm sự kiện sử dụng và báo cáo lỗi đã loại bỏ dữ liệu nhạy cảm. Bạn có thể thay đổi sau trong Cài đặt → Quyền riêng tư.",
+            ),
+            (
+                "Where should your meetings be processed?",
+                "Bạn muốn xử lý các cuộc họp ở đâu?",
+            ),
+            (
+                "Pro includes transcription and summaries on Anarlog Cloud, which runs in the United States. Nothing is sent there unless you choose it.",
+                "Pro bao gồm phiên âm và tóm tắt trên Anarlog Cloud, chạy tại Hoa Kỳ. Sẽ không có gì được gửi đến đó trừ khi bạn chọn.",
+            ),
+            ("Anarlog Cloud (US)", "Anarlog Cloud (Hoa Kỳ)"),
+            (
+                "Audio and transcripts are processed on Anarlog's servers in the US and by its AI providers.",
+                "Âm thanh và bản phiên âm được xử lý trên máy chủ của Anarlog tại Hoa Kỳ và bởi các nhà cung cấp AI của Anarlog.",
+            ),
+            ("This device", "Thiết bị này"),
+            (
+                "Transcription and summaries run on this Mac, so nothing is sent out for processing. You pick and download the on-device models next.",
+                "Phiên âm và tóm tắt chạy trên máy Mac này, nên không có gì được gửi ra ngoài để xử lý. Tiếp theo, bạn sẽ chọn và tải xuống các mô hình trên thiết bị.",
+            ),
+            ("Use my own provider", "Dùng nhà cung cấp của riêng tôi"),
+            (
+                "Pick a transcription and AI provider in Settings, including ones that process data in the EU.",
+                "Chọn nhà cung cấp phiên âm và AI trong Cài đặt, bao gồm cả những nhà cung cấp xử lý dữ liệu tại EU.",
+            ),
+            (
+                "You can change this later in Settings.",
+                "Bạn có thể thay đổi điều này sau trong Cài đặt.",
             ),
         ],
     ),
@@ -1198,7 +1592,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Open Anarlog", "Öppna Anarlog"),
             ("Start a new meeting", "Starta ett nytt möte"),
             ("Hide", "Göm"),
-            ("Quit Completely…", "Avsluta helt…"),
             ("Today", "Idag"),
             ("Tomorrow", "Imorgon"),
             ("Background", "Bakgrund"),
@@ -1223,7 +1616,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Keyboard cancel shortcut is not assigned by your desktop. Use the Cancel button to cancel dictation.",
                 "Inget kortkommando för att avbryta har tilldelats av skrivbordet. Använd knappen Avbryt för att avbryta dikteringen.",
             ),
-            ("Press ⌘Q again to Quit", "Tryck på ⌘Q igen för att avsluta"),
             ("Local only", "Endast lokalt"),
             ("Removing…", "Tar bort…"),
             ("Backup failed", "Säkerhetskopiering misslyckades"),
@@ -1235,6 +1627,37 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             (
                 "Remove attachment from cloud backup",
                 "Ta bort bilaga från molnsäkerhetskopia",
+            ),
+            (
+                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
+                "Omfattar användningshändelser och rensade felrapporter. Du kan ändra detta senare under Inställningar → Integritet.",
+            ),
+            (
+                "Where should your meetings be processed?",
+                "Var ska dina möten bearbetas?",
+            ),
+            (
+                "Pro includes transcription and summaries on Anarlog Cloud, which runs in the United States. Nothing is sent there unless you choose it.",
+                "Pro inkluderar transkribering och sammanfattningar i Anarlog Cloud, som körs i USA. Inget skickas dit om du inte väljer det.",
+            ),
+            ("Anarlog Cloud (US)", "Anarlog Cloud (USA)"),
+            (
+                "Audio and transcripts are processed on Anarlog's servers in the US and by its AI providers.",
+                "Ljud och transkriptioner bearbetas på Anarlogs servrar i USA och av dess AI-leverantörer.",
+            ),
+            ("This device", "Den här enheten"),
+            (
+                "Transcription and summaries run on this Mac, so nothing is sent out for processing. You pick and download the on-device models next.",
+                "Transkribering och sammanfattningar körs på den här Macen, så inget skickas iväg för bearbetning. Därefter väljer du och laddar ned modellerna på enheten.",
+            ),
+            ("Use my own provider", "Använd min egen leverantör"),
+            (
+                "Pick a transcription and AI provider in Settings, including ones that process data in the EU.",
+                "Välj en leverantör för transkribering och AI under Inställningar, inklusive sådana som bearbetar data inom EU.",
+            ),
+            (
+                "You can change this later in Settings.",
+                "Du kan ändra detta senare under Inställningar.",
             ),
         ],
     ),
@@ -1277,7 +1700,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Open Anarlog", "Відкрити Anarlog"),
             ("Start a new meeting", "Почати нову зустріч"),
             ("Hide", "Сховати"),
-            ("Quit Completely…", "Вийти повністю…"),
             ("Today", "Сьогодні"),
             ("Tomorrow", "Завтра"),
             ("Background", "Фон"),
@@ -1302,7 +1724,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Keyboard cancel shortcut is not assigned by your desktop. Use the Cancel button to cancel dictation.",
                 "У вашому робочому середовищі не призначено комбінацію клавіш для скасування. Використовуйте кнопку «Скасувати», щоб скасувати диктування.",
             ),
-            ("Press ⌘Q again to Quit", "Натисніть ⌘Q ще раз, щоб вийти"),
             ("Local only", "Лише локально"),
             ("Removing…", "Видалення…"),
             ("Backup failed", "Помилка резервного копіювання"),
@@ -1311,6 +1732,37 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             (
                 "Remove attachment from cloud backup",
                 "Видалити вкладення з хмарної копії",
+            ),
+            (
+                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
+                "Охоплює події використання та звіти про помилки без чутливих даних. Це можна змінити пізніше в розділі Налаштування → Конфіденційність.",
+            ),
+            (
+                "Where should your meetings be processed?",
+                "Де обробляти ваші зустрічі?",
+            ),
+            (
+                "Pro includes transcription and summaries on Anarlog Cloud, which runs in the United States. Nothing is sent there unless you choose it.",
+                "Pro включає транскрибування та підсумки в Anarlog Cloud, який працює в США. Нічого туди не надсилається, доки ви цього не оберете.",
+            ),
+            ("Anarlog Cloud (US)", "Anarlog Cloud (США)"),
+            (
+                "Audio and transcripts are processed on Anarlog's servers in the US and by its AI providers.",
+                "Аудіо та транскрипти обробляються на серверах Anarlog у США та його постачальниками ШІ.",
+            ),
+            ("This device", "Цей пристрій"),
+            (
+                "Transcription and summaries run on this Mac, so nothing is sent out for processing. You pick and download the on-device models next.",
+                "Транскрибування та підсумки виконуються на цьому Mac, тому для обробки нічого не надсилається. Далі ви оберете й завантажите моделі для пристрою.",
+            ),
+            ("Use my own provider", "Використати власного постачальника"),
+            (
+                "Pick a transcription and AI provider in Settings, including ones that process data in the EU.",
+                "Оберіть постачальника транскрибування та ШІ в розділі Налаштування, зокрема й тих, що обробляють дані в ЄС.",
+            ),
+            (
+                "You can change this later in Settings.",
+                "Це можна змінити пізніше в розділі Налаштування.",
             ),
         ],
     ),
@@ -1356,7 +1808,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Open Anarlog", "Buka Anarlog"),
             ("Start a new meeting", "Mulai rapat baru"),
             ("Hide", "Sembunyikan"),
-            ("Quit Completely…", "Keluar Sepenuhnya…"),
             ("Today", "Hari Ini"),
             ("Tomorrow", "Besok"),
             ("Background", "Latar belakang"),
@@ -1381,7 +1832,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Keyboard cancel shortcut is not assigned by your desktop. Use the Cancel button to cancel dictation.",
                 "Pintasan keyboard untuk membatalkan belum ditetapkan oleh desktop Anda. Gunakan tombol Batal untuk membatalkan dikte.",
             ),
-            ("Press ⌘Q again to Quit", "Tekan ⌘Q lagi untuk keluar"),
             ("Local only", "Hanya lokal"),
             ("Removing…", "Menghapus…"),
             ("Backup failed", "Pencadangan gagal"),
@@ -1390,6 +1840,37 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             (
                 "Remove attachment from cloud backup",
                 "Hapus lampiran dari cadangan cloud",
+            ),
+            (
+                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
+                "Mencakup peristiwa penggunaan dan laporan kesalahan yang sudah dibersihkan dari data sensitif. Anda dapat mengubahnya nanti di Pengaturan → Privasi.",
+            ),
+            (
+                "Where should your meetings be processed?",
+                "Di mana rapat Anda akan diproses?",
+            ),
+            (
+                "Pro includes transcription and summaries on Anarlog Cloud, which runs in the United States. Nothing is sent there unless you choose it.",
+                "Pro mencakup transkripsi dan ringkasan di Anarlog Cloud, yang berjalan di Amerika Serikat. Tidak ada yang dikirim ke sana kecuali Anda memilihnya.",
+            ),
+            ("Anarlog Cloud (US)", "Anarlog Cloud (AS)"),
+            (
+                "Audio and transcripts are processed on Anarlog's servers in the US and by its AI providers.",
+                "Audio dan transkrip diproses di server Anarlog di AS dan oleh penyedia AI-nya.",
+            ),
+            ("This device", "Perangkat ini"),
+            (
+                "Transcription and summaries run on this Mac, so nothing is sent out for processing. You pick and download the on-device models next.",
+                "Transkripsi dan ringkasan berjalan di Mac ini, sehingga tidak ada yang dikirim keluar untuk diproses. Selanjutnya Anda memilih dan mengunduh model di perangkat.",
+            ),
+            ("Use my own provider", "Gunakan penyedia saya sendiri"),
+            (
+                "Pick a transcription and AI provider in Settings, including ones that process data in the EU.",
+                "Pilih penyedia transkripsi dan AI di Pengaturan, termasuk yang memproses data di UE.",
+            ),
+            (
+                "You can change this later in Settings.",
+                "Anda dapat mengubahnya nanti di Pengaturan.",
             ),
         ],
     ),
@@ -1432,7 +1913,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Open Anarlog", "เปิด Anarlog"),
             ("Start a new meeting", "เริ่มการประชุมใหม่"),
             ("Hide", "ซ่อน"),
-            ("Quit Completely…", "ออกโดยสมบูรณ์…"),
             ("Today", "วันนี้"),
             ("Tomorrow", "พรุ่งนี้"),
             ("Background", "พื้นหลัง"),
@@ -1457,7 +1937,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Keyboard cancel shortcut is not assigned by your desktop. Use the Cancel button to cancel dictation.",
                 "เดสก์ท็อปของคุณไม่ได้กำหนดปุ่มลัดแป้นพิมพ์สำหรับยกเลิก ใช้ปุ่มยกเลิกเพื่อยกเลิกการเขียนตามคำบอก",
             ),
-            ("Press ⌘Q again to Quit", "กด ⌘Q อีกครั้งเพื่อออก"),
             ("Local only", "ในเครื่องเท่านั้น"),
             ("Removing…", "กำลังลบ…"),
             ("Backup failed", "การสำรองข้อมูลล้มเหลว"),
@@ -1466,6 +1945,37 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             (
                 "Remove attachment from cloud backup",
                 "ลบไฟล์แนบออกจากการสำรองบนคลาวด์",
+            ),
+            (
+                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
+                "รวมเหตุการณ์การใช้งานและรายงานข้อผิดพลาดที่ลบข้อมูลอ่อนไหวแล้ว คุณเปลี่ยนได้ภายหลังที่ การตั้งค่า → ความเป็นส่วนตัว",
+            ),
+            (
+                "Where should your meetings be processed?",
+                "ต้องการให้ประมวลผลการประชุมของคุณที่ไหน",
+            ),
+            (
+                "Pro includes transcription and summaries on Anarlog Cloud, which runs in the United States. Nothing is sent there unless you choose it.",
+                "Pro รวมการถอดเสียงและการสรุปบน Anarlog Cloud ซึ่งทำงานในสหรัฐอเมริกา จะไม่มีการส่งข้อมูลไปที่นั่น เว้นแต่คุณเลือกเอง",
+            ),
+            ("Anarlog Cloud (US)", "Anarlog Cloud (สหรัฐฯ)"),
+            (
+                "Audio and transcripts are processed on Anarlog's servers in the US and by its AI providers.",
+                "เสียงและทรานสคริปต์จะถูกประมวลผลบนเซิร์ฟเวอร์ของ Anarlog ในสหรัฐฯ และโดยผู้ให้บริการ AI ของ Anarlog",
+            ),
+            ("This device", "อุปกรณ์นี้"),
+            (
+                "Transcription and summaries run on this Mac, so nothing is sent out for processing. You pick and download the on-device models next.",
+                "การถอดเสียงและการสรุปทำงานบน Mac เครื่องนี้ จึงไม่มีการส่งข้อมูลออกไปประมวลผล ขั้นต่อไปคุณจะเลือกและดาวน์โหลดโมเดลบนอุปกรณ์",
+            ),
+            ("Use my own provider", "ใช้ผู้ให้บริการของฉันเอง"),
+            (
+                "Pick a transcription and AI provider in Settings, including ones that process data in the EU.",
+                "เลือกผู้ให้บริการถอดเสียงและ AI ใน การตั้งค่า รวมถึงผู้ให้บริการที่ประมวลผลข้อมูลในสหภาพยุโรป",
+            ),
+            (
+                "You can change this later in Settings.",
+                "คุณเปลี่ยนได้ภายหลังใน การตั้งค่า",
             ),
         ],
     ),
@@ -1508,7 +2018,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Open Anarlog", "Anarlog खोलें"),
             ("Start a new meeting", "नई मीटिंग शुरू करें"),
             ("Hide", "छिपाएँ"),
-            ("Quit Completely…", "पूरी तरह बंद करें…"),
             ("Today", "आज"),
             ("Tomorrow", "कल"),
             ("Background", "पृष्ठभूमि"),
@@ -1530,7 +2039,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Keyboard cancel shortcut is not assigned by your desktop. Use the Cancel button to cancel dictation.",
                 "आपके डेस्कटॉप द्वारा कीबोर्ड रद्द शॉर्टकट असाइन नहीं किया गया है। श्रुतलेख रद्द करने के लिए रद्द करें बटन का उपयोग करें।",
             ),
-            ("Press ⌘Q again to Quit", "बंद करने के लिए ⌘Q फिर से दबाएँ"),
             ("Local only", "केवल लोकल"),
             ("Removing…", "हटाया जा रहा है…"),
             ("Backup failed", "बैकअप विफल"),
@@ -1539,6 +2047,37 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             (
                 "Remove attachment from cloud backup",
                 "क्लाउड बैकअप से अटैचमेंट हटाएँ",
+            ),
+            (
+                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
+                "इसमें उपयोग इवेंट और संवेदनशील जानकारी हटाई गई त्रुटि रिपोर्ट शामिल हैं। आप इसे बाद में सेटिंग्स → गोपनीयता में बदल सकते हैं।",
+            ),
+            (
+                "Where should your meetings be processed?",
+                "आप अपनी मीटिंग कहाँ प्रोसेस करवाना चाहते हैं?",
+            ),
+            (
+                "Pro includes transcription and summaries on Anarlog Cloud, which runs in the United States. Nothing is sent there unless you choose it.",
+                "Pro में Anarlog Cloud पर ट्रांसक्रिप्शन और सारांश शामिल हैं, जो संयुक्त राज्य अमेरिका में चलता है। जब तक आप चुनते नहीं, वहाँ कुछ भी नहीं भेजा जाता।",
+            ),
+            ("Anarlog Cloud (US)", "Anarlog Cloud (अमेरिका)"),
+            (
+                "Audio and transcripts are processed on Anarlog's servers in the US and by its AI providers.",
+                "ऑडियो और ट्रांसक्रिप्ट अमेरिका में Anarlog के सर्वर पर और उसके AI प्रदाताओं द्वारा प्रोसेस किए जाते हैं।",
+            ),
+            ("This device", "यह डिवाइस"),
+            (
+                "Transcription and summaries run on this Mac, so nothing is sent out for processing. You pick and download the on-device models next.",
+                "ट्रांसक्रिप्शन और सारांश इस Mac पर चलते हैं, इसलिए प्रोसेसिंग के लिए कुछ भी बाहर नहीं भेजा जाता। इसके बाद आप डिवाइस पर चलने वाले मॉडल चुनेंगे और डाउनलोड करेंगे।",
+            ),
+            ("Use my own provider", "मेरा अपना प्रदाता इस्तेमाल करें"),
+            (
+                "Pick a transcription and AI provider in Settings, including ones that process data in the EU.",
+                "सेटिंग्स में ट्रांसक्रिप्शन और AI प्रदाता चुनें, जिनमें EU में डेटा प्रोसेस करने वाले प्रदाता भी शामिल हैं।",
+            ),
+            (
+                "You can change this later in Settings.",
+                "आप इसे बाद में सेटिंग्स में बदल सकते हैं।",
             ),
         ],
     ),

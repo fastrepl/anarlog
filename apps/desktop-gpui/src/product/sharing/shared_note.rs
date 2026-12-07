@@ -50,7 +50,7 @@ use crate::{
     ui::{
         a11y::Accessible,
         input::{InputEvent, TextInput},
-        theme::{Theme, theme},
+        theme::{Theme, radius, theme},
     },
 };
 
@@ -154,18 +154,45 @@ struct PendingCloseSave {
     draft: SharedNoteDraft,
 }
 
+struct UnsubmittedDraft {
+    generation: u64,
+    close_save: Option<PendingCloseSave>,
+}
+
+/// Explicit draft/save lifecycle for `SharedNoteView`, paired with `ShareEditSlot` in the cloud
+/// coordinator. Only truly unsubmitted or failed edits carry a `PendingCloseSave`, so closing a
+/// view while an already-enqueued save is in flight or awaiting UI polling never re-enqueues it.
+#[derive(Default)]
+enum DraftSaveState {
+    #[default]
+    Clean,
+    Dirty {
+        generation: u64,
+        close_save: Option<PendingCloseSave>,
+    },
+    Saving {
+        submitted_generation: u64,
+        unsubmitted: Option<UnsubmittedDraft>,
+    },
+    Failed {
+        generation: u64,
+        message: SharedString,
+        close_save: Option<PendingCloseSave>,
+    },
+    Conflict {
+        generation: u64,
+        remote: PublishedShareSnapshot,
+    },
+}
+
 struct WebEditState {
     owner_account: Option<Arc<str>>,
     base_revision: u64,
     attachment_ids: Vec<String>,
-    dirty: bool,
-    saving: bool,
-    save_error: Option<SharedString>,
-    conflict: Option<PublishedShareSnapshot>,
+    save_state: DraftSaveState,
     recovered_body: Option<Value>,
     debounce: Option<Task<()>>,
     save_generation: u64,
-    pending_close_save: Option<PendingCloseSave>,
 }
 
 impl Default for WebEditState {
@@ -174,15 +201,135 @@ impl Default for WebEditState {
             owner_account: None,
             base_revision: 1,
             attachment_ids: Vec::new(),
-            dirty: false,
-            saving: false,
-            save_error: None,
-            conflict: None,
+            save_state: DraftSaveState::Clean,
             recovered_body: None,
             debounce: None,
             save_generation: 0,
-            pending_close_save: None,
         }
+    }
+}
+
+impl WebEditState {
+    fn is_dirty(&self) -> bool {
+        !matches!(self.save_state, DraftSaveState::Clean)
+    }
+
+    #[cfg(test)]
+    fn is_saving(&self) -> bool {
+        matches!(self.save_state, DraftSaveState::Saving { .. })
+    }
+
+    fn has_conflict(&self) -> bool {
+        matches!(self.save_state, DraftSaveState::Conflict { .. })
+    }
+
+    fn save_error(&self) -> Option<SharedString> {
+        match &self.save_state {
+            DraftSaveState::Failed { message, .. } => Some(message.clone()),
+            _ => None,
+        }
+    }
+
+    fn has_unsubmitted_draft(&self) -> bool {
+        matches!(
+            self.save_state,
+            DraftSaveState::Dirty { .. }
+                | DraftSaveState::Failed { .. }
+                | DraftSaveState::Saving {
+                    unsubmitted: Some(_),
+                    ..
+                }
+        )
+    }
+
+    fn pending_close_save(&self) -> Option<&PendingCloseSave> {
+        match &self.save_state {
+            DraftSaveState::Dirty { close_save, .. }
+            | DraftSaveState::Failed { close_save, .. } => close_save.as_ref(),
+            DraftSaveState::Saving {
+                unsubmitted: Some(edit),
+                ..
+            } => edit.close_save.as_ref(),
+            DraftSaveState::Clean
+            | DraftSaveState::Saving {
+                unsubmitted: None, ..
+            }
+            | DraftSaveState::Conflict { .. } => None,
+        }
+    }
+
+    fn take_pending_close_save(&mut self) -> Option<PendingCloseSave> {
+        match &mut self.save_state {
+            DraftSaveState::Dirty { close_save, .. }
+            | DraftSaveState::Failed { close_save, .. } => close_save.take(),
+            DraftSaveState::Saving {
+                unsubmitted: Some(edit),
+                ..
+            } => edit.close_save.take(),
+            DraftSaveState::Clean
+            | DraftSaveState::Saving {
+                unsubmitted: None, ..
+            }
+            | DraftSaveState::Conflict { .. } => None,
+        }
+    }
+
+    fn set_close_save(&mut self, pending: PendingCloseSave) {
+        match &mut self.save_state {
+            DraftSaveState::Dirty { close_save, .. }
+            | DraftSaveState::Failed { close_save, .. } => {
+                *close_save = Some(pending);
+            }
+            DraftSaveState::Saving {
+                unsubmitted: Some(edit),
+                ..
+            } => {
+                edit.close_save = Some(pending);
+            }
+            DraftSaveState::Clean
+            | DraftSaveState::Saving {
+                unsubmitted: None, ..
+            }
+            | DraftSaveState::Conflict { .. } => {}
+        }
+    }
+
+    fn clear_close_save(&mut self) {
+        let _ = self.take_pending_close_save();
+    }
+
+    fn update_close_save_base_revision(&mut self, revision: u64) {
+        match &mut self.save_state {
+            DraftSaveState::Dirty {
+                close_save: Some(pending),
+                ..
+            }
+            | DraftSaveState::Failed {
+                close_save: Some(pending),
+                ..
+            }
+            | DraftSaveState::Saving {
+                unsubmitted:
+                    Some(UnsubmittedDraft {
+                        close_save: Some(pending),
+                        ..
+                    }),
+                ..
+            } => {
+                pending.base_revision = revision;
+            }
+            _ => {}
+        }
+    }
+
+    fn take_conflict(&mut self) -> Option<PublishedShareSnapshot> {
+        if matches!(self.save_state, DraftSaveState::Conflict { .. }) {
+            let prev = std::mem::replace(&mut self.save_state, DraftSaveState::Clean);
+            if let DraftSaveState::Conflict { remote, .. } = prev {
+                return Some(remote);
+            }
+        }
+        None
     }
 }
 
@@ -707,61 +854,69 @@ impl SharedNoteView {
         snapshot: SharedNoteSaveSnapshot,
         cx: &mut Context<Self>,
     ) {
-        advance_save_generation_floor(snapshot.latest_generation);
+        let floor = snapshot
+            .latest_generation
+            .max(snapshot.acknowledged_generation);
+        advance_save_generation_floor(floor);
         if let Some(recovery) = snapshot.conflict {
-            let restored_generation = recovery.draft.generation.max(snapshot.latest_generation);
+            let restored_generation = recovery.draft.generation.max(floor);
             advance_save_generation_floor(restored_generation);
             self.web_edit.owner_account = Some(viewer.clone());
-            self.web_edit.dirty = true;
-            self.web_edit.saving = false;
-            self.web_edit.save_error = None;
             self.web_edit.debounce = None;
-            self.web_edit.pending_close_save = None;
             self.web_edit.save_generation = restored_generation;
             self.web_edit.base_revision = recovery.remote.content_revision;
             self.web_edit.attachment_ids = recovery.draft.attachment_ids.clone();
-            self.web_edit.conflict = Some(recovery.remote);
+            self.web_edit.save_state = DraftSaveState::Conflict {
+                generation: restored_generation,
+                remote: recovery.remote,
+            };
             self.set_title_input_silently(recovery.draft.title, cx);
             self.apply_recovered_body(recovery.draft.body, true, cx);
             return;
         }
         if let Some((message, draft)) = snapshot.error {
-            let restored_generation = draft.generation.max(snapshot.latest_generation);
+            let restored_generation = draft.generation.max(floor);
             advance_save_generation_floor(restored_generation);
             self.web_edit.owner_account = Some(viewer.clone());
-            self.web_edit.dirty = true;
-            self.web_edit.saving = false;
-            self.web_edit.save_error = Some(message.into());
-            self.web_edit.conflict = None;
             self.web_edit.save_generation = restored_generation;
             if let Some(rev) = snapshot.latest_revision {
                 self.web_edit.base_revision = self.web_edit.base_revision.max(rev);
             }
             self.web_edit.attachment_ids = draft.attachment_ids.clone();
+            self.web_edit.save_state = DraftSaveState::Failed {
+                generation: restored_generation,
+                message: message.into(),
+                close_save: None,
+            };
             self.set_title_input_silently(draft.title, cx);
             self.apply_recovered_body(draft.body, !self.is_controls_editable(), cx);
             return;
         }
         if let Some(draft) = snapshot.pending_draft {
-            advance_save_generation_floor(draft.generation.max(snapshot.latest_generation));
+            let restored_generation = draft.generation.max(floor);
+            advance_save_generation_floor(restored_generation);
             self.web_edit.owner_account = Some(viewer.clone());
-            self.web_edit.dirty = true;
-            self.web_edit.saving = snapshot.saving;
-            self.web_edit.save_error = None;
-            self.web_edit.conflict = None;
             self.web_edit.save_generation = draft.generation;
             if let Some(rev) = snapshot.latest_revision {
                 self.web_edit.base_revision = self.web_edit.base_revision.max(rev);
             }
             self.web_edit.attachment_ids = draft.attachment_ids.clone();
+            self.web_edit.save_state = if snapshot.saving {
+                DraftSaveState::Saving {
+                    submitted_generation: draft.generation,
+                    unsubmitted: None,
+                }
+            } else {
+                DraftSaveState::Dirty {
+                    generation: draft.generation,
+                    close_save: None,
+                }
+            };
             self.set_title_input_silently(draft.title, cx);
             self.apply_recovered_body(draft.body, !self.is_controls_editable(), cx);
             return;
         }
-        self.web_edit.save_generation = self
-            .web_edit
-            .save_generation
-            .max(snapshot.latest_generation);
+        self.web_edit.save_generation = self.web_edit.save_generation.max(floor);
     }
 
     fn apply_recovered_body(&mut self, body: Value, read_only: bool, cx: &mut Context<Self>) {
@@ -793,9 +948,49 @@ impl SharedNoteView {
 
     fn handle_save_update(&mut self, update: SharedNoteSaveUpdate, cx: &mut Context<Self>) {
         match update {
-            SharedNoteSaveUpdate::Saving => {
-                self.web_edit.saving = true;
-                self.web_edit.save_error = None;
+            SharedNoteSaveUpdate::Saving { generation } => {
+                let prev = std::mem::replace(&mut self.web_edit.save_state, DraftSaveState::Clean);
+                self.web_edit.save_state = match prev {
+                    DraftSaveState::Saving {
+                        submitted_generation,
+                        unsubmitted,
+                    } => DraftSaveState::Saving {
+                        submitted_generation: submitted_generation.max(generation),
+                        unsubmitted,
+                    },
+                    DraftSaveState::Dirty {
+                        generation: dirty_gen,
+                        close_save,
+                    } if dirty_gen > generation => DraftSaveState::Saving {
+                        submitted_generation: generation,
+                        unsubmitted: Some(UnsubmittedDraft {
+                            generation: dirty_gen,
+                            close_save,
+                        }),
+                    },
+                    DraftSaveState::Failed {
+                        generation: failed_gen,
+                        close_save,
+                        ..
+                    } if failed_gen > generation => DraftSaveState::Saving {
+                        submitted_generation: generation,
+                        unsubmitted: Some(UnsubmittedDraft {
+                            generation: failed_gen,
+                            close_save,
+                        }),
+                    },
+                    DraftSaveState::Conflict {
+                        generation: conflict_gen,
+                        remote,
+                    } => DraftSaveState::Conflict {
+                        generation: conflict_gen,
+                        remote,
+                    },
+                    _ => DraftSaveState::Saving {
+                        submitted_generation: generation,
+                        unsubmitted: None,
+                    },
+                };
             }
             SharedNoteSaveUpdate::Saved {
                 snapshot,
@@ -810,8 +1005,6 @@ impl SharedNoteView {
                     .iter()
                     .filter_map(|item| item["id"].as_str().map(str::to_owned))
                     .collect();
-                self.web_edit.save_error = None;
-                self.web_edit.conflict = None;
                 self.editor_revision_loaded = Some(snapshot.content_revision);
                 let matches_current_draft =
                     !has_more_pending && self.web_edit.save_generation == generation;
@@ -843,33 +1036,94 @@ impl SharedNoteView {
                         );
                     });
                 }
+                let mut should_flush_remaining = false;
                 if matches_current_draft {
-                    self.web_edit.dirty = false;
-                    self.web_edit.saving = false;
-                    self.web_edit.pending_close_save = None;
+                    self.web_edit.save_state = DraftSaveState::Clean;
                 } else {
-                    self.web_edit.saving = has_more_pending;
-                    if let Some(pending) = &mut self.web_edit.pending_close_save {
-                        pending.base_revision = snapshot.content_revision;
-                    }
-                    if !has_more_pending && self.web_edit.debounce.is_none() && self.web_edit.dirty
-                    {
-                        self.flush_web_edit(cx);
-                    }
+                    self.web_edit
+                        .update_close_save_base_revision(snapshot.content_revision);
+                    let prev =
+                        std::mem::replace(&mut self.web_edit.save_state, DraftSaveState::Clean);
+                    self.web_edit.save_state = match prev {
+                        DraftSaveState::Saving {
+                            submitted_generation,
+                            unsubmitted,
+                        } => {
+                            if has_more_pending {
+                                DraftSaveState::Saving {
+                                    submitted_generation,
+                                    unsubmitted,
+                                }
+                            } else if let Some(edit) = unsubmitted {
+                                should_flush_remaining = self.web_edit.debounce.is_none();
+                                DraftSaveState::Dirty {
+                                    generation: edit.generation,
+                                    close_save: edit.close_save,
+                                }
+                            } else if generation >= submitted_generation {
+                                DraftSaveState::Clean
+                            } else {
+                                DraftSaveState::Saving {
+                                    submitted_generation,
+                                    unsubmitted: None,
+                                }
+                            }
+                        }
+                        DraftSaveState::Dirty {
+                            generation: dirty_gen,
+                            close_save,
+                        } => {
+                            should_flush_remaining =
+                                !has_more_pending && self.web_edit.debounce.is_none();
+                            DraftSaveState::Dirty {
+                                generation: dirty_gen,
+                                close_save,
+                            }
+                        }
+                        DraftSaveState::Failed {
+                            generation: failed_gen,
+                            close_save,
+                            ..
+                        } => {
+                            should_flush_remaining =
+                                !has_more_pending && self.web_edit.debounce.is_none();
+                            DraftSaveState::Dirty {
+                                generation: failed_gen,
+                                close_save,
+                            }
+                        }
+                        DraftSaveState::Clean | DraftSaveState::Conflict { .. } => {
+                            if has_more_pending {
+                                DraftSaveState::Saving {
+                                    submitted_generation: self.web_edit.save_generation,
+                                    unsubmitted: None,
+                                }
+                            } else {
+                                DraftSaveState::Clean
+                            }
+                        }
+                    };
+                }
+                if should_flush_remaining {
+                    self.flush_web_edit(cx);
                 }
                 self.sync_input_read_only(cx);
             }
             SharedNoteSaveUpdate::Conflict(recovery) => {
-                self.web_edit.saving = false;
-                self.web_edit.conflict = Some(recovery.remote);
-                self.web_edit.save_error = None;
                 self.web_edit.debounce = None;
-                self.web_edit.pending_close_save = None;
+                self.web_edit.save_state = DraftSaveState::Conflict {
+                    generation: recovery.draft.generation.max(self.web_edit.save_generation),
+                    remote: recovery.remote,
+                };
                 self.sync_input_read_only(cx);
             }
-            SharedNoteSaveUpdate::Error { message, .. } => {
-                self.web_edit.saving = false;
-                self.web_edit.save_error = Some(message.into());
+            SharedNoteSaveUpdate::Error { message, draft } => {
+                let generation = draft.generation.max(self.web_edit.save_generation);
+                self.web_edit.save_state = DraftSaveState::Failed {
+                    generation,
+                    message: message.into(),
+                    close_save: None,
+                };
                 self.update_close_flush_snapshot(cx);
             }
         }
@@ -918,8 +1172,7 @@ impl SharedNoteView {
                 .any(|item| item.id == *id && item.local_path.as_ref() == Some(path))
         });
 
-        let has_local_draft_or_conflict =
-            self.web_edit.dirty || self.web_edit.saving || self.web_edit.conflict.is_some();
+        let has_local_draft_or_conflict = self.web_edit.is_dirty();
 
         if !has_local_draft_or_conflict && !stale_body_cache {
             self.web_edit.owner_account = self.viewer.clone();
@@ -941,7 +1194,7 @@ impl SharedNoteView {
             // Permission downgraded while a draft is dirty (or while preserving a newer
             // acknowledged body): stop queued saves without discarding the visible draft.
             self.web_edit.debounce = None;
-            self.web_edit.pending_close_save = None;
+            self.web_edit.clear_close_save();
         }
 
         if !self.preview {
@@ -991,19 +1244,18 @@ impl SharedNoteView {
         // while a local draft is open.
         self.sync_input_read_only(cx);
         self.sync_external_attachment_previews(&attachments, cx);
-        // When edit access returns while a dirty draft is still retained (after a prior viewer
-        // downgrade cancelled timers and close-save state), re-arm the close payload even while an
-        // older save is still in flight (preserving the original CAS base so the coordinator
-        // serializes it behind the in-flight request), and re-arm the debounce when idle.
+        // When edit access returns while an unsubmitted dirty draft is still retained (after a
+        // prior viewer downgrade cancelled timers and close-save state), re-arm the close payload
+        // even while an older save is still in flight (preserving the original CAS base so the
+        // coordinator serializes it behind the in-flight request), and re-arm the debounce when idle.
         if self.is_controls_editable()
-            && self.web_edit.dirty
+            && self.web_edit.has_unsubmitted_draft()
             && self.web_edit.owner_account == self.viewer
         {
-            if self.web_edit.pending_close_save.is_none() {
+            if self.web_edit.pending_close_save().is_none() {
                 self.update_close_flush_snapshot(cx);
             }
-            if !self.web_edit.saving
-                && self.web_edit.save_error.is_none()
+            if matches!(self.web_edit.save_state, DraftSaveState::Dirty { .. })
                 && self.web_edit.debounce.is_none()
             {
                 self.schedule_web_edit_debounce(cx);
@@ -1019,7 +1271,11 @@ impl SharedNoteView {
             && self.editor_editable_loaded != Some(controls_editable)
         {
             editor.update(cx, |editor, cx| {
-                editor.set_read_only(!controls_editable, cx);
+                editor.set_read_only_reason(
+                    crate::editor::EditorReadOnlyReason::SharedReadOnly,
+                    !controls_editable,
+                    cx,
+                );
             });
             self.editor_editable_loaded = Some(controls_editable);
         }
@@ -1050,7 +1306,7 @@ impl SharedNoteView {
     }
 
     fn ensure_editor(&mut self, note: &Note, window: &mut Window, cx: &mut Context<Self>) {
-        let controls_editable = note.is_editable(self.preview) && self.web_edit.conflict.is_none();
+        let controls_editable = note.is_editable(self.preview) && !self.web_edit.has_conflict();
         if self.editor.is_none() {
             let initial_body = self
                 .web_edit
@@ -1089,8 +1345,8 @@ impl SharedNoteView {
                 controller.update(cx, |ctrl, cx| ctrl.attach_editor(&editor, cx));
             }
             if self.is_controls_editable()
-                && self.web_edit.dirty
-                && self.web_edit.pending_close_save.is_none()
+                && self.web_edit.has_unsubmitted_draft()
+                && self.web_edit.pending_close_save().is_none()
                 && self.web_edit.owner_account == self.viewer
             {
                 self.update_close_flush_snapshot(cx);
@@ -1132,7 +1388,7 @@ impl SharedNoteView {
     }
 
     fn is_controls_editable(&self) -> bool {
-        self.is_currently_editable() && self.web_edit.conflict.is_none()
+        self.is_currently_editable() && !self.web_edit.has_conflict()
     }
 
     fn schedule_web_edit_debounce(&mut self, cx: &mut Context<Self>) {
@@ -1156,10 +1412,26 @@ impl SharedNoteView {
         let Some(viewer) = self.viewer.clone() else {
             return;
         };
+        let generation = next_save_generation(self.web_edit.save_generation);
         self.web_edit.owner_account = Some(viewer);
-        self.web_edit.dirty = true;
-        self.web_edit.save_error = None;
-        self.web_edit.save_generation = next_save_generation(self.web_edit.save_generation);
+        self.web_edit.save_generation = generation;
+        let prev = std::mem::replace(&mut self.web_edit.save_state, DraftSaveState::Clean);
+        self.web_edit.save_state = match prev {
+            DraftSaveState::Saving {
+                submitted_generation,
+                ..
+            } => DraftSaveState::Saving {
+                submitted_generation,
+                unsubmitted: Some(UnsubmittedDraft {
+                    generation,
+                    close_save: None,
+                }),
+            },
+            _ => DraftSaveState::Dirty {
+                generation,
+                close_save: None,
+            },
+        };
         self.update_close_flush_snapshot(cx);
         self.schedule_web_edit_debounce(cx);
         cx.notify();
@@ -1181,6 +1453,9 @@ impl SharedNoteView {
     }
 
     fn update_close_flush_snapshot(&mut self, cx: &gpui::App) {
+        if !self.is_controls_editable() || !self.web_edit.has_unsubmitted_draft() {
+            return;
+        }
         let Some(viewer) = self.viewer.as_ref() else {
             return;
         };
@@ -1193,7 +1468,7 @@ impl SharedNoteView {
         let Some(draft) = self.current_draft(cx) else {
             return;
         };
-        self.web_edit.pending_close_save = Some(PendingCloseSave {
+        self.web_edit.set_close_save(PendingCloseSave {
             cloud,
             account_id: viewer.to_string(),
             share_id: self.id.clone(),
@@ -1203,7 +1478,7 @@ impl SharedNoteView {
     }
 
     fn flush_web_edit(&mut self, cx: &mut Context<Self>) {
-        if !self.is_controls_editable() || !self.web_edit.dirty {
+        if !self.is_controls_editable() || !self.web_edit.has_unsubmitted_draft() {
             return;
         }
         let Some(viewer) = self.viewer.clone() else {
@@ -1219,16 +1494,13 @@ impl SharedNoteView {
             return;
         };
         self.ensure_save_subscription(cx);
-        self.web_edit.saving = true;
-        self.web_edit.save_error = None;
         self.web_edit.debounce = None;
-        self.web_edit.pending_close_save = Some(PendingCloseSave {
-            cloud: cloud.clone(),
-            account_id: viewer.to_string(),
-            share_id: self.id.clone(),
-            base_revision: self.web_edit.base_revision,
-            draft: draft.clone(),
-        });
+        // Ownership of this draft generation transfers to `ShareEditSlot`; clear any close-time
+        // payload for it so `Drop` never re-enqueues an already-submitted or already-saved draft.
+        self.web_edit.save_state = DraftSaveState::Saving {
+            submitted_generation: draft.generation,
+            unsubmitted: None,
+        };
         cloud.enqueue_shared_note_save(
             viewer.to_string(),
             self.id.clone(),
@@ -1245,14 +1517,10 @@ impl SharedNoteView {
         ) {
             cloud.clear_shared_note_conflict(viewer, &self.id);
         }
-        if let Some(snapshot) = self.web_edit.conflict.take() {
+        if let Some(snapshot) = self.web_edit.take_conflict() {
             self.record_acknowledged_body_revision(snapshot.content_revision);
-            self.web_edit.dirty = false;
-            self.web_edit.saving = false;
-            self.web_edit.save_error = None;
             self.web_edit.debounce = None;
             self.web_edit.recovered_body = None;
-            self.web_edit.pending_close_save = None;
             self.web_edit.base_revision = snapshot.content_revision;
             self.web_edit.attachment_ids = snapshot
                 .attachments
@@ -1306,10 +1574,8 @@ impl SharedNoteView {
             cx.spawn(async move |this, cx| {
                 if cloud.refresh_shared(share_id, cancel).await.is_ok() {
                     let _ = this.update(cx, |this, cx| {
-                        this.web_edit.dirty = false;
-                        this.web_edit.conflict = None;
+                        this.web_edit.save_state = DraftSaveState::Clean;
                         this.web_edit.recovered_body = None;
-                        this.web_edit.pending_close_save = None;
                         if let Some(viewer) = viewer {
                             this.read_cache(viewer, cx);
                         }
@@ -1537,6 +1803,7 @@ impl SharedNoteView {
                     .flex()
                     .flex_col()
                     .gap_2()
+                    .rounded(radius::LG)
                     .border_1()
                     .border_color(colors.border.opacity(0.6))
                     .child(
@@ -1660,9 +1927,7 @@ impl Drop for SharedNoteView {
             resolver.clear_preview_detached(snapshot.lease_id);
         }
         if !self.preview
-            && self.web_edit.dirty
-            && self.web_edit.conflict.is_none()
-            && let Some(pending) = self.web_edit.pending_close_save.take()
+            && let Some(pending) = self.web_edit.take_pending_close_save()
             && self.viewer.as_deref() == Some(pending.account_id.as_str())
         {
             pending.cloud.enqueue_shared_note_save(
@@ -2309,8 +2574,8 @@ impl Render for SharedNoteView {
                 self.ensure_editor(&note, window, cx);
                 self.ensure_comments_popover(window, cx);
                 let editable = note.is_editable(self.preview);
-                let has_conflict = self.web_edit.conflict.is_some();
-                let show_title_input = editable || has_conflict || self.web_edit.dirty;
+                let has_conflict = self.web_edit.has_conflict();
+                let show_title_input = editable || has_conflict || self.web_edit.is_dirty();
                 let comment_count = self
                     .comments
                     .as_ref()
@@ -2320,17 +2585,18 @@ impl Render for SharedNoteView {
                     .as_ref()
                     .map(|(popover, _)| popover.clone());
                 let comments_open = self.comments_open;
-                let save_error = self.web_edit.save_error.clone();
+                let save_error = self.web_edit.save_error();
                 let save_status = if !editable && !has_conflict {
                     None
-                } else if has_conflict {
-                    Some("Conflict")
-                } else if self.web_edit.saving {
-                    Some("Saving…")
-                } else if self.web_edit.dirty {
-                    Some("Unsaved")
                 } else {
-                    Some(i18n::t("Saved", cx))
+                    match &self.web_edit.save_state {
+                        DraftSaveState::Conflict { .. } => Some("Conflict"),
+                        DraftSaveState::Saving { .. } => Some("Saving…"),
+                        DraftSaveState::Dirty { .. } | DraftSaveState::Failed { .. } => {
+                            Some("Unsaved")
+                        }
+                        DraftSaveState::Clean => Some(i18n::t("Saved", cx)),
+                    }
                 };
                 let editor = self.editor.clone();
                 let show_attachments = !note.attachments.is_empty();
@@ -2397,10 +2663,11 @@ impl Render for SharedNoteView {
                                                     .a11y_button("Comments")
                                                     .aria_expanded(comments_open)
                                                     .h(px(28.))
-                                                    .px_2()
+                                                    .px(px(10.))
                                                     .flex()
                                                     .items_center()
                                                     .gap(px(4.))
+                                                    .rounded(radius::FULL)
                                                     .cursor_pointer()
                                                     .text_xs()
                                                     .text_color(if comments_open {
@@ -2535,6 +2802,7 @@ fn skeleton(colors: Theme) -> Div {
         div()
             .h(px(height))
             .w(gpui::relative(width))
+            .rounded(radius::SM)
             .bg(colors.muted.opacity(opacity))
     };
     div()
@@ -3171,17 +3439,20 @@ mod tests {
 
         // Reload latest when remote `web_editable == true` restores editability.
         view.update(cx, |v, cx| {
-            v.web_edit.conflict = Some(PublishedShareSnapshot {
-                share_id: share_id.into(),
-                schema_version: 1,
-                content_revision: 6,
-                title: "Remote Editable Title".into(),
-                body: test_doc("Remote editable body"),
-                attachments: vec![],
-                web_editable: true,
-                access_version: 1,
-                published_at: "2026-07-21T12:05:00Z".into(),
-            });
+            v.web_edit.save_state = DraftSaveState::Conflict {
+                generation: v.web_edit.save_generation,
+                remote: PublishedShareSnapshot {
+                    share_id: share_id.into(),
+                    schema_version: 1,
+                    content_revision: 6,
+                    title: "Remote Editable Title".into(),
+                    body: test_doc("Remote editable body"),
+                    attachments: vec![],
+                    web_editable: true,
+                    access_version: 1,
+                    published_at: "2026-07-21T12:05:00Z".into(),
+                },
+            };
             v.reload_from_conflict(cx);
         });
         view.read_with(cx, |v, cx| {
@@ -3236,7 +3507,7 @@ mod tests {
             });
             v.mark_local_edit(cx);
         });
-        assert!(view.read_with(cx, |v, _| v.web_edit.dirty));
+        assert!(view.read_with(cx, |v, _| v.web_edit.is_dirty()));
 
         // Cache sync downgrades role from editor to viewer while the draft is still dirty.
         seed_cached_share(
@@ -3328,7 +3599,7 @@ mod tests {
                 .update(cx, |input, cx| input.set_text("Secret A Draft".into(), cx));
             v.mark_local_edit(cx);
         });
-        assert!(view.read_with(cx, |v, _| v.web_edit.dirty));
+        assert!(view.read_with(cx, |v, _| v.web_edit.is_dirty()));
 
         // Switch active account to Account B while SharedNoteView remains mounted.
         cx.update(|_, cx| set_account(cx, account_b));
@@ -3341,7 +3612,7 @@ mod tests {
         });
 
         view.read_with(cx, |v, cx| {
-            assert!(!v.web_edit.dirty);
+            assert!(!v.web_edit.is_dirty());
             assert_eq!(v.title_input.read(cx).buffer.text, "Account B Note");
             let body_json = v
                 .editor
@@ -3631,8 +3902,8 @@ mod tests {
                 v.title_input
                     .update(cx, |input, cx| input.set_text("Lost? No!".into(), cx));
                 v.mark_local_edit(cx);
-                assert!(v.web_edit.pending_close_save.is_some());
-                assert!(!v.web_edit.saving);
+                assert!(v.web_edit.pending_close_save().is_some());
+                assert!(!v.web_edit.is_saving());
             });
             h.child = None;
             cx.notify();
@@ -3670,7 +3941,7 @@ mod tests {
         });
         host.read_with(cx, |h, cx| {
             let v = h.child.as_ref().unwrap().read(cx);
-            assert!(v.web_edit.conflict.is_some());
+            assert!(v.web_edit.has_conflict());
             assert_eq!(v.title_input.read(cx).buffer.text, "Lost? No!");
             assert!(v.editor.as_ref().unwrap().read(cx).is_read_only());
         });
@@ -3858,13 +4129,12 @@ mod tests {
         host.read_with(cx, |h, cx| {
             let v = h.child.as_ref().unwrap().read(cx);
             assert!(
-                v.web_edit.dirty,
+                v.web_edit.is_dirty(),
                 "newer edit in reopened view must stay dirty after earlier save ack"
             );
             let pending = v
                 .web_edit
-                .pending_close_save
-                .as_ref()
+                .pending_close_save()
                 .expect("pending_close_save must be retained for newer edit");
             assert_eq!(pending.draft.title, "Final");
             assert_eq!(pending.base_revision, 5);
@@ -3976,9 +4246,9 @@ mod tests {
         });
         host.read_with(cx, |h, cx| {
             let v = h.child.as_ref().unwrap().read(cx);
-            assert!(v.web_edit.dirty);
+            assert!(v.web_edit.is_dirty());
             assert!(v.web_edit.debounce.is_none());
-            assert!(v.web_edit.pending_close_save.is_none());
+            assert!(v.web_edit.pending_close_save().is_none());
         });
 
         // 1. Regain editor access at the SAME revision (rev 2): debounce & close-save must
@@ -4030,8 +4300,7 @@ mod tests {
             );
             let pending = v
                 .web_edit
-                .pending_close_save
-                .as_ref()
+                .pending_close_save()
                 .expect("pending_close_save must be restored when edit access returns");
             assert_eq!(pending.base_revision, 2);
             assert_eq!(pending.draft.title, "Retained Draft");
@@ -4142,7 +4411,7 @@ mod tests {
         host.read_with(cx, |h, cx| {
             let v = h.child.as_ref().unwrap().read(cx);
             assert!(v.web_edit.debounce.is_some());
-            let pending = v.web_edit.pending_close_save.as_ref().unwrap();
+            let pending = v.web_edit.pending_close_save().unwrap();
             assert_eq!(pending.base_revision, 3);
             assert_eq!(pending.draft.title, "Second Draft");
         });
@@ -4370,10 +4639,10 @@ mod tests {
         });
         host.read_with(cx, |h, cx| {
             let v = h.child.as_ref().unwrap().read(cx);
-            assert!(v.web_edit.saving);
-            assert!(v.web_edit.dirty);
+            assert!(v.web_edit.is_saving());
+            assert!(v.web_edit.is_dirty());
             assert!(v.web_edit.debounce.is_none());
-            assert!(v.web_edit.pending_close_save.is_none());
+            assert!(v.web_edit.pending_close_save().is_none());
         });
 
         // Regain editor access while Draft A is STILL in flight: pending_close_save must be
@@ -4397,8 +4666,8 @@ mod tests {
         });
         host.read_with(cx, |h, cx| {
             let v = h.child.as_ref().unwrap().read(cx);
-            assert!(v.web_edit.saving);
-            let pending = v.web_edit.pending_close_save.as_ref().expect(
+            assert!(v.web_edit.is_saving());
+            let pending = v.web_edit.pending_close_save().expect(
                 "pending_close_save must be restored even while an older save is in flight",
             );
             assert_eq!(pending.base_revision, 2);
@@ -5245,8 +5514,8 @@ mod tests {
         });
         settle_view(cx, |cx| {
             view.read_with(cx, |v, _| {
-                !v.web_edit.dirty
-                    && !v.web_edit.saving
+                !v.web_edit.is_dirty()
+                    && !v.web_edit.is_saving()
                     && v.web_edit.base_revision == 2
                     && v.editor_revision_loaded == Some(2)
             })
@@ -5315,7 +5584,7 @@ mod tests {
         });
         settle_view(cx, |cx| {
             view.read_with(cx, |v, _| {
-                !v.web_edit.dirty && !v.web_edit.saving && v.web_edit.base_revision == 3
+                !v.web_edit.is_dirty() && !v.web_edit.is_saving() && v.web_edit.base_revision == 3
             })
         });
         drop(save_rev3_mock);
@@ -5360,6 +5629,169 @@ mod tests {
         });
 
         drop(view);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn dropping_view_after_save_completes_before_ui_poll_does_not_reenqueue_stale_draft(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use wiremock::{
+            Mock, MockServer, ResponseTemplate,
+            matchers::{body_partial_json, method, path},
+        };
+
+        const ACCOUNT: &str = "180dc97e-633a-4766-9184-799f89db530b";
+        const SHARE: &str = "73d1e15a-9117-4260-8c78-5081a0c5012e";
+
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let server = rt.block_on(MockServer::start());
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("zombie_drop_save.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let cloud = setup_cloud_fixture(&runtime, &server, ACCOUNT);
+
+        seed_cached_share(
+            &runtime,
+            ACCOUNT,
+            SHARE,
+            1,
+            "Initial",
+            &test_doc("Initial body"),
+            ("editor", true),
+        );
+        cx.update(|cx| {
+            set_account(cx, ACCOUNT);
+            cx.set_global(SharingCloud(cloud.clone()));
+        });
+
+        let save_once_mock = rt.block_on(
+            Mock::given(method("PUT"))
+                .and(path(format!("/sync/shares/{SHARE}/web-edit")))
+                .and(body_partial_json(json!({
+                    "baseRevision": 1,
+                    "title": "Saved Draft A"
+                })))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "shareId": SHARE,
+                    "schemaVersion": 1,
+                    "contentRevision": 2,
+                    "title": "Saved Draft A",
+                    "body": test_doc("Initial body"),
+                    "attachments": [],
+                    "webEditable": true,
+                    "accessVersion": 1,
+                    "publishedAt": "2026-07-21T12:00:00Z"
+                })))
+                .expect(1)
+                .mount_as_scoped(&server),
+        );
+        // Any zombie second PUT rebased onto rev 2 must never fire.
+        let forbid_zombie_put = rt.block_on(
+            Mock::given(method("PUT"))
+                .and(path(format!("/sync/shares/{SHARE}/web-edit")))
+                .and(body_partial_json(json!({
+                    "baseRevision": 2
+                })))
+                .respond_with(ResponseTemplate::new(409).set_body_json(json!({
+                    "code": "snapshot_conflict",
+                    "snapshot": {
+                        "shareId": SHARE,
+                        "schemaVersion": 1,
+                        "contentRevision": 3,
+                        "title": "Remote Rev 3",
+                        "body": test_doc("Remote rev 3 body"),
+                        "attachments": [],
+                        "webEditable": true,
+                        "accessVersion": 1,
+                        "publishedAt": "2026-07-21T12:01:00Z"
+                    }
+                })))
+                .expect(0)
+                .mount_as_scoped(&server),
+        );
+
+        let rt_handle = runtime.clone();
+        let (host, cx) = cx.add_window_view(|_, cx| CloseableSharedNoteHost {
+            child: Some(cx.new(|cx| SharedNoteView::new(rt_handle, SHARE.into(), false, cx))),
+        });
+        settle_view(cx, |cx| {
+            host.read_with(cx, |h, cx| {
+                h.child.as_ref().is_some_and(|v| {
+                    let v = v.read(cx);
+                    matches!(v.state, State::Ready(_)) && v.editor.is_some()
+                })
+            })
+        });
+
+        let mut saved_gen = 0u64;
+        host.update(cx, |h, cx| {
+            h.child.as_ref().unwrap().update(cx, |v, cx| {
+                v.title_input
+                    .update(cx, |input, cx| input.set_text("Saved Draft A".into(), cx));
+                v.mark_local_edit(cx);
+                saved_gen = v.web_edit.save_generation;
+                v.flush_web_edit(cx);
+                assert!(v.web_edit.is_saving());
+                assert!(
+                    v.web_edit.pending_close_save().is_none(),
+                    "submitted draft must not keep a duplicate pending close save"
+                );
+            });
+        });
+
+        // Wait for the background coordinator to finish rev 1 -> rev 2 WITHOUT polling GPUI's
+        // `save_updates_task`, then drop the view immediately.
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        loop {
+            let snap = cloud.shared_note_save_snapshot(ACCOUNT, SHARE);
+            if !snap.saving && snap.latest_revision == Some(2) {
+                assert_eq!(snap.acknowledged_generation, saved_gen);
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "initial save did not commit rev 2"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        host.update(cx, |h, cx| {
+            h.child = None;
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+
+        // Even a direct late enqueue of the already-acknowledged generation must be ignored.
+        cloud.enqueue_shared_note_save(
+            ACCOUNT.into(),
+            SHARE.into(),
+            1,
+            SharedNoteDraft {
+                title: "Saved Draft A".into(),
+                body: test_doc("Initial body"),
+                attachment_ids: vec![],
+                editor_revision: Some(1),
+                generation: saved_gen,
+            },
+        );
+        std::thread::sleep(Duration::from_millis(80));
+
+        let final_snap = cloud.shared_note_save_snapshot(ACCOUNT, SHARE);
+        assert!(!final_snap.saving);
+        assert_eq!(final_snap.latest_revision, Some(2));
+        assert!(final_snap.conflict.is_none());
+
+        drop(forbid_zombie_put);
+        drop(save_once_mock);
+        drop(host);
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 }

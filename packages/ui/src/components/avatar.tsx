@@ -1,5 +1,4 @@
-import { generatePath } from "@lisse/core";
-import { useMemo, useState, type CSSProperties } from "react";
+import { useState, type CSSProperties } from "react";
 
 import { useMountEffect } from "@anlg/ui/hooks/use-mount-effect";
 import {
@@ -11,7 +10,6 @@ import {
   type AvatarRecipe,
   type AvatarRenderStyle,
 } from "@anlg/ui/lib/avatar";
-import { controlSquircle } from "@anlg/ui/lib/squircle";
 
 export type { AvatarRenderStyle } from "@anlg/ui/lib/avatar";
 
@@ -77,11 +75,6 @@ function AvatarImage({
   );
   const [imageFailed, setImageFailed] = useState(false);
   const dimension = Math.max(1, size);
-  // Fixed-size avatars need no DOM measurements or per-avatar SVG effects.
-  const outline = useMemo(
-    () => generatePath(dimension, dimension, controlSquircle),
-    [dimension],
-  );
   const containerStyle = {
     width: dimension,
     height: dimension,
@@ -125,10 +118,12 @@ function AvatarImage({
   return (
     <span aria-hidden="true" className={className} style={containerStyle}>
       <span
+        className="rounded-full"
         style={{
           position: "absolute",
           inset: 0,
-          clipPath: `path('${outline}')`,
+          overflow: "hidden",
+          borderRadius: "9999px",
           background: avatarFallbackGradient(recipe.seed),
         }}
       >
@@ -152,19 +147,17 @@ function AvatarImage({
             {avatarInitials(label)}
           </span>
         )}
-        <svg
-          width={dimension}
-          height={dimension}
+        <span
           aria-hidden="true"
-          style={{ position: "absolute", inset: 0, pointerEvents: "none" }}
-        >
-          <path
-            d={outline}
-            fill="none"
-            stroke="rgb(0 0 0 / 0.1)"
-            strokeWidth={2}
-          />
-        </svg>
+          className="rounded-full"
+          style={{
+            position: "absolute",
+            inset: 0,
+            borderRadius: "9999px",
+            boxShadow: "inset 0 0 0 1px rgb(0 0 0 / 0.1)",
+            pointerEvents: "none",
+          }}
+        />
       </span>
     </span>
   );

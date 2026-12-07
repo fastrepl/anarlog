@@ -7,12 +7,12 @@ use axum::Router;
 
 pub(super) use ai::router as ai;
 #[cfg(test)]
-pub(super) use ai::{build_ai_routes, llm_rate_limit_builder};
+pub(super) use ai::{build_ai_routes, llm_rate_limit_builder, track_event_stream_session};
 pub(super) use billing::router as billing;
 pub(super) use core::router as core;
-#[cfg(test)]
-pub(super) use sync::build_sync_routes;
 pub(super) use sync::router as sync;
+#[cfg(test)]
+pub(super) use sync::{SyncLiveSessionGate, build_sync_routes};
 
 fn subscription_aliases(router: Router) -> Router {
     Router::new()

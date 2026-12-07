@@ -11,6 +11,7 @@ use uuid::Uuid;
 use super::failure;
 
 const WELCOME_ID: &str = "anarlog-onboarding-demo-v1";
+const SPEAKER_ONLY_IMPORTED_HUMANS_KEY: &str = "speaker_only_imported_humans";
 const WELCOME: &str = "Welcome to Anarlog 👋\n\nThis note is a quick way to see how Anarlog works.\n\nClick **Join & record** in the top-right corner. It will open a private, prerecorded demo meeting, so you don't have to worry about your camera or microphone. Anarlog will save the audio. To create a transcript and notes, choose a provider in **Settings → Transcription**; if one is not ready, Anarlog will show you a setup shortcut.\n\nWhen the video ends, Anarlog will stop listening. If transcription and intelligence are configured, it will start creating your summary automatically.";
 
 pub async fn complete_onboarding(runtime: &RuntimeHandle) -> Result<SessionId> {
@@ -70,6 +71,8 @@ pub struct CanonicalMeeting {
     pub participants: Vec<Value>,
     #[serde(default)]
     pub humans: Vec<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub self_human_id: Option<String>,
 }
 
 impl CanonicalMeeting {
@@ -80,7 +83,7 @@ impl CanonicalMeeting {
 
 pub async fn snapshot(runtime: &RuntimeHandle, id: SessionId) -> Result<CanonicalMeeting> {
     runtime.submit(move |services| async move {
-        let session = services.executor.execute(
+        let mut session = services.executor.execute(
             "SELECT * FROM sessions WHERE id=? AND deleted_at IS NULL".into(), vec![json!(id)]
         ).await.map_err(failure)?.into_iter().next().ok_or(ServiceError::Conflict)?;
         let documents = services.executor.execute(
@@ -90,8 +93,76 @@ pub async fn snapshot(runtime: &RuntimeHandle, id: SessionId) -> Result<Canonica
             "SELECT * FROM transcripts WHERE session_id=? AND deleted_at IS NULL ORDER BY started_at_ms,id".into(), vec![json!(id)]
         ).await.map_err(failure)?;
         let participants = services.executor.execute("SELECT * FROM session_participants WHERE session_id=? AND deleted_at IS NULL ORDER BY created_at,id".into(),vec![json!(id)]).await.map_err(failure)?;
-        let humans = services.executor.execute("SELECT * FROM humans WHERE id IN (SELECT human_id FROM session_participants WHERE session_id=?) ORDER BY id".into(),vec![json!(id)]).await.map_err(failure)?;
-        Ok(CanonicalMeeting { version: 1, session, documents, transcripts, participants, humans })
+        let has_local_transcript = transcripts.iter().any(|transcript| {
+            !crate::meeting::speaker::is_imported_source(transcript["source"].as_str())
+                && crate::meeting::speaker::parse_metadata_self_override(
+                    transcript["metadata_json"].as_str(),
+                ) == crate::meeting::speaker::TranscriptSelfOverride::Inherit
+        });
+        let self_human_id = if has_local_transcript {
+            crate::meeting::speaker::load_self_identity(&services)
+                .await?
+                .human_id
+        } else {
+            let mut transcript_self_overrides = transcripts
+                .iter()
+                .filter(|transcript| {
+                    !crate::meeting::speaker::is_imported_source(transcript["source"].as_str())
+                })
+                .map(|transcript| {
+                    crate::meeting::speaker::parse_metadata_self_override(
+                        transcript["metadata_json"].as_str(),
+                    )
+                });
+            match transcript_self_overrides.next() {
+                Some(crate::meeting::speaker::TranscriptSelfOverride::Human(first))
+                    if transcript_self_overrides.all(|other| {
+                        matches!(
+                            other,
+                            crate::meeting::speaker::TranscriptSelfOverride::Human(ref id)
+                                if id == &first
+                        )
+                    }) =>
+                {
+                    crate::meeting::speaker::load_human_identity(&services, first)
+                        .await?
+                        .human_id
+                }
+                _ => None,
+            }
+        };
+        if let Some(cleaned_metadata) =
+            crate::meeting::speaker::without_metadata_self_human_id(
+                session["metadata_json"].as_str(),
+            )?
+            && let Some(obj) = session.as_object_mut()
+        {
+            obj.insert("metadata_json".into(), json!(cleaned_metadata));
+        }
+        let humans = services.executor.execute(
+            "SELECT * FROM humans WHERE deleted_at IS NULL AND (
+                id IN (SELECT human_id FROM session_participants WHERE session_id=? AND deleted_at IS NULL)
+                OR (? IS NOT NULL AND id = ?)
+                OR EXISTS (
+                    SELECT 1 FROM transcripts t
+                    WHERE t.session_id = ? AND t.deleted_at IS NULL
+                      AND json_valid(t.metadata_json)
+                      AND json_extract(t.metadata_json, '$.self_human_id') = humans.id
+                )
+                OR EXISTS (
+                    SELECT 1 FROM transcripts t, json_each(t.speaker_hints_json) j
+                    WHERE t.session_id = ? AND t.deleted_at IS NULL
+                      AND json_valid(j.value)
+                      AND CASE
+                          WHEN json_type(j.value, '$.value') = 'text' AND json_valid(json_extract(j.value, '$.value'))
+                              THEN json_extract(json_extract(j.value, '$.value'), '$.human_id')
+                          ELSE json_extract(j.value, '$.value.human_id')
+                      END = humans.id
+                )
+            ) ORDER BY id".into(),
+            vec![json!(id), json!(self_human_id), json!(self_human_id), json!(id), json!(id)],
+        ).await.map_err(failure)?;
+        Ok(CanonicalMeeting { version: 1, session, documents, transcripts, participants, humans, self_human_id })
     })?.receive().await
 }
 
@@ -166,9 +237,17 @@ pub async fn import_meetings(
     runtime
         .submit(move |services| async move {
             let library = Library::current(&services).await?;
+            let mut tracked_speaker_only = load_tracked_speaker_only_humans(&services).await?;
             let mut statements = Vec::new();
             let mut ids = Vec::new();
-            let mut humans = std::collections::BTreeMap::new();
+            // Speaker-only references (not listed in `session_participants`) reuse an active
+            // destination or batch contact by ID without overwriting it or raising a conflict when
+            // the contact was edited between exports. Untouched speaker-only rows inserted by an
+            // earlier import remain tracked so a later participant import can upgrade them when
+            // strictly newer, keep them when the participant export is older, or conflict when the
+            // revision order is ambiguous.
+            let mut humans: std::collections::BTreeMap<String, ImportedHuman> =
+                std::collections::BTreeMap::new();
             for meeting in meetings {
                 if cancel.is_cancelled() {
                     return Err(ServiceError::Cancelled);
@@ -181,9 +260,28 @@ pub async fn import_meetings(
                     .filter(|id| !id.is_empty())
                     .ok_or_else(|| failure("Missing session id"))?
                     .to_owned();
-                statements.push(
-                    insert_row(&services, "sessions", meeting.session, Some(&library)).await?,
-                );
+                let mut session_row = meeting.session;
+                let imported_self_id = meeting
+                    .self_human_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|id| !id.is_empty())
+                    .map(str::to_owned)
+                    .or_else(|| {
+                        crate::meeting::speaker::parse_metadata_self_human_id(
+                            session_row["metadata_json"].as_str(),
+                        )
+                    });
+                if let Some(cleaned_metadata) =
+                    crate::meeting::speaker::without_metadata_self_human_id(
+                        session_row["metadata_json"].as_str(),
+                    )?
+                    && let Some(obj) = session_row.as_object_mut()
+                {
+                    obj.insert("metadata_json".into(), json!(cleaned_metadata));
+                }
+                statements
+                    .push(insert_row(&services, "sessions", session_row, Some(&library)).await?);
                 for doc in meeting.documents {
                     if doc["session_id"].as_str() != Some(&id) {
                         return Err(failure("Mismatched document session"));
@@ -203,17 +301,38 @@ pub async fn import_meetings(
                         insert_row(&services, "session_documents", doc, Some(&library)).await?,
                     );
                 }
-                for transcript in meeting.transcripts {
+                for mut transcript in meeting.transcripts {
                     if transcript["session_id"].as_str() != Some(&id) {
                         return Err(failure("Mismatched transcript session"));
+                    }
+                    if !crate::meeting::speaker::is_imported_source(transcript["source"].as_str())
+                        && crate::meeting::speaker::parse_metadata_self_override(
+                            transcript["metadata_json"].as_str(),
+                        ) == crate::meeting::speaker::TranscriptSelfOverride::Inherit
+                    {
+                        let updated_metadata =
+                            crate::meeting::speaker::with_metadata_self_human_id(
+                                transcript["metadata_json"].as_str(),
+                                imported_self_id.as_deref(),
+                            )?;
+                        if let Some(obj) = transcript.as_object_mut() {
+                            obj.insert("metadata_json".into(), json!(updated_metadata));
+                        }
                     }
                     statements.push(
                         insert_row(&services, "transcripts", transcript, Some(&library)).await?,
                     );
                 }
+                let mut participant_human_ids = std::collections::HashSet::new();
                 for participant in meeting.participants {
                     if participant["session_id"].as_str() != Some(&id) {
                         return Err(failure("Mismatched participant session"));
+                    }
+                    if let Some(human_id) = participant["human_id"]
+                        .as_str()
+                        .filter(|human_id| !human_id.is_empty())
+                    {
+                        participant_human_ids.insert(human_id.to_owned());
                     }
                     statements.push(
                         insert_row(
@@ -230,9 +349,42 @@ pub async fn import_meetings(
                         .as_str()
                         .ok_or_else(|| failure("Human lacks id"))?
                         .to_owned();
-                    if let Some(previous) = humans.insert(id.clone(), human.clone()) {
-                        if previous != human {
-                            return Err(ServiceError::Conflict);
+                    let strict = participant_human_ids.contains(&id);
+                    if let Some(entry) = humans.get_mut(&id) {
+                        if strict {
+                            if entry.strict {
+                                if entry.row != human {
+                                    return Err(ServiceError::Conflict);
+                                }
+                            } else if entry.write == HumanWrite::Insert {
+                                if matches!(
+                                    resolve_speaker_only_upgrade(&entry.row, &human)?,
+                                    SpeakerOnlyUpgrade::ReplaceWithIncoming
+                                ) {
+                                    entry.row = human;
+                                }
+                                entry.strict = true;
+                            } else if entry.upgradeable_existing {
+                                if matches!(
+                                    resolve_speaker_only_upgrade(&entry.row, &human)?,
+                                    SpeakerOnlyUpgrade::ReplaceWithIncoming
+                                ) {
+                                    entry.row = human;
+                                    entry.write = HumanWrite::Update;
+                                }
+                                entry.strict = true;
+                                entry.upgradeable_existing = false;
+                            } else {
+                                if entry.row != human {
+                                    return Err(ServiceError::Conflict);
+                                }
+                                entry.strict = true;
+                            }
+                        } else if entry.write == HumanWrite::Insert
+                            && !entry.strict
+                            && is_newer_speaker_only_revision(&human, &entry.row)
+                        {
+                            entry.row = human;
                         }
                         continue;
                     }
@@ -241,15 +393,113 @@ pub async fn import_meetings(
                         .execute("SELECT * FROM humans WHERE id=?".into(), vec![json!(id)])
                         .await
                         .map_err(failure)?;
-                    if let Some(existing) = existing.first() {
-                        if existing != &human {
+                    if let Some(existing) = existing.into_iter().next() {
+                        if !existing["deleted_at"].is_null() {
                             return Err(ServiceError::Conflict);
                         }
+                        let is_untouched_speaker_only = tracked_speaker_only
+                            .get(&id)
+                            .is_some_and(|recorded| recorded == &existing);
+                        if strict {
+                            if existing == human {
+                                humans.insert(
+                                    id,
+                                    ImportedHuman {
+                                        row: existing,
+                                        strict: true,
+                                        write: HumanWrite::Reuse,
+                                        upgradeable_existing: false,
+                                    },
+                                );
+                            } else if is_untouched_speaker_only {
+                                let (row, write) =
+                                    match resolve_speaker_only_upgrade(&existing, &human)? {
+                                        SpeakerOnlyUpgrade::ReplaceWithIncoming => {
+                                            (human, HumanWrite::Update)
+                                        }
+                                        SpeakerOnlyUpgrade::KeepCurrent => {
+                                            (existing, HumanWrite::Reuse)
+                                        }
+                                    };
+                                humans.insert(
+                                    id,
+                                    ImportedHuman {
+                                        row,
+                                        strict: true,
+                                        write,
+                                        upgradeable_existing: false,
+                                    },
+                                );
+                            } else {
+                                return Err(ServiceError::Conflict);
+                            }
+                        } else {
+                            humans.insert(
+                                id,
+                                ImportedHuman {
+                                    row: existing,
+                                    strict: false,
+                                    write: HumanWrite::Reuse,
+                                    upgradeable_existing: is_untouched_speaker_only,
+                                },
+                            );
+                        }
                     } else {
-                        statements.push(insert_row(&services, "humans", human, None).await?);
+                        humans.insert(
+                            id,
+                            ImportedHuman {
+                                row: human,
+                                strict,
+                                write: HumanWrite::Insert,
+                                upgradeable_existing: false,
+                            },
+                        );
                     }
                 }
                 ids.push(SessionId(id.into()));
+            }
+            let needs_human_columns = humans.values().any(|entry| {
+                entry.write == HumanWrite::Update
+                    || (entry.write == HumanWrite::Insert && !entry.strict)
+            });
+            let human_columns = if needs_human_columns {
+                table_columns(&services, "humans").await?
+            } else {
+                Vec::new()
+            };
+            let mut new_speaker_only_ids = Vec::new();
+            let mut tracked_dirty = false;
+            for (id, entry) in humans {
+                match entry.write {
+                    HumanWrite::Insert => {
+                        statements.push(insert_row(&services, "humans", entry.row, None).await?);
+                        if entry.strict {
+                            tracked_dirty |= tracked_speaker_only.remove(&id).is_some();
+                        } else {
+                            tracked_speaker_only.remove(&id);
+                            new_speaker_only_ids.push(id);
+                            tracked_dirty = true;
+                        }
+                    }
+                    HumanWrite::Update => {
+                        if let Some(stmt) = update_human_statement(&human_columns, &entry.row)? {
+                            statements.push(stmt);
+                        }
+                        tracked_dirty |= tracked_speaker_only.remove(&id).is_some();
+                    }
+                    HumanWrite::Reuse => {
+                        if entry.strict || !entry.upgradeable_existing {
+                            tracked_dirty |= tracked_speaker_only.remove(&id).is_some();
+                        }
+                    }
+                }
+            }
+            if tracked_dirty {
+                statements.push(tracked_speaker_only_statement(
+                    &human_columns,
+                    &tracked_speaker_only,
+                    &new_speaker_only_ids,
+                )?);
             }
             if statements.len() > 20_000 {
                 return Err(failure("Import exceeds transaction limit"));
@@ -266,6 +516,197 @@ pub async fn import_meetings(
         })?
         .receive()
         .await
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HumanWrite {
+    Reuse,
+    Insert,
+    Update,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SpeakerOnlyUpgrade {
+    KeepCurrent,
+    ReplaceWithIncoming,
+}
+
+struct ImportedHuman {
+    row: Value,
+    strict: bool,
+    write: HumanWrite,
+    upgradeable_existing: bool,
+}
+
+fn parse_human_updated_at(row: &Value) -> Option<chrono::DateTime<chrono::Utc>> {
+    let raw = row.get("updated_at")?.as_str()?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    chrono::DateTime::parse_from_rfc3339(raw)
+        .map(|dt| dt.with_timezone(&chrono::Utc))
+        .ok()
+}
+
+fn compare_human_revision(incoming: &Value, current: &Value) -> Option<std::cmp::Ordering> {
+    Some(parse_human_updated_at(incoming)?.cmp(&parse_human_updated_at(current)?))
+}
+
+fn is_newer_speaker_only_revision(incoming: &Value, current: &Value) -> bool {
+    if incoming.get("deleted_at").is_some_and(|v| !v.is_null()) {
+        return false;
+    }
+    match (
+        parse_human_updated_at(incoming),
+        parse_human_updated_at(current),
+    ) {
+        (Some(incoming_ts), Some(current_ts)) => incoming_ts > current_ts,
+        (Some(_), None) => true,
+        _ => false,
+    }
+}
+
+fn resolve_speaker_only_upgrade(current: &Value, incoming: &Value) -> Result<SpeakerOnlyUpgrade> {
+    if current == incoming {
+        return Ok(SpeakerOnlyUpgrade::KeepCurrent);
+    }
+    if current.get("deleted_at").is_some_and(|v| !v.is_null())
+        || incoming.get("deleted_at").is_some_and(|v| !v.is_null())
+    {
+        return Err(ServiceError::Conflict);
+    }
+    match compare_human_revision(incoming, current) {
+        Some(std::cmp::Ordering::Greater) => Ok(SpeakerOnlyUpgrade::ReplaceWithIncoming),
+        Some(std::cmp::Ordering::Less) => Ok(SpeakerOnlyUpgrade::KeepCurrent),
+        Some(std::cmp::Ordering::Equal) | None => Err(ServiceError::Conflict),
+    }
+}
+
+async fn load_tracked_speaker_only_humans(
+    services: &Services,
+) -> Result<std::collections::BTreeMap<String, Value>> {
+    let rows = services
+        .executor
+        .execute(
+            "SELECT value_json FROM app_settings WHERE id=?".into(),
+            vec![json!(SPEAKER_ONLY_IMPORTED_HUMANS_KEY)],
+        )
+        .await
+        .map_err(failure)?;
+    Ok(rows
+        .first()
+        .and_then(|row| row["value_json"].as_str())
+        .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+        .and_then(|value| match value {
+            Value::Object(map) => Some(map.into_iter().collect()),
+            _ => None,
+        })
+        .unwrap_or_default())
+}
+
+async fn table_columns(services: &Services, table: &str) -> Result<Vec<String>> {
+    let columns = services
+        .executor
+        .execute(format!("PRAGMA table_info(\"{table}\")"), vec![])
+        .await
+        .map_err(failure)?;
+    columns
+        .into_iter()
+        .map(|column| {
+            column["name"]
+                .as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| failure("Table column lacks name"))
+        })
+        .collect()
+}
+
+fn update_human_statement(columns: &[String], row: &Value) -> Result<Option<TransactionStatement>> {
+    let row = row
+        .as_object()
+        .ok_or_else(|| failure("Expected canonical row object"))?;
+    if row.is_empty()
+        || row
+            .keys()
+            .any(|key| !columns.iter().any(|column| column == key))
+    {
+        return Err(failure(
+            "Export contains unknown database columns; update the app before importing",
+        ));
+    }
+    let id = row
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| failure("Missing canonical row id"))?;
+    let mut assignments = Vec::with_capacity(row.len());
+    let mut params = Vec::with_capacity(row.len());
+    for (key, value) in row {
+        if key == "id" {
+            continue;
+        }
+        assignments.push(format!("\"{}\"=?", key.replace('"', "\"\"")));
+        params.push(value.clone());
+    }
+    if assignments.is_empty() {
+        return Ok(None);
+    }
+    params.push(json!(id));
+    Ok(Some(statement(
+        &format!(
+            "UPDATE humans SET {} WHERE id=? AND deleted_at IS NULL",
+            assignments.join(",")
+        ),
+        params,
+    )))
+}
+
+fn tracked_speaker_only_statement(
+    columns: &[String],
+    retained: &std::collections::BTreeMap<String, Value>,
+    newly_inserted_ids: &[String],
+) -> Result<TransactionStatement> {
+    if retained.is_empty() && newly_inserted_ids.is_empty() {
+        return Ok(TransactionStatement {
+            sql: "DELETE FROM app_settings WHERE id=?".into(),
+            params: vec![json!(SPEAKER_ONLY_IMPORTED_HUMANS_KEY)],
+            expected_rows_affected: None,
+        });
+    }
+    if newly_inserted_ids.is_empty() {
+        return Ok(setting(
+            SPEAKER_ONLY_IMPORTED_HUMANS_KEY,
+            Value::Object(
+                retained
+                    .iter()
+                    .map(|(key, value)| (key.clone(), value.clone()))
+                    .collect(),
+            ),
+        ));
+    }
+    let retained_json = serde_json::to_string(retained).map_err(failure)?;
+    let new_ids_json = serde_json::to_string(newly_inserted_ids).map_err(failure)?;
+    let row_json_fields = columns
+        .iter()
+        .map(|col| {
+            format!(
+                "'{}',\"{}\"",
+                col.replace('\'', "''"),
+                col.replace('"', "\"\"")
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    Ok(statement(
+        &format!(
+            "INSERT INTO app_settings (id,value_json) VALUES (?,COALESCE((SELECT json_group_object(k,json(v)) FROM (SELECT key AS k, value AS v FROM json_each(?) UNION ALL SELECT id AS k, json_object({row_json_fields}) AS v FROM humans WHERE id IN (SELECT value FROM json_each(?)))),'{{}}')) ON CONFLICT(id) DO UPDATE SET value_json=excluded.value_json,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')"
+        ),
+        vec![
+            json!(SPEAKER_ONLY_IMPORTED_HUMANS_KEY),
+            json!(retained_json),
+            json!(new_ids_json),
+        ],
+    ))
 }
 
 /// The library imported rows join, chosen like shipping's `create_session`: the device's
@@ -511,6 +952,7 @@ fn from_markdown(title: &str, content: &str) -> Result<CanonicalMeeting> {
         transcripts: vec![],
         participants: vec![],
         humans: vec![],
+        self_human_id: None,
     })
 }
 

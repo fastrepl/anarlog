@@ -1,8 +1,193 @@
-use sqlx::SqlitePool;
+use sqlx::{SqliteConnection, SqlitePool};
 
 use crate::CAPTURE_LIFECYCLE_SETTING_PREFIX;
 
 const SESSION_AUDIO_ATTACHMENT_PREFIX: &str = "session-audio:";
+pub const SESSION_AUDIO_RETENTION_EXEMPT_SETTING_PREFIX: &str = "session_audio_retention_exempt:";
+
+pub fn session_audio_retention_exempt_setting_id(session_id: &str) -> String {
+    format!("{SESSION_AUDIO_RETENTION_EXEMPT_SETTING_PREFIX}{session_id}")
+}
+
+/// Persists a durable device-local retention exemption for a recovered `(session_id, sha256)`
+/// primary recording version so retention sweeps do not delete the only remaining copy.
+pub async fn set_session_audio_retention_exempt(
+    conn: &mut SqliteConnection,
+    session_id: &str,
+    sha256: &str,
+) -> Result<u64, sqlx::Error> {
+    if session_id.is_empty() || sha256.is_empty() {
+        return Ok(0);
+    }
+    let id = session_audio_retention_exempt_setting_id(session_id);
+    let result = sqlx::query(
+        "INSERT INTO app_settings (id, value_json, updated_at)
+         VALUES (?, json_object('sha256', ?), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+         ON CONFLICT(id) DO UPDATE SET
+           value_json = excluded.value_json,
+           updated_at = excluded.updated_at",
+    )
+    .bind(id)
+    .bind(sha256)
+    .execute(&mut *conn)
+    .await?;
+    Ok(result.rows_affected())
+}
+
+/// Clears any durable retention exemption for `session_id`.
+pub async fn clear_session_audio_retention_exempt(
+    conn: &mut SqliteConnection,
+    session_id: &str,
+) -> Result<u64, sqlx::Error> {
+    if session_id.is_empty() {
+        return Ok(0);
+    }
+    let id = session_audio_retention_exempt_setting_id(session_id);
+    let result = sqlx::query("DELETE FROM app_settings WHERE id = ?")
+        .bind(id)
+        .execute(&mut *conn)
+        .await?;
+    Ok(result.rows_affected())
+}
+
+/// Clears any durable retention exemption for `session_id` whose exempt SHA-256 differs from
+/// `sha256` (for example when the session's primary audio is replaced by a different recording).
+pub async fn clear_session_audio_retention_exempt_if_sha_differs(
+    conn: &mut SqliteConnection,
+    session_id: &str,
+    sha256: &str,
+) -> Result<u64, sqlx::Error> {
+    if session_id.is_empty() {
+        return Ok(0);
+    }
+    let id = session_audio_retention_exempt_setting_id(session_id);
+    let result = sqlx::query(
+        "DELETE FROM app_settings
+         WHERE id = ?
+           AND (
+             NOT json_valid(value_json)
+             OR json_type(value_json, '$.sha256') <> 'text'
+             OR json_extract(value_json, '$.sha256') <> ?
+           )",
+    )
+    .bind(id)
+    .bind(sha256)
+    .execute(&mut *conn)
+    .await?;
+    Ok(result.rows_affected())
+}
+
+/// Clears a durable retention exemption for `(session_id, sha256)` once a live, sync-enabled
+/// cloud backup for that exact primary `session_audio` version is confirmed in
+/// `session_attachments` with no non-completed delete job targeting its `cloud_object_key`.
+pub async fn clear_session_audio_retention_exempt_if_backed_up(
+    conn: &mut SqliteConnection,
+    attachment_id: &str,
+    session_id: &str,
+    sha256: &str,
+) -> Result<u64, sqlx::Error> {
+    if attachment_id.is_empty() || session_id.is_empty() || sha256.is_empty() {
+        return Ok(0);
+    }
+    let id = session_audio_retention_exempt_setting_id(session_id);
+    let result = sqlx::query(
+        "DELETE FROM app_settings
+         WHERE id = ?
+           AND json_valid(value_json)
+           AND json_type(value_json, '$.sha256') = 'text'
+           AND json_extract(value_json, '$.sha256') = ?
+           AND EXISTS (
+             SELECT 1
+             FROM session_attachments AS attachment
+             WHERE attachment.id = ?
+               AND attachment.session_id = ?
+               AND attachment.source_type = 'session_audio'
+               AND attachment.source_id = 'primary'
+               AND attachment.sha256 = ?
+               AND attachment.cloud_sync_enabled = 1
+               AND attachment.cloud_object_key <> ''
+               AND attachment.deleted_at IS NULL
+               AND NOT EXISTS (
+                 SELECT 1
+                 FROM attachment_transfer_jobs AS job
+                 WHERE job.direction = 'delete'
+                   AND job.phase <> 'completed'
+                   AND job.object_key = attachment.cloud_object_key
+               )
+           )",
+    )
+    .bind(id)
+    .bind(sha256)
+    .bind(attachment_id)
+    .bind(session_id)
+    .bind(sha256)
+    .execute(&mut *conn)
+    .await?;
+    Ok(result.rows_affected())
+}
+
+/// Clears durable retention exemptions for sessions whose live primary `session_audio`
+/// attachment has `cloud_sync_enabled = 1`, a non-empty `cloud_object_key` matching the
+/// exact exempt `sha256`, and no pending delete job targeting that `cloud_object_key`.
+pub async fn reconcile_backed_up_session_audio_retention_exemptions(
+    conn: &mut SqliteConnection,
+) -> Result<u64, sqlx::Error> {
+    let prefix = SESSION_AUDIO_RETENTION_EXEMPT_SETTING_PREFIX;
+    let prefix_len = i64::try_from(prefix.len()).unwrap_or(0);
+    let result = sqlx::query(
+        "DELETE FROM app_settings
+         WHERE id GLOB ?1
+           AND json_valid(value_json)
+           AND json_type(value_json, '$.sha256') = 'text'
+           AND json_extract(value_json, '$.sha256') <> ''
+           AND EXISTS (
+             SELECT 1
+             FROM session_attachments AS attachment
+             WHERE attachment.session_id = substr(app_settings.id, ?2 + 1)
+               AND attachment.source_type = 'session_audio'
+               AND attachment.source_id = 'primary'
+               AND attachment.deleted_at IS NULL
+               AND attachment.cloud_sync_enabled = 1
+               AND attachment.cloud_object_key <> ''
+               AND attachment.sha256 = json_extract(app_settings.value_json, '$.sha256')
+               AND NOT EXISTS (
+                 SELECT 1
+                 FROM attachment_transfer_jobs AS job
+                 WHERE job.direction = 'delete'
+                   AND job.phase <> 'completed'
+                   AND job.object_key = attachment.cloud_object_key
+               )
+           )",
+    )
+    .bind(format!("{prefix}*"))
+    .bind(prefix_len)
+    .execute(&mut *conn)
+    .await?;
+    Ok(result.rows_affected())
+}
+
+/// Returns the retention-exempt recording SHA-256 for `session_id`, if one is stored.
+pub async fn get_session_audio_retention_exempt_sha(
+    pool: &SqlitePool,
+    session_id: &str,
+) -> Result<Option<String>, sqlx::Error> {
+    if session_id.is_empty() {
+        return Ok(None);
+    }
+    let id = session_audio_retention_exempt_setting_id(session_id);
+    sqlx::query_scalar(
+        "SELECT NULLIF(json_extract(value_json, '$.sha256'), '')
+         FROM app_settings
+         WHERE id = ?
+           AND json_valid(value_json)
+           AND json_type(value_json, '$.sha256') = 'text'
+         LIMIT 1",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+    .map(Option::flatten)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct SessionAudioRetentionCandidate {
@@ -52,14 +237,28 @@ macro_rules! session_audio_retention_candidates_sql {
              SELECT 1
              FROM app_settings AS capture
              WHERE capture.id = ? || session.id
+           )
+           AND NOT EXISTS(
+             SELECT 1
+             FROM session_attachments AS audio
+             JOIN app_settings AS exempt
+               ON exempt.id = ? || session.id
+             WHERE audio.session_id = session.id
+               AND audio.source_type = 'session_audio'
+               AND audio.source_id = 'primary'
+               AND audio.deleted_at IS NULL
+               AND audio.sha256 <> ''
+               AND json_valid(exempt.value_json)
+               AND json_type(exempt.value_json, '$.sha256') = 'text'
+               AND json_extract(exempt.value_json, '$.sha256') = audio.sha256
            ) ",
             $tail
         )
     };
 }
 
-/// Live sessions whose local audio is not held by transcript processing or a
-/// pending capture lifecycle marker.
+/// Live sessions whose local audio is not held by transcript processing, a
+/// pending capture lifecycle marker, or a durable retention exemption.
 pub async fn list_session_audio_retention_candidates(
     pool: &SqlitePool,
 ) -> Result<Vec<SessionAudioRetentionCandidate>, sqlx::Error> {
@@ -67,6 +266,7 @@ pub async fn list_session_audio_retention_candidates(
         "ORDER BY session.created_at, session.id"
     ))
     .bind(CAPTURE_LIFECYCLE_SETTING_PREFIX)
+    .bind(SESSION_AUDIO_RETENTION_EXEMPT_SETTING_PREFIX)
     .fetch_all(pool)
     .await
 }
@@ -79,6 +279,7 @@ pub async fn get_session_audio_retention_candidate(
         "AND session.id = ?"
     ))
     .bind(CAPTURE_LIFECYCLE_SETTING_PREFIX)
+    .bind(SESSION_AUDIO_RETENTION_EXEMPT_SETTING_PREFIX)
     .bind(session_id)
     .fetch_optional(pool)
     .await
@@ -290,9 +491,11 @@ async fn record_session_audio_absence(
     .await?
     .rows_affected();
     // Invalidate queued, retrying, failed, and active (preparing/ready/transferring/finalizing)
-    // downloads for the exact evicted version and bump `attempt_count` so an in-flight restore
-    // commit cannot publish that file back after unlink, without cancelling downloads for newer
-    // replacement versions.
+    // uploads and downloads for the exact evicted version and bump `attempt_count` so neither an
+    // in-flight restore nor an in-flight upload can commit stale state after unlink, without
+    // cancelling transfers for newer replacement versions. Do not enqueue orphan remote deletes:
+    // unpromoted reservations expire under server GC, and promoted `current` objects are shared
+    // by `(owner, version_ref)` and may be adopted by other devices without server dependency writes.
     sqlx::query(
         "UPDATE attachment_transfer_jobs
          SET phase = 'completed',
@@ -302,7 +505,7 @@ async fn record_session_audio_absence(
              last_error = '',
              updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
          WHERE session_id = ?1
-           AND direction = 'download'
+           AND direction IN ('upload', 'download')
            AND phase <> 'completed'
            AND (
              (?2 <> '' AND expected_sha256 = ?2)
@@ -331,6 +534,27 @@ async fn record_session_audio_absence(
     .bind(&attachment_id)
     .execute(&mut *tx)
     .await?;
+
+    // Clear any durable retention exemption when unlinking a tombstoned primary recording
+    // (including tombstones synced from another device).
+    let exempt_id = session_audio_retention_exempt_setting_id(session_id);
+    sqlx::query(
+        "DELETE FROM app_settings
+         WHERE id = ?1
+           AND EXISTS (
+             SELECT 1
+             FROM session_attachments AS attachment
+             WHERE attachment.session_id = ?2
+               AND attachment.source_type = 'session_audio'
+               AND attachment.source_id = 'primary'
+               AND attachment.deleted_at IS NOT NULL
+           )",
+    )
+    .bind(&exempt_id)
+    .bind(session_id)
+    .execute(&mut *tx)
+    .await?;
+
     tx.commit().await?;
     Ok(marked > 0)
 }

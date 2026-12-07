@@ -16,13 +16,13 @@ use crate::i18n;
 use crate::ui::a11y::Accessible;
 use crate::{
     product::{
-        controls::{dropdown, icon, menu_panel},
+        controls::{dropdown, icon, menu_panel, switch},
         onboarding::{
-            Access, PRO_TRIAL_DAYS, Permission, Section, Step, TrialPhase, WORK_EMAIL_TRIAL_DAYS,
-            login_completed_title, section,
+            Access, PRO_TRIAL_DAYS, Permission, Section, Step, TrialPhase, login_completed_title,
+            section,
         },
     },
-    ui::theme::{Theme, system_font, theme},
+    ui::theme::{Theme, radius, system_font, theme},
     workspace::{
         calendar,
         calendar_sidebar::{self, Provider},
@@ -73,6 +73,7 @@ fn button(id: impl Into<ElementId>) -> Stateful<Div> {
         .gap_2()
         .px_6()
         .py(px(10.))
+        .rounded(radius::FULL)
         .text_size(px(14.))
         .line_height(px(20.))
         .font_weight(crate::ui::theme::MEDIUM)
@@ -101,6 +102,7 @@ fn secondary_button(id: impl Into<ElementId>, colors: &Theme) -> Stateful<Div> {
         .flex_none()
         .px_6()
         .py_2()
+        .rounded(radius::FULL)
         .border_1()
         .border_color(colors.border.opacity(0.6))
         .bg(card.opacity(0.55))
@@ -178,6 +180,7 @@ fn offer_card(
         .py_4()
         .pr_6()
         .pl_5()
+        .rounded(radius::XL)
         .border_1()
         .border_color(Hsla::from(rgb(AMBER_900)).opacity(0.1))
         // `bg-white/75` over the page, made opaque: GPUI paints box shadows under translucent
@@ -407,8 +410,9 @@ impl OnboardingView {
                 .flex()
                 .items_center()
                 .gap_3()
-                .px_3()
+                .px_4()
                 .py(px(10.))
+                .rounded(radius::FULL)
                 .border_1()
                 .map(|block| {
                     if authorized {
@@ -433,6 +437,7 @@ impl OnboardingView {
                         .flex()
                         .items_center()
                         .justify_center()
+                        .rounded(radius::FULL)
                         .when(!authorized, |icon| {
                             icon.bg(colors.primary_foreground.opacity(0.1))
                         })
@@ -502,13 +507,6 @@ impl OnboardingView {
                 .flex_col()
                 .items_start()
                 .gap_4()
-                .child(offer_card(
-                    WORK_EMAIL_TRIAL_DAYS,
-                    None,
-                    i18n::t("Free Pro with a work email", cx),
-                    None,
-                    colors,
-                ))
                 .child(
                     primary_button("onboarding-sign-in", colors)
                         .a11y_button(get_started.text)
@@ -870,6 +868,7 @@ impl OnboardingView {
             .flex_col()
             .gap_3()
             .p_4()
+            .rounded(radius::LG)
             .border_1()
             .border_color(colors.border);
         for provider in Provider::visible() {
@@ -914,6 +913,7 @@ impl OnboardingView {
                                     .flex()
                                     .items_center()
                                     .justify_center()
+                                    .rounded(radius::SM)
                                     .border_1()
                                     .border_color(color)
                                     .when(row.enabled, |check| {
@@ -1021,6 +1021,7 @@ impl OnboardingView {
             .h(px(28.))
             .flex_none()
             .flex()
+            .rounded(radius::FULL)
             .overflow_hidden()
             .bg(group_bg)
             .when(!signed_in, |group| {
@@ -1040,7 +1041,9 @@ impl OnboardingView {
                     .items_center()
                     .justify_center()
                     .gap_2()
-                    .px_2()
+                    .pl_3()
+                    .pr_2()
+                    .rounded_l(radius::FULL)
                     .text_size(px(12.))
                     .font_weight(crate::ui::theme::MEDIUM)
                     .text_color(text_color)
@@ -1102,12 +1105,14 @@ impl OnboardingView {
                     .id("onboarding-import-files")
                     .a11y_button(more_import_options.text)
                     .a11y_language(more_import_options.locale)
-                    .w(px(24.))
+                    .w(px(26.))
                     .h_full()
+                    .pr(px(2.))
                     .flex_none()
                     .flex()
                     .items_center()
                     .justify_center()
+                    .rounded_r(radius::FULL)
                     .relative()
                     .cursor_pointer()
                     .child(
@@ -1138,8 +1143,9 @@ impl OnboardingView {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .px_2()
+                    .px_3()
                     .py(px(6.))
+                    .rounded(radius::FULL)
                     .text_size(px(14.))
                     .line_height(px(20.))
                     .cursor_pointer()
@@ -1164,6 +1170,8 @@ impl OnboardingView {
             .gap_4()
             .child(
                 div()
+                    .rounded(radius::LG)
+                    .overflow_hidden()
                     .border_1()
                     .border_color(colors.border)
                     .bg(colors.card)
@@ -1344,6 +1352,59 @@ impl OnboardingView {
             .into_any_element()
     }
 
+    /// Settings → Privacy's "Share usage data", so the opt-out shows from the first step.
+    fn usage_sharing(&self, colors: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let label = i18n::t_resolved("Share usage data", cx);
+        let detail = i18n::t(
+            "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
+            cx,
+        );
+        let enabled = !self.state.usage_sharing_locked
+            && !self.usage_saving
+            && (self.usage.is_some() || !self.live);
+        div()
+            .id("onboarding-usage-sharing")
+            .a11y_group(gpui::Role::Group, label.text)
+            .aria_description(detail)
+            .a11y_language(label.locale)
+            .relative()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap_3()
+            .px_12()
+            .py_4()
+            .child(
+                switch(
+                    "onboarding-share-usage-data",
+                    !self.state.usage_sharing_off,
+                    enabled,
+                    colors,
+                    cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_usage_sharing(cx)),
+                )
+                .aria_label(label.text)
+                .a11y_disabled_language(!enabled, label.locale),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        text(13., 18.)
+                            .font_weight(crate::ui::theme::MEDIUM)
+                            .text_color(colors.foreground)
+                            .child(label.text),
+                    )
+                    .child(
+                        text(12., 16.)
+                            .text_color(colors.muted_foreground)
+                            .child(detail),
+                    ),
+            )
+            .into_any_element()
+    }
+
     /// The video layer and its fades. The frame covers the window from the bottom like
     /// `object-cover object-bottom`; its blur is baked into the image.
     fn backdrop(&self, window: &Window, colors: &Theme) -> Div {
@@ -1512,6 +1573,7 @@ impl Render for OnboardingView {
                             .a11y_button(mute_label.text)
                             .a11y_language(mute_label.locale)
                             .p(px(6.))
+                            .rounded(radius::FULL)
                             .cursor_pointer()
                             .hover(|style| style.bg(colors.accent))
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.set_muted(cx)))
@@ -1557,5 +1619,6 @@ impl Render for OnboardingView {
                     .pb_16()
                     .children(sections.into_iter().flatten()),
             )
+            .child(self.usage_sharing(&colors, cx))
     }
 }

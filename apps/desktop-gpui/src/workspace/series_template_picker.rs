@@ -1,0 +1,464 @@
+//! Recurring-series default summary template picker, shared by the calendar event popover and
+//! the open note's Meeting info panel.
+
+use std::sync::Arc;
+
+use desktop_runtime::{CancellationToken, Result, RuntimeHandle};
+use gpui::{
+    Context, Entity, EventEmitter, KeyDownEvent, Render, SharedString, Subscription, Window, div,
+    prelude::*, px,
+};
+
+use super::{
+    calendar_rules::SeriesRules,
+    mutations::failure,
+    templates::{self, Library, Template},
+};
+use crate::ui::{
+    a11y::Accessible,
+    input::{InputEvent, TextInput},
+    theme::{Theme, radius, theme},
+};
+
+/// Returns the series' active default template if it still exists in `library`.
+pub fn resolve_series_template<'a>(
+    rules: &SeriesRules,
+    library: &'a Library,
+    series: &str,
+) -> Option<&'a Template> {
+    let template_id = rules.template(series)?;
+    library
+        .templates
+        .iter()
+        .find(|template| &template.id == template_id)
+}
+
+pub fn load(runtime: &RuntimeHandle) -> Result<desktop_runtime::Reply<Arc<Library>>> {
+    runtime.read(CancellationToken::new(), |services| async move {
+        let rows = services
+            .executor
+            .execute(templates::LIBRARY_SQL.into(), vec![])
+            .await
+            .map_err(failure)?;
+        Ok(Arc::new(templates::decode_library(&rows)))
+    })
+}
+
+pub enum SeriesTemplatePickerEvent {
+    /// `None` clears the series override ("Default (Auto)"); `Some(id)` selects that template.
+    Choose(Option<Arc<str>>),
+    SeeAll,
+    Dismiss,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Row {
+    DefaultAuto,
+    Template(Arc<str>),
+}
+
+pub struct SeriesTemplatePicker {
+    runtime: RuntimeHandle,
+    search: Entity<TextInput>,
+    library: Arc<Library>,
+    loaded: bool,
+    current: Option<Arc<str>>,
+    highlighted: Option<Row>,
+    error: Option<String>,
+    _search: Subscription,
+    _locale_subscription: Subscription,
+}
+
+impl EventEmitter<SeriesTemplatePickerEvent> for SeriesTemplatePicker {}
+
+impl SeriesTemplatePicker {
+    pub fn new(runtime: RuntimeHandle, cx: &mut Context<Self>) -> Self {
+        let placeholder = crate::i18n::t("Search templates...", cx);
+        let search = cx.new(|cx| TextInput::new(placeholder, cx).inline());
+        let subscription = cx.subscribe(&search, |this, _, event, cx| {
+            if let InputEvent::Submitted = event {
+                if let Some(row) = this.selected(cx) {
+                    this.choose(row, cx);
+                }
+            } else {
+                cx.notify();
+            }
+        });
+        let locale_subscription = cx.observe_global::<crate::i18n::LocaleState>(|this, cx| {
+            let placeholder = crate::i18n::t("Search templates...", cx);
+            this.search.update(cx, |input, cx| {
+                input.set_placeholder(placeholder);
+                cx.notify();
+            });
+            cx.notify();
+        });
+        Self {
+            runtime,
+            search,
+            library: Arc::default(),
+            loaded: false,
+            current: None,
+            highlighted: None,
+            error: None,
+            _search: subscription,
+            _locale_subscription: locale_subscription,
+        }
+    }
+
+    /// Resets the search for a series whose saved template rule is `current` and reloads templates.
+    pub fn open(
+        &mut self,
+        current: Option<Arc<str>>,
+        cached: Option<Arc<Library>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.highlighted = None;
+        self.current = current;
+        self.error = None;
+        if let Some(library) = cached {
+            self.library = library;
+            self.loaded = true;
+        }
+        self.search
+            .update(cx, |input, cx| input.set_text(String::new(), cx));
+        cx.focus_view(&self.search, window);
+        let reply = load(&self.runtime);
+        cx.spawn(async move |this, cx| {
+            let result = async { reply?.receive().await }.await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(library) => {
+                        this.library = library;
+                        this.loaded = true;
+                    }
+                    Err(error) => this.error = Some(format!("Could not load templates: {error}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn active_template_id(&self) -> Option<&Arc<str>> {
+        let id = self.current.as_ref()?;
+        self.library
+            .templates
+            .iter()
+            .any(|template| &template.id == id)
+            .then_some(id)
+    }
+
+    fn rows(&self, cx: &gpui::App) -> Vec<Row> {
+        let query = self.search.read(cx).buffer.text.trim().to_lowercase();
+        let default_label = crate::i18n::t("Default (Auto)", cx).to_lowercase();
+        let mut rows = Vec::new();
+        if query.is_empty() || "default (auto)".contains(&query) || default_label.contains(&query) {
+            rows.push(Row::DefaultAuto);
+        }
+        let matches = |template: &Template| {
+            query.is_empty()
+                || [&template.title, &template.description, &template.category]
+                    .iter()
+                    .any(|text| text.to_lowercase().contains(&query))
+                || template
+                    .targets
+                    .iter()
+                    .any(|target| target.to_lowercase().contains(&query))
+        };
+        let mut favorites: Vec<&Template> = self
+            .library
+            .templates
+            .iter()
+            .filter(|template| template.pinned && matches(template))
+            .collect();
+        favorites.sort_by(|a, b| {
+            a.pin_order
+                .unwrap_or(i64::MAX)
+                .cmp(&b.pin_order.unwrap_or(i64::MAX))
+                .then_with(|| a.title.cmp(&b.title))
+        });
+        let mut others: Vec<&Template> = self
+            .library
+            .templates
+            .iter()
+            .filter(|template| !template.pinned && matches(template))
+            .collect();
+        others.sort_by_key(|template| template.title.to_lowercase());
+        rows.extend(
+            favorites
+                .into_iter()
+                .chain(others)
+                .map(|template| Row::Template(template.id.clone())),
+        );
+        rows
+    }
+
+    fn selected(&self, cx: &gpui::App) -> Option<Row> {
+        let rows = self.rows(cx);
+        self.highlighted
+            .clone()
+            .filter(|row| rows.contains(row))
+            .or_else(|| rows.first().cloned())
+    }
+
+    fn step(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let rows = self.rows(cx);
+        let Some(selected) = self.selected(cx) else {
+            return;
+        };
+        let index = rows.iter().position(|row| *row == selected).unwrap_or(0);
+        let next = if forward {
+            (index + 1).min(rows.len().saturating_sub(1))
+        } else {
+            index.saturating_sub(1)
+        };
+        self.highlighted = rows.get(next).cloned();
+        cx.notify();
+    }
+
+    fn choose(&mut self, row: Row, cx: &mut Context<Self>) {
+        let chosen = match row {
+            Row::DefaultAuto => None,
+            Row::Template(id) => Some(id),
+        };
+        cx.emit(SeriesTemplatePickerEvent::Choose(chosen));
+    }
+
+    fn key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        match event.keystroke.key.as_str() {
+            "up" => self.step(false, cx),
+            "down" => self.step(true, cx),
+            // Escape also reaches the owner, which may close more than the picker.
+            "escape" => return cx.emit(SeriesTemplatePickerEvent::Dismiss),
+            _ => return,
+        }
+        cx.stop_propagation();
+    }
+
+    fn row(
+        &self,
+        row: &Row,
+        selected: bool,
+        active: Option<&Arc<str>>,
+        colors: Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        let (id, glyph, label, a11y_locale, favorite, checked) = match row {
+            Row::DefaultAuto => {
+                let resolved = crate::i18n::t_resolved("Default (Auto)", cx);
+                (
+                    SharedString::from("series-template-picker:auto"),
+                    icon("editor/SparkleIcon.svg", 16., colors.muted_foreground).into_any_element(),
+                    SharedString::new_static(resolved.text),
+                    Some(resolved.locale),
+                    false,
+                    active.is_none(),
+                )
+            }
+            Row::Template(template_id) => {
+                let template = self
+                    .library
+                    .templates
+                    .iter()
+                    .find(|candidate| &candidate.id == template_id)?;
+                let title = template.localized_display_title(cx);
+                (
+                    SharedString::from(format!("series-template-picker:{template_id}")),
+                    template.icon.render(16.),
+                    SharedString::from(title.to_owned()),
+                    None,
+                    template.pinned,
+                    active.is_some_and(|current| current == template_id),
+                )
+            }
+        };
+        let hovered = row.clone();
+        let chosen = row.clone();
+        let a11y_chosen = row.clone();
+        let item = div()
+            .id(id)
+            .a11y_menu_check(label.clone(), checked)
+            .when_some(a11y_locale, |item, locale| item.a11y_language(locale))
+            .a11y_press(cx, move |this, _, cx| this.choose(a11y_chosen.clone(), cx))
+            .w_full()
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_3()
+            .py(px(6.))
+            .rounded(radius::FULL)
+            .text_sm()
+            .line_height(px(20.))
+            .text_color(colors.foreground)
+            .cursor_pointer()
+            .when(selected, |item| item.bg(colors.accent))
+            .on_hover(cx.listener(move |this, hovering: &bool, _, cx| {
+                if *hovering {
+                    this.highlighted = Some(hovered.clone());
+                    cx.notify();
+                }
+            }))
+            .on_click(cx.listener(move |this, _, _, cx| this.choose(chosen.clone(), cx)))
+            .child(glyph)
+            .child(div().flex_1().min_w_0().truncate().child(label))
+            .when(favorite, |item| {
+                item.child(icon("editor/HeartIcon.svg", 14., colors.alert_foreground))
+            })
+            .when(checked, |item| {
+                item.child(icon("workspace/CheckIcon.svg", 16., colors.foreground))
+            });
+        Some(item.into_any_element())
+    }
+}
+
+impl Render for SeriesTemplatePicker {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = theme(window);
+        let rows = self.rows(cx);
+        let selected = self.selected(cx);
+        let active = self.active_template_id().cloned();
+        let has_search = !self.search.read(cx).buffer.text.is_empty();
+        let clear_search = crate::i18n::t_resolved("Clear search", cx);
+        let see_all = crate::i18n::t_resolved("See all templates", cx);
+        div()
+            .id("series-template-picker")
+            .flex()
+            .flex_col()
+            .capture_key_down(cx.listener(Self::key))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .rounded(radius::LG)
+                    .border_1()
+                    .border_color(colors.app_floating_border)
+                    .bg(colors.app_floating_panel)
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .h(px(32.))
+                            .px(px(10.))
+                            .flex()
+                            .items_center()
+                            .border_b_1()
+                            .border_color(colors.border)
+                            .child(
+                                icon("Search01Icon.svg", 16., colors.foreground)
+                                    .mr_2()
+                                    .opacity(0.5),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_sm()
+                                    .child(self.search.clone()),
+                            )
+                            .when(has_search, |bar| {
+                                bar.child(
+                                    div()
+                                        .id("series-template-picker-clear")
+                                        .a11y_button(clear_search.text)
+                                        .a11y_language(clear_search.locale)
+                                        .p(px(2.))
+                                        .rounded(radius::FULL)
+                                        .cursor_pointer()
+                                        .hover(move |style| style.bg(colors.accent))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.search.update(cx, |input, cx| {
+                                                input.set_text(String::new(), cx)
+                                            });
+                                        }))
+                                        .child(icon(
+                                            "editor/XIcon.svg",
+                                            12.,
+                                            colors.muted_foreground,
+                                        )),
+                                )
+                            }),
+                    )
+                    .child(
+                        div()
+                            .id("series-template-picker-list")
+                            .max_h(px(260.))
+                            .overflow_y_scroll()
+                            .p_2()
+                            .flex()
+                            .flex_col()
+                            .when_some(self.error.clone(), |list, error| {
+                                list.child(
+                                    div()
+                                        .px(px(10.))
+                                        .py_2()
+                                        .text_sm()
+                                        .text_color(colors.muted_foreground)
+                                        .child(error),
+                                )
+                            })
+                            .when(self.loaded && rows.is_empty(), |list| {
+                                list.child(
+                                    div()
+                                        .px(px(10.))
+                                        .py_2()
+                                        .text_sm()
+                                        .text_color(colors.muted_foreground)
+                                        .child(crate::i18n::t("No templates found.", cx)),
+                                )
+                            })
+                            .children(
+                                rows.iter()
+                                    .filter_map(|row| {
+                                        self.row(
+                                            row,
+                                            selected.as_ref() == Some(row),
+                                            active.as_ref(),
+                                            colors,
+                                            cx,
+                                        )
+                                    })
+                                    .collect::<Vec<_>>(),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .id("series-template-picker-all")
+                    .a11y_button(see_all.text)
+                    .a11y_language(see_all.locale)
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap_1()
+                    .px_3()
+                    .py(px(6.))
+                    .rounded_b(radius::LG)
+                    .text_xs()
+                    .line_height(px(16.))
+                    .font_weight(crate::ui::theme::MEDIUM)
+                    .text_color(colors.muted_foreground)
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(colors.accent).text_color(colors.foreground))
+                    .child(see_all.text)
+                    .child(icon(
+                        "workspace/ArrowRight01Icon.svg",
+                        14.,
+                        colors.muted_foreground,
+                    ))
+                    .on_click(
+                        cx.listener(|_, _, _, cx| cx.emit(SeriesTemplatePickerEvent::SeeAll)),
+                    ),
+            )
+    }
+}
+
+fn icon(path: &'static str, size: f32, color: gpui::Hsla) -> gpui::Svg {
+    gpui::svg()
+        .path(path)
+        .size(px(size))
+        .flex_shrink_0()
+        .text_color(color)
+}

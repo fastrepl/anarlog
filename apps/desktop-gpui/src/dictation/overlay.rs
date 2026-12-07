@@ -2,20 +2,24 @@
 //! `DictationTranscript.swift`). It is always dark, its stop control finishes the dictation
 //! ("Done"), and the expand control toggles the live transcript preview.
 
+use std::{cell::RefCell, rc::Rc};
+
 use gpui::{
-    Context, EventEmitter, FontWeight, HighlightStyle, Hsla, MouseButton, Render, ScrollHandle,
-    SharedString, Size, StyledText, Window, div, prelude::*, px, rgb,
+    Context, EventEmitter, FontWeight, HighlightStyle, Hsla, Render, ScrollHandle, SharedString,
+    Size, StyledText, Window, div, prelude::*, px, rgb,
 };
 
 use super::controller::Phase;
 use crate::meeting::{
     floating::{
-        ACCENT, COMPACT_HEIGHT, EXPANDED_PADDING, HANDLE_RESERVED, ICON_SIZE, INSET, STOP_WIDTH,
-        container_size, controls_width, hover_handle, icon, palette_with,
+        ACCENT, COMPACT_HEIGHT, EXPANDED_PADDING, FloatingDrag, HANDLE_RESERVED, ICON_SIZE, INSET,
+        STOP_WIDTH, container_size, controls_width, floating_drag_canvas, hover_handle, icon,
+        palette_with,
     },
     widgets::{dancing_bars, spinner},
 };
 use crate::ui::a11y::Accessible;
+use crate::ui::theme::radius;
 
 /// Dictation sends `opacity: 1`, which the panel clamps to its maximum.
 const OPACITY: f32 = 0.95;
@@ -67,6 +71,7 @@ pub struct DictationBar {
     stop_hovered: bool,
     pinned: bool,
     scroll: ScrollHandle,
+    drag: Rc<RefCell<FloatingDrag>>,
 }
 
 impl EventEmitter<BarEvent> for DictationBar {}
@@ -79,6 +84,7 @@ impl DictationBar {
             stop_hovered: false,
             pinned: true,
             scroll: ScrollHandle::new(),
+            drag: Rc::new(RefCell::new(FloatingDrag::default())),
         }
     }
 
@@ -149,7 +155,6 @@ impl DictationBar {
                 div()
                     .id("dictation-transcript")
                     .size_full()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
                     .on_scroll(cx.listener(|this, _, _, cx| {
@@ -185,6 +190,7 @@ impl DictationBar {
                                 .gap(px(6.))
                                 .px(px(12.))
                                 .py(px(7.))
+                                .rounded(radius::FULL)
                                 .bg(chip.0)
                                 .border(px(0.5))
                                 .border_color(chip.1)
@@ -195,6 +201,9 @@ impl DictationBar {
                                 .child(icon("meeting/ArrowDown02Icon.svg", 10., content))
                                 .child("Go to bottom")
                                 .on_click(cx.listener(|this, _, _, cx| {
+                                    if this.drag.borrow().suppressing_click() {
+                                        return;
+                                    }
                                     this.pinned = true;
                                     this.scroll.scroll_to_bottom();
                                     cx.notify();
@@ -235,6 +244,7 @@ impl Render for DictationBar {
             .a11y_disabled_language(transcribing, crate::i18n::SOURCE_LOCALE)
             .w(px(STOP_WIDTH))
             .h(px(ICON_SIZE))
+            .rounded(radius::FULL)
             .flex()
             .items_center()
             .justify_center()
@@ -243,14 +253,18 @@ impl Render for DictationBar {
             } else {
                 palette.control
             })
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                 this.stop_hovered = *hovered;
                 cx.notify();
             }))
             .when(!transcribing, |stop| {
                 stop.cursor_pointer()
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(BarEvent::Finish)))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if this.drag.borrow().suppressing_click() {
+                            return;
+                        }
+                        cx.emit(BarEvent::Finish);
+                    }))
             })
             .map(|stop| {
                 if transcribing {
@@ -262,7 +276,7 @@ impl Render for DictationBar {
                             .items_center()
                             .gap(px(6.))
                             .text_color(accent)
-                            .child(div().size(px(9.)).bg(accent))
+                            .child(div().size(px(9.)).rounded(radius::XS).bg(accent))
                             .child(
                                 div()
                                     .text_size(px(12.))
@@ -290,11 +304,11 @@ impl Render for DictationBar {
                     .a11y_language(crate::i18n::SOURCE_LOCALE)
                     .aria_expanded(expanded)
                     .size(px(ICON_SIZE))
+                    .rounded(radius::FULL)
                     .flex()
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .hover(|style| style.bg(palette.control))
                     .child(icon(
                         if expanded {
@@ -305,9 +319,33 @@ impl Render for DictationBar {
                         14.,
                         palette.content,
                     ))
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(BarEvent::ToggleExpanded))),
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if this.drag.borrow().suppressing_click() {
+                            return;
+                        }
+                        cx.emit(BarEvent::ToggleExpanded);
+                    })),
             );
         let bar_height = body + if handle { px(HANDLE_RESERVED) } else { px(0.) };
+        let bar_radius = if expanded || handle {
+            radius::XL
+        } else {
+            px(COMPACT_HEIGHT / 2.)
+        };
+        let native_glass = crate::platform::windows::sync_floating_glass_backdrop(
+            window,
+            Some(crate::platform::windows::FloatingGlassBackdrop {
+                x: INSET,
+                y: INSET,
+                width: f32::from(width),
+                height: f32::from(bar_height),
+                corner_radius: f32::from(bar_radius),
+                dark: true,
+                tinted: true,
+                interactive: !expanded,
+            }),
+            crate::zoom::factor(cx),
+        );
         crate::i18n::locale_scope(
             "dictation-locale-root",
             crate::i18n::SOURCE_LOCALE,
@@ -321,7 +359,7 @@ impl Render for DictationBar {
                     this.hovered = *hovered;
                     cx.notify();
                 }))
-                .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
+                .child(floating_drag_canvas(self.drag.clone()))
                 .child(
                     div()
                         .absolute()
@@ -330,23 +368,27 @@ impl Render for DictationBar {
                         .w(width)
                         .h(bar_height)
                         .overflow_hidden()
-                        .bg(if handle {
-                            palette.envelope
-                        } else {
-                            palette.surface
+                        .rounded(bar_radius)
+                        .when(!native_glass, |bar| {
+                            bar.bg(if handle {
+                                palette.envelope
+                            } else {
+                                palette.surface
+                            })
+                            .border(px(0.5))
+                            .border_color(palette.outer)
+                            .child(
+                                div()
+                                    .absolute()
+                                    .top(px(1.))
+                                    .left(px(1.))
+                                    .right(px(1.))
+                                    .bottom(px(1.))
+                                    .rounded(bar_radius - px(1.))
+                                    .border(px(0.5))
+                                    .border_color(palette.inner),
+                            )
                         })
-                        .border(px(0.5))
-                        .border_color(palette.outer)
-                        .child(
-                            div()
-                                .absolute()
-                                .top(px(1.))
-                                .left(px(1.))
-                                .right(px(1.))
-                                .bottom(px(1.))
-                                .border(px(0.5))
-                                .border_color(palette.inner),
-                        )
                         .when(handle, |bar| bar.child(hover_handle(palette.dots)))
                         .child(
                             div()

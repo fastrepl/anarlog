@@ -4,8 +4,8 @@ use std::{
 };
 
 use desktop_runtime::{
-    CancellationToken, Profile, RequestGate, RuntimeHandle, RuntimeState, ServiceError,
-    ShutdownPhase, Startup, StartupStatus,
+    CancellationToken, DocumentWatch, Profile, RequestGate, RuntimeHandle, RuntimeState,
+    SaveDocument, ServiceError, ShutdownPhase, Startup, StartupStatus,
 };
 use serde_json::json;
 use tokio::sync::oneshot;
@@ -511,6 +511,263 @@ async fn watch_drop_and_shutdown_are_delivery_barriers_and_document_watch_is_sco
     runtime.shutdown().await.unwrap();
     assert!(held.snapshots.has_changed().is_err());
     held.unsubscribe().await.unwrap();
+}
+
+#[tokio::test]
+async fn document_watch_deduplicates_unrelated_writes_and_stamps_monotonic_observed_seq() {
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = open(&Profile {
+        database: dir.path().join("library.sqlite"),
+    })
+    .await;
+    let first = runtime
+        .create_note("First".into())
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let other = runtime
+        .create_note("Other".into())
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let doc_a = first.note.unwrap();
+    let doc_other = other.note.unwrap();
+
+    let mut watch = DocumentWatch(
+        runtime
+            .watch_document_by_id(doc_a.id.clone())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap(),
+    );
+    let initial = watch
+        .snapshot_and_update()
+        .unwrap()
+        .into_snapshot()
+        .unwrap();
+    let initial_seq = initial.observed_seq.expect("watch must stamp observed_seq");
+    assert!(initial_seq > doc_a.observed_seq.unwrap());
+    let before_watch_seq = watch.0.snapshots.borrow().sequence;
+
+    // Editing another document in `session_documents` must be deduplicated without waking or
+    // advancing `sequence` / `observed_seq`, verified after the refresh deterministically completes.
+    let before_refreshes = watch.refresh_count();
+    runtime
+        .save_document(SaveDocument {
+            base: doc_other,
+            body: json!({"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"other"}]}]})
+                .to_string()
+                .into(),
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        watch.wait_for_refresh_after(before_refreshes),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(!watch.0.snapshots.has_changed().unwrap());
+    assert_eq!(watch.0.snapshots.borrow().sequence, before_watch_seq);
+    assert_eq!(watch.0.snapshots.borrow().observed_seq, Some(initial_seq));
+
+    // Coalesced A -> B -> A before a watch refresh runs: the watch reads identical rows [A]
+    // compared to cached [A], yet must still publish a newer observed_seq (> saved_b) because
+    // this watched document had a newer runtime observation since the last publish.
+    let (gate_entered_tx, gate_entered_rx) = oneshot::channel::<()>();
+    let (gate_release_tx, gate_release_rx) = oneshot::channel::<()>();
+    let gate = runtime
+        .submit(move |_| async move {
+            let _ = gate_entered_tx.send(());
+            let _ = gate_release_rx.await;
+            Ok(())
+        })
+        .unwrap();
+    gate_entered_rx.await.unwrap();
+    let save_b_reply = runtime
+        .save_document(SaveDocument {
+            base: doc_a.clone(),
+            body: json!({"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Coalesced B"}]}]})
+                .to_string()
+                .into(),
+        })
+        .unwrap();
+    let coalesced_revert_body = doc_a.body.clone();
+    let coalesced_revert_updated_at = doc_a.updated_at.clone();
+    let coalesced_revert_id = doc_a.id.clone();
+    let revert_a_reply = runtime
+        .submit(move |services| async move {
+            services
+                .executor
+                .execute(
+                    "UPDATE session_documents SET body = ?, updated_at = ? WHERE id = ?".into(),
+                    vec![
+                        json!(coalesced_revert_body),
+                        json!(coalesced_revert_updated_at),
+                        json!(coalesced_revert_id),
+                    ],
+                )
+                .await
+                .map(|_| ())
+                .map_err(|e| ServiceError::Failed(e.to_string().into()))
+        })
+        .unwrap();
+    gate_release_tx.send(()).unwrap();
+    gate.receive().await.unwrap();
+    let coalesced_b = save_b_reply.receive().await.unwrap();
+    revert_a_reply.receive().await.unwrap();
+    assert!(coalesced_b.observed_seq.unwrap() > initial_seq);
+
+    tokio::time::timeout(Duration::from_secs(5), watch.0.snapshots.changed())
+        .await
+        .unwrap()
+        .unwrap();
+    let watched_coalesced_a = watch
+        .snapshot_and_update()
+        .unwrap()
+        .into_snapshot()
+        .unwrap();
+    assert!(watched_coalesced_a.same_revision_content(&doc_a));
+    assert!(watched_coalesced_a.observed_seq.unwrap() > coalesced_b.observed_seq.unwrap());
+
+    // Updating the watched document produces strictly increasing observed_seq across save,
+    // watch, load, revert, tombstone absence, and restore.
+    let saved_b = runtime
+        .save_document(SaveDocument {
+            base: watched_coalesced_a.clone(),
+            body: json!({"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"B"}]}]})
+                .to_string()
+                .into(),
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert!(saved_b.observed_seq.unwrap() > watched_coalesced_a.observed_seq.unwrap());
+
+    tokio::time::timeout(Duration::from_secs(5), watch.0.snapshots.changed())
+        .await
+        .unwrap()
+        .unwrap();
+    let watched_b = watch
+        .snapshot_and_update()
+        .unwrap()
+        .into_snapshot()
+        .unwrap();
+    assert!(watched_b.body.contains("\"B\""));
+    assert!(watched_b.observed_seq.unwrap() > saved_b.observed_seq.unwrap());
+
+    let loaded_b = runtime
+        .load_document(doc_a.id.clone(), None, CancellationToken::new())
+        .unwrap()
+        .receive()
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(loaded_b.observed_seq.unwrap() > watched_b.observed_seq.unwrap());
+
+    let revert_body = doc_a.body.clone();
+    let revert_updated_at = doc_a.updated_at.clone();
+    let revert_id = doc_a.id.clone();
+    runtime
+        .submit(move |services| async move {
+            services
+                .executor
+                .execute(
+                    "UPDATE session_documents SET body = ?, updated_at = ? WHERE id = ?".into(),
+                    vec![
+                        json!(revert_body),
+                        json!(revert_updated_at),
+                        json!(revert_id),
+                    ],
+                )
+                .await
+                .map(|_| ())
+                .map_err(|e| ServiceError::Failed(e.to_string().into()))
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), watch.0.snapshots.changed())
+        .await
+        .unwrap()
+        .unwrap();
+    let watched_reverted_a = watch
+        .snapshot_and_update()
+        .unwrap()
+        .into_snapshot()
+        .unwrap();
+    assert!(watched_reverted_a.same_revision_content(&doc_a));
+    assert!(watched_reverted_a.observed_seq.unwrap() > loaded_b.observed_seq.unwrap());
+
+    let delete_id = doc_a.id.clone();
+    runtime
+        .submit(move |services| async move {
+            services
+                .executor
+                .execute(
+                    "UPDATE session_documents SET deleted_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?".into(),
+                    vec![json!(delete_id)],
+                )
+                .await
+                .map(|_| ())
+                .map_err(|e| ServiceError::Failed(e.to_string().into()))
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), watch.0.snapshots.changed())
+        .await
+        .unwrap()
+        .unwrap();
+    let absent_event = watch.snapshot_and_update().unwrap();
+    let absent_seq = match absent_event {
+        desktop_runtime::DocumentWatchEvent::Absent { observed_seq } => {
+            observed_seq.expect("absent watch event must preserve observed_seq")
+        }
+        other => panic!("expected Absent watch event, got {other:?}"),
+    };
+    assert!(absent_seq > watched_reverted_a.observed_seq.unwrap());
+
+    let restore_id = doc_a.id.clone();
+    runtime
+        .submit(move |services| async move {
+            services
+                .executor
+                .execute(
+                    "UPDATE session_documents SET deleted_at = NULL WHERE id = ?".into(),
+                    vec![json!(restore_id)],
+                )
+                .await
+                .map(|_| ())
+                .map_err(|e| ServiceError::Failed(e.to_string().into()))
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), watch.0.snapshots.changed())
+        .await
+        .unwrap()
+        .unwrap();
+    let restored = watch
+        .snapshot_and_update()
+        .unwrap()
+        .into_snapshot()
+        .unwrap();
+    assert!(restored.same_revision_content(&doc_a));
+    assert!(restored.observed_seq.unwrap() > absent_seq);
+
+    watch.unsubscribe().await.unwrap();
+    runtime.shutdown().await.unwrap();
 }
 
 #[tokio::test]

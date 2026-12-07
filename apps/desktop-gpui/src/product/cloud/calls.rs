@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use chrono::{DateTime, Utc};
 use desktop_runtime::{Result, ServiceError};
 use futures::future::BoxFuture;
 use gpui::{App, Global};
@@ -39,6 +40,8 @@ pub trait CloudCalls: Send + Sync {
     fn copy_text(&self, text: Zeroizing<String>) -> BoxFuture<'static, Result<()>>;
     /// The web link a workspace invitation email would carry.
     fn invitation_url(&self, invitation: &str, token: &str) -> Result<String>;
+    /// `GET /sync/devices`, including the requests that wait for an explicit approval.
+    fn devices(&self) -> BoxFuture<'static, Result<Value>>;
     fn sync_state(&self) -> BoxFuture<'static, Result<SyncState>>;
     /// Runs a Sync page command; creating a recovery key returns it.
     fn sync(&self, command: SyncCommand) -> BoxFuture<'static, Result<Option<Zeroizing<String>>>>;
@@ -63,6 +66,12 @@ pub enum SyncBlock {
     KeychainAccess,
     DeviceLimit,
     ApprovalPending,
+    /// Another device denied this device's request to sync.
+    ApprovalDenied,
+    /// The approval changed partway, so this device needs a new request and code.
+    ApprovalInterrupted,
+    /// The user said the codes didn't match, or stopped waiting.
+    ApprovalCancelled,
     UpdateRequired,
     ActivationFailed(String),
 }
@@ -95,6 +104,59 @@ pub struct SyncState {
     pub fingerprint: Arc<str>,
     /// Recent CloudSync entries, newest first.
     pub log: Vec<String>,
+    /// The verification code this device shows while another device approves it.
+    pub approval: Option<ApprovalCode>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ApprovalCode {
+    pub code: Arc<str>,
+    /// The user confirmed that the other device shows the same code.
+    pub confirmed: bool,
+}
+
+/// Shown when a new device's revealed nonce doesn't open the commitment it registered.
+pub const UNVERIFIED_DEVICE: &str = "Couldn't verify this device";
+/// Shown when a reviewed request's key or commitment changed, or the request went away.
+pub const REQUEST_CHANGED: &str = "This request changed. Start again on the new device.";
+/// Shown when the request is locked to another approver key, for example after this app restarted.
+pub const REVIEWED_ELSEWHERE: &str = "Another device is already reviewing this request.";
+
+/// A new device asking to sync, as the approval prompt names it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeviceRequest {
+    pub request_id: Arc<str>,
+    /// Changes when the new device restarts its request under the same ID.
+    pub commitment: Arc<str>,
+    pub name: Option<Arc<str>>,
+    pub platform: Option<&'static str>,
+    pub created_at: Option<DateTime<Utc>>,
+}
+
+impl DeviceRequest {
+    /// One `pendingDevices` row.
+    pub fn parse(row: &Value) -> Option<Self> {
+        Some(Self {
+            request_id: row["requestId"].as_str()?.into(),
+            commitment: row["commitment"].as_str()?.into(),
+            name: row["deviceName"]
+                .as_str()
+                .filter(|name| !name.is_empty())
+                .map(Arc::from),
+            platform: match row["platform"].as_str() {
+                Some("macos") => Some("macOS"),
+                Some("windows") => Some("Windows"),
+                Some("linux") => Some("Linux"),
+                Some("ios") => Some("iOS"),
+                Some("android") => Some("Android"),
+                _ => None,
+            },
+            created_at: row["createdAt"]
+                .as_str()
+                .and_then(|at| DateTime::parse_from_rfc3339(at).ok())
+                .map(|at| at.with_timezone(&Utc)),
+        })
+    }
 }
 
 #[derive(Clone)]
@@ -113,6 +175,19 @@ pub enum SyncCommand {
     },
     RemoveDevice(String),
     ReplaceDevice(String),
+    /// Asks another device for approval again, with a new key, nonce and code.
+    RequestApproval,
+    /// The user saw this code on the other device too; the recovery key it seals is accepted.
+    ConfirmCode(String),
+    /// Stops waiting for the current approval.
+    CancelApproval,
+    /// Starts reviewing another device's request by sending this device's nonce.
+    ReviewDevice(String),
+    /// The request's verification code, once the new device revealed its nonce.
+    DeviceCode(String),
+    /// Seals the recovery key for a request whose code the user confirmed.
+    ApproveDevice(String),
+    DenyDevice(String),
 }
 
 impl CloudServices {
@@ -147,10 +222,32 @@ impl CloudServices {
         })
     }
 
-    /// Approves the account's devices waiting for approval, when this device syncs.
-    pub fn approve_devices(&self) -> BoxFuture<'static, Result<()>> {
+    /// New devices this device should ask about, while it syncs with a recovery key.
+    pub fn device_requests(&self) -> BoxFuture<'static, Result<Vec<DeviceRequest>>> {
         self.worker(|this, _, lease| {
-            Box::pin(async move { this.core.sync.approve_pending(&this.core, &lease).await })
+            Box::pin(async move {
+                if !this.core.sync.is_configured_for(super::account(&lease)?) {
+                    return Ok(Vec::new());
+                }
+                this.core.sync.device_requests(&this.core, &lease).await
+            })
+        })
+    }
+
+    /// Checks this device's own request again while it waits for another device's approval.
+    pub fn poll_enrollment(&self) -> BoxFuture<'static, Result<()>> {
+        self.worker(|this, services, lease| {
+            Box::pin(async move {
+                let _guard = this
+                    .core
+                    .mutations
+                    .try_lock()
+                    .map_err(|_| ServiceError::Busy)?;
+                this.core
+                    .sync
+                    .poll_enrollment(&this.core, &services, &lease)
+                    .await
+            })
         })
     }
 }
@@ -223,6 +320,12 @@ impl CloudCalls for CloudServices {
             .capability_url(&format!("/team/invite/{invitation}/"), token)
     }
 
+    fn devices(&self) -> BoxFuture<'static, Result<Value>> {
+        self.worker(|this, _, lease| {
+            Box::pin(async move { super::sync::devices(&this.core, &lease).await })
+        })
+    }
+
     fn sync_state(&self) -> BoxFuture<'static, Result<SyncState>> {
         self.worker(move |this, services, _| {
             Box::pin(async move { this.core.sync.state(&this.core, &services).await })
@@ -232,11 +335,31 @@ impl CloudCalls for CloudServices {
     fn sync(&self, command: SyncCommand) -> BoxFuture<'static, Result<Option<Zeroizing<String>>>> {
         self.worker(move |this, services, lease| {
             Box::pin(async move {
-                let _guard = this
-                    .core
-                    .mutations
-                    .try_lock()
-                    .map_err(|_| ServiceError::Busy)?;
+                if let SyncCommand::DownloadRecoveryKey(code) = command {
+                    this.core.host.export_recovery(code).await?;
+                    return Ok(None);
+                }
+                // Approval steps change no synced data, so they don't wait for a refresh or
+                // another command.
+                let approval = matches!(
+                    command,
+                    SyncCommand::ReviewDevice(_)
+                        | SyncCommand::DeviceCode(_)
+                        | SyncCommand::ApproveDevice(_)
+                        | SyncCommand::DenyDevice(_)
+                        | SyncCommand::ConfirmCode(_)
+                        | SyncCommand::CancelApproval
+                );
+                let _guard = if approval {
+                    None
+                } else {
+                    Some(
+                        this.core
+                            .mutations
+                            .try_lock()
+                            .map_err(|_| ServiceError::Busy)?,
+                    )
+                };
                 this.core
                     .sync
                     .command(&this.core, &services, &lease, command)
@@ -261,7 +384,9 @@ impl CloudServices {
         self.worker(move |this, _, lease| {
             Box::pin(async move {
                 let account = super::account(&lease)?.to_owned();
-                this.core.auth.lease(&account, true).await.map(|_| ())
+                this.core.auth.lease(&account, true).await?;
+                this.core.notify_refresh_reset(true);
+                Ok(())
             })
         })
     }

@@ -1,17 +1,19 @@
 use std::collections::HashSet;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::extract::ws::{Message as AxumMessage, WebSocket};
 use futures_util::stream::{SplitSink, SplitStream};
+use futures_util::{Sink, SinkExt};
 use owhisper_interface::stream::StreamResponse;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 pub const DEFAULT_CLOSE_CODE: u16 = 1011;
 pub const MAX_STARTUP_REPLAY_BYTES: usize = 512 * 1024;
+pub(crate) const UPSTREAM_CLOSE_TIMEOUT: Duration = Duration::from_millis(250);
+pub(crate) const GUARDED_CLIENT_SEND_TIMEOUT: Duration = UPSTREAM_CLOSE_TIMEOUT;
 
 pub type OnCloseCallback =
     Arc<dyn Fn(Duration) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
@@ -70,11 +72,99 @@ pub async fn wait_until_ready(waiter: &mut ReadyWaiter) {
     let _ = waiter.wait_for(|ready| *ready).await;
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ShutdownSignal {
     Close { code: u16, reason: String },
     Abort,
     Failover,
+}
+
+pub(crate) async fn recv_shutdown(
+    rx: &mut tokio::sync::broadcast::Receiver<ShutdownSignal>,
+) -> Option<ShutdownSignal> {
+    loop {
+        match rx.recv().await {
+            Ok(signal) => return Some(signal),
+            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+            Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
+        }
+    }
+}
+
+pub(crate) async fn send_upstream_close_best_effort(
+    sender: &mut UpstreamSender,
+    code: u16,
+    reason: String,
+) {
+    let close = convert::to_tungstenite_close(code, reason);
+    if tokio::time::timeout(UPSTREAM_CLOSE_TIMEOUT, sender.send(close))
+        .await
+        .is_err()
+    {
+        tracing::debug!(
+            anarlog.timeout_ms = UPSTREAM_CLOSE_TIMEOUT.as_millis() as u64,
+            "upstream_close_timed_out"
+        );
+    }
+}
+
+pub(crate) async fn send_client_close_best_effort<S>(sender: &mut S, code: u16, reason: String)
+where
+    S: Sink<AxumMessage> + Unpin,
+{
+    let close = convert::to_axum_close(code, reason);
+    if tokio::time::timeout(UPSTREAM_CLOSE_TIMEOUT, sender.send(close))
+        .await
+        .is_err()
+    {
+        tracing::debug!(
+            anarlog.timeout_ms = UPSTREAM_CLOSE_TIMEOUT.as_millis() as u64,
+            "client_close_timed_out"
+        );
+    }
+}
+
+pub(crate) async fn forward_client_text_with_failover<S>(
+    client_sender: &mut S,
+    text: String,
+    commits_upstream: bool,
+    startup_failover: &StartupFailoverState,
+    shutdown_tx: &tokio::sync::broadcast::Sender<ShutdownSignal>,
+) -> bool
+where
+    S: Sink<AxumMessage> + Unpin,
+{
+    let permit = match startup_failover
+        .begin_client_forward(commits_upstream)
+        .await
+    {
+        ClientForwardPermit::SendUnrestricted => None,
+        ClientForwardPermit::SendGuarded(guard) => Some(guard),
+        ClientForwardPermit::DropFailedOver => return false,
+    };
+
+    let send_future = client_sender.send(AxumMessage::Text(text.into()));
+    let sent = match permit.as_ref() {
+        Some(_) => tokio::time::timeout(GUARDED_CLIENT_SEND_TIMEOUT, send_future)
+            .await
+            .is_ok_and(|result| result.is_ok()),
+        None => send_future.await.is_ok(),
+    };
+
+    if sent {
+        return true;
+    }
+
+    // Disarm and publish Close while still holding the send gate so a timed-out or
+    // failed guarded write cannot hand a half-flushed client socket to a retry attempt.
+    if startup_failover.disarm().is_disarmed() {
+        let _ = shutdown_tx.send(ShutdownSignal::Close {
+            code: DEFAULT_CLOSE_CODE,
+            reason: "client_send_failed".to_string(),
+        });
+    }
+    drop(permit);
+    false
 }
 
 #[derive(Clone, Debug)]
@@ -156,149 +246,295 @@ pub enum StreamingRunOutcome {
     },
 }
 
-const STARTUP_FAILOVER_DISABLED: u8 = 0;
-const STARTUP_FAILOVER_ARMED: u8 = 1;
-const STARTUP_FAILOVER_TRIGGERED: u8 = 2;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FailoverDisarmResult {
+    Disarmed,
+    AlreadyFailedOver,
+}
+
+impl FailoverDisarmResult {
+    pub(crate) fn is_disarmed(self) -> bool {
+        matches!(self, Self::Disarmed)
+    }
+
+    pub(crate) fn is_failed_over(self) -> bool {
+        matches!(self, Self::AlreadyFailedOver)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReplayObservation {
+    Continue,
+    StopForFailover,
+}
+
+pub(crate) enum ClientForwardPermit<'a> {
+    SendUnrestricted,
+    SendGuarded(tokio::sync::MutexGuard<'a, ()>),
+    DropFailedOver,
+}
+
+pub(crate) struct FailedOverOutcome {
+    pub(crate) buffer_replay: bool,
+    pub(crate) error_type: &'static str,
+    pub(crate) terminal_error: Option<TerminalProviderError>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PhaseKind {
+    Armed,
+    Disarmed,
+    FailedOver,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ObserveBytesOutcome {
+    RecordInBuffer,
+    ContinueUnbuffered,
+    Disarmed,
+    FailedOverRecord,
+    FailedOverDrop,
+}
+
+enum FailoverPhase {
+    Armed {
+        buffer_replay: bool,
+        observed_bytes: usize,
+    },
+    Disarmed,
+    FailedOver {
+        buffer_replay: bool,
+        error_type: &'static str,
+        terminal_error: Option<TerminalProviderError>,
+    },
+}
 
 pub(crate) struct StartupFailoverState {
-    state: AtomicU8,
-    buffer_replay: bool,
-    error_type: Mutex<Option<&'static str>>,
-    terminal_error: Mutex<Option<TerminalProviderError>>,
+    phase: Mutex<FailoverPhase>,
+    client_send_gate: tokio::sync::Mutex<()>,
 }
 
 impl StartupFailoverState {
+    #[cfg(test)]
     pub(crate) fn new(mode: StartupFailoverMode) -> Self {
+        Self::with_initial_bytes(mode, 0)
+    }
+
+    pub(crate) fn with_initial_bytes(
+        mode: StartupFailoverMode,
+        initial_observed_bytes: usize,
+    ) -> Self {
+        let phase = match mode {
+            StartupFailoverMode::Disabled => FailoverPhase::Disarmed,
+            StartupFailoverMode::ReportPreCommitFailure => FailoverPhase::Armed {
+                buffer_replay: false,
+                observed_bytes: initial_observed_bytes,
+            },
+            StartupFailoverMode::FailoverWithReplay => FailoverPhase::Armed {
+                buffer_replay: true,
+                observed_bytes: initial_observed_bytes,
+            },
+        };
         Self {
-            state: AtomicU8::new(if mode.reports_startup_failure() {
-                STARTUP_FAILOVER_ARMED
-            } else {
-                STARTUP_FAILOVER_DISABLED
-            }),
-            buffer_replay: mode.buffers_replay(),
-            error_type: Mutex::new(None),
-            terminal_error: Mutex::new(None),
+            phase: Mutex::new(phase),
+            client_send_gate: tokio::sync::Mutex::new(()),
+        }
+    }
+
+    fn lock_phase(&self) -> std::sync::MutexGuard<'_, FailoverPhase> {
+        self.phase
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn phase_kind(&self) -> PhaseKind {
+        match *self.lock_phase() {
+            FailoverPhase::Armed { .. } => PhaseKind::Armed,
+            FailoverPhase::Disarmed => PhaseKind::Disarmed,
+            FailoverPhase::FailedOver { .. } => PhaseKind::FailedOver,
         }
     }
 
     pub(crate) fn buffers_replay(&self) -> bool {
-        self.buffer_replay
+        match *self.lock_phase() {
+            FailoverPhase::Armed { buffer_replay, .. }
+            | FailoverPhase::FailedOver { buffer_replay, .. } => buffer_replay,
+            FailoverPhase::Disarmed => false,
+        }
     }
 
     pub(crate) fn is_armed(&self) -> bool {
-        self.state.load(Ordering::Acquire) == STARTUP_FAILOVER_ARMED
+        self.phase_kind() == PhaseKind::Armed
     }
 
-    pub(crate) fn is_triggered(&self) -> bool {
-        self.state.load(Ordering::Acquire) == STARTUP_FAILOVER_TRIGGERED
+    pub(crate) fn is_failed_over(&self) -> bool {
+        self.phase_kind() == PhaseKind::FailedOver
     }
 
-    pub(crate) fn disable(&self) -> bool {
-        let _ = self.state.compare_exchange(
-            STARTUP_FAILOVER_ARMED,
-            STARTUP_FAILOVER_DISABLED,
-            Ordering::AcqRel,
-            Ordering::Acquire,
-        );
-        !self.is_triggered()
-    }
-
-    pub(crate) fn trigger(&self, error_type: &'static str) -> bool {
-        if self
-            .state
-            .compare_exchange(
-                STARTUP_FAILOVER_ARMED,
-                STARTUP_FAILOVER_TRIGGERED,
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            )
-            .is_ok()
-        {
-            if let Ok(mut slot) = self.error_type.lock() {
-                *slot = Some(error_type);
+    pub(crate) fn disarm(&self) -> FailoverDisarmResult {
+        let mut phase = self.lock_phase();
+        match *phase {
+            FailoverPhase::Armed { .. } => {
+                *phase = FailoverPhase::Disarmed;
+                FailoverDisarmResult::Disarmed
             }
-            true
-        } else {
-            false
+            FailoverPhase::Disarmed => FailoverDisarmResult::Disarmed,
+            FailoverPhase::FailedOver { .. } => FailoverDisarmResult::AlreadyFailedOver,
         }
     }
 
-    pub(crate) fn set_terminal_error(&self, error: TerminalProviderError) {
-        if let Ok(mut slot) = self.terminal_error.lock() {
-            *slot = Some(error);
+    pub(crate) async fn trigger(
+        &self,
+        error_type: &'static str,
+        terminal_error: Option<TerminalProviderError>,
+    ) -> bool {
+        if !self.is_armed() {
+            return false;
+        }
+        let _gate = self.client_send_gate.lock().await;
+        let mut phase = self.lock_phase();
+        match *phase {
+            FailoverPhase::Armed { buffer_replay, .. } => {
+                *phase = FailoverPhase::FailedOver {
+                    buffer_replay,
+                    error_type,
+                    terminal_error,
+                };
+                true
+            }
+            FailoverPhase::Disarmed | FailoverPhase::FailedOver { .. } => false,
         }
     }
 
-    pub(crate) fn triggered_error_type(&self) -> &'static str {
-        self.error_type
-            .lock()
-            .ok()
-            .and_then(|slot| *slot)
-            .unwrap_or("upstream_startup_failed")
+    pub(crate) async fn begin_client_forward(
+        &self,
+        commits_upstream: bool,
+    ) -> ClientForwardPermit<'_> {
+        if commits_upstream {
+            return match self.disarm() {
+                FailoverDisarmResult::Disarmed => ClientForwardPermit::SendUnrestricted,
+                FailoverDisarmResult::AlreadyFailedOver => ClientForwardPermit::DropFailedOver,
+            };
+        }
+
+        match self.phase_kind() {
+            PhaseKind::Disarmed => return ClientForwardPermit::SendUnrestricted,
+            PhaseKind::FailedOver => return ClientForwardPermit::DropFailedOver,
+            PhaseKind::Armed => {}
+        }
+
+        let guard = self.client_send_gate.lock().await;
+        match self.phase_kind() {
+            PhaseKind::Armed => ClientForwardPermit::SendGuarded(guard),
+            PhaseKind::Disarmed => {
+                drop(guard);
+                ClientForwardPermit::SendUnrestricted
+            }
+            PhaseKind::FailedOver => {
+                drop(guard);
+                ClientForwardPermit::DropFailedOver
+            }
+        }
     }
 
-    pub(crate) fn take_terminal_error(&self) -> Option<TerminalProviderError> {
-        self.terminal_error
-            .lock()
-            .ok()
-            .and_then(|mut slot| slot.take())
+    fn observe_client_bytes(&self, len: usize) -> ObserveBytesOutcome {
+        let mut phase = self.lock_phase();
+        match &mut *phase {
+            FailoverPhase::Armed {
+                buffer_replay,
+                observed_bytes,
+            } => {
+                let next_bytes = observed_bytes.saturating_add(len);
+                if next_bytes > MAX_STARTUP_REPLAY_BYTES {
+                    *phase = FailoverPhase::Disarmed;
+                    ObserveBytesOutcome::Disarmed
+                } else {
+                    *observed_bytes = next_bytes;
+                    if *buffer_replay {
+                        ObserveBytesOutcome::RecordInBuffer
+                    } else {
+                        ObserveBytesOutcome::ContinueUnbuffered
+                    }
+                }
+            }
+            FailoverPhase::Disarmed => ObserveBytesOutcome::Disarmed,
+            FailoverPhase::FailedOver {
+                buffer_replay: true,
+                ..
+            } => ObserveBytesOutcome::FailedOverRecord,
+            FailoverPhase::FailedOver {
+                buffer_replay: false,
+                ..
+            } => ObserveBytesOutcome::FailedOverDrop,
+        }
+    }
+
+    pub(crate) fn take_failed_over(&self) -> Option<FailedOverOutcome> {
+        let mut phase = self.lock_phase();
+        match &mut *phase {
+            FailoverPhase::FailedOver {
+                buffer_replay,
+                error_type,
+                terminal_error,
+            } => Some(FailedOverOutcome {
+                buffer_replay: *buffer_replay,
+                error_type,
+                terminal_error: terminal_error.take(),
+            }),
+            FailoverPhase::Armed { .. } | FailoverPhase::Disarmed => None,
+        }
     }
 }
 
 pub(crate) struct StartupReplayBuffer {
     messages: Vec<AxumMessage>,
-    bytes: usize,
 }
 
 impl StartupReplayBuffer {
     pub(crate) fn new(messages: Vec<AxumMessage>) -> Self {
-        let bytes = messages.iter().map(client_message_byte_len).sum();
-        Self { messages, bytes }
+        Self { messages }
+    }
+
+    pub(crate) fn byte_len(messages: &[AxumMessage]) -> usize {
+        messages.iter().map(client_message_byte_len).sum()
     }
 
     pub(crate) fn messages(&self) -> &[AxumMessage] {
         &self.messages
     }
 
-    pub(crate) fn record_or_disable(&mut self, msg: &AxumMessage, failover: &StartupFailoverState) {
-        if !failover.buffers_replay() {
-            if !self.messages.is_empty() {
-                self.clear();
-            }
-            return;
-        }
-
-        if failover.is_triggered() {
-            self.bytes += client_message_byte_len(msg);
-            self.messages.push(msg.clone());
-            return;
-        }
-
-        if !failover.is_armed() {
-            if !self.messages.is_empty() {
-                self.clear();
-            }
-            return;
-        }
-
+    pub(crate) fn record_or_disarm(
+        &mut self,
+        msg: &AxumMessage,
+        failover: &StartupFailoverState,
+    ) -> ReplayObservation {
         let len = client_message_byte_len(msg);
-        if self.bytes + len > MAX_STARTUP_REPLAY_BYTES {
-            if failover.disable() {
-                self.clear();
-            } else if failover.is_triggered() {
-                self.bytes += len;
+        match failover.observe_client_bytes(len) {
+            ObserveBytesOutcome::RecordInBuffer => {
                 self.messages.push(msg.clone());
+                ReplayObservation::Continue
             }
-            return;
+            ObserveBytesOutcome::ContinueUnbuffered | ObserveBytesOutcome::Disarmed => {
+                if !self.messages.is_empty() {
+                    self.clear();
+                }
+                ReplayObservation::Continue
+            }
+            ObserveBytesOutcome::FailedOverRecord => {
+                self.messages.push(msg.clone());
+                ReplayObservation::StopForFailover
+            }
+            ObserveBytesOutcome::FailedOverDrop => {
+                if !self.messages.is_empty() {
+                    self.clear();
+                }
+                ReplayObservation::StopForFailover
+            }
         }
-
-        self.bytes += len;
-        self.messages.push(msg.clone());
     }
 
     pub(crate) fn clear(&mut self) {
         self.messages.clear();
-        self.bytes = 0;
     }
 
     pub(crate) fn into_messages(self) -> Vec<AxumMessage> {
@@ -561,26 +797,183 @@ mod tests {
         assert!(text_commits_upstream(&committing_batch));
     }
 
-    #[test]
-    fn startup_replay_buffer_preserves_frame_popped_after_failover_trigger() {
+    #[tokio::test]
+    async fn startup_failover_replays_concurrent_frame_and_disarms_report_only_over_budget() {
         let failover = StartupFailoverState::new(StartupFailoverMode::FailoverWithReplay);
         let mut replay = StartupReplayBuffer::new(Vec::new());
 
         let first = AxumMessage::Binary(vec![1, 2, 3, 4].into());
         let concurrent = AxumMessage::Binary(vec![5, 6, 7, 8].into());
 
-        replay.record_or_disable(&first, &failover);
-        assert!(failover.trigger("upstream_startup_error"));
-        replay.record_or_disable(&concurrent, &failover);
+        assert_eq!(
+            replay.record_or_disarm(&first, &failover),
+            ReplayObservation::Continue
+        );
+        assert!(failover.trigger("upstream_startup_error", None).await);
+        assert_eq!(
+            replay.record_or_disarm(&concurrent, &failover),
+            ReplayObservation::StopForFailover
+        );
 
         assert_eq!(replay.into_messages(), vec![first, concurrent]);
+        assert!(matches!(
+            failover.begin_client_forward(false).await,
+            ClientForwardPermit::DropFailedOver
+        ));
 
         let report_only = StartupFailoverState::new(StartupFailoverMode::ReportPreCommitFailure);
         let mut report_only_replay = StartupReplayBuffer::new(Vec::new());
-        let oversized = AxumMessage::Binary(vec![0u8; MAX_STARTUP_REPLAY_BYTES + 1].into());
-        report_only_replay.record_or_disable(&oversized, &report_only);
+        let within_budget = AxumMessage::Binary(vec![0u8; MAX_STARTUP_REPLAY_BYTES].into());
+        assert_eq!(
+            report_only_replay.record_or_disarm(&within_budget, &report_only),
+            ReplayObservation::Continue
+        );
         assert!(report_only.is_armed());
+        assert!(report_only_replay.messages().is_empty());
+
+        let crossing_budget = AxumMessage::Binary(vec![1u8].into());
+        assert_eq!(
+            report_only_replay.record_or_disarm(&crossing_budget, &report_only),
+            ReplayObservation::Continue
+        );
+        assert!(!report_only.is_armed());
+        assert!(!report_only.is_failed_over());
+        assert!(!report_only.trigger("upstream_startup_closed", None).await);
         assert!(report_only_replay.into_messages().is_empty());
+    }
+
+    #[tokio::test]
+    async fn client_forward_gate_serializes_armed_non_committing_send_with_failover_trigger() {
+        let failover = Arc::new(StartupFailoverState::new(
+            StartupFailoverMode::FailoverWithReplay,
+        ));
+
+        let permit = failover.begin_client_forward(false).await;
+        assert!(matches!(permit, ClientForwardPermit::SendGuarded(_)));
+
+        let failover_for_trigger = failover.clone();
+        let trigger_task = tokio::spawn(async move {
+            failover_for_trigger
+                .trigger("upstream_send_failed", None)
+                .await
+        });
+
+        tokio::task::yield_now().await;
+        assert!(
+            failover.is_armed(),
+            "failover must wait until an in-flight guarded client send releases the gate"
+        );
+
+        drop(permit);
+        assert!(
+            trigger_task.await.unwrap(),
+            "failover should trigger once the in-flight send releases the gate"
+        );
+        assert!(matches!(
+            failover.begin_client_forward(false).await,
+            ClientForwardPermit::DropFailedOver
+        ));
+        assert!(matches!(
+            failover.begin_client_forward(true).await,
+            ClientForwardPermit::DropFailedOver
+        ));
+    }
+
+    #[tokio::test]
+    async fn guarded_client_send_timeout_unblocks_failover_trigger_and_disarms() {
+        use std::task::{Context, Poll};
+
+        struct BlockingClientSink {
+            started: Option<tokio::sync::oneshot::Sender<()>>,
+        }
+
+        impl Sink<AxumMessage> for BlockingClientSink {
+            type Error = ();
+
+            fn poll_ready(
+                mut self: Pin<&mut Self>,
+                _cx: &mut Context<'_>,
+            ) -> Poll<Result<(), Self::Error>> {
+                if let Some(started) = self.started.take() {
+                    let _ = started.send(());
+                }
+                Poll::Pending
+            }
+
+            fn start_send(self: Pin<&mut Self>, _item: AxumMessage) -> Result<(), Self::Error> {
+                Ok(())
+            }
+
+            fn poll_flush(
+                self: Pin<&mut Self>,
+                _cx: &mut Context<'_>,
+            ) -> Poll<Result<(), Self::Error>> {
+                Poll::Pending
+            }
+
+            fn poll_close(
+                self: Pin<&mut Self>,
+                _cx: &mut Context<'_>,
+            ) -> Poll<Result<(), Self::Error>> {
+                Poll::Ready(Ok(()))
+            }
+        }
+
+        let failover = Arc::new(StartupFailoverState::new(
+            StartupFailoverMode::FailoverWithReplay,
+        ));
+        let (shutdown_tx, mut shutdown_rx) = tokio::sync::broadcast::channel::<ShutdownSignal>(4);
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+
+        let failover_for_send = failover.clone();
+        let shutdown_tx_for_send = shutdown_tx.clone();
+        let send_task = tokio::spawn(async move {
+            let mut sink = BlockingClientSink {
+                started: Some(started_tx),
+            };
+            forward_client_text_with_failover(
+                &mut sink,
+                r#"{"type":"Metadata"}"#.to_string(),
+                false,
+                &failover_for_send,
+                &shutdown_tx_for_send,
+            )
+            .await
+        });
+
+        started_rx
+            .await
+            .expect("guarded send should acquire the gate and start writing");
+
+        let triggered = tokio::time::timeout(
+            GUARDED_CLIENT_SEND_TIMEOUT + Duration::from_secs(1),
+            failover.trigger("upstream_ready_timeout", None),
+        )
+        .await
+        .expect("failover trigger must not hang unboundedly behind a stalled client write");
+
+        assert!(
+            !triggered,
+            "timed-out guarded send must disarm failover before releasing the gate"
+        );
+        assert!(!send_task.await.unwrap());
+        assert!(!failover.is_armed());
+        assert!(!failover.is_failed_over());
+        assert_eq!(
+            shutdown_rx.try_recv(),
+            Ok(ShutdownSignal::Close {
+                code: DEFAULT_CLOSE_CODE,
+                reason: "client_send_failed".to_string(),
+            })
+        );
+
+        let mut close_sink = BlockingClientSink { started: None };
+        tokio::time::timeout(
+            UPSTREAM_CLOSE_TIMEOUT + Duration::from_secs(1),
+            send_client_close_best_effort(&mut close_sink, 1000, "done".to_string()),
+        )
+        .await
+        .expect("bounded client close must time out on a stalled sink");
     }
 
     #[test]

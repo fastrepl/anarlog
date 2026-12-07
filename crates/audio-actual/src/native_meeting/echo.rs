@@ -90,6 +90,8 @@ mod tests {
     use crate::native_meeting::dispatch::{Dispatcher, Output};
     use crate::native_meeting::wire::{Message, Track, encode_event, read_message};
 
+    mod matrix;
+
     const IN_RATE: usize = 48_000;
     const OUT_RATE: usize = 16_000;
     /// The AEC model's block latency: its output trails the raw microphone, as on the existing

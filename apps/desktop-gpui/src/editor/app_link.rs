@@ -19,7 +19,7 @@ use super::{
     document::NodeRef,
     surface::{Row, Span, VisibleLayout},
 };
-use crate::ui::theme::{MEDIUM, Theme};
+use crate::ui::theme::{MEDIUM, Theme, radius};
 
 const NO_BREAK_SPACE: &str = "\u{a0}";
 const HEIGHT: f32 = 24.;
@@ -375,14 +375,14 @@ pub fn reserve(
 }
 
 impl Chip {
-    /// `border`, `px-1.5`, the mark, then `gap-1.5` between the mark, header and subline.
+    /// `border`, `px-2`, the mark, then `gap-1.5` between the mark, header and subline.
     fn width(&self) -> Pixels {
         let mark = if self.mark == Mark::Checkbox {
             20.
         } else {
             14.
         };
-        px(2. + 12. + mark + 6. + 6.) + self.header.width + self.subline.width
+        px(2. + 16. + mark + 6. + 6.) + self.header.width + self.subline.width
     }
 }
 
@@ -457,7 +457,7 @@ fn paint_chip(hitbox: &Hitbox, chip: &Chip, colors: Theme, window: &mut Window, 
     let bounds = hitbox.bounds;
     window.paint_quad(quad(
         bounds,
-        px(0.),
+        radius::clamped_quad_radii(radius::FULL, bounds.size),
         if hovered {
             colors.accent
         } else {
@@ -468,7 +468,7 @@ fn paint_chip(hitbox: &Hitbox, chip: &Chip, colors: Theme, window: &mut Window, 
         BorderStyle::Solid,
     ));
     let middle = bounds.center().y;
-    let mut x = bounds.left() + px(7.);
+    let mut x = bounds.left() + px(9.);
     let square = |x: Pixels, side: f32| {
         Bounds::new(point(x, middle - px(side / 2.)), size(px(side), px(side)))
     };
@@ -479,9 +479,10 @@ fn paint_chip(hitbox: &Hitbox, chip: &Chip, colors: Theme, window: &mut Window, 
             } else {
                 (colors.card, colors.border)
             };
+            let checkbox = square(x, 20.);
             window.paint_quad(quad(
-                square(x, 20.),
-                px(0.),
+                checkbox,
+                radius::clamped_quad_radii(radius::SM, checkbox.size),
                 fill,
                 px(2.),
                 border,

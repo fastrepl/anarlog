@@ -9,16 +9,16 @@ let package = Package(
     .library(
       name: "notification-swift",
       type: .static,
-      targets: ["swift-lib"])
+      targets: ["notification-bridge"])
   ],
   dependencies: [
     .package(
       url: "https://github.com/Brendonovich/swift-rs",
-      revision: "01980f981bc642a6da382cc0788f18fdd4cde6df")
+      revision: "207e4bfe5d36fdd0cc08f28d1849ff94ac7e24b8")
   ],
   targets: [
     .target(
-      name: "swift-lib",
+      name: "notification-bridge",
       dependencies: [
         .product(name: "SwiftRs", package: "swift-rs")
       ],
@@ -26,7 +26,7 @@ let package = Package(
     ),
     .testTarget(
       name: "swift-lib-tests",
-      dependencies: ["swift-lib"],
+      dependencies: ["notification-bridge"],
       path: "tests"
     ),
   ]

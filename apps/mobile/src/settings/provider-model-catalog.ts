@@ -8,7 +8,13 @@ const TRANSCRIPTION_MODELS: Record<string, readonly string[]> = {
     "nova-3-general",
     "nova-3-medical",
   ],
-  assemblyai: ["universal-3-5-pro", "universal-3-5-pro-realtime"],
+  assemblyai: [
+    "assemblyai-stt-3-7",
+    "assemblyai-stt-3-7-realtime",
+    "universal-3-5-pro",
+    "universal-3-6-pro-realtime",
+    "universal-3-5-pro-realtime",
+  ],
   openai: [
     "gpt-live-transcribe",
     "gpt-transcribe",
@@ -17,6 +23,7 @@ const TRANSCRIPTION_MODELS: Record<string, readonly string[]> = {
   ],
   openrouter: [
     "openai/gpt-transcribe",
+    "assemblyai/universal-3-6-pro",
     "mistralai/voxtral-mini-transcribe",
     "openai/whisper-large-v3-turbo",
     "openai/whisper-large-v3",
@@ -46,7 +53,12 @@ const TRANSCRIPTION_MODELS: Record<string, readonly string[]> = {
   google_cloud: ["latest_long"],
   aws_transcribe: ["amazon-transcribe"],
   azure_speech: ["fast-transcription"],
-  elevenlabs: ["scribe_v2", "scribe_v2_realtime"],
+  elevenlabs: [
+    "scribe_v3",
+    "scribe_v3_live",
+    "scribe_v2",
+    "scribe_v2_realtime",
+  ],
   soniox: ["stt-rt-v6"],
   speechmatics: ["enhanced", "standard"],
   groq: ["whisper-large-v3-turbo", "whisper-large-v3"],

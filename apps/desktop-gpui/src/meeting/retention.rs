@@ -56,6 +56,18 @@ impl Activities {
         self.audio_locks.lock(session_id).await
     }
 
+    #[cfg(test)]
+    pub(crate) fn has_session_audio_waiter(&self, session_id: &str) -> bool {
+        let locks = self
+            .audio_locks
+            .0
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        locks
+            .get(session_id)
+            .is_some_and(|lock| Arc::strong_count(lock) > 2)
+    }
+
     pub fn acquire(&self, session: SessionId) -> Result<Activity> {
         let mut state = self.state.lock().map_err(failure)?;
         if state.frozen || !state.sessions.insert(session.clone()) {
@@ -358,14 +370,20 @@ pub(super) enum UnlinkTarget {
     Version(Option<String>),
 }
 
-const RETENTION_SESSION_COLUMNS: &str = "id, CAST(unixepoch(created_at) * 1000 AS INTEGER) AS created_ms, \
-     EXISTS (SELECT 1 FROM session_attachments a LEFT JOIN attachment_local_state l ON l.attachment_id = a.id WHERE a.session_id = sessions.id AND a.source_type = 'session_audio' AND a.source_id = 'primary' AND a.deleted_at IS NOT NULL AND (COALESCE(l.availability, 'present') != 'absent' OR COALESCE(l.pending_unlink, 0) != 0)) AS tombstone, \
-     EXISTS (SELECT 1 FROM session_attachments a JOIN attachment_local_state l ON l.attachment_id = a.id WHERE a.session_id = sessions.id AND a.source_type = 'session_audio' AND a.source_id = 'primary' AND l.pending_unlink != 0) AS pending_unlink, \
-     EXISTS (SELECT 1 FROM session_attachments a JOIN attachment_local_state l ON l.attachment_id = a.id WHERE a.session_id = sessions.id AND a.source_type = 'session_audio' AND a.source_id = 'primary' AND l.availability = 'present') AS local_present, \
-     COALESCE((SELECT a.sha256 FROM session_attachments a WHERE a.session_id = sessions.id AND a.source_type = 'session_audio' AND a.source_id = 'primary' ORDER BY a.updated_at DESC, a.id LIMIT 1), '') AS catalog_sha256, \
-     COALESCE((SELECT l.absent_sha256 FROM session_attachments a JOIN attachment_local_state l ON l.attachment_id = a.id WHERE a.session_id = sessions.id AND a.source_type = 'session_audio' AND a.source_id = 'primary' ORDER BY a.updated_at DESC, a.id LIMIT 1), '') AS absent_sha256, \
-     deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM session_attachments a WHERE a.session_id = sessions.id AND a.source_type = 'session_audio' AND a.source_id = 'primary' AND a.deleted_at IS NULL AND json_valid(a.metadata_json) AND json_extract(a.metadata_json, '$.transcript_status') = 'processing') AS expirable, \
-     EXISTS (SELECT 1 FROM transcripts t WHERE t.session_id = sessions.id AND t.deleted_at IS NULL AND json_valid(t.words_json) AND json_array_length(t.words_json) > 0) AS has_words";
+fn retention_session_columns() -> String {
+    let exempt_prefix = anlg_db_app::SESSION_AUDIO_RETENTION_EXEMPT_SETTING_PREFIX;
+    format!(
+        "id, CAST(unixepoch(created_at) * 1000 AS INTEGER) AS created_ms, \
+         EXISTS (SELECT 1 FROM session_attachments a LEFT JOIN attachment_local_state l ON l.attachment_id = a.id WHERE a.session_id = sessions.id AND a.source_type = 'session_audio' AND a.source_id = 'primary' AND a.deleted_at IS NOT NULL AND (COALESCE(l.availability, 'present') != 'absent' OR COALESCE(l.pending_unlink, 0) != 0)) AS tombstone, \
+         EXISTS (SELECT 1 FROM session_attachments a JOIN attachment_local_state l ON l.attachment_id = a.id WHERE a.session_id = sessions.id AND a.source_type = 'session_audio' AND a.source_id = 'primary' AND l.pending_unlink != 0) AS pending_unlink, \
+         EXISTS (SELECT 1 FROM session_attachments a JOIN attachment_local_state l ON l.attachment_id = a.id WHERE a.session_id = sessions.id AND a.source_type = 'session_audio' AND a.source_id = 'primary' AND l.availability = 'present') AS local_present, \
+         COALESCE((SELECT a.sha256 FROM session_attachments a WHERE a.session_id = sessions.id AND a.source_type = 'session_audio' AND a.source_id = 'primary' ORDER BY a.updated_at DESC, a.id LIMIT 1), '') AS catalog_sha256, \
+         COALESCE((SELECT l.absent_sha256 FROM session_attachments a JOIN attachment_local_state l ON l.attachment_id = a.id WHERE a.session_id = sessions.id AND a.source_type = 'session_audio' AND a.source_id = 'primary' ORDER BY a.updated_at DESC, a.id LIMIT 1), '') AS absent_sha256, \
+         COALESCE((SELECT CASE WHEN json_valid(s.value_json) AND json_type(s.value_json, '$.sha256') = 'text' THEN json_extract(s.value_json, '$.sha256') ELSE '' END FROM app_settings s WHERE s.id = '{exempt_prefix}' || sessions.id LIMIT 1), '') AS retention_exempt_sha256, \
+         deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM session_attachments a WHERE a.session_id = sessions.id AND a.source_type = 'session_audio' AND a.source_id = 'primary' AND a.deleted_at IS NULL AND json_valid(a.metadata_json) AND json_extract(a.metadata_json, '$.transcript_status') = 'processing') AS expirable, \
+         EXISTS (SELECT 1 FROM transcripts t WHERE t.session_id = sessions.id AND t.deleted_at IS NULL AND json_valid(t.words_json) AND json_array_length(t.words_json) > 0) AS has_words"
+    )
+}
 
 struct RetentionCandidate {
     id: String,
@@ -374,7 +392,47 @@ struct RetentionCandidate {
     local_present: bool,
     catalog_sha256: String,
     absent_sha256: String,
+    retention_exempt_sha256: String,
     expired: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum RetentionAction {
+    Skip,
+    /// Synced or manual tombstone: fence catalog hash (if any) and remove all local audio artifacts.
+    UnlinkTombstone {
+        fence_sha256: String,
+    },
+    /// Resume an unfinished version-scoped unlink (even under `Retention::Forever`).
+    ResumePendingUnlink {
+        target_sha256: String,
+    },
+    /// Evict an expired primary audio version (or leftover uncataloged capture artifacts).
+    EvictExpired {
+        target_sha256: Option<String>,
+    },
+}
+
+impl RetentionAction {
+    fn fence_sha256(&self) -> Option<&str> {
+        match self {
+            Self::Skip => None,
+            Self::UnlinkTombstone { fence_sha256 } => Some(fence_sha256.as_str()),
+            Self::ResumePendingUnlink { target_sha256 } => Some(target_sha256.as_str()),
+            Self::EvictExpired { target_sha256 } => target_sha256.as_deref(),
+        }
+    }
+
+    fn unlink_target(&self) -> UnlinkTarget {
+        match self {
+            Self::UnlinkTombstone { .. } => UnlinkTarget::All,
+            Self::ResumePendingUnlink { target_sha256 } => {
+                UnlinkTarget::Version(Some(target_sha256.clone()))
+            }
+            Self::EvictExpired { target_sha256 } => UnlinkTarget::Version(target_sha256.clone()),
+            Self::Skip => UnlinkTarget::Version(None),
+        }
+    }
 }
 
 impl RetentionCandidate {
@@ -386,6 +444,9 @@ impl RetentionCandidate {
         let local_present = integer(row, "local_present")? != 0;
         let catalog_sha256 = string(row, "catalog_sha256").unwrap_or_default().to_owned();
         let absent_sha256 = string(row, "absent_sha256").unwrap_or_default().to_owned();
+        let retention_exempt_sha256 = string(row, "retention_exempt_sha256")
+            .unwrap_or_default()
+            .to_owned();
         let expired = integer(row, "expirable")? != 0
             && integer(row, "created_ms").unwrap_or(i64::MAX) <= cutoff
             && (retention != Retention::Never || integer(row, "has_words")? != 0);
@@ -396,12 +457,78 @@ impl RetentionCandidate {
             local_present,
             catalog_sha256,
             absent_sha256,
+            retention_exempt_sha256,
             expired,
         })
     }
 
+    fn is_retention_exempt(&self, sha256: &str) -> bool {
+        !sha256.is_empty() && self.retention_exempt_sha256 == sha256
+    }
+
     fn eligible(&self) -> bool {
-        self.tombstone || self.pending_unlink || self.expired
+        self.tombstone
+            || self.pending_unlink
+            || (self.expired && !self.is_retention_exempt(&self.catalog_sha256))
+    }
+
+    fn plan_action(
+        &self,
+        had_audio: bool,
+        primary_files: &[anlg_fs_sync_core::audio::AudioFileMetadata],
+    ) -> RetentionAction {
+        if !self.eligible() {
+            return RetentionAction::Skip;
+        }
+        if !had_audio && !self.tombstone && !self.local_present && !self.pending_unlink {
+            return RetentionAction::Skip;
+        }
+        if self.tombstone {
+            return RetentionAction::UnlinkTombstone {
+                fence_sha256: self.catalog_sha256.clone(),
+            };
+        }
+        if !self.expired && self.pending_unlink {
+            return RetentionAction::ResumePendingUnlink {
+                target_sha256: self.absent_sha256.clone(),
+            };
+        }
+        if !primary_files.is_empty() {
+            let target_sha256 = if !self.catalog_sha256.is_empty()
+                && primary_files
+                    .iter()
+                    .any(|meta| meta.sha256 == self.catalog_sha256)
+            {
+                self.catalog_sha256.clone()
+            } else {
+                primary_files[0].sha256.clone()
+            };
+            if self.is_retention_exempt(&target_sha256) {
+                return RetentionAction::Skip;
+            }
+            return RetentionAction::EvictExpired {
+                target_sha256: Some(target_sha256),
+            };
+        }
+        if self.pending_unlink {
+            return RetentionAction::ResumePendingUnlink {
+                target_sha256: self.absent_sha256.clone(),
+            };
+        }
+        if self.local_present {
+            if self.is_retention_exempt(&self.catalog_sha256) {
+                return RetentionAction::Skip;
+            }
+            return RetentionAction::EvictExpired {
+                target_sha256: Some(self.catalog_sha256.clone()),
+            };
+        }
+        if self.is_retention_exempt(&self.catalog_sha256) {
+            return RetentionAction::Skip;
+        }
+        RetentionAction::EvictExpired {
+            target_sha256: None,
+        }
     }
 }
 
@@ -463,13 +590,30 @@ where
         Retention::Days(days) => now_ms.saturating_sub(i64::from(days) * 86_400_000),
         Retention::Forever => i64::MIN,
     };
+    runtime
+        .submit(move |services| async move {
+            let mut tx = services
+                .db
+                .pool()
+                .begin_with("BEGIN IMMEDIATE")
+                .await
+                .map_err(failure)?;
+            anlg_db_app::reconcile_backed_up_session_audio_retention_exemptions(&mut tx)
+                .await
+                .map_err(failure)?;
+            tx.commit().await.map_err(failure)?;
+            Ok(())
+        })?
+        .receive()
+        .await?;
+    let columns = retention_session_columns();
     let page_sql = format!(
-        "SELECT {RETENTION_SESSION_COLUMNS} FROM sessions \
+        "SELECT {columns} FROM sessions \
          WHERE id > ? AND NOT EXISTS (SELECT 1 FROM app_settings WHERE id = 'capture_lifecycle_pending:' || sessions.id) \
          ORDER BY id LIMIT 100"
     );
     let single_sql = format!(
-        "SELECT {RETENTION_SESSION_COLUMNS} FROM sessions \
+        "SELECT {columns} FROM sessions \
          WHERE id = ? AND NOT EXISTS (SELECT 1 FROM app_settings WHERE id = 'capture_lifecycle_pending:' || sessions.id) \
          LIMIT 1"
     );
@@ -603,39 +747,16 @@ where
             } else {
                 (false, Vec::new())
             };
-            if !had_audio && !current.tombstone && !current.local_present && !current.pending_unlink
-            {
+            let action = current.plan_action(had_audio, &primary_files);
+            if action == RetentionAction::Skip {
                 continue;
             }
-            let target_sha256 = if current.tombstone {
-                Some(current.catalog_sha256.clone())
-            } else if !current.expired && current.pending_unlink {
-                Some(current.absent_sha256.clone())
-            } else if !primary_files.is_empty() {
-                if !current.catalog_sha256.is_empty()
-                    && primary_files
-                        .iter()
-                        .any(|meta| meta.sha256 == current.catalog_sha256)
-                {
-                    Some(current.catalog_sha256.clone())
-                } else {
-                    Some(primary_files[0].sha256.clone())
-                }
-            } else if current.pending_unlink {
-                Some(current.absent_sha256.clone())
-            } else if current.local_present {
-                Some(current.catalog_sha256.clone())
-            } else {
-                None
-            };
-            let unlink_target = if current.tombstone {
-                UnlinkTarget::All
-            } else {
-                UnlinkTarget::Version(target_sha256.clone())
-            };
-            // Invalidate in-flight restores and record pending unlink for the exact evicted
-            // version BEFORE unlinking on disk so a concurrent restore commit cannot publish the
-            // recording back, while an interrupted or failed unlink remains retryable.
+            let target_sha256 = action.fence_sha256().map(str::to_owned);
+            let unlink_target = action.unlink_target();
+            // Invalidate in-flight uploads and restores and record pending unlink for the exact
+            // evicted version BEFORE unlinking on disk so neither a concurrent restore nor a
+            // concurrent upload can commit stale state after unlink, while an interrupted or
+            // failed unlink remains retryable.
             if let Some(target_sha) = target_sha256.clone() {
                 let id = session.clone();
                 runtime

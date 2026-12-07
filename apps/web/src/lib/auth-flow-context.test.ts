@@ -42,13 +42,13 @@ test("restores desktop recovery context from the encoded Supabase redirect", () 
   assert.deepEqual(toAuthFlowSearch(context), context);
 });
 
-test("keeps legacy desktop schemes valid during migration", () => {
+test("replaces a retired desktop scheme with the canonical Anarlog scheme", () => {
   assert.deepEqual(
     resolveAuthFlowContext({
       redirectTo:
         "https://anarlog.so/callback/auth?flow=desktop&scheme=hyprnote",
     }),
-    { flow: "desktop", scheme: "hyprnote" },
+    { flow: "desktop", scheme: "anarlog" },
   );
 });
 
@@ -81,8 +81,9 @@ test("explicit route context takes precedence over template redirect context", (
     resolveAuthFlowContext({
       flow: "web",
       redirect: "/app/account/",
-      redirectTo: "https://anarlog.so/callback/auth?flow=desktop&scheme=char",
+      redirectTo:
+        "https://anarlog.so/callback/auth?flow=desktop&scheme=anarlog-staging",
     }),
-    { flow: "web", scheme: "char", redirect: "/app/account/" },
+    { flow: "web", scheme: "anarlog-staging", redirect: "/app/account/" },
   );
 });

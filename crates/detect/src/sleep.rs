@@ -23,18 +23,10 @@ impl Drop for SleepObserver {
     }
 }
 
+#[derive(Default)]
 pub struct SleepDetector {
     shutdown_tx: Option<mpsc::Sender<()>>,
     thread_handle: Option<JoinHandle<()>>,
-}
-
-impl Default for SleepDetector {
-    fn default() -> Self {
-        Self {
-            shutdown_tx: None,
-            thread_handle: None,
-        }
-    }
 }
 
 impl crate::Observer for SleepDetector {

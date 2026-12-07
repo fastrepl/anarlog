@@ -103,6 +103,14 @@
     ],
     "default": true
   },
+  "recording_shortcut": {
+    "type": "string",
+    "path": [
+      "general",
+      "recording_shortcut"
+    ],
+    "default": ""
+  },
   "primary_recording_device": {
     "type": "string",
     "path": [

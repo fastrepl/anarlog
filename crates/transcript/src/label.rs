@@ -85,8 +85,16 @@ pub fn render_speaker_label(
 ) -> String {
     if let Some(ctx) = ctx {
         if let Some(human_id) = key.speaker_human_id.as_ref() {
-            if let Some(name) = ctx.human_name_by_id.get(human_id) {
-                return name.clone();
+            if let Some(name) = ctx
+                .human_name_by_id
+                .get(human_id)
+                .map(|name| name.trim())
+                .filter(|name| !name.is_empty())
+            {
+                return name.to_owned();
+            }
+            if ctx.self_human_id.as_deref() == Some(human_id.as_str()) {
+                return "You".to_string();
             }
             return human_id.clone();
         }
@@ -94,8 +102,13 @@ pub fn render_speaker_label(
         if key.channel == ChannelProfile::DirectMic
             && let Some(self_human_id) = ctx.self_human_id.as_ref()
         {
-            if let Some(name) = ctx.human_name_by_id.get(self_human_id) {
-                return name.clone();
+            if let Some(name) = ctx
+                .human_name_by_id
+                .get(self_human_id)
+                .map(|name| name.trim())
+                .filter(|name| !name.is_empty())
+            {
+                return name.to_owned();
             }
             return "You".to_string();
         }
@@ -202,5 +215,29 @@ mod tests {
 
         assert!(key.is_known_speaker(Some(&ctx)));
         assert_eq!(render_speaker_label(&key, Some(&ctx), None), "You");
+    }
+
+    #[test]
+    fn falls_back_to_you_when_self_name_is_blank_or_whitespace() {
+        let mut names = HashMap::new();
+        names.insert("self".to_string(), "   \t ".to_string());
+        let ctx = SpeakerLabelContext {
+            self_human_id: Some("self".to_string()),
+            human_name_by_id: names,
+        };
+
+        assert_eq!(
+            render_speaker_label(&direct_mic_key(), Some(&ctx), None),
+            "You"
+        );
+        let assigned_self = SegmentKey {
+            channel: ChannelProfile::DirectMic,
+            speaker_index: None,
+            speaker_human_id: Some("self".to_string()),
+        };
+        assert_eq!(
+            render_speaker_label(&assigned_self, Some(&ctx), None),
+            "You"
+        );
     }
 }

@@ -7,14 +7,17 @@ use std::{
 };
 
 use anlg_agent_access::MeetingExport;
-use desktop_runtime::{Reply, Result, RuntimeHandle, ServiceError, Services, SessionId};
+use desktop_runtime::{
+    CancellationToken, Reply, Result, RuntimeHandle, ServiceError, Services, SessionId,
+};
 use futures::future::BoxFuture;
-use reqwest::{Client, Method, Url};
+use reqwest::{Client, Method, StatusCode, Url};
 use serde_json::{Value, json};
 
 use super::{
     automations::{already_processed, workflow_configured},
     mutations::{NOW, decode_json_text, failure, statement, transaction},
+    open_note::brief::{BriefOutcome, CrmSourceFilter},
 };
 
 fn active_runs() -> &'static Mutex<HashSet<String>> {
@@ -48,6 +51,7 @@ impl Drop for RunGuard {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Trigger {
+    BeforeMeeting,
     NoteEnhanced,
     MeetingCompleted,
 }
@@ -73,6 +77,7 @@ pub fn matching_workflows(
             };
             let workflows = decode_json_text(raw)?;
             let trigger = match trigger {
+                Trigger::BeforeMeeting => "before_meeting",
                 Trigger::NoteEnhanced => "note_enhanced",
                 Trigger::MeetingCompleted => "meeting_completed",
             };
@@ -96,19 +101,36 @@ pub fn matching_workflows(
     )
 }
 
+type TokenProvider = Arc<dyn Fn() -> BoxFuture<'static, Result<Arc<str>>> + Send + Sync>;
+
 #[derive(Clone)]
 pub struct AutomationClient {
     client: Client,
     base: Url,
-    token: Arc<str>,
+    token_provider: TokenProvider,
     sender: Arc<str>,
 }
 
 impl AutomationClient {
     pub fn new(base: &str, access_token: Arc<str>, sender: Arc<str>) -> Result<Self> {
+        let token_provider: TokenProvider = Arc::new(move || {
+            let token = access_token.clone();
+            Box::pin(async move { Ok(token) })
+        });
+        Self::with_token_provider(base, token_provider, sender)
+    }
+
+    pub fn with_token_provider(
+        base: &str,
+        token_provider: TokenProvider,
+        sender: Arc<str>,
+    ) -> Result<Self> {
         let base = Url::parse(base).map_err(failure)?;
-        if base.scheme() != "https"
-            && !matches!(base.host_str(), Some("localhost" | "127.0.0.1" | "::1"))
+        if (base.scheme() != "https"
+            && !(base.scheme() == "http"
+                && crate::product::providers::is_private_network_url(&base)))
+            || !base.username().is_empty()
+            || base.password().is_some()
         {
             return Err(failure("Automation API requires HTTPS"));
         }
@@ -120,17 +142,24 @@ impl AutomationClient {
         Ok(Self {
             client,
             base,
-            token: access_token,
+            token_provider,
             sender,
         })
     }
 
-    async fn request(&self, method: Method, path: &str, body: Option<Value>) -> Result<Value> {
+    async fn acquire_token(&self) -> Result<Arc<str>> {
+        (self.token_provider)().await
+    }
+
+    async fn send_status_with_token(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+        token: &str,
+    ) -> Result<(StatusCode, Value)> {
         let url = self.base.join(path).map_err(failure)?;
-        let mut request = self
-            .client
-            .request(method, url)
-            .bearer_auth(self.token.as_ref());
+        let mut request = self.client.request(method, url).bearer_auth(token);
         if let Some(body) = body {
             request = request.json(&body);
         }
@@ -138,12 +167,7 @@ impl AutomationClient {
             .send()
             .await
             .map_err(|_| failure("Automation API could not be reached"))?;
-        if !response.status().is_success() {
-            return Err(failure(format!(
-                "Automation API returned HTTP {}",
-                response.status().as_u16()
-            )));
-        }
+        let status = response.status();
         let mut bytes = Vec::new();
         while let Some(chunk) = response
             .chunk()
@@ -155,11 +179,89 @@ impl AutomationClient {
             }
             bytes.extend_from_slice(&chunk);
         }
-        if bytes.is_empty() {
-            Ok(Value::Null)
-        } else {
-            serde_json::from_slice(&bytes).map_err(failure)
+        if !status.is_success() {
+            let parsed = if bytes.is_empty() {
+                Value::Null
+            } else {
+                serde_json::from_slice(&bytes).unwrap_or(Value::Null)
+            };
+            return Ok((status, parsed));
         }
+        let parsed = if bytes.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&bytes).map_err(failure)?
+        };
+        Ok((status, parsed))
+    }
+
+    async fn request_with_token(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+        token: &str,
+    ) -> Result<Value> {
+        let (status, parsed) = self
+            .send_status_with_token(method, path, body, token)
+            .await?;
+        if !status.is_success() {
+            return Err(failure(format!(
+                "Automation API returned HTTP {}",
+                status.as_u16()
+            )));
+        }
+        Ok(parsed)
+    }
+
+    async fn request(&self, method: Method, path: &str, body: Option<Value>) -> Result<Value> {
+        let token = self.acquire_token().await?;
+        self.request_with_token(method, path, body, token.as_ref())
+            .await
+    }
+
+    async fn request_crm_with_token(
+        &self,
+        path: &str,
+        body: Value,
+        token: &str,
+    ) -> Result<CrmCallOutcome> {
+        let (status, parsed) = self
+            .send_status_with_token(Method::POST, path, Some(body), token)
+            .await?;
+        match status {
+            StatusCode::NOT_FOUND
+                if parsed["error"]["code"].as_str() == Some("contact_not_found") =>
+            {
+                Ok(CrmCallOutcome::NotFound)
+            }
+            StatusCode::CONFLICT
+                if parsed["error"]["code"].as_str() == Some("ambiguous_contact") =>
+            {
+                Ok(CrmCallOutcome::Ambiguous)
+            }
+            StatusCode::FAILED_DEPENDENCY => Ok(CrmCallOutcome::ReconnectRequired),
+            status if status.is_success() => Ok(CrmCallOutcome::Ok(parsed)),
+            status => Err(failure(format!(
+                "Automation API returned HTTP {}",
+                status.as_u16()
+            ))),
+        }
+    }
+
+    async fn request_crm(&self, path: &str, body: Value) -> Result<CrmCallOutcome> {
+        let token = self.acquire_token().await?;
+        self.request_crm_with_token(path, body, token.as_ref())
+            .await
+    }
+
+    pub async fn crm_contact_context(&self, body: Value) -> Result<CrmCallOutcome> {
+        self.request_crm("/crm/contact-context", body).await
+    }
+
+    async fn crm_log_note_with_token(&self, body: Value, token: &str) -> Result<CrmCallOutcome> {
+        self.request_crm_with_token("/crm/log-note", body, token)
+            .await
     }
 
     /// `listConnections`: each integration's connection id and whether it needs a reconnect.
@@ -244,6 +346,14 @@ impl AutomationClient {
             .map(str::to_owned)
             .ok_or_else(|| failure("Connection response has no ID"))
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CrmCallOutcome {
+    Ok(Value),
+    NotFound,
+    Ambiguous,
+    ReconnectRequired,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -357,16 +467,35 @@ pub fn run(
         .await?;
         for (index, step) in steps.iter().enumerate() {
             let result = if quitting() {
-                Err(failure("Anarlog quit before this step"))
+                Err(StepFailure::non_retryable(failure(
+                    "Anarlog quit before this step",
+                )))
             } else {
-                execute_step(step, &export, client.as_ref(), None).await
+                execute_step(
+                    step,
+                    &export,
+                    client.as_ref(),
+                    None,
+                    &database.shutdown_requested,
+                    &database.shutdown_cutoff,
+                )
+                .await
             };
             match result {
                 Ok(detail) => results.push(detail),
-                Err(error) => {
+                Err(step_failure) => {
+                    if index == 0 && step_failure.retryable_before_write {
+                        let _ = release_workflow_session(
+                            &database,
+                            workflow_id.clone(),
+                            session.clone(),
+                        )
+                        .await;
+                    }
                     let detail = format!(
-                        "Step {}: {error}. Completed: {}. Verify destinations before allowing a retry.",
+                        "Step {}: {}. Completed: {}. Verify destinations before allowing a retry.",
                         index + 1,
+                        step_failure.error,
                         results.join(" · ")
                     );
                     record("error", detail.clone(), false).await?;
@@ -457,24 +586,239 @@ pub fn allow_retry(
     })
 }
 
-/// Runs one step. `reserve` marks a starter's note delivered; it runs after every check that
-/// can fail without reaching the destination, so a signed-out or not-yet-ready run can retry.
+async fn release_workflow_session(
+    runtime: &Services,
+    workflow_id: Arc<str>,
+    session: SessionId,
+) -> Result<()> {
+    runtime
+        .submit(move |services| async move {
+            let rows = services
+                .executor
+                .execute(
+                    "SELECT value_json FROM app_settings WHERE id='automation_workflows'".into(),
+                    vec![],
+                )
+                .await
+                .map_err(failure)?;
+            let raw = rows
+                .first()
+                .and_then(|row| row["value_json"].as_str())
+                .ok_or(ServiceError::Conflict)?;
+            let mut workflows = decode_json_text(raw)?;
+            let workflow = workflows
+                .as_array_mut()
+                .and_then(|rows| rows.iter_mut().find(|row| row["id"] == workflow_id.as_ref()))
+                .ok_or(ServiceError::Conflict)?;
+            if let Some(ids) = workflow["processedSessionIds"].as_array_mut() {
+                let before = ids.len();
+                ids.retain(|id| id.as_str() != Some(&session.0));
+                if ids.len() == before {
+                    return Ok(());
+                }
+            } else {
+                return Ok(());
+            }
+            let encoded = serde_json::to_string(&workflows).map_err(failure)?;
+            let encoded = if serde_json::from_str::<Value>(raw).is_ok_and(|value| value.is_string())
+            {
+                json!(encoded).to_string()
+            } else {
+                encoded
+            };
+            transaction(
+                &services.executor,
+                vec![statement(
+                    format!("UPDATE app_settings SET value_json=?,updated_at={NOW} WHERE id='automation_workflows' AND value_json=?"),
+                    vec![json!(encoded), json!(raw)],
+                    Some(1),
+                )],
+            )
+            .await
+        })?
+        .receive()
+        .await
+}
+
+struct StepFailure {
+    error: ServiceError,
+    /// True only when a step was definitively rejected or cancelled before any remote write
+    /// succeeded, so releasing the reservation cannot cause duplicate deliveries on retry.
+    retryable_before_write: bool,
+}
+
+impl StepFailure {
+    fn non_retryable(error: ServiceError) -> Self {
+        Self {
+            error,
+            retryable_before_write: false,
+        }
+    }
+
+    fn retryable(error: ServiceError) -> Self {
+        Self {
+            error,
+            retryable_before_write: true,
+        }
+    }
+}
+
+impl From<ServiceError> for StepFailure {
+    fn from(error: ServiceError) -> Self {
+        Self::non_retryable(error)
+    }
+}
+
+async fn cancellable_request<T>(
+    cancel: &CancellationToken,
+    message: &'static str,
+    request: impl Future<Output = Result<T>>,
+) -> Result<T> {
+    tokio::select! {
+        biased;
+        _ = cancel.cancelled() => Err(failure(message)),
+        result = request => result,
+    }
+}
+
+struct StarterReservation {
+    runtime: Services,
+    key: &'static str,
+    session: SessionId,
+}
+
+impl StarterReservation {
+    async fn reserve(&self) -> Result<()> {
+        reserve_starter(&self.runtime, self.key, self.session.clone()).await
+    }
+
+    async fn release(&self) -> Result<()> {
+        release_starter(&self.runtime, self.key, self.session.clone()).await
+    }
+}
+
+#[cfg(test)]
+type AfterReserveHook = (
+    std::sync::mpsc::Sender<()>,
+    tokio::sync::oneshot::Receiver<()>,
+);
+
+#[cfg(test)]
+fn after_reserve_hooks() -> &'static Mutex<std::collections::HashMap<SessionId, AfterReserveHook>> {
+    static HOOKS: OnceLock<Mutex<std::collections::HashMap<SessionId, AfterReserveHook>>> =
+        OnceLock::new();
+    HOOKS.get_or_init(Mutex::default)
+}
+
+#[cfg(test)]
+pub(super) struct AfterReserveGuard(SessionId);
+
+#[cfg(test)]
+impl Drop for AfterReserveGuard {
+    fn drop(&mut self) {
+        if let Ok(mut hooks) = after_reserve_hooks().lock() {
+            hooks.remove(&self.0);
+        }
+    }
+}
+
+#[cfg(test)]
+pub(super) fn pause_after_reserve_for_test(
+    session: SessionId,
+) -> (
+    std::sync::mpsc::Receiver<()>,
+    tokio::sync::oneshot::Sender<()>,
+    AfterReserveGuard,
+) {
+    let (reserved_tx, reserved_rx) = std::sync::mpsc::channel();
+    let (continue_tx, continue_rx) = tokio::sync::oneshot::channel();
+    after_reserve_hooks()
+        .lock()
+        .unwrap()
+        .insert(session.clone(), (reserved_tx, continue_rx));
+    (reserved_rx, continue_tx, AfterReserveGuard(session))
+}
+
+async fn reserve_or_abort(
+    reservation: Option<&StarterReservation>,
+    shutdown_requested: &CancellationToken,
+) -> Result<()> {
+    if shutdown_requested.is_cancelled() {
+        return Err(failure("Anarlog quit before this step"));
+    }
+    let Some(reservation) = reservation else {
+        return Ok(());
+    };
+    reservation.reserve().await?;
+    #[cfg(test)]
+    if let Some((reserved_tx, continue_rx)) = after_reserve_hooks()
+        .lock()
+        .ok()
+        .and_then(|mut hooks| hooks.remove(&reservation.session))
+    {
+        let _ = reserved_tx.send(());
+        let _ = continue_rx.await;
+    }
+    if shutdown_requested.is_cancelled() {
+        if let Err(error) = reservation.release().await {
+            tracing::warn!(
+                %error,
+                key = reservation.key,
+                "failed to release cancelled starter reservation"
+            );
+        }
+        return Err(failure("Anarlog quit before this step"));
+    }
+    Ok(())
+}
+
+async fn acquire_token_for_write(
+    client: &AutomationClient,
+    reservation: Option<&StarterReservation>,
+    shutdown_requested: &CancellationToken,
+    shutdown_cutoff: &CancellationToken,
+    writes_started: bool,
+) -> std::result::Result<Arc<str>, StepFailure> {
+    let (cancel, cancel_msg) = if writes_started {
+        (shutdown_cutoff, "Anarlog quit before this step finished")
+    } else {
+        (shutdown_requested, "Anarlog quit before this step")
+    };
+    match cancellable_request(cancel, cancel_msg, client.acquire_token()).await {
+        Ok(token) => Ok(token),
+        Err(error) => {
+            if !writes_started {
+                if let Some(reservation) = reservation
+                    && let Err(release_error) = reservation.release().await
+                {
+                    tracing::warn!(
+                        error = %release_error,
+                        key = reservation.key,
+                        "failed to release starter reservation after pre-dispatch token failure"
+                    );
+                }
+                return Err(StepFailure::retryable(error));
+            }
+            Err(StepFailure::non_retryable(error))
+        }
+    }
+}
+
+/// Runs one step. `reservation` marks a starter's note delivered; it runs after every check that
+/// can fail without reaching the destination, and releases if shutdown or token acquisition fails
+/// before the first destination request so an unsent run can retry.
 async fn execute_step(
     step: &Value,
     export: &MeetingExport,
     client: Option<&AutomationClient>,
-    reserve: Option<BoxFuture<'static, Result<()>>>,
-) -> Result<String> {
+    reservation: Option<StarterReservation>,
+    shutdown_requested: &CancellationToken,
+    shutdown_cutoff: &CancellationToken,
+) -> std::result::Result<String, StepFailure> {
     let kind = step["type"].as_str().unwrap_or("");
     if kind == "markdown_export" {
-        return write_export(step, export);
+        return write_export(step, export).map_err(StepFailure::non_retryable);
     }
-    let reserve = async move {
-        match reserve {
-            Some(reserve) => reserve.await,
-            None => Ok(()),
-        }
-    };
     let client = client.ok_or_else(|| failure("Sign in to run this automation"))?;
     let target = step["target"]["id"]
         .as_str()
@@ -498,20 +842,60 @@ async fn execute_step(
             let suffix = format!("\n\n_Sent by {} via Anarlog_", client.sender);
             let budget = 40000usize.saturating_sub(prefix.chars().count() + suffix.chars().count());
             let body = summary.markdown.chars().take(budget).collect::<String>();
-            reserve.await?;
-            client
-                .request(
+            reserve_or_abort(reservation.as_ref(), shutdown_requested)
+                .await
+                .map_err(StepFailure::retryable)?;
+            let token = acquire_token_for_write(
+                client,
+                reservation.as_ref(),
+                shutdown_requested,
+                shutdown_cutoff,
+                false,
+            )
+            .await?;
+            cancellable_request(
+                shutdown_cutoff,
+                "Anarlog quit before this step finished",
+                client.request_with_token(
                     Method::POST,
                     "/messenger/slack/messages",
                     Some(json!({"channel":target,"text":format!("{prefix}{body}{suffix}")})),
-                )
-                .await?;
+                    token.as_ref(),
+                ),
+            )
+            .await?;
         }
         "notion_update" => {
             let summary = summary.ok_or_else(|| failure("No meeting summary is available yet"))?;
-            let connection = client.connection("notion").await?;
-            reserve.await?;
-            client.request(Method::POST,"/notion/append-update",Some(json!({"connection_id":connection,"page_id":target,"heading":format!("{date} — {}",export.meeting.title),"markdown":summary.markdown}))).await?;
+            let connection = cancellable_request(
+                shutdown_requested,
+                "Anarlog quit before this step",
+                client.connection("notion"),
+            )
+            .await
+            .map_err(StepFailure::retryable)?;
+            reserve_or_abort(reservation.as_ref(), shutdown_requested)
+                .await
+                .map_err(StepFailure::retryable)?;
+            let token = acquire_token_for_write(
+                client,
+                reservation.as_ref(),
+                shutdown_requested,
+                shutdown_cutoff,
+                false,
+            )
+            .await?;
+            cancellable_request(
+                shutdown_cutoff,
+                "Anarlog quit before this step finished",
+                client.request_with_token(
+                    Method::POST,
+                    "/notion/append-update",
+                    Some(json!({"connection_id":connection,"page_id":target,"heading":format!("{date} — {}",export.meeting.title),"markdown":summary.markdown})),
+                    token.as_ref(),
+                ),
+            )
+            .await?;
         }
         "linear_issues" => {
             let items = export
@@ -528,10 +912,81 @@ async fn execute_step(
             if items.is_empty() {
                 return Ok("no action items found for this meeting".into());
             }
-            let connection = client.connection("linear").await?;
-            reserve.await?;
-            for item in &items {
-                client.request(Method::POST,"/ticket/linear/create-issue",Some(json!({"connection_id":connection,"team_id":target,"title":item.text,"description":format!("Action item from the Anarlog meeting \"{}\" ({date}).",export.meeting.title)}))).await?;
+            let connection = cancellable_request(
+                shutdown_requested,
+                "Anarlog quit before this step",
+                client.connection("linear"),
+            )
+            .await
+            .map_err(StepFailure::retryable)?;
+            reserve_or_abort(reservation.as_ref(), shutdown_requested)
+                .await
+                .map_err(StepFailure::retryable)?;
+            for (created, item) in items.iter().enumerate() {
+                if shutdown_requested.is_cancelled() {
+                    if created == 0
+                        && let Some(reservation) = &reservation
+                        && let Err(error) = reservation.release().await
+                    {
+                        tracing::warn!(
+                            %error,
+                            key = reservation.key,
+                            "failed to release cancelled starter reservation"
+                        );
+                    }
+                    let err = failure(if created == 0 {
+                        "Anarlog quit before this step".to_owned()
+                    } else {
+                        format!(
+                            "Anarlog quit after creating {created} of {} Linear issues",
+                            items.len()
+                        )
+                    });
+                    return Err(if created == 0 {
+                        StepFailure::retryable(err)
+                    } else {
+                        StepFailure::non_retryable(err)
+                    });
+                }
+                let token = acquire_token_for_write(
+                    client,
+                    reservation.as_ref(),
+                    shutdown_requested,
+                    shutdown_cutoff,
+                    created > 0,
+                )
+                .await
+                .map_err(|mut step_failure| {
+                    if created > 0 {
+                        step_failure.error = failure(format!(
+                            "{} after creating {created} of {} Linear issues",
+                            step_failure.error,
+                            items.len()
+                        ));
+                    }
+                    step_failure
+                })?;
+                cancellable_request(
+                    shutdown_cutoff,
+                    "Anarlog quit before this step finished",
+                    client.request_with_token(
+                        Method::POST,
+                        "/ticket/linear/create-issue",
+                        Some(json!({"connection_id":connection,"team_id":target,"title":item.text,"description":format!("Action item from the Anarlog meeting \"{}\" ({date}).",export.meeting.title)})),
+                        token.as_ref(),
+                    ),
+                )
+                .await
+                .map_err(|error| {
+                    if created == 0 {
+                        error
+                    } else {
+                        failure(format!(
+                            "{error} after creating {created} of {} Linear issues",
+                            items.len()
+                        ))
+                    }
+                })?;
             }
             let team = step["target"]["name"].as_str().unwrap_or(target);
             return Ok(match items.len() {
@@ -539,12 +994,181 @@ async fn execute_step(
                 count => format!("{count} issues in {team}"),
             });
         }
-        "google_drive_export" => {
-            return Err(failure(
-                "Google Drive export is not available in this app yet",
-            ));
+        "crm_update" => {
+            let summary = summary.ok_or_else(|| failure("No meeting summary is available yet"))?;
+            let provider_name = step["target"]["name"].as_str().unwrap_or(target);
+            let participants = collect_crm_participants(export, client.sender.as_ref());
+            if participants.is_empty() {
+                return Ok(format!("No attendees found for {provider_name}"));
+            }
+            let connection = cancellable_request(
+                shutdown_requested,
+                "Anarlog quit before this step",
+                client.connection(target),
+            )
+            .await
+            .map_err(StepFailure::retryable)?;
+            reserve_or_abort(reservation.as_ref(), shutdown_requested)
+                .await
+                .map_err(StepFailure::retryable)?;
+            let note_title = if export.meeting.title.trim().is_empty() {
+                "Meeting note"
+            } else {
+                export.meeting.title.trim()
+            };
+            let occurred_at = if !export.meeting.started_at.is_empty() {
+                Some(export.meeting.started_at.as_str())
+            } else if !export.meeting.created_at.is_empty() {
+                Some(export.meeting.created_at.as_str())
+            } else {
+                None
+            };
+            let body = format_crm_note_body(export, &summary.markdown);
+            let mut logged_contacts = HashSet::new();
+            let mut logged_count = 0usize;
+            let mut ambiguous_attendees = Vec::new();
+            for (email, name) in participants {
+                if shutdown_requested.is_cancelled() {
+                    if logged_count == 0
+                        && let Some(reservation) = &reservation
+                        && let Err(error) = reservation.release().await
+                    {
+                        tracing::warn!(
+                            %error,
+                            key = reservation.key,
+                            "failed to release cancelled starter reservation"
+                        );
+                    }
+                    let err = failure(if logged_count == 0 {
+                        "Anarlog quit before this step".to_owned()
+                    } else {
+                        format!(
+                            "Anarlog quit after logging notes on {logged_count} contacts in {provider_name}"
+                        )
+                    });
+                    return Err(if logged_count == 0 {
+                        StepFailure::retryable(err)
+                    } else {
+                        StepFailure::non_retryable(err)
+                    });
+                }
+                let token = acquire_token_for_write(
+                    client,
+                    reservation.as_ref(),
+                    shutdown_requested,
+                    shutdown_cutoff,
+                    logged_count > 0,
+                )
+                .await
+                .map_err(|mut step_failure| {
+                    if logged_count > 0 {
+                        step_failure.error = failure(format!(
+                            "{} after logging notes on {logged_count} contacts in {provider_name}",
+                            step_failure.error
+                        ));
+                    }
+                    step_failure
+                })?;
+                let attendee_label = name
+                    .as_deref()
+                    .or(email.as_deref())
+                    .unwrap_or("attendee")
+                    .to_owned();
+                let mut payload = json!({
+                    "provider": target,
+                    "connection_id": connection,
+                    "title": note_title,
+                    "body": body,
+                });
+                if let Some(email) = email {
+                    payload["email"] = json!(email);
+                }
+                if let Some(name) = name {
+                    payload["name"] = json!(name);
+                }
+                if let Some(occurred_at) = occurred_at {
+                    payload["occurred_at"] = json!(occurred_at);
+                }
+                let outcome = cancellable_request(
+                    shutdown_cutoff,
+                    "Anarlog quit before this step finished",
+                    client.crm_log_note_with_token(payload, token.as_ref()),
+                )
+                .await
+                .map_err(|error| {
+                    if logged_count == 0 {
+                        error
+                    } else {
+                        failure(format!(
+                            "{error} after logging notes on {logged_count} contacts in {provider_name}"
+                        ))
+                    }
+                })?;
+                match outcome {
+                    CrmCallOutcome::Ok(logged) => {
+                        let contact_id =
+                            logged["contactId"].as_str().unwrap_or_default().to_owned();
+                        if contact_id.is_empty() || logged_contacts.insert(contact_id) {
+                            logged_count += 1;
+                        }
+                    }
+                    CrmCallOutcome::NotFound => continue,
+                    CrmCallOutcome::Ambiguous => {
+                        ambiguous_attendees.push(attendee_label);
+                        continue;
+                    }
+                    CrmCallOutcome::ReconnectRequired => {
+                        if logged_count == 0 {
+                            if let Some(reservation) = &reservation
+                                && let Err(error) = reservation.release().await
+                            {
+                                tracing::warn!(
+                                    %error,
+                                    key = reservation.key,
+                                    "failed to release reconnect-rejected starter reservation"
+                                );
+                            }
+                            return Err(StepFailure::retryable(failure(format!(
+                                "Reconnect {provider_name} to continue logging notes"
+                            ))));
+                        }
+                        return Err(StepFailure::non_retryable(failure(format!(
+                            "Reconnect {provider_name} to continue logging notes (already logged on {logged_count} contacts)"
+                        ))));
+                    }
+                }
+            }
+            let ambiguous_list = ambiguous_attendees.join(", ");
+            return Ok(match (logged_count, ambiguous_attendees.is_empty()) {
+                (0, true) => format!("No matching contacts found in {provider_name}"),
+                (0, false) => format!(
+                    "Skipped {ambiguous_list} in {provider_name} (multiple matching contacts)"
+                ),
+                (1, true) => format!("Logged note in {provider_name}"),
+                (1, false) => format!(
+                    "Logged note in {provider_name}; skipped {ambiguous_list} (multiple matching contacts)"
+                ),
+                (count, true) => format!("Logged note on {count} contacts in {provider_name}"),
+                (count, false) => format!(
+                    "Logged note on {count} contacts in {provider_name}; skipped {ambiguous_list} (multiple matching contacts)"
+                ),
+            });
         }
-        _ => return Err(failure("Unknown automation step")),
+        "pre_meeting_brief" => {
+            return Err(StepFailure::non_retryable(failure(
+                "Pre-meeting brief steps run before a meeting starts",
+            )));
+        }
+        "google_drive_export" => {
+            return Err(StepFailure::non_retryable(failure(
+                "Google Drive export is not available in this app yet",
+            )));
+        }
+        _ => {
+            return Err(StepFailure::non_retryable(failure(
+                "Unknown automation step",
+            )));
+        }
     }
     let name = step["target"]["name"].as_str().unwrap_or(target);
     Ok(if kind == "slack_recap" {
@@ -566,7 +1190,7 @@ struct StarterRun {
     processed: Option<&'static str>,
 }
 
-const STARTERS: [StarterRun; 4] = [
+const STARTERS: [StarterRun; 5] = [
     StarterRun {
         trigger: Trigger::MeetingCompleted,
         kind: "markdown_export",
@@ -574,6 +1198,14 @@ const STARTERS: [StarterRun; 4] = [
         target: "automation_markdown_export_directory",
         last_run: "automation_markdown_export_last_run",
         processed: None,
+    },
+    StarterRun {
+        trigger: Trigger::NoteEnhanced,
+        kind: "crm_update",
+        enabled: "automation_crm_update_enabled",
+        target: "automation_crm_update_target",
+        last_run: "automation_crm_update_last_run",
+        processed: Some("automation_crm_update_processed"),
     },
     StarterRun {
         trigger: Trigger::NoteEnhanced,
@@ -674,31 +1306,561 @@ pub fn run_starters(
                         .await?,
                 );
             }
-            let reserve = processed.map(|key| reserve_starter(&database, key, session.clone()));
-            let result = execute_step(&step, export.as_ref().unwrap(), client.as_ref(), reserve).await;
+            let reservation = processed.map(|key| StarterReservation {
+                runtime: database.clone(),
+                key,
+                session: session.clone(),
+            });
+            let result = execute_step(
+                &step,
+                export.as_ref().unwrap(),
+                client.as_ref(),
+                reservation,
+                &database.shutdown_requested,
+                &database.shutdown_cutoff,
+            )
+            .await;
             let (status, detail) = match &result {
                 Ok(detail) => ("success", detail.clone()),
-                Err(error) => ("error", error.to_string()),
+                Err(failure) => ("error", failure.error.to_string()),
             };
-            let record = json!({
-                "at": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-                "status": status,
-                "detail": detail,
-            });
-            database
-                .submit(move |services| async move {
-                    super::automations::set_settings(
-                        &services.executor,
-                        vec![(last_run, json!(record.to_string()))],
-                    )
-                    .await
-                })?
-                .receive()
-                .await?;
+            record_starter_last_run(&database, last_run, status, detail.clone()).await?;
             messages.push(detail);
         }
         Ok(messages)
     })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BriefAutomationSchedule {
+    pub max_lead_minutes: Option<u32>,
+    pub(crate) crm_filter: CrmSourceFilter,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PreMeetingBriefRun {
+    /// A brief was generated and persisted into the note.
+    Written,
+    /// No brief is needed for this meeting (already processed, note has content, no context,
+    /// or the meeting already started). The scheduler can mark the event done permanently.
+    DoneNoOp,
+    /// Not due yet or cancelled; the scheduler should re-check later.
+    RetryLater,
+}
+
+pub fn brief_automation_schedule(
+    runtime: &RuntimeHandle,
+) -> Result<Reply<BriefAutomationSchedule>> {
+    runtime.read(
+        desktop_runtime::CancellationToken::new(),
+        move |services| async move {
+            let rows = services
+                .executor
+                .execute(
+                    "SELECT id, value_json FROM app_settings WHERE id IN (
+                        'automation_pre_meeting_brief_enabled',
+                        'automation_pre_meeting_brief_config',
+                        'automation_workflows'
+                    )"
+                    .into(),
+                    vec![],
+                )
+                .await
+                .map_err(failure)?;
+            let configs = collect_active_brief_configs(&rows, None);
+            let max_lead_minutes = configs.iter().map(|config| config.lead_minutes).max();
+            let crm_filter = CrmSourceFilter::merge(
+                configs
+                    .into_iter()
+                    .flat_map(|config| config.crm_sources.into_iter()),
+            );
+            Ok(BriefAutomationSchedule {
+                max_lead_minutes,
+                crm_filter,
+            })
+        },
+    )
+}
+
+struct BriefConfigEntry {
+    workflow_id: Option<Arc<str>>,
+    lead_minutes: u32,
+    crm_sources: Vec<Option<String>>,
+}
+
+fn collect_active_brief_configs(
+    rows: &[Value],
+    existing_session: Option<&SessionId>,
+) -> Vec<BriefConfigEntry> {
+    let setting = |key: &str| starter_setting(rows, key);
+    let mut configs = Vec::new();
+    if setting("automation_pre_meeting_brief_enabled") == true
+        && existing_session.is_none_or(|session| {
+            !delivered(&setting("automation_pre_meeting_brief_processed"), session)
+        })
+    {
+        let (lead_minutes, crm) = super::automations::parse_brief_config(
+            setting("automation_pre_meeting_brief_config")
+                .as_str()
+                .unwrap_or_default(),
+        );
+        configs.push(BriefConfigEntry {
+            workflow_id: None,
+            lead_minutes,
+            crm_sources: vec![crm],
+        });
+    }
+    if let Some(raw) = setting("automation_workflows").as_str()
+        && let Ok(workflows) = serde_json::from_str::<Value>(raw)
+    {
+        for workflow in workflows.as_array().into_iter().flatten() {
+            if workflow["enabled"] != true
+                || workflow["trigger"] != "before_meeting"
+                || !workflow_configured(workflow)
+                || existing_session.is_some_and(|session| already_processed(workflow, &session.0))
+            {
+                continue;
+            }
+            let Some(id) = workflow["id"].as_str().map(Arc::<str>::from) else {
+                continue;
+            };
+            let mut max_lead: Option<u32> = None;
+            let mut crm_sources = Vec::new();
+            for step in workflow["steps"].as_array().into_iter().flatten() {
+                if step["type"] == "pre_meeting_brief" {
+                    let lead_minutes = step["leadMinutes"]
+                        .as_u64()
+                        .and_then(|m| u32::try_from(m).ok())
+                        .filter(|m| (1..=120).contains(m))
+                        .unwrap_or(super::automations::DEFAULT_BRIEF_LEAD_MINUTES);
+                    max_lead = Some(max_lead.map_or(lead_minutes, |best| best.max(lead_minutes)));
+                    let crm = step["crmProvider"]
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|p| !p.is_empty())
+                        .map(str::to_owned);
+                    crm_sources.push(crm);
+                }
+            }
+            if let Some(lead_minutes) = max_lead {
+                configs.push(BriefConfigEntry {
+                    workflow_id: Some(id),
+                    lead_minutes,
+                    crm_sources,
+                });
+            }
+        }
+    }
+    configs
+}
+
+async fn record_brief_outcome(
+    database: &Services,
+    configs: &[BriefConfigEntry],
+    session: Option<&SessionId>,
+    status: &'static str,
+    detail: &str,
+    reserve: bool,
+) {
+    // Record each active configuration independently so one stale/conflicting record write
+    // never blocks recording the remaining configurations.
+    for config in configs {
+        match &config.workflow_id {
+            None => {
+                if reserve
+                    && let Some(session) = session
+                    && let Err(error) = reserve_starter(
+                        database,
+                        "automation_pre_meeting_brief_processed",
+                        session.clone(),
+                    )
+                    .await
+                {
+                    tracing::warn!(%error, "failed to reserve pre-meeting brief starter");
+                }
+                if let Err(error) = record_starter_last_run(
+                    database,
+                    "automation_pre_meeting_brief_last_run",
+                    status,
+                    detail.to_owned(),
+                )
+                .await
+                {
+                    tracing::warn!(%error, "failed to record pre-meeting brief starter status");
+                }
+            }
+            Some(workflow_id) => {
+                if let Some(session) = session
+                    && let Err(error) = record_run(
+                        database,
+                        workflow_id.clone(),
+                        session.clone(),
+                        status,
+                        detail.to_owned(),
+                        reserve,
+                    )
+                    .await
+                {
+                    tracing::warn!(
+                        %error,
+                        workflow_id = %workflow_id,
+                        "failed to record pre-meeting brief workflow run"
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn combine_cancellation(
+    caller: &CancellationToken,
+    shutdown: &CancellationToken,
+) -> (CancellationToken, Option<tokio::task::JoinHandle<()>>) {
+    let combined = CancellationToken::new();
+    if caller.is_cancelled() || shutdown.is_cancelled() {
+        combined.cancel();
+        return (combined, None);
+    }
+    let caller = caller.clone();
+    let shutdown = shutdown.clone();
+    let target = combined.clone();
+    let forwarder = tokio::spawn(async move {
+        tokio::select! {
+            _ = caller.cancelled() => target.cancel(),
+            _ = shutdown.cancelled() => target.cancel(),
+            _ = target.cancelled() => {}
+        }
+    });
+    (combined, Some(forwarder))
+}
+
+/// Runs pre-meeting brief automations for an existing session.
+pub fn run_pre_meeting_briefs(
+    runtime: &RuntimeHandle,
+    ai: Arc<crate::meeting::ai::AiServices>,
+    session: SessionId,
+    client: Option<AutomationClient>,
+    minutes_until_start: i64,
+) -> Result<Reply<PreMeetingBriefRun>> {
+    run_pre_meeting_briefs_with_options(
+        runtime,
+        ai,
+        session,
+        client,
+        minutes_until_start,
+        None,
+        CancellationToken::new(),
+    )
+}
+
+pub fn run_pre_meeting_briefs_with_options(
+    runtime: &RuntimeHandle,
+    ai: Arc<crate::meeting::ai::AiServices>,
+    session: SessionId,
+    client: Option<AutomationClient>,
+    minutes_until_start: i64,
+    start_ms: Option<i64>,
+    cancel: CancellationToken,
+) -> Result<Reply<PreMeetingBriefRun>> {
+    let handle = runtime.clone();
+    runtime.service(move |database| async move {
+        let rows = database
+            .submit(|services| async move {
+                services
+                    .executor
+                    .execute(
+                        "SELECT id, value_json FROM app_settings WHERE id LIKE 'automation\\_%' ESCAPE '\\'"
+                            .into(),
+                        vec![],
+                    )
+                    .await
+                    .map_err(failure)
+            })?
+            .receive()
+            .await?;
+        let active = collect_active_brief_configs(&rows, Some(&session));
+        if active.is_empty() {
+            return Ok(PreMeetingBriefRun::DoneNoOp);
+        }
+        if !active
+            .iter()
+            .any(|config| minutes_until_start <= i64::from(config.lead_minutes))
+        {
+            return Ok(PreMeetingBriefRun::RetryLater);
+        }
+
+        // Union CRM sources across all active brief configurations for this meeting so a
+        // longer-lead past-notes-only config never writes an unenriched brief that suppresses
+        // a shorter-lead CRM-enriched brief config.
+        let crm_filter = CrmSourceFilter::merge(
+            active
+                .iter()
+                .flat_map(|config| config.crm_sources.iter().cloned()),
+        );
+        let _guard = RunGuard::acquire("pre_meeting_brief", &session)?;
+        let (combined_cancel, forwarder) =
+            combine_cancellation(&cancel, &database.shutdown_requested);
+        let outcome = super::open_note::brief::prepare_brief_for_session(
+            &handle,
+            &ai,
+            client.as_ref(),
+            session.clone(),
+            &crm_filter,
+            start_ms,
+            combined_cancel,
+        )
+        .await;
+        if let Some(forwarder) = forwarder {
+            forwarder.abort();
+        }
+        match outcome {
+            Ok(BriefOutcome::Written) => {
+                record_brief_outcome(
+                    &database,
+                    &active,
+                    Some(&session),
+                    "success",
+                    "Prepared pre-meeting brief",
+                    true,
+                )
+                .await;
+                Ok(PreMeetingBriefRun::Written)
+            }
+            Ok(BriefOutcome::SkippedNonEmpty) => {
+                record_brief_outcome(
+                    &database,
+                    &active,
+                    Some(&session),
+                    "success",
+                    "Skipped: note already has content",
+                    true,
+                )
+                .await;
+                Ok(PreMeetingBriefRun::DoneNoOp)
+            }
+            Ok(BriefOutcome::SkippedNoContext | BriefOutcome::SkippedExpired) => {
+                Ok(PreMeetingBriefRun::DoneNoOp)
+            }
+            Ok(BriefOutcome::SkippedRescheduled | BriefOutcome::DeferredMissingClient)
+            | Err(ServiceError::Cancelled) => Ok(PreMeetingBriefRun::RetryLater),
+            Err(error) => {
+                record_brief_outcome(
+                    &database,
+                    &active,
+                    Some(&session),
+                    "error",
+                    &error.to_string(),
+                    false,
+                )
+                .await;
+                Err(error)
+            }
+        }
+    })
+}
+
+/// Runs pre-meeting brief automations for a scheduled calendar event without creating an
+/// orphan empty note when no usable context exists.
+#[allow(clippy::too_many_arguments)]
+pub fn run_pre_meeting_briefs_for_event(
+    runtime: &RuntimeHandle,
+    ai: Arc<crate::meeting::ai::AiServices>,
+    event_id: Arc<str>,
+    viewer: Option<Arc<str>>,
+    client: Option<AutomationClient>,
+    minutes_until_start: i64,
+    start_ms: Option<i64>,
+    cancel: CancellationToken,
+) -> Result<Reply<PreMeetingBriefRun>> {
+    let handle = runtime.clone();
+    runtime.service(move |database| async move {
+        let existing_session = {
+            let event_id = event_id.clone();
+            database
+                .submit(move |services| async move {
+                    super::calendar::find_event_session(&services.executor, &event_id).await
+                })?
+                .receive()
+                .await?
+        };
+        let rows = database
+            .submit(|services| async move {
+                services
+                    .executor
+                    .execute(
+                        "SELECT id, value_json FROM app_settings WHERE id LIKE 'automation\\_%' ESCAPE '\\'"
+                            .into(),
+                        vec![],
+                    )
+                    .await
+                    .map_err(failure)
+            })?
+            .receive()
+            .await?;
+        let active = collect_active_brief_configs(&rows, existing_session.as_ref());
+        if active.is_empty() {
+            return Ok(PreMeetingBriefRun::DoneNoOp);
+        }
+        if !active
+            .iter()
+            .any(|config| minutes_until_start <= i64::from(config.lead_minutes))
+        {
+            return Ok(PreMeetingBriefRun::RetryLater);
+        }
+
+        // Union CRM sources across all active brief configurations for this meeting so a
+        // longer-lead past-notes-only config never suppresses a shorter-lead CRM brief config.
+        let crm_filter = CrmSourceFilter::merge(
+            active
+                .iter()
+                .flat_map(|config| config.crm_sources.iter().cloned()),
+        );
+        let guard_session = existing_session
+            .clone()
+            .unwrap_or_else(|| SessionId(format!("event:{event_id}").into()));
+        let _guard = RunGuard::acquire("pre_meeting_brief", &guard_session)?;
+        let (combined_cancel, forwarder) =
+            combine_cancellation(&cancel, &database.shutdown_requested);
+        let outcome = super::open_note::brief::prepare_brief_for_event(
+            &handle,
+            &ai,
+            client.as_ref(),
+            event_id,
+            viewer,
+            &crm_filter,
+            start_ms,
+            combined_cancel,
+        )
+        .await;
+        if let Some(forwarder) = forwarder {
+            forwarder.abort();
+        }
+        match outcome {
+            Ok((BriefOutcome::Written, session)) => {
+                record_brief_outcome(
+                    &database,
+                    &active,
+                    session.as_ref(),
+                    "success",
+                    "Prepared pre-meeting brief",
+                    true,
+                )
+                .await;
+                Ok(PreMeetingBriefRun::Written)
+            }
+            Ok((BriefOutcome::SkippedNonEmpty, session)) => {
+                record_brief_outcome(
+                    &database,
+                    &active,
+                    session.as_ref(),
+                    "success",
+                    "Skipped: note already has content",
+                    true,
+                )
+                .await;
+                Ok(PreMeetingBriefRun::DoneNoOp)
+            }
+            Ok((BriefOutcome::SkippedNoContext | BriefOutcome::SkippedExpired, _)) => {
+                Ok(PreMeetingBriefRun::DoneNoOp)
+            }
+            Ok((BriefOutcome::SkippedRescheduled | BriefOutcome::DeferredMissingClient, _))
+            | Err(ServiceError::Cancelled) => Ok(PreMeetingBriefRun::RetryLater),
+            Err(error) => {
+                record_brief_outcome(
+                    &database,
+                    &active,
+                    existing_session.as_ref(),
+                    "error",
+                    &error.to_string(),
+                    false,
+                )
+                .await;
+                Err(error)
+            }
+        }
+    })
+}
+
+async fn record_starter_last_run(
+    database: &Services,
+    last_run_key: &'static str,
+    status: &str,
+    detail: String,
+) -> Result<()> {
+    let record = json!({
+        "at": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        "status": status,
+        "detail": detail,
+    });
+    database
+        .submit(move |services| async move {
+            super::automations::set_settings(
+                &services.executor,
+                vec![(last_run_key, json!(record.to_string()))],
+            )
+            .await
+        })?
+        .receive()
+        .await
+}
+
+fn collect_crm_participants(
+    export: &MeetingExport,
+    sender_email: &str,
+) -> Vec<(Option<String>, Option<String>)> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for participant in &export.meeting.participants {
+        let email = participant.email.trim();
+        let name = participant.display_name.trim();
+        if !sender_email.is_empty() && email.eq_ignore_ascii_case(sender_email) {
+            continue;
+        }
+        if email.is_empty() && name.is_empty() {
+            continue;
+        }
+        let dedupe_key = if !email.is_empty() {
+            email.to_ascii_lowercase()
+        } else {
+            format!("name:{}", name.to_ascii_lowercase())
+        };
+        if !seen.insert(dedupe_key) {
+            continue;
+        }
+        out.push((
+            (!email.is_empty()).then(|| email.to_owned()),
+            (!name.is_empty()).then(|| name.to_owned()),
+        ));
+        if out.len() >= 5 {
+            break;
+        }
+    }
+    out
+}
+
+fn format_crm_note_body(export: &MeetingExport, summary_markdown: &str) -> String {
+    let mut sections = vec![summary_markdown.trim().to_owned()];
+    let items: Vec<&str> = export
+        .meeting
+        .action_items
+        .iter()
+        .filter(|item| {
+            item.completed_at.is_none()
+                && !matches!(item.status.as_str(), "done" | "completed")
+                && !item.text.trim().is_empty()
+        })
+        .map(|item| item.text.trim())
+        .take(10)
+        .collect();
+    if !items.is_empty() {
+        let bullets = items
+            .into_iter()
+            .map(|item| format!("- {item}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        sections.push(format!("Action items:\n{bullets}"));
+    }
+    sections.join("\n\n")
 }
 
 /// A starter setting; booleans and strings, with targets and lists as JSON strings.
@@ -724,41 +1886,64 @@ fn delivered(processed: &Value, session: &SessionId) -> bool {
 
 /// Adds the note to a starter's delivered list, re-read in the same job so concurrent runs for
 /// other notes keep their entries.
-fn reserve_starter(
-    runtime: &Services,
-    key: &'static str,
-    session: SessionId,
-) -> BoxFuture<'static, Result<()>> {
-    let runtime = runtime.clone();
-    Box::pin(async move {
-        runtime
-            .submit(move |services| async move {
-                let rows = services
-                    .executor
-                    .execute(
-                        "SELECT id, value_json FROM app_settings WHERE id=?".into(),
-                        vec![json!(key)],
-                    )
-                    .await
-                    .map_err(failure)?;
-                let processed = starter_setting(&rows, key);
-                if delivered(&processed, &session) {
-                    return Err(failure("This automation already ran for the note"));
-                }
-                let mut seen = nested(processed).as_array().cloned().unwrap_or_default();
-                seen.push(json!(session.0));
-                if seen.len() > 50 {
-                    seen.drain(..seen.len() - 50);
-                }
-                super::automations::set_settings(
-                    &services.executor,
-                    vec![(key, json!(Value::Array(seen).to_string()))],
+async fn reserve_starter(runtime: &Services, key: &'static str, session: SessionId) -> Result<()> {
+    runtime
+        .submit(move |services| async move {
+            let rows = services
+                .executor
+                .execute(
+                    "SELECT id, value_json FROM app_settings WHERE id=?".into(),
+                    vec![json!(key)],
                 )
                 .await
-            })?
-            .receive()
+                .map_err(failure)?;
+            let processed = starter_setting(&rows, key);
+            if delivered(&processed, &session) {
+                return Err(failure("This automation already ran for the note"));
+            }
+            let mut seen = nested(processed).as_array().cloned().unwrap_or_default();
+            seen.push(json!(session.0));
+            if seen.len() > 50 {
+                seen.drain(..seen.len() - 50);
+            }
+            super::automations::set_settings(
+                &services.executor,
+                vec![(key, json!(Value::Array(seen).to_string()))],
+            )
             .await
-    })
+        })?
+        .receive()
+        .await
+}
+
+/// Removes an unsent starter reservation so a note whose delivery was cancelled by shutdown
+/// before any destination request can retry after relaunch.
+async fn release_starter(runtime: &Services, key: &'static str, session: SessionId) -> Result<()> {
+    runtime
+        .submit(move |services| async move {
+            let rows = services
+                .executor
+                .execute(
+                    "SELECT id, value_json FROM app_settings WHERE id=?".into(),
+                    vec![json!(key)],
+                )
+                .await
+                .map_err(failure)?;
+            let processed = starter_setting(&rows, key);
+            let mut seen = nested(processed).as_array().cloned().unwrap_or_default();
+            let before = seen.len();
+            seen.retain(|id| id.as_str() != Some(&session.0));
+            if seen.len() == before {
+                return Ok(());
+            }
+            super::automations::set_settings(
+                &services.executor,
+                vec![(key, json!(Value::Array(seen).to_string()))],
+            )
+            .await
+        })?
+        .receive()
+        .await
 }
 
 fn write_export(step: &Value, export: &MeetingExport) -> Result<String> {
@@ -882,4 +2067,46 @@ fn write_export(step: &Value, export: &MeetingExport) -> Result<String> {
         temporary.persist_noclobber(&path).map_err(failure)?;
     }
     Ok(path.to_string_lossy().into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn automation_client_accepts_https_and_local_network_http_only() {
+        for allowed in [
+            "https://api.anarlog.so",
+            "http://localhost:8787",
+            "http://127.0.0.1:8787",
+            "http://[::1]:8787",
+            "http://192.168.1.2:8787",
+            "http://10.0.0.5:8787",
+            "http://172.16.4.2:8787",
+            "http://169.254.10.20:8787",
+            "http://100.100.1.1:8787",
+            "http://studio.local:8787",
+            "http://[fd00::2]:8787",
+            "http://[fe80::1]:8787",
+            "http://[::ffff:192.168.1.2]:8787",
+        ] {
+            assert!(
+                AutomationClient::new(allowed, "tok".into(), "Sender".into()).is_ok(),
+                "expected allowed automation base URL: {allowed}"
+            );
+        }
+        for rejected in [
+            "http://api.anarlog.so",
+            "http://8.8.8.8:8787",
+            "http://172.32.0.1:8787",
+            "http://[2606:4700::1111]:8787",
+            "ftp://localhost:8787",
+            "https://user:pass@api.anarlog.so",
+        ] {
+            assert!(
+                AutomationClient::new(rejected, "tok".into(), "Sender".into()).is_err(),
+                "expected rejected automation base URL: {rejected}"
+            );
+        }
+    }
 }

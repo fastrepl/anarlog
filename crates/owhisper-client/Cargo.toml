@@ -10,6 +10,7 @@ local = ["anlg-audio-utils", "anlg-transcribe-soniqo", "anlg-transcribe-speechan
 [dependencies]
 anlg-am = { workspace = true }
 anlg-audio-utils = { workspace = true, optional = true }
+anlg-http = { workspace = true }
 anlg-language = { workspace = true }
 anlg-observability = { workspace = true }
 anlg-transcribe-soniqo = { workspace = true, optional = true }

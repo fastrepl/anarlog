@@ -15,8 +15,10 @@ import {
 import { signOutFn } from "@/functions/auth";
 import {
   identityLinkMessages,
+  identityLinkSwitchAccountUrl,
   type IdentityLinkStatus,
 } from "@/functions/identity-link";
+import type { AccountClient } from "@/lib/account-tabs";
 import { resetPrivateRouteAnalyticsIdentity } from "@/lib/private-route-analytics";
 
 import {
@@ -43,9 +45,11 @@ function ProviderIcon({ icon }: { icon: string }) {
 export function AccountIdentitiesSection({
   expectedUserId,
   result,
+  client,
 }: {
   expectedUserId: string;
   result?: IdentityLinkStatus;
+  client?: AccountClient;
 }) {
   const identities = useQuery({
     queryKey: ["account-identities", expectedUserId],
@@ -55,7 +59,7 @@ export function AccountIdentitiesSection({
   const connect = useMutation({
     mutationFn: async (provider: (typeof providers)[number]["id"]) => {
       const response = await connectAccountIdentity({
-        data: { expectedUserId, provider },
+        data: { expectedUserId, provider, client },
       });
       if (response.error) throw new Error(identityLinkMessages[response.error]);
       if (response.url) window.location.assign(response.url);
@@ -67,9 +71,8 @@ export function AccountIdentitiesSection({
       if (!response.success)
         throw new Error("We couldn't sign you out. Please try again.");
       resetPrivateRouteAnalyticsIdentity();
-      const returnTo = `/app/account?section=connected-accounts&account_user_id=${encodeURIComponent(expectedUserId)}#connected-accounts`;
       window.location.assign(
-        `/auth?${new URLSearchParams({ flow: "web", redirect: returnTo })}`,
+        identityLinkSwitchAccountUrl(expectedUserId, client),
       );
     },
   });

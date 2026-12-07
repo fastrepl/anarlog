@@ -7,8 +7,14 @@ import { createRoot } from "react-dom/client";
 
 import { consumeDesktopAuthHandoff } from "./auth-route-privacy.ts";
 import {
+  issueDesktopAuthCode,
+  pkceChallenge,
+  redeemDesktopAuthCode,
+} from "./desktop-auth-code.ts";
+import {
   attemptDesktopAppOpen,
   buildDesktopAuthCallbackPath,
+  buildDesktopAuthCodeDeeplink,
   buildDesktopAuthDeeplink,
   resolveDesktopAuthCallbackMethod,
   useDesktopAppAutoOpen,
@@ -47,6 +53,106 @@ test("builds an encoded desktop auth callback", () => {
   );
   assert.ok(nightly);
   assert.ok(nightly.startsWith("anarlog-nightly://auth/callback?"));
+});
+
+test("the code handoff never puts a session token in a URL", async () => {
+  const dom = new JSDOM("", { url: "https://anarlog.so" });
+  const previousWindow = globalThis.window;
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: dom.window,
+  });
+  try {
+    const tokens = {
+      access_token: "header.payload.signature",
+      refresh_token: "refresh-token-value",
+    };
+    const verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+    const challenge = pkceChallenge(verifier);
+    const state = "8d58e770-3a95-41ba-bfa1-ec03633a3a55";
+    const rows = new Map<
+      string,
+      { codeChallenge: string; sealedSession: Buffer }
+    >();
+    const store = {
+      issue: async (row: {
+        codeHash: Buffer;
+        codeChallenge: string;
+        sealedSession: Buffer;
+      }) => {
+        rows.set(row.codeHash.toString("hex"), row);
+      },
+      redeem: async (codeHash: Buffer) => {
+        const row = rows.get(codeHash.toString("hex")) ?? null;
+        rows.delete(codeHash.toString("hex"));
+        return row;
+      },
+    };
+
+    const callbackPath = buildDesktopAuthCallbackPath(
+      tokens.access_token,
+      tokens.refresh_token,
+      "anarlog",
+      "google",
+      state,
+      challenge,
+    );
+    const code = await issueDesktopAuthCode(store, tokens, challenge);
+    const deeplink = buildDesktopAuthCodeDeeplink(
+      "anarlog",
+      code,
+      "google",
+      state,
+      "DE",
+    );
+
+    for (const url of [callbackPath, deeplink]) {
+      assert.equal(url.includes(tokens.access_token), false, url);
+      assert.equal(url.includes(tokens.refresh_token), false, url);
+      assert.equal(url.includes("access_token"), false, url);
+      assert.equal(url.includes("refresh_token"), false, url);
+    }
+    const params = new URL(deeplink).searchParams;
+    assert.equal(params.get("state"), state);
+    assert.equal(params.get("country"), "DE");
+    assert.deepEqual(
+      await redeemDesktopAuthCode(store, params.get("code"), verifier),
+      tokens,
+    );
+  } finally {
+    Object.defineProperty(globalThis, "window", {
+      configurable: true,
+      value: previousWindow,
+    });
+    dom.window.close();
+  }
+});
+
+test("hands the sign-in request's country to the desktop app", () => {
+  const state = "8d58e770-3a95-41ba-bfa1-ec03633a3a55";
+  const url = new URL(
+    buildDesktopAuthDeeplink(
+      "anarlog",
+      "access",
+      "refresh",
+      undefined,
+      state,
+      "DE",
+    )!,
+  );
+  assert.equal(url.searchParams.get("country"), "DE");
+  assert.equal(url.searchParams.get("state"), state);
+  const unknown = new URL(
+    buildDesktopAuthDeeplink(
+      "anarlog",
+      "access",
+      "refresh",
+      undefined,
+      state,
+      null,
+    )!,
+  );
+  assert.equal(unknown.searchParams.has("country"), false);
 });
 
 test("stores credentials before returning a token-free HTTP callback URL", () => {

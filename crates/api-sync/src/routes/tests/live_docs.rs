@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 
 use futures_util::{SinkExt, StreamExt};
@@ -44,6 +45,7 @@ struct FakeLog {
     updates: Vec<(i64, Vec<u8>)>,
     state: Option<Vec<u8>>,
     compacted_through: i64,
+    read_document_calls: usize,
 }
 
 #[derive(Clone, Default)]
@@ -58,10 +60,19 @@ impl FakeStore {
             .unwrap_or(log.compacted_through)
     }
 
+    fn read_document_calls(&self) -> usize {
+        self.0.lock().unwrap().read_document_calls
+    }
+
     async fn mount(&self, server: &MockServer) {
         Mock::given(method("POST"))
             .and(path("/rest/v1/rpc/read_session_share_live_document"))
             .respond_with(ReadDocument(self.clone()))
+            .mount(server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/rest/v1/session_share_live_documents"))
+            .respond_with(ReadCompactedSeq(self.clone()))
             .mount(server)
             .await;
         Mock::given(method("POST"))
@@ -85,7 +96,8 @@ impl FakeStore {
 struct ReadDocument(FakeStore);
 impl Respond for ReadDocument {
     fn respond(&self, _: &MockRequest) -> ResponseTemplate {
-        let log = self.0.0.lock().unwrap();
+        let mut log = self.0.0.lock().unwrap();
+        log.read_document_calls += 1;
         ResponseTemplate::new(200).set_body_json(json!([{
             "share_id": SHARE_ID,
             "state_hex": log.state.as_deref().map(encode_hex),
@@ -95,6 +107,19 @@ impl Respond for ReadDocument {
                 "update_hex": encode_hex(update)
             })).collect::<Vec<_>>()
         }]))
+    }
+}
+
+struct ReadCompactedSeq(FakeStore);
+impl Respond for ReadCompactedSeq {
+    fn respond(&self, _: &MockRequest) -> ResponseTemplate {
+        let log = self.0.0.lock().unwrap();
+        let body = if log.state.is_some() || log.compacted_through > 0 {
+            json!([{ "compacted_through_seq": log.compacted_through }])
+        } else {
+            json!([])
+        };
+        ResponseTemplate::new(200).set_body_json(body)
     }
 }
 
@@ -123,17 +148,20 @@ impl Respond for AppendUpdate {
         assert_eq!(body["p_share_id"], SHARE_ID);
         let update = decode_hex(body["p_update_hex"].as_str().unwrap()).unwrap();
         let mut log = self.0.0.lock().unwrap();
-        let has_content = !log.updates.is_empty() || log.state.is_some();
+        let has_content = log
+            .updates
+            .iter()
+            .any(|(_, existing)| existing.as_slice() != Update::EMPTY_V1)
+            || log
+                .state
+                .as_deref()
+                .is_some_and(|state| !state.is_empty() && state != Update::EMPTY_V1);
         if body["p_require_empty"] == true && has_content {
             return ResponseTemplate::new(200)
                 .set_body_json(json!([{ "outcome": "not_empty", "seq": null }]));
         }
-        let seq = log
-            .updates
-            .last()
-            .map(|(seq, _)| *seq)
-            .unwrap_or(log.compacted_through)
-            + 1;
+        let max_update = log.updates.last().map(|(seq, _)| *seq).unwrap_or(0);
+        let seq = max_update.max(log.compacted_through) + 1;
         log.updates.push((seq, update));
         ResponseTemplate::new(200).set_body_json(json!([{ "outcome": "appended", "seq": seq }]))
     }
@@ -693,4 +721,543 @@ async fn revoked_readers_receive_neither_handshake_broadcasts_nor_requested_stat
             "{trigger} must not deliver a frame: {received:?}"
         );
     }
+}
+
+#[tokio::test]
+async fn empty_sync_step2_does_not_brick_subsequent_seed() {
+    let server = MockServer::start().await;
+    let store = FakeStore::default();
+    store.mount(&server).await;
+    mock_access(&server, "editor-a", "editor").await;
+    mock_access(&server, "editor-b", "editor").await;
+    let state = live_test_state(&server);
+    let base = serve(authed_router(state.clone(), "editor-a")).await;
+    let ticket_a = issue_ticket(authed_router(state.clone(), "editor-a")).await;
+    let ticket_b = issue_ticket(authed_router(state, "editor-b")).await;
+
+    let doc_a = Doc::new();
+    let mut socket_a = connect(&base, ticket_a["ticket"].as_str().unwrap()).await;
+    let ready_a = handshake(&mut socket_a, &doc_a).await;
+    assert_eq!(ready_a["seedRequired"], true);
+
+    // y-protocols answers the server's SyncStep1 with a 2-byte empty SyncStep2 ([0, 0]).
+    let empty_step2 = Message::Sync(SyncMessage::SyncStep2(Update::EMPTY_V1.to_vec())).encode_v1();
+    socket_a
+        .send(WsMessage::Binary(empty_step2.into()))
+        .await
+        .unwrap();
+
+    // Follow up with a real seed; neither an empty DB row nor a Reset loop may occur.
+    socket_a
+        .send(update_frame(text_update(&doc_a, "real seed")))
+        .await
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while store.seq() < 1 {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(store.seq(), 1);
+
+    let doc_b = Doc::new();
+    let mut socket_b = connect(&base, ticket_b["ticket"].as_str().unwrap()).await;
+    let ready_b = handshake(&mut socket_b, &doc_b).await;
+    assert_eq!(ready_b["seedRequired"], false);
+    assert_eq!(body_text(&doc_b), "real seed");
+
+    // Verify a legacy vacuous live log (both uncompacted empty update row and
+    // compacted empty state) still requests snapshot seeding so reopening and
+    // editing preserves the saved note body instead of overwriting it blank,
+    // while still resetting a concurrent losing seeder.
+    for (label, seed_legacy_store, expected_seed_seq) in [
+        (
+            "vacuous_update_row",
+            (|log: &mut FakeLog| {
+                log.updates.push((1, Update::EMPTY_V1.to_vec()));
+            }) as fn(&mut FakeLog),
+            2i64,
+        ),
+        (
+            "vacuous_compacted_state",
+            (|log: &mut FakeLog| {
+                log.state = Some(Update::EMPTY_V1.to_vec());
+                log.compacted_through = 10;
+            }) as fn(&mut FakeLog),
+            11i64,
+        ),
+    ] {
+        let legacy_server = MockServer::start().await;
+        let legacy_store = FakeStore::default();
+        seed_legacy_store(&mut legacy_store.0.lock().unwrap());
+        legacy_store.mount(&legacy_server).await;
+        mock_access(&legacy_server, "editor-a", "editor").await;
+        mock_access(&legacy_server, "editor-b", "editor").await;
+
+        let instance_a = live_test_state(&legacy_server);
+        let instance_b = live_test_state(&legacy_server);
+        let base_a = serve(authed_router(instance_a.clone(), "editor-a")).await;
+        let base_b = serve(authed_router(instance_b.clone(), "editor-b")).await;
+        let ticket_a = issue_ticket(authed_router(instance_a, "editor-a")).await;
+        let ticket_b = issue_ticket(authed_router(instance_b, "editor-b")).await;
+
+        // Both instances open the vacuous note before either seeds it.
+        let doc_a = Doc::new();
+        let mut socket_a = connect(&base_a, ticket_a["ticket"].as_str().unwrap()).await;
+        let ready_a = handshake(&mut socket_a, &doc_a).await;
+        assert_eq!(ready_a["seedRequired"], true, "{label}");
+
+        let doc_b = Doc::new();
+        let mut socket_b = connect(&base_b, ticket_b["ticket"].as_str().unwrap()).await;
+        let ready_b = handshake(&mut socket_b, &doc_b).await;
+        assert_eq!(ready_b["seedRequired"], true, "{label}");
+
+        // Editor A imports the saved snapshot body and edits on top of it.
+        socket_a
+            .send(update_frame(text_update(&doc_a, "saved paragraph")))
+            .await
+            .unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while legacy_store.seq() < expected_seed_seq {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(legacy_store.seq(), expected_seed_seq, "{label}");
+
+        // Concurrent second seeder on instance B must be reset to Editor A's seed.
+        socket_b
+            .send(update_frame(text_update(&doc_b, "duplicate seed")))
+            .await
+            .unwrap();
+        let reset = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                match socket_b.next().await.unwrap().unwrap() {
+                    WsMessage::Text(text) => return serde_json::from_str::<Value>(&text).unwrap(),
+                    WsMessage::Binary(_) | WsMessage::Ping(_) | WsMessage::Pong(_) => continue,
+                    other => panic!("unexpected frame {other:?}"),
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(reset["type"], "reset", "{label}");
+        let reset_doc_b = Doc::new();
+        match Message::decode_v1(&next_binary(&mut socket_b).await).unwrap() {
+            Message::Sync(SyncMessage::SyncStep2(update)) => reset_doc_b
+                .transact_mut()
+                .apply_update(Update::decode_v1(&update).unwrap())
+                .unwrap(),
+            other => panic!("unexpected message {other:?}"),
+        }
+        assert_eq!(body_text(&reset_doc_b), "saved paragraph", "{label}");
+
+        // Editor A follows up with a real edit; reopening on a fresh instance
+        // must preserve both the saved snapshot and the new edit.
+        socket_a
+            .send(update_frame(text_update(&doc_a, " + edit")))
+            .await
+            .unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while legacy_store.seq() < expected_seed_seq + 1 {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+
+        let reopened_state = live_test_state(&legacy_server);
+        let reopened_base = serve(authed_router(reopened_state.clone(), "editor-b")).await;
+        let reopened_ticket = issue_ticket(authed_router(reopened_state, "editor-b")).await;
+        let reopened_doc = Doc::new();
+        let mut reopened_socket =
+            connect(&reopened_base, reopened_ticket["ticket"].as_str().unwrap()).await;
+        let reopened_ready = handshake(&mut reopened_socket, &reopened_doc).await;
+        assert_eq!(reopened_ready["seedRequired"], false, "{label}");
+        assert_eq!(
+            body_text(&reopened_doc),
+            "saved paragraph + edit",
+            "{label}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn same_relay_concurrent_seeders_on_legacy_vacuous_doc_reset_without_duplication() {
+    let server = MockServer::start().await;
+    let store = FakeStore::default();
+    store
+        .0
+        .lock()
+        .unwrap()
+        .updates
+        .push((1, Update::EMPTY_V1.to_vec()));
+    store.mount(&server).await;
+    mock_access(&server, "alice", "editor").await;
+    mock_access(&server, "bob", "editor").await;
+
+    let state = live_test_state(&server);
+    let base = serve(authed_router(state.clone(), "alice")).await;
+    let ticket_alice = issue_ticket(authed_router(state.clone(), "alice")).await;
+    let ticket_bob = issue_ticket(authed_router(state, "bob")).await;
+
+    // Both editors join the same relay before either seeds the legacy 0000 log.
+    let doc_alice = Doc::new();
+    let mut socket_alice = connect(&base, ticket_alice["ticket"].as_str().unwrap()).await;
+    let ready_alice = handshake(&mut socket_alice, &doc_alice).await;
+    assert_eq!(ready_alice["seedRequired"], true);
+
+    let doc_bob = Doc::new();
+    let mut socket_bob = connect(&base, ticket_bob["ticket"].as_str().unwrap()).await;
+    let ready_bob = handshake(&mut socket_bob, &doc_bob).await;
+    assert_eq!(ready_bob["seedRequired"], true);
+
+    // Alice's seed lands and marks the relay's document Seeded before Bob's seed arrives.
+    socket_alice
+        .send(update_frame(text_update(&doc_alice, "Meeting notes")))
+        .await
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while store.seq() < 2 {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    // Wait until Bob's socket receives Alice's broadcast, proving the relay already applied it.
+    let _ = next_binary(&mut socket_bob).await;
+
+    // Bob sends his independent seed followed immediately by the in-flight handshake
+    // SyncStep2 echoing that same seed (matching SharedNoteLiveClient's wire order).
+    let bob_seed = text_update(&doc_bob, "Meeting notes");
+    let bob_step2 = Message::Sync(SyncMessage::SyncStep2(
+        doc_bob
+            .transact()
+            .encode_state_as_update_v1(&StateVector::default()),
+    ))
+    .encode_v1();
+    socket_bob.send(update_frame(bob_seed)).await.unwrap();
+    socket_bob
+        .send(WsMessage::Binary(bob_step2.into()))
+        .await
+        .unwrap();
+
+    let reset = next_text(&mut socket_bob).await;
+    assert_eq!(reset["type"], "reset");
+    let reset_doc_bob = Doc::new();
+    match Message::decode_v1(&next_binary(&mut socket_bob).await).unwrap() {
+        Message::Sync(SyncMessage::SyncStep2(update)) => reset_doc_bob
+            .transact_mut()
+            .apply_update(Update::decode_v1(&update).unwrap())
+            .unwrap(),
+        other => panic!("unexpected message {other:?}"),
+    }
+    assert_eq!(body_text(&reset_doc_bob), "Meeting notes");
+    assert_eq!(store.seq(), 2);
+
+    // Bob can edit normally on his fresh post-reset document with zero duplication.
+    socket_bob
+        .send(update_frame(text_update(&reset_doc_bob, " + follow-up")))
+        .await
+        .unwrap();
+    match Message::decode_v1(&next_binary(&mut socket_alice).await).unwrap() {
+        Message::Sync(SyncMessage::Update(update)) => doc_alice
+            .transact_mut()
+            .apply_update(Update::decode_v1(&update).unwrap())
+            .unwrap(),
+        other => panic!("unexpected message {other:?}"),
+    }
+    assert_eq!(body_text(&doc_alice), "Meeting notes + follow-up");
+    assert_eq!(store.seq(), 3);
+
+    let reopened_state = live_test_state(&server);
+    let reopened_base = serve(authed_router(reopened_state.clone(), "bob")).await;
+    let reopened_ticket = issue_ticket(authed_router(reopened_state, "bob")).await;
+    let reopened_doc = Doc::new();
+    let mut reopened_socket =
+        connect(&reopened_base, reopened_ticket["ticket"].as_str().unwrap()).await;
+    let reopened_ready = handshake(&mut reopened_socket, &reopened_doc).await;
+    assert_eq!(reopened_ready["seedRequired"], false);
+    assert_eq!(body_text(&reopened_doc), "Meeting notes + follow-up");
+}
+
+#[tokio::test]
+async fn title_only_editors_preserve_insertions_and_deletions_after_skipping_empty_seed() {
+    let server = MockServer::start().await;
+    let store = FakeStore::default();
+    store.mount(&server).await;
+    mock_access(&server, "alice", "editor").await;
+    mock_access(&server, "bob", "editor").await;
+
+    let state = live_test_state(&server);
+    let base = serve(authed_router(state.clone(), "alice")).await;
+    let ticket_alice = issue_ticket(authed_router(state.clone(), "alice")).await;
+    let ticket_bob = issue_ticket(authed_router(state, "bob")).await;
+
+    // Both editors open a title-only note (empty body) and signal seedSkipped
+    // because importing the snapshot produces no Yjs update.
+    let doc_alice = Doc::new();
+    let mut socket_alice = connect(&base, ticket_alice["ticket"].as_str().unwrap()).await;
+    let ready_alice = handshake(&mut socket_alice, &doc_alice).await;
+    assert_eq!(ready_alice["seedRequired"], true);
+    socket_alice
+        .send(WsMessage::Text(r#"{"type":"seedSkipped"}"#.into()))
+        .await
+        .unwrap();
+
+    let doc_bob = Doc::new();
+    let mut socket_bob = connect(&base, ticket_bob["ticket"].as_str().unwrap()).await;
+    let ready_bob = handshake(&mut socket_bob, &doc_bob).await;
+    assert_eq!(ready_bob["seedRequired"], true);
+    socket_bob
+        .send(WsMessage::Text(r#"{"type":"seedSkipped"}"#.into()))
+        .await
+        .unwrap();
+
+    // Alice types first; Bob receives her edit.
+    socket_alice
+        .send(update_frame(text_update(&doc_alice, "old Budget")))
+        .await
+        .unwrap();
+    match Message::decode_v1(&next_binary(&mut socket_bob).await).unwrap() {
+        Message::Sync(SyncMessage::Update(update)) => doc_bob
+            .transact_mut()
+            .apply_update(Update::decode_v1(&update).unwrap())
+            .unwrap(),
+        other => panic!("unexpected message {other:?}"),
+    }
+    assert_eq!(body_text(&doc_bob), "old Budget");
+
+    // Bob appends text: must merge and relay to Alice without resetting Bob.
+    socket_bob
+        .send(update_frame(text_update(&doc_bob, " draft")))
+        .await
+        .unwrap();
+    match Message::decode_v1(&next_binary(&mut socket_alice).await).unwrap() {
+        Message::Sync(SyncMessage::Update(update)) => doc_alice
+            .transact_mut()
+            .apply_update(Update::decode_v1(&update).unwrap())
+            .unwrap(),
+        other => panic!("unexpected message {other:?}"),
+    }
+    assert_eq!(body_text(&doc_alice), "old Budget draft");
+
+    // Bob performs a delete-only edit ("old " -> ""): must not be silently dropped.
+    let delete_update = {
+        let field = doc_bob.get_or_insert_text("body");
+        let mut txn = doc_bob.transact_mut();
+        let before = txn.before_state().clone();
+        field.remove_range(&mut txn, 0, 4);
+        drop(txn);
+        doc_bob.transact().encode_diff_v1(&before)
+    };
+    socket_bob.send(update_frame(delete_update)).await.unwrap();
+    match Message::decode_v1(&next_binary(&mut socket_alice).await).unwrap() {
+        Message::Sync(SyncMessage::Update(update)) => doc_alice
+            .transact_mut()
+            .apply_update(Update::decode_v1(&update).unwrap())
+            .unwrap(),
+        other => panic!("unexpected message {other:?}"),
+    }
+    assert_eq!(body_text(&doc_alice), "Budget draft");
+    assert_eq!(store.seq(), 3);
+
+    // Ensure Bob never received a spurious Reset control frame.
+    let unexpected =
+        tokio::time::timeout(std::time::Duration::from_millis(150), socket_bob.next()).await;
+    assert!(unexpected.is_err(), "Bob must not receive a spurious Reset");
+
+    // Reopening on a fresh instance preserves both Bob's insertion and deletion.
+    let reopened_state = live_test_state(&server);
+    let reopened_base = serve(authed_router(reopened_state.clone(), "bob")).await;
+    let reopened_ticket = issue_ticket(authed_router(reopened_state, "bob")).await;
+    let reopened_doc = Doc::new();
+    let mut reopened_socket =
+        connect(&reopened_base, reopened_ticket["ticket"].as_str().unwrap()).await;
+    let reopened_ready = handshake(&mut reopened_socket, &reopened_doc).await;
+    assert_eq!(reopened_ready["seedRequired"], false);
+    assert_eq!(body_text(&reopened_doc), "Budget draft");
+}
+
+#[tokio::test]
+async fn bootstrap_with_full_update_page_and_missing_compaction_metadata_does_not_stall() {
+    let server = MockServer::start().await;
+    let store = FakeStore::default();
+    let source = Doc::new();
+    for index in 0..256 {
+        let update = text_update(&source, &format!("{index},"));
+        let seq = index + 1;
+        store.0.lock().unwrap().updates.push((seq, update));
+    }
+    store.mount(&server).await;
+    Mock::given(method("GET"))
+        .and(path("/rest/v1/session_share_live_documents"))
+        .respond_with(ResponseTemplate::new(404))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    mock_access(&server, "editor-1", "editor").await;
+
+    let state = live_test_state(&server);
+    let base = serve(authed_router(state.clone(), "editor-1")).await;
+    let ticket = issue_ticket(authed_router(state, "editor-1")).await;
+
+    let doc = Doc::new();
+    let mut socket = connect(&base, ticket["ticket"].as_str().unwrap()).await;
+    let ready = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        handshake(&mut socket, &doc),
+    )
+    .await
+    .expect("bootstrap must terminate when metadata returns 404 on a full page");
+    assert_eq!(ready["seedRequired"], false);
+    assert_eq!(body_text(&doc), body_text(&source));
+}
+
+#[tokio::test]
+async fn compaction_with_empty_update_tail_reaches_peers_without_idle_reload_spin() {
+    let server = MockServer::start().await;
+    let store = FakeStore::default();
+    let source = Doc::new();
+    store
+        .0
+        .lock()
+        .unwrap()
+        .updates
+        .push((1, text_update(&source, "one ")));
+    store.mount(&server).await;
+    mock_access(&server, "editor-1", "editor").await;
+    let state = live_test_state(&server);
+    let base = serve(authed_router(state.clone(), "editor-1")).await;
+    let ticket = issue_ticket(authed_router(state, "editor-1")).await;
+
+    let doc = Doc::new();
+    let mut socket = connect(&base, ticket["ticket"].as_str().unwrap()).await;
+    handshake(&mut socket, &doc).await;
+    assert_eq!(body_text(&doc), "one ");
+
+    // Another instance appends seq 2 and compacts through seq 2 leaving an EMPTY
+    // update tail (no seq 3). The peer must still observe "one two".
+    let _ = text_update(&source, "two");
+    {
+        let mut log = store.0.lock().unwrap();
+        log.state = Some(
+            source
+                .transact()
+                .encode_state_as_update_v1(&StateVector::default()),
+        );
+        log.compacted_through = 2;
+        log.updates.clear();
+    }
+
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while body_text(&doc) != "one two" {
+            match Message::decode_v1(&next_binary(&mut socket).await).unwrap() {
+                Message::Sync(SyncMessage::Update(update)) => doc
+                    .transact_mut()
+                    .apply_update(Update::decode_v1(&update).unwrap())
+                    .unwrap(),
+                other => panic!("unexpected message {other:?}"),
+            }
+        }
+    })
+    .await
+    .unwrap();
+
+    // Wait past another poll interval while idle and confirm full document state
+    // is not re-fetched once compacted_through_seq matches our cursor.
+    let reads_after_converge = store.read_document_calls();
+    tokio::time::sleep(std::time::Duration::from_millis(2200)).await;
+    assert_eq!(store.read_document_calls(), reads_after_converge);
+}
+
+#[derive(Default)]
+struct TestDrainGate {
+    draining: AtomicBool,
+    active: Arc<AtomicUsize>,
+}
+
+struct TestDrainPermit(Arc<AtomicUsize>);
+
+impl Drop for TestDrainPermit {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+impl crate::LiveSessionGate for TestDrainGate {
+    fn try_acquire(
+        &self,
+    ) -> std::result::Result<crate::LiveSessionPermit, crate::LiveSessionDraining> {
+        if self.draining.load(Ordering::SeqCst) {
+            return Err(crate::LiveSessionDraining);
+        }
+        self.active.fetch_add(1, Ordering::SeqCst);
+        Ok(Box::new(TestDrainPermit(Arc::clone(&self.active))))
+    }
+}
+
+#[tokio::test]
+async fn draining_rejects_new_live_sockets_while_holding_permits_for_active_editors() {
+    let server = MockServer::start().await;
+    let store = FakeStore::default();
+    store.mount(&server).await;
+    mock_access(&server, "editor-a", "editor").await;
+    mock_access(&server, "editor-b", "editor").await;
+
+    let gate = Arc::new(TestDrainGate::default());
+    let state = live_test_state(&server).with_live_session_gate(Arc::clone(&gate) as Arc<_>);
+    let base = serve(authed_router(state.clone(), "editor-a")).await;
+    let ticket_a = issue_ticket(authed_router(state.clone(), "editor-a")).await;
+    let ticket_b = issue_ticket(authed_router(state, "editor-b")).await;
+
+    let doc_a = Doc::new();
+    let mut socket_a = connect(&base, ticket_a["ticket"].as_str().unwrap()).await;
+    handshake(&mut socket_a, &doc_a).await;
+    assert_eq!(gate.active.load(Ordering::SeqCst), 1);
+
+    gate.draining.store(true, Ordering::SeqCst);
+
+    // New live-doc upgrades during drain must be rejected with 503 + fly-replay.
+    let err = tokio_tungstenite::connect_async(format!(
+        "{base}/shares/{SHARE_ID}/live?ticket={}",
+        ticket_b["ticket"].as_str().unwrap()
+    ))
+    .await
+    .expect_err("draining server must reject new live-doc WebSocket upgrades");
+    match err {
+        tokio_tungstenite::tungstenite::Error::Http(response) => {
+            assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+            assert_eq!(response.headers()["fly-replay"], "elsewhere=true");
+            assert_eq!(response.headers()["retry-after"], "2");
+        }
+        other => panic!("unexpected error {other:?}"),
+    }
+    assert_eq!(gate.active.load(Ordering::SeqCst), 1);
+
+    // Existing connected editor continues working while draining.
+    socket_a
+        .send(update_frame(text_update(&doc_a, "while draining")))
+        .await
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while store.seq() < 1 {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+
+    // Closing the active editor releases the drain permit.
+    socket_a.close(None).await.unwrap();
+    drop(socket_a);
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while gate.active.load(Ordering::SeqCst) != 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
 }

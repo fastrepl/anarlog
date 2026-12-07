@@ -815,7 +815,11 @@ fn document_watch_delivers_revisions_and_unsubscribes_under_backpressure() {
             sender,
         ));
     });
-    let initial = block_on(receiver.next()).unwrap().unwrap().unwrap();
+    let initial = block_on(receiver.next())
+        .unwrap()
+        .unwrap()
+        .into_snapshot()
+        .unwrap();
     assert_eq!(initial.body, session.note.unwrap().body);
     let body = model("remote update").document.serialize().unwrap();
     let saved = block_on(
@@ -828,7 +832,11 @@ fn document_watch_delivers_revisions_and_unsubscribes_under_backpressure() {
             .receive(),
     )
     .unwrap();
-    let changed = block_on(receiver.next()).unwrap().unwrap().unwrap();
+    let changed = block_on(receiver.next())
+        .unwrap()
+        .unwrap()
+        .into_snapshot()
+        .unwrap();
     assert_eq!(changed.body, saved.body);
     assert_eq!(changed.updated_at, saved.updated_at);
     assert_eq!(changed.id, saved.id);

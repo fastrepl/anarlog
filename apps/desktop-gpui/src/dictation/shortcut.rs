@@ -85,7 +85,7 @@ fn failed(message: impl Into<String>) -> ServiceError {
 }
 
 /// Keys only the macOS event tap can observe.
-fn native_only(shortcut: &str) -> bool {
+pub(crate) fn native_only(shortcut: &str) -> bool {
     cfg!(target_os = "macos") && matches!(shortcut, "Fn" | "RightCommand")
 }
 
@@ -139,7 +139,7 @@ pub(crate) fn assigned_trigger(shortcuts: &[BoundShortcut], binding_id: &str) ->
 }
 
 /// The global bindings while dictation is armed; cancel keys only while it is active.
-fn bindings(shortcut: Option<&str>, active: bool) -> Vec<Shortcut> {
+pub(crate) fn bindings(shortcut: Option<&str>, active: bool) -> Vec<Shortcut> {
     let binding = |id: &str, accelerator: String| Shortcut {
         id: id.into(),
         accelerator: accelerator.into(),
@@ -161,7 +161,7 @@ fn bindings(shortcut: Option<&str>, active: bool) -> Vec<Shortcut> {
 
 /// Wayland's GlobalShortcuts portal binds cancel up front (`CTRL+ALT+Escape`, matching shipping)
 /// instead of re-prompting the compositor on every dictation press/release.
-fn portal_bindings(shortcut: Option<&str>) -> Result<Vec<Shortcut>> {
+pub(crate) fn portal_bindings(shortcut: Option<&str>) -> Result<Vec<Shortcut>> {
     let Some(shortcut) = shortcut.filter(|shortcut| !native_only(shortcut)) else {
         return Ok(Vec::new());
     };
@@ -246,22 +246,18 @@ pub fn channel() -> (
 
 /// The application's native shortcut registration, handed to dictation once at startup.
 pub struct NativeHotkeys {
-    pub shortcuts: Rc<RefCell<NativeShortcuts>>,
-    /// The application's own bindings, kept when dictation changes its keys.
-    pub base: Vec<Shortcut>,
+    pub hub: Rc<RefCell<crate::recording_shortcut::ShortcutHub<NativeShortcuts>>>,
     pub sender: UnboundedSender<ShortcutEvent>,
     pub events: UnboundedReceiver<ShortcutEvent>,
     pub portal_outcomes: Option<UnboundedReceiver<PortalBindingOutcome>>,
     pub armed_gate: Option<Arc<Mutex<Option<Arc<str>>>>>,
     pub cancel_active: Option<Arc<AtomicBool>>,
-    pub dictation_configured: Option<Arc<AtomicBool>>,
 }
 
 impl gpui::Global for NativeHotkeys {}
 
 pub struct NativePort {
-    shortcuts: Rc<RefCell<NativeShortcuts>>,
-    base: Vec<Shortcut>,
+    hub: Rc<RefCell<crate::recording_shortcut::ShortcutHub<NativeShortcuts>>>,
     // Only the macOS modifier-key listener sends through it; elsewhere it keeps the channel open.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     sender: UnboundedSender<ShortcutEvent>,
@@ -270,7 +266,6 @@ pub struct NativePort {
     portal_cancel_confirmed: bool,
     armed_gate: Option<Arc<Mutex<Option<Arc<str>>>>>,
     cancel_active: Option<Arc<AtomicBool>>,
-    dictation_configured: Option<Arc<AtomicBool>>,
     shortcut: Option<String>,
     suspended: bool,
     active: bool,
@@ -289,15 +284,13 @@ impl NativePort {
         let portal_mode = hotkeys.portal_outcomes.is_some();
         (
             Self {
-                shortcuts: hotkeys.shortcuts,
-                base: hotkeys.base,
+                hub: hotkeys.hub,
                 sender: hotkeys.sender,
                 portal_mode,
                 portal_confirmed: false,
                 portal_cancel_confirmed: false,
                 armed_gate: hotkeys.armed_gate,
                 cancel_active: hotkeys.cancel_active,
-                dictation_configured: hotkeys.dictation_configured,
                 shortcut: None,
                 suspended: false,
                 active: false,
@@ -310,12 +303,9 @@ impl NativePort {
     }
 
     fn apply_native(&mut self, shortcut: Option<&str>, active: bool) -> Result<()> {
-        let mut all = self.base.clone();
-        all.extend(bindings(shortcut, active));
-        self.shortcuts
+        self.hub
             .borrow_mut()
-            .replace_with_outcome(&all, false)
-            .map(|_| ())
+            .apply_dictation_native(shortcut, active)
     }
 
     fn sync_portal_armed_gate(&self) {
@@ -387,23 +377,10 @@ impl Shortcuts for NativePort {
             self.portal_cancel_confirmed = false;
             self.sync_portal_armed_gate();
             self.sync_portal_cancel_gate();
-            let mut all = self.base.clone();
-            all.extend(portal_bindings(shortcut)?);
-            if let Some(configured) = &self.dictation_configured {
-                configured.store(shortcut.is_some(), Ordering::SeqCst);
-            }
             let outcome = self
-                .shortcuts
+                .hub
                 .borrow_mut()
-                .replace_with_outcome(&all, force)
-                .map_err(|error| {
-                    if let Some(configured) = &self.dictation_configured {
-                        configured.store(self.shortcut.is_some(), Ordering::SeqCst);
-                    }
-                    failed(format!(
-                        "Could not register dictation shortcut. It may be used by another app: {error}"
-                    ))
-                })?;
+                .configure_dictation_portal(shortcut, force)?;
             self.shortcut = shortcut.map(str::to_owned);
             return match (shortcut, outcome) {
                 (None, _) => Ok(ConfigureOutcome::Ready {
@@ -466,6 +443,11 @@ impl Shortcuts for NativePort {
                 assigned: None,
                 cancel_assigned: None,
             });
+        }
+        if self.hub.borrow().recording_conflicts_with(shortcut) {
+            return Err(failed(
+                "This shortcut is already used for meeting recording. Choose another shortcut.",
+            ));
         }
         self.apply_native(Some(shortcut), false).map_err(|error| {
             failed(format!(

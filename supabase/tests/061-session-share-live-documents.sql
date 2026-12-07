@@ -1,5 +1,5 @@
 begin;
-select plan(19);
+select plan(23);
 
 select tests.create_supabase_user('live_owner', 'live-owner@example.com');
 select tests.create_supabase_user('live_editor', 'live-editor@example.com');
@@ -336,6 +336,128 @@ select results_eq(
   $$,
   $$ values ('appended'::text, 3::bigint) $$,
   'appends after compaction continue the sequence'
+);
+
+insert into public.session_shares (
+  id,
+  workspace_id,
+  session_id,
+  created_by_user_id,
+  general_scope
+) values
+  (
+    '61000000-0000-4000-8000-000000000103',
+    '61000000-0000-4000-8000-000000000001',
+    'live-vacuous-update',
+    tests.get_supabase_uid('live_owner'),
+    'restricted'
+  ),
+  (
+    '61000000-0000-4000-8000-000000000104',
+    '61000000-0000-4000-8000-000000000001',
+    'live-vacuous-compacted',
+    tests.get_supabase_uid('live_owner'),
+    'restricted'
+  );
+
+insert into public.session_share_snapshots (
+  share_id,
+  content_revision,
+  title,
+  body_json,
+  published_by_user_id,
+  web_editable
+) values
+  (
+    '61000000-0000-4000-8000-000000000103',
+    1,
+    'Legacy empty update',
+    '{"type":"doc","content":[{"type":"paragraph"}]}'::jsonb,
+    tests.get_supabase_uid('live_owner'),
+    true
+  ),
+  (
+    '61000000-0000-4000-8000-000000000104',
+    1,
+    'Legacy empty compacted state',
+    '{"type":"doc","content":[{"type":"paragraph"}]}'::jsonb,
+    tests.get_supabase_uid('live_owner'),
+    true
+  );
+
+insert into public.session_share_live_updates (
+  share_id,
+  seq,
+  update,
+  actor_user_id
+) values (
+  '61000000-0000-4000-8000-000000000103',
+  1,
+  decode('0000', 'hex'),
+  tests.get_supabase_uid('live_owner')
+);
+
+select results_eq(
+  $$
+    select outcome, seq
+    from public.append_session_share_live_update(
+      '61000000-0000-4000-8000-000000000103',
+      tests.get_supabase_uid('live_owner'),
+      '0102',
+      true
+    )
+  $$,
+  $$ values ('appended'::text, 2::bigint) $$,
+  'first real seed succeeds past a legacy vacuous update row'
+);
+
+select results_eq(
+  $$
+    select outcome, seq
+    from public.append_session_share_live_update(
+      '61000000-0000-4000-8000-000000000103',
+      tests.get_supabase_uid('live_owner'),
+      '0304',
+      true
+    )
+  $$,
+  $$ values ('not_empty'::text, null::bigint) $$,
+  'concurrent second seed after legacy vacuous repair is rejected'
+);
+
+select *
+from public.compact_session_share_live_document(
+  '61000000-0000-4000-8000-000000000104',
+  '0000',
+  10
+);
+
+select results_eq(
+  $$
+    select outcome, seq
+    from public.append_session_share_live_update(
+      '61000000-0000-4000-8000-000000000104',
+      tests.get_supabase_uid('live_owner'),
+      '0102',
+      true
+    )
+  $$,
+  $$ values ('appended'::text, 11::bigint) $$,
+  'first real seed succeeds past a legacy vacuous compacted state'
+);
+
+select results_eq(
+  $$
+    select outcome, seq
+    from public.append_session_share_live_update(
+      '61000000-0000-4000-8000-000000000104',
+      tests.get_supabase_uid('live_owner'),
+      '0304',
+      true
+    )
+  $$,
+  $$ values ('not_empty'::text, null::bigint) $$,
+  'concurrent second seed after vacuous compacted state repair is rejected'
 );
 
 select tests.clear_authentication();

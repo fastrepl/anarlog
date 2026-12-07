@@ -5,17 +5,20 @@ use std::time::{Duration, Instant};
 use futures_util::{SinkExt, StreamExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
+use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::{WebSocketStream, accept_hdr_async};
 
 use super::recording::{MessageKind, WsMessage, WsRecording};
 
+const EXPECTED_ANARLOG_USER_AGENT: &str = "Anarlog";
+
 #[derive(Debug, Clone)]
 pub struct MockUpstreamConfig {
     pub use_timing: bool,
     pub max_delay_ms: u64,
+    pub expected_user_agent: String,
 }
 
 impl Default for MockUpstreamConfig {
@@ -23,6 +26,7 @@ impl Default for MockUpstreamConfig {
         Self {
             use_timing: false,
             max_delay_ms: 1000,
+            expected_user_agent: EXPECTED_ANARLOG_USER_AGENT.to_string(),
         }
     }
 }
@@ -35,6 +39,11 @@ impl MockUpstreamConfig {
 
     pub fn max_delay_ms(mut self, max_delay_ms: u64) -> Self {
         self.max_delay_ms = max_delay_ms;
+        self
+    }
+
+    pub fn expected_user_agent(mut self, expected_user_agent: impl Into<String>) -> Self {
+        self.expected_user_agent = expected_user_agent.into();
         self
     }
 }
@@ -68,10 +77,13 @@ impl MockUpstreamServer {
         self.listener.local_addr().unwrap()
     }
 
+    #[allow(clippy::result_large_err)]
     async fn accept_one(&self) -> Result<(), MockUpstreamError> {
         let (stream, _) = self.listener.accept().await?;
         let captured_requests = self.captured_requests.clone();
+        let expected_user_agent = self.config.expected_user_agent.clone();
         let ws_stream = accept_hdr_async(stream, move |req: &Request, resp: Response| {
+            reject_unexpected_user_agent(req, &expected_user_agent)?;
             if let Ok(mut requests) = captured_requests.lock() {
                 requests.push(req.uri().to_string());
             }
@@ -93,6 +105,25 @@ impl MockUpstreamServer {
         )
         .await
     }
+}
+
+#[allow(clippy::result_large_err)]
+fn reject_unexpected_user_agent(
+    req: &Request,
+    expected_user_agent: &str,
+) -> Result<(), ErrorResponse> {
+    if req
+        .headers()
+        .get("user-agent")
+        .is_some_and(|value| value == expected_user_agent)
+    {
+        return Ok(());
+    }
+
+    Err(Response::builder()
+        .status(403)
+        .body(Some("missing or unexpected User-Agent".to_string()))
+        .expect("valid WebSocket rejection response"))
 }
 
 async fn replay_recording(
@@ -168,11 +199,7 @@ async fn drain_client_messages(
     duration: Duration,
 ) -> Result<(), MockUpstreamError> {
     let deadline = Instant::now() + duration;
-    loop {
-        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-            break;
-        };
-
+    while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
         match tokio::time::timeout(remaining, receiver.next()).await {
             Ok(Some(Ok(message))) => record_client_message(captured_client_messages, &message)?,
             Ok(Some(Err(_))) | Ok(None) | Err(_) => break,
@@ -323,6 +350,7 @@ pub async fn start_mock_server_with_config(
     })
 }
 
+#[allow(clippy::result_large_err)]
 pub async fn start_mock_server_group_with_config(
     recordings: Vec<WsRecording>,
     config: MockUpstreamConfig,
@@ -347,7 +375,9 @@ pub async fn start_mock_server_group_with_config(
                         let captured_client_messages = captured_client_messages.clone();
                         let config = config.clone();
                         tokio::spawn(async move {
+                            let expected_user_agent = config.expected_user_agent.clone();
                             let ws_stream = accept_hdr_async(stream, move |req: &Request, resp: Response| {
+                                reject_unexpected_user_agent(req, &expected_user_agent)?;
                                 if let Ok(mut requests) = captured_requests.lock() {
                                     requests.push(req.uri().to_string());
                                 }
@@ -391,6 +421,7 @@ pub async fn start_mock_server_group_with_config(
     })
 }
 
+#[allow(clippy::result_large_err)]
 pub async fn start_split_mock_server_with_config(
     mic_recording: WsRecording,
     spk_recording: WsRecording,
@@ -426,7 +457,9 @@ pub async fn start_split_mock_server_with_config(
                         let mic_probe = mic_probe.clone();
                         let spk_probe = spk_probe.clone();
                         tokio::spawn(async move {
+                            let expected_user_agent = config.expected_user_agent.clone();
                             let ws_stream = accept_hdr_async(stream, move |req: &Request, resp: Response| {
+                                reject_unexpected_user_agent(req, &expected_user_agent)?;
                                 if let Ok(mut requests) = captured_requests.lock() {
                                     requests.push(req.uri().to_string());
                                 }
@@ -502,11 +535,7 @@ async fn detect_split_channel(
     spk_probe: &[u8],
 ) -> SplitChannel {
     let deadline = Instant::now() + Duration::from_millis(250);
-    loop {
-        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-            break;
-        };
-
+    while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
         match tokio::time::timeout(remaining, receiver.next()).await {
             Ok(Some(Ok(message))) => {
                 let _ = record_client_message(captured_client_messages, &message);

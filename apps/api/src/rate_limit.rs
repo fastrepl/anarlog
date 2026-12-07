@@ -1,6 +1,6 @@
 use std::{
     collections::hash_map::RandomState,
-    hash::{BuildHasher, Hash, Hasher},
+    hash::BuildHasher,
     net::IpAddr,
     sync::{
         Arc,
@@ -63,9 +63,7 @@ impl IpRateLimitState {
         let Some(client_ip) = client_ip else {
             return UNKNOWN_CLIENT_IP_BUCKET;
         };
-        let mut hasher = self.bucket_hasher.build_hasher();
-        client_ip.hash(&mut hasher);
-        (hasher.finish() % IP_RATE_LIMIT_BUCKETS) as u16
+        (self.bucket_hasher.hash_one(client_ip) % IP_RATE_LIMIT_BUCKETS) as u16
     }
 
     fn check(&self, client_ip: Option<IpAddr>) -> Result<(), std::time::Duration> {
@@ -160,24 +158,24 @@ pub async fn rate_limit(
     axum::extract::State(state): axum::extract::State<RateLimitState>,
     request: Request,
     next: Next,
-) -> Result<Response, Response> {
+) -> Response {
     if cfg!(debug_assertions) && !state.enforce_in_debug {
-        return Ok(next.run(request).await);
+        return next.run(request).await;
     }
 
-    if let Some(auth) = request.extensions().get::<AuthContext>() {
-        if let Err(wait) = state.check(auth) {
-            let retry_after = wait.as_secs().max(1).to_string();
-            return Err((
-                StatusCode::TOO_MANY_REQUESTS,
-                [("retry-after", retry_after)],
-                "rate limit exceeded",
-            )
-                .into_response());
-        }
+    if let Some(auth) = request.extensions().get::<AuthContext>()
+        && let Err(wait) = state.check(auth)
+    {
+        let retry_after = wait.as_secs().max(1).to_string();
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            [("retry-after", retry_after)],
+            "rate limit exceeded",
+        )
+            .into_response();
     }
 
-    Ok(next.run(request).await)
+    next.run(request).await
 }
 
 pub async fn wait_for_rate_limit(
@@ -206,14 +204,14 @@ pub async fn rate_limit_by_ip(
     axum::extract::State(state): axum::extract::State<IpRateLimitState>,
     request: Request,
     next: Next,
-) -> Result<Response, Response> {
+) -> Response {
     if cfg!(debug_assertions) {
-        return Ok(next.run(request).await);
+        return next.run(request).await;
     }
 
     if let Err(wait) = state.check(trusted_client_ip(request.headers())) {
         let retry_after = wait.as_secs().max(1).to_string();
-        return Err((
+        return (
             StatusCode::TOO_MANY_REQUESTS,
             [
                 ("retry-after", retry_after.as_str()),
@@ -221,10 +219,10 @@ pub async fn rate_limit_by_ip(
             ],
             "rate limit exceeded",
         )
-            .into_response());
+            .into_response();
     }
 
-    Ok(next.run(request).await)
+    next.run(request).await
 }
 
 fn trusted_client_ip(headers: &HeaderMap) -> Option<IpAddr> {

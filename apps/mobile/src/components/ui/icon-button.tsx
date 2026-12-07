@@ -11,6 +11,7 @@ export function IconButton({
   icon,
   iconSize = 20,
   onPress,
+  testID,
   tone = "default",
   variant = "ghost",
 }: {
@@ -19,6 +20,7 @@ export function IconButton({
   icon: NativeIconName;
   iconSize?: number;
   onPress: () => void;
+  testID?: string;
   tone?: "default" | "muted" | "destructive";
   variant?: "ghost" | "surface";
 }) {
@@ -37,6 +39,7 @@ export function IconButton({
       accessibilityRole="button"
       disabled={disabled}
       onPress={onPress}
+      testID={testID}
       style={({ pressed }) => [
         styles.button,
         variant === "surface" && styles.surface,

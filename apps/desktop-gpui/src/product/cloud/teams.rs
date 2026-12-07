@@ -358,6 +358,15 @@ pub mod client {
         pub enabled: bool,
     }
 
+    /// A claimed email domain and the DNS TXT record that proves it.
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct DomainClaim {
+        pub domain: Arc<str>,
+        pub verified: bool,
+        pub record_name: Arc<str>,
+        pub record_value: Arc<str>,
+    }
+
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub enum SlugAvailability {
         Available,
@@ -637,6 +646,28 @@ pub mod client {
         id(first(&value)?, "workspace_id")
     }
 
+    /// Claims the domain and has the API look for the claim's DNS TXT record.
+    pub async fn verify_domain(
+        calls: &dyn CloudCalls,
+        workspace: &str,
+        domain: &str,
+    ) -> Result<DomainClaim> {
+        let workspace = uuid(workspace)?;
+        let value = calls
+            .api(
+                Method::POST,
+                format!("/subscription/workspaces/{workspace}/domains/verify"),
+                Some(json!({"domain": domain})),
+            )
+            .await?;
+        Ok(DomainClaim {
+            domain: text(&value, "domain")?.into(),
+            verified: value["status"] == "verified",
+            record_name: text(&value, "txt_record_name")?.into(),
+            record_value: text(&value, "txt_record_value")?.into(),
+        })
+    }
+
     /// Calls a workspace RPC whose result the page ignores.
     pub async fn call(calls: &dyn CloudCalls, rpc: &'static str, body: Value) -> Result<()> {
         calls.rpc(rpc, body).await.map(|_| ())
@@ -787,6 +818,9 @@ mod tests {
             Ok(format!(
                 "https://anarlog.invalid/team/invite/{invitation}/#token={token}"
             ))
+        }
+        fn devices(&self) -> BoxFuture<'static, Result<Value>> {
+            Box::pin(async { Err(ServiceError::Failed("offline".into())) })
         }
         fn sync_state(&self) -> BoxFuture<'static, Result<SyncState>> {
             Box::pin(async { Ok(SyncState::default()) })

@@ -10,8 +10,36 @@ const REPLICA_SYNC_LOCAL_WORK_CHECK: std::time::Duration = std::time::Duration::
 const REPLICA_SYNC_RETRY: std::time::Duration = std::time::Duration::from_secs(5);
 const REPLICA_SYNC_PACING: std::time::Duration = std::time::Duration::from_millis(50);
 
+const REPLICA_SYNC_STOP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
 pub struct ReplicaSyncTask {
-    _shutdown_tx: tokio::sync::oneshot::Sender<()>,
+    shutdown_tx: Option<tokio::sync::oneshot::Sender<()>>,
+    join: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl ReplicaSyncTask {
+    /// Signals shutdown and waits for the background replica sync task to stop, aborting it if
+    /// the in-flight round does not exit promptly so no SQLx connection stays checked out.
+    pub async fn stop(mut self) {
+        drop(self.shutdown_tx.take());
+        if let Some(mut join) = self.join.take()
+            && tokio::time::timeout(REPLICA_SYNC_STOP_TIMEOUT, &mut join)
+                .await
+                .is_err()
+        {
+            join.abort();
+            let _ = join.await;
+        }
+    }
+}
+
+impl Drop for ReplicaSyncTask {
+    fn drop(&mut self) {
+        drop(self.shutdown_tx.take());
+        if let Some(join) = self.join.take() {
+            join.abort();
+        }
+    }
 }
 
 pub fn spawn_replica_sync(db: Arc<Db>, hook: Arc<E2eeSyncHook>) -> ReplicaSyncTask {
@@ -46,7 +74,7 @@ pub(crate) fn spawn_replica_sync_with_test_intervals(
     local_work_check_interval: std::time::Duration,
 ) -> ReplicaSyncTask {
     let (shutdown_tx, mut shutdown_rx) = tokio::sync::oneshot::channel::<()>();
-    super::spawn_background(async move {
+    let join = super::spawn_background(async move {
         let mut legacy_cloudsync_retired = !db.cloudsync_enabled();
         let mut waiting_for_remote = false;
         let mut active_trigger: Option<ReplicaSyncTrigger> = None;
@@ -109,9 +137,18 @@ pub(crate) fn spawn_replica_sync_with_test_intervals(
                     () = &mut requested => break,
                     () = &mut health_changed => continue,
                     () = tokio::time::sleep(local_check_step) => {
-                        if wait_started.elapsed() >= interval
-                            || (!waiting_for_remote && hook.has_local_replica_work(db.pool()).await)
-                        {
+                        let should_sync = if wait_started.elapsed() >= interval {
+                            true
+                        } else if !waiting_for_remote {
+                            tokio::select! {
+                                biased;
+                                _ = &mut shutdown_rx => return,
+                                has_work = hook.has_local_replica_work(db.pool()) => has_work,
+                            }
+                        } else {
+                            false
+                        };
+                        if should_sync {
                             break;
                         }
                     }
@@ -131,7 +168,11 @@ pub(crate) fn spawn_replica_sync_with_test_intervals(
                 active_trigger = Some(ReplicaSyncTrigger::Background);
             }
             hook.replica_sync_started();
-            let result = hook.sync_replica_transport_with_activity(db.pool()).await;
+            let result = tokio::select! {
+                biased;
+                _ = &mut shutdown_rx => return,
+                result = hook.sync_replica_transport_with_activity(db.pool()) => result,
+            };
             if !hook.replica_transport_configured() || hook.config_generation() != generation {
                 waiting_for_remote = false;
                 active_trigger = None;
@@ -155,7 +196,12 @@ pub(crate) fn spawn_replica_sync_with_test_intervals(
                     let did_transfer = active_transferred || transferred;
                     active_transferred = false;
                     if !legacy_cloudsync_retired {
-                        match anlg_db_app::retire_legacy_cloudsync_tables(&db).await {
+                        let retired = tokio::select! {
+                            biased;
+                            _ = &mut shutdown_rx => return,
+                            result = anlg_db_app::retire_legacy_cloudsync_tables(&db) => result,
+                        };
+                        match retired {
                             Ok(retired) => {
                                 if retired > 0 {
                                     tracing::info!(
@@ -211,6 +257,70 @@ pub(crate) fn spawn_replica_sync_with_test_intervals(
         }
     });
     ReplicaSyncTask {
-        _shutdown_tx: shutdown_tx,
+        shutdown_tx: Some(shutdown_tx),
+        join: Some(join),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use tokio::sync::oneshot;
+    use wiremock::{
+        Mock, MockServer, ResponseTemplate,
+        matchers::{method, path},
+    };
+
+    use super::*;
+    use crate::{E2eeWitnessClient, E2eeWitnessConfig};
+
+    #[tokio::test]
+    async fn replica_sync_stop_cancels_in_flight_sync_and_unblocks_pool_close() {
+        let db = Arc::new(anlg_db_core::Db::connect_memory_plain().await.unwrap());
+        anlg_db_app::prepare_schema(&db).await.unwrap();
+        let recovery_key = anlg_e2ee::RecoveryKey::generate().unwrap();
+        let hook = Arc::new(E2eeSyncHook::default());
+        hook.set_personal_workspace("user-a", &recovery_key)
+            .unwrap();
+
+        let server = MockServer::start().await;
+        let (in_flight_tx, in_flight_rx) = oneshot::channel::<()>();
+        let in_flight_tx = Arc::new(Mutex::new(Some(in_flight_tx)));
+        Mock::given(method("GET"))
+            .and(path("/sync/e2ee/witness/user-a"))
+            .respond_with(move |_: &wiremock::Request| {
+                if let Some(tx) = in_flight_tx.lock().unwrap().take() {
+                    let _ = tx.send(());
+                }
+                ResponseTemplate::new(200).set_delay(Duration::from_secs(60))
+            })
+            .mount(&server)
+            .await;
+
+        let witness = E2eeWitnessClient::new(
+            E2eeWitnessConfig {
+                endpoint: format!("{}/sync/e2ee/witness/user-a", server.uri()),
+                access_token: "test-token".into(),
+            },
+            "user-a",
+        )
+        .unwrap();
+        hook.set_replica_witness(witness);
+
+        let task = spawn_replica_sync(Arc::clone(&db), Arc::clone(&hook));
+        hook.request_replica_sync();
+        tokio::time::timeout(Duration::from_secs(5), in_flight_rx)
+            .await
+            .expect("replica sync should start an in-flight witness request")
+            .unwrap();
+
+        tokio::time::timeout(Duration::from_secs(1), task.stop())
+            .await
+            .expect("stop() must cancel an in-flight replica sync promptly");
+        tokio::time::timeout(Duration::from_secs(2), db.pool().close())
+            .await
+            .expect("db pool close must not hang after replica sync stop");
     }
 }

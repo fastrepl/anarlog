@@ -1,15 +1,41 @@
 import { useRouter } from "expo-router";
 import { Pressable, Text, View } from "react-native";
 
+import { useAuth } from "@/auth/context";
 import { AudioChip } from "@/components/audio-chip";
 import { RecordingSyncCard } from "@/components/recording-sync-card";
 import { RemoteAudioCard } from "@/components/remote-audio-card";
 import { Spacing, Typography } from "@/constants/theme";
-import { transcribeSession, useTranscriptionState } from "@/data/transcribe";
+import {
+  getTranscriptionSetupFailure,
+  transcribeSession,
+  useTranscriptionSetupFailure,
+  useTranscriptionState,
+  type TranscriptionSetupFailure,
+} from "@/data/transcribe";
+import { captureOperationalError } from "@/lib/error-reporting";
+import { requestAiDataSharingConsent } from "@/settings/ai-consent";
+import { languageName } from "@/settings/languages";
+import { usePreferences } from "@/settings/preferences";
 import { createStyleHook } from "@/settings/theme-provider";
 import { useProviderAccess } from "@/settings/use-provider-access";
 
 import type { useNoteAudio } from "./use-note-audio";
+
+function setupFailureAction(
+  failure: TranscriptionSetupFailure,
+  language: string,
+  hasPro: boolean,
+) {
+  switch (failure) {
+    case "on_device_assets_missing":
+      return `Apple's ${language} speech model isn't on this iPhone yet — tap to download it`;
+    case "on_device_language_unsupported":
+      return `On-device transcription doesn't support ${language} — tap to ${hasPro ? "use Anarlog Pro" : "set up your own provider"}`;
+    case "on_device_unavailable":
+      return "On-device transcription isn't available on this iPhone — tap to choose a provider";
+  }
+}
 
 export function RecordingDetails({
   sessionId,
@@ -22,13 +48,39 @@ export function RecordingDetails({
 }) {
   const styles = useStyles();
   const router = useRouter();
+  const auth = useAuth();
   const canTranscribe = useProviderAccess("stt");
   const transcription = useTranscriptionState(sessionId);
+  const setupFailure = useTranscriptionSetupFailure(sessionId);
+  const language = languageName(usePreferences().ai_language);
+
+  const handleTranscribe = async () => {
+    try {
+      const decision = await requestAiDataSharingConsent({
+        accountId: auth.session?.user.id ?? null,
+        kinds: ["stt"],
+        entryPoint: "transcription",
+        hasPro: auth.billing.isPro,
+        bypass: auth.bypass,
+      });
+      if (decision !== "allowed") return;
+    } catch (error) {
+      captureOperationalError(error, {
+        operation: "transcription_ai_consent",
+      });
+      return;
+    }
+    await transcribeSession(sessionId);
+    if (getTranscriptionSetupFailure(sessionId))
+      router.push("/settings/transcription-provider");
+  };
   return (
     <>
       {audio.data && audio.availableLocally && audio.file && (
-        <View key={`${audio.data.filename}:${audio.data.createdAt}`}>
+        <View key={`${audio.file.uri}:${audio.data.createdAt}`}>
           <AudioChip
+            sessionId={sessionId}
+            relativePath={audio.data.localRelativePath ?? audio.data.filename}
             uri={audio.file.uri}
             filename={audio.data.filename}
             sizeBytes={audio.data.sizeBytes}
@@ -42,7 +94,8 @@ export function RecordingDetails({
       {audio.data &&
         audio.availableLocally &&
         audio.data.transcriptStatus !== "complete" &&
-        hasTranscript === false &&
+        (hasTranscript === false ||
+          audio.data.transcriptStatus === "processing") &&
         (transcription === "running" ? (
           <Text style={styles.transcribeStatus}>Transcribing…</Text>
         ) : (
@@ -50,7 +103,7 @@ export function RecordingDetails({
             hitSlop={4}
             onPress={() =>
               canTranscribe
-                ? void transcribeSession(sessionId)
+                ? void handleTranscribe()
                 : router.push("/settings/transcription-provider")
             }
             style={({ pressed }) => pressed && styles.transcribePressed}
@@ -58,9 +111,15 @@ export function RecordingDetails({
             <Text style={styles.transcribeAction}>
               {!canTranscribe
                 ? "Choose transcription provider"
-                : transcription === "failed"
-                  ? "Transcription failed — tap to retry"
-                  : "Tap to transcribe"}
+                : setupFailure
+                  ? setupFailureAction(
+                      setupFailure,
+                      language,
+                      auth.billing.isPro || auth.bypass,
+                    )
+                  : transcription === "failed"
+                    ? "Transcription failed — tap to retry"
+                    : "Tap to transcribe"}
             </Text>
           </Pressable>
         ))}

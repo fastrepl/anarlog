@@ -22,6 +22,7 @@ pub mod provider;
 pub mod recovery;
 pub mod retention;
 pub mod schedule;
+pub mod speaker;
 pub mod store;
 pub mod subscription;
 #[cfg(test)]
@@ -69,7 +70,7 @@ enum Editor {
         assignment: SpeakerAssignment,
         humans: Vec<(String, String)>,
         segment_ids: Vec<String>,
-        all: Option<(i32, i32)>,
+        all_scope: SpeakerScope,
         previous_human: Option<String>,
         input: Entity<TextInput>,
         _search: Subscription,
@@ -197,8 +198,10 @@ impl MeetingPane {
                 match result {
                     Ok(snapshot) => {
                         this.transcripts = snapshot.transcripts;
-                        this.transcript
-                            .update(cx, |view, cx| view.replace(snapshot.segments, cx));
+                        this.transcript.update(cx, |view, cx| {
+                            view.set_self_identity(snapshot.self_identity);
+                            view.replace(snapshot.segments, cx);
+                        });
                         this.status = "Transcript".into();
                         this.error = None;
                     }
@@ -425,22 +428,22 @@ impl MeetingPane {
                     .iter()
                     .filter_map(|word| word.id.clone())
                     .collect();
-                let all = segment
+                let all_scope = segment
                     .key
                     .speaker_index
-                    .map(|speaker| (segment.key.channel as i32, speaker));
+                    .map(|speaker_index| SpeakerScope::All {
+                        channel: segment.key.channel as i32,
+                        speaker_index,
+                    })
+                    .unwrap_or_else(|| SpeakerScope::AllUnnumbered {
+                        key: segment.key.clone(),
+                        speaker_label: segment.speaker_label.clone(),
+                    });
                 let assignment = SpeakerAssignment {
                     transcript_id: transcript.id.clone(),
                     anchor,
                     human_id: String::new(),
-                    scope: all
-                        .map(|(channel, speaker_index)| SpeakerScope::All {
-                            channel,
-                            speaker_index,
-                        })
-                        .unwrap_or_else(|| SpeakerScope::Segment {
-                            word_ids: ids.clone(),
-                        }),
+                    scope: all_scope.clone(),
                 };
                 let input = cx.new(|cx| TextInput::new("Search or create a person…", cx));
                 let search = cx.subscribe(&input, |this, _, event, cx| {
@@ -452,7 +455,7 @@ impl MeetingPane {
                     assignment,
                     humans: Vec::new(),
                     segment_ids: ids,
-                    all,
+                    all_scope,
                     previous_human: segment.key.speaker_human_id.clone(),
                     input,
                     _search: search,
@@ -537,13 +540,16 @@ impl MeetingPane {
                     None
                 };
                 let scope = match assignment.scope {
-                    SpeakerScope::All { .. } => "all",
+                    SpeakerScope::All { .. } | SpeakerScope::AllUnnumbered { .. } => "all",
                     SpeakerScope::Segment { .. } => "segment",
                 };
                 speaker_assignment = Some((scope, segment_ids.len()));
-                let previous = matches!(assignment.scope, SpeakerScope::All { .. })
-                    .then(|| previous_human.clone())
-                    .flatten();
+                let previous = matches!(
+                    assignment.scope,
+                    SpeakerScope::All { .. } | SpeakerScope::AllUnnumbered { .. }
+                )
+                .then(|| previous_human.clone())
+                .flatten();
                 store.assign_participant(session, assignment, previous, new_name)
             }
             _ => return,
@@ -712,7 +718,6 @@ impl Render for MeetingPane {
                 Editor::Speaker {
                     assignment,
                     humans,
-                    all,
                     input,
                     ..
                 } => {
@@ -728,7 +733,8 @@ impl Render for MeetingPane {
                         selector = selector.child(
                             div()
                                 .id(SharedString::from(id.clone()))
-                                .px_2()
+                                .px_3()
+                                .rounded(crate::ui::theme::radius::FULL)
                                 .cursor_pointer()
                                 .when(assignment.human_id == *id, |view| view.bg(colors.accent))
                                 .child(name.clone())
@@ -766,39 +772,37 @@ impl Render for MeetingPane {
                             div()
                                 .id("scope")
                                 .cursor_pointer()
-                                .child(if matches!(assignment.scope, SpeakerScope::All { .. }) {
-                                    "All matching speaker occurrences"
-                                } else {
-                                    "Only this segment"
-                                })
-                                .when(all.is_some(), |view| {
-                                    view.on_click(cx.listener(|this, _, _, cx| {
-                                        if let Some(Editor::Speaker {
-                                            assignment,
-                                            segment_ids,
-                                            all,
-                                            ..
-                                        }) = &mut this.editor
-                                        {
-                                            assignment.scope = match assignment.scope {
-                                                SpeakerScope::All { .. } => SpeakerScope::Segment {
+                                .child(
+                                    if matches!(
+                                        assignment.scope,
+                                        SpeakerScope::All { .. }
+                                            | SpeakerScope::AllUnnumbered { .. }
+                                    ) {
+                                        "All matching speaker occurrences"
+                                    } else {
+                                        "Only this segment"
+                                    },
+                                )
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if let Some(Editor::Speaker {
+                                        assignment,
+                                        segment_ids,
+                                        all_scope,
+                                        ..
+                                    }) = &mut this.editor
+                                    {
+                                        assignment.scope = match assignment.scope {
+                                            SpeakerScope::All { .. }
+                                            | SpeakerScope::AllUnnumbered { .. } => {
+                                                SpeakerScope::Segment {
                                                     word_ids: segment_ids.clone(),
-                                                },
-                                                SpeakerScope::Segment { .. } => all
-                                                    .map(|(channel, speaker_index)| {
-                                                        SpeakerScope::All {
-                                                            channel,
-                                                            speaker_index,
-                                                        }
-                                                    })
-                                                    .unwrap_or_else(|| SpeakerScope::Segment {
-                                                        word_ids: segment_ids.clone(),
-                                                    }),
-                                            };
-                                        }
-                                        cx.notify();
-                                    }))
-                                }),
+                                                }
+                                            }
+                                            SpeakerScope::Segment { .. } => all_scope.clone(),
+                                        };
+                                    }
+                                    cx.notify();
+                                })),
                         )
                 }
             };

@@ -22,25 +22,26 @@ struct LegacyRun {
     channels: HashSet<i32>,
 }
 
-// Providers like Soniqo batch emit per-channel text without real word
-// alignment: every word gets a synthetic timestamp, so naive chronological
-// interleaving alternates channels every few words. Words that carry
-// `synthetic_timing` are instead grouped into per-channel blocks per chunk
-// (or per legacy run when chunk starts are absent) for display only.
-pub(crate) fn render_segments(
-    mut request: RenderTranscriptRequest,
-) -> Vec<RenderedTranscriptSegment> {
-    if !request.transcripts.iter().any(|transcript| {
+struct SyntheticSortIndex {
+    source_by_id: HashMap<String, Source>,
+    legacy_runs: Vec<LegacyRun>,
+    needs_synthetic_sort: bool,
+}
+
+fn has_synthetic_timing(transcripts: &[RenderTranscriptInput]) -> bool {
+    transcripts.iter().any(|transcript| {
         transcript
             .words
             .iter()
             .any(|word| word.synthetic_timing.is_some())
-    }) {
-        return render_transcript_segments_ungrouped(request);
-    }
+    })
+}
 
+fn build_synthetic_sort_index(
+    raw_transcripts: Vec<RenderTranscriptInput>,
+) -> (Vec<RenderTranscriptInput>, SyntheticSortIndex) {
     let mut transcripts = Vec::new();
-    for transcript in request.transcripts {
+    for transcript in raw_transcripts {
         transcripts.extend(split_synthetic_transcript(transcript));
     }
 
@@ -93,35 +94,83 @@ pub(crate) fn render_segments(
             );
         }
     }
+    let needs_synthetic_sort = legacy_runs.iter().any(|run| run.channels.len() > 1)
+        || (channels.len() > 1 && has_complete_synthetic_chunk);
+    (
+        transcripts,
+        SyntheticSortIndex {
+            source_by_id,
+            legacy_runs,
+            needs_synthetic_sort,
+        },
+    )
+}
+
+fn apply_synthetic_sort(index: &SyntheticSortIndex, segments: &mut [RenderedTranscriptSegment]) {
+    if !index.needs_synthetic_sort {
+        return;
+    }
+    segments.sort_by(|left, right| {
+        let left_key = sort_key(left, &index.source_by_id, &index.legacy_runs);
+        let right_key = sort_key(right, &index.source_by_id, &index.legacy_runs);
+        left_key
+            .0
+            .total_cmp(&right_key.0)
+            .then_with(|| left_key.1.cmp(&right_key.1))
+            .then_with(|| {
+                if left_key.1 == 0 && right_key.1 == 0 {
+                    left_key
+                        .2
+                        .cmp(&right_key.2)
+                        .then_with(|| left_key.3.cmp(&right_key.3))
+                        .then_with(|| left_key.4.cmp(&right_key.4))
+                } else if left_key.1 == 1 && right_key.1 == 1 {
+                    left_key.3.cmp(&right_key.3)
+                } else {
+                    std::cmp::Ordering::Equal
+                }
+            })
+            .then_with(|| left.start_ms.cmp(&right.start_ms))
+    });
+}
+
+// Providers like Soniqo batch emit per-channel text without real word
+// alignment: every word gets a synthetic timestamp, so naive chronological
+// interleaving alternates channels every few words. Words that carry
+// `synthetic_timing` are instead grouped into per-channel blocks per chunk
+// (or per legacy run when chunk starts are absent) for display only.
+pub(crate) fn render_segments(
+    mut request: RenderTranscriptRequest,
+) -> Vec<RenderedTranscriptSegment> {
+    if !has_synthetic_timing(&request.transcripts) {
+        return render_transcript_segments_ungrouped(request);
+    }
+
+    let (transcripts, index) = build_synthetic_sort_index(std::mem::take(&mut request.transcripts));
     request.transcripts = transcripts;
     let mut segments = render_transcript_segments_ungrouped(request);
-    if legacy_runs.iter().any(|run| run.channels.len() > 1)
-        || (channels.len() > 1 && has_complete_synthetic_chunk)
-    {
-        segments.sort_by(|left, right| {
-            let left_key = sort_key(left, &source_by_id, &legacy_runs);
-            let right_key = sort_key(right, &source_by_id, &legacy_runs);
-            left_key
-                .0
-                .total_cmp(&right_key.0)
-                .then_with(|| left_key.1.cmp(&right_key.1))
-                .then_with(|| {
-                    if left_key.1 == 0 && right_key.1 == 0 {
-                        left_key
-                            .2
-                            .cmp(&right_key.2)
-                            .then_with(|| left_key.3.cmp(&right_key.3))
-                            .then_with(|| left_key.4.cmp(&right_key.4))
-                    } else if left_key.1 == 1 && right_key.1 == 1 {
-                        left_key.3.cmp(&right_key.3)
-                    } else {
-                        std::cmp::Ordering::Equal
-                    }
-                })
-                .then_with(|| left.start_ms.cmp(&right.start_ms))
-        });
-    }
+    apply_synthetic_sort(&index, &mut segments);
     segments
+}
+
+/// Orders rendered segments across multiple transcripts using the same chronological and
+/// synthetic-timing grouping rules as `render_transcript_segments`.
+pub fn sort_rendered_transcript_segments(
+    transcripts: &[RenderTranscriptInput],
+    segments: &mut [RenderedTranscriptSegment],
+) {
+    segments.sort_by_key(|segment| {
+        segment
+            .words
+            .first()
+            .map(|word| word.start_ms)
+            .unwrap_or(segment.start_ms)
+    });
+    if !has_synthetic_timing(transcripts) {
+        return;
+    }
+    let (_, index) = build_synthetic_sort_index(transcripts.to_vec());
+    apply_synthetic_sort(&index, segments);
 }
 
 pub fn synthetic_timing_from_metadata(metadata: Option<&Value>) -> Option<SyntheticTiming> {

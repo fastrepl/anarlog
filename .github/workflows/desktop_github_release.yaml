@@ -1,0 +1,359 @@
+# Attaches the verified GPUI installers and their SHA-256 sidecars to the stable
+# desktop_v<version> GitHub Release under the legacy asset names that the
+# Homebrew cask, the APT pool redirect, and the AUR PKGBUILD download.
+# desktop_publish.yaml calls it after CrabNebula publication; dispatch it from
+# main to backfill an already-published version.
+name: Desktop GitHub Release
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: "Published stable desktop version (e.g., 2.0.7)"
+        required: true
+        type: string
+      candidate_sha:
+        description: "Exact 40-character commit tagged desktop_v<version>"
+        required: true
+        type: string
+      dry_run_id:
+        description: "Successful desktop_cd.yaml (channel=stable) run that built the candidate"
+        required: true
+        type: string
+      include_linux:
+        description: "Attach the Linux AppImage and deb installers"
+        type: boolean
+        default: true
+      include_windows:
+        description: "Attach the Windows installer"
+        type: boolean
+        default: true
+    secrets:
+      CN_API_KEY:
+        required: true
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Published stable desktop version (e.g., 2.0.7)"
+        required: true
+        type: string
+      candidate_sha:
+        description: "Exact 40-character commit tagged desktop_v<version>"
+        required: true
+        type: string
+      dry_run_id:
+        description: "Successful desktop_cd.yaml (channel=stable) run that built the candidate"
+        required: true
+        type: string
+      include_linux:
+        description: "Attach the Linux AppImage and deb installers"
+        type: boolean
+        default: true
+      include_windows:
+        description: "Attach the Windows installer"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      version: ${{ steps.inputs.outputs.version }}
+      candidate_sha: ${{ steps.inputs.outputs.candidate_sha }}
+      dry_run_id: ${{ steps.inputs.outputs.dry_run_id }}
+      updater_pubkey: ${{ steps.candidate.outputs.updater_pubkey }}
+    steps:
+      - id: inputs
+        env:
+          EXECUTION_REF: ${{ github.ref }}
+          INPUT_CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+          INPUT_DRY_RUN_ID: ${{ inputs.dry_run_id }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [[ "$EXECUTION_REF" != "refs/heads/main" ]]; then
+            echo "::error::GitHub release publication requires refs/heads/main, got $EXECUTION_REF"
+            exit 1
+          fi
+          if [[ ! "$INPUT_VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::Version must be a canonical semantic version such as 2.0.7"
+            exit 1
+          fi
+          if [[ ! "$INPUT_CANDIDATE_SHA" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            echo "::error::Candidate SHA must be a full 40-character commit SHA"
+            exit 1
+          fi
+          if [[ ! "$INPUT_DRY_RUN_ID" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::Dry-run workflow ID must be a positive integer"
+            exit 1
+          fi
+
+          echo "version=$INPUT_VERSION" >> "$GITHUB_OUTPUT"
+          echo "candidate_sha=${INPUT_CANDIDATE_SHA,,}" >> "$GITHUB_OUTPUT"
+          echo "dry_run_id=$INPUT_DRY_RUN_ID" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.inputs.outputs.candidate_sha }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - id: candidate
+        env:
+          CANDIDATE_SHA: ${{ steps.inputs.outputs.candidate_sha }}
+          VERSION: ${{ steps.inputs.outputs.version }}
+        run: |
+          TAG="desktop_v$VERSION"
+          CHECKED_OUT=$(git rev-parse HEAD)
+          TAG_TARGET=$(git rev-parse -q --verify "refs/tags/$TAG^{commit}" || true)
+          if [[ "$CHECKED_OUT" != "$CANDIDATE_SHA" ]]; then
+            echo "::error::Checked out $CHECKED_OUT instead of candidate $CANDIDATE_SHA"
+            exit 1
+          fi
+          if [[ "$TAG_TARGET" != "$CANDIDATE_SHA" ]]; then
+            echo "::error::Tag $TAG points to '$TAG_TARGET' instead of candidate $CANDIDATE_SHA"
+            exit 1
+          fi
+          if [[ ! -f "packages/changelog/content/desktop/$VERSION.md" ]]; then
+            echo "::error::Missing changelog for $VERSION at candidate $CANDIDATE_SHA"
+            exit 1
+          fi
+
+          PUBKEY=$(jq -er '.updater.pubkey' apps/desktop-gpui/packaging/config/desktop.conf.json)
+          echo "updater_pubkey=$PUBKEY" >> "$GITHUB_OUTPUT"
+      - env:
+          EXPECTED_SHA: ${{ steps.inputs.outputs.candidate_sha }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ steps.inputs.outputs.dry_run_id }}
+        run: |
+          RUN=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID")
+          if ! echo "$RUN" | jq -e \
+            --arg repo "$GITHUB_REPOSITORY" \
+            --arg sha "$EXPECTED_SHA" \
+            --arg workflow ".github/workflows/desktop_cd.yaml" \
+            --argjson run_id "$RUN_ID" \
+            '
+              .id == $run_id
+              and .status == "completed"
+              and .conclusion == "success"
+              and .run_attempt == 1
+              and .event == "workflow_dispatch"
+              and (.head_sha | ascii_downcase) == $sha
+              and .repository.full_name == $repo
+              and .head_repository.full_name == $repo
+              and (.path | split("@")[0]) == $workflow
+            ' > /dev/null; then
+            echo "::error::Run $RUN_ID is not an unrerun, successful desktop CD run for candidate $EXPECTED_SHA"
+            exit 1
+          fi
+
+  github-release:
+    needs: validate
+    runs-on: ubuntu-latest
+    concurrency:
+      group: desktop-github-release
+      cancel-in-progress: false
+      queue: max
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - env:
+          CANDIDATE_SHA: ${{ needs.validate.outputs.candidate_sha }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ needs.validate.outputs.dry_run_id }}
+          UPDATER_PUBKEY: ${{ needs.validate.outputs.updater_pubkey }}
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          gh run download "$RUN_ID" \
+            --repo "$GITHUB_REPOSITORY" \
+            --name "desktop-gpui-provenance-stable-$VERSION-$CANDIDATE_SHA" \
+            --dir "$RUNNER_TEMP/gpui-provenance"
+          jq -n --arg pubkey "$UPDATER_PUBKEY" '{updater: {pubkey: $pubkey}}' \
+            > "$RUNNER_TEMP/desktop.conf.json"
+      - id: cn-install
+        uses: $/.github/actions/cn_install
+      - env:
+          CN_API_KEY: ${{ secrets.CN_API_KEY }}
+          CN_CLI: ${{ steps.cn-install.outputs.path }}
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          "$CN_CLI" release show fastrepl/anarlog "$VERSION" --channel stable \
+            > "$RUNNER_TEMP/crabnebula-release.json"
+      - uses: $/.github/actions/cn_download
+        with:
+          app: fastrepl/anarlog
+          version: ${{ needs.validate.outputs.version }}
+          channel: stable
+          platform: dmg-aarch64
+          output: anarlog-macos-aarch64.dmg
+          key: ${{ secrets.CN_API_KEY }}
+      - uses: $/.github/actions/cn_download
+        with:
+          app: fastrepl/anarlog
+          version: ${{ needs.validate.outputs.version }}
+          channel: stable
+          platform: dmg-x86_64
+          output: anarlog-macos-x86_64.dmg
+          key: ${{ secrets.CN_API_KEY }}
+      - if: ${{ inputs.include_linux }}
+        uses: $/.github/actions/cn_download
+        with:
+          app: fastrepl/anarlog
+          version: ${{ needs.validate.outputs.version }}
+          channel: stable
+          platform: appimage-x86_64
+          output: anarlog-linux-x86_64.AppImage
+          key: ${{ secrets.CN_API_KEY }}
+      - if: ${{ inputs.include_linux }}
+        uses: $/.github/actions/cn_download
+        with:
+          app: fastrepl/anarlog
+          version: ${{ needs.validate.outputs.version }}
+          channel: stable
+          platform: debian-x86_64
+          output: anarlog-linux-x86_64.deb
+          key: ${{ secrets.CN_API_KEY }}
+      - if: ${{ inputs.include_linux }}
+        uses: $/.github/actions/cn_download
+        with:
+          app: fastrepl/anarlog
+          version: ${{ needs.validate.outputs.version }}
+          channel: stable
+          platform: appimage-aarch64
+          output: anarlog-linux-aarch64.AppImage
+          key: ${{ secrets.CN_API_KEY }}
+      - if: ${{ inputs.include_linux }}
+        uses: $/.github/actions/cn_download
+        with:
+          app: fastrepl/anarlog
+          version: ${{ needs.validate.outputs.version }}
+          channel: stable
+          platform: debian-aarch64
+          output: anarlog-linux-aarch64.deb
+          key: ${{ secrets.CN_API_KEY }}
+      - if: ${{ inputs.include_windows }}
+        uses: $/.github/actions/cn_download
+        with:
+          app: fastrepl/anarlog
+          version: ${{ needs.validate.outputs.version }}
+          channel: stable
+          platform: nsis-x86_64
+          output: anarlog-windows-x86_64-setup.exe
+          key: ${{ secrets.CN_API_KEY }}
+      - env:
+          CANDIDATE_SHA: ${{ needs.validate.outputs.candidate_sha }}
+          INCLUDE_LINUX: ${{ inputs.include_linux }}
+          INCLUDE_WINDOWS: ${{ inputs.include_windows }}
+          RUN_ID: ${{ needs.validate.outputs.dry_run_id }}
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          node scripts/desktop-release-provenance.mjs verify-gpui-github-assets \
+            --manifest "$RUNNER_TEMP/gpui-provenance/manifest.json" \
+            --release "$RUNNER_TEMP/crabnebula-release.json" \
+            --asset-dir "$GITHUB_WORKSPACE" \
+            --version "$VERSION" \
+            --candidate-sha "$CANDIDATE_SHA" \
+            --run-id "$RUN_ID" \
+            --desktop-config "$RUNNER_TEMP/desktop.conf.json" \
+            --include-linux "$INCLUDE_LINUX" \
+            --include-windows "$INCLUDE_WINDOWS"
+      - id: checksums
+        uses: $/.github/actions/generate_checksums
+        with:
+          files: |
+            anarlog-macos-aarch64.dmg
+            anarlog-macos-x86_64.dmg
+            ${{ inputs.include_linux && 'anarlog-linux-x86_64.AppImage' || '' }}
+            ${{ inputs.include_linux && 'anarlog-linux-x86_64.deb' || '' }}
+            ${{ inputs.include_linux && 'anarlog-linux-aarch64.AppImage' || '' }}
+            ${{ inputs.include_linux && 'anarlog-linux-aarch64.deb' || '' }}
+            ${{ inputs.include_windows && 'anarlog-windows-x86_64-setup.exe' || '' }}
+      - id: publish
+        env:
+          CHECKSUM_FILES: ${{ steps.checksums.outputs.checksum_files }}
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INCLUDE_LINUX: ${{ inputs.include_linux }}
+          INCLUDE_WINDOWS: ${{ inputs.include_windows }}
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+
+          TAG="desktop_v$VERSION"
+          BODY="See release notes: https://anarlog.so/changelog/desktop/$VERSION/"
+          files=(anarlog-macos-aarch64.dmg anarlog-macos-x86_64.dmg)
+          if [[ "$INCLUDE_LINUX" == "true" ]]; then
+            files+=(
+              anarlog-linux-x86_64.AppImage
+              anarlog-linux-x86_64.deb
+              anarlog-linux-aarch64.AppImage
+              anarlog-linux-aarch64.deb
+            )
+          fi
+          if [[ "$INCLUDE_WINDOWS" == "true" ]]; then
+            files+=(anarlog-windows-x86_64-setup.exe)
+          fi
+          IFS=, read -r -a checksum_files <<< "$CHECKSUM_FILES"
+          files+=("${checksum_files[@]}")
+
+          # A backfill must never take Latest from a newer stable desktop release.
+          RELEASE_TAGS=$(
+            gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
+              --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name'
+          )
+          HIGHEST=$(
+            printf '%s\n' "$RELEASE_TAGS" "$TAG" \
+              | sed -nE 's/^desktop_v((0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))$/\1/p' \
+              | sort -V | tail -n 1
+          )
+          LATEST="false"
+          if [[ "$HIGHEST" == "$VERSION" ]]; then
+            LATEST="true"
+          fi
+
+          if RELEASE=$(gh release view "$TAG" --json assets,body 2> "$RUNNER_TEMP/release-view.err"); then
+            # Replacing an asset deletes it first, so leave byte-identical ones in place.
+            uploads=()
+            for file in "${files[@]}"; do
+              digest="sha256:$(sha256sum "$file" | cut -d ' ' -f 1)"
+              if ! jq -e --arg name "$file" --arg digest "$digest" \
+                'any((.assets // [])[]; .name == $name and .digest == $digest)' \
+                <<< "$RELEASE" > /dev/null; then
+                uploads+=("$file")
+              fi
+            done
+            if [[ ${#uploads[@]} -gt 0 ]]; then
+              gh release upload "$TAG" "${uploads[@]}" --clobber
+            fi
+            edit_args=(--draft=false --latest="$LATEST")
+            if [[ -z "$(jq -r '.body // ""' <<< "$RELEASE" | tr -d '[:space:]')" ]]; then
+              edit_args+=(--notes "$BODY")
+            fi
+            gh release edit "$TAG" "${edit_args[@]}"
+          elif grep -qi "release not found" "$RUNNER_TEMP/release-view.err"; then
+            gh release create "$TAG" "${files[@]}" \
+              --verify-tag \
+              --title "$TAG" \
+              --notes "$BODY" \
+              --latest="$LATEST"
+          else
+            cat "$RUNNER_TEMP/release-view.err" >&2
+            echo "::error::Failed to inspect GitHub release $TAG"
+            exit 1
+          fi
+
+          {
+            echo "## GitHub Release"
+            echo "- Tag: \`$TAG\`"
+            echo "- Marked Latest: \`$LATEST\` (highest stable desktop release: \`$HIGHEST\`)"
+            echo "- Assets:"
+            printf -- '  - `%s`\n' "${files[@]}"
+          } >> "$GITHUB_STEP_SUMMARY"

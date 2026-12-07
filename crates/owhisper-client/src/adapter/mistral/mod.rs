@@ -63,14 +63,12 @@ impl MistralAdapter {
 
     pub(crate) fn build_ws_url_from_base(api_base: &str) -> (url::Url, Vec<(String, String)>) {
         super::build_ws_url_from_base_with(Provider::Mistral, api_base, |parsed| {
-            let host = parsed
-                .host_str()
-                .unwrap_or(Provider::Mistral.default_ws_host());
-            let mut url: url::Url = format!("wss://{}{}", host, Provider::Mistral.ws_path())
-                .parse()
-                .expect("invalid_ws_url");
-            super::set_scheme_from_host(&mut url);
-            url
+            super::build_url_with_scheme(
+                parsed,
+                Provider::Mistral.default_ws_host(),
+                Provider::Mistral.ws_path(),
+                true,
+            )
         })
     }
 }

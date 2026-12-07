@@ -21,7 +21,7 @@ use tokio::sync::{Mutex, mpsc};
 use yrs::sync::{Message, SyncMessage};
 use yrs::updates::decoder::Decode;
 use yrs::updates::encoder::Encode;
-use yrs::{Doc, ReadTxn, StateVector, Transact, Update};
+use yrs::{ClientID, Doc, ReadTxn, StateVector, Transact, Update};
 
 use crate::error::{Result, SyncError};
 use crate::state::AppState;
@@ -36,6 +36,7 @@ const LIVE_UPDATE_PAGE: i64 = 256;
 const COMPACT_AFTER_UPDATES: u32 = 200;
 const TICKET_DOMAIN: &[u8] = b"anarlog-live-ticket-v1:";
 const MAX_LIVE_RPC_RESPONSE_BYTES: usize = MAX_LIVE_STATE_BYTES + 256 * 1024;
+const MAX_CONTROL_FRAME_BYTES: usize = 4096;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -302,6 +303,66 @@ struct CompactRow {
     compacted_through_seq: i64,
 }
 
+#[derive(Deserialize)]
+struct CompactedSeqRow {
+    compacted_through_seq: i64,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum CompactionProbe {
+    Known(Option<i64>),
+    MetadataUnavailable,
+}
+
+async fn read_document(state: &AppState, share_id: &str) -> Result<ReadDocumentRow> {
+    let mut rows: Vec<ReadDocumentRow> = rpc(
+        state,
+        "read_session_share_live_document",
+        &ReadDocumentRequest {
+            p_share_id: share_id,
+        },
+    )
+    .await?;
+    rows.pop().ok_or(SyncError::SnapshotServiceUnavailable)
+}
+
+async fn read_compacted_through_seq(state: &AppState, share_id: &str) -> Result<CompactionProbe> {
+    let response = state
+        .client
+        .get(format!(
+            "{}/rest/v1/session_share_live_documents",
+            state.config.supabase_url
+        ))
+        .header("apikey", &state.config.supabase_service_role_key)
+        .bearer_auth(&state.config.supabase_service_role_key)
+        .query(&[
+            ("select", "compacted_through_seq".to_string()),
+            ("share_id", format!("eq.{share_id}")),
+        ])
+        .timeout(LIVE_RPC_TIMEOUT)
+        .send()
+        .await
+        .map_err(|error| {
+            tracing::warn!(%error, "live document compaction metadata request failed");
+            SyncError::SnapshotServiceUnavailable
+        })?;
+    let status = response.status();
+    if status == reqwest::StatusCode::NOT_FOUND {
+        return Ok(CompactionProbe::MetadataUnavailable);
+    }
+    if !status.is_success() {
+        tracing::warn!(%status, "live document compaction metadata request was rejected");
+        return Err(SyncError::SnapshotServiceUnavailable);
+    }
+    let rows: Vec<CompactedSeqRow> = response.json().await.map_err(|error| {
+        tracing::warn!(%error, "live document compaction metadata response was invalid");
+        SyncError::SnapshotServiceUnavailable
+    })?;
+    Ok(CompactionProbe::Known(
+        rows.first().map(|row| row.compacted_through_seq),
+    ))
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum AppendOutcome {
     Appended(i64),
@@ -351,20 +412,356 @@ pub(crate) const PEER_OUTBOUND_CAPACITY: usize = 256;
 
 pub(crate) type PeerSender = mpsc::Sender<Outbound>;
 
-struct LiveDocInner {
-    doc: Doc,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EntryLifecycle {
+    Active,
+    Unloaded,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PollerState {
+    Stopped,
+    Running,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CompactionState {
+    Idle,
+    Compacting {
+        through_seq: i64,
+        snapshot_updates: u32,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SeededState {
     polled_through: i64,
+    compacted_through: i64,
     updates_since_compaction: u32,
-    peers: HashMap<PeerId, PeerSender>,
+    compaction: CompactionState,
+}
+
+/// Explicit persistence state synchronized with persisted rows in Supabase.
+/// Keeping cursor state on `Unseeded` lets notes with only legacy vacuous
+/// rows still request snapshot seeding (`seedRequired: true`) without
+/// re-polling already-seen vacuous sequences or losing monotonic cursors.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SeedState {
+    Unseeded {
+        polled_through: i64,
+        compacted_through: i64,
+        updates_since_compaction: u32,
+    },
+    Seeded(SeededState),
+}
+
+impl SeedState {
+    fn is_unseeded(&self) -> bool {
+        matches!(self, Self::Unseeded { .. })
+    }
+
+    fn polled_through(&self) -> i64 {
+        match self {
+            Self::Unseeded { polled_through, .. } => *polled_through,
+            Self::Seeded(seeded) => seeded.polled_through,
+        }
+    }
+
+    fn record_local_append(&mut self, seq: i64) {
+        match *self {
+            Self::Unseeded {
+                polled_through,
+                compacted_through,
+                updates_since_compaction,
+            } => {
+                // Only advance the poll cursor when our append is strictly
+                // contiguous with what we have already observed.
+                let (next_polled, next_updates) = if seq == polled_through + 1 {
+                    (seq, updates_since_compaction.saturating_add(1))
+                } else {
+                    (polled_through, updates_since_compaction)
+                };
+                *self = Self::Seeded(SeededState {
+                    polled_through: next_polled,
+                    compacted_through,
+                    updates_since_compaction: next_updates,
+                    compaction: CompactionState::Idle,
+                });
+            }
+            Self::Seeded(ref mut seeded) => {
+                // Only advance the poll cursor when our append is strictly
+                // contiguous; otherwise keep polling from `polled_through` so
+                // updates from other instances are never skipped.
+                if seq == seeded.polled_through + 1 {
+                    seeded.polled_through = seq;
+                    seeded.updates_since_compaction =
+                        seeded.updates_since_compaction.saturating_add(1);
+                }
+            }
+        }
+    }
+
+    fn record_polled_update(&mut self, seq: i64, doc_seeded: bool) {
+        match self {
+            Self::Unseeded {
+                polled_through,
+                compacted_through,
+                updates_since_compaction,
+            } => {
+                if seq <= *polled_through {
+                    return;
+                }
+                let next_updates = updates_since_compaction.saturating_add(1);
+                if doc_seeded {
+                    *self = Self::Seeded(SeededState {
+                        polled_through: seq,
+                        compacted_through: *compacted_through,
+                        updates_since_compaction: next_updates,
+                        compaction: CompactionState::Idle,
+                    });
+                } else {
+                    *polled_through = seq;
+                    *updates_since_compaction = next_updates;
+                }
+            }
+            Self::Seeded(seeded) => {
+                if seq <= seeded.polled_through {
+                    return;
+                }
+                seeded.polled_through = seq;
+                seeded.updates_since_compaction = seeded.updates_since_compaction.saturating_add(1);
+            }
+        }
+    }
+
+    fn record_remote_compaction_metadata(&mut self, remote_compacted_through: i64) {
+        match self {
+            Self::Unseeded {
+                polled_through,
+                compacted_through,
+                updates_since_compaction,
+            } => {
+                if remote_compacted_through > *compacted_through {
+                    *compacted_through = remote_compacted_through;
+                    let tail_bound =
+                        u32::try_from(polled_through.saturating_sub(*compacted_through))
+                            .unwrap_or(u32::MAX);
+                    *updates_since_compaction = (*updates_since_compaction).min(tail_bound);
+                }
+            }
+            Self::Seeded(seeded) => {
+                if remote_compacted_through > seeded.compacted_through {
+                    seeded.compacted_through = remote_compacted_through;
+                    if matches!(seeded.compaction, CompactionState::Idle) {
+                        let tail_bound = u32::try_from(
+                            seeded
+                                .polled_through
+                                .saturating_sub(seeded.compacted_through),
+                        )
+                        .unwrap_or(u32::MAX);
+                        seeded.updates_since_compaction =
+                            seeded.updates_since_compaction.min(tail_bound);
+                    }
+                }
+            }
+        }
+    }
+
+    fn record_compacted_sync(
+        &mut self,
+        remote_compacted_through: i64,
+        max_seq: i64,
+        newly_applied_updates: u32,
+        uncompacted_tail_count: u32,
+        doc_seeded: bool,
+    ) {
+        let new_polled = self
+            .polled_through()
+            .max(remote_compacted_through)
+            .max(max_seq);
+        match self {
+            Self::Unseeded {
+                polled_through,
+                compacted_through,
+                updates_since_compaction,
+            } => {
+                let prev_compacted = *compacted_through;
+                let next_compacted = prev_compacted.max(remote_compacted_through);
+                let next_updates = if remote_compacted_through > prev_compacted {
+                    uncompacted_tail_count
+                } else {
+                    updates_since_compaction.saturating_add(newly_applied_updates)
+                };
+                if doc_seeded {
+                    *self = Self::Seeded(SeededState {
+                        polled_through: new_polled,
+                        compacted_through: next_compacted,
+                        updates_since_compaction: next_updates,
+                        compaction: CompactionState::Idle,
+                    });
+                } else {
+                    *polled_through = new_polled;
+                    *compacted_through = next_compacted;
+                    *updates_since_compaction = next_updates;
+                }
+            }
+            Self::Seeded(seeded) => {
+                let prev_compacted = seeded.compacted_through;
+                seeded.polled_through = new_polled;
+                if remote_compacted_through > prev_compacted {
+                    seeded.compacted_through = remote_compacted_through;
+                    if matches!(seeded.compaction, CompactionState::Idle) {
+                        seeded.updates_since_compaction = uncompacted_tail_count;
+                    }
+                } else {
+                    seeded.updates_since_compaction = seeded
+                        .updates_since_compaction
+                        .saturating_add(newly_applied_updates);
+                }
+            }
+        }
+    }
+
+    fn begin_compaction(&mut self) -> Option<i64> {
+        let Self::Seeded(seeded) = self else {
+            return None;
+        };
+        if seeded.compaction != CompactionState::Idle
+            || seeded.updates_since_compaction < COMPACT_AFTER_UPDATES
+            || seeded.polled_through <= seeded.compacted_through
+            || seeded.polled_through == 0
+        {
+            return None;
+        }
+        let through_seq = seeded.polled_through;
+        let snapshot_updates = seeded.updates_since_compaction;
+        seeded.compaction = CompactionState::Compacting {
+            through_seq,
+            snapshot_updates,
+        };
+        Some(through_seq)
+    }
+
+    fn finish_compaction(&mut self, remote_compacted_through: Option<i64>) {
+        let Self::Seeded(seeded) = self else {
+            return;
+        };
+        let CompactionState::Compacting {
+            through_seq,
+            snapshot_updates,
+        } = std::mem::replace(&mut seeded.compaction, CompactionState::Idle)
+        else {
+            return;
+        };
+        let Some(remote) = remote_compacted_through else {
+            return;
+        };
+        seeded.compacted_through = seeded.compacted_through.max(remote);
+        if remote >= through_seq {
+            let remaining = seeded
+                .updates_since_compaction
+                .saturating_sub(snapshot_updates);
+            if remote > through_seq {
+                let tail_bound = u32::try_from(
+                    seeded
+                        .polled_through
+                        .saturating_sub(seeded.compacted_through),
+                )
+                .unwrap_or(u32::MAX);
+                seeded.updates_since_compaction = remaining.min(tail_bound);
+            } else {
+                seeded.updates_since_compaction = remaining;
+            }
+        }
+    }
+}
+
+fn update_carries_changes(decoded: &Update, current_sv: &StateVector, unseeded: bool) -> bool {
+    if decoded.is_empty() {
+        return false;
+    }
+    let has_new_insertions = decoded.insertions(true).iter().any(|(client_id, ranges)| {
+        let known = current_sv.get(client_id);
+        ranges.iter().any(|range| range.end > known)
+    });
+    if has_new_insertions {
+        return true;
+    }
+    // Delete-only updates are valid edits against seeded content (e.g. Backspace),
+    // but cannot seed an unseeded document that has no items to delete.
+    !unseeded && !decoded.delete_set().is_empty()
+}
+
+fn new_insertion_clients(decoded: &Update, current_sv: &StateVector) -> Vec<ClientID> {
+    decoded
+        .insertions(true)
+        .iter()
+        .filter_map(|(client_id, ranges)| {
+            let known = current_sv.get(client_id);
+            ranges
+                .iter()
+                .any(|range| range.end > known)
+                .then_some(*client_id)
+        })
+        .collect()
+}
+
+fn update_is_from_rejected_seed(decoded: &Update, rejected_clients: &[ClientID]) -> bool {
+    let insertions = decoded.insertions(true);
+    if insertions
+        .iter()
+        .any(|(client_id, _)| rejected_clients.contains(client_id))
+    {
+        return true;
+    }
+    insertions.is_empty()
+        && !decoded.delete_set().is_empty()
+        && decoded
+            .delete_set()
+            .iter()
+            .all(|(client_id, _)| rejected_clients.contains(client_id))
+}
+
+fn reset_frames(doc: &Doc) -> Vec<Outbound> {
+    let txn = doc.transact();
+    vec![
+        Outbound::Control(control_frame(&ControlMessage::Reset)),
+        Outbound::Binary(encode_frame(&Message::Sync(SyncMessage::SyncStep2(
+            txn.encode_state_as_update_v1(&StateVector::default()),
+        )))),
+    ]
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum PeerSeedState {
+    /// Relay sent `seedRequired: true` to this peer; its first non-vacuous
+    /// update must either win the conditional append against an unseeded
+    /// document or reset the peer to the winner's state.
+    AwaitingSeed,
+    /// This peer's seed attempt lost the race and the relay sent `Reset`;
+    /// ignore trailing in-flight frames (such as the handshake `SyncStep2`
+    /// echoing the rejected seed) from the discarded Yjs client(s) until the
+    /// peer edits from a fresh post-reset document.
+    ResetSent { rejected_clients: Vec<ClientID> },
+    /// Peer is synchronized with the seeded document.
+    Synced,
+}
+
+struct PeerState {
+    sender: PeerSender,
+    seed_state: PeerSeedState,
+}
+
+struct LiveDocInner {
+    lifecycle: EntryLifecycle,
+    poller: PollerState,
+    seed_state: SeedState,
+    doc: Doc,
+    peers: HashMap<PeerId, PeerState>,
     next_peer: PeerId,
-    poller_running: bool,
 }
 
 impl LiveDocInner {
-    fn is_empty(&self) -> bool {
-        self.doc.transact().state_vector().is_empty()
-    }
-
     fn apply(&mut self, update: &[u8]) -> Result<bool> {
         let update = Update::decode_v1(update)
             .map_err(|_| SyncError::BadRequest("Live document update is invalid".to_string()))?;
@@ -378,13 +775,56 @@ impl LiveDocInner {
     }
 
     fn broadcast(&mut self, from: Option<PeerId>, frame: &[u8]) {
-        self.peers.retain(|peer_id, sender| {
+        self.peers.retain(|peer_id, peer| {
             if Some(*peer_id) == from {
                 return true;
             }
-            sender.try_send(Outbound::Binary(frame.to_vec())).is_ok()
+            peer.sender
+                .try_send(Outbound::Binary(frame.to_vec()))
+                .is_ok()
         });
     }
+
+    /// Atomically queues `frames` for `peer_id` while holding `LiveDocInner`.
+    /// Returns `false` and removes the peer if it is gone or its bounded queue
+    /// cannot accept every frame.
+    fn enqueue_to_peer(&mut self, peer_id: PeerId, frames: Vec<Outbound>) -> bool {
+        if frames.is_empty() {
+            return true;
+        }
+        let delivered = self
+            .peers
+            .get(&peer_id)
+            .and_then(|peer| peer.sender.try_reserve_many(frames.len()).ok())
+            .is_some_and(|permits| {
+                for (permit, frame) in permits.zip(frames) {
+                    permit.send(frame);
+                }
+                true
+            });
+        if !delivered {
+            // A peer that cannot take a direct reply (stalled or gone) is
+            // dropped rather than left with a partial protocol exchange.
+            self.peers.remove(&peer_id);
+        }
+        delivered
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FrameOutcome {
+    Continue,
+    Disconnect,
+}
+
+enum AttachOutcome {
+    Attached {
+        peer_id: PeerId,
+        frames: Vec<Vec<u8>>,
+        seed_required: bool,
+        start_poller: bool,
+    },
+    Unloaded(PeerSender),
 }
 
 pub(crate) struct LiveDoc {
@@ -393,27 +833,58 @@ pub(crate) struct LiveDoc {
 }
 
 impl LiveDoc {
-    pub(crate) async fn send_to(
+    async fn try_attach_peer(
         &self,
-        peer_id: PeerId,
-        frame: Outbound,
-    ) -> std::result::Result<(), ()> {
+        capability: LiveCapability,
+        sender: PeerSender,
+    ) -> AttachOutcome {
         let mut inner = self.inner.lock().await;
-        let sent = inner
-            .peers
-            .get(&peer_id)
-            .is_some_and(|sender| sender.try_send(frame).is_ok());
-        if !sent {
-            // A peer that cannot take a direct reply (stalled or gone) is
-            // dropped rather than left with a partial protocol exchange.
-            inner.peers.remove(&peer_id);
+        if inner.lifecycle == EntryLifecycle::Unloaded {
+            return AttachOutcome::Unloaded(sender);
         }
-        sent.then_some(()).ok_or(())
+        let peer_id = inner.next_peer;
+        inner.next_peer += 1;
+        let seed_required = inner.seed_state.is_unseeded() && capability == LiveCapability::Editor;
+        let peer_seed_state = if seed_required {
+            PeerSeedState::AwaitingSeed
+        } else {
+            PeerSeedState::Synced
+        };
+        inner.peers.insert(
+            peer_id,
+            PeerState {
+                sender,
+                seed_state: peer_seed_state,
+            },
+        );
+        let txn = inner.doc.transact();
+        let frames = vec![
+            encode_frame(&Message::Sync(SyncMessage::SyncStep1(txn.state_vector()))),
+            encode_frame(&Message::Sync(SyncMessage::SyncStep2(
+                txn.encode_state_as_update_v1(&StateVector::default()),
+            ))),
+        ];
+        drop(txn);
+        let start_poller = match inner.poller {
+            PollerState::Stopped => {
+                inner.poller = PollerState::Running;
+                true
+            }
+            PollerState::Running => false,
+        };
+        AttachOutcome::Attached {
+            peer_id,
+            frames,
+            seed_required,
+            start_poller,
+        }
     }
 }
 
 #[derive(Clone, Default)]
 pub struct LiveDocs {
+    // Lock ordering invariant: whenever both locks are acquired, lock `docs`
+    // before `LiveDoc::inner`.
     docs: Arc<Mutex<HashMap<String, Arc<LiveDoc>>>>,
 }
 
@@ -439,23 +910,33 @@ pub(crate) enum ControlMessage {
     Reset,
 }
 
+/// Control messages a connected peer may send on the WebSocket text channel.
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", tag = "type")]
+pub(crate) enum ClientControlMessage {
+    SeedSkipped,
+}
+
+pub(crate) fn parse_client_control_frame(text: &str) -> Option<ClientControlMessage> {
+    if text.len() > MAX_CONTROL_FRAME_BYTES {
+        return None;
+    }
+    serde_json::from_str(text).ok()
+}
+
+struct CompactedSync {
+    page_full: bool,
+    polled_through: i64,
+}
+
 impl LiveDocs {
     async fn load(&self, state: &AppState, share_id: &str) -> Result<Arc<LiveDoc>> {
-        let existing = self.docs.lock().await.get(share_id).cloned();
-        if let Some(doc) = existing {
-            return Ok(doc);
+        if let Some(existing) = self.docs.lock().await.get(share_id).cloned() {
+            return Ok(existing);
         }
-        let mut rows: Vec<ReadDocumentRow> = rpc(
-            state,
-            "read_session_share_live_document",
-            &ReadDocumentRequest {
-                p_share_id: share_id,
-            },
-        )
-        .await?;
-        let Some(row) = rows.pop() else {
-            return Err(SyncError::SnapshotServiceUnavailable);
-        };
+        let row = read_document(state, share_id).await?;
+        let page_full = row.updates.len() as i64 >= LIVE_UPDATE_PAGE;
+        let uncompacted_count = u32::try_from(row.updates.len()).unwrap_or(u32::MAX);
         let doc = Doc::new();
         let mut polled_through = row.compacted_through_seq;
         {
@@ -477,23 +958,42 @@ impl LiveDocs {
                 polled_through = polled_through.max(update.seq);
             }
         }
+        let seed_state = if !doc.transact().state_vector().is_empty() {
+            SeedState::Seeded(SeededState {
+                polled_through,
+                compacted_through: row.compacted_through_seq,
+                updates_since_compaction: uncompacted_count,
+                compaction: CompactionState::Idle,
+            })
+        } else {
+            SeedState::Unseeded {
+                polled_through,
+                compacted_through: row.compacted_through_seq,
+                updates_since_compaction: uncompacted_count,
+            }
+        };
         let live = Arc::new(LiveDoc {
             share_id: share_id.to_string(),
             inner: Mutex::new(LiveDocInner {
+                lifecycle: EntryLifecycle::Active,
+                poller: PollerState::Stopped,
+                seed_state,
                 doc,
-                polled_through,
-                updates_since_compaction: u32::try_from(polled_through - row.compacted_through_seq)
-                    .unwrap_or(u32::MAX),
                 peers: HashMap::new(),
                 next_peer: 1,
-                poller_running: false,
             }),
         });
-        // The bootstrap RPC returns only the first page of uncompacted updates;
-        // page through the rest so long logs never need a single oversized read.
-        self.refresh(state, &live).await?;
+        if page_full {
+            // The bootstrap RPC returns only the first page of uncompacted updates;
+            // page through the rest so long logs never need a single oversized read.
+            self.refresh(state, &live).await?;
+        }
         let mut docs = self.docs.lock().await;
-        Ok(Arc::clone(docs.entry(share_id.to_string()).or_insert(live)))
+        if let Some(existing) = docs.get(share_id) {
+            return Ok(Arc::clone(existing));
+        }
+        docs.insert(share_id.to_string(), Arc::clone(&live));
+        Ok(live)
     }
 
     /// Registers a peer, returning its id, the handshake frames it must receive
@@ -502,39 +1002,61 @@ impl LiveDocs {
         &self,
         state: &AppState,
         share_id: &str,
-        sender: PeerSender,
+        capability: LiveCapability,
+        mut sender: PeerSender,
     ) -> Result<(Arc<LiveDoc>, PeerId, Vec<Vec<u8>>, bool)> {
-        let live = self.load(state, share_id).await?;
-        let (peer_id, frames, seed_required, start_poller) = {
-            let mut inner = live.inner.lock().await;
-            let peer_id = inner.next_peer;
-            inner.next_peer += 1;
-            inner.peers.insert(peer_id, sender);
-            let txn = inner.doc.transact();
-            let frames = vec![
-                encode_frame(&Message::Sync(SyncMessage::SyncStep1(txn.state_vector()))),
-                encode_frame(&Message::Sync(SyncMessage::SyncStep2(
-                    txn.encode_state_as_update_v1(&StateVector::default()),
-                ))),
-            ];
-            let seed_required = txn.state_vector().is_empty();
-            drop(txn);
-            let start_poller = !inner.poller_running;
-            inner.poller_running = true;
-            (peer_id, frames, seed_required, start_poller)
-        };
-        if start_poller {
-            tokio::spawn(poll_loop(self.clone(), state.clone(), Arc::clone(&live)));
+        loop {
+            let live = self.load(state, share_id).await?;
+            match live.try_attach_peer(capability, sender).await {
+                AttachOutcome::Attached {
+                    peer_id,
+                    frames,
+                    seed_required,
+                    start_poller,
+                } => {
+                    if start_poller {
+                        tokio::spawn(poll_loop(self.clone(), state.clone(), Arc::clone(&live)));
+                    }
+                    return Ok((live, peer_id, frames, seed_required));
+                }
+                AttachOutcome::Unloaded(returned_sender) => {
+                    // Entry transitioned to `Unloaded` between map lookup and attach;
+                    // retry so we never attach a peer or poller to a detached doc.
+                    sender = returned_sender;
+                }
+            }
         }
-        Ok((live, peer_id, frames, seed_required))
     }
 
     pub(crate) async fn leave(&self, live: &LiveDoc, peer_id: PeerId) {
         live.inner.lock().await.peers.remove(&peer_id);
     }
 
-    /// Handles one inbound frame from `peer_id`. Returns frames to send back to
-    /// that peer only.
+    /// Handles one inbound JSON control message from `peer_id`.
+    pub(crate) async fn handle_control(
+        &self,
+        live: &LiveDoc,
+        peer_id: PeerId,
+        capability: LiveCapability,
+        control: ClientControlMessage,
+    ) {
+        if capability != LiveCapability::Editor {
+            return;
+        }
+        match control {
+            ClientControlMessage::SeedSkipped => {
+                let mut inner = live.inner.lock().await;
+                if let Some(peer) = inner.peers.get_mut(&peer_id)
+                    && matches!(peer.seed_state, PeerSeedState::AwaitingSeed)
+                {
+                    peer.seed_state = PeerSeedState::Synced;
+                }
+            }
+        }
+    }
+
+    /// Handles one inbound binary frame from `peer_id`, queueing any direct
+    /// replies onto that peer's outbound channel while holding `live.inner`.
     pub(crate) async fn handle_frame(
         &self,
         state: &AppState,
@@ -543,7 +1065,7 @@ impl LiveDocs {
         user_id: &str,
         capability: LiveCapability,
         frame: &[u8],
-    ) -> Result<Vec<Outbound>> {
+    ) -> Result<FrameOutcome> {
         if frame.len() > MAX_LIVE_UPDATE_BYTES {
             return Err(SyncError::BadRequest(
                 "Live document update is too large".to_string(),
@@ -551,17 +1073,21 @@ impl LiveDocs {
         }
         match decode_frame(frame)? {
             Message::Sync(SyncMessage::SyncStep1(state_vector)) => {
-                let inner = live.inner.lock().await;
-                let txn = inner.doc.transact();
-                Ok(vec![Outbound::Binary(encode_frame(&Message::Sync(
-                    SyncMessage::SyncStep2(txn.encode_diff_v1(&state_vector)),
-                )))])
+                let mut inner = live.inner.lock().await;
+                let diff = inner.doc.transact().encode_diff_v1(&state_vector);
+                let reply =
+                    Outbound::Binary(encode_frame(&Message::Sync(SyncMessage::SyncStep2(diff))));
+                Ok(if inner.enqueue_to_peer(peer_id, vec![reply]) {
+                    FrameOutcome::Continue
+                } else {
+                    FrameOutcome::Disconnect
+                })
             }
             Message::Sync(SyncMessage::SyncStep2(update)) => {
                 if capability != LiveCapability::Editor {
                     // Viewers answer our sync step 1 with a step 2 that carries
                     // nothing we accept; drop it instead of treating it as an edit.
-                    return Ok(Vec::new());
+                    return Ok(FrameOutcome::Continue);
                 }
                 self.apply_from_peer(state, live, peer_id, user_id, &update)
                     .await
@@ -575,7 +1101,7 @@ impl LiveDocs {
             }
             Message::Awareness(_) | Message::AwarenessQuery => {
                 // Presence is a later phase; frames are ignored rather than relayed.
-                Ok(Vec::new())
+                Ok(FrameOutcome::Continue)
             }
             Message::Auth(_) | Message::Custom(_, _) => Err(SyncError::BadRequest(
                 "Live document message is invalid".to_string(),
@@ -590,40 +1116,144 @@ impl LiveDocs {
         peer_id: PeerId,
         user_id: &str,
         update: &[u8],
-    ) -> Result<Vec<Outbound>> {
-        Update::decode_v1(update)
-            .map_err(|_| SyncError::BadRequest("Live document update is invalid".to_string()))?;
-        let require_empty = live.inner.lock().await.is_empty();
-        match append_update(state, &live.share_id, user_id, update, require_empty).await? {
-            AppendOutcome::Appended(_) => {}
-            AppendOutcome::NotEmpty => {
-                // Another instance seeded first; the peer must rebuild from the
-                // authoritative state instead of merging its local seed.
-                self.refresh(state, live).await?;
-                let inner = live.inner.lock().await;
-                let txn = inner.doc.transact();
-                return Ok(vec![
-                    Outbound::Control(control_frame(&ControlMessage::Reset)),
-                    Outbound::Binary(encode_frame(&Message::Sync(SyncMessage::SyncStep2(
-                        txn.encode_state_as_update_v1(&StateVector::default()),
-                    )))),
-                ]);
-            }
+    ) -> Result<FrameOutcome> {
+        enum PeerUpdateAction {
+            Ignore,
+            Disconnect,
+            Append {
+                require_empty: bool,
+                seed_clients: Vec<ClientID>,
+            },
         }
+
+        let action = {
+            let mut inner = live.inner.lock().await;
+            let decoded = Update::decode_v1(update).map_err(|_| {
+                SyncError::BadRequest("Live document update is invalid".to_string())
+            })?;
+            let Some(peer_seed_state) = inner
+                .peers
+                .get(&peer_id)
+                .map(|peer| peer.seed_state.clone())
+            else {
+                return Ok(FrameOutcome::Disconnect);
+            };
+            let current_sv = inner.doc.transact().state_vector();
+            match peer_seed_state {
+                PeerSeedState::AwaitingSeed => {
+                    if !update_carries_changes(&decoded, &current_sv, true) {
+                        PeerUpdateAction::Ignore
+                    } else {
+                        let seed_clients = new_insertion_clients(&decoded, &current_sv);
+                        if inner.seed_state.is_unseeded() {
+                            PeerUpdateAction::Append {
+                                require_empty: true,
+                                seed_clients,
+                            }
+                        } else {
+                            // Another peer already seeded this document on this
+                            // relay (or via polling). Queue Reset and its
+                            // snapshot while still holding `live.inner` so any
+                            // concurrent edit is either in the snapshot or
+                            // queued after it.
+                            if let Some(peer) = inner.peers.get_mut(&peer_id) {
+                                peer.seed_state = PeerSeedState::ResetSent {
+                                    rejected_clients: seed_clients,
+                                };
+                            }
+                            let frames = reset_frames(&inner.doc);
+                            if inner.enqueue_to_peer(peer_id, frames) {
+                                PeerUpdateAction::Ignore
+                            } else {
+                                PeerUpdateAction::Disconnect
+                            }
+                        }
+                    }
+                }
+                PeerSeedState::ResetSent { rejected_clients } => {
+                    let unseeded = inner.seed_state.is_unseeded();
+                    if !update_carries_changes(&decoded, &current_sv, unseeded)
+                        || update_is_from_rejected_seed(&decoded, &rejected_clients)
+                    {
+                        PeerUpdateAction::Ignore
+                    } else {
+                        PeerUpdateAction::Append {
+                            require_empty: false,
+                            seed_clients: Vec::new(),
+                        }
+                    }
+                }
+                PeerSeedState::Synced => {
+                    let unseeded = inner.seed_state.is_unseeded();
+                    if !update_carries_changes(&decoded, &current_sv, unseeded) {
+                        PeerUpdateAction::Ignore
+                    } else {
+                        PeerUpdateAction::Append {
+                            require_empty: false,
+                            seed_clients: Vec::new(),
+                        }
+                    }
+                }
+            }
+        };
+
+        let (require_empty, seed_clients) = match action {
+            PeerUpdateAction::Ignore => return Ok(FrameOutcome::Continue),
+            PeerUpdateAction::Disconnect => return Ok(FrameOutcome::Disconnect),
+            PeerUpdateAction::Append {
+                require_empty,
+                seed_clients,
+            } => (require_empty, seed_clients),
+        };
+
+        let seq = match append_update(state, &live.share_id, user_id, update, require_empty).await?
+        {
+            AppendOutcome::Appended(seq) => seq,
+            AppendOutcome::NotEmpty => {
+                // Another peer or instance seeded first; pull the authoritative
+                // document (including compacted state if its update tail is
+                // empty) so this peer resets to the winner instead of merging
+                // its local seed.
+                let synced = self.sync_from_compacted_document(state, live).await?;
+                if synced.page_full {
+                    self.refresh(state, live).await?;
+                }
+                let mut inner = live.inner.lock().await;
+                if let Some(peer) = inner.peers.get_mut(&peer_id) {
+                    peer.seed_state = if seed_clients.is_empty() {
+                        PeerSeedState::Synced
+                    } else {
+                        PeerSeedState::ResetSent {
+                            rejected_clients: seed_clients,
+                        }
+                    };
+                }
+                let frames = reset_frames(&inner.doc);
+                return Ok(if inner.enqueue_to_peer(peer_id, frames) {
+                    FrameOutcome::Continue
+                } else {
+                    FrameOutcome::Disconnect
+                });
+            }
+        };
         let mut inner = live.inner.lock().await;
         let changed = inner.apply(update)?;
+        inner.seed_state.record_local_append(seq);
+        if let Some(peer) = inner.peers.get_mut(&peer_id) {
+            peer.seed_state = PeerSeedState::Synced;
+        }
         if changed {
             let frame = encode_frame(&Message::Sync(SyncMessage::Update(update.to_vec())));
             inner.broadcast(Some(peer_id), &frame);
         }
-        Ok(Vec::new())
+        Ok(FrameOutcome::Continue)
     }
 
     /// Pulls updates appended by any instance (including this one) since the
     /// last poll and fans new content out to local peers.
     pub(crate) async fn refresh(&self, state: &AppState, live: &LiveDoc) -> Result<()> {
         loop {
-            let after_seq = live.inner.lock().await.polled_through;
+            let after_seq = live.inner.lock().await.seed_state.polled_through();
             let rows: Vec<UpdateRow> = rpc(
                 state,
                 "read_session_share_live_updates",
@@ -634,73 +1264,194 @@ impl LiveDocs {
                 },
             )
             .await?;
-            let count = rows.len() as i64;
-            if rows.first().is_some_and(|row| row.seq > after_seq + 1) {
-                // Another instance compacted past our cursor; the missing rows
-                // now live only in the compacted state.
-                self.merge_compacted_state(state, live).await?;
+            if rows.is_empty() {
+                match read_compacted_through_seq(state, &live.share_id).await? {
+                    CompactionProbe::Known(Some(remote_compacted))
+                        if remote_compacted > after_seq =>
+                    {
+                        let synced = self.sync_from_compacted_document(state, live).await?;
+                        if synced.page_full && synced.polled_through > after_seq {
+                            continue;
+                        }
+                        return Ok(());
+                    }
+                    CompactionProbe::Known(Some(remote_compacted)) => {
+                        live.inner
+                            .lock()
+                            .await
+                            .seed_state
+                            .record_remote_compaction_metadata(remote_compacted);
+                        return Ok(());
+                    }
+                    CompactionProbe::Known(None) => return Ok(()),
+                    CompactionProbe::MetadataUnavailable => {
+                        let synced = self.sync_from_compacted_document(state, live).await?;
+                        if synced.page_full && synced.polled_through > after_seq {
+                            continue;
+                        }
+                        return Ok(());
+                    }
+                }
             }
+            let count = rows.len() as i64;
+            let has_gap = rows
+                .iter()
+                .scan(after_seq, |prev, row| {
+                    let gap = row.seq > *prev + 1;
+                    *prev = row.seq;
+                    Some(gap)
+                })
+                .any(|gap| gap);
+            if has_gap {
+                // Another instance compacted past our cursor; reload the
+                // compacted state and its trailing updates before continuing.
+                let synced = self.sync_from_compacted_document(state, live).await?;
+                if synced.page_full && synced.polled_through > after_seq {
+                    continue;
+                }
+                return Ok(());
+            }
+            let decoded_rows: Vec<(i64, Vec<u8>)> = rows
+                .into_iter()
+                .map(|row| {
+                    decode_hex(&row.update_hex)
+                        .map(|bytes| (row.seq, bytes))
+                        .ok_or(SyncError::SnapshotServiceUnavailable)
+                })
+                .collect::<Result<_>>()?;
             let mut inner = live.inner.lock().await;
-            for row in rows {
-                let bytes =
-                    decode_hex(&row.update_hex).ok_or(SyncError::SnapshotServiceUnavailable)?;
-                if inner.apply(&bytes)? {
+            for (seq, bytes) in decoded_rows {
+                if seq <= inner.seed_state.polled_through() {
+                    continue;
+                }
+                let changed = inner.apply(&bytes)?;
+                let doc_seeded = !inner.doc.transact().state_vector().is_empty();
+                inner.seed_state.record_polled_update(seq, doc_seeded);
+                if changed {
                     let frame = encode_frame(&Message::Sync(SyncMessage::Update(bytes)));
                     inner.broadcast(None, &frame);
                 }
-                inner.polled_through = inner.polled_through.max(row.seq);
-                inner.updates_since_compaction = inner.updates_since_compaction.saturating_add(1);
             }
-            if count < LIVE_UPDATE_PAGE {
+            let current_polled = inner.seed_state.polled_through();
+            drop(inner);
+            if count < LIVE_UPDATE_PAGE || current_polled <= after_seq {
                 return Ok(());
             }
         }
     }
 
-    async fn merge_compacted_state(&self, state: &AppState, live: &LiveDoc) -> Result<()> {
-        let mut rows: Vec<ReadDocumentRow> = rpc(
-            state,
-            "read_session_share_live_document",
-            &ReadDocumentRequest {
-                p_share_id: &live.share_id,
-            },
-        )
-        .await?;
-        let Some(row) = rows.pop() else {
-            return Err(SyncError::SnapshotServiceUnavailable);
-        };
-        let Some(state_hex) = row.state_hex.as_deref() else {
-            return Ok(());
-        };
-        let bytes = decode_hex(state_hex).ok_or(SyncError::SnapshotServiceUnavailable)?;
-        let mut inner = live.inner.lock().await;
-        let before = inner.doc.transact().state_vector();
-        if inner.apply(&bytes)? {
-            let diff = inner.doc.transact().encode_diff_v1(&before);
-            let frame = encode_frame(&Message::Sync(SyncMessage::Update(diff)));
-            inner.broadcast(None, &frame);
+    /// Reads the authoritative document row (compacted state + trailing updates),
+    /// merges any state newer than our local cursor, and reports whether the
+    /// update tail filled a full page together with the resulting cursor.
+    async fn sync_from_compacted_document(
+        &self,
+        state: &AppState,
+        live: &LiveDoc,
+    ) -> Result<CompactedSync> {
+        let row = read_document(state, &live.share_id).await?;
+        let has_persisted_state =
+            row.state_hex.is_some() || row.compacted_through_seq > 0 || !row.updates.is_empty();
+        if !has_persisted_state {
+            let polled_through = live.inner.lock().await.seed_state.polled_through();
+            return Ok(CompactedSync {
+                page_full: false,
+                polled_through,
+            });
         }
-        inner.polled_through = inner.polled_through.max(row.compacted_through_seq);
-        Ok(())
+        let page_full = row.updates.len() as i64 >= LIVE_UPDATE_PAGE;
+        let uncompacted_tail_count = u32::try_from(row.updates.len()).unwrap_or(u32::MAX);
+        let decoded_updates: Vec<(i64, Vec<u8>)> = row
+            .updates
+            .into_iter()
+            .map(|update| {
+                decode_hex(&update.update_hex)
+                    .map(|bytes| (update.seq, bytes))
+                    .ok_or(SyncError::SnapshotServiceUnavailable)
+            })
+            .collect::<Result<_>>()?;
+
+        let needs_compacted_state = {
+            let inner = live.inner.lock().await;
+            row.state_hex.is_some()
+                && (inner.seed_state.is_unseeded()
+                    || row.compacted_through_seq > inner.seed_state.polled_through())
+        };
+        let compacted_bytes = if needs_compacted_state {
+            match row.state_hex.as_deref() {
+                Some(state_hex) => {
+                    Some(decode_hex(state_hex).ok_or(SyncError::SnapshotServiceUnavailable)?)
+                }
+                None => None,
+            }
+        } else {
+            None
+        };
+
+        let mut inner = live.inner.lock().await;
+        if let Some(bytes) = compacted_bytes
+            && (inner.seed_state.is_unseeded()
+                || row.compacted_through_seq > inner.seed_state.polled_through())
+        {
+            let before = inner.doc.transact().state_vector();
+            if inner.apply(&bytes)? {
+                let diff = inner.doc.transact().encode_diff_v1(&before);
+                let frame = encode_frame(&Message::Sync(SyncMessage::Update(diff)));
+                inner.broadcast(None, &frame);
+            }
+        }
+
+        let prev_polled = inner
+            .seed_state
+            .polled_through()
+            .max(row.compacted_through_seq);
+        let mut max_seq = row.compacted_through_seq;
+        let mut newly_applied: u32 = 0;
+        for (seq, bytes) in decoded_updates {
+            max_seq = max_seq.max(seq);
+            if seq <= prev_polled {
+                continue;
+            }
+            if inner.apply(&bytes)? {
+                let frame = encode_frame(&Message::Sync(SyncMessage::Update(bytes)));
+                inner.broadcast(None, &frame);
+            }
+            newly_applied = newly_applied.saturating_add(1);
+        }
+        let doc_seeded = !inner.doc.transact().state_vector().is_empty();
+        inner.seed_state.record_compacted_sync(
+            row.compacted_through_seq,
+            max_seq,
+            newly_applied,
+            uncompacted_tail_count,
+            doc_seeded,
+        );
+        let polled_through = inner.seed_state.polled_through();
+        Ok(CompactedSync {
+            page_full,
+            polled_through,
+        })
     }
 
     async fn maybe_compact(&self, state: &AppState, live: &LiveDoc) -> Result<()> {
         let (state_bytes, through_seq) = {
             let mut inner = live.inner.lock().await;
-            if inner.updates_since_compaction < COMPACT_AFTER_UPDATES {
+            if inner.lifecycle != EntryLifecycle::Active {
                 return Ok(());
             }
-            inner.updates_since_compaction = 0;
-            let txn = inner.doc.transact();
-            (
-                txn.encode_state_as_update_v1(&StateVector::default()),
-                inner.polled_through,
-            )
+            let Some(through_seq) = inner.seed_state.begin_compaction() else {
+                return Ok(());
+            };
+            let state_bytes = inner
+                .doc
+                .transact()
+                .encode_state_as_update_v1(&StateVector::default());
+            if state_bytes.len() > MAX_LIVE_STATE_BYTES {
+                inner.seed_state.finish_compaction(None);
+                return Ok(());
+            }
+            (state_bytes, through_seq)
         };
-        if state_bytes.len() > MAX_LIVE_STATE_BYTES || through_seq == 0 {
-            return Ok(());
-        }
-        let rows: Vec<CompactRow> = rpc(
+        let result: Result<Vec<CompactRow>> = rpc(
             state,
             "compact_session_share_live_document",
             &CompactRequest {
@@ -709,23 +1460,45 @@ impl LiveDocs {
                 p_through_seq: through_seq,
             },
         )
-        .await?;
-        if rows
-            .first()
-            .is_none_or(|row| row.compacted_through_seq < through_seq)
-        {
-            tracing::debug!(share_id = %live.share_id, "live document compaction was superseded");
+        .await;
+        match result {
+            Ok(rows) => {
+                let Some(remote_compacted) = rows.first().map(|row| row.compacted_through_seq)
+                else {
+                    live.inner.lock().await.seed_state.finish_compaction(None);
+                    return Err(SyncError::SnapshotServiceUnavailable);
+                };
+                if remote_compacted < through_seq {
+                    tracing::debug!(
+                        share_id = %live.share_id,
+                        "live document compaction was superseded"
+                    );
+                }
+                live.inner
+                    .lock()
+                    .await
+                    .seed_state
+                    .finish_compaction(Some(remote_compacted));
+                Ok(())
+            }
+            Err(error) => {
+                live.inner.lock().await.seed_state.finish_compaction(None);
+                Err(error)
+            }
         }
-        Ok(())
     }
 
     async fn unload_if_idle(&self, live: &Arc<LiveDoc>) -> bool {
         let mut docs = self.docs.lock().await;
         let mut inner = live.inner.lock().await;
+        if inner.lifecycle == EntryLifecycle::Unloaded {
+            return true;
+        }
         if !inner.peers.is_empty() {
             return false;
         }
-        inner.poller_running = false;
+        inner.lifecycle = EntryLifecycle::Unloaded;
+        inner.poller = PollerState::Stopped;
         if docs
             .get(&live.share_id)
             .is_some_and(|current| Arc::ptr_eq(current, live))
@@ -740,12 +1513,24 @@ async fn poll_loop(docs: LiveDocs, state: AppState, live: Arc<LiveDoc>) {
     let mut idle_since: Option<tokio::time::Instant> = None;
     loop {
         tokio::time::sleep(LIVE_POLL_INTERVAL).await;
+        if live.inner.lock().await.lifecycle == EntryLifecycle::Unloaded {
+            return;
+        }
         if let Err(error) = docs.refresh(&state, &live).await {
             tracing::warn!(%error, share_id = %live.share_id, "live document poll failed");
         } else if let Err(error) = docs.maybe_compact(&state, &live).await {
             tracing::warn!(%error, share_id = %live.share_id, "live document compaction failed");
         }
-        let has_peers = !live.inner.lock().await.peers.is_empty();
+        let (has_peers, unloaded) = {
+            let inner = live.inner.lock().await;
+            (
+                !inner.peers.is_empty(),
+                inner.lifecycle == EntryLifecycle::Unloaded,
+            )
+        };
+        if unloaded {
+            return;
+        }
         if has_peers {
             idle_since = None;
             continue;
@@ -834,5 +1619,280 @@ mod tests {
             other.get_or_insert_text("t").get_string(&other.transact()),
             "hello"
         );
+    }
+
+    #[tokio::test]
+    async fn load_and_unload_if_idle_never_attach_peer_to_unloaded_entry() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        let share_id = "11111111-1111-4111-8111-111111111111";
+        Mock::given(method("POST"))
+            .and(path("/rest/v1/rpc/read_session_share_live_document"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!([{
+                    "share_id": share_id,
+                    "state_hex": null,
+                    "compacted_through_seq": 0,
+                    "updates": []
+                }])),
+            )
+            .mount(&server)
+            .await;
+
+        let state = AppState::new(
+            crate::SyncConfig::new(server.uri(), "anon-key", "service-role-key").unwrap(),
+        );
+        let docs = LiveDocs::default();
+
+        // Simulate the race where an idle entry is unloaded after `load()` drops
+        // the map lock and before `join()` locks `live.inner`.
+        let stale = docs.load(&state, share_id).await.unwrap();
+        assert!(docs.unload_if_idle(&stale).await);
+
+        let (tx1, _rx1) = mpsc::channel(PEER_OUTBOUND_CAPACITY);
+        let returned_tx = match stale.try_attach_peer(LiveCapability::Editor, tx1).await {
+            AttachOutcome::Unloaded(tx) => tx,
+            AttachOutcome::Attached { .. } => {
+                panic!("must never attach a peer to an unloaded LiveDoc entry")
+            }
+        };
+
+        // Joining reloads a fresh Active entry and shares it across concurrent peers.
+        let (live_a, peer_a, _, _) = docs
+            .join(&state, share_id, LiveCapability::Editor, returned_tx)
+            .await
+            .unwrap();
+        assert!(!Arc::ptr_eq(&stale, &live_a));
+        assert!(!docs.unload_if_idle(&live_a).await);
+
+        let (tx2, _rx2) = mpsc::channel(PEER_OUTBOUND_CAPACITY);
+        let (live_b, peer_b, _, _) = docs
+            .join(&state, share_id, LiveCapability::Editor, tx2)
+            .await
+            .unwrap();
+        assert!(Arc::ptr_eq(&live_a, &live_b));
+
+        docs.leave(&live_a, peer_a).await;
+        docs.leave(&live_b, peer_b).await;
+        assert!(docs.unload_if_idle(&live_a).await);
+    }
+
+    #[tokio::test]
+    async fn losing_seed_queues_reset_atomically_under_lock_and_disconnects_when_queue_full() {
+        let share_id = "11111111-1111-4111-8111-111111111111";
+        let seeded_doc = Doc::new();
+        seeded_doc
+            .get_or_insert_text("body")
+            .push(&mut seeded_doc.transact_mut(), "winner");
+
+        let (tx_full, mut rx_full) = mpsc::channel(2);
+        let (tx_ok, mut rx_ok) = mpsc::channel(4);
+        // Leave only 1 free slot in `tx_full` so Reset + SyncStep2 (2 frames) cannot both fit.
+        tx_full
+            .try_send(Outbound::Binary(vec![0]))
+            .expect("prefill 1 of 2 slots");
+
+        let live = Arc::new(LiveDoc {
+            share_id: share_id.to_string(),
+            inner: Mutex::new(LiveDocInner {
+                lifecycle: EntryLifecycle::Active,
+                poller: PollerState::Stopped,
+                seed_state: SeedState::Seeded(SeededState {
+                    polled_through: 1,
+                    compacted_through: 0,
+                    updates_since_compaction: 1,
+                    compaction: CompactionState::Idle,
+                }),
+                doc: seeded_doc,
+                peers: HashMap::from([
+                    (
+                        1,
+                        PeerState {
+                            sender: tx_full,
+                            seed_state: PeerSeedState::AwaitingSeed,
+                        },
+                    ),
+                    (
+                        2,
+                        PeerState {
+                            sender: tx_ok,
+                            seed_state: PeerSeedState::AwaitingSeed,
+                        },
+                    ),
+                ]),
+                next_peer: 3,
+            }),
+        });
+
+        let state = AppState::new(
+            crate::SyncConfig::new("http://127.0.0.1:1", "anon-key", "service-role-key").unwrap(),
+        );
+        let docs = LiveDocs::default();
+
+        let loser = Doc::new();
+        loser
+            .get_or_insert_text("body")
+            .push(&mut loser.transact_mut(), "loser");
+        let loser_frame = encode_frame(&Message::Sync(SyncMessage::Update(
+            loser
+                .transact()
+                .encode_state_as_update_v1(&StateVector::default()),
+        )));
+
+        // Peer 1 cannot accept both Reset and SyncStep2: disconnect without enqueuing a partial Reset.
+        let outcome_full = docs
+            .handle_frame(
+                &state,
+                &live,
+                1,
+                "bob-full",
+                LiveCapability::Editor,
+                &loser_frame,
+            )
+            .await
+            .unwrap();
+        assert_eq!(outcome_full, FrameOutcome::Disconnect);
+        assert!(!live.inner.lock().await.peers.contains_key(&1));
+        assert_eq!(rx_full.try_recv().unwrap(), Outbound::Binary(vec![0]));
+        assert!(rx_full.try_recv().is_err());
+
+        // Peer 2 accepts both Reset and SyncStep2 before handle_frame releases `live.inner`,
+        // so any subsequent edit broadcasts AFTER the reset snapshot rather than before it.
+        let outcome_ok = docs
+            .handle_frame(
+                &state,
+                &live,
+                2,
+                "bob-ok",
+                LiveCapability::Editor,
+                &loser_frame,
+            )
+            .await
+            .unwrap();
+        assert_eq!(outcome_ok, FrameOutcome::Continue);
+
+        // Apply a subsequent edit under `live.inner` and broadcast it.
+        {
+            let mut inner = live.inner.lock().await;
+            let before = inner.doc.transact().state_vector();
+            inner
+                .doc
+                .get_or_insert_text("body")
+                .push(&mut inner.doc.transact_mut(), " + next");
+            let diff = inner.doc.transact().encode_diff_v1(&before);
+            let frame = encode_frame(&Message::Sync(SyncMessage::Update(diff)));
+            inner.broadcast(None, &frame);
+        }
+
+        // Peer 2 observes [Reset, SyncStep2("winner"), Update(" + next")] in strict order.
+        let reset = rx_ok.try_recv().unwrap();
+        assert_eq!(
+            reset,
+            Outbound::Control(control_frame(&ControlMessage::Reset))
+        );
+        let snapshot = match rx_ok.try_recv().unwrap() {
+            Outbound::Binary(bytes) => bytes,
+            other => panic!("expected SyncStep2 snapshot after Reset, got {other:?}"),
+        };
+        let next_edit = match rx_ok.try_recv().unwrap() {
+            Outbound::Binary(bytes) => bytes,
+            other => panic!("expected subsequent edit after snapshot, got {other:?}"),
+        };
+        let fresh = Doc::new();
+        match decode_frame(&snapshot).unwrap() {
+            Message::Sync(SyncMessage::SyncStep2(update)) => fresh
+                .transact_mut()
+                .apply_update(Update::decode_v1(&update).unwrap())
+                .unwrap(),
+            other => panic!("unexpected snapshot message {other:?}"),
+        }
+        match decode_frame(&next_edit).unwrap() {
+            Message::Sync(SyncMessage::Update(update)) => fresh
+                .transact_mut()
+                .apply_update(Update::decode_v1(&update).unwrap())
+                .unwrap(),
+            other => panic!("unexpected edit message {other:?}"),
+        }
+        assert_eq!(
+            fresh
+                .get_or_insert_text("body")
+                .get_string(&fresh.transact()),
+            "winner + next"
+        );
+    }
+
+    #[tokio::test]
+    async fn failed_compaction_preserves_pending_update_count_for_retry() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
+
+        struct FailOnceCompact {
+            attempts: Arc<AtomicUsize>,
+            share_id: String,
+        }
+
+        impl Respond for FailOnceCompact {
+            fn respond(&self, request: &Request) -> ResponseTemplate {
+                let attempt = self.attempts.fetch_add(1, Ordering::SeqCst);
+                if attempt == 0 {
+                    return ResponseTemplate::new(503);
+                }
+                let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+                let through = body["p_through_seq"].as_i64().unwrap();
+                ResponseTemplate::new(200).set_body_json(serde_json::json!([{
+                    "share_id": self.share_id,
+                    "compacted_through_seq": through
+                }]))
+            }
+        }
+
+        let server = MockServer::start().await;
+        let share_id = "11111111-1111-4111-8111-111111111111";
+        let attempts = Arc::new(AtomicUsize::new(0));
+        Mock::given(method("POST"))
+            .and(path("/rest/v1/rpc/compact_session_share_live_document"))
+            .respond_with(FailOnceCompact {
+                attempts: Arc::clone(&attempts),
+                share_id: share_id.to_string(),
+            })
+            .mount(&server)
+            .await;
+
+        let doc = Doc::new();
+        doc.get_or_insert_text("body")
+            .push(&mut doc.transact_mut(), "content");
+        let live = Arc::new(LiveDoc {
+            share_id: share_id.to_string(),
+            inner: Mutex::new(LiveDocInner {
+                lifecycle: EntryLifecycle::Active,
+                poller: PollerState::Stopped,
+                seed_state: SeedState::Seeded(SeededState {
+                    polled_through: i64::from(COMPACT_AFTER_UPDATES),
+                    compacted_through: 0,
+                    updates_since_compaction: COMPACT_AFTER_UPDATES,
+                    compaction: CompactionState::Idle,
+                }),
+                doc,
+                peers: HashMap::new(),
+                next_peer: 1,
+            }),
+        });
+
+        let state = AppState::new(
+            crate::SyncConfig::new(server.uri(), "anon-key", "service-role-key").unwrap(),
+        );
+        let docs = LiveDocs::default();
+
+        assert!(docs.maybe_compact(&state, &live).await.is_err());
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
+
+        // Retry still meets the threshold after a failed compaction, then clears it on success.
+        docs.maybe_compact(&state, &live).await.unwrap();
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+        docs.maybe_compact(&state, &live).await.unwrap();
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
     }
 }

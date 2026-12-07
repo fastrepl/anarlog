@@ -1,3 +1,5 @@
+import { type ComponentProps, createElement } from "react";
+
 import {
   getSharedNotePlainText,
   type SharedNoteSnapshot,
@@ -10,6 +12,13 @@ export const MAX_SHARED_NOTE_CHAT_MESSAGE_CHARS = 8_000;
 export const MAX_SHARED_NOTE_CHAT_CONTEXT_CHARS = 64_000;
 export const MAX_SHARED_NOTE_CHAT_RESPONSE_CHARS = 32_000;
 export const MAX_SHARED_NOTE_SSE_BUFFER_CHARS = 64_000;
+
+// Replies are model output, so images render as text and the viewer's browser never
+// requests a URL the model wrote.
+export const sharedNoteChatMarkdownComponents = {
+  img: ({ alt, src }: ComponentProps<"img">) =>
+    createElement("span", null, alt || (typeof src === "string" ? src : "")),
+};
 
 export type SharedNoteChatMessage = {
   role: "user" | "assistant";
@@ -178,6 +187,7 @@ export async function streamSharedNoteChat({
   const response = await fetch(new URL("chat/completions", base), {
     method: "POST",
     headers: {
+      Accept: "text/event-stream",
       Authorization: `Bearer ${token}`,
       "Content-Type": "application/json",
       "x-char-task": "chat",

@@ -1,5 +1,7 @@
 use sqlx::{Row, Sqlite, Transaction};
 
+use crate::session_audio_ops::session_audio_retention_exempt_setting_id;
+
 pub(crate) const CAPTURE_USAGE_SESSION_PREDICATE: &str = "CASE WHEN json_valid(value_json) THEN
        json_extract(value_json,'$.sessionId')=?1
        AND id='capture_usage:'||?1||':'||json_extract(value_json,'$.transcriptId')
@@ -76,8 +78,9 @@ pub async fn purge_local_session(
         }
     }
     sqlx::query("DELETE FROM entity_mentions WHERE (source_type='session' AND source_id=?) OR (target_type='session' AND target_id=?)").bind(id).bind(id).execute(&mut **tx).await?;
-    sqlx::query("DELETE FROM app_settings WHERE id=?")
+    sqlx::query("DELETE FROM app_settings WHERE id IN (?, ?)")
         .bind(format!("auto_enhance_pending:{id}"))
+        .bind(session_audio_retention_exempt_setting_id(id))
         .execute(&mut **tx)
         .await?;
     sqlx::query("DELETE FROM sessions WHERE id=?")

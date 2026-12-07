@@ -29,8 +29,6 @@ function statusLabel(phase: RecorderPhase, durationMs: number): string {
       return "Saving recording…";
     case "unavailable":
       return "Microphone access needed";
-    case "interrupted":
-      return "Recording interrupted";
     case "save_error":
       return "Recording needs to be saved";
     case "error":
@@ -65,7 +63,7 @@ export function ListeningSheet({
     phase === "unavailable" &&
     (failure === "permission_denied" ||
       failure === "notification_permission_denied");
-  const recoverable = ["interrupted", "save_error", "error"].includes(phase);
+  const recoverable = phase === "save_error" || phase === "error";
   const handlePanelPress = permissionDenied
     ? onOpenSettings
     : recoverable
@@ -79,7 +77,7 @@ export function ListeningSheet({
       : "Stop";
 
   return (
-    <View style={styles.dock}>
+    <View style={styles.dock} testID="listening-sheet">
       <View style={styles.status}>
         {phase === "recording" ? (
           <DancingSticks
@@ -107,6 +105,7 @@ export function ListeningSheet({
         accessibilityState={{ disabled: phase === "saving" }}
         onPress={handlePanelPress}
         disabled={phase === "saving"}
+        testID="listening-action"
         style={({ pressed }) => [styles.control, pressed && styles.pressed]}
       >
         {!permissionDenied && !recoverable && <View style={styles.stopIcon} />}

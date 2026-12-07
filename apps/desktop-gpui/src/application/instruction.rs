@@ -19,7 +19,7 @@ use crate::{
     product::{account, cloud::host::Handoff},
     ui::{
         input::{InputEvent, TextInput},
-        theme::{MEDIUM, Theme, monospace_font, system_font, theme},
+        theme::{MEDIUM, Theme, monospace_font, radius, system_font, theme},
     },
 };
 
@@ -207,8 +207,7 @@ pub fn hand_off(this: WeakEntity<Instruction>, url: Url, handoff: Handoff, cx: &
 
 impl Instruction {
     pub fn new(main: AnyWindowHandle, cx: &mut Context<Self>) -> Self {
-        let callback =
-            cx.new(|cx| TextInput::new("anarlog://auth/callback?access_token=...", cx).inline());
+        let callback = cx.new(|cx| TextInput::new("anarlog://auth/callback?code=...", cx).inline());
         let _subscriptions = [
             cx.observe_global::<account::Account>(|this, cx| {
                 if matches!(this.card, Some((Handoff::SignIn, _)))
@@ -294,6 +293,7 @@ impl Instruction {
             .a11y_language(back.locale)
             .h(px(36.))
             .px_3()
+            .rounded(radius::FULL)
             .flex()
             .items_center()
             .gap(px(6.))
@@ -328,6 +328,7 @@ impl Instruction {
             .w_full()
             .h(px(40.))
             .px_4()
+            .rounded(radius::FULL)
             .flex()
             .items_center()
             .justify_center()
@@ -408,7 +409,8 @@ impl Instruction {
                     .child(
                         div()
                             .h(px(40.))
-                            .px_3()
+                            .px_4()
+                            .rounded(radius::FULL)
                             .flex()
                             .items_center()
                             .border_1()
@@ -428,6 +430,7 @@ impl Instruction {
                             .a11y_disabled_language(!enabled, submit.locale)
                             .h(px(40.))
                             .px_4()
+                            .rounded(radius::FULL)
                             .flex()
                             .items_center()
                             .justify_center()
@@ -470,9 +473,13 @@ impl Instruction {
 
 impl super::ApplicationView {
     /// Call whenever the main window hides (tray Hide, close-to-hide), so it re-shows at its
-    /// saved frame instead of as the hand-off card.
+    /// saved frame instead of as the hand-off card and never leaves global shortcuts paused in a
+    /// hidden shortcut recorder.
     pub fn main_window_hidden(&mut self, cx: &mut Context<Self>) {
         self.instruction.update(cx, |card, cx| card.dismiss(cx));
+        if let Some(product) = &self.product {
+            product.update(cx, |product, cx| product.cancel_shortcut_capture(cx));
+        }
     }
 
     /// The window while the card shows; quitting still works from the keyboard.
@@ -481,7 +488,10 @@ impl super::ApplicationView {
             .size_full()
             .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
                 let modifiers = event.keystroke.modifiers;
-                if event.keystroke.key == "q" && (modifiers.platform || modifiers.control) {
+                if !event.is_held
+                    && event.keystroke.key == "q"
+                    && (modifiers.platform || modifiers.control)
+                {
                     this.request_quit(cx);
                     cx.stop_propagation();
                 }

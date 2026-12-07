@@ -14,7 +14,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use super::{
     caret::Caret,
     text::TextBuffer,
-    theme::{is_dark, theme},
+    theme::{is_dark, radius, theme},
 };
 
 #[derive(Clone, Debug)]
@@ -1260,7 +1260,7 @@ impl Render for TextInput {
         let weak_set = cx.weak_entity();
         let a11y_layout = self.a11y_layout.clone();
         let a11y_runs = self.a11y_runs.clone();
-        let read_only = self.read_only;
+        let read_only = self.read_only || crate::ui::a11y::is_window_input_blocked(window, cx);
         div()
             .id("text-input")
             .w_full()
@@ -1268,8 +1268,13 @@ impl Render for TextInput {
             .when(self.fill, |view| view.h_full())
             .overflow_hidden()
             .when(!self.inline, |view| {
-                view.px_2()
+                view.when_else(self.multiline, |view| view.px_2(), |view| view.px_3())
                     .py_1()
+                    .rounded(if self.multiline {
+                        radius::MD
+                    } else {
+                        radius::FULL
+                    })
                     .border_1()
                     .border_color(if self.focus.is_focused(window) {
                         colors.ring
@@ -1291,28 +1296,42 @@ impl Render for TextInput {
                 view.aria_placeholder(self.placeholder.clone())
             })
             .on_a11y_action(accesskit::Action::Focus, move |_, window, cx| {
+                if crate::ui::a11y::is_window_input_blocked(window, cx) {
+                    return;
+                }
                 let _ = weak_focus.update(cx, |this, cx| {
                     this.focus.focus(window, cx);
                     this.reset_caret(cx);
                     cx.notify();
                 });
             })
-            .on_a11y_action(accesskit::Action::SetTextSelection, move |data, _, cx| {
-                if let Some(accesskit::ActionData::SetTextSelection(selection)) = data {
-                    let selection = *selection;
-                    let _ = weak_select.update(cx, |this, cx| {
-                        this.apply_a11y_selection(selection, cx);
-                    });
-                }
-            })
+            .on_a11y_action(
+                accesskit::Action::SetTextSelection,
+                move |data, window, cx| {
+                    if crate::ui::a11y::is_window_input_blocked(window, cx) {
+                        return;
+                    }
+                    if let Some(accesskit::ActionData::SetTextSelection(selection)) = data {
+                        let selection = *selection;
+                        let _ = weak_select.update(cx, |this, cx| {
+                            this.apply_a11y_selection(selection, cx);
+                        });
+                    }
+                },
+            )
             .when(!read_only, |view| {
                 view.on_a11y_action(
                     accesskit::Action::ReplaceSelectedText,
                     move |data, window, cx| {
+                        if crate::ui::a11y::is_window_input_blocked(window, cx) {
+                            return;
+                        }
                         if let Some(accesskit::ActionData::Value(text)) = data {
                             let text = text.to_string();
                             let _ = weak_replace.update(cx, |this, cx| {
-                                this.replace_text_in_range(None, &text, window, cx);
+                                if !this.read_only {
+                                    this.replace_text_in_range(None, &text, window, cx);
+                                }
                             });
                         }
                     },
@@ -1320,11 +1339,16 @@ impl Render for TextInput {
                 .on_a11y_action(
                     accesskit::Action::SetValue,
                     move |data, window, cx| {
+                        if crate::ui::a11y::is_window_input_blocked(window, cx) {
+                            return;
+                        }
                         if let Some(accesskit::ActionData::Value(text)) = data {
                             let text = text.to_string();
                             let _ = weak_set.update(cx, |this, cx| {
-                                let end = this.buffer.utf16(this.buffer.text.len());
-                                this.replace_text_in_range(Some(0..end), &text, window, cx);
+                                if !this.read_only {
+                                    let end = this.buffer.utf16(this.buffer.text.len());
+                                    this.replace_text_in_range(Some(0..end), &text, window, cx);
+                                }
                             });
                         }
                     },

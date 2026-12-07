@@ -23,7 +23,7 @@ use crate::{
         apps::MeetingChatDirection,
         records::{self, ChatRecord, ScreenRecord},
     },
-    ui::theme::{MEDIUM, Theme, theme},
+    ui::theme::{MEDIUM, Theme, radius, theme},
 };
 
 /// Both kinds in one watch: screens in capture order, then the latest chat.
@@ -147,6 +147,7 @@ fn section(colors: Theme, title: &'static str) -> gpui::Div {
         .mb_6()
         .w_full()
         .max_w(px(768.))
+        .rounded(radius::XL)
         .border_1()
         .border_color(colors.border.opacity(0.7))
         .bg(colors.muted.opacity(0.3))
@@ -284,6 +285,7 @@ impl Render for MeetingRecords {
                                 div()
                                     .w_full()
                                     .aspect_ratio(ratio)
+                                    .rounded(radius::MD)
                                     .overflow_hidden()
                                     .bg(colors.muted)
                                     .children(self.sources.get(&record.attachment_id).map(

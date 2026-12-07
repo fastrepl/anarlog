@@ -54,36 +54,50 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Main runs finish so the gpui caches get saved. A run cancelled while it uploads a cache leaves
+  # that key reserved for about a day, and every later save of the key fails.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   gpui_macos:
     if: ${{ !startsWith(github.head_ref || '', 'blog/') }}
     runs-on: macos-26
-    # A cold macOS build of the app and its tests takes about 55 minutes.
-    timeout-minutes: 90
+    # A cold run takes about an hour and a warm one about 40 minutes; macOS runner speed varies.
+    timeout-minutes: 120
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
     defaults:
       run:
         # The native app has its own workspace and toolchain; rustup resolves it from this directory.
         working-directory: apps/desktop-gpui
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           submodules: recursive
       - run: rustup show
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      # rust-cache hashes every installed toolchain into its key, and the runner image's own stable
+      # differs between image versions. Keep only the pinned toolchain so every runner shares a key.
+      - run: |
+          rustup default "$(rustup show active-toolchain | cut -d ' ' -f 1)"
+          rustup toolchain uninstall stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: apps/desktop-gpui
           prefix-key: v0-gpui-macos
           # PRs restore main's cache; saving one per PR is slow and pushed macOS past its limit.
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo fmt --check
-      - run: cargo test --locked --workspace
-      - run: cargo clippy --locked --workspace --all-targets --no-deps -- -D warnings
-      - run: cargo build --locked
       - working-directory: .
         run: python3 -m unittest discover -s apps/desktop-gpui/packaging
+      - run: cargo test --locked --workspace
+      - run: cargo clippy --locked --workspace --all-targets --no-deps -- -D warnings
+      # cargo test already links the real app binary, which the package's integration tests need,
+      # but with dev-dependency features on (gpui test-support, hyper full). Check the shipping
+      # feature set without compiling the app a second time.
+      - run: cargo check --locked
+      - working-directory: .
+        run: python3 .github/scripts/check_swift_bridge_modules.py --archives apps/desktop-gpui/target/debug
 
   gpui_linux:
     if: ${{ !startsWith(github.head_ref || '', 'blog/') }}
@@ -95,7 +109,7 @@ jobs:
       run:
         working-directory: apps/desktop-gpui
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           submodules: recursive
@@ -107,23 +121,27 @@ jobs:
             libfontconfig1-dev libfreetype6-dev libxkbcommon-dev libxkbcommon-x11-dev \
             libwayland-dev libx11-dev libxcb1-dev libgtk-3-dev libayatana-appindicator3-dev libxdo-dev
       - run: rustup show
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      # Same toolchain cleanup as gpui_macos; desktop_e2e_linux repeats it to share this cache key.
+      - run: |
+          rustup default "$(rustup show active-toolchain | cut -d ' ' -f 1)"
+          rustup toolchain uninstall stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: apps/desktop-gpui
           prefix-key: v0-gpui-linux
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo fmt --check
+      - working-directory: .
+        run: python3 -m unittest discover -s apps/desktop-gpui/packaging
       - run: cargo test --locked --workspace
       - run: cargo clippy --locked --workspace --all-targets --no-deps -- -D warnings
       - run: cargo build --locked
-      - working-directory: .
-        run: python3 -m unittest discover -s apps/desktop-gpui/packaging
 
   js_ci:
     if: ${{ !startsWith(github.head_ref || '', 'blog/') }}
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           submodules: recursive
@@ -139,7 +157,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           submodules: recursive
@@ -153,14 +171,14 @@ jobs:
       - if: ${{ github.event_name == 'schedule' || inputs.rebuild_cloudsync == true }}
         run: crates/cloudsync/scripts/rebuild-macos.sh
       - if: ${{ github.event_name == 'schedule' || inputs.rebuild_cloudsync == true }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cloudsync-macos-aarch64-${{ github.sha }}
           path: crates/cloudsync/vendor/cloudsync/macos/aarch64/cloudsync.dylib
           if-no-files-found: error
           retention-days: 7
       - if: ${{ github.event_name == 'schedule' || inputs.rebuild_cloudsync == true }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cloudsync-macos-x86_64-${{ github.sha }}
           path: crates/cloudsync/vendor/cloudsync/macos/x86_64/cloudsync.dylib
@@ -203,7 +221,7 @@ jobs:
     if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call' }}
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           submodules: recursive
@@ -212,7 +230,7 @@ jobs:
         with:
           platform: windows
       - if: ${{ github.event_name == 'schedule' || inputs.rebuild_cloudsync == true }}
-        uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e # v2
+        uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2
         with:
           msystem: UCRT64
           install: git make mingw-w64-ucrt-x86_64-gcc
@@ -221,7 +239,7 @@ jobs:
         shell: "msys2 {0}"
         run: crates/cloudsync/scripts/rebuild-windows.sh
       - if: ${{ github.event_name == 'schedule' || inputs.rebuild_cloudsync == true }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cloudsync-windows-x86_64-${{ github.sha }}
           path: crates/cloudsync/vendor/cloudsync/windows/x86_64/cloudsync.dll
@@ -251,7 +269,7 @@ jobs:
     env:
       TARGET: ${{ matrix.target }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           submodules: recursive
@@ -265,7 +283,7 @@ jobs:
       - if: ${{ github.event_name == 'schedule' || inputs.rebuild_cloudsync == true }}
         run: crates/cloudsync/scripts/rebuild-linux.sh
       - if: ${{ github.event_name == 'schedule' || inputs.rebuild_cloudsync == true }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cloudsync-linux-gnu-${{ matrix.cloudsync_arch }}-${{ github.sha }}
           path: crates/cloudsync/vendor/cloudsync/linux/gnu/${{ matrix.cloudsync_arch }}/cloudsync.so
@@ -281,7 +299,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           submodules: recursive

@@ -25,15 +25,29 @@ pub enum Effect {
 /// Recordings end on their own after five minutes, like shipping's `setTimeout`.
 pub const MAX_RECORDING: std::time::Duration = std::time::Duration::from_secs(300);
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum State {
+    #[default]
+    Idle,
+    Starting {
+        hands_free: bool,
+        released: bool,
+        cancelled: bool,
+    },
+    Recording {
+        hands_free: bool,
+        recording: u64,
+    },
+    Releasing,
+    Transcribing {
+        cancelled: bool,
+    },
+}
+
 #[derive(Debug, Default)]
 pub struct Controller {
-    phase: Phase,
+    state: State,
     hands_free: bool,
-    /// Latched from `hands_free` when a run starts so toggling the setting mid-recording never
-    /// changes how the active run stops.
-    run_hands_free: bool,
-    cancelled: bool,
-    released: bool,
     /// Identifies the current recording so a stale five-minute timer cannot finish a newer one.
     recording: u64,
 }
@@ -42,7 +56,6 @@ impl Controller {
     pub fn new(hands_free: bool) -> Self {
         Self {
             hands_free,
-            run_hands_free: hands_free,
             ..Self::default()
         }
     }
@@ -54,12 +67,25 @@ impl Controller {
     }
 
     pub fn phase(&self) -> Phase {
-        self.phase
+        match self.state {
+            State::Idle => Phase::Idle,
+            State::Starting { .. } | State::Releasing => Phase::Starting,
+            State::Recording { .. } => Phase::Recording,
+            State::Transcribing { .. } => Phase::Transcribing,
+        }
     }
 
-    /// Whether the user cancelled; late results and errors are then dropped.
+    /// Whether the active run was cancelled; late results and errors are then dropped.
     pub fn cancelled(&self) -> bool {
-        self.cancelled
+        match self.state {
+            State::Idle | State::Recording { .. } => false,
+            State::Starting { cancelled, .. } | State::Transcribing { cancelled } => cancelled,
+            State::Releasing => true,
+        }
+    }
+
+    pub fn is_releasing(&self) -> bool {
+        matches!(self.state, State::Releasing)
     }
 
     pub fn recording(&self) -> u64 {
@@ -67,85 +93,127 @@ impl Controller {
     }
 
     pub fn press(&mut self) -> Option<Effect> {
-        if self.phase == Phase::Idle {
-            self.run_hands_free = self.hands_free;
-            self.cancelled = false;
-            self.released = false;
-            self.phase = Phase::Starting;
-            Some(Effect::Start)
-        } else if self.run_hands_free && self.phase != Phase::Transcribing {
-            self.release(true)
-        } else {
-            None
+        match self.state {
+            State::Idle => {
+                self.state = State::Starting {
+                    hands_free: self.hands_free,
+                    released: false,
+                    cancelled: false,
+                };
+                Some(Effect::Start)
+            }
+            State::Starting {
+                hands_free: true,
+                cancelled: false,
+                ..
+            }
+            | State::Recording {
+                hands_free: true, ..
+            } => self.release(true),
+            _ => None,
         }
     }
 
     /// The shortcut's release. Hands-free dictation ignores it; `force` is the second press,
     /// the panel's Done button or the time limit.
     pub fn release(&mut self, force: bool) -> Option<Effect> {
-        if self.run_hands_free && !force {
-            return None;
-        }
-        match self.phase {
-            Phase::Starting => {
-                self.released = true;
+        match &mut self.state {
+            State::Starting {
+                hands_free,
+                released,
+                ..
+            } => {
+                if *hands_free && !force {
+                    return None;
+                }
+                *released = true;
                 None
             }
-            Phase::Recording => {
-                self.phase = Phase::Transcribing;
+            State::Recording { hands_free, .. } => {
+                if *hands_free && !force {
+                    return None;
+                }
+                self.state = State::Transcribing { cancelled: false };
                 Some(Effect::Finish)
             }
-            _ => None,
+            State::Idle | State::Releasing | State::Transcribing { .. } => None,
         }
     }
 
     /// The five-minute limit for `recording`.
     pub fn timeout(&mut self, recording: u64) -> Option<Effect> {
-        (recording == self.recording)
-            .then(|| self.release(true))
-            .flatten()
+        match self.state {
+            State::Recording {
+                recording: current, ..
+            } if current == recording => self.release(true),
+            _ => None,
+        }
     }
 
     pub fn cancel(&mut self) -> Option<Effect> {
-        self.cancelled = true;
-        if self.phase == Phase::Recording {
-            // Stay busy until this recording has relinquished the microphone.
-            self.phase = Phase::Starting;
-            return Some(Effect::Cancel);
+        match &mut self.state {
+            State::Idle | State::Releasing => None,
+            State::Starting { cancelled, .. } | State::Transcribing { cancelled } => {
+                *cancelled = true;
+                None
+            }
+            State::Recording { .. } => {
+                // Stay busy until this recording has relinquished the microphone.
+                self.state = State::Releasing;
+                Some(Effect::Cancel)
+            }
         }
-        None
+    }
+
+    /// Resets the controller to `Idle` immediately when the host tears down an active run
+    /// (for example on suspension, disarm, or shortcut reconfiguration).
+    pub fn reset(&mut self) {
+        self.state = State::Idle;
     }
 
     /// The start work finished; `ok` means the microphone is now recording.
     pub fn started(&mut self, ok: bool) -> Option<Effect> {
-        if self.phase != Phase::Starting {
+        let State::Starting {
+            hands_free,
+            released,
+            cancelled,
+        } = self.state
+        else {
             return None;
-        }
+        };
         if !ok {
             // A rejected start never owns the recorder (chat may already be using it).
-            self.phase = Phase::Idle;
+            self.state = State::Idle;
             return None;
         }
-        if self.cancelled {
+        if cancelled {
+            self.state = State::Releasing;
             return Some(Effect::Cancel);
         }
-        self.phase = Phase::Recording;
         self.recording += 1;
-        if self.released {
-            self.phase = Phase::Transcribing;
+        if released {
+            self.state = State::Transcribing { cancelled: false };
             return Some(Effect::Finish);
         }
+        self.state = State::Recording {
+            hands_free,
+            recording: self.recording,
+        };
         None
     }
 
     /// The microphone was released after `Effect::Cancel`.
     pub fn released(&mut self) {
-        self.phase = Phase::Idle;
+        if matches!(self.state, State::Releasing) {
+            self.state = State::Idle;
+        }
     }
 
     /// The finish work ended, inserted or not.
     pub fn finished(&mut self) {
-        self.phase = Phase::Idle;
+        if matches!(self.state, State::Transcribing { .. }) {
+            self.state = State::Idle;
+        }
     }
 }
 
@@ -257,5 +325,32 @@ mod tests {
         assert_eq!(controller.release(false), None);
         assert_eq!(controller.press(), Some(Effect::Finish));
         controller.finished();
+    }
+
+    #[test]
+    fn reset_clears_active_phases_and_ignores_stale_completions() {
+        let mut controller = Controller::new(true);
+
+        // Resetting from Starting clears latched hands-free/cancel/release state.
+        assert_eq!(controller.press(), Some(Effect::Start));
+        assert_eq!(controller.cancel(), None);
+        controller.reset();
+        assert_eq!(controller.phase(), Phase::Idle);
+        assert!(!controller.cancelled());
+        assert_eq!(controller.started(true), None);
+        assert_eq!(controller.press(), Some(Effect::Start));
+
+        // Resetting from Transcribing allows a fresh start immediately and ignores stale finished().
+        assert_eq!(controller.started(true), None);
+        let first_recording = controller.recording();
+        assert_eq!(controller.press(), Some(Effect::Finish));
+        assert_eq!(controller.phase(), Phase::Transcribing);
+        controller.reset();
+        assert_eq!(controller.phase(), Phase::Idle);
+        assert_eq!(controller.press(), Some(Effect::Start));
+        controller.finished();
+        controller.released();
+        assert_eq!(controller.timeout(first_recording), None);
+        assert_eq!(controller.phase(), Phase::Starting);
     }
 }

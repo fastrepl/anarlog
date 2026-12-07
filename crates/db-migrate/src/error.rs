@@ -19,6 +19,10 @@ pub enum MigrateError {
         step_id: &'static str,
         table_name: &'static str,
     },
+    #[error(
+        "migration step {step_id} cannot combine -- breaking with -- no-transaction; split non-transactional work into a separate non-breaking step"
+    )]
+    BreakingNoTransactionStep { step_id: &'static str },
     // The desktop startup dialog classifies this failure by matching
     // "created by a newer version of Anarlog" in the rendered message.
     #[error(
@@ -36,5 +40,23 @@ pub enum MigrateError {
     DatabaseAhead {
         missing_version: i64,
         max_applied_version: i64,
+    },
+    #[error(
+        "cloudsync alter migration {version} on table {table_name} failed ({migration_error}) and aborting its alter window also failed ({abort_error})"
+    )]
+    CloudsyncAlterAbortFailed {
+        version: i64,
+        table_name: &'static str,
+        #[source]
+        migration_error: Box<sqlx::migrate::MigrateError>,
+        abort_error: sqlx::Error,
+    },
+    #[error(
+        "migration failed ({migration_error}) and releasing the migration lock also failed ({release_error})"
+    )]
+    LockReleaseFailed {
+        #[source]
+        migration_error: Box<MigrateError>,
+        release_error: sqlx::Error,
     },
 }

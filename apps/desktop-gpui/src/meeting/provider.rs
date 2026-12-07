@@ -4,6 +4,7 @@ use std::{
     time::Duration,
 };
 
+use anlg_http::ANARLOG_USER_AGENT;
 use desktop_runtime::{CancellationToken, Result, ServiceError};
 use futures::{
     StreamExt,
@@ -20,6 +21,27 @@ use super::{
     model::{MAX_TEXT, failure},
 };
 
+const CLOUD_TIMEOUT: Duration = Duration::from_secs(60);
+// Local and LAN-hosted models can spend minutes loading weights, prefilling long
+// transcripts, or reasoning before emitting the first visible token.
+const LOCAL_TIMEOUT: Duration = Duration::from_secs(300);
+
+pub(crate) fn is_local_provider(provider: &str, base_url: &str) -> bool {
+    matches!(
+        provider,
+        "ollama" | "lmstudio" | "apple_foundation" | "unsloth" | "local"
+    ) || reqwest::Url::parse(base_url.trim())
+        .is_ok_and(|url| crate::product::providers::is_private_network_url(&url))
+}
+
+fn request_timeout(provider: &str, base_url: &str) -> Duration {
+    if is_local_provider(provider, base_url) {
+        LOCAL_TIMEOUT
+    } else {
+        CLOUD_TIMEOUT
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Protocol {
     OpenAi,
@@ -32,6 +54,7 @@ pub struct HttpProvider {
     client: reqwest::Client,
     connection: Connection,
     protocol: Protocol,
+    timeout: Duration,
 }
 
 impl ProviderServices {
@@ -69,15 +92,24 @@ impl HttpProvider {
             "openai" | "chatgpt" | "azure_openai" => Protocol::Responses,
             _ => Protocol::OpenAi,
         };
+        let timeout = request_timeout(&connection.provider, &connection.base_url);
         Ok(Self {
             client: reqwest::Client::builder()
+                .user_agent(ANARLOG_USER_AGENT)
                 .connect_timeout(Duration::from_secs(15))
                 .redirect(reqwest::redirect::Policy::none())
                 .build()
                 .map_err(failure)?,
             connection,
             protocol,
+            timeout,
         })
+    }
+
+    #[cfg(test)]
+    fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
     }
 }
 
@@ -87,13 +119,25 @@ impl ProviderAdapter for HttpProvider {
         request: Request,
     ) -> BoxFuture<'static, Result<BoxStream<'static, Result<ProviderEvent>>>> {
         let protocol = self.protocol;
-        let base = self.connection.base_url.trim_end_matches('/');
+        let subscription = super::subscription::parse(&self.connection.api_key);
+        let base = if self.connection.provider == "chatgpt" && subscription.is_some() {
+            super::subscription::chatgpt_codex_url(
+                self.connection.base_url.trim().trim_end_matches('/'),
+            )
+        } else {
+            self.connection
+                .base_url
+                .trim()
+                .trim_end_matches('/')
+                .to_owned()
+        };
+        let base = base.trim_end_matches('/');
         let model = &self.connection.model;
         let tools = tool_definitions();
-        let subscription = super::subscription::parse(&self.connection.api_key);
         let key = subscription
             .as_ref()
-            .map_or(self.connection.api_key.as_str(), |s| &s.access);
+            .map_or(self.connection.api_key.as_str(), |s| &s.access)
+            .trim();
         let systems = request
             .messages
             .iter()
@@ -110,7 +154,8 @@ impl ProviderAdapter for HttpProvider {
             .join("\n\n");
         let (url, mut body) = match protocol {
             Protocol::OpenAi => (
-                format!("{base}/chat/completions"),
+                openai_compat_endpoint(&self.connection.base_url, "chat/completions")
+                    .unwrap_or_else(|| format!("{base}/chat/completions")),
                 json!({
                     "model": model, "stream": true, "messages": openai_messages(&request.messages),
                 }),
@@ -149,10 +194,14 @@ impl ProviderAdapter for HttpProvider {
             structured_output(protocol, &self.connection.provider, structured, &mut body);
         }
         if self.connection.provider == "claude" && subscription.is_some() {
-            body["system"] = json!([
-                {"type":"text","text":"You are Claude Code, Anthropic's official CLI for Claude."},
-                {"type":"text","text":systems}
-            ]);
+            body["system"] = if systems.is_empty() {
+                json!([{"type":"text","text":super::subscription::CLAUDE_CODE_IDENTITY}])
+            } else {
+                json!([
+                    {"type":"text","text":super::subscription::CLAUDE_CODE_IDENTITY},
+                    {"type":"text","text":systems}
+                ])
+            };
         }
         let mut builder = self.client.post(url).json(&body);
         match protocol {
@@ -183,27 +232,49 @@ impl ProviderAdapter for HttpProvider {
             }
         }
         if self.connection.provider == "chatgpt"
-            && let Some(subscription) = subscription
+            && let Some(subscription) = subscription.as_ref()
         {
             builder = builder
                 .header("originator", "codex_cli_rs")
                 .header("OpenAI-Beta", "responses=experimental")
                 .header("User-Agent", "codex_cli_rs")
                 .header("session_id", uuid::Uuid::new_v4().to_string());
-            if let Some(account) = subscription.account_id {
+            if let Some(account) = subscription
+                .account_id
+                .clone()
+                .or_else(|| super::subscription::parse_chatgpt_account_id(&subscription.access))
+            {
                 builder = builder.header("ChatGPT-Account-ID", account);
+            }
+            if let Some(residency) =
+                super::subscription::parse_chatgpt_residency(&subscription.access)
+            {
+                builder = builder.header("x-openai-internal-codex-residency", residency);
             }
         }
         if self.connection.provider == "github_copilot" {
             builder = builder
-                .header("User-Agent", "GitHubCopilotChat/0.26.7")
-                .header("Editor-Version", "vscode/1.99.3")
-                .header("Editor-Plugin-Version", "copilot-chat/0.26.7")
-                .header("Copilot-Integration-Id", "vscode-chat");
+                .header("User-Agent", super::subscription::COPILOT_USER_AGENT)
+                .header(
+                    "Editor-Version",
+                    super::subscription::COPILOT_EDITOR_VERSION,
+                )
+                .header(
+                    "Editor-Plugin-Version",
+                    super::subscription::COPILOT_PLUGIN_VERSION,
+                )
+                .header(
+                    "Copilot-Integration-Id",
+                    super::subscription::COPILOT_INTEGRATION_ID,
+                );
         }
         if self.connection.provider == "ollama"
             && let Ok(url) = reqwest::Url::parse(base)
         {
+            // Ollama uses the OpenAI-compatible `/v1/chat/completions` endpoint here; do not
+            // inject `"think": false` or `reasoning_effort` by default because Ollama returns
+            // HTTP 400 on non-thinking models. Thinking models rely on `LOCAL_TIMEOUT` and
+            // streaming `reasoning`/`reasoning_content` progress instead.
             builder = builder.header("Origin", url.origin().ascii_serialization());
         }
         if self.connection.provider == "anarlog" {
@@ -220,21 +291,31 @@ impl ProviderAdapter for HttpProvider {
                     builder.header("x-device-fingerprint", &self.connection.device_fingerprint);
             }
         }
+        let subscription_provider = subscription
+            .is_some()
+            .then(|| self.connection.provider.clone());
+        let timeout = self.timeout;
         Box::pin(async move {
             if body.to_string().len() > MAX_TEXT {
                 return Err(failure("Provider input exceeds context limit."));
             }
             let response = tokio::select! {
                 _ = request.cancellation.cancelled() => return Err(ServiceError::Cancelled),
-                result = tokio::time::timeout(Duration::from_secs(60), builder.send()) =>
+                result = tokio::time::timeout(timeout, builder.send()) =>
                     result.map_err(|_| failure("Provider connection timed out."))?
                         .map_err(|_| failure("Provider connection failed."))?,
             };
             if !response.status().is_success() {
-                return Err(failure(format!(
-                    "Provider returned HTTP {}.",
-                    response.status().as_u16()
-                )));
+                let code = response.status().as_u16();
+                if matches!(code, 401 | 403)
+                    && let Some(provider) = subscription_provider.as_deref()
+                {
+                    return Err(failure(format!(
+                        "Provider returned HTTP {code}. Reconnect {} in Settings → Intelligence.",
+                        super::subscription::provider_display_name(provider)
+                    )));
+                }
+                return Err(failure(format!("Provider returned HTTP {code}.")));
             }
             let state = StreamState {
                 source: response
@@ -248,28 +329,40 @@ impl ProviderAdapter for HttpProvider {
                 decoder: Decoder::new(protocol),
                 pending: VecDeque::new(),
                 cancellation: request.cancellation,
+                timeout,
                 ended: false,
             };
             Ok(stream::try_unfold(state, |mut state| async move {
                 loop {
-                    if state.cancellation.is_cancelled() { return Err(ServiceError::Cancelled); }
-                    if let Some(event) = state.pending.pop_front() { return Ok(Some((event, state))); }
-                    if state.ended { return Ok(None); }
+                    if state.cancellation.is_cancelled() {
+                        return Err(ServiceError::Cancelled);
+                    }
+                    if let Some(event) = state.pending.pop_front() {
+                        return Ok(Some((event, state)));
+                    }
+                    if state.ended {
+                        return Ok(None);
+                    }
                     let bytes = tokio::select! {
                         _ = state.cancellation.cancelled() => return Err(ServiceError::Cancelled),
-                        result = tokio::time::timeout(Duration::from_secs(60), state.source.next()) =>
+                        result = tokio::time::timeout(state.timeout, state.source.next()) =>
                             result.map_err(|_| failure("Provider stream stalled."))?,
                     };
                     match bytes {
                         Some(bytes) => state.pending.extend(state.decoder.push(&bytes?)?),
                         None => {
-                            if !state.decoder.finished { return Err(failure("Provider stream ended before completion.")); }
+                            if !state.decoder.finished {
+                                return Err(failure("Provider stream ended before completion."));
+                            }
                             state.ended = true;
                         }
                     }
-                    if state.decoder.finished { state.ended = true; }
+                    if state.decoder.finished {
+                        state.ended = true;
+                    }
                 }
-            }).boxed())
+            })
+            .boxed())
         })
     }
 }
@@ -279,6 +372,7 @@ struct StreamState {
     decoder: Decoder,
     pending: VecDeque<ProviderEvent>,
     cancellation: CancellationToken,
+    timeout: Duration,
     ended: bool,
 }
 
@@ -343,7 +437,8 @@ impl Decoder {
             }
             let value: Value =
                 serde_json::from_str(&data).map_err(|_| failure("Malformed provider event."))?;
-            if value.get("error").is_some() || value["type"] == "error" {
+            if value.get("error").is_some_and(|error| !error.is_null()) || value["type"] == "error"
+            {
                 return Err(failure("Provider reported a stream error."));
             }
             match self.protocol {
@@ -355,8 +450,10 @@ impl Decoder {
                             }
                             let delta = &choice["delta"];
                             text(&mut events, &delta["content"], false);
-                            text(&mut events, &delta["reasoning_content"], true);
-                            text(&mut events, &delta["reasoning"], true);
+                            // Prefer `reasoning_content` over `reasoning` when proxies mirror both.
+                            if !text(&mut events, &delta["reasoning_content"], true) {
+                                text(&mut events, &delta["reasoning"], true);
+                            }
                             if let Some(tools) = delta["tool_calls"].as_array() {
                                 for tool in tools {
                                     let index = tool["index"]
@@ -410,9 +507,11 @@ impl Decoder {
                     }
                 }
                 Protocol::Responses => match value["type"].as_str() {
-                    Some("response.output_text.delta") => text(&mut events, &value["delta"], false),
+                    Some("response.output_text.delta") => {
+                        text(&mut events, &value["delta"], false);
+                    }
                     Some("response.reasoning_summary_text.delta") => {
-                        text(&mut events, &value["delta"], true)
+                        text(&mut events, &value["delta"], true);
                     }
                     Some("response.output_item.added")
                         if value["item"]["type"] == "function_call" =>
@@ -509,13 +608,16 @@ fn append(target: &mut String, value: &Value) {
         target.push_str(text);
     }
 }
-fn text(events: &mut Vec<ProviderEvent>, value: &Value, reasoning: bool) {
+fn text(events: &mut Vec<ProviderEvent>, value: &Value, reasoning: bool) -> bool {
     if let Some(text) = value.as_str().filter(|text| !text.is_empty()) {
         events.push(if reasoning {
             ProviderEvent::Reasoning(text.into())
         } else {
             ProviderEvent::Text(text.into())
         });
+        true
+    } else {
+        false
     }
 }
 
@@ -658,7 +760,10 @@ fn structured_output(
             };
         }
         Protocol::Responses => {
-            body["max_output_tokens"] = json!(tokens);
+            // Codex's ChatGPT subscription backend rejects `max_output_tokens`.
+            if provider != "chatgpt" {
+                body["max_output_tokens"] = json!(tokens);
+            }
             body["text"] = json!({"format": {"type": "json_schema", "strict": true, "name": "response", "schema": schema}});
         }
         Protocol::Anthropic => {
@@ -881,6 +986,46 @@ fn tool_definitions() -> Vec<Value> {
     ]
 }
 
+fn strip_suffix_ci<'a>(value: &'a str, suffix: &str) -> &'a str {
+    if value.len() >= suffix.len()
+        && value.is_char_boundary(value.len() - suffix.len())
+        && value[value.len() - suffix.len()..].eq_ignore_ascii_case(suffix)
+    {
+        &value[..value.len() - suffix.len()]
+    } else {
+        value
+    }
+}
+
+/// Joins an OpenAI-compatible path suffix (`"models"`, `"chat/completions"`) onto a
+/// gateway base URL, preserving custom path prefixes and query parameters while
+/// avoiding double slashes or duplicated `/chat/completions`.
+pub(crate) fn openai_compat_endpoint(base_url: &str, endpoint: &str) -> Option<String> {
+    let trimmed = base_url.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let mut url = reqwest::Url::parse(trimmed).ok()?;
+    if url.cannot_be_a_base() {
+        return None;
+    }
+    url.set_fragment(None);
+    let base_path = strip_suffix_ci(url.path().trim_end_matches('/'), "/chat/completions")
+        .trim_end_matches('/');
+    let suffix = endpoint.trim_matches('/');
+    let joined = if suffix.is_empty() {
+        if base_path.is_empty() {
+            "/".to_owned()
+        } else {
+            base_path.to_owned()
+        }
+    } else {
+        format!("{base_path}/{suffix}")
+    };
+    url.set_path(&joined);
+    Some(url.into())
+}
+
 pub fn default_base(provider: &str) -> Option<String> {
     Some(
         match provider {
@@ -1003,5 +1148,357 @@ mod tests {
         assert_eq!(messages[0]["tool_calls"][0]["id"], "call");
         assert_eq!(messages[1]["tool_call_id"], "call");
         assert_eq!(messages[1]["role"], "tool");
+    }
+
+    #[tokio::test]
+    async fn custom_gateway_requests_send_anarlog_user_agent() {
+        use wiremock::matchers::{header, method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .and(header("user-agent", "Anarlog"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "text/event-stream")
+                    .set_body_string(concat!(
+                        "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\n",
+                        "data: [DONE]\n\n"
+                    )),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let provider = HttpProvider::new(Connection {
+            provider: "custom".into(),
+            model: "test-model".into(),
+            base_url: format!("{}/v1", server.uri()),
+            api_key: "test-key".into(),
+            self_human_id: None,
+            device_fingerprint: String::new(),
+        })
+        .unwrap();
+
+        let mut stream = provider
+            .stream(Request {
+                session: desktop_runtime::SessionId("s1".into()),
+                messages: vec![Message {
+                    id: "m1".into(),
+                    role: Role::User,
+                    parts: vec![Part::Text { text: "hi".into() }],
+                }],
+                tools_allowed: false,
+                structured: None,
+                cancellation: CancellationToken::new(),
+            })
+            .await
+            .unwrap();
+
+        let mut text = String::new();
+        while let Some(event) = stream.next().await {
+            if let ProviderEvent::Text(chunk) = event.unwrap() {
+                text.push_str(&chunk);
+            }
+        }
+        assert_eq!(text, "ok");
+    }
+
+    #[tokio::test]
+    async fn custom_gateway_normalizes_base_url_paths_and_omits_empty_auth_header() {
+        use wiremock::matchers::{header, method, path, query_param};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        for (base, endpoint, expected) in [
+            (
+                "http://127.0.0.1:8080/v1",
+                "models",
+                "http://127.0.0.1:8080/v1/models",
+            ),
+            (
+                "http://127.0.0.1:8080/v1///",
+                "chat/completions",
+                "http://127.0.0.1:8080/v1/chat/completions",
+            ),
+            (
+                "https://gateway.example.com/openai/v1/",
+                "models",
+                "https://gateway.example.com/openai/v1/models",
+            ),
+            (
+                "https://gateway.example.com/openai/v1/",
+                "chat/completions",
+                "https://gateway.example.com/openai/v1/chat/completions",
+            ),
+            (
+                "http://127.0.0.1:8080/",
+                "models",
+                "http://127.0.0.1:8080/models",
+            ),
+            (
+                "https://gateway.example.com/openai/v1/chat/completions/",
+                "models",
+                "https://gateway.example.com/openai/v1/models",
+            ),
+            (
+                "https://gateway.example.com/openai/v1/chat/completions",
+                "chat/completions",
+                "https://gateway.example.com/openai/v1/chat/completions",
+            ),
+            (
+                "https://gateway.example.com/openai/v1/?api-version=2024-06-01#frag",
+                "chat/completions",
+                "https://gateway.example.com/openai/v1/chat/completions?api-version=2024-06-01",
+            ),
+        ] {
+            assert_eq!(
+                openai_compat_endpoint(base, endpoint).as_deref(),
+                Some(expected),
+                "base={base} endpoint={endpoint}"
+            );
+        }
+
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/openai/v1/chat/completions"))
+            .and(query_param("api-version", "2024-06-01"))
+            .and(header("user-agent", ANARLOG_USER_AGENT))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "text/event-stream")
+                    .set_body_string(concat!(
+                        "data: {\"choices\":[{\"delta\":{\"content\":\"prefixed\"}}]}\n\n",
+                        "data: [DONE]\n\n"
+                    )),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let provider = HttpProvider::new(Connection {
+            provider: "custom".into(),
+            model: "anthropic/claude-sonnet-4".into(),
+            base_url: format!("{}/openai/v1///?api-version=2024-06-01", server.uri()),
+            api_key: "   ".into(),
+            self_human_id: None,
+            device_fingerprint: String::new(),
+        })
+        .unwrap();
+
+        let mut stream = provider
+            .stream(Request {
+                session: desktop_runtime::SessionId("s1".into()),
+                messages: vec![Message {
+                    id: "m1".into(),
+                    role: Role::User,
+                    parts: vec![Part::Text { text: "hi".into() }],
+                }],
+                tools_allowed: false,
+                structured: None,
+                cancellation: CancellationToken::new(),
+            })
+            .await
+            .unwrap();
+
+        let mut text = String::new();
+        while let Some(event) = stream.next().await {
+            if let ProviderEvent::Text(chunk) = event.unwrap() {
+                text.push_str(&chunk);
+            }
+        }
+        assert_eq!(text, "prefixed");
+
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(requests.len(), 1);
+        assert!(
+            !requests[0]
+                .headers
+                .contains_key(reqwest::header::AUTHORIZATION),
+            "keyless custom gateway chat requests must omit Authorization header"
+        );
+    }
+
+    #[test]
+    fn local_and_private_network_providers_use_five_minute_timeout() {
+        let connection = |provider: &str, base_url: &str| {
+            HttpProvider::new(Connection {
+                provider: provider.into(),
+                model: "test-model".into(),
+                base_url: base_url.into(),
+                api_key: String::new(),
+                self_human_id: None,
+                device_fingerprint: String::new(),
+            })
+            .unwrap()
+            .timeout
+        };
+
+        for (provider, base_url, expected) in [
+            ("ollama", "http://127.0.0.1:11434/v1", LOCAL_TIMEOUT),
+            ("ollama", "https://ollama.example.com/v1", LOCAL_TIMEOUT),
+            ("lmstudio", "http://127.0.0.1:1234/v1", LOCAL_TIMEOUT),
+            ("apple_foundation", "", LOCAL_TIMEOUT),
+            ("unsloth", "http://127.0.0.1:8888/v1", LOCAL_TIMEOUT),
+            ("custom", "http://localhost:11434/v1", LOCAL_TIMEOUT),
+            ("custom", "http://127.0.0.1:8080/v1", LOCAL_TIMEOUT),
+            ("custom", "http://[::1]:11434/v1", LOCAL_TIMEOUT),
+            ("custom", "http://mac-studio.local:11434/v1", LOCAL_TIMEOUT),
+            ("custom", "http://192.168.1.50:11434/v1", LOCAL_TIMEOUT),
+            ("custom", "http://10.0.0.5:8000/v1", LOCAL_TIMEOUT),
+            ("custom", "http://172.16.0.10:8000/v1", LOCAL_TIMEOUT),
+            ("openai", "https://api.openai.com/v1", CLOUD_TIMEOUT),
+            ("anthropic", "https://api.anthropic.com/v1", CLOUD_TIMEOUT),
+            ("openrouter", "https://openrouter.ai/api/v1", CLOUD_TIMEOUT),
+            ("custom", "https://api.example.com/v1", CLOUD_TIMEOUT),
+        ] {
+            assert_eq!(
+                connection(provider, base_url),
+                expected,
+                "unexpected timeout for provider={provider:?} base_url={base_url:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn streaming_reasoning_chunks_keep_stream_alive_until_visible_text_arrives() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        async fn read_request(socket: &mut tokio::net::TcpStream) -> (String, Value) {
+            let mut raw = Vec::new();
+            let mut buf = [0u8; 4096];
+            let body_start = loop {
+                let n = socket.read(&mut buf).await.unwrap();
+                assert!(n > 0);
+                raw.extend_from_slice(&buf[..n]);
+                if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                    break pos + 4;
+                }
+            };
+            let headers = std::str::from_utf8(&raw[..body_start]).unwrap().to_owned();
+            let content_length: usize = headers
+                .lines()
+                .find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    name.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse().ok())
+                        .flatten()
+                })
+                .unwrap_or(0);
+            while raw.len() < body_start + content_length {
+                let n = socket.read(&mut buf).await.unwrap();
+                assert!(n > 0);
+                raw.extend_from_slice(&buf[..n]);
+            }
+            let body: Value =
+                serde_json::from_slice(&raw[body_start..body_start + content_length]).unwrap();
+            (headers, body)
+        }
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let (headers, body) = read_request(&mut socket).await;
+            assert!(headers.starts_with("POST /v1/chat/completions "));
+            assert!(body.get("think").is_none());
+
+            socket
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n",
+                )
+                .await
+                .unwrap();
+            socket.flush().await.unwrap();
+
+            for frame in [
+                "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\",\"content\":\"\",\"reasoning\":\"Thinking step 1. \"}}]}\n\n",
+                "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"Step 2. \",\"reasoning\":\"Step 2. \"}}]}\n\n",
+                "data: {\"choices\":[{\"delta\":{\"reasoning\":\"Step 3.\"}}]}\n\n",
+                "data: {\"choices\":[{\"delta\":{\"content\":\"Summary body\"}}]}\n\ndata: [DONE]\n\n",
+            ] {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                socket.write_all(frame.as_bytes()).await.unwrap();
+                socket.flush().await.unwrap();
+            }
+
+            // Second connection stalls after headers to confirm the per-chunk timeout still fires.
+            let (mut stalled, _) = listener.accept().await.unwrap();
+            let _ = read_request(&mut stalled).await;
+            stalled
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n",
+                )
+                .await
+                .unwrap();
+            stalled.flush().await.unwrap();
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        });
+
+        let make_request = || Request {
+            session: desktop_runtime::SessionId("s1".into()),
+            messages: vec![Message {
+                id: "m1".into(),
+                role: Role::User,
+                parts: vec![Part::Text {
+                    text: "Summarize".into(),
+                }],
+            }],
+            tools_allowed: false,
+            structured: None,
+            cancellation: CancellationToken::new(),
+        };
+
+        let provider = HttpProvider::new(Connection {
+            provider: "ollama".into(),
+            model: "qwen3:8b".into(),
+            base_url: format!("http://{addr}/v1"),
+            api_key: String::new(),
+            self_human_id: None,
+            device_fingerprint: String::new(),
+        })
+        .unwrap();
+        assert_eq!(provider.timeout, LOCAL_TIMEOUT);
+
+        // 4 frames spaced 100ms apart (400ms total > 300ms timeout) succeed because each
+        // reasoning chunk resets the per-chunk idle timeout.
+        let mut stream = provider
+            .with_timeout(Duration::from_millis(300))
+            .stream(make_request())
+            .await
+            .unwrap();
+
+        let mut reasoning = String::new();
+        let mut text = String::new();
+        while let Some(event) = stream.next().await {
+            match event.unwrap() {
+                ProviderEvent::Reasoning(chunk) => reasoning.push_str(&chunk),
+                ProviderEvent::Text(chunk) => text.push_str(&chunk),
+                ProviderEvent::Tool { .. } => panic!("unexpected tool event"),
+            }
+        }
+        assert_eq!(reasoning, "Thinking step 1. Step 2. Step 3.");
+        assert_eq!(text, "Summary body");
+
+        let mut stalled_stream = HttpProvider::new(Connection {
+            provider: "ollama".into(),
+            model: "qwen3:8b".into(),
+            base_url: format!("http://{addr}/v1"),
+            api_key: String::new(),
+            self_human_id: None,
+            device_fingerprint: String::new(),
+        })
+        .unwrap()
+        .with_timeout(Duration::from_millis(60))
+        .stream(make_request())
+        .await
+        .unwrap();
+        assert!(matches!(
+            stalled_stream.next().await,
+            Some(Err(ServiceError::Failed(_)))
+        ));
+
+        server.await.unwrap();
     }
 }

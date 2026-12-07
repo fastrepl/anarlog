@@ -656,8 +656,8 @@ function AppToast({ toast, size, stackDepth, stacked }: AppToastProps) {
                     ? "bg-primary text-primary-foreground hover:bg-primary/90"
                     : "border-border bg-background text-foreground hover:bg-accent border",
                   compact
-                    ? "min-h-7 rounded-md px-2.5 py-1 text-xs"
-                    : "min-h-9 rounded-lg px-3 py-1.5 text-sm",
+                    ? "min-h-7 rounded-full px-3 py-1 text-xs"
+                    : "min-h-9 rounded-full px-4 py-1.5 text-sm",
                 ])}
               >
                 {action.label}

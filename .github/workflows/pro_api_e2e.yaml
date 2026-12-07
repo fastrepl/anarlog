@@ -22,7 +22,7 @@ jobs:
     name: Pro transcription API
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/powershell 2> /dev/null || true
           df -h /
@@ -35,7 +35,7 @@ jobs:
           infisical run \
             --token="$INFISICAL_TOKEN" \
             --env=dev \
-            --projectId=87dad7b5-72a6-4791-9228-b3b86b169db1 \
+            --projectId=2c657781-c315-4082-b5e1-33ab5755cfcf \
             --path=/anarlog/stt \
             -- cargo test -p transcribe-proxy --test pro_api_e2e -- --ignored --nocapture
         env:
@@ -45,7 +45,7 @@ jobs:
     name: Pro intelligence API
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/powershell 2> /dev/null || true
           df -h /
@@ -58,7 +58,7 @@ jobs:
           infisical run \
             --token="$INFISICAL_TOKEN" \
             --env=dev \
-            --projectId=87dad7b5-72a6-4791-9228-b3b86b169db1 \
+            --projectId=2c657781-c315-4082-b5e1-33ab5755cfcf \
             --path=/anarlog/llm \
             -- cargo test -p llm-proxy --test proxy_e2e proxy_e2e::openrouter -- --ignored --nocapture
         env:

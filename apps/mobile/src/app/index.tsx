@@ -38,11 +38,13 @@ import { useTimelineSessions, type TimelineSession } from "@/data/timeline";
 import { confirmDestructive } from "@/lib/confirm";
 import { captureOperationalError } from "@/lib/error-reporting";
 import { scrollVisibility } from "@/lib/scroll-visibility";
+import { autoListenParamForDecision } from "@/note/recording-consent";
 import {
   deviceHasActionButton,
   dismissActionButtonCard,
   useActionButtonSetup,
 } from "@/quick-actions/action-button-setup";
+import { requestAiDataSharingConsent } from "@/settings/ai-consent";
 import { createStyleHook, useColors } from "@/settings/theme-provider";
 import { syncMobileNow } from "@/sync/mobile-sync";
 
@@ -141,13 +143,26 @@ export default function HomeScreen() {
     if (busyRef.current) return;
     busyRef.current = true;
     try {
+      let listenParam: "1" | "local" | "stt" | undefined;
+      if (listen) {
+        const decision = await requestAiDataSharingConsent({
+          accountId: auth.session?.user.id ?? null,
+          kinds: ["stt", "llm"],
+          entryPoint: "recording",
+          hasPro: auth.billing.isPro,
+          bypass: auth.bypass,
+        });
+        const nextParam = autoListenParamForDecision(decision);
+        if (!nextParam) return;
+        listenParam = nextParam;
+      }
       const sessionId = await createSession({
         entryPoint,
         ownerUserId: auth.session?.user.id,
       });
       router.push({
         pathname: "/note/[id]",
-        params: { id: sessionId, ...(listen && { listen: "1" }) },
+        params: { id: sessionId, ...(listenParam && { listen: listenParam }) },
       });
     } catch (error) {
       captureOperationalError(error, {
@@ -167,6 +182,7 @@ export default function HomeScreen() {
         <UserAvatarButton
           accessibilityLabel="Open settings"
           onPress={() => router.push("/settings")}
+          testID="open-settings"
           user={auth.session?.user ?? null}
         />
         <View style={styles.headerActions}>
@@ -174,17 +190,20 @@ export default function HomeScreen() {
             accessibilityLabel="Create new note"
             icon="new-note"
             onPress={() => void createAndOpen()}
+            testID="new-note"
           />
           <IconButton
             accessibilityLabel="Search meetings"
             icon="search"
             onPress={() => setSearching(true)}
+            testID="search-notes"
           />
         </View>
       </View>
 
       <View style={styles.timeline}>
         <Animated.FlatList
+          testID="note-list"
           data={items}
           keyExtractor={(item) => item.key}
           initialNumToRender={12}
@@ -224,7 +243,7 @@ export default function HomeScreen() {
             ) : null
           }
           ListEmptyComponent={
-            <View style={styles.empty}>
+            <View style={styles.empty} testID="note-list-empty">
               <Text style={styles.emptyTitle}>
                 {isLoading
                   ? "Loading meetings…"

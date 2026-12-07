@@ -1,7 +1,7 @@
 //! The summary states of shipping's `Enhanced` view and its summary tab: Generate summary,
 //! AI setup, streaming, generation errors, and the template picker with Regenerate.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -16,12 +16,13 @@ use super::{NoteEvent, NoteView, icon, neutral};
 use crate::ui::a11y::Accessible;
 use crate::{
     contracts::{ProductRoute, WorkspaceEvent},
+    editor::holds::NoteHolds,
     meeting::{
         ai::StreamObserver, ai_view::AiViewServices, context, model::failure, widgets::spinner,
     },
     ui::{
         input::{InputEvent, TextInput},
-        theme::Theme,
+        theme::{Theme, radius},
     },
     workspace::{
         resource_list::Glyph,
@@ -32,24 +33,24 @@ use crate::{
 /// Shipping's `MIN_WORDS_FOR_SUMMARY` and `MIN_TRANSCRIPT_CHARACTERS_FOR_SUMMARY`.
 const MIN_WORDS: usize = 5;
 const MIN_CHARACTERS: usize = 160;
+/// Cap retained terminal summary failures so failed sessions never accumulate unboundedly.
+const MAX_FAILED_SUMMARIES: usize = 32;
 
-/// A summary generating (or failed) for one session.
-pub(super) struct SummaryJob {
+/// An actively streaming summary job for one session.
+pub(super) struct ActiveSummaryJob {
+    generation: u64,
     /// The summary being replaced; `None` while generation creates one.
     pub(super) document: Option<DocumentId>,
+    runtime: RuntimeHandle,
     trigger: SummaryTrigger,
     stream: Arc<Mutex<(String, String)>>,
     pub(super) text: String,
     pub(super) reasoning: bool,
-    pub(super) error: Option<String>,
     cancellation: CancellationToken,
+    reservation: InFlightReservation,
 }
 
-impl SummaryJob {
-    pub(super) fn running(&self) -> bool {
-        self.error.is_none()
-    }
-
+impl ActiveSummaryJob {
     pub(super) fn shows(&self, document: &str) -> bool {
         self.document
             .as_ref()
@@ -70,9 +71,59 @@ impl SummaryJob {
     }
 }
 
-impl Drop for SummaryJob {
+impl Drop for ActiveSummaryJob {
     fn drop(&mut self) {
         self.cancellation.cancel();
+    }
+}
+
+/// A bounded terminal failure record retained only for UI retry after the active job is removed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct FailedSummary {
+    pub(super) document: Option<DocumentId>,
+    trigger: SummaryTrigger,
+    pub(super) error: String,
+}
+
+impl FailedSummary {
+    pub(super) fn shows(&self, document: &str) -> bool {
+        self.document
+            .as_ref()
+            .is_none_or(|target| target.0.as_ref() == document)
+    }
+}
+
+/// Typed per-session summary lifecycle state observed by views.
+pub(super) enum SummaryJobState<'a> {
+    Running(&'a ActiveSummaryJob),
+    Failed(&'a FailedSummary),
+}
+
+impl SummaryJobState<'_> {
+    pub(super) fn running(&self) -> bool {
+        matches!(self, Self::Running(_))
+    }
+
+    pub(super) fn shows(&self, document: &str) -> bool {
+        match self {
+            Self::Running(job) => job.shows(document),
+            Self::Failed(failed) => failed.shows(document),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GenerateOutcome {
+    Started { generation: u64 },
+    AlreadyRunning,
+    Paused,
+    Held,
+    Unavailable,
+}
+
+impl GenerateOutcome {
+    pub(crate) fn is_started(self) -> bool {
+        matches!(self, Self::Started { .. })
     }
 }
 
@@ -92,15 +143,16 @@ pub(super) fn load_model(runtime: &RuntimeHandle) -> Result<desktop_runtime::Rep
         let settings = crate::meeting::config::preferences(&runtime_for_read).await?;
         let provider = settings.text("current_llm_provider");
         let hosted = matches!(provider.as_str(), "anarlog" | "hyprnote");
+        let base_url =
+            settings.provider(crate::meeting::config::ProviderKind::Llm, &provider)["base_url"]
+                .as_str()
+                .unwrap_or_default();
         Ok(ModelState {
             configured: settings.value("intelligence_disabled") != &Value::Bool(true)
                 && !provider.is_empty()
                 && !settings.text("current_llm_model").is_empty(),
             hosted,
-            local: matches!(
-                provider.as_str(),
-                "apple_foundation" | "lmstudio" | "ollama" | "unsloth"
-            ),
+            local: crate::meeting::provider::is_local_provider(&provider, base_url),
         })
     })
 }
@@ -172,6 +224,23 @@ pub(super) async fn auto_summary(
 ) -> Result<AutoSummary> {
     let model = load_model(runtime)?.receive().await?;
     if !model.configured || (model.hosted && !pro) {
+        return Ok(AutoSummary::Skip);
+    }
+    let id = session.clone();
+    let exists = runtime
+        .submit(move |services| async move {
+            services
+                .executor
+                .execute(
+                    "SELECT 1 FROM sessions WHERE id = ? AND deleted_at IS NULL".into(),
+                    vec![json!(id)],
+                )
+                .await
+                .map_err(failure)
+        })?
+        .receive()
+        .await?;
+    if exists.is_empty() {
         return Ok(AutoSummary::Skip);
     }
     if if_empty {
@@ -328,9 +397,12 @@ pub(super) struct TemplatePicker {
     _subscription: gpui::Subscription,
 }
 
-/// Markdown blocks as the summary streams, set like the note's typography.
+/// Markdown blocks as the summary streams, set like the note's typography, with the blank
+/// line the saved summary puts before each heading that follows content.
 fn markdown_blocks(text: &str) -> Vec<(u8, usize, String)> {
-    text.lines()
+    let mut blocks: Vec<(u8, usize, String)> = Vec::new();
+    for block in text
+        .lines()
         .filter(|line| !line.trim().is_empty())
         .map(|line| {
             let indent = line.len() - line.trim_start().len();
@@ -347,7 +419,13 @@ fn markdown_blocks(text: &str) -> Vec<(u8, usize, String)> {
             }
             (0, 0, line.to_owned())
         })
-        .collect()
+    {
+        if block.0 > 0 && blocks.last().is_some_and(|(level, _, _)| *level == 0) {
+            blocks.push((0, 0, String::new()));
+        }
+        blocks.push(block);
+    }
+    blocks
 }
 
 /// `**bold**` runs, set semibold like the editor's bold mark.
@@ -388,6 +466,7 @@ fn button(
 ) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
+        .rounded(radius::FULL)
         .flex()
         .flex_shrink_0()
         .items_center()
@@ -398,7 +477,7 @@ fn button(
         .a11y_button(label)
         .map(|button| {
             if small {
-                button.h_7().px_2().text_xs().line_height(px(16.))
+                button.h_7().px_3().text_xs().line_height(px(16.))
             } else {
                 button.h_9().px_4().text_sm().line_height(px(20.))
             }
@@ -436,7 +515,7 @@ pub enum SummaryEvent {
     },
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SummaryTrigger {
     Manual,
     Auto { if_empty: bool },
@@ -447,22 +526,200 @@ enum SummaryOutcome {
     Skipped,
 }
 
+struct InFlightCounter {
+    tx: Arc<tokio::sync::watch::Sender<usize>>,
+}
+
+impl Default for InFlightCounter {
+    fn default() -> Self {
+        let (tx, _) = tokio::sync::watch::channel(0);
+        Self { tx: Arc::new(tx) }
+    }
+}
+
+struct InFlightGuard {
+    tx: Arc<tokio::sync::watch::Sender<usize>>,
+}
+
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        self.tx
+            .send_modify(|count| *count = count.saturating_sub(1));
+    }
+}
+
+impl InFlightCounter {
+    fn enter(&self) -> InFlightGuard {
+        self.tx.send_modify(|count| *count += 1);
+        InFlightGuard {
+            tx: self.tx.clone(),
+        }
+    }
+
+    fn wait_idle(&self) -> futures::future::BoxFuture<'static, ()> {
+        let mut rx = self.tx.subscribe();
+        Box::pin(async move {
+            loop {
+                if *rx.borrow_and_update() == 0 {
+                    return;
+                }
+                if rx.changed().await.is_err() {
+                    return;
+                }
+            }
+        })
+    }
+}
+
+enum ReservationState {
+    Queued(InFlightGuard),
+    Started,
+    Cancelled,
+}
+
+#[derive(Clone)]
+struct InFlightReservation(Arc<Mutex<ReservationState>>);
+
+impl InFlightReservation {
+    fn new(guard: InFlightGuard) -> Self {
+        Self(Arc::new(Mutex::new(ReservationState::Queued(guard))))
+    }
+
+    /// Releases a queued summary's in-flight reservation immediately if cancellation wins before
+    /// the serial AI worker starts executing the job (so a long-running chat ahead in the queue
+    /// cannot stall writer pause or app quit). Returns `true` when the job had not started yet.
+    fn cancel_if_queued(&self) -> bool {
+        let dropped = {
+            let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            if matches!(*state, ReservationState::Queued(_)) {
+                match std::mem::replace(&mut *state, ReservationState::Cancelled) {
+                    ReservationState::Queued(guard) => Some(guard),
+                    _ => None,
+                }
+            } else {
+                None
+            }
+        };
+        let was_queued = dropped.is_some();
+        drop(dropped);
+        was_queued
+    }
+
+    /// Claims ownership of the in-flight guard when the serial AI worker begins executing the job.
+    /// Returns `None` if cancellation won while the job was still queued.
+    fn start(&self) -> Option<InFlightGuard> {
+        let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if matches!(*state, ReservationState::Queued(_)) {
+            match std::mem::replace(&mut *state, ReservationState::Started) {
+                ReservationState::Queued(guard) => Some(guard),
+                _ => None,
+            }
+        } else {
+            None
+        }
+    }
+}
+
+struct PendingAutoClaim {
+    generation: u64,
+    cancellation: CancellationToken,
+    runtime: RuntimeHandle,
+    if_empty: bool,
+}
+
+struct DeferredAutoClaim {
+    runtime: RuntimeHandle,
+    if_empty: bool,
+}
+
+struct PendingCompletion {
+    session: SessionId,
+    document: DocumentId,
+    title: String,
+    runtime: RuntimeHandle,
+}
+
+struct PausedInFlightJob {
+    runtime: RuntimeHandle,
+    trigger: SummaryTrigger,
+}
+
 /// Summary generations by session, scoped to the app so closing a standalone note window does
 /// not cancel in-flight generation or drop its completion notification and workflows.
-#[derive(Default)]
+///
+/// Only actively running jobs live in `jobs`; terminal failures move into bounded `failed`
+/// storage and are cleared on retry, session removal, hold, or eviction.
 pub struct SummaryJobs {
-    jobs: HashMap<SessionId, SummaryJob>,
+    next_generation: u64,
+    root_cancel: CancellationToken,
+    paused: bool,
+    in_flight: InFlightCounter,
+    jobs: HashMap<SessionId, ActiveSummaryJob>,
+    pending_claims: HashMap<SessionId, PendingAutoClaim>,
+    deferred_claims: HashMap<SessionId, DeferredAutoClaim>,
+    /// Already-started jobs cancelled by `pause_all`; if their accepted `save_document` still
+    /// finishes with `SummaryOutcome::Completed`, completion is retained until resume, and if an
+    /// automatic summary is cancelled before saving, it replays once writers resume.
+    paused_in_flight: HashMap<(SessionId, u64), PausedInFlightJob>,
+    pending_completions: Vec<PendingCompletion>,
+    delivering_completions: HashMap<(SessionId, DocumentId), (u64, CancellationToken)>,
+    failed: HashMap<SessionId, FailedSummary>,
+    failed_order: VecDeque<SessionId>,
     poll: Option<gpui::Task<()>>,
+    _holds_subscription: Option<gpui::Subscription>,
+}
+
+impl Default for SummaryJobs {
+    fn default() -> Self {
+        Self {
+            next_generation: 0,
+            root_cancel: CancellationToken::new(),
+            paused: false,
+            in_flight: InFlightCounter::default(),
+            jobs: HashMap::new(),
+            pending_claims: HashMap::new(),
+            deferred_claims: HashMap::new(),
+            paused_in_flight: HashMap::new(),
+            pending_completions: Vec::new(),
+            delivering_completions: HashMap::new(),
+            failed: HashMap::new(),
+            failed_order: VecDeque::new(),
+            poll: None,
+            _holds_subscription: None,
+        }
+    }
+}
+
+impl Drop for SummaryJobs {
+    fn drop(&mut self) {
+        self.root_cancel.cancel();
+        for (_, job) in self.jobs.drain() {
+            job.cancellation.cancel();
+            job.reservation.cancel_if_queued();
+        }
+        for (_, (_, token)) in self.delivering_completions.drain() {
+            token.cancel();
+        }
+    }
 }
 
 impl gpui::EventEmitter<SummaryEvent> for SummaryJobs {}
 
 impl SummaryJobs {
+    fn new(cx: &mut Context<Self>) -> Self {
+        let holds = cx.observe_global::<NoteHolds>(|this, cx| {
+            this.cancel_held_sessions(cx);
+        });
+        let mut jobs = Self::default();
+        jobs._holds_subscription = Some(holds);
+        jobs
+    }
+
     pub fn global(cx: &mut gpui::App) -> gpui::Entity<Self> {
         if let Some(global) = cx.try_global::<SummaryJobsGlobal>() {
             return global.0.clone();
         }
-        let jobs = cx.new(|_| Self::default());
+        let jobs = cx.new(Self::new);
         cx.set_global(SummaryJobsGlobal(jobs.clone()));
         jobs
     }
@@ -472,8 +729,12 @@ impl SummaryJobs {
             .map(|global| global.0.clone())
     }
 
-    pub(super) fn job(&self, session: &SessionId) -> Option<&SummaryJob> {
-        self.jobs.get(session)
+    pub(super) fn job(&self, session: &SessionId) -> Option<SummaryJobState<'_>> {
+        if let Some(job) = self.jobs.get(session) {
+            Some(SummaryJobState::Running(job))
+        } else {
+            self.failed.get(session).map(SummaryJobState::Failed)
+        }
     }
 
     #[cfg(test)]
@@ -481,19 +742,369 @@ impl SummaryJobs {
         self.jobs.contains_key(session)
     }
 
+    #[cfg(test)]
+    fn failed(&self, session: &SessionId) -> Option<&FailedSummary> {
+        self.failed.get(session)
+    }
+
+    pub(crate) fn is_paused(&self) -> bool {
+        self.paused
+    }
+
+    fn record_failure(&mut self, session: SessionId, failure: FailedSummary) {
+        self.failed_order.retain(|existing| existing != &session);
+        self.failed.insert(session.clone(), failure);
+        self.failed_order.push_back(session);
+        while self.failed_order.len() > MAX_FAILED_SUMMARIES {
+            if let Some(oldest) = self.failed_order.pop_front() {
+                self.failed.remove(&oldest);
+            }
+        }
+    }
+
+    fn clear_failure(&mut self, session: &SessionId) -> bool {
+        let removed = self.failed.remove(session).is_some();
+        if removed {
+            self.failed_order.retain(|existing| existing != session);
+        }
+        removed
+    }
+
+    fn cancel_retained_completions_for_session(&mut self, session: &SessionId) -> bool {
+        let mut changed = false;
+        let before_in_flight = self.paused_in_flight.len();
+        self.paused_in_flight.retain(|(id, _), _| id != session);
+        changed |= self.paused_in_flight.len() != before_in_flight;
+
+        let before_pending = self.pending_completions.len();
+        self.pending_completions
+            .retain(|completion| &completion.session != session);
+        changed |= self.pending_completions.len() != before_pending;
+
+        let delivering: Vec<(SessionId, DocumentId)> = self
+            .delivering_completions
+            .keys()
+            .filter(|(id, _)| id == session)
+            .cloned()
+            .collect();
+        for key in delivering {
+            if let Some((_, token)) = self.delivering_completions.remove(&key) {
+                token.cancel();
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    fn queue_pending_completion(&mut self, completion: PendingCompletion) {
+        if let Some(existing) = self.pending_completions.iter_mut().find(|existing| {
+            existing.session == completion.session && existing.document == completion.document
+        }) {
+            *existing = completion;
+        } else {
+            self.pending_completions.push(completion);
+        }
+    }
+
+    fn deliver_paused_completion(&mut self, completion: PendingCompletion, cx: &mut Context<Self>) {
+        if self.paused {
+            self.queue_pending_completion(completion);
+            return;
+        }
+        if NoteHolds::held(cx, &completion.session) {
+            return;
+        }
+        self.next_generation = self.next_generation.wrapping_add(1);
+        let delivery_generation = self.next_generation;
+        let token = CancellationToken::new();
+        let key = (completion.session.clone(), completion.document.clone());
+        if let Some((_, previous)) = self
+            .delivering_completions
+            .insert(key.clone(), (delivery_generation, token.clone()))
+        {
+            previous.cancel();
+        }
+        let runtime = completion.runtime.clone();
+        let session = completion.session.clone();
+        let document = completion.document.clone();
+        let fallback_title = completion.title.clone();
+        cx.spawn(async move |this, cx| {
+            let valid_title = loop {
+                if token.is_cancelled() {
+                    break None;
+                }
+                let read = runtime.read(token.clone(), {
+                    let session = session.clone();
+                    let document = document.clone();
+                    move |services| async move {
+                        services
+                            .executor
+                            .execute(
+                                "SELECT s.title FROM sessions s JOIN session_documents d ON d.session_id = s.id WHERE s.id = ? AND s.deleted_at IS NULL AND d.id = ? AND d.deleted_at IS NULL"
+                                    .into(),
+                                vec![json!(session), json!(document)],
+                            )
+                            .await
+                            .map_err(failure)
+                    }
+                });
+                let outcome = match read {
+                    Ok(reply) => reply.receive().await,
+                    Err(error) => Err(error),
+                };
+                match outcome {
+                    Ok(rows) => {
+                        break rows.first().map(|row| {
+                            row["title"]
+                                .as_str()
+                                .map(str::to_owned)
+                                .unwrap_or_else(|| fallback_title.clone())
+                        });
+                    }
+                    Err(desktop_runtime::ServiceError::Busy) => {
+                        let backoff =
+                            std::pin::pin!(cx.background_executor().timer(Duration::from_millis(50)));
+                        let cancelled = std::pin::pin!(token.cancelled());
+                        if matches!(
+                            futures::future::select(cancelled, backoff).await,
+                            futures::future::Either::Left(_)
+                        ) {
+                            break None;
+                        }
+                    }
+                    Err(_) => break None,
+                }
+            };
+            let _ = this.update(cx, |this, cx| {
+                if this
+                    .delivering_completions
+                    .get(&key)
+                    .is_some_and(|(active_generation, _)| *active_generation == delivery_generation)
+                {
+                    this.delivering_completions.remove(&key);
+                }
+                if token.is_cancelled() || NoteHolds::held(cx, &session) {
+                    return;
+                }
+                let Some(title) = valid_title else {
+                    return;
+                };
+                if this.paused {
+                    this.queue_pending_completion(PendingCompletion {
+                        session,
+                        document,
+                        title,
+                        runtime,
+                    });
+                    return;
+                }
+                cx.emit(SummaryEvent::Completed {
+                    session,
+                    document,
+                    title,
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Cancels an active summary job or pending/deferred auto-summary claim (if any) and clears
+    /// any retained failure for `session`.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn cancel_session(&mut self, session: &SessionId, cx: &mut Context<Self>) -> bool {
+        let mut cancelled = false;
+        if let Some(job) = self.jobs.remove(session) {
+            job.cancellation.cancel();
+            job.reservation.cancel_if_queued();
+            cancelled = true;
+        }
+        if let Some(claim) = self.pending_claims.remove(session) {
+            claim.cancellation.cancel();
+            cancelled = true;
+        }
+        if self.deferred_claims.remove(session).is_some() {
+            cancelled = true;
+        }
+        cancelled |= self.cancel_retained_completions_for_session(session);
+        let cleared_failure = self.clear_failure(session);
+        if self.jobs.is_empty() {
+            self.poll = None;
+        }
+        if cancelled || cleared_failure {
+            cx.notify();
+        }
+        cancelled
+    }
+
+    /// Cancels active summary jobs and pending/deferred claims and clears retained failures for
+    /// `ids`.
+    pub(crate) fn cancel_sessions(&mut self, ids: &[SessionId], cx: &mut Context<Self>) {
+        let mut changed = false;
+        for id in ids {
+            if let Some(job) = self.jobs.remove(id) {
+                job.cancellation.cancel();
+                job.reservation.cancel_if_queued();
+                changed = true;
+            }
+            if let Some(claim) = self.pending_claims.remove(id) {
+                claim.cancellation.cancel();
+                changed = true;
+            }
+            if self.deferred_claims.remove(id).is_some() {
+                changed = true;
+            }
+            changed |= self.cancel_retained_completions_for_session(id);
+            changed |= self.clear_failure(id);
+        }
+        if self.jobs.is_empty() {
+            self.poll = None;
+        }
+        if changed {
+            cx.notify();
+        }
+    }
+
+    fn cancel_held_sessions(&mut self, cx: &mut Context<Self>) {
+        let held: Vec<SessionId> = self
+            .jobs
+            .keys()
+            .chain(self.pending_claims.keys())
+            .chain(self.deferred_claims.keys())
+            .chain(self.paused_in_flight.keys().map(|(id, _)| id))
+            .chain(self.pending_completions.iter().map(|c| &c.session))
+            .chain(self.delivering_completions.keys().map(|(id, _)| id))
+            .chain(self.failed.keys())
+            .filter(|id| NoteHolds::held(cx, id))
+            .cloned()
+            .collect();
+        if !held.is_empty() {
+            self.cancel_sessions(&held, cx);
+        }
+    }
+
+    /// Cancels every active summary job and in-flight auto-summary claim via the root token.
+    pub(crate) fn cancel_all(&mut self, cx: &mut Context<Self>) {
+        self.root_cancel.cancel();
+        for (_, job) in self.jobs.drain() {
+            job.cancellation.cancel();
+            job.reservation.cancel_if_queued();
+        }
+        for (_, claim) in self.pending_claims.drain() {
+            claim.cancellation.cancel();
+        }
+        self.poll = None;
+        if !self.paused {
+            self.deferred_claims.clear();
+            self.paused_in_flight.clear();
+            self.pending_completions.clear();
+            for (_, (_, token)) in self.delivering_completions.drain() {
+                token.cancel();
+            }
+            self.root_cancel = CancellationToken::new();
+        }
+        cx.notify();
+    }
+
+    fn defer_auto_claim(&mut self, session: SessionId, runtime: RuntimeHandle, if_empty: bool) {
+        self.deferred_claims
+            .entry(session)
+            .and_modify(|existing| {
+                existing.runtime = runtime.clone();
+                existing.if_empty &= if_empty;
+            })
+            .or_insert(DeferredAutoClaim { runtime, if_empty });
+    }
+
+    /// Pauses summary generation (cancelling all active jobs, deferring in-flight and queued
+    /// automatic summary claims until [`Self::resume_all`], retaining already-running generations
+    /// so already-accepted saves still emit completion on resume, blocking new starts, and
+    /// returning a future that resolves once any already-started summary tasks have exited so no
+    /// late save can race writer pause).
+    pub(crate) fn pause_all(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> futures::future::BoxFuture<'static, ()> {
+        self.paused = true;
+        let pending: Vec<(SessionId, PendingAutoClaim)> = self.pending_claims.drain().collect();
+        for (session, claim) in pending {
+            claim.cancellation.cancel();
+            if !NoteHolds::held(cx, &session) {
+                self.defer_auto_claim(session, claim.runtime, claim.if_empty);
+            }
+        }
+        let active_jobs: Vec<(SessionId, ActiveSummaryJob)> = self.jobs.drain().collect();
+        for (session, job) in active_jobs {
+            job.cancellation.cancel();
+            let was_queued = job.reservation.cancel_if_queued();
+            if NoteHolds::held(cx, &session) {
+                continue;
+            }
+            if was_queued {
+                if let SummaryTrigger::Auto { if_empty } = job.trigger {
+                    self.defer_auto_claim(session, job.runtime.clone(), if_empty);
+                }
+            } else {
+                self.paused_in_flight.insert(
+                    (session, job.generation),
+                    PausedInFlightJob {
+                        runtime: job.runtime.clone(),
+                        trigger: job.trigger,
+                    },
+                );
+            }
+        }
+        self.cancel_all(cx);
+        self.in_flight.wait_idle()
+    }
+
+    pub(crate) fn resume_all(&mut self, cx: &mut Context<Self>) {
+        if !self.paused {
+            return;
+        }
+        self.paused = false;
+        self.root_cancel = CancellationToken::new();
+        let completions = std::mem::take(&mut self.pending_completions);
+        for completion in completions {
+            self.deliver_paused_completion(completion, cx);
+        }
+        let deferred: Vec<(SessionId, DeferredAutoClaim)> = self.deferred_claims.drain().collect();
+        for (session, claim) in deferred {
+            if !NoteHolds::held(cx, &session) {
+                self.start_auto_summary_claim(claim.runtime, session, claim.if_empty, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn start_manual_for_test(
+        &mut self,
+        runtime: RuntimeHandle,
+        session: SessionId,
+        target: Option<DocumentId>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.generate(runtime, session, target, None, SummaryTrigger::Manual, cx)
+            .is_started()
+    }
+
     fn take_error_target(
         &mut self,
         session: &SessionId,
         cx: &mut Context<Self>,
     ) -> Option<(Option<DocumentId>, SummaryTrigger)> {
-        if self.jobs.get(session).is_some_and(SummaryJob::running) {
+        if self.jobs.contains_key(session) {
             return None;
         }
         let target = self
-            .jobs
+            .failed
             .remove(session)
-            .map(|job| (job.document.clone(), job.trigger));
-        cx.notify();
+            .map(|failed| (failed.document, failed.trigger));
+        if target.is_some() {
+            self.failed_order.retain(|existing| existing != session);
+            cx.notify();
+        }
         target
     }
 
@@ -505,44 +1116,70 @@ impl SummaryJobs {
         template: Option<Option<String>>,
         trigger: SummaryTrigger,
         cx: &mut Context<Self>,
-    ) {
-        if self.jobs.get(&session).is_some_and(SummaryJob::running) {
-            return;
+    ) -> GenerateOutcome {
+        if self.paused {
+            return GenerateOutcome::Paused;
         }
+        if NoteHolds::held(cx, &session) {
+            return GenerateOutcome::Held;
+        }
+        if self.jobs.contains_key(&session) {
+            return GenerateOutcome::AlreadyRunning;
+        }
+        self.clear_failure(&session);
+        let Some(services) = cx.try_global::<AiViewServices>().cloned() else {
+            self.record_failure(
+                session,
+                FailedSummary {
+                    document: target,
+                    trigger,
+                    error: "Summary generation is not ready yet.".into(),
+                },
+            );
+            cx.notify();
+            return GenerateOutcome::Unavailable;
+        };
         let is_auto = matches!(trigger, SummaryTrigger::Auto { .. });
         let if_empty = matches!(trigger, SummaryTrigger::Auto { if_empty: true });
         let stream = Arc::new(Mutex::new((String::new(), String::new())));
-        let cancellation = CancellationToken::new();
-        let mut job = SummaryJob {
-            document: target.clone(),
-            trigger,
-            stream: stream.clone(),
-            text: String::new(),
-            reasoning: false,
-            error: None,
-            cancellation: cancellation.clone(),
-        };
-        let Some(services) = cx.try_global::<AiViewServices>().cloned() else {
-            job.error = Some("Summary generation is not ready yet.".into());
-            self.jobs.insert(session, job);
-            cx.notify();
-            return;
-        };
-        let observer: StreamObserver = Arc::new(move |update| {
-            if let Ok(mut stream) = stream.lock() {
-                stream.0.push_str(&update.text);
-                stream.1.push_str(&update.reasoning);
+        let cancellation = self.root_cancel.child_token();
+        let job_cancel = cancellation.clone();
+        self.next_generation = self.next_generation.wrapping_add(1);
+        let generation = self.next_generation;
+        let target_document = target.clone();
+        let observer: StreamObserver = Arc::new({
+            let stream = stream.clone();
+            move |update| {
+                if let Ok(mut stream) = stream.lock() {
+                    stream.0.push_str(&update.text);
+                    stream.1.push_str(&update.reasoning);
+                }
             }
         });
         let ai = services.ai.clone();
         let id = session.clone();
-        let queue = services.ai.enqueue(Box::pin(async move {
+        let reservation = InFlightReservation::new(self.in_flight.enter());
+        let task_reservation = reservation.clone();
+        let job_runtime = runtime.clone();
+        let reply = match services.ai.enqueue(Box::pin(async move {
+            let Some(_in_flight) = task_reservation.start() else {
+                return Err(desktop_runtime::ServiceError::Cancelled);
+            };
+            if cancellation.is_cancelled() {
+                return Err(desktop_runtime::ServiceError::Cancelled);
+            }
             check_eligible(&runtime, id.clone()).await?;
+            if cancellation.is_cancelled() {
+                return Err(desktop_runtime::ServiceError::Cancelled);
+            }
             let Some((base, context)) =
                 context::load_summary(&runtime, id.clone(), target, template, if_empty).await?
             else {
                 return Ok(SummaryOutcome::Skipped);
             };
+            if cancellation.is_cancelled() {
+                return Err(desktop_runtime::ServiceError::Cancelled);
+            }
             let used_template = context.user.template.is_some();
             let prefs = crate::meeting::config::preferences(&runtime).await.ok();
             let provider = prefs
@@ -590,18 +1227,129 @@ impl SummaryJobs {
                 document: saved.id,
                 title,
             })
-        }));
+        })) {
+            Ok(reply) => reply,
+            Err(error) => {
+                self.record_failure(
+                    session,
+                    FailedSummary {
+                        document: target_document,
+                        trigger,
+                        error: error.to_string(),
+                    },
+                );
+                cx.notify();
+                return GenerateOutcome::Unavailable;
+            }
+        };
+        let job = ActiveSummaryJob {
+            generation,
+            document: target_document,
+            runtime: job_runtime,
+            trigger,
+            stream,
+            text: String::new(),
+            reasoning: false,
+            cancellation: job_cancel.clone(),
+            reservation,
+        };
         self.jobs.insert(session.clone(), job);
         self.poll_jobs(cx);
         cx.spawn(async move |this, cx| {
-            let result = match queue {
-                Ok(reply) => reply.await.map_err(failure).and_then(|result| result),
-                Err(error) => Err(error),
-            };
+            let result = reply.await.map_err(failure).and_then(|result| result);
             let _ = this.update(cx, |this, cx| {
+                let paused_job = this.paused_in_flight.remove(&(session.clone(), generation));
+                let is_current = this
+                    .jobs
+                    .get(&session)
+                    .is_some_and(|job| job.generation == generation);
+                if !is_current {
+                    if let Some(paused_job) = paused_job
+                        && !NoteHolds::held(cx, &session)
+                    {
+                        match result {
+                            Ok(SummaryOutcome::Completed { document, title }) => {
+                                this.deliver_paused_completion(
+                                    PendingCompletion {
+                                        session,
+                                        document,
+                                        title,
+                                        runtime: paused_job.runtime,
+                                    },
+                                    cx,
+                                );
+                            }
+                            Err(desktop_runtime::ServiceError::Cancelled) => {
+                                if let SummaryTrigger::Auto { if_empty } = paused_job.trigger {
+                                    if this.paused {
+                                        this.defer_auto_claim(
+                                            session,
+                                            paused_job.runtime,
+                                            if_empty,
+                                        );
+                                    } else if !this.jobs.contains_key(&session) {
+                                        match this.pending_claims.get(&session) {
+                                            None => {
+                                                this.start_auto_summary_claim(
+                                                    paused_job.runtime,
+                                                    session,
+                                                    if_empty,
+                                                    cx,
+                                                );
+                                            }
+                                            Some(existing) if existing.if_empty && !if_empty => {
+                                                this.start_auto_summary_claim(
+                                                    paused_job.runtime,
+                                                    session,
+                                                    false,
+                                                    cx,
+                                                );
+                                            }
+                                            Some(_) => {}
+                                        }
+                                    }
+                                }
+                            }
+                            Ok(SummaryOutcome::Skipped) | Err(_) => {}
+                        }
+                    }
+                    return;
+                }
+                let Some(active) = this.jobs.remove(&session) else {
+                    return;
+                };
+                if this.jobs.is_empty() {
+                    this.poll = None;
+                }
+                if job_cancel.is_cancelled() || this.paused || NoteHolds::held(cx, &session) {
+                    if this.paused && !NoteHolds::held(cx, &session) {
+                        match result {
+                            Ok(SummaryOutcome::Completed { document, title }) => {
+                                this.queue_pending_completion(PendingCompletion {
+                                    session,
+                                    document,
+                                    title,
+                                    runtime: active.runtime.clone(),
+                                });
+                            }
+                            Err(desktop_runtime::ServiceError::Cancelled) => {
+                                if let SummaryTrigger::Auto { if_empty } = active.trigger {
+                                    this.defer_auto_claim(
+                                        session,
+                                        active.runtime.clone(),
+                                        if_empty,
+                                    );
+                                }
+                            }
+                            Ok(SummaryOutcome::Skipped) | Err(_) => {}
+                        }
+                    }
+                    cx.notify();
+                    return;
+                }
                 match result {
                     Ok(SummaryOutcome::Completed { document, title }) => {
-                        this.jobs.remove(&session);
+                        this.clear_failure(&session);
                         cx.emit(SummaryEvent::Completed {
                             session,
                             document,
@@ -609,12 +1357,16 @@ impl SummaryJobs {
                         });
                     }
                     Ok(SummaryOutcome::Skipped) | Err(desktop_runtime::ServiceError::Cancelled) => {
-                        this.jobs.remove(&session);
                     }
                     Err(error) => {
-                        if let Some(job) = this.jobs.get_mut(&session) {
-                            job.error = Some(error.to_string());
-                        }
+                        this.record_failure(
+                            session,
+                            FailedSummary {
+                                document: active.document.clone(),
+                                trigger: active.trigger,
+                                error: error.to_string(),
+                            },
+                        );
                     }
                 }
                 cx.notify();
@@ -622,6 +1374,7 @@ impl SummaryJobs {
         })
         .detach();
         cx.notify();
+        GenerateOutcome::Started { generation }
     }
 
     pub(crate) fn claim_auto_summary(
@@ -630,33 +1383,86 @@ impl SummaryJobs {
         session: SessionId,
         cx: &mut Context<Self>,
     ) {
+        if NoteHolds::held(cx, &session) {
+            return;
+        }
         let uploads = crate::meeting::upload::Uploads::global(cx);
         let Some(if_empty) = uploads.update(cx, |uploads, _| uploads.claim_summary(&session))
         else {
             return;
         };
+        if self.paused {
+            self.defer_auto_claim(session, runtime, if_empty);
+            return;
+        }
+        self.start_auto_summary_claim(runtime, session, if_empty, cx);
+    }
+
+    fn start_auto_summary_claim(
+        &mut self,
+        runtime: RuntimeHandle,
+        session: SessionId,
+        if_empty: bool,
+        cx: &mut Context<Self>,
+    ) {
         let pro = crate::product::account::is_pro(cx);
+        self.next_generation = self.next_generation.wrapping_add(1);
+        let claim_generation = self.next_generation;
+        let claim_cancel = self.root_cancel.child_token();
+        if let Some(previous) = self.pending_claims.insert(
+            session.clone(),
+            PendingAutoClaim {
+                generation: claim_generation,
+                cancellation: claim_cancel.clone(),
+                runtime: runtime.clone(),
+                if_empty,
+            },
+        ) {
+            previous.cancellation.cancel();
+        }
         cx.spawn(async move |this, cx| {
             let decision = auto_summary(&runtime, session.clone(), if_empty, pro).await;
-            let _ = this.update(cx, |this, cx| match decision {
-                Ok(AutoSummary::Generate) => {
-                    this.generate(
-                        runtime,
-                        session.clone(),
-                        None,
-                        None,
-                        SummaryTrigger::Auto { if_empty },
-                        cx,
-                    );
-                    cx.emit(SummaryEvent::AutoStarted(session));
+            let _ = this.update(cx, |this, cx| {
+                if this
+                    .pending_claims
+                    .get(&session)
+                    .is_some_and(|claim| claim.generation == claim_generation)
+                {
+                    this.pending_claims.remove(&session);
                 }
-                Ok(AutoSummary::TooShort(reason)) => crate::application::toasts::show(
-                    crate::application::toasts::Toast::warning("Summary wasn't generated")
-                        .id(format!("auto-summary-too-short-{}", session.0))
-                        .description(reason),
-                    cx,
-                ),
-                Ok(AutoSummary::Skip) | Err(_) => {}
+                if claim_cancel.is_cancelled() || this.paused || NoteHolds::held(cx, &session) {
+                    return;
+                }
+                match decision {
+                    Ok(AutoSummary::Generate) => {
+                        if this
+                            .generate(
+                                runtime,
+                                session.clone(),
+                                None,
+                                None,
+                                SummaryTrigger::Auto { if_empty },
+                                cx,
+                            )
+                            .is_started()
+                        {
+                            cx.emit(SummaryEvent::AutoStarted(session));
+                        }
+                    }
+                    Ok(AutoSummary::TooShort(reason)) => {
+                        if !this.paused && !NoteHolds::held(cx, &session) {
+                            crate::application::toasts::show(
+                                crate::application::toasts::Toast::warning(
+                                    "Summary wasn't generated",
+                                )
+                                .id(format!("auto-summary-too-short-{}", session.0))
+                                .description(reason),
+                                cx,
+                            );
+                        }
+                    }
+                    Ok(AutoSummary::Skip) | Err(_) => {}
+                }
             });
         })
         .detach();
@@ -674,13 +1480,13 @@ impl SummaryJobs {
                     .await;
                 let running = this.update(cx, |this, cx| {
                     let mut changed = false;
-                    for job in this.jobs.values_mut().filter(|job| job.running()) {
+                    for job in this.jobs.values_mut() {
                         changed |= job.pull();
                     }
                     if changed {
                         cx.notify();
                     }
-                    let running = this.jobs.values().any(SummaryJob::running);
+                    let running = !this.jobs.is_empty();
                     if !running {
                         this.poll = None;
                     }
@@ -697,7 +1503,7 @@ impl SummaryJobs {
 impl NoteView {
     /// Shipping's enhancer `enhance`: generates into `target` (or a new summary) with
     /// `template` (`Some(None)` is Auto; `None` keeps shipping's template order).
-    pub(super) fn generate_summary(
+    pub(crate) fn generate_summary(
         &mut self,
         target: Option<DocumentId>,
         template: Option<Option<String>>,
@@ -730,8 +1536,16 @@ impl NoteView {
         trigger: SummaryTrigger,
         cx: &mut Context<Self>,
     ) {
+        if self.is_writers_paused_or_closing() {
+            return;
+        }
+        let runtime = self.runtime.clone();
+        let outcome = SummaryJobs::global(cx).update(cx, |jobs, cx| {
+            jobs.generate(runtime, session, target.clone(), template, trigger, cx)
+        });
         // A clean editor of the summary being replaced reopens on the generated revision.
-        if let Some(target) = &target
+        if outcome.is_started()
+            && let Some(target) = &target
             && self
                 .summary_editors
                 .get(target)
@@ -739,10 +1553,6 @@ impl NoteView {
         {
             self.summary_editors.remove(target);
         }
-        let runtime = self.runtime.clone();
-        SummaryJobs::global(cx).update(cx, |jobs, cx| {
-            jobs.generate(runtime, session, target, template, trigger, cx);
-        });
     }
 
     /// Shipping's summary after an upload, re-transcription or transcript import.
@@ -833,14 +1643,16 @@ impl NoteView {
     ) -> Option<AnyElement> {
         let session = self.current.as_ref()?.summary.id.clone();
         if let Some(jobs) = SummaryJobs::try_global(cx)
-            && let Some(job) = jobs
+            && let Some(state) = jobs
                 .read(cx)
                 .job(&session)
-                .filter(|job| document.is_none_or(|document| job.shows(&document.0)))
+                .filter(|state| document.is_none_or(|document| state.shows(&document.0)))
         {
-            return Some(match &job.error {
-                Some(error) => self.enhance_error(error.clone(), colors, cx),
-                None => self.streaming(job, title, colors, cx),
+            return Some(match state {
+                SummaryJobState::Failed(failed) => {
+                    self.enhance_error(failed.error.clone(), colors, cx)
+                }
+                SummaryJobState::Running(job) => self.streaming(job, title, colors, cx),
             });
         }
         // Shipping's `shouldShowEmptySummaryConfigError`.
@@ -1002,6 +1814,11 @@ impl NoteView {
                     ))
                     .flex_row_reverse()
                     .on_click(cx.listener(|this, _, _, cx| {
+                        if this.is_writers_paused_or_closing()
+                            || SummaryJobs::global(cx).read(cx).is_paused()
+                        {
+                            return;
+                        }
                         let Some(session) = this
                             .current
                             .as_ref()
@@ -1021,7 +1838,7 @@ impl NoteView {
     /// Shipping's `StreamingView`.
     fn streaming(
         &self,
-        job: &SummaryJob,
+        job: &ActiveSummaryJob,
         title: &str,
         colors: Theme,
         cx: &gpui::App,
@@ -1129,6 +1946,7 @@ impl NoteView {
                                         .left(px(depth as f32 * 24. - 16.))
                                         .top(px(size * 0.125 + 10.))
                                         .size(px(6.))
+                                        .rounded(radius::FULL)
                                         .bg(colors.foreground.opacity(0.65)),
                                 )
                             })
@@ -1162,7 +1980,8 @@ impl NoteView {
                 .h_8()
                 .flex_shrink_0()
                 .w_full()
-                .px(px(10.))
+                .px_3()
+                .rounded(radius::FULL)
                 .flex()
                 .items_center()
                 .gap(px(6.))
@@ -1196,8 +2015,9 @@ impl NoteView {
                             .flex()
                             .items_center()
                             .gap_1()
-                            .px(px(6.))
+                            .px_2()
                             .py(px(2.))
+                            .rounded(radius::FULL)
                             .text_size(px(11.))
                             .line_height(px(16.5))
                             .font_weight(crate::ui::theme::MEDIUM)
@@ -1254,7 +2074,8 @@ impl NoteView {
                     .h_8()
                     .flex_shrink_0()
                     .w_full()
-                    .px(px(10.))
+                    .px_3()
+                    .rounded(radius::FULL)
                     .flex()
                     .items_center()
                     .gap(px(6.))
@@ -1308,6 +2129,8 @@ impl NoteView {
                 .occlude()
                 .p(px(2.))
                 .pb_0()
+                .rounded(radius::XL)
+                .overflow_hidden()
                 .border_1()
                 .border_color(colors.app_floating_border)
                 .bg(colors.app_floating_chrome)
@@ -1329,6 +2152,7 @@ impl NoteView {
                     div()
                         .flex()
                         .flex_col()
+                        .rounded(radius::LG)
                         .overflow_hidden()
                         .border_1()
                         .border_color(colors.app_floating_border)
@@ -1360,6 +2184,7 @@ impl NoteView {
                                                 .a11y_button(clear_search.text)
                                                 .a11y_language(clear_search.locale)
                                                 .p(px(2.))
+                                                .rounded(radius::FULL)
                                                 .cursor_pointer()
                                                 .hover(move |style| style.bg(colors.accent))
                                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -1607,12 +2432,18 @@ mod tests {
     #[test]
     fn streamed_markdown_reads_as_headings_bullets_and_paragraphs() {
         assert_eq!(
-            markdown_blocks("# Decisions\n- Ship it\n  - Soon\n\nDone."),
+            markdown_blocks(
+                "# Decisions\n## Pricing\n- Ship it\n  - Soon\n\nDone.\n## Next steps\n- Call legal"
+            ),
             [
                 (1, 0, "Decisions".into()),
+                (2, 0, "Pricing".into()),
                 (0, 1, "Ship it".into()),
                 (0, 2, "Soon".into()),
-                (0, 0, "Done.".into())
+                (0, 0, "Done.".into()),
+                (0, 0, String::new()),
+                (2, 0, "Next steps".into()),
+                (0, 1, "Call legal".into())
             ]
         );
     }
@@ -1729,6 +2560,7 @@ mod tests {
             body_format: initial_row["body_format"].as_str().unwrap().into(),
             body: initial_row["body"].as_str().unwrap().into(),
             updated_at: initial_row["updated_at"].as_str().unwrap().into(),
+            observed_seq: None,
         };
 
         let provider_calls = Arc::new(AtomicUsize::new(0));
@@ -1803,7 +2635,11 @@ mod tests {
         }
 
         wait_until(cx, |cx| {
-            cx.read(|cx| jobs.read(cx).job(&session).is_some_and(SummaryJob::running))
+            cx.read(|cx| {
+                jobs.read(cx)
+                    .job(&session)
+                    .is_some_and(|state| state.running())
+            })
         });
 
         // While the auto-summary job waits behind the gate in the AI queue, the user saves
@@ -1832,12 +2668,8 @@ mod tests {
 
         wait_until(cx, |cx| {
             cx.read(|cx| {
-                if let Some(error) = jobs
-                    .read(cx)
-                    .job(&session)
-                    .and_then(|job| job.error.as_deref())
-                {
-                    panic!("auto-summary skip failed unexpectedly: {error}");
+                if let Some(failed) = jobs.read(cx).failed(&session) {
+                    panic!("auto-summary skip failed unexpectedly: {}", failed.error);
                 }
                 !jobs.read(cx).has_job(&session)
             })
@@ -1870,21 +2702,21 @@ mod tests {
         let saved_services = cx.update(|cx| cx.remove_global::<AiViewServices>());
         cx.update(|cx| {
             jobs.update(cx, |jobs, cx| {
-                jobs.generate(
-                    runtime.clone(),
-                    session.clone(),
-                    Some(DocumentId("d".into())),
-                    None,
-                    SummaryTrigger::Auto { if_empty: true },
-                    cx,
+                assert_eq!(
+                    jobs.generate(
+                        runtime.clone(),
+                        session.clone(),
+                        Some(DocumentId("d".into())),
+                        None,
+                        SummaryTrigger::Auto { if_empty: true },
+                        cx,
+                    ),
+                    GenerateOutcome::Unavailable
                 );
             });
         });
         assert!(cx.read(|cx| {
-            jobs.read(cx)
-                .job(&session)
-                .and_then(|job| job.error.as_deref())
-                .is_some()
+            !jobs.read(cx).has_job(&session) && jobs.read(cx).failed(&session).is_some()
         }));
         cx.update(|cx| {
             cx.set_global(saved_services);
@@ -1892,24 +2724,26 @@ mod tests {
                 .update(cx, |jobs, cx| jobs.take_error_target(&session, cx))
                 .expect("failed job should yield retry target and trigger");
             jobs.update(cx, |jobs, cx| {
-                jobs.generate(
-                    runtime.clone(),
-                    session.clone(),
-                    retry_target,
-                    None,
-                    retry_trigger,
-                    cx,
+                assert!(
+                    jobs.generate(
+                        runtime.clone(),
+                        session.clone(),
+                        retry_target,
+                        None,
+                        retry_trigger,
+                        cx,
+                    )
+                    .is_started()
                 );
             });
         });
         wait_until(cx, |cx| {
             cx.read(|cx| {
-                if let Some(error) = jobs
-                    .read(cx)
-                    .job(&session)
-                    .and_then(|job| job.error.as_deref())
-                {
-                    panic!("auto-summary retry skip failed unexpectedly: {error}");
+                if let Some(failed) = jobs.read(cx).failed(&session) {
+                    panic!(
+                        "auto-summary retry skip failed unexpectedly: {}",
+                        failed.error
+                    );
                 }
                 !jobs.read(cx).has_job(&session)
             })
@@ -1924,24 +2758,26 @@ mod tests {
         // Explicit regeneration still replaces the non-empty summary and applies template metadata.
         cx.update(|cx| {
             jobs.update(cx, |jobs, cx| {
-                jobs.generate(
-                    runtime.clone(),
-                    session.clone(),
-                    Some(DocumentId("d".into())),
-                    None,
-                    SummaryTrigger::Manual,
-                    cx,
+                assert!(
+                    jobs.generate(
+                        runtime.clone(),
+                        session.clone(),
+                        Some(DocumentId("d".into())),
+                        None,
+                        SummaryTrigger::Manual,
+                        cx,
+                    )
+                    .is_started()
                 );
             });
         });
         wait_until(cx, |cx| {
             cx.read(|cx| {
-                if let Some(error) = jobs
-                    .read(cx)
-                    .job(&session)
-                    .and_then(|job| job.error.as_deref())
-                {
-                    panic!("explicit regeneration failed unexpectedly: {error}");
+                if let Some(failed) = jobs.read(cx).failed(&session) {
+                    panic!(
+                        "explicit regeneration failed unexpectedly: {}",
+                        failed.error
+                    );
                 }
                 !jobs.read(cx).has_job(&session)
             })
@@ -1971,6 +2807,1574 @@ mod tests {
                 .as_str()
                 .is_some_and(|body| body.contains("Replacement summary"))
         );
+
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn summary_jobs_clean_up_failures_guard_auto_started_and_cancel_cleanly(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        use futures::StreamExt;
+
+        cx.executor().allow_parking();
+
+        struct ControlledProvider {
+            fail_next: Arc<AtomicBool>,
+            tokens: Arc<Mutex<HashMap<SessionId, CancellationToken>>>,
+        }
+
+        impl crate::meeting::ai::ProviderAdapter for ControlledProvider {
+            fn stream(
+                &self,
+                request: crate::meeting::ai::Request,
+            ) -> futures::future::BoxFuture<
+                'static,
+                Result<
+                    futures::stream::BoxStream<'static, Result<crate::meeting::ai::ProviderEvent>>,
+                >,
+            > {
+                if self.fail_next.swap(false, Ordering::SeqCst) {
+                    return Box::pin(async { Err(failure("provider failed")) });
+                }
+                let cancel = request.cancellation.clone();
+                self.tokens
+                    .lock()
+                    .unwrap()
+                    .insert(request.session.clone(), cancel.clone());
+                Box::pin(async move {
+                    let stream = futures::stream::once(async move {
+                        cancel.cancelled().await;
+                        Err(desktop_runtime::ServiceError::Cancelled)
+                    })
+                    .boxed();
+                    Ok(stream)
+                })
+            }
+        }
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = desktop_runtime::RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("summary-jobs.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+
+        let sql = |query: &'static str, params: Vec<Value>| {
+            let runtime = runtime.clone();
+            futures::executor::block_on(
+                runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(query.into(), params)
+                            .await
+                            .map_err(failure)
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()
+        };
+
+        let transcript = json!(
+            "We agreed to ship the pricing page next week after legal review. "
+                .repeat(4)
+                .split_whitespace()
+                .enumerate()
+                .map(|(index, word)| {
+                    json!({
+                        "id": format!("w-{index}"),
+                        "text": word,
+                        "start_ms": index as i64 * 100,
+                        "end_ms": index as i64 * 100 + 80,
+                        "channel": 0,
+                    })
+                })
+                .collect::<Vec<_>>()
+        )
+        .to_string();
+        sql(
+            "INSERT INTO app_settings(id,value_json) VALUES ('current_llm_provider','\"openai\"'),('current_llm_model','\"gpt-5\"')",
+            vec![],
+        );
+        let empty_body = json!({"type": "doc", "content": []}).to_string();
+        for (sid, tid, did) in [("s1", "t1", "d1"), ("s2", "t2", "d2"), ("s3", "t3", "d3")] {
+            sql(
+                "INSERT INTO sessions(id,title) VALUES (?, 'Sync')",
+                vec![json!(sid)],
+            );
+            sql(
+                "INSERT INTO transcripts(id,session_id,words_json) VALUES (?, ?, ?)",
+                vec![json!(tid), json!(sid), json!(transcript)],
+            );
+            sql(
+                "INSERT INTO session_documents(id,session_id,kind,template_id,title,body_format,body) VALUES (?, ?, 'summary', '', 'Summary', 'prosemirror_json', ?)",
+                vec![json!(did), json!(sid), json!(empty_body)],
+            );
+        }
+
+        let fail_next = Arc::new(AtomicBool::new(true));
+        let tokens = Arc::new(Mutex::new(HashMap::<SessionId, CancellationToken>::new()));
+        let provider: Arc<dyn crate::meeting::ai::ProviderAdapter> = Arc::new(ControlledProvider {
+            fail_next: fail_next.clone(),
+            tokens: tokens.clone(),
+        });
+        let ai = Arc::new(
+            crate::meeting::ai::AiServices::new(
+                runtime.clone(),
+                Arc::new(move |_| {
+                    let provider = provider.clone();
+                    Box::pin(async move { Ok(provider) })
+                }),
+                Arc::new(|_, _, _| Box::pin(async { Ok(Value::Null) })),
+                Arc::new(|_| false),
+            )
+            .unwrap(),
+        );
+
+        let events = Arc::new(Mutex::new(Vec::<SummaryEvent>::new()));
+        let events_sub = events.clone();
+        let (jobs, _sub) = cx.update(|cx| {
+            cx.set_global(AiViewServices {
+                ai: ai.clone(),
+                context: context::resolver(runtime.clone()),
+                approvals: crate::meeting::tools::Approvals::default(),
+            });
+            let jobs = SummaryJobs::global(cx);
+            let sub = cx.subscribe(&jobs, move |_, event, _| {
+                events_sub.lock().unwrap().push(event.clone());
+            });
+            (jobs, sub)
+        });
+
+        let wait_until =
+            |cx: &mut gpui::TestAppContext,
+             mut ready: Box<dyn FnMut(&mut gpui::TestAppContext) -> bool>| {
+                for _ in 0..1000 {
+                    cx.executor().advance_clock(Duration::from_millis(5));
+                    cx.run_until_parked();
+                    if ready(cx) {
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                panic!("summary jobs condition did not settle");
+            };
+
+        let s1 = SessionId("s1".into());
+        let s2 = SessionId("s2".into());
+        let s3 = SessionId("s3".into());
+
+        // 1. A failed job is removed from `jobs` (never leaked permanently) and terminal failures
+        // stay bounded.
+        cx.update(|cx| {
+            jobs.update(cx, |jobs, cx| {
+                assert!(
+                    jobs.generate(
+                        runtime.clone(),
+                        s1.clone(),
+                        Some(DocumentId("d1".into())),
+                        None,
+                        SummaryTrigger::Manual,
+                        cx,
+                    )
+                    .is_started()
+                );
+            });
+        });
+        wait_until(
+            cx,
+            Box::new({
+                let jobs = jobs.clone();
+                let s1 = s1.clone();
+                move |cx| cx.read(|cx| jobs.read(cx).failed(&s1).is_some())
+            }),
+        );
+        cx.read(|cx| {
+            assert!(
+                !jobs.read(cx).has_job(&s1),
+                "failed job must be removed from active jobs map"
+            );
+            assert!(jobs.read(cx).failed(&s1).is_some());
+        });
+
+        // Bounded failure table evicts oldest entries past MAX_FAILED_SUMMARIES.
+        let saved_services = cx.update(|cx| cx.remove_global::<AiViewServices>());
+        cx.update(|cx| {
+            jobs.update(cx, |jobs, cx| {
+                for index in 0..(MAX_FAILED_SUMMARIES + 8) {
+                    let id = SessionId(format!("fail-{index}").into());
+                    assert_eq!(
+                        jobs.generate(runtime.clone(), id, None, None, SummaryTrigger::Manual, cx,),
+                        GenerateOutcome::Unavailable
+                    );
+                }
+                assert!(jobs.jobs.is_empty());
+                assert_eq!(jobs.failed.len(), MAX_FAILED_SUMMARIES);
+            });
+        });
+
+        // 2. `claim_auto_summary` must NOT emit `AutoStarted` when `generate()` returns early
+        // (unavailable, paused, held, or already running).
+        cx.update(|cx| {
+            let uploads = crate::meeting::upload::Uploads::global(cx);
+            uploads.update(cx, |uploads, cx| {
+                uploads.capture_transcribed(s1.clone(), cx);
+            });
+            jobs.update(cx, |jobs, cx| {
+                jobs.claim_auto_summary(runtime.clone(), s1.clone(), cx);
+            });
+        });
+        wait_until(
+            cx,
+            Box::new({
+                let jobs = jobs.clone();
+                let s1 = s1.clone();
+                move |cx| cx.read(|cx| jobs.read(cx).failed(&s1).is_some())
+            }),
+        );
+        assert!(
+            events.lock().unwrap().is_empty(),
+            "AutoStarted must not emit when AiViewServices is unavailable"
+        );
+
+        // Restore services; start an active job on s1, then claim auto-summary for s1 while
+        // already running -> `generate()` returns AlreadyRunning and does NOT emit AutoStarted.
+        cx.update(|cx| {
+            cx.set_global(saved_services);
+            jobs.update(cx, |jobs, cx| {
+                assert!(
+                    jobs.generate(
+                        runtime.clone(),
+                        s1.clone(),
+                        Some(DocumentId("d1".into())),
+                        None,
+                        SummaryTrigger::Manual,
+                        cx,
+                    )
+                    .is_started()
+                );
+            });
+        });
+        wait_until(
+            cx,
+            Box::new({
+                let tokens = tokens.clone();
+                let s1 = s1.clone();
+                move |_| tokens.lock().unwrap().contains_key(&s1)
+            }),
+        );
+        cx.update(|cx| {
+            let uploads = crate::meeting::upload::Uploads::global(cx);
+            uploads.update(cx, |uploads, cx| {
+                uploads.capture_transcribed(s1.clone(), cx);
+            });
+            jobs.update(cx, |jobs, cx| {
+                jobs.claim_auto_summary(runtime.clone(), s1.clone(), cx);
+            });
+        });
+        for _ in 0..30 {
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            events.lock().unwrap().is_empty(),
+            "AutoStarted must not emit when a summary job is already running"
+        );
+
+        // 3. `cancel_session` cancels only the targeted active job; `cancel_all` cancels the
+        // remaining active job through the root token; `NoteHolds` cancels held sessions.
+        cx.update(|cx| {
+            jobs.update(cx, |jobs, cx| {
+                assert!(
+                    jobs.generate(
+                        runtime.clone(),
+                        s2.clone(),
+                        Some(DocumentId("d2".into())),
+                        None,
+                        SummaryTrigger::Manual,
+                        cx,
+                    )
+                    .is_started()
+                );
+            });
+        });
+        // Cancel s1 while s1 is actively streaming; s1's token cancels and s2 advances to run.
+        let s1_token = tokens.lock().unwrap().get(&s1).unwrap().clone();
+        cx.update(|cx| {
+            jobs.update(cx, |jobs, cx| {
+                assert!(jobs.cancel_session(&s1, cx));
+                assert!(!jobs.has_job(&s1));
+                assert!(jobs.has_job(&s2));
+            });
+        });
+        assert!(s1_token.is_cancelled());
+
+        wait_until(
+            cx,
+            Box::new({
+                let tokens = tokens.clone();
+                let s2 = s2.clone();
+                move |_| tokens.lock().unwrap().contains_key(&s2)
+            }),
+        );
+        let s2_token = tokens.lock().unwrap().get(&s2).unwrap().clone();
+        cx.update(|cx| {
+            jobs.update(cx, |jobs, cx| {
+                jobs.cancel_all(cx);
+                assert!(!jobs.has_job(&s2));
+            });
+        });
+        assert!(s2_token.is_cancelled());
+
+        // `NoteHolds` cancels an active summary job and blocks new starts while held.
+        cx.update(|cx| {
+            jobs.update(cx, |jobs, cx| {
+                assert!(
+                    jobs.generate(
+                        runtime.clone(),
+                        s3.clone(),
+                        Some(DocumentId("d3".into())),
+                        None,
+                        SummaryTrigger::Manual,
+                        cx,
+                    )
+                    .is_started()
+                );
+            });
+        });
+        wait_until(
+            cx,
+            Box::new({
+                let tokens = tokens.clone();
+                let s3 = s3.clone();
+                move |_| tokens.lock().unwrap().contains_key(&s3)
+            }),
+        );
+        let s3_token = tokens.lock().unwrap().get(&s3).unwrap().clone();
+        let hold = cx.update(|cx| NoteHolds::hold(vec![s3.clone()], cx));
+        cx.run_until_parked();
+        assert!(s3_token.is_cancelled());
+        cx.update(|cx| {
+            jobs.update(cx, |jobs, cx| {
+                assert!(!jobs.has_job(&s3));
+                assert_eq!(
+                    jobs.generate(
+                        runtime.clone(),
+                        s3.clone(),
+                        Some(DocumentId("d3".into())),
+                        None,
+                        SummaryTrigger::Manual,
+                        cx,
+                    ),
+                    GenerateOutcome::Held
+                );
+            });
+            hold.release(cx);
+            jobs.update(cx, |jobs, cx| {
+                let drain = jobs.pause_all(cx);
+                futures::executor::block_on(drain);
+                assert!(jobs.is_paused());
+                assert_eq!(
+                    jobs.generate(
+                        runtime.clone(),
+                        s3.clone(),
+                        Some(DocumentId("d3".into())),
+                        None,
+                        SummaryTrigger::Manual,
+                        cx,
+                    ),
+                    GenerateOutcome::Paused
+                );
+                jobs.resume_all(cx);
+                assert!(!jobs.is_paused());
+            });
+        });
+
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn pause_all_releases_queued_summaries_drains_accepted_saves_and_resumes_deferred_claims(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::sync::mpsc;
+
+        use futures::StreamExt;
+
+        enum ProviderMode {
+            AcceptedSave {
+                runtime: RuntimeHandle,
+                gate_entered: mpsc::Sender<()>,
+                gate_release: futures::channel::oneshot::Receiver<()>,
+                stream_done: mpsc::Sender<()>,
+            },
+            Immediate(String),
+        }
+
+        struct ScriptedProvider(Mutex<VecDeque<ProviderMode>>);
+
+        impl crate::meeting::ai::ProviderAdapter for ScriptedProvider {
+            fn stream(
+                &self,
+                _request: crate::meeting::ai::Request,
+            ) -> futures::future::BoxFuture<
+                'static,
+                desktop_runtime::Result<
+                    futures::stream::BoxStream<
+                        'static,
+                        desktop_runtime::Result<crate::meeting::ai::ProviderEvent>,
+                    >,
+                >,
+            > {
+                let mode = self
+                    .0
+                    .lock()
+                    .unwrap()
+                    .pop_front()
+                    .expect("scripted provider mode");
+                match mode {
+                    ProviderMode::AcceptedSave {
+                        runtime,
+                        gate_entered,
+                        gate_release,
+                        stream_done,
+                    } => {
+                        let _ = runtime.submit(move |_| async move {
+                            let _ = gate_entered.send(());
+                            let _ = gate_release.await;
+                            Ok(())
+                        });
+                        Box::pin(async move {
+                            let stream = futures::stream::once(async move {
+                                let _ = stream_done.send(());
+                                Ok(crate::meeting::ai::ProviderEvent::Text(
+                                    "# Accepted summary".into(),
+                                ))
+                            })
+                            .boxed();
+                            Ok(stream)
+                        })
+                    }
+                    ProviderMode::Immediate(text) => Box::pin(async move {
+                        let stream = futures::stream::once(async move {
+                            Ok(crate::meeting::ai::ProviderEvent::Text(text))
+                        })
+                        .boxed();
+                        Ok(stream)
+                    }),
+                }
+            }
+        }
+
+        cx.executor().allow_parking();
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: dir.path().join("summary-pause-lifecycle.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+
+        let sql = |query: &'static str, params: Vec<Value>| {
+            let runtime = runtime.clone();
+            futures::executor::block_on(
+                runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(query.into(), params)
+                            .await
+                            .map_err(failure)
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()
+        };
+        let transcript = json!(
+            "We agreed to ship the pricing page next week after legal review. "
+                .repeat(4)
+                .split_whitespace()
+                .enumerate()
+                .map(|(index, word)| {
+                    json!({
+                        "id": format!("w-{index}"),
+                        "text": word,
+                        "start_ms": index as i64 * 100,
+                        "end_ms": index as i64 * 100 + 80,
+                        "channel": 0,
+                    })
+                })
+                .collect::<Vec<_>>()
+        )
+        .to_string();
+        let empty_body = json!({"type": "doc", "content": []}).to_string();
+        let handwritten_body = json!({
+            "type": "doc",
+            "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Handwritten summary"}]}]
+        })
+        .to_string();
+        sql(
+            "INSERT OR REPLACE INTO app_settings(id,value_json) VALUES ('current_llm_provider','\"openai\"'),('current_llm_model','\"gpt-5\"')",
+            vec![],
+        );
+        for (sid, did, body) in [
+            ("s-queue", "d-queue", &empty_body),
+            ("s-queued-auto", "d-queued-auto", &empty_body),
+            (
+                "s-queued-handwritten",
+                "d-queued-handwritten",
+                &handwritten_body,
+            ),
+            ("s-queued-cancel", "d-queued-cancel", &empty_body),
+            ("s-save", "d-save", &empty_body),
+            ("s-auto", "d-auto", &empty_body),
+            ("s-handwritten", "d-handwritten", &handwritten_body),
+            ("s-deleted", "d-deleted", &empty_body),
+        ] {
+            sql(
+                "INSERT INTO sessions(id,title) VALUES (?, 'Sync')",
+                vec![json!(sid)],
+            );
+            sql(
+                "INSERT INTO transcripts(id,session_id,words_json) VALUES (?, ?, ?)",
+                vec![json!(format!("t-{sid}")), json!(sid), json!(transcript)],
+            );
+            sql(
+                "INSERT INTO session_documents(id,session_id,kind,template_id,title,body_format,body) VALUES (?, ?, 'summary', '', 'Summary', 'prosemirror_json', ?)",
+                vec![json!(did), json!(sid), json!(body)],
+            );
+        }
+
+        let (save_gate_entered_tx, save_gate_entered_rx) = mpsc::channel::<()>();
+        let (save_gate_release_tx, save_gate_release_rx) = futures::channel::oneshot::channel();
+        let (save_stream_done_tx, save_stream_done_rx) = mpsc::channel::<()>();
+        let provider: Arc<dyn crate::meeting::ai::ProviderAdapter> =
+            Arc::new(ScriptedProvider(Mutex::new(VecDeque::from([
+                ProviderMode::Immediate("# Resumed queued auto summary".into()),
+                ProviderMode::AcceptedSave {
+                    runtime: runtime.clone(),
+                    gate_entered: save_gate_entered_tx,
+                    gate_release: save_gate_release_rx,
+                    stream_done: save_stream_done_tx,
+                },
+                ProviderMode::Immediate("# Resumed auto summary".into()),
+            ]))));
+        let ai = Arc::new(
+            crate::meeting::ai::AiServices::new(
+                runtime.clone(),
+                Arc::new(move |_| {
+                    let provider = provider.clone();
+                    Box::pin(async move { Ok(provider) })
+                }),
+                Arc::new(|_, _, _| Box::pin(async { Ok(Value::Null) })),
+                Arc::new(|_| false),
+            )
+            .unwrap(),
+        );
+        let jobs = cx.update(|cx| {
+            cx.set_global(AiViewServices {
+                ai: ai.clone(),
+                context: crate::meeting::context::resolver(runtime.clone()),
+                approvals: crate::meeting::tools::Approvals::default(),
+            });
+            SummaryJobs::global(cx)
+        });
+        let completed = Arc::new(Mutex::new(Vec::<SessionId>::new()));
+        cx.update(|cx| {
+            let completed = completed.clone();
+            cx.subscribe(&jobs, move |_, event, _| {
+                if let SummaryEvent::Completed { session, .. } = event {
+                    completed.lock().unwrap().push(session.clone());
+                }
+            })
+            .detach();
+        });
+
+        // 1. Summaries queued behind a busy serial AI worker (e.g. active chat) release their
+        // reservations immediately on `pause_all` without waiting for the chat task. Queued
+        // automatic requests replay on `resume_all` preserving `if_empty` unless session-cancelled;
+        // queued manual requests are never replayed.
+        let (chat_entered_tx, chat_entered_rx) = mpsc::channel::<()>();
+        let (chat_release_tx, chat_release_rx) = futures::channel::oneshot::channel::<()>();
+        let _chat_reply = ai
+            .enqueue(Box::pin(async move {
+                let _ = chat_entered_tx.send(());
+                let _ = chat_release_rx.await;
+                Ok(())
+            }))
+            .unwrap();
+        chat_entered_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("chat blocker should occupy the serial AI worker");
+        cx.update(|cx| {
+            jobs.update(cx, |jobs, cx| {
+                assert!(
+                    jobs.generate(
+                        runtime.clone(),
+                        SessionId("s-queue".into()),
+                        Some(DocumentId("d-queue".into())),
+                        None,
+                        SummaryTrigger::Manual,
+                        cx,
+                    )
+                    .is_started()
+                );
+                assert!(
+                    jobs.generate(
+                        runtime.clone(),
+                        SessionId("s-queued-auto".into()),
+                        None,
+                        None,
+                        SummaryTrigger::Auto { if_empty: true },
+                        cx,
+                    )
+                    .is_started()
+                );
+                assert!(
+                    jobs.generate(
+                        runtime.clone(),
+                        SessionId("s-queued-handwritten".into()),
+                        None,
+                        None,
+                        SummaryTrigger::Auto { if_empty: true },
+                        cx,
+                    )
+                    .is_started()
+                );
+                assert!(
+                    jobs.generate(
+                        runtime.clone(),
+                        SessionId("s-queued-cancel".into()),
+                        None,
+                        None,
+                        SummaryTrigger::Auto { if_empty: true },
+                        cx,
+                    )
+                    .is_started()
+                );
+            });
+        });
+        let drain_queued = cx.update(|cx| jobs.update(cx, |jobs, cx| jobs.pause_all(cx)));
+        let (q_tx, mut q_rx) = futures::channel::oneshot::channel();
+        cx.spawn(async move |_| {
+            drain_queued.await;
+            let _ = q_tx.send(());
+        })
+        .detach();
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        loop {
+            cx.run_until_parked();
+            if q_rx.try_recv().unwrap().is_some() {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "pause_all must not wait for a cancelled summary stuck behind an active chat task"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        cx.update(|cx| {
+            jobs.update(cx, |jobs, cx| {
+                assert!(jobs.cancel_session(&SessionId("s-queued-cancel".into()), cx));
+            });
+        });
+        let _ = chat_release_tx.send(());
+        cx.update(|cx| jobs.update(cx, |jobs, cx| jobs.resume_all(cx)));
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            cx.run_until_parked();
+            if completed
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|id| id.0.as_ref() == "s-queued-auto")
+            {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "queued automatic summary cancelled during pause should replay on resume_all"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        for _ in 0..20 {
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            sql(
+                "SELECT body FROM session_documents WHERE id = 'd-queued-auto'",
+                vec![],
+            )[0]["body"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("Resumed queued auto summary")
+        );
+        assert!(
+            sql(
+                "SELECT body FROM session_documents WHERE id = 'd-queued-handwritten'",
+                vec![],
+            )[0]["body"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("Handwritten summary"),
+            "replayed queued auto-summary must preserve if_empty"
+        );
+        assert_eq!(
+            sql(
+                "SELECT body FROM session_documents WHERE id = 'd-queued-cancel'",
+                vec![],
+            )[0]["body"]
+                .as_str(),
+            Some(empty_body.as_str()),
+            "session cancellation while paused must drop a retained queued auto-summary"
+        );
+        assert_eq!(
+            sql(
+                "SELECT body FROM session_documents WHERE id = 'd-queue'",
+                vec![],
+            )[0]["body"]
+                .as_str(),
+            Some(empty_body.as_str()),
+            "manual summary cancelled while queued must never replay on resume"
+        );
+        assert!(
+            !completed
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|id| id.0.as_ref() == "s-queue"),
+            "job cancelled before saving must never emit Completed"
+        );
+
+        // 2. Direct `SummaryJobs::pause_all` (with no WAL checkpoint) waits for an already-accepted
+        // summary `save_document` to finish before resolving.
+        cx.update(|cx| {
+            jobs.update(cx, |jobs, cx| {
+                assert!(
+                    jobs.generate(
+                        runtime.clone(),
+                        SessionId("s-save".into()),
+                        Some(DocumentId("d-save".into())),
+                        None,
+                        SummaryTrigger::Manual,
+                        cx,
+                    )
+                    .is_started()
+                );
+            });
+        });
+        save_gate_entered_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("accepted summary save gate should enter");
+        save_stream_done_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("accepted summary stream should finish");
+        for _ in 0..10 {
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let drain_save = cx.update(|cx| jobs.update(cx, |jobs, cx| jobs.pause_all(cx)));
+        let (s_tx, mut s_rx) = futures::channel::oneshot::channel();
+        cx.spawn(async move |_| {
+            drain_save.await;
+            let _ = s_tx.send(());
+        })
+        .detach();
+        for _ in 0..10 {
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            s_rx.try_recv().unwrap().is_none(),
+            "SummaryJobs::pause_all must stay pending while an accepted summary save is in flight"
+        );
+        let _ = save_gate_release_tx.send(());
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            cx.run_until_parked();
+            if s_rx.try_recv().unwrap().is_some() {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "SummaryJobs::pause_all should resolve once the accepted summary save completes"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let rows = sql(
+            "SELECT body FROM session_documents WHERE id = 'd-save'",
+            vec![],
+        );
+        assert!(
+            rows[0]["body"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("Accepted summary")
+        );
+        // Completion for the summary saved during temporary pause must wait until resume_all,
+        // then deliver exactly once.
+        for _ in 0..10 {
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            !completed
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|id| id.0.as_ref() == "s-save"),
+            "Completed event must not emit while writers remain paused"
+        );
+        cx.update(|cx| jobs.update(cx, |jobs, cx| jobs.resume_all(cx)));
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            cx.run_until_parked();
+            if completed
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|id| id.0.as_ref() == "s-save")
+            {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "summary saved during a temporary pause must deliver Completed after resume_all"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(
+            completed
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|id| id.0.as_ref() == "s-save")
+                .count(),
+            1
+        );
+
+        // 3. Auto-summary claims interrupted during eligibility read by `pause_all` resume on
+        // `resume_all`, preserve `if_empty` (skipping handwritten summaries), and never replay
+        // notes cancelled/removed while paused.
+        let (elig_entered_tx, elig_entered_rx) = mpsc::channel::<()>();
+        let (elig_release_tx, elig_release_rx) = futures::channel::oneshot::channel::<()>();
+        let _elig_gate = runtime
+            .submit(move |_| async move {
+                let _ = elig_entered_tx.send(());
+                let _ = elig_release_rx.await;
+                Ok(())
+            })
+            .unwrap();
+        elig_entered_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("eligibility read gate should enter");
+        cx.update(|cx| {
+            let uploads = crate::meeting::upload::Uploads::global(cx);
+            uploads.update(cx, |uploads, cx| {
+                uploads.capture_transcribed(SessionId("s-auto".into()), cx);
+                uploads.capture_transcribed(SessionId("s-handwritten".into()), cx);
+                uploads.capture_transcribed(SessionId("s-deleted".into()), cx);
+            });
+            jobs.update(cx, |jobs, cx| {
+                jobs.claim_auto_summary(runtime.clone(), SessionId("s-auto".into()), cx);
+                jobs.claim_auto_summary(runtime.clone(), SessionId("s-handwritten".into()), cx);
+                jobs.claim_auto_summary(runtime.clone(), SessionId("s-deleted".into()), cx);
+            });
+        });
+        let drain_claims = cx.update(|cx| jobs.update(cx, |jobs, cx| jobs.pause_all(cx)));
+        futures::executor::block_on(drain_claims);
+        cx.update(|cx| {
+            jobs.update(cx, |jobs, cx| {
+                assert!(jobs.cancel_session(&SessionId("s-deleted".into()), cx));
+            });
+        });
+        let _ = elig_release_tx.send(());
+        cx.update(|cx| jobs.update(cx, |jobs, cx| jobs.resume_all(cx)));
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            cx.run_until_parked();
+            if completed
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|id| id.0.as_ref() == "s-auto")
+            {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "deferred auto-summary claim for s-auto should resume and complete after resume_all"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // Let any skipped claims finish cleanly, then verify handwritten and deleted notes stayed untouched.
+        for _ in 0..20 {
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            sql(
+                "SELECT body FROM session_documents WHERE id = 'd-auto'",
+                vec![],
+            )[0]["body"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("Resumed auto summary")
+        );
+        assert!(
+            sql(
+                "SELECT body FROM session_documents WHERE id = 'd-handwritten'",
+                vec![],
+            )[0]["body"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("Handwritten summary"),
+            "deferred auto-summary must preserve if_empty and keep handwritten summaries"
+        );
+        assert_eq!(
+            sql(
+                "SELECT body FROM session_documents WHERE id = 'd-deleted'",
+                vec![],
+            )[0]["body"]
+                .as_str(),
+            Some(empty_body.as_str()),
+            "cancelled/removed session must not replay its deferred auto-summary claim"
+        );
+
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn auto_summary_uses_recurring_series_default_template_and_falls_back_when_deleted(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use futures::StreamExt;
+
+        cx.executor().allow_parking();
+
+        struct StubProvider;
+
+        impl crate::meeting::ai::ProviderAdapter for StubProvider {
+            fn stream(
+                &self,
+                _request: crate::meeting::ai::Request,
+            ) -> futures::future::BoxFuture<
+                'static,
+                Result<
+                    futures::stream::BoxStream<'static, Result<crate::meeting::ai::ProviderEvent>>,
+                >,
+            > {
+                Box::pin(async move {
+                    Ok(futures::stream::once(async {
+                        Ok(crate::meeting::ai::ProviderEvent::Text(
+                            "# Decisions\n\n- Shipped".into(),
+                        ))
+                    })
+                    .boxed())
+                })
+            }
+        }
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = desktop_runtime::RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("auto_summary_series.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+
+        let sql = |query: &'static str, params: Vec<Value>| {
+            let runtime = runtime.clone();
+            futures::executor::block_on(
+                runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(query.into(), params)
+                            .await
+                            .map_err(failure)
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()
+        };
+
+        let transcript = json!(
+            "We agreed to ship the recurring template update after reviewing all details. "
+                .repeat(4)
+                .split_whitespace()
+                .enumerate()
+                .map(|(index, word)| {
+                    let start_ms = index as i64 * 100;
+                    json!({
+                        "id": format!("w-{index}"),
+                        "text": word,
+                        "start_ms": start_ms,
+                        "end_ms": start_ms + 80,
+                        "channel": 0,
+                    })
+                })
+                .collect::<Vec<_>>()
+        )
+        .to_string();
+
+        sql(
+            "INSERT INTO templates(id,title,description,sections_json) VALUES
+             ('tpl-global','Global','Default','[{\"title\":\"Global\"}]'),
+             ('tpl-series','Weekly Standup','Series','[{\"title\":\"Updates\"}]')",
+            vec![],
+        );
+        sql(
+            "INSERT INTO app_settings(id,value_json) VALUES
+             ('current_llm_provider','\"openai\"'),
+             ('current_llm_model','\"gpt-5\"'),
+             ('selected_template_id','\"tpl-global\"'),
+             ('recurring_series_templates','[{\"series_id\":\"weekly-sync\",\"template_id\":\"tpl-series\"}]')",
+            vec![],
+        );
+        sql(
+            "INSERT INTO sessions(id,title,series_id,event_json) VALUES
+             ('s-series','Weekly 1','weekly-sync','{\"recurrence_series_id\":\"weekly-sync\"}'),
+             ('s-deleted-tpl','Weekly 2','weekly-sync','{\"recurrence_series_id\":\"weekly-sync\"}')",
+            vec![],
+        );
+        sql(
+            "INSERT INTO transcripts(id,session_id,words_json) VALUES
+             ('t-1','s-series',?),
+             ('t-2','s-deleted-tpl',?)",
+            vec![json!(transcript), json!(transcript)],
+        );
+
+        let provider: Arc<dyn crate::meeting::ai::ProviderAdapter> = Arc::new(StubProvider);
+        let ai = Arc::new(
+            crate::meeting::ai::AiServices::new(
+                runtime.clone(),
+                Arc::new(move |_| {
+                    let provider = provider.clone();
+                    Box::pin(async move { Ok(provider) })
+                }),
+                Arc::new(|_, _, _| Box::pin(async { Ok(Value::Null) })),
+                Arc::new(|_| false),
+            )
+            .unwrap(),
+        );
+
+        let jobs = cx.update(|cx| {
+            cx.set_global(AiViewServices {
+                ai: ai.clone(),
+                context: context::resolver(runtime.clone()),
+                approvals: crate::meeting::tools::Approvals::default(),
+            });
+            crate::application::toasts::install(cx);
+            SummaryJobs::global(cx)
+        });
+
+        let run_auto = |cx: &mut gpui::TestAppContext, session: &SessionId| {
+            cx.update(|cx| {
+                let uploads = crate::meeting::upload::Uploads::global(cx);
+                uploads.update(cx, |uploads, cx| {
+                    uploads.capture_transcribed(session.clone(), cx);
+                });
+                jobs.update(cx, |jobs, cx| {
+                    jobs.claim_auto_summary(runtime.clone(), session.clone(), cx);
+                });
+            });
+            for _ in 0..1000 {
+                cx.executor().advance_clock(Duration::from_millis(5));
+                cx.run_until_parked();
+                let done = cx.read(|cx| {
+                    if let Some(error) = jobs
+                        .read(cx)
+                        .failed(session)
+                        .map(|failed| failed.error.as_str())
+                    {
+                        panic!("auto-summary failed unexpectedly: {error}");
+                    }
+                    !jobs.read(cx).has_job(session)
+                });
+                let has_doc = !sql(
+                    "SELECT id FROM session_documents WHERE session_id = ? AND kind IN ('summary','template_output')",
+                    vec![json!(session.0)],
+                )
+                .is_empty();
+                if done && has_doc {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            panic!("auto-summary did not finish for {}", session.0);
+        };
+
+        let first = SessionId("s-series".into());
+        run_auto(cx, &first);
+        let first_doc = &sql(
+            "SELECT kind, template_id, title FROM session_documents WHERE session_id = 's-series' AND kind IN ('summary','template_output')",
+            vec![],
+        )[0];
+        assert_eq!(first_doc["kind"], "template_output");
+        assert_eq!(first_doc["template_id"], "tpl-series");
+        assert_eq!(first_doc["title"], "Weekly Standup");
+
+        // After the saved series template is deleted, auto-summary falls back seamlessly to the
+        // standard global default without erroring.
+        sql("DELETE FROM templates WHERE id = 'tpl-series'", vec![]);
+        let second = SessionId("s-deleted-tpl".into());
+        run_auto(cx, &second);
+        let second_doc = &sql(
+            "SELECT kind, template_id, title FROM session_documents WHERE session_id = 's-deleted-tpl' AND kind IN ('summary','template_output')",
+            vec![],
+        )[0];
+        assert_eq!(second_doc["kind"], "template_output");
+        assert_eq!(second_doc["template_id"], "tpl-global");
+        assert_eq!(second_doc["title"], "Global");
+
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn pause_all_replays_mid_stream_cancelled_auto_summary_and_retries_busy_completion_validation(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::collections::VecDeque;
+        use std::sync::mpsc;
+
+        use futures::StreamExt;
+
+        enum Mode {
+            HangStream {
+                entered: mpsc::Sender<()>,
+            },
+            Immediate(String),
+            AcceptedSave {
+                runtime: RuntimeHandle,
+                gate_entered: mpsc::Sender<()>,
+                gate_release: futures::channel::oneshot::Receiver<()>,
+                stream_done: mpsc::Sender<()>,
+            },
+        }
+
+        struct ScriptedProvider(Mutex<VecDeque<Mode>>);
+
+        impl crate::meeting::ai::ProviderAdapter for ScriptedProvider {
+            fn stream(
+                &self,
+                _request: crate::meeting::ai::Request,
+            ) -> futures::future::BoxFuture<
+                'static,
+                Result<
+                    futures::stream::BoxStream<'static, Result<crate::meeting::ai::ProviderEvent>>,
+                >,
+            > {
+                let mode = self
+                    .0
+                    .lock()
+                    .unwrap()
+                    .pop_front()
+                    .expect("scripted provider mode");
+                Box::pin(async move {
+                    match mode {
+                        Mode::HangStream { entered } => {
+                            let _ = entered.send(());
+                            let stream = futures::stream::pending().boxed();
+                            Ok(stream)
+                        }
+                        Mode::Immediate(text) => {
+                            let stream = futures::stream::once(async move {
+                                Ok(crate::meeting::ai::ProviderEvent::Text(text))
+                            })
+                            .boxed();
+                            Ok(stream)
+                        }
+                        Mode::AcceptedSave {
+                            runtime,
+                            gate_entered,
+                            gate_release,
+                            stream_done,
+                        } => {
+                            let _gate = runtime
+                                .submit(move |_| async move {
+                                    let _ = gate_entered.send(());
+                                    let _ = gate_release.await;
+                                    Ok(())
+                                })
+                                .unwrap();
+                            let stream = futures::stream::once(async move {
+                                let _ = stream_done.send(());
+                                Ok(crate::meeting::ai::ProviderEvent::Text(
+                                    "# Saved before busy resume".into(),
+                                ))
+                            })
+                            .boxed();
+                            Ok(stream)
+                        }
+                    }
+                })
+            }
+        }
+
+        cx.executor().allow_parking();
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: dir.path().join("summary-midstream-busy.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+
+        let sql = |query: &'static str, params: Vec<Value>| {
+            let runtime = runtime.clone();
+            futures::executor::block_on(
+                runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(query.into(), params)
+                            .await
+                            .map_err(failure)
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()
+        };
+        let transcript = json!(
+            "We agreed to ship the pricing page next week after legal review. "
+                .repeat(4)
+                .split_whitespace()
+                .enumerate()
+                .map(|(index, word)| {
+                    json!({
+                        "id": format!("w-{index}"),
+                        "text": word,
+                        "start_ms": index as i64 * 100,
+                        "end_ms": index as i64 * 100 + 80,
+                        "channel": 0,
+                    })
+                })
+                .collect::<Vec<_>>()
+        )
+        .to_string();
+        let empty_body = json!({"type": "doc", "content": []}).to_string();
+        sql(
+            "INSERT OR REPLACE INTO app_settings(id,value_json) VALUES ('current_llm_provider','\"openai\"'),('current_llm_model','\"gpt-5\"')",
+            vec![],
+        );
+        for (sid, did) in [
+            ("s-stream-auto", "d-stream-auto"),
+            ("s-stream-deleted", "d-stream-deleted"),
+            ("s-stream-manual", "d-stream-manual"),
+            ("s-busy-save", "d-busy-save"),
+        ] {
+            sql(
+                "INSERT INTO sessions(id,title) VALUES (?, 'Sync')",
+                vec![json!(sid)],
+            );
+            sql(
+                "INSERT INTO transcripts(id,session_id,words_json) VALUES (?, ?, ?)",
+                vec![json!(format!("t-{sid}")), json!(sid), json!(transcript)],
+            );
+            sql(
+                "INSERT INTO session_documents(id,session_id,kind,template_id,title,body_format,body) VALUES (?, ?, 'summary', '', 'Summary', 'prosemirror_json', ?)",
+                vec![json!(did), json!(sid), json!(empty_body)],
+            );
+        }
+
+        let (auto_entered_tx, auto_entered_rx) = mpsc::channel::<()>();
+        let (deleted_entered_tx, deleted_entered_rx) = mpsc::channel::<()>();
+        let (manual_entered_tx, manual_entered_rx) = mpsc::channel::<()>();
+        let (save_gate_entered_tx, save_gate_entered_rx) = mpsc::channel::<()>();
+        let (save_gate_release_tx, save_gate_release_rx) = futures::channel::oneshot::channel();
+        let (save_stream_done_tx, save_stream_done_rx) = mpsc::channel::<()>();
+
+        let provider: Arc<dyn crate::meeting::ai::ProviderAdapter> =
+            Arc::new(ScriptedProvider(Mutex::new(VecDeque::from([
+                Mode::HangStream {
+                    entered: auto_entered_tx,
+                },
+                Mode::Immediate("# Replayed mid-stream auto".into()),
+                Mode::HangStream {
+                    entered: deleted_entered_tx,
+                },
+                Mode::HangStream {
+                    entered: manual_entered_tx,
+                },
+                Mode::AcceptedSave {
+                    runtime: runtime.clone(),
+                    gate_entered: save_gate_entered_tx,
+                    gate_release: save_gate_release_rx,
+                    stream_done: save_stream_done_tx,
+                },
+            ]))));
+        let ai = Arc::new(
+            crate::meeting::ai::AiServices::new(
+                runtime.clone(),
+                Arc::new(move |_| {
+                    let provider = provider.clone();
+                    Box::pin(async move { Ok(provider) })
+                }),
+                Arc::new(|_, _, _| Box::pin(async { Ok(Value::Null) })),
+                Arc::new(|_| false),
+            )
+            .unwrap(),
+        );
+        let jobs = cx.update(|cx| {
+            cx.set_global(AiViewServices {
+                ai: ai.clone(),
+                context: crate::meeting::context::resolver(runtime.clone()),
+                approvals: crate::meeting::tools::Approvals::default(),
+            });
+            SummaryJobs::global(cx)
+        });
+        let completed = Arc::new(Mutex::new(Vec::<SessionId>::new()));
+        cx.update(|cx| {
+            let completed = completed.clone();
+            cx.subscribe(&jobs, move |_, event, _| {
+                if let SummaryEvent::Completed { session, .. } = event {
+                    completed.lock().unwrap().push(session.clone());
+                }
+            })
+            .detach();
+        });
+
+        // 1. Mid-stream automatic summary cancelled by pause_all replays on resume_all.
+        cx.update(|cx| {
+            jobs.update(cx, |jobs, cx| {
+                assert!(
+                    jobs.generate(
+                        runtime.clone(),
+                        SessionId("s-stream-auto".into()),
+                        None,
+                        None,
+                        SummaryTrigger::Auto { if_empty: true },
+                        cx,
+                    )
+                    .is_started()
+                );
+            });
+        });
+        auto_entered_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("auto summary should begin streaming");
+        let drain = cx.update(|cx| jobs.update(cx, |jobs, cx| jobs.pause_all(cx)));
+        futures::executor::block_on(drain);
+        cx.run_until_parked();
+        cx.update(|cx| jobs.update(cx, |jobs, cx| jobs.resume_all(cx)));
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            cx.run_until_parked();
+            if completed
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|id| id.0.as_ref() == "s-stream-auto")
+            {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "mid-stream pause-cancelled automatic summary must replay and complete on resume_all"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            sql(
+                "SELECT body FROM session_documents WHERE id = 'd-stream-auto'",
+                vec![],
+            )[0]["body"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("Replayed mid-stream auto")
+        );
+
+        // 2. Mid-stream automatic summary for a session deleted while paused skips cleanly on resume.
+        cx.update(|cx| {
+            jobs.update(cx, |jobs, cx| {
+                assert!(
+                    jobs.generate(
+                        runtime.clone(),
+                        SessionId("s-stream-deleted".into()),
+                        None,
+                        None,
+                        SummaryTrigger::Auto { if_empty: true },
+                        cx,
+                    )
+                    .is_started()
+                );
+            });
+        });
+        deleted_entered_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("deleted-note auto summary should begin streaming");
+        let drain = cx.update(|cx| jobs.update(cx, |jobs, cx| jobs.pause_all(cx)));
+        futures::executor::block_on(drain);
+        cx.run_until_parked();
+        sql(
+            "UPDATE sessions SET deleted_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = 's-stream-deleted'",
+            vec![],
+        );
+        cx.update(|cx| jobs.update(cx, |jobs, cx| jobs.resume_all(cx)));
+        for _ in 0..20 {
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(cx.read(|cx| {
+            jobs.read(cx)
+                .failed(&SessionId("s-stream-deleted".into()))
+                .is_none()
+        }));
+        assert_eq!(
+            sql(
+                "SELECT body FROM session_documents WHERE id = 'd-stream-deleted'",
+                vec![],
+            )[0]["body"]
+                .as_str(),
+            Some(empty_body.as_str()),
+            "deleted session must not replay a pause-cancelled automatic summary"
+        );
+
+        // 3. Mid-stream manual summary cancelled by pause_all never replays on resume_all.
+        cx.update(|cx| {
+            jobs.update(cx, |jobs, cx| {
+                assert!(
+                    jobs.generate(
+                        runtime.clone(),
+                        SessionId("s-stream-manual".into()),
+                        Some(DocumentId("d-stream-manual".into())),
+                        None,
+                        SummaryTrigger::Manual,
+                        cx,
+                    )
+                    .is_started()
+                );
+            });
+        });
+        manual_entered_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("manual summary should begin streaming");
+        let drain = cx.update(|cx| jobs.update(cx, |jobs, cx| jobs.pause_all(cx)));
+        futures::executor::block_on(drain);
+        cx.run_until_parked();
+        cx.update(|cx| jobs.update(cx, |jobs, cx| jobs.resume_all(cx)));
+        for _ in 0..20 {
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            !completed
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|id| id.0.as_ref() == "s-stream-manual")
+        );
+        assert_eq!(
+            sql(
+                "SELECT body FROM session_documents WHERE id = 'd-stream-manual'",
+                vec![],
+            )[0]["body"]
+                .as_str(),
+            Some(empty_body.as_str()),
+            "manual summary cancelled mid-stream must not replay on resume_all"
+        );
+
+        // 4. Resume-time completion validation retries transient ServiceError::Busy without losing
+        // a saved completion.
+        cx.update(|cx| {
+            jobs.update(cx, |jobs, cx| {
+                assert!(
+                    jobs.generate(
+                        runtime.clone(),
+                        SessionId("s-busy-save".into()),
+                        Some(DocumentId("d-busy-save".into())),
+                        None,
+                        SummaryTrigger::Manual,
+                        cx,
+                    )
+                    .is_started()
+                );
+            });
+        });
+        save_gate_entered_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("busy-save gate should enter");
+        save_stream_done_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("busy-save stream should finish");
+        for _ in 0..10 {
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let drain = cx.update(|cx| jobs.update(cx, |jobs, cx| jobs.pause_all(cx)));
+        let _ = save_gate_release_tx.send(());
+        futures::executor::block_on(drain);
+        for _ in 0..10 {
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        // Saturate the single DB worker and bounded submit queue so `runtime.read` returns `Busy`.
+        let (busy_entered_tx, busy_entered_rx) = mpsc::channel::<()>();
+        let (busy_release_tx, busy_release_rx) = futures::channel::oneshot::channel::<()>();
+        let _busy_head = runtime
+            .submit(move |_| async move {
+                let _ = busy_entered_tx.send(());
+                let _ = busy_release_rx.await;
+                Ok(())
+            })
+            .unwrap();
+        busy_entered_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("busy head blocker should occupy DB worker");
+        let mut queue_fillers = Vec::new();
+        loop {
+            match runtime.submit(|_| async { Ok(()) }) {
+                Ok(reply) => queue_fillers.push(reply),
+                Err(desktop_runtime::ServiceError::Busy) => break,
+                Err(other) => panic!("unexpected error saturating runtime queue: {other:?}"),
+            }
+        }
+        assert!(
+            !queue_fillers.is_empty(),
+            "queue should hold pending tasks before returning Busy"
+        );
+
+        cx.update(|cx| jobs.update(cx, |jobs, cx| jobs.resume_all(cx)));
+        for _ in 0..3 {
+            cx.run_until_parked();
+            cx.executor().advance_clock(Duration::from_millis(60));
+        }
+        assert!(
+            !completed
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|id| id.0.as_ref() == "s-busy-save"),
+            "completion validation cannot succeed while runtime queue is saturated with Busy"
+        );
+
+        // Release the DB blocker; the next retry must succeed and deliver Completed.
+        let _ = busy_release_tx.send(());
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            cx.executor().advance_clock(Duration::from_millis(60));
+            cx.run_until_parked();
+            if completed
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|id| id.0.as_ref() == "s-busy-save")
+            {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "saved completion must still deliver after transient Busy resolves"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
 
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }

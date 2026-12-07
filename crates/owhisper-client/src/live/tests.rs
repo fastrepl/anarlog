@@ -1,11 +1,17 @@
 use std::time::Duration;
 
-use anlg_ws_client::client::{IntoClientRequest, Message};
+use anlg_ws_client::client::{IntoClientRequest, Message, WebSocketIO};
 use bytes::Bytes;
 
-use super::{ListenClientDualInput, TransformedInput, forward_dual_to_single, mic_stream_params};
+use super::{
+    ListenClientDualIO, ListenClientDualInput, ListenClientIO, TransformedInput,
+    forward_dual_to_single, mic_stream_params,
+};
 use crate::test_utils::{run_dual_test, run_single_test};
-use crate::{AssemblyAIAdapter, DeepgramAdapter, ListenClient, RealtimeSttAdapter, SonioxAdapter};
+use crate::{
+    AssemblyAIAdapter, DeepgramAdapter, GoogleGenerativeAiAdapter, ListenClient,
+    RealtimeSttAdapter, SonioxAdapter,
+};
 
 #[derive(Clone, Default)]
 struct TestAdapter;
@@ -247,6 +253,24 @@ fn mic_stream_params_without_mic_count_keeps_shared_expectation() {
     assert_eq!(mic_params.mic_num_speakers, None);
 }
 
+#[test]
+fn binary_provider_frames_reach_the_adapter_parser() {
+    let frame = br#"{"serverContent":{"interimInputTranscription":{"text":"Ahi esta"}}}"#;
+
+    for payload in [
+        ListenClientIO::from_message(Message::Binary(Bytes::from_static(frame))),
+        ListenClientDualIO::from_message(Message::Binary(Bytes::from_static(frame))),
+    ] {
+        let payload = payload.unwrap().expect("binary frame was dropped");
+        let responses = GoogleGenerativeAiAdapter.parse_response(&payload);
+        assert_eq!(
+            responses.first().and_then(|response| response.text()),
+            Some("Ahi esta"),
+            "unexpected responses: {responses:?}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn build_single_normalizes_languages_before_initial_message() {
     let client = ListenClient::builder()
@@ -472,4 +496,85 @@ async fn nvidia_dual_capture_authenticates_each_stream_with_its_own_token() {
         .unwrap()
         .unwrap();
     assert_eq!(tokens.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn keyless_deepgram_live_handshake_omits_authorization_header() {
+    use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}/v1", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+        for _ in 0..2 {
+            let (socket, _) = listener.accept().await.unwrap();
+            let _ws = tokio_tungstenite::accept_hdr_async(
+                socket,
+                |request: &Request, response: Response| {
+                    if request.headers().contains_key("authorization") {
+                        return Err(ErrorResponse::new(Some(
+                            "unexpected authorization header".to_string(),
+                        )));
+                    }
+                    if request
+                        .headers()
+                        .get("user-agent")
+                        .and_then(|value| value.to_str().ok())
+                        != Some("Anarlog")
+                    {
+                        return Err(ErrorResponse::new(Some(
+                            "missing or unexpected user-agent header".to_string(),
+                        )));
+                    }
+                    Ok(response)
+                },
+            )
+            .await
+            .unwrap();
+        }
+    });
+
+    for blank_key in ["", "   "] {
+        let client = ListenClient::builder()
+            .adapter::<DeepgramAdapter>()
+            .api_base(&base)
+            .api_key(blank_key)
+            .build_single()
+            .await
+            .unwrap();
+        let headers = client
+            .request
+            .clone()
+            .into_client_request()
+            .unwrap()
+            .headers()
+            .clone();
+        assert!(
+            !headers.contains_key("authorization"),
+            "blank key {blank_key:?} must not set Authorization header"
+        );
+        let (_output, _handle) = client
+            .from_realtime_audio(futures_util::stream::pending())
+            .await
+            .unwrap();
+    }
+
+    tokio::time::timeout(Duration::from_secs(5), server)
+        .await
+        .unwrap()
+        .unwrap();
+
+    let keyed = ListenClient::builder()
+        .adapter::<DeepgramAdapter>()
+        .api_base(&base)
+        .api_key("dg-secret")
+        .build_single()
+        .await
+        .unwrap();
+    let req = keyed.request.clone().into_client_request().unwrap();
+    assert_eq!(
+        req.headers()
+            .get("authorization")
+            .and_then(|value| value.to_str().ok()),
+        Some("Token dg-secret")
+    );
 }

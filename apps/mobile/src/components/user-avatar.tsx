@@ -80,10 +80,12 @@ function ProviderImage({ imageUrl }: { imageUrl: string }) {
 export function UserAvatarButton({
   accessibilityLabel,
   onPress,
+  testID,
   user,
 }: {
   accessibilityLabel: string;
   onPress: () => void;
+  testID?: string;
   user: User | null;
 }) {
   const styles = useStyles();
@@ -92,6 +94,7 @@ export function UserAvatarButton({
       accessibilityLabel={accessibilityLabel}
       accessibilityRole="button"
       onPress={onPress}
+      testID={testID}
       style={({ pressed }) => [styles.button, pressed && styles.pressed]}
     >
       <UserAvatar

@@ -82,17 +82,20 @@ export function SettingsRow({
   description,
   icon,
   onPress,
+  testID,
 }: {
   title: string;
   value?: string;
   description?: string;
   icon?: IconName;
   onPress?: () => void;
+  testID?: string;
 }) {
   const Colors = useColors();
   return (
     <ListItem
       onPress={onPress}
+      testID={testID}
       leading={
         icon ? <Icon name={icon} size={20} color={Colors.muted} /> : undefined
       }

@@ -3,8 +3,10 @@ import { spawnSync } from "node:child_process";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import {
   chmod,
+  copyFile,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   rm,
   writeFile,
@@ -19,6 +21,7 @@ import {
   releasePlatformPlan,
   verifyDesktopPlatformSets,
   verifyGpuiArtifacts,
+  verifyGpuiGithubAssets,
   verifyGpuiRelease,
   verifyLocalAssets,
   verifyManifest,
@@ -279,10 +282,14 @@ test("rejects workflows that drift from the release plan", () => {
 });
 
 test("repository release workflows match the authored release plan", async () => {
-  const cdWorkflow = await readFile(
-    ".github/workflows/desktop_cd.yaml",
-    "utf8",
-  );
+  const [cdWorkflow, githubReleaseWorkflow] = await Promise.all([
+    readFile(".github/workflows/desktop_cd.yaml", "utf8"),
+    readFile(".github/workflows/desktop_github_release.yaml", "utf8"),
+  ]);
+  verifyWorkflowPlatformCoverage({
+    publishWorkflow: githubReleaseWorkflow,
+    cdWorkflow,
+  });
   const plannedTargets = Object.values(releasePlatformPlan)
     .filter((group) => typeof group === "object" && group.buildTargets)
     .flatMap((group) => group.buildTargets);
@@ -307,6 +314,8 @@ test("desktop_store_publish.yaml targets only the Microsoft Store", async () => 
   );
 
   assert.match(storeWorkflow, /\n  workflow_call:\n/);
+  assert.match(storeWorkflow, /release show fastrepl\/anarlog /);
+  assert.doesNotMatch(storeWorkflow, /fastrepl\/hyprnote2/);
   assert.doesNotMatch(storeWorkflow, /\n  mac-app-store:\n/);
   assert.doesNotMatch(storeWorkflow, /app-store-connect-submit/);
   assert.doesNotMatch(storeWorkflow, /Submitted to App Review/);
@@ -337,6 +346,204 @@ test("desktop release workflows do not submit to the Mac App Store", async () =>
   assert.doesNotMatch(storeWorkflow, /app-store-connect-submit/);
   assert.doesNotMatch(storeWorkflow, /MAC_APP_STORE_/);
   assert.doesNotMatch(storeWorkflow, /APPSTORE_/);
+});
+
+function runWorkflowStep(workflow, id, { cwd, env, values }) {
+  const step = workflow.split(`      - id: ${id}\n`)[1].split("\n      - ")[0];
+  const [configuration, run] = step.split("        run: |\n");
+  const stepEnv = { ...env };
+  for (const line of configuration.split("\n")) {
+    const assignment = line.match(/^          ([A-Z_]+): \$\{\{ (.+) \}\}$/);
+    if (assignment) stepEnv[assignment[1]] = values[assignment[2]];
+  }
+  return spawnSync(
+    "bash",
+    ["-eo", "pipefail", "-c", run.replace(/^          /gm, "")],
+    { cwd, env: stepEnv, encoding: "utf8" },
+  );
+}
+
+test("Linux package workflow opens a pull request for review and never merges it", async () => {
+  const workflow = await readFile(
+    ".github/workflows/desktop_linux_packages.yaml",
+    "utf8",
+  );
+  const workflowCode = workflow.replace(/^\s*#.*$/gm, "");
+
+  assert.match(workflow, /\n  workflow_call:\n    inputs:\n      version:\n/);
+  assert.match(
+    workflow,
+    /\n  workflow_dispatch:\n    inputs:\n      version:\n/,
+  );
+  for (const forbidden of [
+    /gh pr merge/,
+    /--auto\b/,
+    /web_cd\.yaml/,
+    /contents:\s*write/,
+  ]) {
+    assert.doesNotMatch(workflowCode, forbidden);
+  }
+  assert.match(
+    workflowCode,
+    /GH_TOKEN: \$\{\{ secrets\.REPO_GITHUB_TOKEN \}\}[\s\S]*gh pr create/,
+  );
+  const checkouts = [...workflow.matchAll(/uses:\s*actions\/checkout@/g)];
+  assert.equal(
+    [...workflow.matchAll(/persist-credentials:\s*false/g)].length,
+    checkouts.length,
+  );
+  assert.match(
+    workflowCode,
+    /--show-keys \\\n\s+apps\/web\/public\/apt\/anarlog-archive-keyring\.asc/,
+  );
+  assert.match(workflowCode, /gpg --batch --verify "\$release_dir\/InRelease"/);
+  assert.match(
+    workflowCode,
+    /gpg --batch --verify "\$release_dir\/Release\.gpg" "\$release_dir\/Release"/,
+  );
+});
+
+test("Linux package workflow stops when the GitHub Release lacks verified .deb assets", async (t) => {
+  const workflow = await readFile(
+    ".github/workflows/desktop_linux_packages.yaml",
+    "utf8",
+  );
+  const root = await mkdtemp(path.join(os.tmpdir(), "linux-packages-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const bin = path.join(root, "bin");
+  await mkdir(bin);
+  await writeFile(
+    path.join(bin, "gh"),
+    `#!/usr/bin/env bash
+set -euo pipefail
+if [[ "$1 $2 $3" != "release view desktop_v2.0.7" && "$1 $2 $3" != "release download desktop_v2.0.7" ]]; then
+  echo "unexpected gh $*" >&2
+  exit 1
+fi
+if [[ "$2" == "download" ]]; then
+  while (( $# > 0 )); do
+    [[ "$1" == "--dir" ]] && cp "$ASSET_DIR"/* "$2"/
+    shift
+  done
+elif [[ " $* " == *" publishedAt "* ]]; then
+  echo 2026-12-03T13:50:41Z
+else
+  ls "$ASSET_DIR"
+fi
+`,
+  );
+  await chmod(path.join(bin, "gh"), 0o755);
+
+  const sha256 = (contents) =>
+    createHash("sha256").update(contents).digest("hex");
+  const runStep = async (name, assets) => {
+    const directory = path.join(root, name);
+    const assetDir = path.join(directory, "release");
+    const runnerTemp = path.join(directory, "runner");
+    await mkdir(assetDir, { recursive: true });
+    await mkdir(runnerTemp);
+    for (const [asset, contents] of Object.entries(assets)) {
+      await writeFile(path.join(assetDir, asset), contents);
+    }
+    const outputPath = path.join(directory, "output");
+    const result = runWorkflowStep(workflow, "release", {
+      cwd: directory,
+      env: {
+        PATH: `${bin}:${process.env.PATH}`,
+        ASSET_DIR: assetDir,
+        GITHUB_OUTPUT: outputPath,
+        GITHUB_REPOSITORY: "fastrepl/anarlog",
+        RUNNER_TEMP: runnerTemp,
+      },
+      values: {
+        "github.token": "token",
+        "steps.version.outputs.version": "2.0.7",
+      },
+    });
+    const output = await readFile(outputPath, "utf8").catch(() => "");
+    return { ...result, output };
+  };
+
+  const x86 = "amd64 package";
+  const arm = "arm64 package";
+  const complete = {
+    "anarlog-linux-x86_64.deb": x86,
+    "anarlog-linux-x86_64.deb.sha256": `${sha256(x86)}  anarlog-linux-x86_64.deb\n`,
+    "anarlog-linux-aarch64.deb": arm,
+    "anarlog-linux-aarch64.deb.sha256": `${sha256(arm)}  anarlog-linux-aarch64.deb\n`,
+  };
+
+  const missing = await runStep("missing", {
+    "anarlog-linux-x86_64.deb": x86,
+    "anarlog-linux-x86_64.deb.sha256":
+      complete["anarlog-linux-x86_64.deb.sha256"],
+  });
+  assert.notEqual(missing.status, 0);
+  assert.match(
+    missing.stdout,
+    /::error::GitHub Release desktop_v2\.0\.7 is missing anarlog-linux-aarch64\.deb anarlog-linux-aarch64\.deb\.sha256\./,
+  );
+  assert.equal(missing.output, "");
+
+  const altered = await runStep("altered", {
+    ...complete,
+    "anarlog-linux-aarch64.deb": "replaced package",
+  });
+  assert.notEqual(altered.status, 0);
+  assert.match(
+    altered.stdout,
+    /::error::anarlog-linux-aarch64\.deb from desktop_v2\.0\.7 has sha256 [0-9a-f]{64}, but its \.sha256 sidecar says/,
+  );
+  assert.doesNotMatch(altered.output, /sha256_aarch64=/);
+
+  const verified = await runStep("verified", complete);
+  assert.equal(verified.status, 0, verified.stderr);
+  assert.match(
+    verified.output,
+    new RegExp(`^sha256_x86_64=${sha256(x86)}$`, "m"),
+  );
+  assert.match(
+    verified.output,
+    new RegExp(`^sha256_aarch64=${sha256(arm)}$`, "m"),
+  );
+  assert.match(verified.output, /^published_at=2026-12-03T13:50:41Z$/m);
+});
+
+test("Linux package workflow refuses pre-GPUI versions and APT downgrades", async (t) => {
+  const workflow = await readFile(
+    ".github/workflows/desktop_linux_packages.yaml",
+    "utf8",
+  );
+  const root = await mkdtemp(path.join(os.tmpdir(), "linux-packages-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const releaseDir = path.join(root, "apps/web/public/apt/dists/stable");
+  await mkdir(releaseDir, { recursive: true });
+  await writeFile(
+    path.join(releaseDir, "Release"),
+    "Origin: Anarlog\nVersion: 2.0.7\n",
+  );
+
+  for (const [version, error] of [
+    ["1.4.37", /1\.4\.37 predates GPUI 2\.x/],
+    ["2.0.6", /2\.0\.6 is older than 2\.0\.7/],
+    ["2.0.7", null],
+    ["2.0.10", null],
+  ]) {
+    const result = runWorkflowStep(workflow, "version", {
+      cwd: root,
+      env: {
+        PATH: process.env.PATH,
+        GITHUB_OUTPUT: path.join(root, "output"),
+      },
+      values: { "inputs.version": version },
+    });
+    if (error) {
+      assert.notEqual(result.status, 0, version);
+      assert.match(result.stdout, error);
+    } else {
+      assert.equal(result.status, 0, result.stdout + result.stderr);
+    }
+  }
 });
 
 const provenance = {
@@ -974,6 +1181,105 @@ test("verifyGpuiRelease rejects CrabNebula releases whose uploaded assets drift 
   );
 });
 
+test("verifyGpuiGithubAssets rejects GitHub release installers that drift from GPUI provenance or carry bad updater signatures", async (t) => {
+  const { root, artifactDir, desktopConfigPath, manifest, signer } =
+    await createGpuiFixture(t);
+  const githubDir = path.join(root, "github-release");
+  await mkdir(githubDir);
+  const release = { version: "1.4.0", status: "Published", assets: [] };
+  for (const [artifact, spec] of Object.entries(gpuiArtifactSpecs)) {
+    for (const file of spec.files.filter((item) => item.githubAsset)) {
+      const relative = (
+        await readdir(path.join(artifactDir, artifact), { recursive: true })
+      ).find((name) => name.endsWith(file.suffix));
+      const source = path.join(artifactDir, artifact, relative);
+      await copyFile(source, path.join(githubDir, file.githubAsset));
+      release.assets.push({
+        id: `cn-${file.publicPlatform}`,
+        publicPlatform: file.publicPlatform,
+        updatePlatform: file.updatePlatform,
+        size: (await readFile(source)).length,
+        signature: file.signed ? await readFile(`${source}.sig`, "utf8") : null,
+      });
+    }
+  }
+
+  const verify = (overrides = {}) =>
+    verifyGpuiGithubAssets({
+      manifest,
+      release,
+      assetDir: githubDir,
+      version: "1.4.0",
+      candidateSha,
+      workflowRunId: "987654",
+      desktopConfigPath,
+      ...overrides,
+    });
+  const withAsset = (publicPlatform, changes) => ({
+    ...release,
+    assets: release.assets.map((asset) =>
+      asset.publicPlatform === publicPlatform
+        ? { ...asset, ...changes }
+        : asset,
+    ),
+  });
+
+  const verified = await verify();
+  assert.deepEqual(verified.map((asset) => asset.name).sort(), [
+    "anarlog-linux-aarch64.AppImage",
+    "anarlog-linux-aarch64.deb",
+    "anarlog-linux-x86_64.AppImage",
+    "anarlog-linux-x86_64.deb",
+    "anarlog-macos-aarch64.dmg",
+    "anarlog-macos-x86_64.dmg",
+    "anarlog-windows-x86_64-setup.exe",
+  ]);
+  assert.deepEqual(
+    verified
+      .filter((asset) => !asset.signed)
+      .map((asset) => asset.publicPlatform)
+      .sort(),
+    ["dmg-aarch64", "dmg-x86_64"],
+  );
+  assert.equal(
+    (await verify({ includeLinux: false, includeWindows: false })).length,
+    2,
+  );
+
+  for (const [overrides, error] of [
+    [{ workflowRunId: "111" }, /workflow run ID mismatch/],
+    [
+      { release: { ...release, version: "1.4.1" } },
+      /Release version is 1\.4\.1/,
+    ],
+    [{ release: { ...release, status: "draft" } }, /must be published/],
+    [
+      {
+        release: withAsset("nsis-x86_64", {
+          signature: signer.signFile(Buffer.from("other"), "other"),
+        }),
+      },
+      /signature verification failed/,
+    ],
+    [
+      { release: withAsset("debian-x86_64", { signature: null }) },
+      /Expected one signed CrabNebula debian-x86_64 asset/,
+    ],
+  ]) {
+    await assert.rejects(verify(overrides), error);
+  }
+
+  // DMGs carry no updater signature, so provenance is their only check.
+  const dmgPath = path.join(githubDir, "anarlog-macos-x86_64.dmg");
+  const dmg = await readFile(dmgPath);
+  dmg[dmg.length - 1] ^= 1;
+  await writeFile(dmgPath, dmg);
+  await assert.rejects(
+    verify(),
+    /anarlog-macos-x86_64\.dmg SHA-256 does not match/,
+  );
+});
+
 test("GPUI stable publish workflow enforces bridge-gate cutover safety and release platform coverage", async (t) => {
   const workflow = await readFile(
     ".github/workflows/desktop_publish.yaml",
@@ -1056,6 +1362,10 @@ test("GPUI stable publish workflow enforces bridge-gate cutover safety and relea
   assert.match(
     workflow,
     /needs\.parse\.outputs\.include_windows != 'true' \|\| needs\.verify-windows-signature\.result == 'success'/,
+  );
+  assert.match(
+    workflow,
+    /\n  github-release:\n    needs: \[parse, cn-publish\]\n[^]*?\n    uses: \$\/\.github\/workflows\/desktop_github_release\.yaml\n/,
   );
 
   // Execute the parse step directly to enforce input and target-app guards.
@@ -1326,4 +1636,206 @@ exit 1
     /duplicate assets/,
   );
   await assert.rejects(readFile(duplicate.uploadLog), { code: "ENOENT" });
+});
+
+test("desktop GitHub release workflow runs only from main and never takes Latest from a newer desktop release", async (t) => {
+  const workflow = await readFile(
+    ".github/workflows/desktop_github_release.yaml",
+    "utf8",
+  );
+  const extractScript = (block) => {
+    const runMatch = block.match(/        run: \|\n([\s\S]+)$/);
+    assert.ok(runMatch, "missing step script");
+    return runMatch[1].replace(/^          /gm, "");
+  };
+  const inputsScript = extractScript(
+    workflow.slice(
+      workflow.indexOf("      - id: inputs\n"),
+      workflow.indexOf("\n      - uses: actions/checkout@"),
+    ),
+  );
+  const publishScript = extractScript(
+    workflow.slice(workflow.indexOf("      - id: publish\n")),
+  );
+  const verifyIndex = workflow.indexOf("verify-gpui-github-assets");
+  assert.ok(
+    verifyIndex !== -1 &&
+      verifyIndex < workflow.indexOf("      - id: publish\n"),
+    "assets must be verified against provenance before publication",
+  );
+
+  const scratchDir = await mkdtemp(path.join(os.tmpdir(), "gh-release-"));
+  t.after(() => rm(scratchDir, { recursive: true, force: true }));
+
+  const runInputs = (overrides = {}) =>
+    spawnSync("bash", ["-e", "-c", inputsScript], {
+      encoding: "utf8",
+      env: {
+        PATH: process.env.PATH,
+        GITHUB_OUTPUT: path.join(scratchDir, "inputs-output"),
+        EXECUTION_REF: "refs/heads/main",
+        INPUT_VERSION: "2.0.7",
+        INPUT_CANDIDATE_SHA: candidateSha.toUpperCase(),
+        INPUT_DRY_RUN_ID: "123456",
+        ...overrides,
+      },
+    });
+  assert.equal(runInputs().status, 0);
+  assert.match(
+    await readFile(path.join(scratchDir, "inputs-output"), "utf8"),
+    new RegExp(`^candidate_sha=${candidateSha}$`, "m"),
+  );
+  for (const overrides of [
+    { EXECUTION_REF: "refs/heads/feature" },
+    { INPUT_VERSION: "2.0.7-rc.1" },
+    { INPUT_CANDIDATE_SHA: "abc123" },
+    { INPUT_DRY_RUN_ID: "0" },
+  ]) {
+    assert.notEqual(
+      runInputs(overrides).status,
+      0,
+      `expected input failure for ${JSON.stringify(overrides)}`,
+    );
+  }
+
+  const binDir = path.join(scratchDir, "bin");
+  await mkdir(binDir);
+  await writeFile(
+    path.join(binDir, "gh"),
+    `#!/usr/bin/env bash
+set -euo pipefail
+if [[ "$1" == "api" ]]; then
+  printf '%s\\n' $GH_STUB_TAGS
+  [[ -z "\${GH_STUB_API_FAIL:-}" ]] || exit 1
+elif [[ "$1 $2" == "release view" ]]; then
+  if [[ -n "\${GH_STUB_VIEW:-}" ]]; then
+    printf '%s' "$GH_STUB_VIEW"
+  else
+    echo "\${GH_STUB_VIEW_ERROR:-release not found}" >&2
+    exit 1
+  fi
+elif [[ "$1" == "release" ]]; then
+  printf '%s\\n' "$*" >> "$GH_STUB_LOG"
+else
+  exit 1
+fi
+`,
+  );
+  await chmod(path.join(binDir, "gh"), 0o755);
+
+  const releaseFiles = [
+    "anarlog-macos-aarch64.dmg",
+    "anarlog-macos-x86_64.dmg",
+    "anarlog-linux-x86_64.AppImage",
+    "anarlog-linux-x86_64.deb",
+    "anarlog-linux-aarch64.AppImage",
+    "anarlog-linux-aarch64.deb",
+    "anarlog-windows-x86_64-setup.exe",
+    "anarlog-macos-aarch64.dmg.sha256",
+    "anarlog-macos-x86_64.dmg.sha256",
+  ];
+  const digestOf = (name) =>
+    `sha256:${createHash("sha256").update(name).digest("hex")}`;
+  const runPublish = async (caseName, overrides) => {
+    const caseDir = path.join(scratchDir, caseName);
+    await mkdir(caseDir);
+    for (const name of releaseFiles) {
+      await writeFile(path.join(caseDir, name), name);
+    }
+    const log = path.join(caseDir, "gh.log");
+    const result = spawnSync("bash", ["-c", publishScript], {
+      cwd: caseDir,
+      encoding: "utf8",
+      env: {
+        PATH: `${binDir}:${process.env.PATH}`,
+        RUNNER_TEMP: caseDir,
+        GITHUB_STEP_SUMMARY: path.join(caseDir, "summary.md"),
+        GH_REPO: "fastrepl/anarlog",
+        GH_STUB_LOG: log,
+        VERSION: "2.0.7",
+        INCLUDE_LINUX: "true",
+        INCLUDE_WINDOWS: "true",
+        CHECKSUM_FILES:
+          "anarlog-macos-aarch64.dmg.sha256,anarlog-macos-x86_64.dmg.sha256",
+        ...overrides,
+      },
+    });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    return (await readFile(log, "utf8")).trim().split("\n");
+  };
+
+  const [create] = await runPublish("create-latest", {
+    GH_STUB_TAGS:
+      "desktop_v2.0.6 desktop_v1.4.36 desktop_v3.0.0-rc.1 cli_v9.0.0",
+  });
+  assert.match(
+    create,
+    /^release create desktop_v2\.0\.7 anarlog-macos-aarch64\.dmg anarlog-macos-x86_64\.dmg anarlog-linux-x86_64\.AppImage anarlog-linux-x86_64\.deb anarlog-linux-aarch64\.AppImage anarlog-linux-aarch64\.deb anarlog-windows-x86_64-setup\.exe anarlog-macos-aarch64\.dmg\.sha256 anarlog-macos-x86_64\.dmg\.sha256 --verify-tag/,
+  );
+  assert.match(
+    create,
+    /--notes See release notes: https:\/\/anarlog\.so\/changelog\/desktop\/2\.0\.7\/ --latest=true$/,
+  );
+
+  // A rerun leaves byte-identical assets in place and keeps the newer Latest.
+  const rerun = await runPublish("backfill-older", {
+    GH_STUB_TAGS: "desktop_v2.0.10 desktop_v2.0.6",
+    GH_STUB_VIEW: JSON.stringify({
+      body: "See release notes: https://anarlog.so/changelog/desktop/2.0.7/",
+      assets: releaseFiles.map((name) => ({ name, digest: digestOf(name) })),
+    }),
+    INCLUDE_LINUX: "false",
+    INCLUDE_WINDOWS: "false",
+  });
+  assert.deepEqual(rerun, [
+    "release edit desktop_v2.0.7 --draft=false --latest=false",
+  ]);
+
+  const [upload, edit] = await runPublish("update-latest", {
+    GH_STUB_TAGS: "desktop_v2.0.6",
+    GH_STUB_VIEW: JSON.stringify({
+      body: "",
+      assets: [
+        {
+          name: "anarlog-macos-aarch64.dmg",
+          digest: digestOf("anarlog-macos-aarch64.dmg"),
+        },
+        { name: "anarlog-macos-x86_64.dmg", digest: digestOf("stale") },
+      ],
+    }),
+  });
+  assert.match(
+    upload,
+    /^release upload desktop_v2\.0\.7 anarlog-macos-x86_64\.dmg anarlog-linux-x86_64\.AppImage .* --clobber$/,
+  );
+  assert.match(
+    edit,
+    /^release edit desktop_v2\.0\.7 --draft=false --latest=true --notes See release notes: \S+$/,
+  );
+
+  // A failed release listing or lookup must stop before any release write.
+  for (const overrides of [
+    { GH_STUB_API_FAIL: "1" },
+    { GH_STUB_VIEW_ERROR: "HTTP 502" },
+  ]) {
+    const failureLog = path.join(scratchDir, "failure.log");
+    const failure = spawnSync("bash", ["-c", publishScript], {
+      encoding: "utf8",
+      env: {
+        PATH: `${binDir}:${process.env.PATH}`,
+        RUNNER_TEMP: scratchDir,
+        GITHUB_STEP_SUMMARY: path.join(scratchDir, "summary.md"),
+        GH_REPO: "fastrepl/anarlog",
+        GH_STUB_LOG: failureLog,
+        GH_STUB_TAGS: "desktop_v2.0.6",
+        VERSION: "2.0.7",
+        INCLUDE_LINUX: "true",
+        INCLUDE_WINDOWS: "true",
+        CHECKSUM_FILES: "anarlog-macos-aarch64.dmg.sha256",
+        ...overrides,
+      },
+    });
+    assert.notEqual(failure.status, 0, JSON.stringify(overrides));
+    await assert.rejects(readFile(failureLog, "utf8"), { code: "ENOENT" });
+  }
 });

@@ -2923,6 +2923,8 @@ mod tests {
                         participant_human_ids: Vec::new(),
                         self_human_id: None,
                         speaker_assignments: Vec::new(),
+                        capture_started_at_ms: None,
+                        preserve_existing_archive: false,
                     },
                     provider: "fixture".into(),
                     retention: super::super::model::Retention::Forever,
@@ -3027,7 +3029,7 @@ mod tests {
             "delayed stop for capture1 must not affect replacement capture2"
         );
 
-        let _ = capture.stop().unwrap().await;
+        capture.stop_and_wait_settled_for_test().await;
         drop(capture);
         runtime.shutdown().await.unwrap();
     }
@@ -3081,6 +3083,8 @@ mod tests {
                         participant_human_ids: Vec::new(),
                         self_human_id: None,
                         speaker_assignments: Vec::new(),
+                        capture_started_at_ms: None,
+                        preserve_existing_archive: false,
                     },
                     provider: "fixture".into(),
                     retention: super::super::model::Retention::Forever,
@@ -3220,7 +3224,7 @@ mod tests {
         let started = start_task.await.unwrap().unwrap();
         assert_eq!(started, active);
 
-        let _ = capture.stop().unwrap().await;
+        capture.stop_and_wait_settled_for_test().await;
         drop(port);
         drop(bridge);
         drop(start_rx);

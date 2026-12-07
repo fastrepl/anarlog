@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
+import { DatabaseSync } from "node:sqlite";
 import { beforeEach, test } from "node:test";
 
 const root = new URL("../", import.meta.url);
@@ -13,14 +14,37 @@ const fixture = (globalThis.liveAccessFixture = {
   native: [],
   transactions: [],
   apiKey: "synthetic-key",
+  storage: new Map(),
 });
 const mocks = {
+  "@react-native-async-storage/async-storage": `const f = globalThis.liveAccessFixture;
+    export default {
+      getItem: async (key) => f.storage.get(key) ?? null,
+      setItem: async (key, value) => { f.storage.set(key, value); },
+      removeItem: async (key) => { f.storage.delete(key); },
+    };`,
   "@anlg/mobile-bridge": `export async function startProviderLiveTranscription(json, listener, options) {
     const f = globalThis.liveAccessFixture;
+    let resolveFinish = null;
     const native = {request: JSON.parse(json), listener, signal: options.signal, sent: [], cancelled: false,
       sendAudio(data) { if (f.backpressure) throw new Error('queue full'); this.sent.push(data); },
-      async finish() { f.finalize?.(listener); return !f.finalizeFailed; },
-      cancel() { this.cancelled = true; },
+      async finish() {
+        if (f.finalizeWait) {
+          const completed = await new Promise((resolve) => {
+            resolveFinish = resolve;
+            f.finalizeWait.then((result) => resolve(result));
+          });
+          resolveFinish = null;
+          if (completed) f.finalize?.(listener);
+          return completed;
+        }
+        f.finalize?.(listener);
+        return !f.finalizeFailed;
+      },
+      cancel() {
+        this.cancelled = true;
+        resolveFinish?.(false);
+      },
     };
     f.native.push(native);
     if (f.connectWait) await f.connectWait;
@@ -31,7 +55,7 @@ const mocks = {
     getSession: async () => ({ data: { session: f.session } }),
     onAuthStateChange: listener => { f.listeners.add(listener); return { data: { subscription: { unsubscribe: () => f.listeners.delete(listener) } } }; }
   } };`,
-  "@/db": `export async function execute() { return []; } export async function executeTransaction(statements) { globalThis.liveAccessFixture.transactions.push(statements); return statements.map(() => 1); }`,
+  "@/db": `export async function execute() { return []; } export async function executeTransaction(statements) { const f = globalThis.liveAccessFixture; f.transactions.push(statements); return statements.map(({sql, params}) => f.db ? f.db.prepare(sql).run(...params).changes : 1); }`,
   "@/settings/providers": `export async function readProviderConfig() { globalThis.liveAccessFixture.providerRead?.(); return globalThis.liveAccessFixture.provider ?? { provider: 'anarlog', model: 'cloud' }; } export async function readProviderKey() { return globalThis.liveAccessFixture.apiKey; }`,
   "@/settings/preferences": `export async function readPreferences() { return { ai_language: "en", spoken_languages: ["ko"], personalization_dictionary_terms: ["Anarlog"] }; }`,
   "@/settings/preferences-model": `export const applyTranscriptionPreferences = url => url;`,
@@ -60,7 +84,10 @@ registerHooks({
   },
 });
 
-const { SessionLiveTranscription } = await import("./live-transcription.ts");
+const { SessionLiveTranscription, markSessionAudioTranscribed } =
+  await import("./live-transcription.ts");
+const { grantAiDataSharingConsent, revokeAiDataSharingConsent } =
+  await import("../settings/privacy-store.ts");
 
 function session(claims) {
   return {
@@ -74,7 +101,8 @@ function emitAuth(next) {
 }
 const settle = () => new Promise(setImmediate);
 
-beforeEach(() => {
+beforeEach(async () => {
+  fixture.db = null;
   fixture.session = null;
   fixture.listeners.clear();
   fixture.sockets = [];
@@ -87,7 +115,10 @@ beforeEach(() => {
   fixture.backpressure = false;
   fixture.finalizeFailed = false;
   fixture.finalize = null;
+  fixture.finalizeWait = null;
   fixture.connectWait = null;
+  await revokeAiDataSharingConsent();
+  await grantAiDataSharingConsent(["stt:anarlog", "stt:assemblyai"]);
   globalThis.WebSocket = class {
     static OPEN = 1;
     readyState = 0;
@@ -275,6 +306,29 @@ test("batch models and missing keys keep local recording without attempting a li
   assert.equal(fixture.failures.length, 0);
 });
 
+test("on-device transcription records locally, even for Pro, and leaves the audio for transcription after Stop", async () => {
+  fixture.session = session({
+    subscription_status: "active",
+    entitlements: ["hyprnote_pro"],
+  });
+  fixture.provider = {
+    provider: "apple_speech",
+    baseUrl: "",
+    model: "apple-speech",
+  };
+  const updates = [];
+  const live = new SessionLiveTranscription("note-a", 16000, 1, (update) =>
+    updates.push(update),
+  );
+  await settle();
+  live.sendAudio(new ArrayBuffer(16));
+  assert.equal(updates.at(-1).status, "fallback");
+  assert.equal(await live.stop(), false);
+  assert.equal(fixture.sockets.length, 0);
+  assert.equal(fixture.native.length, 0);
+  assert.equal(fixture.failures.length, 0);
+});
+
 test("a full connect backlog of unaligned frames fits the native audio queue without losing PCM", async (t) => {
   providerSession();
   let connected;
@@ -375,4 +429,430 @@ test("an account change during settings reads cannot start a connection with the
   assert.equal(fixture.native.length, 0);
   assert.equal(await live.stop(), false);
   assert.equal(fixture.listeners.size, 0);
+});
+
+test("resumed live transcription retains earlier words and aligns new words with the appended audio", async (t) => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => {
+    fixture.db = null;
+    db.close();
+  });
+  for (const migration of [
+    "20260710223922_canonical_data_model.sql",
+    "20260815100000_transcript_content_revision.sql",
+    "20260815100100_transcript_live_deltas.sql",
+  ]) {
+    db.exec(
+      readFileSync(
+        new URL(
+          `../../../../crates/db-app/migrations/${migration}`,
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    );
+  }
+  db.exec(`INSERT INTO sessions (id) VALUES ('note-a');
+    INSERT INTO transcripts (id, session_id, words_json, started_at_ms) VALUES ('earlier', 'note-a', '[{"text":"Original"}]', 1000);`);
+  fixture.db = db;
+  providerSession();
+  const live = new SessionLiveTranscription("note-a", 16000, 1, () => {}, {
+    startedAtMs: 6000,
+    resuming: true,
+  });
+  await settle();
+  fixture.native[0].listener.onMessage(transcript("Continued"));
+  assert.equal(await live.stop(), true);
+  const rows = db
+    .prepare(
+      "SELECT id, words_json, started_at_ms, ended_at_ms FROM transcripts WHERE deleted_at IS NULL ORDER BY started_at_ms",
+    )
+    .all();
+  assert.equal(rows.length, 2);
+  assert.equal(JSON.parse(rows[0].words_json)[0].text, "Original");
+  assert.equal(JSON.parse(rows[1].words_json)[0].text, "Continued");
+  assert.equal(rows[1].started_at_ms, 6000);
+  assert.equal(
+    rows[1].ended_at_ms,
+    6000 + JSON.parse(rows[1].words_json)[0].end_ms,
+  );
+});
+
+test("a cleanly finalized silent resumed live stream completes without replacing prior edits or requiring batch fallback", async (t) => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => {
+    fixture.db = null;
+    db.close();
+  });
+  for (const migration of [
+    "20260710223922_canonical_data_model.sql",
+    "20260815100000_transcript_content_revision.sql",
+    "20260815100100_transcript_live_deltas.sql",
+  ]) {
+    db.exec(
+      readFileSync(
+        new URL(
+          `../../../../crates/db-app/migrations/${migration}`,
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    );
+  }
+  db.exec(`INSERT INTO sessions (id) VALUES ('note-a');
+    INSERT INTO session_attachments (id, session_id, source_type, source_id, metadata_json)
+      VALUES ('session-audio:note-a', 'note-a', 'session_audio', 'primary', '{"transcript_status":"processing"}');
+    INSERT INTO app_settings (id, value_json)
+      VALUES ('mobile_transcription_continuation:note-a', '{"filename":"audio-resume-1.wav","offsetBytes":3244,"offsetMs":100}');
+    INSERT INTO transcripts (id, session_id, words_json, started_at_ms)
+      VALUES ('edited', 'note-a', '[{"text":"Corrected"}]', 1000);`);
+  fixture.db = db;
+
+  // Native provider: clean finalize with 0 words on resume completes cleanly.
+  providerSession();
+  const nativeLive = new SessionLiveTranscription(
+    "note-a",
+    16000,
+    1,
+    () => {},
+    { startedAtMs: 6000, resuming: true, transcriptId: "cont-native" },
+  );
+  await settle();
+  nativeLive.sendAudio(new ArrayBuffer(3200));
+  assert.equal(await nativeLive.stop(), true);
+  assert.equal(nativeLive.hasWords, false);
+  assert.equal(nativeLive.transcriptId, "cont-native");
+
+  // Native provider: failed finalize with 0 words on resume falls back to batch.
+  fixture.finalizeFailed = true;
+  const failedLive = new SessionLiveTranscription(
+    "note-a",
+    16000,
+    1,
+    () => {},
+    { startedAtMs: 6000, resuming: true, transcriptId: "cont-failed" },
+  );
+  await settle();
+  assert.equal(await failedLive.stop(), false);
+  fixture.finalizeFailed = false;
+
+  // Hosted WebSocket: clean finalize with 0 words on resume completes cleanly.
+  fixture.provider = null;
+  fixture.session = session({
+    subscription_status: "active",
+    entitlements: ["hyprnote_pro"],
+  });
+  const hostedLive = new SessionLiveTranscription(
+    "note-a",
+    16000,
+    1,
+    () => {},
+    { startedAtMs: 6000, resuming: true, transcriptId: "cont-hosted" },
+  );
+  await settle();
+  const socket = fixture.sockets.at(-1);
+  socket.open();
+  hostedLive.sendAudio(new ArrayBuffer(3200));
+  const stopPromise = hostedLive.stop();
+  await settle();
+  socket.onmessage?.({ data: JSON.stringify({ type: "Metadata" }) });
+  assert.equal(await stopPromise, true);
+  assert.equal(hostedLive.hasWords, false);
+
+  await markSessionAudioTranscribed("note-a", { scheduleSummary: false });
+  const rows = db
+    .prepare("SELECT id, words_json FROM transcripts WHERE deleted_at IS NULL")
+    .all()
+    .map((row) => ({ ...row }));
+  assert.deepEqual(rows, [
+    { id: "edited", words_json: '[{"text":"Corrected"}]' },
+  ]);
+  assert.equal(
+    JSON.parse(
+      db
+        .prepare(
+          "SELECT metadata_json FROM session_attachments WHERE id = 'session-audio:note-a'",
+        )
+        .get().metadata_json,
+    ).transcript_status,
+    "complete",
+  );
+  assert.equal(
+    db
+      .prepare(
+        "SELECT value_json FROM app_settings WHERE id = 'mobile_transcription_continuation:note-a'",
+      )
+      .get(),
+    undefined,
+  );
+  assert.equal(
+    db
+      .prepare(
+        "SELECT value_json FROM app_settings WHERE id = 'mobile_auto_summary_pending:note-a'",
+      )
+      .get(),
+    undefined,
+  );
+});
+
+test("resumed hosted live stream recognizes from_finalize Results and falls back on timeout or unacknowledged socket close", async (t) => {
+  const now = Date.UTC(2026, 8, 6);
+  t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now });
+  fixture.provider = null;
+  fixture.session = session({
+    subscription_status: "active",
+    entitlements: ["hyprnote_pro"],
+  });
+
+  // 1. Hosted proxy (Soniox) acknowledges silent resume with an empty final Results carrying from_finalize: true.
+  const ackLive = new SessionLiveTranscription("note-ack", 16000, 1, () => {}, {
+    startedAtMs: 6000,
+    resuming: true,
+    transcriptId: "cont-ack",
+  });
+  await settle();
+  const ackSocket = fixture.sockets.at(-1);
+  ackSocket.open();
+  ackLive.sendAudio(new ArrayBuffer(3200));
+  let ackSettled = false;
+  const ackStop = ackLive.stop().then((result) => {
+    ackSettled = true;
+    return result;
+  });
+  await settle();
+  ackSocket.onmessage?.({
+    data: JSON.stringify({
+      type: "Results",
+      start: 0,
+      duration: 0,
+      is_final: true,
+      speech_final: true,
+      from_finalize: true,
+      channel_index: [0, 1],
+      channel: {
+        alternatives: [
+          { transcript: "", words: [], confidence: 1, languages: [] },
+        ],
+      },
+    }),
+  });
+  await settle();
+  assert.equal(ackSettled, true);
+  assert.equal(await ackStop, true);
+  assert.equal(ackLive.hasWords, false);
+  assert.ok(ackSocket.sent.includes(JSON.stringify({ type: "CloseStream" })));
+
+  // 2. Final Results with from_finalize: true and words persists those words while acknowledging stop.
+  const wordsLive = new SessionLiveTranscription(
+    "note-ack-words",
+    16000,
+    1,
+    () => {},
+    { startedAtMs: 6000, resuming: true, transcriptId: "cont-ack-words" },
+  );
+  await settle();
+  const wordsSocket = fixture.sockets.at(-1);
+  wordsSocket.open();
+  wordsLive.sendAudio(new ArrayBuffer(3200));
+  let wordsSettled = false;
+  const wordsStop = wordsLive.stop().then((result) => {
+    wordsSettled = true;
+    return result;
+  });
+  await settle();
+  wordsSocket.onmessage?.({
+    data: JSON.stringify({
+      type: "Results",
+      start: 0,
+      duration: 1,
+      is_final: true,
+      speech_final: true,
+      from_finalize: true,
+      channel_index: [0, 1],
+      channel: {
+        alternatives: [
+          {
+            transcript: "Flushed",
+            words: [{ word: "Flushed", start: 0, end: 1 }],
+          },
+        ],
+      },
+    }),
+  });
+  await settle();
+  assert.equal(wordsSettled, true);
+  assert.equal(await wordsStop, true);
+  assert.equal(wordsLive.hasWords, true);
+  assert.equal(
+    JSON.parse(fixture.transactions.at(-1)[0].params[0])[0].text,
+    "Flushed",
+  );
+
+  // 3. Open hosted socket receives only tentative text and never acknowledges Finalize before 3s timeout.
+  const timedOutLive = new SessionLiveTranscription(
+    "note-timeout",
+    16000,
+    1,
+    () => {},
+    { startedAtMs: 6000, resuming: true, transcriptId: "cont-timeout" },
+  );
+  await settle();
+  const timeoutSocket = fixture.sockets.at(-1);
+  timeoutSocket.open();
+  timedOutLive.sendAudio(new ArrayBuffer(3200));
+  timeoutSocket.onmessage?.({ data: transcript("Tentative", false) });
+  const timeoutStop = timedOutLive.stop();
+  await settle();
+  t.mock.timers.tick(3000);
+  assert.equal(await timeoutStop, false);
+  assert.equal(timedOutLive.hasWords, false);
+
+  // 4. Open hosted socket closes during Finalize without emitting a terminal or from_finalize acknowledgment.
+  const closedLive = new SessionLiveTranscription(
+    "note-closed",
+    16000,
+    1,
+    () => {},
+    { startedAtMs: 6000, resuming: true, transcriptId: "cont-closed" },
+  );
+  await settle();
+  const closedSocket = fixture.sockets.at(-1);
+  closedSocket.open();
+  closedLive.sendAudio(new ArrayBuffer(3200));
+  const closeStop = closedLive.stop();
+  await settle();
+  closedSocket.close();
+  assert.equal(await closeStop, false);
+  assert.equal(closedLive.hasWords, false);
+});
+
+test("live transcription refuses hosted and BYOK connections without AI consent and closes mid-stream on revocation", async () => {
+  await revokeAiDataSharingConsent();
+  fixture.session = session({
+    subscription_status: "active",
+    entitlements: ["hyprnote_pro"],
+  });
+
+  const hostedUpdates = [];
+  const hosted = new SessionLiveTranscription(
+    "note-no-consent",
+    16000,
+    1,
+    (u) => hostedUpdates.push(u),
+  );
+  await settle();
+  hosted.sendAudio(new ArrayBuffer(16));
+  assert.equal(hostedUpdates.at(-1).status, "fallback");
+  assert.equal(fixture.sockets.length, 0);
+  assert.equal(fixture.failures.length, 0);
+  assert.equal(await hosted.stop(), false);
+
+  providerSession();
+  const byokUpdates = [];
+  const byok = new SessionLiveTranscription(
+    "note-byok-no-consent",
+    16000,
+    1,
+    (u) => byokUpdates.push(u),
+  );
+  await settle();
+  assert.equal(byokUpdates.at(-1).status, "fallback");
+  assert.equal(fixture.native.length, 0);
+  assert.equal(fixture.failures.length, 0);
+  assert.equal(await byok.stop(), false);
+
+  // Mid-stream revocation closes an active hosted socket immediately.
+  fixture.provider = null;
+  fixture.session = session({
+    subscription_status: "active",
+    entitlements: ["hyprnote_pro"],
+  });
+  await grantAiDataSharingConsent(["stt:anarlog"]);
+  const activeUpdates = [];
+  const active = new SessionLiveTranscription("note-revoke", 16000, 1, (u) =>
+    activeUpdates.push(u),
+  );
+  await settle();
+  const socket = fixture.sockets[0];
+  socket.open();
+  active.sendAudio(new ArrayBuffer(16));
+  assert.equal(socket.sent.length, 1);
+
+  await revokeAiDataSharingConsent();
+  active.sendAudio(new ArrayBuffer(16));
+  assert.equal(socket.readyState, 3);
+  assert.equal(socket.sent.length, 1);
+  assert.equal(activeUpdates.at(-1).status, "fallback");
+  assert.equal(await active.stop(), false);
+});
+
+test("revoking AI consent while Stop is finalizing immediately cancels native drain and closes hosted finalization without operational failure", async () => {
+  // 1. Native BYOK: revoking consent while native.finish() is draining queued audio immediately calls native.cancel().
+  providerSession();
+  await grantAiDataSharingConsent(["stt:assemblyai"]);
+  let releaseNativeFinish;
+  fixture.finalizeWait = new Promise((resolve) => {
+    releaseNativeFinish = resolve;
+  });
+  const nativeUpdates = [];
+  const nativeLive = new SessionLiveTranscription(
+    "note-revoke-stop-native",
+    16000,
+    1,
+    (update) => nativeUpdates.push(update),
+  );
+  await settle();
+  const native = fixture.native[0];
+  nativeLive.sendAudio(new ArrayBuffer(3200));
+  const nativeStop = nativeLive.stop();
+  await settle();
+  assert.equal(native.cancelled, false);
+
+  await revokeAiDataSharingConsent(["stt:assemblyai"]);
+  assert.equal(
+    native.cancelled,
+    true,
+    "native.cancel() must run immediately when consent is revoked during native.finish()",
+  );
+  assert.equal(nativeUpdates.at(-1).status, "fallback");
+  // Late messages arriving after revocation must be ignored.
+  native.listener.onMessage(transcript("Late words"));
+  assert.equal(await nativeStop, false);
+  assert.equal(fixture.transactions.length, 0);
+  assert.equal(fixture.failures.length, 0);
+  releaseNativeFinish?.(true);
+  fixture.finalizeWait = null;
+
+  // 2. Hosted WebSocket: revoking consent while awaiting Finalize closes the socket immediately without sending CloseStream.
+  fixture.provider = null;
+  fixture.session = session({
+    subscription_status: "active",
+    entitlements: ["hyprnote_pro"],
+  });
+  await grantAiDataSharingConsent(["stt:anarlog"]);
+  const hostedUpdates = [];
+  const hostedLive = new SessionLiveTranscription(
+    "note-revoke-stop-hosted",
+    16000,
+    1,
+    (update) => hostedUpdates.push(update),
+  );
+  await settle();
+  const socket = fixture.sockets.at(-1);
+  socket.open();
+  hostedLive.sendAudio(new ArrayBuffer(3200));
+  const hostedStop = hostedLive.stop();
+  await settle();
+  assert.ok(socket.sent.includes(JSON.stringify({ type: "Finalize" })));
+  assert.equal(socket.readyState, 1);
+
+  await revokeAiDataSharingConsent(["stt:anarlog"]);
+  assert.equal(socket.readyState, 3);
+  assert.equal(hostedUpdates.at(-1).status, "fallback");
+  assert.equal(await hostedStop, false);
+  assert.equal(
+    socket.sent.includes(JSON.stringify({ type: "CloseStream" })),
+    false,
+  );
+  assert.equal(fixture.failures.length, 0);
 });

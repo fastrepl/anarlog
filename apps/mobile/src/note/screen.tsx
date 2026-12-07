@@ -2,11 +2,13 @@ import SegmentedControl from "@expo/ui/community/segmented-control";
 import { Ionicons } from "@expo/vector-icons";
 import * as Linking from "expo-linking";
 import { useRouter } from "expo-router";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Alert, Keyboard, Share, Text, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { endMobileCapture } from "@/audio/capture-lifecycle";
 import { useSessionRecorder } from "@/audio/use-session-recorder";
+import { useAuth } from "@/auth/context";
 import { FolderPickerSheet } from "@/components/folder-picker-sheet";
 import { ListeningSheet } from "@/components/listening-sheet";
 import { NoteActionsSheet } from "@/components/note-actions-sheet";
@@ -34,6 +36,10 @@ import { createStyleHook, useColors } from "@/settings/theme-provider";
 import { BodyEditor } from "./body-editor";
 import { NoteFiles } from "./note-files";
 import { NoteSummary } from "./note-summary";
+import {
+  runRecordingConsentStart,
+  type NoteAutoListenMode,
+} from "./recording-consent";
 import { RecordingDetails } from "./recording-details";
 import { useNoteAudio } from "./use-note-audio";
 import { useNoteDraft } from "./use-note-draft";
@@ -43,11 +49,12 @@ export function NoteScreen({
   autoListen,
 }: {
   id: string;
-  autoListen: boolean;
+  autoListen?: NoteAutoListenMode;
 }) {
   const styles = useStyles();
   const Colors = useColors();
   const router = useRouter();
+  const auth = useAuth();
   const { data, isLoading } = useSessionDetail(id);
   const noteAttachments = useNoteAttachments(id);
   const transcriptState = useSessionHasTranscript(id);
@@ -62,15 +69,18 @@ export function NoteScreen({
     onRestored: handleRestored,
   } = useNoteDraft(id, data);
   const [selection, setSelection] = useState<SessionViewSelection | null>(null);
-  const [listening, setListening] = useState(autoListen);
+  const [listening, setListening] = useState(false);
   const [editorFocused, setEditorFocused] = useState(false);
   const [sheet, setSheet] = useState<"actions" | "folders" | "versions" | null>(
     null,
   );
+  const mountedRef = useRef(true);
+  const listeningRequestRef = useRef(false);
+  const startedRecordingRef = useRef(false);
   const closeSheet = (name: typeof sheet) =>
     setSheet((current) => (current === name ? null : current));
   const keyboardVisible = useKeyboardVisible();
-  const recorder = useSessionRecorder(id, listening);
+  const recorder = useSessionRecorder(id, false);
   const hasRecordingHistory =
     Boolean(audio.data) || transcriptState.data === true;
   const active = listening && recorder.phase !== "saved";
@@ -96,8 +106,44 @@ export function NoteScreen({
     !hasRecordingHistory &&
     noteAttachments.length === 0;
 
+  const startListeningWithConsent = async (
+    mode: NoteAutoListenMode = "prompt",
+    releaseCaptureIfUnstarted = false,
+  ): Promise<boolean> => {
+    if (!mountedRef.current || listeningRequestRef.current) return false;
+    listeningRequestRef.current = true;
+    try {
+      return await runRecordingConsentStart({
+        sessionId: id,
+        mode,
+        releaseCaptureIfUnstarted,
+        accountId: auth.session?.user.id ?? null,
+        hasPro: auth.billing.isPro,
+        bypass: auth.bypass,
+        isMounted: () => mountedRef.current,
+        onStart: ({ localOnly, skipAutoSummary }) => {
+          startedRecordingRef.current = true;
+          setListening(true);
+          void recorder.start({ localOnly, skipAutoSummary });
+        },
+      });
+    } finally {
+      listeningRequestRef.current = false;
+    }
+  };
+
   useMountEffect(() => {
+    mountedRef.current = true;
     captureAnalytics("note_opened", { entry_point: "mobile_note" });
+    if (autoListen) {
+      void startListeningWithConsent(autoListen, true);
+    }
+    return () => {
+      mountedRef.current = false;
+      if (autoListen && !startedRecordingRef.current) {
+        endMobileCapture(id);
+      }
+    };
   });
 
   const handleBack = async () => {
@@ -208,16 +254,14 @@ export function NoteScreen({
     }
   };
 
-  const handleListeningAction = () => {
-    if (active) void handleStop();
-    else if (
+  const handleStartListening = () => {
+    if (
+      !active &&
       !audio.isLoading &&
       !transcriptState.isLoading &&
-      !transcriptState.error &&
-      !hasRecordingHistory
+      !transcriptState.error
     ) {
-      setListening(true);
-      void recorder.start();
+      void startListeningWithConsent();
     }
   };
 
@@ -263,6 +307,7 @@ export function NoteScreen({
           icon="more"
           iconSize={22}
           onPress={handleMoreActions}
+          testID="note-actions"
           tone="muted"
         />
       </View>
@@ -293,6 +338,8 @@ export function NoteScreen({
           <NoteSummary
             sessionId={id}
             active={active}
+            localOnly={recorder.liveStatus === "local_only"}
+            skipAutoSummary={recorder.skipAutoSummary}
             visible={current.type === "enhanced"}
             summary={data.summary}
             hasTranscript={transcriptState.data === true}
@@ -364,7 +411,7 @@ export function NoteScreen({
       )}
 
       {showEmptyNoteCta && (
-        <StartListeningButton onPress={handleListeningAction} />
+        <StartListeningButton onPress={handleStartListening} />
       )}
 
       <NoteActionsSheet
@@ -375,7 +422,8 @@ export function NoteScreen({
         onExport={() => void handleExport()}
         onSelectFolder={() => setSheet("folders")}
         onImportRecording={audio.importRecording}
-        onToggleListening={handleListeningAction}
+        onStartListening={handleStartListening}
+        onStopListening={() => void handleStop()}
         onVersionHistory={() => setSheet("versions")}
         visible={sheet === "actions"}
       />

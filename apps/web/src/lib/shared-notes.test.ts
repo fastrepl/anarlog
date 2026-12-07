@@ -5,6 +5,7 @@ import {
   buildAccountShareDeepLink,
   buildShareHandoffDeepLink,
   buildSharedNoteWebPath,
+  canonicalizeSharedNoteWebEditBody,
   getSafeSharedNoteHref,
   getSharedNoteDescription,
   isMatchingSharedNoteAttachmentDownload,
@@ -685,5 +686,171 @@ test("Nightly share links preserve the selected app", () => {
   assert.equal(
     buildSharedNoteWebPath("/share/example/", "anarlog-nightly"),
     "/share/example/?scheme=anarlog-nightly",
+  );
+});
+
+test("canonicalizes web-edit bodies without masking unsupported content", () => {
+  const allowedId = "22222222-2222-4222-8222-222222222222";
+  const canonical = canonicalizeSharedNoteWebEditBody(
+    {
+      type: "doc",
+      content: [
+        { type: "paragraph", content: [] },
+        {
+          type: "paragraph",
+          content: [
+            {
+              type: "text",
+              text: "Docs",
+              marks: [
+                { type: "bold", attrs: {} },
+                {
+                  type: "link",
+                  attrs: { href: "https://example.com", target: "_blank" },
+                },
+              ],
+            },
+            {
+              type: "text",
+              text: "snippet",
+              marks: [
+                { type: "bold", attrs: {} },
+                { type: "code", attrs: {} },
+              ],
+            },
+          ],
+        },
+        {
+          type: "taskList",
+          content: [
+            {
+              type: "taskItem",
+              attrs: {
+                status: "in_progress",
+                checked: true,
+                taskId: "private-task",
+                taskItemId: "private-item",
+              },
+              content: [{ type: "paragraph" }],
+            },
+          ],
+        },
+        {
+          type: "table",
+          content: [
+            {
+              type: "tableRow",
+              content: [
+                {
+                  type: "tableCell",
+                  attrs: { colspan: 2, rowspan: 1, colwidth: [120, 120] },
+                  content: [{ type: "paragraph" }],
+                },
+              ],
+            },
+          ],
+        },
+        {
+          type: "image",
+          attrs: {
+            sharedAttachmentId: allowedId,
+            src: null,
+            alt: null,
+            title: null,
+            attachmentId: null,
+            editorWidth: 80,
+          },
+        },
+      ],
+    },
+    new Set([allowedId]),
+  );
+
+  assert.deepEqual(canonical, {
+    type: "doc",
+    content: [
+      { type: "paragraph" },
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            text: "Docs",
+            marks: [
+              { type: "bold" },
+              { type: "link", attrs: { href: "https://example.com/" } },
+            ],
+          },
+          {
+            type: "text",
+            text: "snippet",
+            marks: [{ type: "code" }],
+          },
+        ],
+      },
+      {
+        type: "taskList",
+        content: [
+          {
+            type: "taskItem",
+            attrs: { status: "in_progress", checked: false },
+            content: [{ type: "paragraph" }],
+          },
+        ],
+      },
+      {
+        type: "table",
+        content: [
+          {
+            type: "tableRow",
+            content: [
+              {
+                type: "tableCell",
+                attrs: { colspan: 2, rowspan: 1 },
+                content: [{ type: "paragraph" }],
+              },
+            ],
+          },
+        ],
+      },
+      {
+        type: "image",
+        attrs: { sharedAttachmentId: allowedId },
+      },
+    ],
+  });
+
+  // Unsupported nodes, unsafe links, and disallowed attachments stay intact for API rejection.
+  const unsupported = {
+    type: "doc",
+    content: [
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            text: "bad",
+            marks: [
+              {
+                type: "link",
+                attrs: { href: "javascript:alert(1)", target: null },
+              },
+            ],
+          },
+        ],
+      },
+      {
+        type: "image",
+        attrs: {
+          sharedAttachmentId: "33333333-3333-4333-8333-333333333333",
+          editorWidth: 80,
+        },
+      },
+      { type: "privateNode", attrs: { secret: "keep-for-rejection" } },
+    ],
+  };
+  assert.deepEqual(
+    canonicalizeSharedNoteWebEditBody(unsupported, new Set([allowedId])),
+    unsupported,
   );
 });

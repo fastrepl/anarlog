@@ -2,12 +2,7 @@ use std::{
     cell::RefCell,
     collections::VecDeque,
     rc::Rc,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
-        mpsc,
-    },
-    time::Duration,
+    sync::{Arc, Mutex, atomic::AtomicBool, mpsc},
 };
 
 use desktop_runtime::Result;
@@ -21,11 +16,10 @@ use crate::{
     application::ApplicationView,
     platform::{
         deeplinks::NativeDeepLinks,
-        shortcuts::{
-            NativeShortcuts, PortalBindingOutcome, ReplaceOutcome, Shortcut, has_bound_trigger,
-        },
+        shortcuts::{NativeShortcuts, is_record_shortcut_id},
         tray::{NativeTray, TrayAction, TrayAdapter, TrayModel, UpdateMenu},
     },
+    recording_shortcut::{RecordingHotkeys, ShortcutHub},
     zoom,
 };
 
@@ -67,9 +61,7 @@ pub enum NativeEvent {
     Action(TrayAction),
     NewNote,
     About,
-    /// The app menu's Quit: like shipping, it closes (hides) the main window.
-    CloseMain,
-    /// A confirmed quit: drains and exits.
+    /// Quits through the drain and exits.
     Quit,
     DeepLink {
         id: u64,
@@ -189,6 +181,13 @@ fn menu_bindings() -> Vec<KeyBinding> {
     ]
 }
 
+/// Quits from any window on the first press on non-macOS; macOS filters ⌘Q / ⌘⇧Q through
+/// `quit_monitor` so held key repeats never reach the app menu or bypass a timed-out drain.
+#[cfg(not(target_os = "macos"))]
+fn quit_bindings() -> Vec<KeyBinding> {
+    vec![KeyBinding::new("ctrl-q", Quit, None)]
+}
+
 /// Shipping's zoom keys work in every window and also take Control. Unlike the menu-only keys,
 /// GPUI matches these itself; the menu shows the first binding of each action.
 fn zoom_bindings() -> Vec<KeyBinding> {
@@ -233,8 +232,8 @@ pub struct NativeEvents {
 
 pub struct NativeHandles {
     pub tray: Option<NativeTray>,
-    _shortcuts: Option<Rc<RefCell<NativeShortcuts>>>,
-    _base_shortcuts: Option<Task<()>>,
+    _shortcuts: Option<Rc<RefCell<ShortcutHub<NativeShortcuts>>>>,
+    _portal_outcomes: Option<Task<()>>,
     menus: Rc<RefCell<Option<MenuState>>>,
     update_menu: Rc<RefCell<UpdateMenu>>,
     _locale_subscription: Option<Subscription>,
@@ -247,146 +246,6 @@ impl NativeHandles {
     }
 }
 
-const BASE_SHORTCUT_MAX_RETRIES: u32 = 4;
-const BASE_SHORTCUT_INITIAL_DELAY: Duration = Duration::from_secs(2);
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum BaseShortcutAction {
-    None,
-    ScheduleRetry { delay: Duration },
-    Exhausted { message: String },
-}
-
-/// Tracks the base `record` global shortcut through Wayland portal confirmation even when
-/// dictation is disabled, scheduling bounded retries on transient failures/session closures while
-/// never auto-retrying explicit user declines.
-struct BaseShortcutRetry {
-    max_attempts: u32,
-    base_delay: Duration,
-    attempts: u32,
-    declined: bool,
-    confirmed: bool,
-    retry_scheduled: bool,
-}
-
-impl BaseShortcutRetry {
-    fn new(max_attempts: u32, base_delay: Duration) -> Self {
-        Self {
-            max_attempts,
-            base_delay,
-            attempts: 0,
-            declined: false,
-            confirmed: false,
-            retry_scheduled: false,
-        }
-    }
-
-    fn schedule_retry(&mut self, message: String) -> BaseShortcutAction {
-        if self.retry_scheduled {
-            return BaseShortcutAction::None;
-        }
-        if self.attempts >= self.max_attempts {
-            return BaseShortcutAction::Exhausted { message };
-        }
-        let shift = self.attempts.min(10);
-        let delay = self.base_delay.saturating_mul(1u32 << shift);
-        self.attempts += 1;
-        self.retry_scheduled = true;
-        BaseShortcutAction::ScheduleRetry { delay }
-    }
-
-    fn on_outcome(
-        &mut self,
-        outcome: &PortalBindingOutcome,
-        dictation_configured: bool,
-    ) -> BaseShortcutAction {
-        match outcome {
-            PortalBindingOutcome::Bound { shortcuts, .. } => {
-                let bound = has_bound_trigger(shortcuts, "record");
-                self.confirmed = bound;
-                self.attempts = 0;
-                self.declined = false;
-                self.retry_scheduled = false;
-                if !bound && !dictation_configured {
-                    tracing::warn!(
-                        "Desktop portal did not assign a trigger for the meeting recording shortcut"
-                    );
-                }
-                BaseShortcutAction::None
-            }
-            PortalBindingOutcome::Changed { shortcuts } => {
-                let bound = has_bound_trigger(shortcuts, "record");
-                self.confirmed = bound;
-                if bound {
-                    self.attempts = 0;
-                    self.declined = false;
-                }
-                BaseShortcutAction::None
-            }
-            PortalBindingOutcome::Declined { message, .. } => {
-                if dictation_configured {
-                    return BaseShortcutAction::None;
-                }
-                self.confirmed = false;
-                self.declined = true;
-                self.retry_scheduled = false;
-                tracing::warn!(
-                    %message,
-                    "Meeting recording global shortcut approval was declined; not retrying automatically"
-                );
-                BaseShortcutAction::None
-            }
-            PortalBindingOutcome::Failed { message, .. } => {
-                if dictation_configured {
-                    return BaseShortcutAction::None;
-                }
-                self.confirmed = false;
-                if self.declined {
-                    return BaseShortcutAction::None;
-                }
-                tracing::warn!(%message, "Meeting recording global shortcut registration failed");
-                self.schedule_retry(message.clone())
-            }
-            PortalBindingOutcome::SessionClosed => {
-                self.confirmed = false;
-                if dictation_configured || self.declined {
-                    return BaseShortcutAction::None;
-                }
-                tracing::warn!("Wayland global shortcut portal session closed while idle");
-                self.schedule_retry("Desktop closed the global shortcut session.".into())
-            }
-        }
-    }
-
-    fn take_retry_due(&mut self, dictation_configured: bool) -> bool {
-        self.retry_scheduled = false;
-        !dictation_configured && !self.declined && !self.confirmed
-    }
-
-    fn on_retry_result(&mut self, result: Result<ReplaceOutcome>) -> BaseShortcutAction {
-        match result {
-            Ok(ReplaceOutcome::Pending { .. }) => BaseShortcutAction::None,
-            Ok(ReplaceOutcome::Applied { confirmed }) => {
-                self.confirmed = confirmed
-                    .as_deref()
-                    .is_some_and(|list| has_bound_trigger(list, "record"));
-                self.attempts = 0;
-                BaseShortcutAction::None
-            }
-            Ok(ReplaceOutcome::Declined { .. }) => {
-                self.declined = true;
-                self.confirmed = false;
-                BaseShortcutAction::None
-            }
-            Err(error) => {
-                self.confirmed = false;
-                tracing::warn!(%error, "Meeting recording global shortcut retry failed");
-                self.schedule_retry(error.to_string())
-            }
-        }
-    }
-}
-
 impl NativeEvent {
     /// Quitting, closing, reopening and About never need the native services, which may
     /// start late or not at all.
@@ -394,9 +253,8 @@ impl NativeEvent {
         matches!(
             self,
             Self::Quit
-                | Self::CloseMain
                 | Self::About
-                | Self::Action(TrayAction::Open | TrayAction::Hide | TrayAction::QuitCompletely)
+                | Self::Action(TrayAction::Open | TrayAction::Hide | TrayAction::Quit)
         )
     }
 }
@@ -529,118 +387,65 @@ impl NativeEvents {
         let armed_gate = portal_mode.then(|| Arc::new(std::sync::Mutex::new(None::<Arc<str>>)));
         let cancel_active = portal_mode.then(|| Arc::new(AtomicBool::new(false)));
         let dictation_configured = portal_mode.then(|| Arc::new(AtomicBool::new(false)));
+        let record_gate = portal_mode.then(|| Arc::new(std::sync::Mutex::new(None::<Arc<str>>)));
         let dictation_route = crate::dictation::shortcut::router_with_gates(
             dictation.clone(),
             armed_gate.clone(),
             cancel_active.clone(),
         );
-        let base = vec![Shortcut {
-            id: "record".into(),
-            accelerator: "CommandOrControl+Shift+KeyR".into(),
-            active_during_capture_only: false,
-        }];
-        let shortcuts: Result<(NativeShortcuts, ReplaceOutcome)> =
-            NativeShortcuts::new(move |id, pressed| {
-                if dictation_route(&id, pressed) {
-                    return;
-                }
-                if pressed {
-                    let action = match id.as_ref() {
-                        "record" => NativeEvent::Action(TrayAction::StartMeeting),
-                        _ => return,
-                    };
-                    let _ = sender.try_send(action);
-                }
-            })
-            .and_then(|mut shortcuts| {
-                let outcome = shortcuts.replace_with_outcome(&base, false)?;
-                Ok((shortcuts, outcome))
-            });
-        let (shortcuts, base_shortcuts) = match shortcuts {
-            Ok((mut shortcuts, initial_outcome)) => {
-                let raw_portal_outcomes = shortcuts.take_portal_outcomes();
-                // Dictation adds its own keys to the same registration and event handler.
-                let shortcuts = Rc::new(RefCell::new(shortcuts));
-                let (portal_outcomes, base_shortcuts) = match raw_portal_outcomes {
-                    Some(raw_outcomes) => {
-                        let (forward_tx, forward_rx) = futures::channel::mpsc::unbounded();
-                        let monitor_shortcuts = shortcuts.clone();
-                        let monitor_base = base.clone();
-                        let monitor_dictation = dictation_configured
-                            .clone()
-                            .unwrap_or_else(|| Arc::new(AtomicBool::new(false)));
-                        let task = cx.spawn(async move |cx| {
-                            let mut monitor = BaseShortcutRetry::new(
-                                BASE_SHORTCUT_MAX_RETRIES,
-                                BASE_SHORTCUT_INITIAL_DELAY,
-                            );
-                            let (retry_tx, retry_rx) = futures::channel::mpsc::unbounded::<()>();
-                            let schedule = |action: BaseShortcutAction,
-                                            cx: &gpui::AsyncApp,
-                                            retry_tx: &futures::channel::mpsc::UnboundedSender<()>| {
-                                match action {
-                                    BaseShortcutAction::None => {}
-                                    BaseShortcutAction::ScheduleRetry { delay } => {
-                                        let retry_tx = retry_tx.clone();
-                                        cx.spawn(async move |cx| {
-                                            cx.background_executor().timer(delay).await;
-                                            let _ = retry_tx.unbounded_send(());
-                                        })
-                                        .detach();
-                                    }
-                                    BaseShortcutAction::Exhausted { message } => {
-                                        tracing::warn!(
-                                            %message,
-                                            "Meeting recording global shortcut failed after bounded retries"
-                                        );
-                                    }
-                                }
-                            };
-                            schedule(monitor.on_retry_result(Ok(initial_outcome)), cx, &retry_tx);
-                            let mut raw_outcomes = raw_outcomes.fuse();
-                            let mut retry_rx = retry_rx.fuse();
-                            loop {
-                                futures::select_biased! {
-                                    outcome = raw_outcomes.next() => {
-                                        let Some(outcome) = outcome else {
-                                            break;
-                                        };
-                                        let _ = forward_tx.unbounded_send(outcome.clone());
-                                        let dict_active = monitor_dictation.load(Ordering::SeqCst);
-                                        let action = monitor.on_outcome(&outcome, dict_active);
-                                        schedule(action, cx, &retry_tx);
-                                    }
-                                    tick = retry_rx.next() => {
-                                        if tick.is_none() {
-                                            break;
-                                        }
-                                        let dict_active = monitor_dictation.load(Ordering::SeqCst);
-                                        if monitor.take_retry_due(dict_active) {
-                                            let result = monitor_shortcuts
-                                                .borrow_mut()
-                                                .replace_with_outcome(&monitor_base, false);
-                                            let action = monitor.on_retry_result(result);
-                                            schedule(action, cx, &retry_tx);
-                                        }
-                                    }
-                                }
-                            }
-                        });
-                        (Some(forward_rx), Some(task))
+        let record_route_gate = record_gate.clone();
+        // Global shortcuts are registered reactively once stored preferences load so a disabled
+        // or rebound recording shortcut never grabs OS keys at startup.
+        let shortcuts: Result<NativeShortcuts> = NativeShortcuts::new(move |id, pressed| {
+            if dictation_route(&id, pressed) {
+                return;
+            }
+            if pressed && is_record_shortcut_id(&id) {
+                if let Some(gate) = &record_route_gate {
+                    let active = gate.lock().unwrap_or_else(|e| e.into_inner());
+                    if active.as_deref() != Some(id.as_ref()) {
+                        return;
                     }
-                    None => (None, None),
-                };
+                }
+                let _ = sender.try_send(NativeEvent::Action(TrayAction::StartMeeting));
+            }
+        });
+        let (shortcuts, portal_outcomes_task) = match shortcuts {
+            Ok(mut shortcuts) => {
+                let raw_portal_outcomes = shortcuts.take_portal_outcomes();
+                let hub = Rc::new(RefCell::new(ShortcutHub::new(
+                    shortcuts,
+                    record_gate,
+                    dictation_configured,
+                )));
+                let (recording_portal_outcomes, dictation_portal_outcomes, fanout_task) =
+                    match raw_portal_outcomes {
+                        Some(mut raw_outcomes) => {
+                            let (recording_tx, recording_rx) = futures::channel::mpsc::unbounded();
+                            let (dictation_tx, dictation_rx) = futures::channel::mpsc::unbounded();
+                            let task = cx.spawn(async move |_| {
+                                while let Some(outcome) = raw_outcomes.next().await {
+                                    let _ = recording_tx.unbounded_send(outcome.clone());
+                                    let _ = dictation_tx.unbounded_send(outcome);
+                                }
+                            });
+                            (Some(recording_rx), Some(dictation_rx), Some(task))
+                        }
+                        None => (None, None, None),
+                    };
+                cx.set_global(RecordingHotkeys {
+                    hub: hub.clone(),
+                    portal_outcomes: recording_portal_outcomes,
+                });
                 cx.set_global(crate::dictation::shortcut::NativeHotkeys {
-                    shortcuts: shortcuts.clone(),
-                    base,
+                    hub: hub.clone(),
                     sender: dictation,
                     events: dictation_events,
-                    portal_outcomes,
+                    portal_outcomes: dictation_portal_outcomes,
                     armed_gate,
                     cancel_active,
-                    dictation_configured,
                 });
-                (Some(shortcuts), base_shortcuts)
+                (Some(hub), fanout_task)
             }
             Err(error) => {
                 errors.push(format!("Global shortcuts: {error}"));
@@ -649,7 +454,7 @@ impl NativeEvents {
         };
         self.install_menu_actions(cx);
         #[cfg(target_os = "macos")]
-        self.install_quit_keys(cx);
+        self.install_quit_keys();
         let locale = crate::i18n::current_locale(cx);
         let initial_update = UpdateMenu::default();
         let initial_menus = MenuState {
@@ -680,7 +485,7 @@ impl NativeEvents {
             NativeHandles {
                 tray,
                 _shortcuts: shortcuts,
-                _base_shortcuts: base_shortcuts,
+                _portal_outcomes: portal_outcomes_task,
                 menus,
                 update_menu,
                 _locale_subscription: Some(locale_subscription),
@@ -690,7 +495,7 @@ impl NativeEvents {
         )
     }
 
-    fn install_menu_actions(&self, cx: &mut App) {
+    pub(crate) fn install_menu_actions(&self, cx: &mut App) {
         let events = self.clone();
         cx.on_action(move |_: &About, _| events.send(NativeEvent::About));
         let events = self.clone();
@@ -700,7 +505,14 @@ impl NativeEvents {
         let events = self.clone();
         cx.on_action(move |_: &Settings, _| events.send(NativeEvent::Action(TrayAction::Settings)));
         let events = self.clone();
-        cx.on_action(move |_: &Quit, _| events.send(NativeEvent::CloseMain));
+        cx.on_action(move |_: &Quit, cx| {
+            #[cfg(not(target_os = "macos"))]
+            if crate::application::is_quit_drain_closing(cx) {
+                return;
+            }
+            let _ = cx;
+            events.send(NativeEvent::Quit);
+        });
         let events = self.clone();
         cx.on_action(move |_: &NewNote, _| events.send(NativeEvent::NewNote));
         cx.on_action(|_: &HideApp, cx| cx.hide());
@@ -728,48 +540,16 @@ impl NativeEvents {
         cx.on_action(|_: &ReportBug, cx| cx.open_url(FEEDBACK_URL));
         cx.on_action(|_: &SuggestFeature, cx| cx.open_url(FEEDBACK_URL));
         cx.bind_keys(menu_bindings());
+        #[cfg(not(target_os = "macos"))]
+        cx.bind_keys(quit_bindings());
         cx.bind_keys(zoom_bindings());
     }
 
-    /// Shipping's ⌘Q interceptor (`crates/intercept`): the first press shows "Press ⌘Q again
-    /// to Quit", a second press (or ⌘⇧Q) quits through the drain.
+    /// macOS ⌘Q / ⌘⇧Q monitor: quits immediately on a fresh press and swallows held repeats so
+    /// holding ⌘Q / ⌘⇧Q across a drain deadline cannot bypass the drain.
     #[cfg(target_os = "macos")]
-    fn install_quit_keys(&self, cx: &mut App) {
-        use crate::application::lifecycle::{QUIT_OVERLAY_DURATION, QuitOverlay, QuitSignal};
-        use futures::StreamExt;
-        let keys = Rc::new(RefCell::new(
-            crate::application::lifecycle::QuitKeys::default(),
-        ));
-        let (signals, mut received) = futures::channel::mpsc::unbounded();
-        quit_monitor::install(keys.clone(), signals.clone());
-        let events = self.clone();
-        cx.spawn(async move |cx| {
-            let mut overlay = QuitOverlay::default();
-            while let Some(signal) = received.next().await {
-                match signal {
-                    QuitSignal::Released(generation) => {
-                        let (keys, signals) = (keys.clone(), signals.clone());
-                        cx.spawn(async move |cx| {
-                            cx.background_executor().timer(QUIT_OVERLAY_DURATION).await;
-                            if keys
-                                .try_borrow_mut()
-                                .is_ok_and(|mut keys| keys.timeout(generation))
-                            {
-                                let _ = signals.unbounded_send(QuitSignal::Hide);
-                            }
-                        })
-                        .detach();
-                    }
-                    QuitSignal::Show => cx.update(|cx| overlay.show(cx)),
-                    QuitSignal::Hide => cx.update(|cx| overlay.hide(cx)),
-                    QuitSignal::Quit => {
-                        cx.update(|cx| overlay.hide(cx));
-                        events.send(NativeEvent::Quit);
-                    }
-                }
-            }
-        })
-        .detach();
+    fn install_quit_keys(&self) {
+        quit_monitor::install(self.clone());
     }
 
     /// Re-applies the app menu when its update item, full-screen title, or locale changes.
@@ -825,31 +605,36 @@ impl NativeEvents {
     }
 }
 
-/// An AppKit local event monitor, like shipping's `QuitInterceptor.swift`: it sees ⌘Q in every
-/// window before the menu's key equivalent, including key repeats and releases.
+/// An AppKit local event monitor: it sees ⌘Q and ⌘⇧Q in every window before the menu's key
+/// equivalent, swallowing held key repeats so holding ⌘Q / ⌘⇧Q across a drain deadline cannot
+/// bypass the drain.
 #[cfg(target_os = "macos")]
 mod quit_monitor {
-    use std::{cell::RefCell, ffi::CStr, rc::Rc};
+    use std::ffi::CStr;
 
-    use futures::channel::mpsc::UnboundedSender;
     use objc2::{
         class, msg_send,
         runtime::{AnyObject, Bool},
     };
 
+    use super::{NativeEvent, NativeEvents};
     use crate::application::lifecycle::{QuitKeys, QuitSignal};
 
     const KEY_DOWN: usize = 10;
-    const KEY_UP: usize = 11;
-    const FLAGS_CHANGED: usize = 12;
     const SHIFT: usize = 1 << 17;
+    const CONTROL: usize = 1 << 18;
+    const OPTION: usize = 1 << 19;
     const COMMAND: usize = 1 << 20;
     const DEVICE_INDEPENDENT: usize = 0xffff_0000;
 
+    /// Matches Command-modified characters (not `charactersIgnoringModifiers`) so layouts like
+    /// Dvorak–QWERTY ⌘—which switch to QWERTY while Command is held—treat ⌘X as Cut rather than
+    /// Dvorak's un-modified `'q'`. Control and Option are excluded before calling this.
+    ///
     /// SAFETY: `event` is a live NSEvent of a key type.
     unsafe fn is_q(event: *mut AnyObject) -> bool {
         unsafe {
-            let characters: *mut AnyObject = msg_send![event, charactersIgnoringModifiers];
+            let characters: *mut AnyObject = msg_send![event, characters];
             if characters.is_null() {
                 return false;
             }
@@ -858,49 +643,149 @@ mod quit_monitor {
         }
     }
 
-    pub fn install(keys: Rc<RefCell<QuitKeys>>, signals: UnboundedSender<QuitSignal>) {
-        let send = move |signal: Option<QuitSignal>| {
-            if let Some(signal) = signal {
-                let _ = signals.unbounded_send(signal);
-            }
-        };
-        let handler = block2::RcBlock::new(move |event: *mut AnyObject| -> *mut AnyObject {
-            if event.is_null() {
-                return event;
-            }
-            // SAFETY: AppKit passes a live NSEvent matching the monitor's mask.
-            unsafe {
-                let kind: usize = msg_send![event, type];
-                let flags: usize = msg_send![event, modifierFlags];
-                let flags = flags & DEVICE_INDEPENDENT;
-                let Ok(mut keys) = keys.try_borrow_mut() else {
-                    return event;
-                };
-                match kind {
-                    KEY_DOWN if flags & COMMAND != 0 && is_q(event) => {
-                        let repeat: Bool = msg_send![event, isARepeat];
-                        send(keys.press(flags & SHIFT != 0, repeat.as_bool()));
-                        std::ptr::null_mut()
+    /// SAFETY: `event` is either null or a live `NSEvent`.
+    unsafe fn handle_event(event: *mut AnyObject, events: &NativeEvents) -> *mut AnyObject {
+        if event.is_null() {
+            return event;
+        }
+        unsafe {
+            let kind: usize = msg_send![event, type];
+            let flags: usize = msg_send![event, modifierFlags];
+            let flags = flags & DEVICE_INDEPENDENT;
+            match kind {
+                KEY_DOWN
+                    if flags & COMMAND != 0 && flags & (CONTROL | OPTION) == 0 && is_q(event) =>
+                {
+                    let repeat: Bool = msg_send![event, isARepeat];
+                    let mut keys = QuitKeys;
+                    if keys.press(flags & SHIFT != 0, repeat.as_bool()) == Some(QuitSignal::Quit) {
+                        events.send(NativeEvent::Quit);
                     }
-                    KEY_UP if is_q(event) => {
-                        send(keys.release().map(QuitSignal::Released));
-                        event
-                    }
-                    FLAGS_CHANGED if flags & COMMAND == 0 => {
-                        send(keys.release().map(QuitSignal::Released));
-                        event
-                    }
-                    _ => event,
+                    std::ptr::null_mut()
                 }
+                _ => event,
             }
+        }
+    }
+
+    pub fn install(events: NativeEvents) {
+        let handler = block2::RcBlock::new(move |event: *mut AnyObject| -> *mut AnyObject {
+            // SAFETY: AppKit passes a live NSEvent matching the monitor's mask.
+            unsafe { handle_event(event, &events) }
         });
-        let mask: u64 = (1 << KEY_DOWN) | (1 << KEY_UP) | (1 << FLAGS_CHANGED);
+        let mask: u64 = 1 << KEY_DOWN;
         // SAFETY: AppKit copies the block and keeps the monitor for the process lifetime.
         let monitor: *mut AnyObject = unsafe {
             msg_send![class!(NSEvent), addLocalMonitorForEventsMatchingMask: mask, handler: &*handler]
         };
         if monitor.is_null() {
             tracing::warn!("⌘Q monitor is unavailable; the app menu handles Quit");
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use std::ffi::CStr;
+
+        use objc2::{
+            class,
+            encode::{Encode, Encoding},
+            msg_send,
+            rc::autoreleasepool,
+            runtime::{AnyObject, Bool},
+        };
+
+        use super::*;
+
+        #[repr(C)]
+        #[derive(Clone, Copy)]
+        struct NSPoint {
+            x: f64,
+            y: f64,
+        }
+
+        // SAFETY: matches AppKit's 64-bit `NSPoint` / `CGPoint` ABI layout and encoding.
+        unsafe impl Encode for NSPoint {
+            const ENCODING: Encoding = Encoding::Struct("CGPoint", &[f64::ENCODING, f64::ENCODING]);
+        }
+
+        unsafe fn key_down_event(
+            flags: usize,
+            characters: &CStr,
+            unmodified: &CStr,
+            repeat: bool,
+        ) -> *mut AnyObject {
+            unsafe {
+                let chars: *mut AnyObject =
+                    msg_send![class!(NSString), stringWithUTF8String: characters.as_ptr()];
+                let raw_chars: *mut AnyObject =
+                    msg_send![class!(NSString), stringWithUTF8String: unmodified.as_ptr()];
+                let event: *mut AnyObject = msg_send![
+                    class!(NSEvent),
+                    keyEventWithType: KEY_DOWN,
+                    location: NSPoint { x: 0.0, y: 0.0 },
+                    modifierFlags: flags,
+                    timestamp: 0.0f64,
+                    windowNumber: 0isize,
+                    context: std::ptr::null_mut::<AnyObject>(),
+                    characters: chars,
+                    charactersIgnoringModifiers: raw_chars,
+                    isARepeat: Bool::new(repeat),
+                    keyCode: 0u16,
+                ];
+                assert!(!event.is_null(), "NSEvent factory must construct key event");
+                event
+            }
+        }
+
+        #[test]
+        fn dvorak_qwerty_cmd_x_passes_through_while_cmd_q_quits_and_swallows_repeats() {
+            autoreleasepool(|_| {
+                let events = NativeEvents::default();
+
+                // Dvorak–QWERTY ⌘X produces QWERTY 'x' with Command held and Dvorak 'q' without it.
+                let cmd_x = unsafe { key_down_event(COMMAND, c"x", c"q", false) };
+                assert_eq!(
+                    unsafe { handle_event(cmd_x, &events) },
+                    cmd_x,
+                    "Dvorak–QWERTY ⌘X must pass through to Cut"
+                );
+                assert!(events.next().is_none());
+
+                // Dvorak–QWERTY ⌘Q produces QWERTY 'q' with Command held and Dvorak '\'' without it.
+                let cmd_q = unsafe { key_down_event(COMMAND, c"q", c"'", false) };
+                assert!(
+                    unsafe { handle_event(cmd_q, &events) }.is_null(),
+                    "fresh ⌘Q must be swallowed by quit_monitor"
+                );
+                assert!(matches!(events.next(), Some(NativeEvent::Quit)));
+                assert!(events.next().is_none());
+
+                // Shifted ⌘⇧Q produces uppercase 'Q' and quits on a fresh press.
+                let cmd_shift_q = unsafe { key_down_event(COMMAND | SHIFT, c"Q", c"\"", false) };
+                assert!(unsafe { handle_event(cmd_shift_q, &events) }.is_null());
+                assert!(matches!(events.next(), Some(NativeEvent::Quit)));
+                assert!(events.next().is_none());
+
+                // Held repeats of ⌘Q and ⌘⇧Q are swallowed without emitting Quit.
+                for (flags, chars, unmodified) in
+                    [(COMMAND, c"q", c"'"), (COMMAND | SHIFT, c"Q", c"\"")]
+                {
+                    let repeat = unsafe { key_down_event(flags, chars, unmodified, true) };
+                    assert!(
+                        unsafe { handle_event(repeat, &events) }.is_null(),
+                        "held quit repeat must be swallowed"
+                    );
+                    assert!(events.next().is_none());
+                }
+
+                // Control and Option modifiers exclude the shortcut from quit_monitor.
+                for flags in [COMMAND | OPTION, COMMAND | CONTROL] {
+                    let event = unsafe { key_down_event(flags, c"q", c"q", false) };
+                    assert_eq!(unsafe { handle_event(event, &events) }, event);
+                    assert!(events.next().is_none());
+                }
+            });
         }
     }
 }
@@ -917,6 +802,7 @@ mod tests {
                 NativeEvent::NewNote,
                 NativeEvent::Action(TrayAction::Open),
                 NativeEvent::Action(TrayAction::Settings),
+                NativeEvent::Action(TrayAction::Quit),
                 NativeEvent::Quit,
             ],
             false,
@@ -924,7 +810,11 @@ mod tests {
         assert!(refused.is_empty());
         assert!(matches!(
             now.as_slice(),
-            [NativeEvent::Action(TrayAction::Open), NativeEvent::Quit]
+            [
+                NativeEvent::Action(TrayAction::Open),
+                NativeEvent::Action(TrayAction::Quit),
+                NativeEvent::Quit,
+            ]
         ));
         let (now, _) = waiting.take([NativeEvent::About], true);
         assert!(matches!(
@@ -935,6 +825,76 @@ mod tests {
                 NativeEvent::About
             ]
         ));
+    }
+
+    #[gpui::test]
+    fn single_press_quit_shortcut_and_app_menu_quit_immediately(cx: &mut gpui::TestAppContext) {
+        use gpui::AppContext as _;
+
+        struct TestView;
+        impl gpui::Render for TestView {
+            fn render(
+                &mut self,
+                _: &mut gpui::Window,
+                _: &mut gpui::Context<Self>,
+            ) -> impl gpui::IntoElement {
+                gpui::Empty
+            }
+        }
+
+        let events = NativeEvents::default();
+        cx.update(|cx| events.install_menu_actions(cx));
+        let window: gpui::AnyWindowHandle = cx.add_window(|_, _| TestView).into();
+        let menus = app_menus(&MenuState {
+            update: (SharedString::new_static("Check for Updates…"), true),
+            fullscreen: false,
+            locale: crate::i18n::SOURCE_LOCALE,
+        });
+        let quit_action = menus
+            .iter()
+            .flat_map(|menu| &menu.items)
+            .find_map(|item| match item {
+                MenuItem::Action { action, .. } if action.as_any().is::<Quit>() => {
+                    Some(action.boxed_clone())
+                }
+                _ => None,
+            })
+            .expect("app menu must include Quit action");
+        cx.update(|cx| cx.dispatch_action(quit_action.as_ref()));
+        assert!(matches!(events.next(), Some(NativeEvent::Quit)));
+        assert!(events.next().is_none());
+
+        #[cfg(target_os = "macos")]
+        {
+            let handled = cx
+                .update(|cx| {
+                    cx.update_window(window, |_, window, cx| {
+                        window.draw(cx).clear(cx);
+                        window.dispatch_keystroke(Keystroke::parse("cmd-q").unwrap(), cx)
+                    })
+                })
+                .unwrap();
+            assert!(
+                !handled,
+                "macOS keeps cmd-q menu-only in GPUI so quit_monitor enforces the key-repeat guard"
+            );
+            assert!(events.next().is_none());
+        }
+
+        #[cfg(not(target_os = "macos"))]
+        {
+            let handled = cx
+                .update(|cx| {
+                    cx.update_window(window, |_, window, cx| {
+                        window.draw(cx).clear(cx);
+                        window.dispatch_keystroke(Keystroke::parse("ctrl-q").unwrap(), cx)
+                    })
+                })
+                .unwrap();
+            assert!(handled, "quit shortcut must be handled on the first press");
+            assert!(matches!(events.next(), Some(NativeEvent::Quit)));
+            assert!(events.next().is_none());
+        }
     }
 
     /// A launch the running app can't take fails, so it isn't reported as opened.
@@ -956,93 +916,6 @@ mod tests {
             events.sender.try_send(NativeEvent::NewNote).unwrap();
         }
         assert!(!events.relaunched(Vec::new()));
-    }
-
-    #[test]
-    fn base_record_shortcut_retries_transient_failures_with_backoff_but_never_retries_declines() {
-        use crate::platform::shortcuts::BoundShortcut;
-
-        let mut monitor = BaseShortcutRetry::new(2, Duration::from_secs(1));
-
-        // Transient failure while dictation is disabled schedules exponential retries up to limit.
-        assert_eq!(
-            monitor.on_outcome(
-                &PortalBindingOutcome::Failed {
-                    request_id: 1,
-                    message: "portal starting".into(),
-                },
-                false,
-            ),
-            BaseShortcutAction::ScheduleRetry {
-                delay: Duration::from_secs(1),
-            }
-        );
-        assert!(monitor.take_retry_due(false));
-        assert_eq!(
-            monitor.on_outcome(
-                &PortalBindingOutcome::Failed {
-                    request_id: 2,
-                    message: "still starting".into(),
-                },
-                false,
-            ),
-            BaseShortcutAction::ScheduleRetry {
-                delay: Duration::from_secs(2),
-            }
-        );
-        assert!(monitor.take_retry_due(false));
-        assert_eq!(
-            monitor.on_outcome(
-                &PortalBindingOutcome::Failed {
-                    request_id: 3,
-                    message: "unavailable".into(),
-                },
-                false,
-            ),
-            BaseShortcutAction::Exhausted {
-                message: "unavailable".into(),
-            }
-        );
-
-        // Portal recovery resets backoff, and SessionClosed schedules a fresh retry outside dictation.
-        assert_eq!(
-            monitor.on_outcome(
-                &PortalBindingOutcome::Bound {
-                    request_id: 4,
-                    shortcuts: vec![BoundShortcut {
-                        id: "record".into(),
-                        trigger_description: "Ctrl+Shift+R".into(),
-                    }],
-                },
-                false,
-            ),
-            BaseShortcutAction::None
-        );
-        assert_eq!(
-            monitor.on_outcome(&PortalBindingOutcome::SessionClosed, false),
-            BaseShortcutAction::ScheduleRetry {
-                delay: Duration::from_secs(1),
-            }
-        );
-        // If dictation becomes configured before the retry fires, do not overwrite its bindings.
-        assert!(!monitor.take_retry_due(true));
-
-        // Explicit declines must NEVER schedule an automatic retry.
-        assert_eq!(
-            monitor.on_outcome(
-                &PortalBindingOutcome::Declined {
-                    request_id: 5,
-                    message: "user declined".into(),
-                },
-                false,
-            ),
-            BaseShortcutAction::None
-        );
-        assert_eq!(
-            monitor.on_outcome(&PortalBindingOutcome::SessionClosed, false),
-            BaseShortcutAction::None
-        );
-        assert!(!monitor.take_retry_due(false));
     }
 
     #[test]

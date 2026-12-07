@@ -18,8 +18,12 @@ use super::{
 };
 use crate::ui::a11y::Accessible;
 use crate::{
-    meeting::{ai_view::AiViewServices, model::failure, tools::Approvals},
-    ui::theme::{MEDIUM, Theme, monospace_font, theme},
+    meeting::{
+        ai_view::AiViewServices,
+        model::failure,
+        tools::{Approvals, EditTarget},
+    },
+    ui::theme::{MEDIUM, Theme, monospace_font, radius, theme},
 };
 
 /// Bumped whenever a proposal is created, applied or declined, so banners refresh at once.
@@ -48,12 +52,13 @@ pub fn button(
     div()
         .id(id.into())
         .h_7()
-        .px_2()
+        .px_3()
         .flex()
         .flex_shrink_0()
         .items_center()
         .justify_center()
         .gap_2()
+        .rounded(radius::FULL)
         .text_xs()
         .line_height(px(16.))
         .font_weight(MEDIUM)
@@ -98,10 +103,14 @@ pub fn decide(
     cx: &mut App,
 ) -> Task<Result<()>> {
     let approvals = approvals(cx);
+    let stored = approvals
+        .as_ref()
+        .and_then(|approvals| approvals.get(&id))
+        .is_none_or(|edit| edit.target != EditTarget::Changes);
     cx.spawn(async move |cx| {
-        if approved {
+        if stored && approved {
             proposals::apply(&runtime, id.clone()).await?;
-        } else {
+        } else if stored {
             proposals::decline(&runtime, id.clone()).await?;
         }
         if let Some(approvals) = approvals {
@@ -121,6 +130,7 @@ pub fn decide(
 struct Edit {
     session_id: Arc<str>,
     memo: bool,
+    changes: bool,
     target_id: Arc<str>,
     current: Arc<str>,
     proposed: Arc<str>,
@@ -131,6 +141,7 @@ impl Edit {
     fn from_proposal(proposal: Proposal) -> Option<Self> {
         (proposal.status.as_ref() == "pending").then(|| Self {
             memo: proposal.memo(),
+            changes: false,
             session_id: proposal.session_id,
             target_id: proposal.target_id,
             current: proposal.current,
@@ -163,10 +174,11 @@ impl EditReview {
         let pending = approvals(cx).and_then(|approvals| approvals.get(&id));
         let edit = pending.map(|edit| Edit {
             session_id: edit.session_id,
-            memo: edit.target == crate::meeting::tools::EditTarget::Memo,
+            memo: edit.target == EditTarget::Memo,
+            changes: edit.target == EditTarget::Changes,
             target_id: match edit.target {
-                crate::meeting::tools::EditTarget::Summary(id) => id,
-                crate::meeting::tools::EditTarget::Memo => "".into(),
+                EditTarget::Summary(id) => id,
+                EditTarget::Memo | EditTarget::Changes => "".into(),
             },
             current: edit.current,
             proposed: edit.proposed,
@@ -302,9 +314,17 @@ impl Render for EditReview {
                 centered(crate::i18n::t("This edit is no longer pending.", cx))
             };
         };
-        let name = if edit.memo { "memo.md" } else { "summary.md" };
+        let name = if edit.changes {
+            "changes.md"
+        } else if edit.memo {
+            "memo.md"
+        } else {
+            "summary.md"
+        };
         let untitled_session = crate::i18n::t("Untitled session", cx);
-        let subtitle = if edit.memo {
+        let subtitle = if edit.changes {
+            crate::i18n::t("Changes from chat", cx).to_owned()
+        } else if edit.memo {
             crate::i18n::t("Memo", cx).to_owned()
         } else {
             self.summary_title
@@ -312,7 +332,9 @@ impl Render for EditReview {
                 .unwrap_or_else(|| crate::i18n::t("Summary", cx).to_owned())
         };
         let decline_label = crate::i18n::t("Decline", cx);
-        let apply_label = if edit.memo {
+        let apply_label = if edit.changes {
+            crate::i18n::t("Apply changes", cx)
+        } else if edit.memo {
             crate::i18n::t("Apply to memo", cx)
         } else {
             crate::i18n::t("Apply to summary", cx)
@@ -763,9 +785,10 @@ fn diff_view(name: &str, lines: &[DiffLine], ends_with_newline: bool, cx: &App) 
                         .flex()
                         .items_center()
                         .justify_center()
+                        .rounded(radius::SM)
                         .border(px(1.5))
                         .border_color(rgb(0x009fff))
-                        .child(div().size(px(6.)).bg(rgb(0x009fff))),
+                        .child(div().size(px(6.)).rounded(radius::FULL).bg(rgb(0x009fff))),
                 )
                 .child(
                     div()
@@ -882,6 +905,7 @@ impl Render for PendingEdits {
                 .items_center()
                 .justify_between()
                 .gap_3()
+                .rounded(radius::LG)
                 .border_1()
                 .border_color(colors.border.opacity(0.7))
                 .bg(colors.card.opacity(0.8))

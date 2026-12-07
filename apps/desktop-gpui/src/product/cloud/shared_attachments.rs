@@ -40,7 +40,7 @@ use super::{
         SharedNoteAttachment, SharedSnapshot, parse_attachments, validate_shared_attachment,
     },
     sharing::{
-        KeptWebSnapshot, LocalSourceBaseline, Publication, ShareSource, fingerprint,
+        EditorFlush, KeptWebSnapshot, LocalSourceBaseline, Publication, ShareSource, fingerprint,
         validate_document,
     },
     transport::{Transport, failure, first, text, uuid},
@@ -285,6 +285,9 @@ pub(crate) async fn purge_foreign_viewer_caches(
                 .await
                 .map_err(unwritable)?;
         }
+        super::shared_view::clear_provisional_web_edit_bases_for_viewer_tx(&mut tx, &viewer)
+            .await
+            .map_err(unwritable)?;
         tx.commit().await.map_err(unwritable)?;
     }
     Ok(())
@@ -1397,6 +1400,21 @@ impl CloudServices {
                 if cancel.is_cancelled() {
                     return Err(ServiceError::Cancelled);
                 }
+                if this.core.mutations.try_lock().is_err() {
+                    return Err(ServiceError::Busy);
+                }
+                let mut flush = if let Some(session) = &scope.session_id {
+                    tokio::select! {
+                        biased;
+                        _ = cancel.cancelled() => return Err(ServiceError::Cancelled),
+                        flush = EditorFlush::run(this.core.host.as_ref(), session) => flush,
+                    }
+                } else {
+                    EditorFlush::ok()
+                };
+                if cancel.is_cancelled() {
+                    return Err(ServiceError::Cancelled);
+                }
                 let _guard = this
                     .core
                     .mutations
@@ -1413,6 +1431,7 @@ impl CloudServices {
                         &paths,
                         &tus_config,
                         &cancel,
+                        &mut flush,
                     )
                     .await
             })?
@@ -1627,7 +1646,7 @@ impl super::Core {
             services,
             lease,
             session,
-            &next_publication,
+            &mut next_publication,
             &snapshot,
             &baseline_hash,
             false,
@@ -1707,17 +1726,32 @@ impl super::Core {
         paths: &TransferPaths,
         tus_config: &TusUploadConfig,
         cancel: &CancellationToken,
+        flush: &mut EditorFlush,
     ) -> Result<Vec<SharedNoteAttachment>> {
         let session = scope
             .session_id
             .as_ref()
             .ok_or_else(|| failure("Open a meeting to share"))?;
         let pool = services.db.pool();
+        let viewer = account(lease)?.to_owned();
 
-        let mut publication = match self.share_state(services, lease, session).await? {
-            Some(state) => state,
+        let (mut publication, _share_guard) = match self
+            .share_state(services, lease, session)
+            .await?
+        {
+            Some(existing) => {
+                let guard = self
+                    .share_reconciliation
+                    .lock(&viewer, &existing.share_id)
+                    .await;
+                let fresh = self
+                    .share_state(services, lease, session)
+                    .await?
+                    .unwrap_or(existing);
+                (fresh, guard)
+            }
             None => {
-                let source = self.share_source(services, lease, scope).await?;
+                let source = self.share_source(services, lease, scope, flush).await?;
                 let created = self
                     .rpc(
                         lease,
@@ -1726,22 +1760,30 @@ impl super::Core {
                     )
                     .await?;
                 let share_id = uuid(text(first(&created)?, "share_id")?)?.to_owned();
-                let state = Publication {
-                    share_id,
-                    workspace_id: source.workspace,
-                    revision: 0,
-                    pending: None,
-                    pending_local_baseline: None,
-                    conflict: None,
-                    attachments: Vec::new(),
-                    source: None,
-                    summary_id: None,
-                    pending_summary_id: None,
-                    kept_web_snapshot: None,
+                let guard = self.share_reconciliation.lock(&viewer, &share_id).await;
+                let state = match self.share_state(services, lease, session).await? {
+                    Some(existing) => existing,
+                    None => {
+                        let mut state = Publication {
+                            share_id,
+                            workspace_id: source.workspace,
+                            revision: 0,
+                            pending: None,
+                            pending_local_baseline: None,
+                            conflict: None,
+                            attachments: Vec::new(),
+                            source: None,
+                            summary_id: None,
+                            pending_summary_id: None,
+                            kept_web_snapshot: None,
+                            journal_version: 0,
+                        };
+                        self.save_share_state(services, lease, session, &mut state)
+                            .await?;
+                        state
+                    }
                 };
-                self.save_share_state(services, lease, session, &state)
-                    .await?;
-                state
+                (state, guard)
             }
         };
 
@@ -1759,7 +1801,13 @@ impl super::Core {
         }
 
         let source = self
-            .share_source_for_summary(services, lease, scope, publication.summary_id.as_deref())
+            .share_source_for_summary(
+                services,
+                lease,
+                scope,
+                publication.summary_id.as_deref(),
+                flush,
+            )
             .await?;
         let local_attachments = load_session_share_attachments(pool, session.0.as_ref())
             .await
@@ -1917,7 +1965,7 @@ impl super::Core {
         publication.pending = Some(pending);
         publication.pending_local_baseline = preserved_local_source.map(LocalSourceBaseline::from);
         publication.pending_summary_id = Some(source.summary_id.clone());
-        self.save_share_state(services, lease, session, &publication)
+        self.save_share_state(services, lease, session, &mut publication)
             .await?;
 
         let published = self

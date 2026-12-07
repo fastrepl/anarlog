@@ -14,7 +14,7 @@ jobs:
     outputs:
       allowed: ${{ steps.permission.outputs.allowed }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: permission
         uses: ./.github/actions/check-permission
         with:
@@ -23,7 +23,7 @@ jobs:
 
   parse-stable-options:
     needs: check-permission
-    if: needs.check-permission.outputs.allowed == 'true' && contains(github.event.comment.body, '/stable')
+    if: needs.check-permission.outputs.allowed == 'true' && startsWith(github.event.comment.body, '/stable')
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.parse.outputs.version }}
@@ -32,7 +32,7 @@ jobs:
         env:
           COMMENT: ${{ github.event.comment.body }}
         run: |
-          if [[ ! "$COMMENT" =~ /stable[[:space:]]+([0-9]+\.[0-9]+\.[0-9]+)($|[[:space:]]) ]]; then
+          if [[ ! "$COMMENT" =~ ^/stable[[:space:]]+([0-9]+\.[0-9]+\.[0-9]+)($|[[:space:]]) ]]; then
             echo "::error::Use /stable <version>, for example /stable 1.4.0"
             exit 1
           fi
@@ -42,7 +42,7 @@ jobs:
 
   handle-stable:
     needs: [check-permission, parse-stable-options]
-    if: needs.check-permission.outputs.allowed == 'true' && contains(github.event.comment.body, '/stable')
+    if: needs.check-permission.outputs.allowed == 'true' && startsWith(github.event.comment.body, '/stable')
     uses: ./.github/workflows/handle_release.yaml
     with:
       channel: stable
@@ -53,7 +53,7 @@ jobs:
 
   parse-staging-ref:
     needs: check-permission
-    if: needs.check-permission.outputs.allowed == 'true' && contains(github.event.comment.body, '/staging')
+    if: needs.check-permission.outputs.allowed == 'true' && startsWith(github.event.comment.body, '/staging')
     runs-on: ubuntu-latest
     outputs:
       ref: ${{ steps.parse.outputs.ref }}
@@ -62,13 +62,13 @@ jobs:
         env:
           COMMENT: ${{ github.event.comment.body }}
         run: |
-          if [[ "$COMMENT" =~ /staging[[:space:]]+([a-zA-Z0-9_.][a-zA-Z0-9_./-]*)($|[[:space:]]) ]]; then
+          if [[ "$COMMENT" =~ ^/staging[[:space:]]+([a-zA-Z0-9_.][a-zA-Z0-9_./-]*)($|[[:space:]]) ]]; then
             echo "ref=${BASH_REMATCH[1]}" >> $GITHUB_OUTPUT
           fi
 
   handle-staging:
     needs: [check-permission, parse-staging-ref]
-    if: needs.check-permission.outputs.allowed == 'true' && contains(github.event.comment.body, '/staging')
+    if: needs.check-permission.outputs.allowed == 'true' && startsWith(github.event.comment.body, '/staging')
     uses: ./.github/workflows/handle_staging.yaml
     with:
       ref: ${{ needs.parse-staging-ref.outputs.ref }}
@@ -78,36 +78,9 @@ jobs:
 
   handle-update:
     needs: check-permission
-    if: needs.check-permission.outputs.allowed == 'true' && contains(github.event.comment.body, '/update')
+    if: needs.check-permission.outputs.allowed == 'true' && startsWith(github.event.comment.body, '/update')
     uses: ./.github/workflows/handle_update.yaml
     with:
-      issue_number: ${{ github.event.issue.number }}
-      comment_id: ${{ github.event.comment.id }}
-    secrets: inherit
-
-  parse-changelog-channel:
-    needs: check-permission
-    if: needs.check-permission.outputs.allowed == 'true' && contains(github.event.comment.body, '/changelog')
-    runs-on: ubuntu-latest
-    outputs:
-      channel: ${{ steps.parse.outputs.channel }}
-    steps:
-      - id: parse
-        env:
-          COMMENT: ${{ github.event.comment.body }}
-        run: |
-          if [[ "$COMMENT" =~ /changelog[[:space:]]+(stable)($|[[:space:]]) ]]; then
-            echo "channel=${BASH_REMATCH[1]}" >> $GITHUB_OUTPUT
-          else
-            echo "channel=stable" >> $GITHUB_OUTPUT
-          fi
-
-  handle-changelog:
-    needs: [check-permission, parse-changelog-channel]
-    if: needs.check-permission.outputs.allowed == 'true' && contains(github.event.comment.body, '/changelog')
-    uses: ./.github/workflows/changelog.yaml
-    with:
-      channel: ${{ needs.parse-changelog-channel.outputs.channel }}
       issue_number: ${{ github.event.issue.number }}
       comment_id: ${{ github.event.comment.id }}
     secrets: inherit

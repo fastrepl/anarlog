@@ -6,7 +6,42 @@
 //! `aria-label` or its visible text. Nodes without a role are skipped and their children
 //! join the nearest ancestor that has one, so tree order is visual (DOM) order.
 
-use gpui::{Role, SharedString, StatefulInteractiveElement, Toggled, accesskit};
+use std::collections::HashSet;
+
+use gpui::{
+    AnyWindowHandle, App, Global, Role, SharedString, StatefulInteractiveElement, Toggled, Window,
+    accesskit,
+};
+
+#[derive(Default)]
+struct BlockedWindows {
+    windows: HashSet<AnyWindowHandle>,
+}
+
+impl Global for BlockedWindows {}
+
+/// Marks a window's content as input-blocked for accessibility action listeners (writer pauses,
+/// shutdown drain, and detached-window close/quit). Toasts use standard pointer `on_click`
+/// outside the occluded content scope so the quit escape hatch remains operable.
+pub fn set_window_input_blocked(window: AnyWindowHandle, blocked: bool, cx: &mut App) {
+    if !cx.has_global::<BlockedWindows>() {
+        if !blocked {
+            return;
+        }
+        cx.set_global(BlockedWindows::default());
+    }
+    let state = cx.global_mut::<BlockedWindows>();
+    if blocked {
+        state.windows.insert(window);
+    } else {
+        state.windows.remove(&window);
+    }
+}
+
+pub fn is_window_input_blocked(window: &Window, cx: &App) -> bool {
+    cx.try_global::<BlockedWindows>()
+        .is_some_and(|state| state.windows.contains(&window.window_handle()))
+}
 
 pub trait Accessible: StatefulInteractiveElement {
     /// A `<button>`, named by its visible text or shipping's `aria-label`.
@@ -156,6 +191,9 @@ pub trait Accessible: StatefulInteractiveElement {
     ) -> Self {
         let entity = cx.weak_entity();
         self.on_a11y_action(accesskit::Action::Click, move |_, window, cx| {
+            if is_window_input_blocked(window, cx) {
+                return;
+            }
             let _ = entity.update(cx, |this, cx| press(this, window, cx));
         })
     }
@@ -493,18 +531,22 @@ impl<V: gpui::Render + 'static> TestA11yWindow<V> {
         self.platform.dispatcher.run_until_parked();
     }
 
-    pub fn press(&self, node: accesskit::NodeId) {
+    pub fn a11y_action(&self, request: accesskit::ActionRequest) {
         let handle: gpui::AnyWindowHandle = self.window.into();
         let state = self.platform.window(handle);
         let state = state.borrow();
         let callbacks = state.callbacks.as_ref().unwrap();
-        (callbacks.action)(accesskit::ActionRequest {
+        (callbacks.action)(request);
+        drop(state);
+        self.platform.dispatcher.run_until_parked();
+    }
+
+    pub fn press(&self, node: accesskit::NodeId) {
+        self.a11y_action(accesskit::ActionRequest {
             action: accesskit::Action::Click,
             target_tree: accesskit::TreeId::ROOT,
             target_node: node,
             data: None,
         });
-        drop(state);
-        self.platform.dispatcher.run_until_parked();
     }
 }

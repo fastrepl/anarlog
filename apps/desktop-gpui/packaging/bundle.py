@@ -66,6 +66,9 @@ EXTERNAL_BIN = {
     ],
 }
 
+# Files the Tauri-built 1.4.x installer put in the install directory that GPUI no longer ships.
+TAURI_NSIS_LEFTOVER_FILES = ["CabinSketch-Regular.ttf", "CabinSketch-OFL.txt"]
+
 VERIFIED_BUNDLES = {
     "macos": ["app", "dmg"],
     "linux": ["deb", "appimage"],
@@ -120,7 +123,6 @@ LINUX_APPIMAGE_EXCLUDED_LIB_PATTERNS = [
         r"^libuuid\.so(?:\..*)?$",
         r"^libgpg-error\.so(?:\..*)?$",
         r"^libcom_err\.so(?:\..*)?$",
-        r"^libkeyutils\.so(?:\..*)?$",
         r"^libsystemd\.so(?:\..*)?$",
         r"^libudev\.so(?:\..*)?$",
         r"^libcap\.so(?:\..*)?$",
@@ -145,7 +147,6 @@ LINUX_APPIMAGE_EXCLUDED_LIB_PATTERNS = [
         r"^libfreetype\.so(?:\..*)?$",
         r"^libfribidi\.so(?:\..*)?$",
         r"^libharfbuzz\.so(?:\..*)?$",
-        r"^libthai\.so(?:\..*)?$",
         r"^libwayland-.*\.so(?:\..*)?$",
         r"^libpipewire-.*\.so(?:\..*)?$",
         r"^libspa-.*\.so(?:\..*)?$",
@@ -600,6 +601,19 @@ end tell
     subprocess.run(["osascript", "-e", script], check=True)
 
 
+def staged_dmg_size_mb(stage: Path) -> int:
+    total_bytes = 0
+    for root, _dirs, files in os.walk(stage):
+        for name in files:
+            entry = Path(root) / name
+            if not entry.is_symlink():
+                total_bytes += entry.lstat().st_size
+    stage_mb = (total_bytes + (1024 * 1024) - 1) // (1024 * 1024)
+    # Pad the writable image so hdiutil and Finder (.DS_Store) never hit ENOSPC on
+    # large bundles; the final UDZO conversion compresses unused blocks away.
+    return max(stage_mb + 64, int(stage_mb * 1.25) + 16)
+
+
 def create_macos_dmg(
     app: Path,
     config: dict,
@@ -637,6 +651,7 @@ def create_macos_dmg(
             shutil.copy2(bg_src, bg_dir / bg_name)
 
         rw_dmg = tmp_path / "rw.dmg"
+        size_mb = staged_dmg_size_mb(stage)
         subprocess.run(
             [
                 "hdiutil",
@@ -645,6 +660,10 @@ def create_macos_dmg(
                 product,
                 "-srcfolder",
                 str(stage),
+                "-fs",
+                "HFS+",
+                "-size",
+                f"{size_mb}m",
                 "-ov",
                 "-format",
                 "UDRW",
@@ -680,7 +699,17 @@ def create_macos_dmg(
                     subprocess.run(["sync"], check=False)
             finally:
                 if device:
-                    subprocess.run(["hdiutil", "detach", device], check=False)
+                    for _ in range(5):
+                        detached = subprocess.run(
+                            ["hdiutil", "detach", device], check=False
+                        )
+                        if detached.returncode == 0:
+                            break
+                        time.sleep(1)
+                    else:
+                        subprocess.run(
+                            ["hdiutil", "detach", "-force", device], check=False
+                        )
 
         subprocess.run(
             [
@@ -854,15 +883,21 @@ def bundle_macos(
         )
 
 
-def render_linux_desktop_entry(config):
+def render_linux_desktop_entry(config, bundle_kind: str):
+    if bundle_kind not in ("deb", "appimage"):
+        raise ValueError(f"Unsupported Linux bundle_kind: {bundle_kind!r}")
     product = config["productName"]
     exe = config["mainBinaryName"]
+    # .deb installs to /usr/bin/<exe>; an absolute Exec keeps an auto-installed
+    # ~/.local/bin/<exe> CLI shim earlier on PATH from taking over menu launches.
+    # AppImage keeps a bare Exec so AppRun invokes the bundled binary on its private PATH.
+    exec_cmd = f"/usr/bin/{exe}" if bundle_kind == "deb" else exe
     schemes = deep_link_schemes(config)
     lines = [
         "[Desktop Entry]",
         "Categories=Utility;Office;",
         f"Comment={product}",
-        f"Exec={exe} %u",
+        f"Exec={exec_cmd} %u",
         f"Icon={exe}",
         f"Name={product}",
         f"StartupWMClass={exe}",
@@ -940,7 +975,9 @@ def stage_linux_root(
             sys.exit(f"Missing resource {src}")
         copy_entry(src, usr_lib / dest_rel)
 
-    (apps_dir / f"{product}.desktop").write_text(render_linux_desktop_entry(config))
+    (apps_dir / f"{product}.desktop").write_text(
+        render_linux_desktop_entry(config, bundle_kind)
+    )
 
     icon_map = {
         "32x32.png": "32x32",
@@ -1191,6 +1228,16 @@ def render_nsis_script(
         f"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{identifier}"
     )
     install_reg_key = f"Software\\{publisher}\\{product}"
+    # The Tauri-built 1.4.x app keyed its uninstall entry by product name, so upgrading it in place
+    # left a second entry behind. GPUI keeps the identifier key that every 2.x install already has.
+    tauri_uninstall_key = (
+        f"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{product}"
+    )
+    tauri_leftovers = [
+        f'    Delete "$INSTDIR\\{nsis_escape(name)}"'
+        for name in TAURI_NSIS_LEFTOVER_FILES
+        if not (stage_dir / name).exists()
+    ]
 
     icon_lines = []
     if icon_path is not None:
@@ -1267,6 +1314,13 @@ def render_nsis_script(
             f'  WriteRegStr HKCU "{nsis_escape(uninstall_key)}" "InstallLocation" "$INSTDIR"',
             f'  WriteRegStr HKCU "{nsis_escape(uninstall_key)}" "DisplayIcon" "$INSTDIR\\{nsis_escape(exe)}.exe,0"',
             f'  WriteRegStr HKCU "{nsis_escape(uninstall_key)}" "UninstallString" \'"$INSTDIR\\uninstall.exe"\'',
+            f'  ReadRegStr $R0 HKCU "{nsis_escape(tauri_uninstall_key)}" "InstallLocation"',
+            "  StrCmp $R0 '\"$INSTDIR\"' tauri_install_found",
+            '  StrCmp $R0 "$INSTDIR" tauri_install_found tauri_install_done',
+            "  tauri_install_found:",
+            f'    DeleteRegKey HKCU "{nsis_escape(tauri_uninstall_key)}"',
+            *tauri_leftovers,
+            "  tauri_install_done:",
             f'  CreateShortCut "$SMPROGRAMS\\{nsis_escape(product)}.lnk" "$INSTDIR\\{nsis_escape(exe)}.exe"',
             *scheme_install,
             '  StrCmp $RelaunchApp "1" 0 +2',
@@ -1752,6 +1806,22 @@ def verify_linux_layout(root, product, exe, config, scope, checks):
         )
 
 
+def verify_linux_desktop_entry(desktop, expected_exec, config, scope, checks):
+    if not desktop.is_file():
+        checks.expect(False, f"Missing {desktop.name}{scope}")
+        return
+    entry = desktop.read_text()
+    checks.expect(
+        f"Exec={expected_exec}" in entry.splitlines(),
+        f"{desktop.name}{scope} does not have Exec={expected_exec}",
+    )
+    for scheme in deep_link_schemes(config):
+        checks.expect(
+            f"x-scheme-handler/{scheme}" in entry,
+            f"{desktop.name}{scope} lacks {scheme}://",
+        )
+
+
 def verify_linux_appimage(config, args, appimage, checks):
     product, exe = config["productName"], config["mainBinaryName"]
     with tempfile.TemporaryDirectory() as directory:
@@ -1767,7 +1837,22 @@ def verify_linux_appimage(config, args, appimage, checks):
                 bool(stat.S_IMODE(apprun.stat().st_mode) & 0o111),
                 f"AppRun in {appimage.name} is not executable",
             )
-        verify_linux_layout(root, product, exe, config, f" in {appimage.name}", checks)
+        scope = f" in {appimage.name}"
+        verify_linux_layout(root, product, exe, config, scope, checks)
+        verify_linux_desktop_entry(
+            root / "usr/share/applications" / f"{product}.desktop",
+            f"{exe} %u",
+            config,
+            scope,
+            checks,
+        )
+        verify_linux_desktop_entry(
+            root / f"{product}.desktop",
+            f"{exe} %u",
+            config,
+            f" (top-level){scope}",
+            checks,
+        )
         binary = root / "usr/bin" / exe
         if can_run_linux_target(args.target):
             check_binary(
@@ -1845,14 +1930,13 @@ def verify_linux(config, args, checks):
             args,
             checks,
         )
-        desktop = root / "usr/share/applications" / f"{product}.desktop"
-        entry = desktop.read_text() if desktop.is_file() else ""
-        checks.expect(f"Exec={exe}" in entry, f"{desktop.name} does not launch {exe}")
-        for scheme in deep_link_schemes(config):
-            checks.expect(
-                f"x-scheme-handler/{scheme}" in entry,
-                f"{desktop.name} lacks {scheme}://",
-            )
+        verify_linux_desktop_entry(
+            root / "usr/share/applications" / f"{product}.desktop",
+            f"/usr/bin/{exe} %u",
+            config,
+            "",
+            checks,
+        )
 
 
 def verify_windows(config, args, checks):

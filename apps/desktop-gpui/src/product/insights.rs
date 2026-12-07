@@ -9,7 +9,7 @@ use desktop_runtime::{CancellationToken, Result, RuntimeHandle, ServiceError};
 use gpui::{Context, Hsla, Render, SharedString, Window, div, prelude::*, px, relative};
 use serde_json::json;
 
-use crate::ui::theme::{Theme, theme};
+use crate::ui::theme::{Theme, radius, theme};
 
 use super::{controls, locale, settings};
 use crate::i18n;
@@ -407,40 +407,47 @@ impl InsightsView {
     }
 
     fn range_filter(&self, colors: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
-        div().flex().gap_1().p_1().bg(colors.muted).children(
-            [
-                (Range::All, "All time"),
-                (Range::Days30, "30 days"),
-                (Range::Days7, "7 days"),
-            ]
-            .into_iter()
-            .map(|(range, label)| {
-                let selected = range == self.range;
-                let text = i18n::t(label, cx);
-                div()
-                    .id(label)
-                    .px_3()
-                    .py(px(6.))
-                    .text_xs()
-                    .line_height(px(16.))
-                    .font_weight(crate::ui::theme::MEDIUM)
-                    .cursor_pointer()
-                    .when(selected, |view| {
-                        view.bg(colors.background)
-                            .text_color(colors.foreground)
-                            .shadow_xs()
-                    })
-                    .when(!selected, |view| {
-                        view.text_color(colors.muted_foreground)
-                            .hover(|style| style.text_color(colors.foreground))
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.range = range;
-                        cx.notify();
-                    }))
-                    .child(text)
-            }),
-        )
+        div()
+            .flex()
+            .gap_1()
+            .p_1()
+            .rounded(radius::FULL)
+            .bg(colors.muted)
+            .children(
+                [
+                    (Range::All, "All time"),
+                    (Range::Days30, "30 days"),
+                    (Range::Days7, "7 days"),
+                ]
+                .into_iter()
+                .map(|(range, label)| {
+                    let selected = range == self.range;
+                    let text = i18n::t(label, cx);
+                    div()
+                        .id(label)
+                        .px_3()
+                        .py(px(6.))
+                        .rounded(radius::FULL)
+                        .text_xs()
+                        .line_height(px(16.))
+                        .font_weight(crate::ui::theme::MEDIUM)
+                        .cursor_pointer()
+                        .when(selected, |view| {
+                            view.bg(colors.background)
+                                .text_color(colors.foreground)
+                                .shadow_xs()
+                        })
+                        .when(!selected, |view| {
+                            view.text_color(colors.muted_foreground)
+                                .hover(|style| style.text_color(colors.foreground))
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.range = range;
+                            cx.notify();
+                        }))
+                        .child(text)
+                }),
+            )
     }
 }
 
@@ -453,7 +460,10 @@ fn heading(text: impl Into<SharedString>) -> gpui::Div {
 }
 
 fn panel(colors: &Theme) -> gpui::Div {
-    div().border_1().border_color(colors.border)
+    div()
+        .rounded(radius::LG)
+        .border_1()
+        .border_color(colors.border)
 }
 
 fn patterns(stats: &Stats, colors: &Theme, cx: &gpui::App) -> gpui::Div {
@@ -614,12 +624,14 @@ fn patterns(stats: &Stats, colors: &Theme, cx: &gpui::App) -> gpui::Div {
                                         .flex_1()
                                         .min_w_0()
                                         .h(px(20.))
+                                        .rounded(radius::SM)
                                         .overflow_hidden()
                                         .bg(colors.muted)
                                         .child(
                                             div()
                                                 .h_full()
                                                 .w(relative(*count as f32 / peak.max(1) as f32))
+                                                .rounded(radius::SM)
                                                 .bg(colors.foreground.opacity(if strong { 0.7 } else { 0.2 })),
                                         ),
                                 )
@@ -730,7 +742,11 @@ fn heatmap(stats: &Stats, monday: bool, colors: &Theme) -> gpui::Div {
                                 .flex_col()
                                 .gap(px(3.))
                                 .children(week.iter().map(|(_, count)| {
-                                    div().w_full().h(px(10.)).bg(shades[(*count).min(4)])
+                                    div()
+                                        .w_full()
+                                        .h(px(10.))
+                                        .rounded(radius::XS)
+                                        .bg(shades[(*count).min(4)])
                                 }))
                         })),
                 ),
@@ -782,6 +798,7 @@ impl InsightsView {
                 .flex_col()
                 .items_center()
                 .gap_3()
+                .rounded(radius::LG)
                 .border_1()
                 .border_color(colors.border)
                 .bg(colors.background)
@@ -869,9 +886,10 @@ impl InsightsView {
                                 .a11y_button(try_again.text)
                                 .a11y_language(try_again.locale)
                                 .h_7()
-                                .px_2()
+                                .px_3()
                                 .flex()
                                 .items_center()
+                                .rounded(radius::FULL)
                                 .font_weight(crate::ui::theme::MEDIUM)
                                 .text_color(colors.foreground)
                                 .cursor_pointer()
@@ -920,12 +938,14 @@ impl InsightsView {
                     div()
                         .h_2()
                         .w_full()
+                        .rounded(radius::FULL)
                         .overflow_hidden()
                         .bg(colors.muted)
                         .child(
                             div()
                                 .h_full()
                                 .w(relative(value as f32 / badge.target.max(1) as f32))
+                                .rounded(radius::FULL)
                                 .bg(colors.foreground.opacity(0.8)),
                         ),
                 ),
@@ -966,6 +986,7 @@ impl InsightsView {
                                     .flex()
                                     .flex_col()
                                     .gap_4()
+                                    .rounded(radius::XL)
                                     .border_1()
                                     .border_color(colors.border)
                                     .bg(colors.background)
@@ -1139,7 +1160,7 @@ impl Render for InsightsView {
                                 .gap(px(6.))
                                 .child(i18n::t("Less", cx))
                                 .children([0., 0.2, 0.4, 0.6, 0.8].into_iter().map(|alpha| {
-                                    div().size(px(10.)).bg(if alpha == 0. {
+                                    div().size(px(10.)).rounded(radius::XS).bg(if alpha == 0. {
                                         colors.muted
                                     } else {
                                         colors.foreground.opacity(alpha)

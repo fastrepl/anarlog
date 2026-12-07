@@ -160,6 +160,7 @@ export function ListItem({
   trailing,
   supportingText,
   onPress,
+  testID,
 }: ComponentProps<typeof NativeListItem>) {
   const Colors = useColors();
   return (
@@ -170,6 +171,7 @@ export function ListItem({
       modifiers={[
         fillMaxWidth(),
         defaultMinSize({ minHeight: ControlSize.default }),
+        ...(testID ? [testIDModifier(testID)] : []),
       ]}
     >
       {leading}

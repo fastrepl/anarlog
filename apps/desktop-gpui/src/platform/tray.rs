@@ -37,7 +37,7 @@ pub enum TrayAction {
     ToggleShowEvents,
     CheckUpdate,
     Hide,
-    QuitCompletely,
+    Quit,
     /// A calendar event from the agenda: start its note and open its meeting link.
     Agenda(Arc<str>),
 }
@@ -184,7 +184,7 @@ impl TrayModel {
             ),
             TrayItem::Separator,
             item("anlg_tray_hide", tr("Hide"), true),
-            item("anlg_tray_quit_completely", tr("Quit Completely…"), true),
+            item("anlg_tray_quit", tr("Quit"), true),
         ]);
         let icon = if state.recording && !state.degraded {
             TrayIcon::Recording((now_ms / RECORDING_FRAME_MS) as usize % RECORDING_FRAMES.len())
@@ -231,7 +231,7 @@ pub fn action_for(model: &TrayModel, id: &str) -> Option<TrayAction> {
         "anlg_tray_settings" => TrayAction::Settings,
         "anlg_tray_check_update" => TrayAction::CheckUpdate,
         "anlg_tray_hide" => TrayAction::Hide,
-        "anlg_tray_quit_completely" => TrayAction::QuitCompletely,
+        "anlg_tray_quit" => TrayAction::Quit,
         _ => return None,
     })
 }
@@ -249,6 +249,13 @@ fn icon_bytes(icon: TrayIcon) -> &'static [u8] {
         TrayIcon::UpdateAvailable => include_bytes!("../../assets/tray/tray_update.png"),
         TrayIcon::Recording(frame) => RECORDING_FRAMES[frame % RECORDING_FRAMES.len()],
     }
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn icon_as_template(icon: TrayIcon) -> bool {
+    // Only `tray_degraded.png` uses explicit amber pixels to signal degraded capture;
+    // the remaining icons are monochrome white and require template tinting on light menu bars.
+    !matches!(icon, TrayIcon::Degraded)
 }
 
 fn failure(error: impl std::fmt::Display) -> ServiceError {
@@ -388,7 +395,7 @@ impl NativeTray {
             .with_tooltip("Anarlog")
             .with_menu_on_left_click(!cfg!(target_os = "windows"));
         #[cfg(target_os = "macos")]
-        let builder = builder.with_icon_as_template(true);
+        let builder = builder.with_icon_as_template(icon_as_template(TrayIcon::Default));
         #[cfg(target_os = "linux")]
         // AppIndicator may not render an icon until a menu is attached.
         let builder = builder.with_menu(Box::new(tray_icon::menu::Menu::new()));
@@ -477,9 +484,19 @@ impl TrayAdapter for NativeTray {
             }
         }
         if previous.map(|previous| previous.icon) != Some(model.icon) {
-            self.icon
-                .set_icon(Some(native_icon(model.icon)?))
-                .map_err(failure)?;
+            let icon = native_icon(model.icon)?;
+            #[cfg(target_os = "macos")]
+            {
+                // tray-icon's set_icon resets icon_is_template to false on macOS,
+                // turning monochrome white icons invisible on light menu bars.
+                self.icon
+                    .set_icon_with_as_template(Some(icon), icon_as_template(model.icon))
+                    .map_err(failure)?;
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                self.icon.set_icon(Some(icon)).map_err(failure)?;
+            }
         }
         self.model = Some(model.clone());
         Ok(())
@@ -650,14 +667,46 @@ mod tests {
             label(&ko, "anlg_tray_check_update"),
             Some("재시작하여 업데이트 적용")
         );
+        assert_eq!(label(&en, "anlg_tray_hide"), Some("Hide"));
+        assert_eq!(label(&en, "anlg_tray_quit"), Some("Quit"));
+        assert_eq!(action_for(&en, "anlg_tray_hide"), Some(TrayAction::Hide));
+        assert_eq!(action_for(&en, "anlg_tray_quit"), Some(TrayAction::Quit));
         assert_eq!(label(&ko, "anlg_tray_hide"), Some("가리기"));
-        assert_eq!(
-            label(&ko, "anlg_tray_quit_completely"),
-            Some("완전히 종료…")
-        );
+        assert_eq!(label(&ko, "anlg_tray_quit"), Some("종료"));
         assert_ne!(
             label(&ko, "anlg_tray_settings"),
             label(&en, "anlg_tray_settings")
         );
+    }
+
+    #[test]
+    fn macos_template_mode_matches_tray_icon_assets() {
+        let icons = [
+            TrayIcon::Default,
+            TrayIcon::Degraded,
+            TrayIcon::UpdateAvailable,
+            TrayIcon::Recording(0),
+            TrayIcon::Recording(1),
+            TrayIcon::Recording(2),
+        ];
+        for icon in icons {
+            let image = image::load_from_memory(icon_bytes(icon))
+                .expect("embedded tray icon PNG should decode")
+                .into_rgba8();
+            let has_color = image.pixels().any(|pixel| {
+                let [r, g, b, a] = pixel.0;
+                a > 0 && r.max(g).max(b) - r.min(g).min(b) > 5
+            });
+            assert_eq!(
+                icon_as_template(icon),
+                !has_color,
+                "macOS template mode for {icon:?} should match whether its asset is monochrome"
+            );
+            assert!(native_icon(icon).is_ok());
+        }
+        assert!(icon_as_template(TrayIcon::Default));
+        assert!(icon_as_template(TrayIcon::UpdateAvailable));
+        assert!(icon_as_template(TrayIcon::Recording(0)));
+        assert!(!icon_as_template(TrayIcon::Degraded));
     }
 }

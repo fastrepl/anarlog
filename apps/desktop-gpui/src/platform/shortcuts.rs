@@ -25,6 +25,12 @@ pub struct BoundShortcut {
     pub trigger_description: String,
 }
 
+/// Returns true when `id` identifies the meeting-recording global shortcut (native `"record"` or
+/// a Wayland portal trigger-scoped `"record-trigger-..."` binding).
+pub(crate) fn is_record_shortcut_id(id: &str) -> bool {
+    id == "record" || id.starts_with("record-trigger-")
+}
+
 /// Returns true when `shortcuts` contains `id` with a non-empty desktop-assigned trigger.
 pub(crate) fn has_bound_trigger(shortcuts: &[BoundShortcut], id: &str) -> bool {
     shortcuts.iter().any(|shortcut| {
@@ -41,9 +47,21 @@ pub enum PortalBindingOutcome {
         shortcuts: Vec<BoundShortcut>,
     },
     /// The user explicitly declined/cancelled the portal approval dialog.
-    Declined { request_id: u64, message: String },
-    /// Session creation, subscription, or binding failed or timed out; live state was invalidated.
-    Failed { request_id: u64, message: String },
+    /// `session_closed` is true when the previously live portal session had to be closed
+    /// (for example to release a disabled shortcut), invalidating any peer binding that shared it.
+    Declined {
+        request_id: u64,
+        message: String,
+        session_closed: bool,
+    },
+    /// Session creation, subscription, or binding failed or timed out.
+    /// `session_closed` is true when the previously live portal session had to be closed
+    /// (for example to release a disabled shortcut), invalidating any peer binding that shared it.
+    Failed {
+        request_id: u64,
+        message: String,
+        session_closed: bool,
+    },
     /// The compositor updated the active session's shortcut triggers (`ShortcutsChanged`).
     Changed { shortcuts: Vec<BoundShortcut> },
     /// The compositor closed the active portal session; live state was invalidated.
@@ -235,6 +253,14 @@ impl NativeShortcuts {
             Backend::Portal(backend) => backend.take_outcomes(),
         }
     }
+
+    pub fn uses_portal(&self) -> bool {
+        match &self.backend {
+            Backend::HotKey(_) => false,
+            #[cfg(target_os = "linux")]
+            Backend::Portal(_) => true,
+        }
+    }
 }
 
 fn native_error(error: impl std::fmt::Display) -> ServiceError {
@@ -337,7 +363,7 @@ mod portal {
 
     use super::{
         BoundShortcut, PortalBindingOutcome, ReplaceOutcome, Shortcut, has_bound_trigger,
-        native_error, portal_trigger,
+        is_record_shortcut_id, native_error, portal_trigger,
     };
 
     pub(super) type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + 'a>>;
@@ -452,7 +478,7 @@ mod portal {
 
     fn description_for(id: &str) -> &'static str {
         match id {
-            "record" => "Start or stop Anarlog recording",
+            id if is_record_shortcut_id(id) => "Start or stop Anarlog recording",
             "dictation" => "Dictate with Anarlog",
             id if id.starts_with("dictation-trigger-") => "Dictate with Anarlog",
             "dictation-cancel" | "dictation-cancel-modified" => "Cancel Anarlog dictation",
@@ -890,6 +916,7 @@ mod portal {
         outcomes: &mpsc::UnboundedSender<PortalBindingOutcome>,
         request_id: u64,
         message: String,
+        session_closed: bool,
     ) {
         {
             let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
@@ -905,12 +932,19 @@ mod portal {
         let _ = outcomes.unbounded_send(PortalBindingOutcome::Failed {
             request_id,
             message,
+            session_closed,
         });
     }
 
+    fn is_dictation_shortcut_id(id: &str) -> bool {
+        id == "dictation" || id.starts_with("dictation-trigger-")
+    }
+
     fn shortcut_role(id: &str) -> &str {
-        if id.starts_with("dictation-trigger-") {
+        if is_dictation_shortcut_id(id) {
             "dictation-trigger"
+        } else if is_record_shortcut_id(id) {
+            "record-trigger"
         } else {
             id
         }
@@ -927,6 +961,32 @@ mod portal {
         active_bindings
             .iter()
             .any(|binding| !desired_roles.contains(shortcut_role(binding.id.as_ref())))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn close_active_if_removed<S: PortalSession>(
+        active_session: &mut Option<S>,
+        active_closed: &mut Option<BoxStream<'static, ()>>,
+        active_bindings: &mut Vec<PortalBinding>,
+        desired: &[PortalBinding],
+        down: &mut HashSet<Arc<str>>,
+        notify: &Arc<dyn Fn(Arc<str>, bool) + Send + Sync>,
+        state: &Arc<Mutex<PortalState>>,
+        close_timeout: Duration,
+    ) -> bool {
+        if !request_removes_active(active_bindings, desired) {
+            return false;
+        }
+        close_active_session(
+            active_session,
+            active_closed,
+            active_bindings,
+            down,
+            notify,
+            state,
+            close_timeout,
+        )
+        .await
     }
 
     async fn run_worker<C, F>(
@@ -1098,45 +1158,45 @@ mod portal {
                     WaitResult::Ready(Ok(stream)) => signals = Some(stream),
                     WaitResult::Ready(Err(error)) => {
                         tracing::warn!(%error, "Wayland global shortcuts signal subscription failed");
-                        if request_removes_active(&active_bindings, &req.desired) {
-                            close_active_session(
-                                &mut active_session,
-                                &mut active_closed,
-                                &mut active_bindings,
-                                &mut down,
-                                &notify,
-                                &state,
-                                timeouts.close,
-                            )
-                            .await;
-                        }
+                        let session_closed = close_active_if_removed(
+                            &mut active_session,
+                            &mut active_closed,
+                            &mut active_bindings,
+                            &req.desired,
+                            &mut down,
+                            &notify,
+                            &state,
+                            timeouts.close,
+                        )
+                        .await;
                         finish_failed(
                             &state,
                             &outcomes,
                             req.request_id,
                             format!("Could not listen for global shortcuts: {error}"),
+                            session_closed,
                         );
                         continue;
                     }
                     WaitResult::TimedOut => {
                         tracing::warn!("Wayland global shortcuts signal subscription timed out");
-                        if request_removes_active(&active_bindings, &req.desired) {
-                            close_active_session(
-                                &mut active_session,
-                                &mut active_closed,
-                                &mut active_bindings,
-                                &mut down,
-                                &notify,
-                                &state,
-                                timeouts.close,
-                            )
-                            .await;
-                        }
+                        let session_closed = close_active_if_removed(
+                            &mut active_session,
+                            &mut active_closed,
+                            &mut active_bindings,
+                            &req.desired,
+                            &mut down,
+                            &notify,
+                            &state,
+                            timeouts.close,
+                        )
+                        .await;
                         finish_failed(
                             &state,
                             &outcomes,
                             req.request_id,
                             "Timed out subscribing to desktop global shortcut events.".into(),
+                            session_closed,
                         );
                         continue;
                     }
@@ -1167,45 +1227,45 @@ mod portal {
                 WaitResult::Ready(Ok(session)) => session,
                 WaitResult::Ready(Err(error)) => {
                     tracing::warn!(%error, "Wayland global shortcuts session creation failed");
-                    if request_removes_active(&active_bindings, &req.desired) {
-                        close_active_session(
-                            &mut active_session,
-                            &mut active_closed,
-                            &mut active_bindings,
-                            &mut down,
-                            &notify,
-                            &state,
-                            timeouts.close,
-                        )
-                        .await;
-                    }
+                    let session_closed = close_active_if_removed(
+                        &mut active_session,
+                        &mut active_closed,
+                        &mut active_bindings,
+                        &req.desired,
+                        &mut down,
+                        &notify,
+                        &state,
+                        timeouts.close,
+                    )
+                    .await;
                     finish_failed(
                         &state,
                         &outcomes,
                         req.request_id,
                         format!("Could not create desktop shortcut session: {error}"),
+                        session_closed,
                     );
                     continue;
                 }
                 WaitResult::TimedOut => {
                     tracing::warn!("Wayland global shortcuts session creation timed out");
-                    if request_removes_active(&active_bindings, &req.desired) {
-                        close_active_session(
-                            &mut active_session,
-                            &mut active_closed,
-                            &mut active_bindings,
-                            &mut down,
-                            &notify,
-                            &state,
-                            timeouts.close,
-                        )
-                        .await;
-                    }
+                    let session_closed = close_active_if_removed(
+                        &mut active_session,
+                        &mut active_closed,
+                        &mut active_bindings,
+                        &req.desired,
+                        &mut down,
+                        &notify,
+                        &state,
+                        timeouts.close,
+                    )
+                    .await;
                     finish_failed(
                         &state,
                         &outcomes,
                         req.request_id,
                         "Timed out creating a desktop global shortcut session.".into(),
+                        session_closed,
                     );
                     continue;
                 }
@@ -1236,46 +1296,46 @@ mod portal {
                 WaitResult::Ready(Err(error)) => {
                     tracing::warn!(%error, "Could not watch Wayland global shortcuts session close");
                     close_bounded(new_session, timeouts.close).await;
-                    if request_removes_active(&active_bindings, &req.desired) {
-                        close_active_session(
-                            &mut active_session,
-                            &mut active_closed,
-                            &mut active_bindings,
-                            &mut down,
-                            &notify,
-                            &state,
-                            timeouts.close,
-                        )
-                        .await;
-                    }
+                    let session_closed = close_active_if_removed(
+                        &mut active_session,
+                        &mut active_closed,
+                        &mut active_bindings,
+                        &req.desired,
+                        &mut down,
+                        &notify,
+                        &state,
+                        timeouts.close,
+                    )
+                    .await;
                     finish_failed(
                         &state,
                         &outcomes,
                         req.request_id,
                         format!("Could not watch desktop shortcut session: {error}"),
+                        session_closed,
                     );
                     continue;
                 }
                 WaitResult::TimedOut => {
                     tracing::warn!("Timed out watching Wayland global shortcuts session close");
                     close_bounded(new_session, timeouts.close).await;
-                    if request_removes_active(&active_bindings, &req.desired) {
-                        close_active_session(
-                            &mut active_session,
-                            &mut active_closed,
-                            &mut active_bindings,
-                            &mut down,
-                            &notify,
-                            &state,
-                            timeouts.close,
-                        )
-                        .await;
-                    }
+                    let session_closed = close_active_if_removed(
+                        &mut active_session,
+                        &mut active_closed,
+                        &mut active_bindings,
+                        &req.desired,
+                        &mut down,
+                        &notify,
+                        &state,
+                        timeouts.close,
+                    )
+                    .await;
                     finish_failed(
                         &state,
                         &outcomes,
                         req.request_id,
                         "Timed out subscribing to desktop shortcut session closure.".into(),
+                        session_closed,
                     );
                     continue;
                 }
@@ -1310,42 +1370,70 @@ mod portal {
 
             match bind_outcome {
                 WaitResult::Ready(Ok(confirmed)) => {
-                    let record_requested = req
+                    let requested_record_id = req
                         .desired
                         .iter()
-                        .any(|binding| binding.id.as_ref() == "record");
-                    let old_had_live_record = active_session.is_some()
-                        && state
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .live
-                            .as_ref()
-                            .is_some_and(|live| has_bound_trigger(&live.confirmed, "record"));
-                    if record_requested
-                        && old_had_live_record
-                        && !has_bound_trigger(&confirmed, "record")
-                    {
+                        .find(|binding| is_record_shortcut_id(&binding.id))
+                        .map(|binding| binding.id.as_ref());
+                    let requested_dictation_id = req
+                        .desired
+                        .iter()
+                        .find(|binding| is_dictation_shortcut_id(&binding.id))
+                        .map(|binding| binding.id.as_ref());
+                    let (dropped_record, dropped_dictation) = if active_session.is_some() {
+                        let guard = state.lock().unwrap_or_else(|e| e.into_inner());
+                        let live_confirmed =
+                            guard.live.as_ref().map(|live| live.confirmed.as_slice());
+                        let dropped = |requested: Option<&str>| {
+                            requested.is_some_and(|id| {
+                                live_confirmed.is_some_and(|live| has_bound_trigger(live, id))
+                                    && !has_bound_trigger(&confirmed, id)
+                            })
+                        };
+                        (
+                            dropped(requested_record_id),
+                            dropped(requested_dictation_id),
+                        )
+                    } else {
+                        (false, false)
+                    };
+                    if dropped_record || dropped_dictation {
+                        let (kind, message) = match (dropped_record, dropped_dictation) {
+                            (true, true) => (
+                                "record and dictation",
+                                "Your desktop did not keep your active global shortcuts bound. Retry setup and approve all shortcuts in the system prompt.",
+                            ),
+                            (true, false) => (
+                                "record",
+                                "Your desktop did not keep the meeting recording shortcut active. Retry setup and approve all shortcuts in the system prompt.",
+                            ),
+                            (false, true) => (
+                                "dictation",
+                                "Your desktop did not keep the dictation shortcut active. Retry setup and approve all shortcuts in the system prompt.",
+                            ),
+                            (false, false) => unreachable!(),
+                        };
                         tracing::warn!(
-                            "Wayland global shortcuts replacement omitted active `record` binding"
+                            "Wayland global shortcuts replacement omitted active `{kind}` binding"
                         );
                         close_bounded(new_session, timeouts.close).await;
-                        if request_removes_active(&active_bindings, &req.desired) {
-                            close_active_session(
-                                &mut active_session,
-                                &mut active_closed,
-                                &mut active_bindings,
-                                &mut down,
-                                &notify,
-                                &state,
-                                timeouts.close,
-                            )
-                            .await;
-                        }
+                        let session_closed = close_active_if_removed(
+                            &mut active_session,
+                            &mut active_closed,
+                            &mut active_bindings,
+                            &req.desired,
+                            &mut down,
+                            &notify,
+                            &state,
+                            timeouts.close,
+                        )
+                        .await;
                         finish_failed(
                             &state,
                             &outcomes,
                             req.request_id,
-                            "Your desktop did not keep the meeting recording shortcut active. Retry setup and approve all shortcuts in the system prompt.".into(),
+                            message.into(),
+                            session_closed,
                         );
                         continue;
                     }
@@ -1379,18 +1467,17 @@ mod portal {
                 WaitResult::Ready(Err(BindError::Declined(message))) => {
                     tracing::info!("Wayland global shortcuts prompt was declined");
                     close_bounded(new_session, timeouts.close).await;
-                    if request_removes_active(&active_bindings, &req.desired) {
-                        close_active_session(
-                            &mut active_session,
-                            &mut active_closed,
-                            &mut active_bindings,
-                            &mut down,
-                            &notify,
-                            &state,
-                            timeouts.close,
-                        )
-                        .await;
-                    }
+                    let session_closed = close_active_if_removed(
+                        &mut active_session,
+                        &mut active_closed,
+                        &mut active_bindings,
+                        &req.desired,
+                        &mut down,
+                        &notify,
+                        &state,
+                        timeouts.close,
+                    )
+                    .await;
                     {
                         let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
                         if guard
@@ -1408,47 +1495,47 @@ mod portal {
                     let _ = outcomes.unbounded_send(PortalBindingOutcome::Declined {
                         request_id: req.request_id,
                         message,
+                        session_closed,
                     });
                 }
                 WaitResult::Ready(Err(BindError::Failed(message))) => {
                     tracing::warn!(%message, "Wayland global shortcuts bind failed");
                     close_bounded(new_session, timeouts.close).await;
-                    if request_removes_active(&active_bindings, &req.desired) {
-                        close_active_session(
-                            &mut active_session,
-                            &mut active_closed,
-                            &mut active_bindings,
-                            &mut down,
-                            &notify,
-                            &state,
-                            timeouts.close,
-                        )
-                        .await;
-                    }
-                    finish_failed(&state, &outcomes, req.request_id, message);
+                    let session_closed = close_active_if_removed(
+                        &mut active_session,
+                        &mut active_closed,
+                        &mut active_bindings,
+                        &req.desired,
+                        &mut down,
+                        &notify,
+                        &state,
+                        timeouts.close,
+                    )
+                    .await;
+                    finish_failed(&state, &outcomes, req.request_id, message, session_closed);
                 }
                 WaitResult::TimedOut => {
                     tracing::warn!(
                         "Wayland global shortcuts bind timed out waiting for desktop approval"
                     );
                     close_bounded(new_session, timeouts.close).await;
-                    if request_removes_active(&active_bindings, &req.desired) {
-                        close_active_session(
-                            &mut active_session,
-                            &mut active_closed,
-                            &mut active_bindings,
-                            &mut down,
-                            &notify,
-                            &state,
-                            timeouts.close,
-                        )
-                        .await;
-                    }
+                    let session_closed = close_active_if_removed(
+                        &mut active_session,
+                        &mut active_closed,
+                        &mut active_bindings,
+                        &req.desired,
+                        &mut down,
+                        &notify,
+                        &state,
+                        timeouts.close,
+                    )
+                    .await;
                     finish_failed(
                         &state,
                         &outcomes,
                         req.request_id,
                         "Shortcut setup timed out. Retry setup and approve your desktop's shortcut prompt.".into(),
+                        session_closed,
                     );
                 }
                 WaitResult::Superseded(next) => {
@@ -2197,7 +2284,11 @@ mod tests {
             .unwrap();
         assert!(matches!(
             recv_outcome(&mut outcomes),
-            PortalBindingOutcome::Declined { request_id, .. } if request_id == r2
+            PortalBindingOutcome::Declined {
+                request_id,
+                session_closed: false,
+                ..
+            } if request_id == r2
         ));
         assert!(matches!(
             backend.replace(&with_dictation, false).unwrap(),
@@ -2396,7 +2487,11 @@ mod tests {
         };
         assert!(matches!(
             recv_outcome(&mut outcomes),
-            PortalBindingOutcome::Declined { request_id, .. } if request_id == r2
+            PortalBindingOutcome::Declined {
+                request_id,
+                session_closed: true,
+                ..
+            } if request_id == r2
         ));
         {
             let closed = harness.closed_sessions.lock().unwrap();
@@ -2433,7 +2528,11 @@ mod tests {
         };
         assert!(matches!(
             recv_outcome(&mut outcomes),
-            PortalBindingOutcome::Failed { request_id, .. } if request_id == r4
+            PortalBindingOutcome::Failed {
+                request_id,
+                session_closed: true,
+                ..
+            } if request_id == r4
         ));
         let closed = harness.closed_sessions.lock().unwrap();
         assert!(
@@ -2503,7 +2602,11 @@ mod tests {
         };
         assert!(matches!(
             recv_outcome(&mut outcomes),
-            PortalBindingOutcome::Declined { request_id, .. } if request_id == r2
+            PortalBindingOutcome::Declined {
+                request_id,
+                session_closed: false,
+                ..
+            } if request_id == r2
         ));
         {
             let closed = harness.closed_sessions.lock().unwrap();
@@ -2652,6 +2755,275 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    #[test]
+    fn wayland_portal_keeps_working_dictation_session_when_replacement_omits_dictation() {
+        let delivered = Arc::new(Mutex::new(Vec::<(Arc<str>, bool)>::new()));
+        let sink = delivered.clone();
+        let (mut backend, mut outcomes, harness) =
+            test_portal(fast_timeouts(), move |id, pressed| {
+                sink.lock().unwrap().push((id, pressed));
+            });
+
+        let dictation_shortcut = Shortcut {
+            id: "dictation-trigger-CTRL-ALT-space".into(),
+            accelerator: "Control+Alt+Space".into(),
+            active_during_capture_only: false,
+        };
+        let cancel_shortcut = Shortcut {
+            id: "dictation-cancel".into(),
+            accelerator: "Control+Alt+Escape".into(),
+            active_during_capture_only: false,
+        };
+        let record_shortcut = Shortcut {
+            id: "record-trigger-CTRL-ALT-R".into(),
+            accelerator: "Control+Alt+KeyR".into(),
+            active_during_capture_only: false,
+        };
+        let dictation_only = vec![dictation_shortcut.clone(), cancel_shortcut.clone()];
+        let with_record = vec![
+            record_shortcut.clone(),
+            dictation_shortcut.clone(),
+            cancel_shortcut,
+        ];
+
+        // Session 1 binds dictation + cancel.
+        let ReplaceOutcome::Pending { request_id: r1 } =
+            backend.replace(&dictation_only, false).unwrap()
+        else {
+            panic!("expected pending");
+        };
+        assert!(matches!(
+            recv_outcome(&mut outcomes),
+            PortalBindingOutcome::Bound { request_id, .. } if request_id == r1
+        ));
+
+        // Session 2 adds recording, but portal responds with only recording (omitting the
+        // unchanged dictation trigger): must reject, keep session 1 open, and report Failed.
+        harness
+            .bind_actions
+            .lock()
+            .unwrap()
+            .push_back(Box::new(|_, _| {
+                Box::pin(async {
+                    Ok(vec![BoundShortcut {
+                        id: "record-trigger-CTRL-ALT-R".into(),
+                        trigger_description: "Ctrl+Alt+R".into(),
+                    }])
+                })
+            }));
+        let ReplaceOutcome::Pending { request_id: r2 } =
+            backend.replace(&with_record, false).unwrap()
+        else {
+            panic!("expected pending");
+        };
+        assert!(matches!(
+            recv_outcome(&mut outcomes),
+            PortalBindingOutcome::Failed {
+                request_id,
+                session_closed: false,
+                ..
+            } if request_id == r2
+        ));
+        {
+            let closed = harness.closed_sessions.lock().unwrap();
+            assert!(
+                closed.contains(&"/org/freedesktop/portal/desktop/session/test/2".to_owned()),
+                "incomplete replacement session must be closed: {closed:?}"
+            );
+            assert!(
+                !closed.contains(&"/org/freedesktop/portal/desktop/session/test/1".to_owned()),
+                "working dictation session must remain open: {closed:?}"
+            );
+        }
+
+        // Dictation on session 1 is still active and delivers events.
+        harness
+            .signal_tx
+            .unbounded_send(PortalSignal::Activated {
+                session_path: "/org/freedesktop/portal/desktop/session/test/1".into(),
+                shortcut_id: "dictation-trigger-CTRL-ALT-space".into(),
+            })
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while delivered.lock().unwrap().is_empty() {
+            assert!(
+                Instant::now() < deadline,
+                "dictation event was not delivered on preserved session 1"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(
+            delivered.lock().unwrap()[0],
+            ("dictation-trigger-CTRL-ALT-space".into(), true)
+        );
+
+        // A complete replacement confirming both triggers activates and retires session 1.
+        let ReplaceOutcome::Pending { request_id: r3 } =
+            backend.replace(&with_record, false).unwrap()
+        else {
+            panic!("expected pending");
+        };
+        assert!(matches!(
+            recv_outcome(&mut outcomes),
+            PortalBindingOutcome::Bound { request_id, .. } if request_id == r3
+        ));
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !harness
+            .closed_sessions
+            .lock()
+            .unwrap()
+            .contains(&"/org/freedesktop/portal/desktop/session/test/1".to_owned())
+        {
+            assert!(
+                Instant::now() < deadline,
+                "old session 1 was not retired after complete replacement"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        // Explicitly removing dictation must succeed without requiring the removed dictation ID.
+        let ReplaceOutcome::Pending { request_id: r4 } =
+            backend.replace(&[record_shortcut], false).unwrap()
+        else {
+            panic!("expected pending");
+        };
+        assert!(matches!(
+            recv_outcome(&mut outcomes),
+            PortalBindingOutcome::Bound { request_id, .. } if request_id == r4
+        ));
+    }
+
+    #[test]
+    fn wayland_portal_preserves_dictation_on_recording_rebind_decline_and_closes_on_clear() {
+        let delivered = Arc::new(Mutex::new(Vec::<(Arc<str>, bool)>::new()));
+        let sink = delivered.clone();
+        let (mut backend, mut outcomes, harness) =
+            test_portal(fast_timeouts(), move |id, pressed| {
+                sink.lock().unwrap().push((id, pressed));
+            });
+
+        let dictation_shortcut = Shortcut {
+            id: "dictation-trigger-CTRL-ALT-space".into(),
+            accelerator: "Control+Alt+Space".into(),
+            active_during_capture_only: false,
+        };
+        let cancel_shortcut = Shortcut {
+            id: "dictation-cancel".into(),
+            accelerator: "Control+Alt+Escape".into(),
+            active_during_capture_only: false,
+        };
+        let initial = vec![
+            Shortcut {
+                id: "record-trigger-CTRL-ALT-R".into(),
+                accelerator: "Control+Alt+KeyR".into(),
+                active_during_capture_only: false,
+            },
+            dictation_shortcut.clone(),
+            cancel_shortcut.clone(),
+        ];
+        let rebound_record = vec![
+            Shortcut {
+                id: "record-trigger-CTRL-ALT-M".into(),
+                accelerator: "Control+Alt+KeyM".into(),
+                active_during_capture_only: false,
+            },
+            dictation_shortcut.clone(),
+            cancel_shortcut.clone(),
+        ];
+        let dictation_only = vec![dictation_shortcut, cancel_shortcut];
+
+        // Session 1 binds recording + dictation + cancel.
+        let ReplaceOutcome::Pending { request_id: r1 } = backend.replace(&initial, false).unwrap()
+        else {
+            panic!("expected pending");
+        };
+        assert!(matches!(
+            recv_outcome(&mut outcomes),
+            PortalBindingOutcome::Bound { request_id, .. } if request_id == r1
+        ));
+
+        // Declining a recording trigger rebind must preserve session 1 so dictation stays live.
+        harness
+            .bind_actions
+            .lock()
+            .unwrap()
+            .push_back(Box::new(|_, _| {
+                Box::pin(async { Err(BindError::Declined("user declined".into())) })
+            }));
+        let ReplaceOutcome::Pending { request_id: r2 } =
+            backend.replace(&rebound_record, false).unwrap()
+        else {
+            panic!("expected pending");
+        };
+        assert!(matches!(
+            recv_outcome(&mut outcomes),
+            PortalBindingOutcome::Declined {
+                request_id,
+                session_closed: false,
+                ..
+            } if request_id == r2
+        ));
+        {
+            let closed = harness.closed_sessions.lock().unwrap();
+            assert!(
+                !closed.contains(&"/org/freedesktop/portal/desktop/session/test/1".to_owned()),
+                "rebind decline must keep session 1 alive for dictation: {closed:?}"
+            );
+            assert!(
+                closed.contains(&"/org/freedesktop/portal/desktop/session/test/2".to_owned()),
+                "declined replacement session must be closed: {closed:?}"
+            );
+        }
+
+        harness
+            .signal_tx
+            .unbounded_send(PortalSignal::Activated {
+                session_path: "/org/freedesktop/portal/desktop/session/test/1".into(),
+                shortcut_id: "dictation-trigger-CTRL-ALT-space".into(),
+            })
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while delivered.lock().unwrap().is_empty() {
+            assert!(
+                Instant::now() < deadline,
+                "dictation stopped delivering after declined recording rebind"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(
+            delivered.lock().unwrap()[0],
+            ("dictation-trigger-CTRL-ALT-space".into(), true)
+        );
+
+        // Clearing recording and declining the dictation-only replacement must close session 1
+        // to release the cleared recording key and signal `session_closed: true` to controllers.
+        harness
+            .bind_actions
+            .lock()
+            .unwrap()
+            .push_back(Box::new(|_, _| {
+                Box::pin(async { Err(BindError::Declined("user declined".into())) })
+            }));
+        let ReplaceOutcome::Pending { request_id: r3 } =
+            backend.replace(&dictation_only, false).unwrap()
+        else {
+            panic!("expected pending");
+        };
+        assert!(matches!(
+            recv_outcome(&mut outcomes),
+            PortalBindingOutcome::Declined {
+                request_id,
+                session_closed: true,
+                ..
+            } if request_id == r3
+        ));
+        let closed = harness.closed_sessions.lock().unwrap();
+        assert!(
+            closed.contains(&"/org/freedesktop/portal/desktop/session/test/1".to_owned()),
+            "clearing recording on decline must close session 1 to release the key: {closed:?}"
+        );
     }
 
     #[cfg(target_os = "linux")]

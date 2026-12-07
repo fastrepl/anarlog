@@ -218,6 +218,29 @@ gh workflow run desktop_publish.yaml \
 Watch that workflow to completion. It must verify the dry-run run identity,
 artifact hashes, updater signatures, Windows Authenticode signature, main ancestry,
 and the immutable tag before publishing to CrabNebula (`fastrepl/anarlog`).
+Its `github-release` job then runs `desktop_github_release.yaml`: it downloads
+the published installers from CrabNebula, verifies each against the dry run's
+provenance (size, SHA-256, and updater signature; DMGs have no updater signature),
+and creates or updates the `desktop_v<version>` GitHub Release with the
+installers under their legacy `anarlog-<os>-<arch>` names plus `.sha256`
+sidecars. It marks the release Latest only when it is the highest stable
+`desktop_v` release. Do not create or edit the GitHub Release by hand.
+
+If that job fails, or a published version is missing its GitHub Release assets,
+dispatch the same workflow from `main` with the version's publish inputs,
+including its `include_linux` and `include_windows` values. It changes only the
+GitHub Release and needs the dry run's provenance artifact, which
+`desktop_cd.yaml` keeps for 30 days:
+
+```bash
+gh workflow run desktop_github_release.yaml \
+  --ref main \
+  -f version=<version> \
+  -f candidate_sha=<40-character-main-sha> \
+  -f dry_run_id=<dry-run-id> \
+  -f include_linux=<publish-include-linux> \
+  -f include_windows=<publish-include-windows>
+```
 
 As soon as CrabNebula publication succeeds, complete the publication
 steps in [Release Docs](../../release-docs/SKILL.md). A successful desktop
@@ -225,5 +248,43 @@ publish job alone does not complete the release.
 
 While the 1.4.36 Vercel bridge gate (`GPUI_BRIDGE_VERSION` in `apps/web/vercel-build-config.ts`)
 controls cutover, `desktop_publish.yaml` intentionally leaves `fastrepl/hyprnote2` untouched
-and does not publish `makeLatest: true` GitHub Releases, APT/AUR bumps, or Microsoft Store
-submissions automatically. Track any separate store or Linux package publication work explicitly.
+and does not publish Microsoft Store submissions automatically. Track any separate store
+publication work explicitly.
+
+After the stable GitHub Release `desktop_v<version>` is published, submit the same signed
+Windows installer to the Microsoft Store. The workflow reads the release from CrabNebula
+`fastrepl/anarlog` and checks its Authenticode signature before submitting:
+
+```bash
+gh workflow run desktop_store_publish.yaml \
+  --ref main \
+  -f version=<version> \
+  -f candidate_sha=<40-character-main-sha> \
+  -f submit_to_stores=true
+```
+
+Certification is asynchronous; check it with `desktop_store_status.yaml` and the submission ID
+from the run log.
+
+## Publish Linux Packages
+
+APT (`https://anarlog.so/apt`) and the in-repo Arch PKGBUILD (`packaging/aur/anarlog-bin`)
+serve the `.deb` assets of the GitHub Release `desktop_v<version>`. After publication, once
+that release carries `anarlog-linux-x86_64.deb`, `anarlog-linux-aarch64.deb`, and their
+`.sha256` sidecars, dispatch:
+
+```bash
+gh workflow run desktop_linux_packages.yaml --ref main -f version=<version>
+```
+
+The workflow refuses versions before 2.0.0 or older than the version APT already serves, and
+fails when any of those assets is missing or does not match its sidecar. It
+refreshes the PKGBUILD and `.SRCINFO`, regenerates and signs the APT metadata with the key
+published in `apps/web/public/apt/anarlog-archive-keyring.asc`, verifies both signatures, and
+opens a `chore/linux-packages-<version>` pull request. It never merges: review and merge that
+pull request through the merge queue, which deploys `apps/web` through `web_ci.yaml`. After that
+deployment succeeds, verify the live repository from an up-to-date `main` checkout:
+
+```bash
+node scripts/verify-apt-repository.mjs --version <version>
+```

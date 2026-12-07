@@ -89,6 +89,7 @@ fn page_route(page: Page) -> Route {
         "contacts" => Route::Contacts,
         "templates" => Route::Templates,
         "automations" => Route::Automations,
+        "changelog" => Route::Changelog,
         id => Route::Settings(id.into()),
     }
 }
@@ -348,10 +349,14 @@ mod tests {
             ["All Notes", "Shared roadmap"]
         );
         let settings = rows(&library(), &[], "settings");
-        assert_eq!(settings.iter().filter(|row| row.selectable()).count(), 20);
+        assert_eq!(settings.iter().filter(|row| row.selectable()).count(), 21);
         assert_eq!(
             settings[1].destination(),
             Some((Route::Settings("app".into()), true))
+        );
+        assert_eq!(
+            rows(&library(), &[], "release notes")[1].destination(),
+            Some((Route::Changelog, true))
         );
         assert!(rows(&library(), &recent, "nothing like this").is_empty());
     }

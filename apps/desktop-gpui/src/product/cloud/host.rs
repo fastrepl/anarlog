@@ -12,6 +12,7 @@ use reqwest::Url;
 use zeroize::Zeroizing;
 
 use super::{CloudHost, transport::failure};
+use crate::editor::holds::EditorRevisions;
 
 /// The card the main window shows while a page continues in the browser (shipping's
 /// `InstructionType`).
@@ -33,6 +34,7 @@ pub enum HostCommand {
 /// Keep the receiver in the application, not in a transient settings pane.
 pub struct NativeHost {
     sender: mpsc::Sender<HostCommand>,
+    editor_revisions: EditorRevisions,
 }
 
 impl NativeHost {
@@ -41,7 +43,8 @@ impl NativeHost {
         flush: impl Fn(SessionId, &mut gpui::App) -> BoxFuture<'static, Result<()>> + 'static,
         hand_off: impl Fn(Url, Handoff, &mut gpui::App) + 'static,
     ) -> Arc<Self> {
-        let (host, mut commands) = Self::channel();
+        let editor_revisions = cx.default_global::<EditorRevisions>().clone();
+        let (host, mut commands) = Self::channel_with_revisions(editor_revisions);
         cx.spawn(async move |cx| {
             while let Some(command) = commands.next().await {
                 match command {
@@ -62,8 +65,11 @@ impl NativeHost {
                         let _ = reply.send(Ok(()));
                     }
                     HostCommand::Flush(session, reply) => {
-                        let result = cx.update(|cx| flush(session, cx)).await;
-                        let _ = reply.send(result);
+                        let flush = cx.update(|cx| flush(session, cx));
+                        cx.spawn(async move |_| {
+                            let _ = reply.send(flush.await);
+                        })
+                        .detach();
                     }
                 }
             }
@@ -73,8 +79,20 @@ impl NativeHost {
     }
 
     pub fn channel() -> (Arc<Self>, mpsc::Receiver<HostCommand>) {
+        Self::channel_with_revisions(EditorRevisions::default())
+    }
+
+    fn channel_with_revisions(
+        editor_revisions: EditorRevisions,
+    ) -> (Arc<Self>, mpsc::Receiver<HostCommand>) {
         let (sender, receiver) = mpsc::channel(8);
-        (Arc::new(Self { sender }), receiver)
+        (
+            Arc::new(Self {
+                sender,
+                editor_revisions,
+            }),
+            receiver,
+        )
     }
 
     fn request(
@@ -108,6 +126,10 @@ impl CloudHost for NativeHost {
 
     fn flush_editor(&self, session: SessionId) -> BoxFuture<'static, Result<()>> {
         self.request(move |reply| HostCommand::Flush(session, reply))
+    }
+
+    fn editor_edit_epoch(&self, session: &SessionId) -> u64 {
+        self.editor_revisions.current(session)
     }
 
     fn export_recovery(&self, code: Zeroizing<String>) -> BoxFuture<'static, Result<()>> {

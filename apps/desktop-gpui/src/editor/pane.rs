@@ -9,7 +9,8 @@ use std::{
 };
 
 use desktop_runtime::{
-    AttachmentId, CancellationToken, DocumentId, DocumentSnapshot, HumanId, ServiceError, SessionId,
+    AttachmentId, CancellationToken, DocumentId, DocumentSnapshot, DocumentWatchEvent, HumanId,
+    ServiceError, SessionId,
 };
 use futures::{StreamExt, channel::oneshot};
 use gpui::{
@@ -28,13 +29,14 @@ use super::{
         Document, EditResult, MAX_IMAGE_WIDTH, MIN_IMAGE_WIDTH, image_accessible_label, image_width,
     },
     find::FindOptions,
-    holds::NoteHolds,
+    holds::{EditorRevisions, NoteHolds},
     menu::{
         BlockCommand, EditorRequest, MentionCandidate, MentionMenu, MentionResults, MentionTarget,
         SlashMenu,
     },
     model::{EditorModel, Selection},
-    persistence::{Flush, SaveEvent, SaveJournal},
+    persistence::{ApplyMergeOutcome, Flush, JournalStatus, RebaseOutcome, SaveEvent, SaveJournal},
+    sequence::Measured,
     surface::{self, BlockStyle, ProjectedBlock, RowPlace, VisibleLayout},
 };
 use crate::{
@@ -48,29 +50,196 @@ use crate::{
     },
 };
 
+const REMOTELY_DELETED_MESSAGE: &str =
+    "This document was removed remotely; local content retained.";
+const EXTERNAL_AVAILABLE_MESSAGE: &str = "A remote revision is available. Your draft and composition are retained; resolve before saving.";
+const WATCH_STOPPED_PREFIX: &str = "Document watch stopped:";
+const SYNC_PROJECTION_MAX_UNITS: usize = 4_096;
+const ACTIVE_SYNC_PROJECTION_MAX_UNITS: usize = 32_768;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EditorBackend {
     LocalJournal,
     External,
 }
 
+/// Independent owners that can hold an [`EditorPane`] read-only.
+///
+/// Each owner acquires and releases only its own reason so overlapping lifecycles
+/// (writer pause, window close, summary generation, brief streaming, shared read-only,
+/// and remote deletion) never clobber one another.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum EditorReadOnlyReason {
+    /// App-wide writer pause (`pause_writers`, update, storage move, or quit drain).
+    WritersPaused = 1 << 0,
+    /// Standalone note window is flushing before closing.
+    WindowClosing = 1 << 1,
+    /// Summary generation or summary pause holds a summary editor read-only.
+    SummaryGenerating = 1 << 2,
+    /// Pre-meeting brief is streaming into the memo editor.
+    BriefGenerating = 1 << 3,
+    /// Shared-note / external backend read-only state (viewer permission or conflict).
+    SharedReadOnly = 1 << 4,
+    /// Document was deleted remotely; local content is retained read-only.
+    RemotelyDeleted = 1 << 5,
+    /// Legacy/external caller toggling read-only via `set_read_only(bool)`.
+    ExternalReadOnly = 1 << 6,
+}
+
+impl EditorReadOnlyReason {
+    pub const ALL: [Self; 7] = [
+        Self::WritersPaused,
+        Self::WindowClosing,
+        Self::SummaryGenerating,
+        Self::BriefGenerating,
+        Self::SharedReadOnly,
+        Self::RemotelyDeleted,
+        Self::ExternalReadOnly,
+    ];
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EditorReadOnlyLocks(u8);
+
+impl EditorReadOnlyLocks {
+    pub const fn empty() -> Self {
+        Self(0)
+    }
+
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    pub const fn contains(self, reason: EditorReadOnlyReason) -> bool {
+        (self.0 & (reason as u8)) != 0
+    }
+
+    pub fn insert(&mut self, reason: EditorReadOnlyReason) -> bool {
+        let bit = reason as u8;
+        let changed = (self.0 & bit) == 0;
+        self.0 |= bit;
+        changed
+    }
+
+    pub fn remove(&mut self, reason: EditorReadOnlyReason) -> bool {
+        let bit = reason as u8;
+        let changed = (self.0 & bit) != 0;
+        self.0 &= !bit;
+        changed
+    }
+
+    pub fn set(&mut self, reason: EditorReadOnlyReason, locked: bool) -> bool {
+        if locked {
+            self.insert(reason)
+        } else {
+            self.remove(reason)
+        }
+    }
+
+    pub const fn has_any_except(self, reason: EditorReadOnlyReason) -> bool {
+        (self.0 & !(reason as u8)) != 0
+    }
+
+    pub fn reasons(self) -> impl Iterator<Item = EditorReadOnlyReason> {
+        EditorReadOnlyReason::ALL
+            .into_iter()
+            .filter(move |&reason| self.contains(reason))
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum PendingWatchUpdate {
+    Revision(DocumentSnapshot),
+    Deleted { observed_seq: Option<u64> },
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct ExternalRevision {
+    pub(super) generation: u64,
+    pub(super) snapshot: DocumentSnapshot,
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum ConflictRemote {
+    Loading,
+    LoadFailed,
+    Ready(ExternalRevision),
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum SyncState {
+    Clean,
+    ExternalUpdateDeferred(ExternalRevision),
+    Dirty {
+        external: Option<ExternalRevision>,
+    },
+    SaveError {
+        external: Option<ExternalRevision>,
+    },
+    SaveConflict {
+        generation: u64,
+        remote: ConflictRemote,
+    },
+    RemotelyDeleted {
+        dirty: bool,
+        observed_seq: Option<u64>,
+    },
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum DocumentLifecycle {
+    Loading {
+        pending_watch: Option<PendingWatchUpdate>,
+        watch_error: Option<String>,
+    },
+    LoadFailed,
+    Loaded(SyncState),
+}
+
+#[derive(Default)]
+struct AttachmentImportState {
+    importing_epoch: Option<u64>,
+    pending_insert: Option<(u64, Vec<super::AttachmentPreview>)>,
+}
+
+impl AttachmentImportState {
+    fn clear(&mut self) {
+        self.importing_epoch = None;
+        self.pending_insert = None;
+    }
+}
+
+struct DropImportContext {
+    epoch: u64,
+    document_id: DocumentId,
+    revision: u64,
+    source: Arc<str>,
+    target: Option<DropTarget>,
+}
+
 pub struct EditorPane {
     pub context: LaneContext,
     pub init: EditorInit,
     backend: EditorBackend,
+    /// True for summary editors whose content feeds managed share publications; false for memo
+    /// and external editors so memo typing cannot invalidate summary share flushes.
+    pub(super) tracks_share_revisions: bool,
     external_emitted_revision: u64,
+    pub(super) pending_composition_publish: bool,
     pub(super) model: Option<EditorModel>,
+    /// Preserves the pre-preview model (including its undo/redo stacks) while an uncommitted
+    /// streaming pre-meeting brief preview is displayed.
+    pub(super) brief_preview_base_model: Option<EditorModel>,
     pub(super) focus: FocusHandle,
     pub(super) caret: Entity<Caret>,
     pub(super) journal: Option<SaveJournal>,
-    dirty: bool,
-    /// Shipping autosaves silently; the retry control only appears after a failed save.
-    save_failed: bool,
+    pub(super) lifecycle: DocumentLifecycle,
     pub(super) message: String,
-    list: ListState,
+    pub(super) list: ListState,
     list_count: usize,
-    projection: HashMap<u64, Arc<ProjectedBlock>>,
-    projecting: HashSet<u64>,
+    pub(super) projection: HashMap<u64, Arc<ProjectedBlock>>,
+    pub(super) projecting: HashSet<u64>,
     pub(super) layouts: HashMap<u64, VisibleLayout>,
     pub(super) slash: Option<SlashMenu>,
     pub(super) slash_dismissed: Option<usize>,
@@ -83,10 +252,11 @@ pub struct EditorPane {
     external_mention_provider: bool,
     mention_cancel: Option<CancellationToken>,
     focused: bool,
-    /// Whether edits are refused: while `locked` or while a deletion holds the note.
+    /// Derived read-only flag: true whenever any lock reason is active, the document was
+    /// remotely deleted, or a deletion holds the note.
     pub(super) read_only: bool,
-    /// Set by `set_read_only`, for a quit, a closing window or a brief being written.
-    locked: bool,
+    /// Independent read-only lock owners currently holding this editor.
+    read_only_locks: EditorReadOnlyLocks,
     dragging: bool,
     drag_mode: EditorDragMode,
     drag_position: Option<Point<Pixels>>,
@@ -96,11 +266,13 @@ pub struct EditorPane {
     pub(super) viewport: Option<gpui::Bounds<Pixels>>,
     pending_reveal: Option<usize>,
     clipboard_generation: u64,
-    external_generation: u64,
-    external: Option<DocumentSnapshot>,
+    pub(super) external_generation: u64,
+    in_flight_external_reload: Option<ExternalRevision>,
     watch_cancel: CancellationToken,
     pub(super) link_input: Option<LinkEditor>,
     attachment_service: Option<super::AttachmentService>,
+    pub(super) attachment_epoch: u64,
+    attachment_cancel: CancellationToken,
     /// Rendered after the last block, inside the same scroll (shipping's memo extras).
     footer: Option<gpui::AnyView>,
     attachment_previews: HashMap<String, CachedAttachmentPreview>,
@@ -110,8 +282,9 @@ pub struct EditorPane {
     rendered_attachment_backup_controls: Rc<RefCell<HashSet<u64>>>,
     pending_attachment_backup_focus: Option<PendingAttachmentBackupFocus>,
     device_cloud_sync_enabled: Option<bool>,
-    pending_attachment: Option<super::AttachmentPreview>,
-    attachment_importing: bool,
+    attachment_import: AttachmentImportState,
+    #[cfg(test)]
+    attachment_tasks_pending: usize,
     pub(super) find: Option<Found>,
     /// A find match to scroll to the viewport's center once laid out (shipping's
     /// `scrollIntoView({ block: "center" })`).
@@ -185,6 +358,7 @@ impl Render for AttachmentTooltip {
         div()
             .px_2()
             .py_1()
+            .rounded(crate::ui::theme::radius::MD)
             .border_1()
             .border_color(self.colors.border)
             .bg(self.colors.popover)
@@ -349,6 +523,7 @@ impl EditorPane {
                 body: EMPTY_PROSEMIRROR_DOC.into(),
                 body_format: "prosemirror_json".into(),
                 updated_at: "".into(),
+                observed_seq: None,
             },
             return_focus,
         };
@@ -356,12 +531,14 @@ impl EditorPane {
             context,
             init,
             backend: EditorBackend::External,
+            tracks_share_revisions: false,
             external_emitted_revision: 0,
+            pending_composition_publish: false,
             focus,
             model: Some(model),
+            brief_preview_base_model: None,
             journal: None,
-            dirty: false,
-            save_failed: false,
+            lifecycle: DocumentLifecycle::Loaded(SyncState::Clean),
             message: String::new(),
             list,
             list_count,
@@ -380,7 +557,11 @@ impl EditorPane {
             focused: false,
             caret,
             read_only,
-            locked: read_only,
+            read_only_locks: {
+                let mut locks = EditorReadOnlyLocks::empty();
+                locks.set(EditorReadOnlyReason::SharedReadOnly, read_only);
+                locks
+            },
             dragging: false,
             drag_mode: EditorDragMode::Character,
             drag_position: None,
@@ -391,10 +572,12 @@ impl EditorPane {
             pending_reveal: None,
             clipboard_generation: 0,
             external_generation: 0,
-            external: None,
+            in_flight_external_reload: None,
             watch_cancel: CancellationToken::new(),
             link_input: None,
             attachment_service: None,
+            attachment_epoch: 0,
+            attachment_cancel: CancellationToken::new(),
             footer: None,
             attachment_previews: HashMap::new(),
             attachment_loading: HashSet::new(),
@@ -403,8 +586,9 @@ impl EditorPane {
             rendered_attachment_backup_controls: Rc::new(RefCell::new(HashSet::new())),
             pending_attachment_backup_focus: None,
             device_cloud_sync_enabled: Some(false),
-            pending_attachment: None,
-            attachment_importing: false,
+            attachment_import: AttachmentImportState::default(),
+            #[cfg(test)]
+            attachment_tasks_pending: 0,
             find: None,
             find_center: None,
             drop_cursor: None,
@@ -513,20 +697,7 @@ impl EditorPane {
             while let Some(result) = receiver.next().await {
                 if entity
                     .update_in(cx, |this, window, cx| {
-                        match result {
-                            Ok(Some(snapshot)) => {
-                                this.apply_external_revision(snapshot, window, cx)
-                            }
-                            // An unsaved memo has no row until its first save creates it.
-                            Ok(None) if this.init.document.is_unsaved() => {}
-                            Ok(None) => {
-                                this.message =
-                                    "This document was removed remotely; local content retained."
-                                        .into();
-                                this.set_read_only(true, cx);
-                            }
-                            Err(error) => this.message = format!("Document watch stopped: {error}"),
-                        }
+                        this.handle_watch_result(result, window, cx);
                         cx.notify();
                     })
                     .is_err()
@@ -540,6 +711,30 @@ impl EditorPane {
         let snapshot = init.document.clone();
         let display_title = title.clone();
         let load = cx.background_executor().spawn(async move {
+            let (snapshot, latest_on_load) =
+                if snapshot.observed_seq.is_none() && !snapshot.is_unsaved() {
+                    match runtime
+                        .load_document(
+                            snapshot.id.clone(),
+                            Some(snapshot.session_id.clone()),
+                            CancellationToken::new(),
+                        )
+                        .ok()
+                    {
+                        Some(reply) => match reply.receive().await {
+                            Ok(Some(live)) if live.same_revision_content(&snapshot) => (live, None),
+                            Ok(Some(live)) => {
+                                let mut base = snapshot;
+                                base.observed_seq = Some(0);
+                                (base, Some(live))
+                            }
+                            _ => (snapshot, None),
+                        },
+                        None => (snapshot, None),
+                    }
+                } else {
+                    (snapshot, None)
+                };
             let body: Arc<str> = match snapshot.body_format.as_ref() {
                 "prosemirror_json" => normalize_stored_prosemirror(snapshot.body.clone()),
                 // Shipping decodes imported Markdown for display; the first edit saves
@@ -555,75 +750,165 @@ impl EditorPane {
             };
             let mut document = Document::parse(with_title(body, display_title.as_deref()))?;
             document.ensure_image_trailing_paragraphs();
-            let (journal, events) = SaveJournal::start(runtime, snapshot)
+            let (journal, events) = SaveJournal::start(runtime, snapshot.clone())
                 .await
                 .map_err(|error| error.to_string())?;
-            Ok((document, journal, events))
+            Ok((document, snapshot, latest_on_load, journal, events))
         });
-        cx.spawn(async move |entity, cx| {
+        cx.spawn_in(window, async move |entity, cx| {
             let loaded = load.await;
             let mut events = None;
-            let _ = entity.update(cx, |this, cx| {
+            let _ = entity.update_in(cx, |this, window, cx| {
+                let (pending_watch, watch_error) = match &mut this.lifecycle {
+                    DocumentLifecycle::Loading {
+                        pending_watch,
+                        watch_error,
+                    } => (pending_watch.take(), watch_error.take()),
+                    _ => (None, None),
+                };
                 match loaded {
-                    Ok((document, journal, receiver)) => {
+                    Ok((document, loaded_snapshot, latest_on_load, journal, receiver)) => {
+                        if this.init.document.same_revision_content(&loaded_snapshot)
+                            && this.init.document.observed_seq.is_none()
+                        {
+                            this.init.document.observed_seq = loaded_snapshot.observed_seq;
+                        }
+                        let pending_watch = match (pending_watch, latest_on_load) {
+                            (
+                                Some(PendingWatchUpdate::Deleted {
+                                    observed_seq: del_seq,
+                                }),
+                                Some(live),
+                            ) => {
+                                if is_snapshot_newer_than_deletion(
+                                    &live,
+                                    del_seq,
+                                    &this.init.document,
+                                ) {
+                                    Some(PendingWatchUpdate::Revision(live))
+                                } else {
+                                    Some(PendingWatchUpdate::Deleted {
+                                        observed_seq: del_seq,
+                                    })
+                                }
+                            }
+                            (
+                                Some(PendingWatchUpdate::Deleted {
+                                    observed_seq: del_seq,
+                                }),
+                                None,
+                            ) => {
+                                if del_seq.is_some_and(|del| {
+                                    this.init
+                                        .document
+                                        .observed_seq
+                                        .is_some_and(|base| del <= base)
+                                }) {
+                                    None
+                                } else {
+                                    Some(PendingWatchUpdate::Deleted {
+                                        observed_seq: del_seq,
+                                    })
+                                }
+                            }
+                            (Some(PendingWatchUpdate::Revision(pending)), Some(live)) => {
+                                let chosen = if live.is_newer_than(&pending) {
+                                    live
+                                } else {
+                                    pending
+                                };
+                                Some(PendingWatchUpdate::Revision(chosen))
+                            }
+                            (Some(PendingWatchUpdate::Revision(pending)), None) => {
+                                Some(PendingWatchUpdate::Revision(pending))
+                            }
+                            (None, Some(live)) => Some(PendingWatchUpdate::Revision(live)),
+                            (None, None) => None,
+                        };
                         this.list_count = document.root.children.render_blocks();
                         let mut model = EditorModel::new(document);
-                        model.read_only = this.read_only;
-                        this.model = Some(model);
-                        this.reset_list(cx);
                         this.journal = Some(journal);
-                        this.message.clear();
                         events = Some(receiver);
+                        match pending_watch {
+                            Some(PendingWatchUpdate::Deleted { observed_seq }) => {
+                                this.lifecycle =
+                                    DocumentLifecycle::Loaded(SyncState::RemotelyDeleted {
+                                        dirty: false,
+                                        observed_seq,
+                                    });
+                                this.read_only_locks
+                                    .insert(EditorReadOnlyReason::RemotelyDeleted);
+                                this.read_only = true;
+                                model.read_only = true;
+                                this.model = Some(model);
+                                this.reset_list(cx);
+                                this.message = REMOTELY_DELETED_MESSAGE.into();
+                                this.apply_read_only(cx);
+                            }
+                            Some(PendingWatchUpdate::Revision(snapshot)) => {
+                                this.lifecycle = DocumentLifecycle::Loaded(SyncState::Clean);
+                                this.model = Some(model);
+                                this.apply_read_only(cx);
+                                this.reset_list(cx);
+                                if let Some(error) = watch_error {
+                                    this.message = format!("{WATCH_STOPPED_PREFIX} {error}");
+                                } else {
+                                    this.message.clear();
+                                }
+                                this.apply_external_revision(snapshot, window, cx);
+                            }
+                            None => {
+                                this.lifecycle = DocumentLifecycle::Loaded(SyncState::Clean);
+                                this.model = Some(model);
+                                this.apply_read_only(cx);
+                                this.reset_list(cx);
+                                if let Some(error) = watch_error {
+                                    this.message = format!("{WATCH_STOPPED_PREFIX} {error}");
+                                } else {
+                                    this.message.clear();
+                                }
+                            }
+                        }
                     }
-                    Err(error) => this.message = error,
+                    Err(error) => {
+                        this.lifecycle = DocumentLifecycle::LoadFailed;
+                        this.message = error;
+                    }
                 }
                 cx.notify();
             });
             if let Some(mut events) = events {
                 while let Some(event) = events.next().await {
-                    if entity.update(cx, |this, cx| {
-                        match event {
-                            SaveEvent::Saved { revision, snapshot } => {
-                                if this.external.as_ref().is_some_and(|external| external.id == snapshot.id && external.updated_at == snapshot.updated_at) {
-                                    this.external = None;
-                                }
-                                this.init.document = snapshot.clone();
-                                if this.model.as_ref().is_some_and(|model| model.revision == revision && !model.composing()) {
-                                    this.dirty = false;
-                                    cx.emit(EditorEvent::Dirty { session_id: this.init.session_id.clone(), dirty: false });
-                                }
-                                this.message.clear();
-                                this.save_failed = false;
-                                cx.emit(EditorEvent::Saved(snapshot));
-                            }
-                            SaveEvent::Failed(error) => {
-                                // A conflict is explained by the note's conflict banner once the
-                                // other revision loads.
-                                if matches!(error, ServiceError::Conflict) {
-                                    this.message.clear();
-                                    this.fetch_conflict(cx);
-                                } else {
-                                    this.message = format!("Unsaved changes: {error} Draft retained; retry or resolve the external revision.");
-                                }
-                                this.save_failed = true;
-                                cx.emit(EditorEvent::SaveFailed { session_id: this.init.session_id.clone(), error });
-                            }
-                        }
-                        cx.notify();
-                    }).is_err() { break; }
+                    if entity
+                        .update_in(cx, |this, window, cx| {
+                            this.focused = this.focus.is_focused(window);
+                            this.handle_save_event(event, cx);
+                            cx.notify();
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
                 }
             }
-        }).detach();
+        })
+        .detach();
+        let tracks_share_revisions = title.is_some();
         Self {
             context,
             init,
             backend: EditorBackend::LocalJournal,
+            tracks_share_revisions,
             external_emitted_revision: 0,
+            pending_composition_publish: false,
             focus,
             model: None,
+            brief_preview_base_model: None,
             journal: None,
-            dirty: false,
-            save_failed: false,
+            lifecycle: DocumentLifecycle::Loading {
+                pending_watch: None,
+                watch_error: None,
+            },
             message: String::new(),
             list: ListState::new(0, ListAlignment::Top, px(400.)),
             list_count: 0,
@@ -642,7 +927,7 @@ impl EditorPane {
             focused: true,
             caret,
             read_only,
-            locked: false,
+            read_only_locks: EditorReadOnlyLocks::empty(),
             dragging: false,
             drag_mode: EditorDragMode::Character,
             drag_position: None,
@@ -653,10 +938,12 @@ impl EditorPane {
             pending_reveal: None,
             clipboard_generation: 0,
             external_generation: 0,
-            external: None,
+            in_flight_external_reload: None,
             watch_cancel,
             link_input: None,
             attachment_service: None,
+            attachment_epoch: 0,
+            attachment_cancel: CancellationToken::new(),
             footer: None,
             attachment_previews: HashMap::new(),
             attachment_loading: HashSet::new(),
@@ -665,8 +952,9 @@ impl EditorPane {
             rendered_attachment_backup_controls: Rc::new(RefCell::new(HashSet::new())),
             pending_attachment_backup_focus: None,
             device_cloud_sync_enabled,
-            pending_attachment: None,
-            attachment_importing: false,
+            attachment_import: AttachmentImportState::default(),
+            #[cfg(test)]
+            attachment_tasks_pending: 0,
             find: None,
             find_center: None,
             drop_cursor: None,
@@ -1118,13 +1406,13 @@ impl EditorPane {
 
     /// Shipping's `fileHandlerPlugin` drop: each file is catalogued as an attachment and
     /// inserted at the drop point, images as images and the rest as file cards.
-    fn drop_files(
+    pub(super) fn drop_files(
         &mut self,
         paths: &[std::path::PathBuf],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.read_only {
+        if !self.can_mutate_document() {
             return;
         }
         let target = self
@@ -1149,13 +1437,23 @@ impl EditorPane {
             cx.notify();
             return;
         };
-        if self.attachment_importing {
+        if self.is_attachment_importing() {
             self.message =
                 "Wait for the current attachment import before adding another file.".into();
             cx.notify();
             return;
         }
-        self.attachment_importing = true;
+        let Some(model) = &self.model else {
+            return;
+        };
+        let drop_ctx = DropImportContext {
+            epoch: self.attachment_epoch,
+            document_id: self.init.document.id.clone(),
+            revision: model.revision,
+            source: model.document.original.clone(),
+            target,
+        };
+        self.begin_attachment_import(drop_ctx.epoch);
         let session = self.init.session_id.clone();
         let job = cx.background_executor().spawn(async move {
             let mut imported = Vec::with_capacity(files.len());
@@ -1167,13 +1465,47 @@ impl EditorPane {
         cx.spawn(async move |entity, cx| {
             let imported = job.await;
             let _ = entity.update(cx, |this, cx| {
-                this.attachment_importing = false;
+                if this.attachment_epoch != drop_ctx.epoch
+                    || this.init.document.id != drop_ctx.document_id
+                {
+                    return;
+                }
+                this.finish_attachment_import(drop_ctx.epoch);
                 let mut error = None;
                 let previews: Vec<_> = imported
                     .into_iter()
                     .filter_map(|result| result.map_err(|failure| error = Some(failure)).ok())
                     .collect();
-                this.insert_attachments(previews, target, cx);
+                if this.is_remotely_deleted() {
+                    this.attachment_import.pending_insert = None;
+                    cx.notify();
+                    return;
+                }
+                if !this.can_mutate_document() {
+                    this.retain_pending_attachments(drop_ctx.epoch, previews);
+                    if let Some(error) = error {
+                        this.message = error;
+                    }
+                    cx.notify();
+                    return;
+                }
+                let unchanged = this.model.as_ref().is_some_and(|model| {
+                    model.revision == drop_ctx.revision
+                        && Arc::ptr_eq(&model.document.original, &drop_ctx.source)
+                        && !model.composing()
+                });
+                if !unchanged {
+                    let had_previews = !previews.is_empty();
+                    this.retain_pending_attachments(drop_ctx.epoch, previews);
+                    if let Some(error) = error {
+                        this.message = error;
+                    } else if had_previews {
+                        this.message = "Document changed while importing attachments; insert them at the cursor instead.".into();
+                    }
+                    cx.notify();
+                    return;
+                }
+                this.insert_attachments(previews, drop_ctx.target, cx);
                 if let Some(error) = error {
                     this.message = error;
                 }
@@ -1189,7 +1521,7 @@ impl EditorPane {
         target: Option<DropTarget>,
         cx: &mut Context<Self>,
     ) {
-        if previews.is_empty() {
+        if previews.is_empty() || !self.can_mutate_document() {
             return;
         }
         let Some(model) = &mut self.model else {
@@ -1220,8 +1552,11 @@ impl EditorPane {
             }),
         });
         let generation = self.attachment_generation();
-        for preview in previews {
-            self.cache_attachment_preview(preview.id.clone(), generation, Ok(preview));
+        for preview in &previews {
+            self.cache_attachment_preview(preview.id.clone(), generation, Ok(preview.clone()));
+        }
+        if result.is_err() && !self.is_remotely_deleted() {
+            self.retain_pending_attachments(self.attachment_epoch, previews);
         }
         self.edited(before, result, cx);
     }
@@ -1483,7 +1818,406 @@ impl EditorPane {
     }
 
     pub fn is_dirty(&self) -> bool {
-        self.dirty
+        matches!(
+            self.lifecycle,
+            DocumentLifecycle::Loaded(
+                SyncState::Dirty { .. }
+                    | SyncState::SaveError { .. }
+                    | SyncState::SaveConflict { .. }
+                    | SyncState::RemotelyDeleted { dirty: true, .. }
+            )
+        )
+    }
+
+    pub(super) fn is_remotely_deleted(&self) -> bool {
+        matches!(
+            self.lifecycle,
+            DocumentLifecycle::Loading {
+                pending_watch: Some(PendingWatchUpdate::Deleted { .. }),
+                ..
+            } | DocumentLifecycle::Loaded(SyncState::RemotelyDeleted { .. })
+        )
+    }
+
+    pub(super) fn can_mutate_document(&self) -> bool {
+        !self.read_only
+            && !self.is_remotely_deleted()
+            && matches!(self.lifecycle, DocumentLifecycle::Loaded(_))
+            && self.model.as_ref().is_some_and(|model| !model.read_only)
+    }
+
+    pub(super) fn current_external(&self) -> Option<&ExternalRevision> {
+        match &self.lifecycle {
+            DocumentLifecycle::Loaded(SyncState::ExternalUpdateDeferred(ext)) => Some(ext),
+            DocumentLifecycle::Loaded(
+                SyncState::Dirty { external } | SyncState::SaveError { external },
+            ) => external.as_ref(),
+            DocumentLifecycle::Loaded(SyncState::SaveConflict {
+                remote: ConflictRemote::Ready(ext),
+                ..
+            }) => Some(ext),
+            _ => None,
+        }
+    }
+
+    pub(super) fn conflict_external(&self) -> Option<&ExternalRevision> {
+        match &self.lifecycle {
+            DocumentLifecycle::Loaded(SyncState::SaveConflict {
+                remote: ConflictRemote::Ready(ext),
+                ..
+            }) => Some(ext),
+            _ => None,
+        }
+    }
+
+    fn mergeable_external(&self) -> Option<&ExternalRevision> {
+        match &self.lifecycle {
+            DocumentLifecycle::Loaded(SyncState::ExternalUpdateDeferred(ext)) => Some(ext),
+            DocumentLifecycle::Loaded(
+                SyncState::Dirty { external } | SyncState::SaveError { external },
+            ) => external.as_ref(),
+            _ => None,
+        }
+    }
+
+    pub(super) fn shows_retry_save(&self) -> bool {
+        matches!(
+            self.lifecycle,
+            DocumentLifecycle::Loaded(
+                SyncState::SaveError { .. }
+                    | SyncState::SaveConflict {
+                        remote: ConflictRemote::LoadFailed,
+                        ..
+                    }
+            )
+        )
+    }
+
+    pub(super) fn shows_merge_external(&self) -> bool {
+        self.mergeable_external().is_some()
+    }
+
+    #[cfg(test)]
+    pub(super) fn has_external(&self) -> bool {
+        self.current_external().is_some()
+    }
+
+    pub(super) fn emit_external_change(&mut self, revision: u64, cx: &mut Context<Self>) {
+        if self.backend == EditorBackend::External
+            && !self.read_only
+            && revision != self.external_emitted_revision
+        {
+            self.external_emitted_revision = revision;
+            cx.emit(EditorExternalEvent::Changed { revision });
+        }
+    }
+
+    fn journal_saved_before(&self, observed_seq: Option<u64>) -> bool {
+        let Some((_, saved)) = self.journal.as_ref().and_then(SaveJournal::saved) else {
+            return false;
+        };
+        match (observed_seq, saved.observed_seq) {
+            (Some(abs_seq), Some(saved_seq)) => abs_seq > saved_seq,
+            (None, _) => true,
+            (Some(_), None) => true,
+        }
+    }
+
+    fn is_absent_observation_stale(&self, observed_seq: Option<u64>) -> bool {
+        let Some(abs_seq) = observed_seq else {
+            return false;
+        };
+        if self
+            .init
+            .document
+            .observed_seq
+            .is_some_and(|base_seq| abs_seq <= base_seq)
+        {
+            return true;
+        }
+        if self
+            .journal
+            .as_ref()
+            .and_then(SaveJournal::saved)
+            .and_then(|(_, snapshot)| snapshot.observed_seq)
+            .is_some_and(|saved_seq| abs_seq <= saved_seq)
+        {
+            return true;
+        }
+        if self
+            .current_external()
+            .and_then(|ext| ext.snapshot.observed_seq)
+            .is_some_and(|ext_seq| abs_seq <= ext_seq)
+        {
+            return true;
+        }
+        if self
+            .active_clean_reload()
+            .and_then(|active| active.snapshot.observed_seq)
+            .is_some_and(|active_seq| abs_seq <= active_seq)
+        {
+            return true;
+        }
+        match &self.lifecycle {
+            DocumentLifecycle::Loading {
+                pending_watch: Some(PendingWatchUpdate::Revision(pending)),
+                ..
+            } => pending
+                .observed_seq
+                .is_some_and(|pending_seq| abs_seq <= pending_seq),
+            DocumentLifecycle::Loading {
+                pending_watch:
+                    Some(PendingWatchUpdate::Deleted {
+                        observed_seq: Some(prev_seq),
+                    }),
+                ..
+            } => abs_seq <= *prev_seq,
+            DocumentLifecycle::Loaded(SyncState::RemotelyDeleted {
+                observed_seq: Some(prev_seq),
+                ..
+            }) => abs_seq <= *prev_seq,
+            _ => false,
+        }
+    }
+
+    pub(super) fn handle_watch_result(
+        &mut self,
+        result: Result<DocumentWatchEvent, String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.backend != EditorBackend::LocalJournal {
+            return;
+        }
+        match result {
+            Ok(DocumentWatchEvent::Present(snapshot)) => {
+                self.apply_external_revision(snapshot, window, cx)
+            }
+            // An unsaved memo has no row until its first save creates it.
+            Ok(DocumentWatchEvent::Absent { observed_seq })
+                if self.init.document.is_unsaved() && !self.journal_saved_before(observed_seq) => {}
+            Ok(DocumentWatchEvent::Absent { observed_seq }) => {
+                self.mark_remotely_deleted(observed_seq, cx)
+            }
+            Err(error) => match &mut self.lifecycle {
+                DocumentLifecycle::Loading {
+                    pending_watch,
+                    watch_error,
+                } => {
+                    if !matches!(pending_watch, Some(PendingWatchUpdate::Deleted { .. })) {
+                        *watch_error = Some(error.clone());
+                        self.message = format!("{WATCH_STOPPED_PREFIX} {error}");
+                    }
+                }
+                DocumentLifecycle::Loaded(SyncState::RemotelyDeleted { .. }) => {}
+                _ => {
+                    self.message = format!("{WATCH_STOPPED_PREFIX} {error}");
+                }
+            },
+        }
+    }
+
+    fn mark_remotely_deleted(&mut self, observed_seq: Option<u64>, cx: &mut Context<Self>) {
+        if self.backend != EditorBackend::LocalJournal
+            || self.is_absent_observation_stale(observed_seq)
+        {
+            return;
+        }
+        let dirty = self.is_dirty();
+        let merge_seq = |existing: Option<u64>| match (existing, observed_seq) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (Some(a), None) => Some(a),
+            (None, b) => b,
+        };
+        match &mut self.lifecycle {
+            DocumentLifecycle::Loading {
+                pending_watch,
+                watch_error,
+            } => {
+                let existing = match pending_watch {
+                    Some(PendingWatchUpdate::Deleted { observed_seq }) => *observed_seq,
+                    _ => None,
+                };
+                *pending_watch = Some(PendingWatchUpdate::Deleted {
+                    observed_seq: merge_seq(existing),
+                });
+                *watch_error = None;
+            }
+            DocumentLifecycle::LoadFailed => {}
+            DocumentLifecycle::Loaded(sync) => {
+                let existing = match sync {
+                    SyncState::RemotelyDeleted { observed_seq, .. } => *observed_seq,
+                    _ => None,
+                };
+                self.lifecycle = DocumentLifecycle::Loaded(SyncState::RemotelyDeleted {
+                    dirty,
+                    observed_seq: merge_seq(existing),
+                });
+            }
+        }
+        self.in_flight_external_reload = None;
+        self.attachment_import.pending_insert = None;
+        self.message = REMOTELY_DELETED_MESSAGE.into();
+        self.apply_read_only(cx);
+    }
+
+    pub(super) fn handle_save_event(&mut self, event: SaveEvent, cx: &mut Context<Self>) {
+        match event {
+            SaveEvent::Saved { revision, snapshot } => {
+                let newer_same_content = self
+                    .current_external()
+                    .filter(|ext| {
+                        ext.snapshot.id == snapshot.id
+                            && ext.snapshot.is_newer_than(&snapshot)
+                            && ext.snapshot.same_revision_content(&snapshot)
+                    })
+                    .map(|ext| ext.snapshot.clone());
+                let effective_snapshot = if let Some(observed) = newer_same_content {
+                    if let Some(journal) = &self.journal {
+                        journal.advance_base_observation(&observed);
+                    }
+                    observed
+                } else {
+                    snapshot
+                };
+                if self.init.document.id != effective_snapshot.id
+                    || effective_snapshot.is_newer_than(&self.init.document)
+                {
+                    self.adopt_document_snapshot(effective_snapshot.clone());
+                }
+                let current_base = self.init.document.clone();
+                if self
+                    .in_flight_external_reload
+                    .as_ref()
+                    .is_some_and(|active| {
+                        active.snapshot.id == current_base.id
+                            && (!active.snapshot.is_newer_than(&current_base)
+                                || active.snapshot.same_revision_content(&current_base))
+                    })
+                {
+                    self.in_flight_external_reload = None;
+                }
+                let is_current_clean = self
+                    .model
+                    .as_ref()
+                    .is_some_and(|model| model.revision == revision && !model.composing());
+                if is_current_clean {
+                    self.pending_composition_publish = false;
+                }
+                let was_dirty = self.is_dirty();
+                let next_deferred = match &self.lifecycle {
+                    DocumentLifecycle::Loaded(
+                        SyncState::Dirty { external } | SyncState::SaveError { external },
+                    ) => external.clone().filter(|ext| {
+                        ext.snapshot.id == current_base.id
+                            && ext.snapshot.is_newer_than(&current_base)
+                            && !ext.snapshot.same_revision_content(&current_base)
+                    }),
+                    DocumentLifecycle::Loaded(SyncState::ExternalUpdateDeferred(ext)) => {
+                        Some(ext.clone()).filter(|ext| {
+                            ext.snapshot.id == current_base.id
+                                && ext.snapshot.is_newer_than(&current_base)
+                                && !ext.snapshot.same_revision_content(&current_base)
+                        })
+                    }
+                    _ => None,
+                };
+                let mut reload_deferred = None;
+                let mut cleared_stale_deletion = false;
+                match &mut self.lifecycle {
+                    DocumentLifecycle::Loaded(SyncState::RemotelyDeleted {
+                        dirty,
+                        observed_seq: del_seq,
+                    }) => {
+                        let save_postdates_deletion = match (current_base.observed_seq, *del_seq) {
+                            (Some(saved_seq), Some(deleted_seq)) => saved_seq > deleted_seq,
+                            _ => false,
+                        };
+                        if save_postdates_deletion {
+                            self.lifecycle = DocumentLifecycle::Loaded(if is_current_clean {
+                                SyncState::Clean
+                            } else {
+                                SyncState::Dirty { external: None }
+                            });
+                            cleared_stale_deletion = true;
+                        } else if is_current_clean {
+                            *dirty = false;
+                        }
+                    }
+                    DocumentLifecycle::Loaded(sync) => {
+                        *sync = if is_current_clean {
+                            match next_deferred {
+                                Some(ext) => {
+                                    reload_deferred = Some(ext.snapshot.clone());
+                                    SyncState::ExternalUpdateDeferred(ext)
+                                }
+                                None => SyncState::Clean,
+                            }
+                        } else {
+                            SyncState::Dirty {
+                                external: next_deferred,
+                            }
+                        };
+                    }
+                    _ => {}
+                }
+                if cleared_stale_deletion {
+                    if self.message == REMOTELY_DELETED_MESSAGE {
+                        self.message.clear();
+                    }
+                    self.apply_read_only(cx);
+                }
+                if was_dirty && !self.is_dirty() {
+                    cx.emit(EditorEvent::Dirty {
+                        session_id: self.init.session_id.clone(),
+                        dirty: false,
+                    });
+                }
+                if !self.is_remotely_deleted() {
+                    if let Some(deferred) = reload_deferred {
+                        if !self.defers_external_revision() {
+                            self.load_clean_revision(deferred, cx);
+                        } else {
+                            self.set_external_available_message();
+                        }
+                    } else if self.current_external().is_none() && !self.is_watch_stopped_message()
+                    {
+                        self.message.clear();
+                    }
+                }
+                cx.emit(EditorEvent::Saved(effective_snapshot));
+            }
+            SaveEvent::Failed(error) => {
+                let existing_external = self.mergeable_external().cloned();
+                if !self.is_remotely_deleted()
+                    && matches!(self.lifecycle, DocumentLifecycle::Loaded(_))
+                {
+                    if matches!(error, ServiceError::Conflict) {
+                        self.external_generation += 1;
+                        let generation = self.external_generation;
+                        self.lifecycle = DocumentLifecycle::Loaded(SyncState::SaveConflict {
+                            generation,
+                            remote: ConflictRemote::Loading,
+                        });
+                        // A conflict is explained by the note's conflict banner once the
+                        // other revision loads.
+                        self.message.clear();
+                        self.fetch_conflict(generation, cx);
+                    } else {
+                        self.lifecycle = DocumentLifecycle::Loaded(SyncState::SaveError {
+                            external: existing_external,
+                        });
+                        self.message = format!(
+                            "Unsaved changes: {error} Draft retained; retry or resolve the external revision."
+                        );
+                    }
+                }
+                cx.emit(EditorEvent::SaveFailed {
+                    session_id: self.init.session_id.clone(),
+                    error,
+                });
+            }
+        }
     }
 
     /// Shipping's `isPristineNoteDoc`: nothing but one empty paragraph.
@@ -1521,8 +2255,16 @@ impl EditorPane {
 
     /// Shipping's `replaceContent` for text streamed into the document (the pre-meeting
     /// brief): the whole document becomes `body` (TipTap JSON) and autosaves, even while the
-    /// editor is read-only for the user.
+    /// editor is read-only for the user under [`EditorReadOnlyReason::BriefGenerating`], unless
+    /// another read-only lock owner (such as writer pause, window closing, or remote deletion)
+    /// blocks writes.
     pub fn replace_content(&mut self, body: &str, cx: &mut Context<Self>) {
+        if self
+            .read_only_locks()
+            .has_any_except(EditorReadOnlyReason::BriefGenerating)
+        {
+            return;
+        }
         let Some(model) = &mut self.model else {
             return;
         };
@@ -1537,6 +2279,153 @@ impl EditorPane {
             .and_then(|fragment| model.insert_slice(fragment, false));
         model.read_only = read_only;
         self.edited(before, result, cx);
+    }
+
+    fn install_displayed_model_clean(&mut self, mut model: EditorModel, cx: &mut Context<Self>) {
+        model.read_only = self.read_only;
+        self.model = Some(model);
+        self.spell_menu = None;
+        self.invalidate_spellcheck();
+        self.projection.clear();
+        self.list_count = self
+            .model
+            .as_ref()
+            .map_or(0, |model| model.document.root.children.render_blocks());
+        self.reset_list(cx);
+        cx.notify();
+    }
+
+    fn replace_displayed_document_clean(
+        &mut self,
+        mut document: Document,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(model) = &self.model else {
+            return false;
+        };
+        document.ensure_image_trailing_paragraphs();
+        let mut next = EditorModel::new(document);
+        next.revision = model.revision;
+        next.allow_underline = model.allow_underline;
+        self.install_displayed_model_clean(next, cx);
+        true
+    }
+
+    /// Displays an in-progress pre-meeting brief in the memo without dirtying the editor or
+    /// publishing to `SaveJournal`, so partial streamed output is never autosaved or flushed
+    /// across writer pauses or aborts.
+    pub fn set_brief_preview(
+        &mut self,
+        expected_preview: Option<&str>,
+        body: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<String> {
+        if self
+            .read_only_locks()
+            .has_any_except(EditorReadOnlyReason::BriefGenerating)
+            || !matches!(self.lifecycle, DocumentLifecycle::Loaded(SyncState::Clean))
+        {
+            return None;
+        }
+        let current = self.document_body()?;
+        let unchanged = match expected_preview {
+            Some(previous) => current == previous || self.is_pristine(),
+            None => self.is_pristine(),
+        };
+        if !unchanged {
+            return None;
+        }
+        let mut document = Document::parse(body.to_owned().into()).ok()?;
+        document.ensure_image_trailing_paragraphs();
+        let (revision, allow_underline) = if self.brief_preview_base_model.is_none() {
+            let base = self.model.take()?;
+            let meta = (base.revision, base.allow_underline);
+            self.brief_preview_base_model = Some(base);
+            meta
+        } else {
+            let model = self.model.as_ref()?;
+            (model.revision, model.allow_underline)
+        };
+        let mut next = EditorModel::new(document);
+        next.revision = revision;
+        next.allow_underline = allow_underline;
+        self.install_displayed_model_clean(next, cx);
+        self.document_body()
+    }
+
+    /// Reverts an uncommitted brief preview back to `restore_body` without writing to
+    /// `SaveJournal`, preserving any newer edits, existing read-only locks, and prior undo history.
+    pub fn clear_brief_preview(
+        &mut self,
+        expected_preview: &str,
+        restore_body: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.is_dirty() || self.document_body().as_deref() != Some(expected_preview) {
+            self.brief_preview_base_model = None;
+            return false;
+        }
+        if let Some(base) = self.brief_preview_base_model.take() {
+            self.install_displayed_model_clean(base, cx);
+            return true;
+        }
+        let Ok(document) = Document::parse(restore_body.to_owned().into()) else {
+            return false;
+        };
+        self.replace_displayed_document_clean(document, cx)
+    }
+
+    /// Commits a finished pre-meeting brief into the memo as a single undoable edit that
+    /// publishes to `SaveJournal`, replacing any uncommitted streaming preview while preserving
+    /// prior undo history, protection against overwriting newer edits, and non-brief locks.
+    pub fn commit_brief_content(
+        &mut self,
+        expected_preview: Option<&str>,
+        restore_body: &str,
+        body: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self
+            .read_only_locks()
+            .has_any_except(EditorReadOnlyReason::BriefGenerating)
+            || !matches!(self.lifecycle, DocumentLifecycle::Loaded(SyncState::Clean))
+        {
+            return false;
+        }
+        let Some(current) = self.document_body() else {
+            return false;
+        };
+        let unchanged = match expected_preview {
+            Some(previous) => current == previous || self.is_pristine(),
+            None => self.is_pristine(),
+        };
+        if !unchanged || Document::parse(body.to_owned().into()).is_err() {
+            return false;
+        }
+        // Restore the pre-preview model (including its undo/redo stacks) before applying the final
+        // edit so the committed brief forms one clean undo step and always advances `model.revision`.
+        if let Some(base) = self.brief_preview_base_model.take() {
+            self.install_displayed_model_clean(base, cx);
+        } else if expected_preview.is_some()
+            && !self.is_pristine()
+            && let Ok(base_doc) = Document::parse(restore_body.to_owned().into())
+        {
+            self.replace_displayed_document_clean(base_doc, cx);
+        }
+        self.replace_content(body, cx);
+        true
+    }
+
+    #[cfg(test)]
+    pub(crate) fn undo_for_test(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(model) = &mut self.model else {
+            return false;
+        };
+        let before = model.revision;
+        let result = model.undo();
+        let ok = result.is_ok();
+        self.edited(before, result, cx);
+        ok
     }
 
     pub fn backend(&self) -> EditorBackend {
@@ -1623,21 +2512,21 @@ impl EditorPane {
         document.ensure_image_trailing_paragraphs();
         let list_count = document.root.children.render_blocks();
         let mut model = EditorModel::new(document);
-        model.read_only = read_only;
         model.allow_underline = false;
         self.list_count = list_count;
         self.list.reset(self.list_rows());
         self.model = Some(model);
-        self.locked = read_only;
-        self.read_only = read_only;
-        self.dirty = false;
+        self.brief_preview_base_model = None;
+        self.read_only_locks
+            .set(EditorReadOnlyReason::SharedReadOnly, read_only);
+        self.lifecycle = DocumentLifecycle::Loaded(SyncState::Clean);
         self.external_emitted_revision = 0;
+        self.pending_composition_publish = false;
         self.projection.clear();
         self.layouts.clear();
         self.spell_menu = None;
         self.invalidate_spellcheck();
-        self.placeholder = (!read_only).then(|| "Start writing...".into());
-        cx.notify();
+        self.apply_read_only(cx);
     }
 
     pub fn mark_external_clean(&mut self, revision: u64, cx: &mut Context<Self>) {
@@ -1647,7 +2536,7 @@ impl EditorPane {
                 .as_ref()
                 .is_some_and(|model| model.revision == revision && !model.composing())
         {
-            self.dirty = false;
+            self.lifecycle = DocumentLifecycle::Loaded(SyncState::Clean);
             cx.notify();
         }
     }
@@ -1764,9 +2653,54 @@ impl EditorPane {
         ids
     }
 
+    /// Legacy read-only toggle mapped to an owner-specific reason so it never clears
+    /// unrelated lock owners (such as `BriefGenerating`, `WritersPaused`, `WindowClosing`,
+    /// or `RemotelyDeleted`).
     pub fn set_read_only(&mut self, read_only: bool, cx: &mut Context<Self>) {
-        self.locked = read_only;
+        let reason = match self.backend {
+            EditorBackend::LocalJournal => EditorReadOnlyReason::ExternalReadOnly,
+            EditorBackend::External => EditorReadOnlyReason::SharedReadOnly,
+        };
+        self.set_read_only_reason(reason, read_only, cx);
+    }
+
+    pub fn lock_read_only(&mut self, reason: EditorReadOnlyReason, cx: &mut Context<Self>) {
+        self.set_read_only_reason(reason, true, cx);
+    }
+
+    pub fn unlock_read_only(&mut self, reason: EditorReadOnlyReason, cx: &mut Context<Self>) {
+        self.set_read_only_reason(reason, false, cx);
+    }
+
+    pub fn set_read_only_reason(
+        &mut self,
+        reason: EditorReadOnlyReason,
+        locked: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.read_only_locks.set(reason, locked);
         self.apply_read_only(cx);
+    }
+
+    pub fn read_only_locks(&self) -> EditorReadOnlyLocks {
+        let mut locks = self.read_only_locks;
+        locks.set(
+            EditorReadOnlyReason::RemotelyDeleted,
+            self.is_remotely_deleted(),
+        );
+        locks
+    }
+
+    pub fn has_read_only_reason(&self, reason: EditorReadOnlyReason) -> bool {
+        self.read_only_locks().contains(reason)
+    }
+
+    /// True if any read-only owner other than `allowed` holds this editor (including remote
+    /// deletion and active [`NoteHolds`]).
+    pub fn is_locked_by_other_than(&self, allowed: EditorReadOnlyReason, cx: &gpui::App) -> bool {
+        self.read_only_locks().has_any_except(allowed)
+            || (self.backend == EditorBackend::LocalJournal
+                && NoteHolds::held(cx, &self.init.session_id))
     }
 
     #[cfg(test)]
@@ -1777,12 +2711,41 @@ impl EditorPane {
         }
     }
 
+    fn publish_pending_composition(&mut self, cx: &mut Context<Self>) {
+        if !self.pending_composition_publish || self.read_only || self.is_remotely_deleted() {
+            return;
+        }
+        self.pending_composition_publish = false;
+        if self.is_dirty()
+            && let Some(model) = &self.model
+            && !model.composing()
+        {
+            let revision = model.revision;
+            let document = model.document.clone();
+            match self.backend {
+                EditorBackend::LocalJournal => {
+                    if let Some(journal) = &self.journal {
+                        self.record_share_source_edit(cx);
+                        journal.publish(revision, document);
+                    }
+                }
+                EditorBackend::External => {
+                    self.emit_external_change(revision, cx);
+                }
+            }
+        }
+    }
+
     fn apply_read_only(&mut self, cx: &mut Context<Self>) {
+        self.read_only_locks.set(
+            EditorReadOnlyReason::RemotelyDeleted,
+            self.is_remotely_deleted(),
+        );
         self.read_only = match self.backend {
             EditorBackend::LocalJournal => {
-                self.locked || NoteHolds::held(cx, &self.init.session_id)
+                !self.read_only_locks.is_empty() || NoteHolds::held(cx, &self.init.session_id)
             }
-            EditorBackend::External => self.locked,
+            EditorBackend::External => !self.read_only_locks.is_empty(),
         };
         if let Some(model) = &mut self.model {
             model.read_only = self.read_only;
@@ -1792,6 +2755,8 @@ impl EditorPane {
         }
         if self.read_only {
             self.spell_menu = None;
+        } else {
+            self.publish_pending_composition(cx);
         }
         cx.notify();
     }
@@ -1800,6 +2765,18 @@ impl EditorPane {
         if let (Some(model), Some(journal)) = (&self.model, &self.journal)
             && !model.composing()
         {
+            if self.is_remotely_deleted() {
+                if self.is_dirty() || self.pending_composition_publish {
+                    let (sender, receiver) = oneshot::channel();
+                    let _ = sender.send(Err(ServiceError::Conflict));
+                    return receiver;
+                }
+                return journal.flush(model.revision);
+            }
+            if self.pending_composition_publish {
+                self.pending_composition_publish = false;
+                journal.publish(model.revision, model.document.clone());
+            }
             return journal.flush(model.revision);
         }
         let (sender, receiver) = oneshot::channel();
@@ -1810,23 +2787,60 @@ impl EditorPane {
     }
 
     pub fn retry_save(&mut self, cx: &mut Context<Self>) {
-        if let Some(journal) = &self.journal {
-            journal.retry();
+        match &mut self.lifecycle {
+            DocumentLifecycle::Loaded(SyncState::SaveError { external }) => {
+                let external = external.take();
+                self.lifecycle = DocumentLifecycle::Loaded(SyncState::Dirty { external });
+                self.message.clear();
+                self.publish_pending_composition(cx);
+                if let Some(journal) = &self.journal {
+                    journal.retry();
+                }
+            }
+            DocumentLifecycle::Loaded(SyncState::SaveConflict {
+                remote: ConflictRemote::LoadFailed,
+                ..
+            }) => {
+                self.external_generation += 1;
+                let generation = self.external_generation;
+                self.lifecycle = DocumentLifecycle::Loaded(SyncState::SaveConflict {
+                    generation,
+                    remote: ConflictRemote::Loading,
+                });
+                self.message.clear();
+                self.fetch_conflict(generation, cx);
+            }
+            DocumentLifecycle::Loaded(SyncState::RemotelyDeleted { .. }) => {}
+            _ => {
+                self.publish_pending_composition(cx);
+                if let Some(journal) = &self.journal {
+                    journal.retry();
+                }
+            }
         }
         cx.notify();
+    }
+
+    pub(super) fn record_share_source_edit(&self, cx: &mut Context<Self>) {
+        if self.tracks_share_revisions {
+            EditorRevisions::record_summary_edit(&self.init.session_id, cx);
+        }
     }
 
     pub(super) fn edited(&mut self, before: u64, result: EditResult<()>, cx: &mut Context<Self>) {
         Caret::reset_entity(&self.caret, cx);
         if let Err(error) = result {
-            self.message = error;
-        } else {
+            if !self.is_remotely_deleted() {
+                self.message = error;
+            }
+        } else if !self.is_remotely_deleted() {
             self.message.clear();
         }
         let Some(model) = &mut self.model else {
             return;
         };
         if model.revision != before {
+            self.brief_preview_base_model = None;
             self.spell_menu = None;
             if !self.comment_anchors.is_empty()
                 && let Some(mapping) = &model.last_mapping
@@ -1835,13 +2849,31 @@ impl EditorPane {
                     remap_anchors_through_mapping(&self.comment_anchors, mapping);
             }
             model.ensure_image_trailing_paragraphs();
-            self.dirty = true;
+            match &mut self.lifecycle {
+                DocumentLifecycle::Loaded(sync) => match sync {
+                    SyncState::Clean => *sync = SyncState::Dirty { external: None },
+                    SyncState::ExternalUpdateDeferred(ext) => {
+                        *sync = SyncState::Dirty {
+                            external: Some(ext.clone()),
+                        };
+                    }
+                    SyncState::Dirty { .. }
+                    | SyncState::SaveError { .. }
+                    | SyncState::SaveConflict { .. } => {}
+                    SyncState::RemotelyDeleted { dirty, .. } => *dirty = true,
+                },
+                DocumentLifecycle::Loading { .. } | DocumentLifecycle::LoadFailed => {}
+            }
             match self.backend {
                 EditorBackend::LocalJournal => {
-                    if !model.composing()
-                        && let Some(journal) = &self.journal
-                    {
-                        journal.publish(model.revision, model.document.clone());
+                    if self.tracks_share_revisions {
+                        EditorRevisions::record_summary_edit(&self.init.session_id, cx);
+                    }
+                    if !model.composing() {
+                        self.pending_composition_publish = false;
+                        if let Some(journal) = &self.journal {
+                            journal.publish(model.revision, model.document.clone());
+                        }
                     }
                     cx.emit(EditorEvent::Dirty {
                         session_id: self.init.session_id.clone(),
@@ -1849,11 +2881,14 @@ impl EditorPane {
                     });
                 }
                 EditorBackend::External => {
-                    if !model.composing() {
-                        self.external_emitted_revision = model.revision;
-                        cx.emit(EditorExternalEvent::Changed {
-                            revision: model.revision,
-                        });
+                    if !model.composing() && !self.read_only {
+                        self.pending_composition_publish = false;
+                        if model.revision != self.external_emitted_revision {
+                            self.external_emitted_revision = model.revision;
+                            cx.emit(EditorExternalEvent::Changed {
+                                revision: model.revision,
+                            });
+                        }
                     }
                 }
             }
@@ -2129,6 +3164,9 @@ impl EditorPane {
     }
 
     pub(super) fn reset_list(&mut self, cx: &mut Context<Self>) {
+        // Clearing the list drops its scroll anchor; drop stale row layouts too so `reveal_caret`
+        // scrolls the new viewport back to the caret instead of trusting pre-reset geometry.
+        self.layouts.clear();
         let rows = self.list_rows();
         let handles: Vec<Option<FocusHandle>> = (0..rows)
             .map(|index| {
@@ -2404,6 +3442,10 @@ impl EditorPane {
             .is_some_and(|current| current.vault() == service.vault());
         self.attachment_service = Some(service);
         if !same_vault {
+            self.attachment_epoch = self.attachment_epoch.wrapping_add(1);
+            self.attachment_cancel.cancel();
+            self.attachment_cancel = CancellationToken::new();
+            self.attachment_import.clear();
             self.attachment_previews.clear();
             self.attachment_loading.clear();
             self.attachment_backup_pending.clear();
@@ -2416,13 +3458,88 @@ impl EditorPane {
         cx.notify();
     }
 
+    pub(super) fn adopt_document_snapshot(&mut self, snapshot: DocumentSnapshot) {
+        let id_changed = self.init.document.id != snapshot.id;
+        self.init.document = snapshot;
+        if id_changed {
+            self.reset_document_attachment_state();
+        }
+    }
+
+    fn reset_document_attachment_state(&mut self) {
+        self.attachment_epoch = self.attachment_epoch.wrapping_add(1);
+        self.attachment_cancel.cancel();
+        self.attachment_cancel = CancellationToken::new();
+        self.attachment_import.clear();
+        self.attachment_loading.clear();
+        self.attachment_backup_pending.clear();
+    }
+
+    pub(super) fn begin_attachment_import(&mut self, epoch: u64) {
+        self.attachment_import.importing_epoch = Some(epoch);
+    }
+
+    fn finish_attachment_import(&mut self, epoch: u64) {
+        if self.attachment_import.importing_epoch == Some(epoch) {
+            self.attachment_import.importing_epoch = None;
+        }
+    }
+
+    pub(super) fn is_attachment_importing(&self) -> bool {
+        self.attachment_import.importing_epoch == Some(self.attachment_epoch)
+    }
+
+    pub(super) fn pending_attachment_previews(&self) -> &[super::AttachmentPreview] {
+        match &self.attachment_import.pending_insert {
+            Some((epoch, previews)) if *epoch == self.attachment_epoch => previews.as_slice(),
+            _ => &[],
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn pending_attachment_preview(&self) -> Option<&super::AttachmentPreview> {
+        self.pending_attachment_previews().first()
+    }
+
+    fn retain_pending_attachments(&mut self, epoch: u64, previews: Vec<super::AttachmentPreview>) {
+        if self.is_remotely_deleted() {
+            self.attachment_import.pending_insert = None;
+            return;
+        }
+        if previews.is_empty() {
+            return;
+        }
+        let generation = self.attachment_generation();
+        for preview in &previews {
+            self.cache_attachment_preview(preview.id.clone(), generation, Ok(preview.clone()));
+        }
+        match &mut self.attachment_import.pending_insert {
+            Some((existing_epoch, existing)) if *existing_epoch == epoch => {
+                existing.extend(previews);
+            }
+            slot => {
+                *slot = Some((epoch, previews));
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_pending_attachment_tasks(&self) -> bool {
+        self.attachment_tasks_pending > 0
+    }
+
     fn attachment_generation(&self) -> u64 {
         self.attachment_service
             .as_ref()
             .map_or(0, super::AttachmentService::generation)
     }
 
-    fn request_attachment_preview(&mut self, id: String, priority: bool, cx: &mut Context<Self>) {
+    pub(super) fn request_attachment_preview(
+        &mut self,
+        id: String,
+        priority: bool,
+        cx: &mut Context<Self>,
+    ) {
         if (!priority && self.attachment_loading.len() >= 4)
             || self.attachment_loading.contains(&id)
         {
@@ -2433,18 +3550,30 @@ impl EditorPane {
         };
         self.attachment_loading.insert(id.clone());
         let session = self.init.session_id.clone();
+        let document_id = self.init.document.id.clone();
+        let epoch = self.attachment_epoch;
         let request_id = id.clone();
-        let cancel = self.watch_cancel.clone();
+        let cancel = self.attachment_cancel.clone();
         let resolve_generation = service.generation();
         let job = cx
             .background_executor()
             .spawn(async move { service.resolve_preview(session, request_id, cancel).await });
+        #[cfg(test)]
+        {
+            self.attachment_tasks_pending += 1;
+        }
         cx.spawn(async move |entity, cx| {
             let preview = job.await;
             let _ = entity.update(cx, |this, cx| {
-                this.attachment_loading.remove(&id);
-                this.cache_attachment_preview(id, resolve_generation, preview);
-                cx.notify();
+                if this.attachment_epoch == epoch && this.init.document.id == document_id {
+                    this.attachment_loading.remove(&id);
+                    this.cache_attachment_preview(id, resolve_generation, preview);
+                    cx.notify();
+                }
+                #[cfg(test)]
+                {
+                    this.attachment_tasks_pending = this.attachment_tasks_pending.saturating_sub(1);
+                }
             });
         })
         .detach();
@@ -2561,6 +3690,8 @@ impl EditorPane {
         cx.notify();
         let runtime = self.context.runtime.clone();
         let session = self.init.session_id.clone();
+        let document_id = self.init.document.id.clone();
+        let epoch = self.attachment_epoch;
         let job = cx.background_executor().spawn(async move {
             if enabled && matches!(read_cloud_sync_enabled(&runtime).await, Ok(false)) {
                 return Ok(None);
@@ -2573,31 +3704,44 @@ impl EditorPane {
             }
             Ok(Some(()))
         });
+        #[cfg(test)]
+        {
+            self.attachment_tasks_pending += 1;
+        }
         cx.spawn(async move |entity, cx| {
             let result = job.await;
+            let synced = matches!(result, Ok(Some(()))).then(|| {
+                cx.update(crate::product::cloud::attachments::notify_attachment_sync_changed)
+            });
             let _ = entity.update(cx, |this, cx| {
-                this.attachment_backup_pending.remove(&doc_id);
-                match result {
-                    Ok(None) => {
-                        this.device_cloud_sync_enabled = Some(false);
-                        crate::product::cloud::attachments::set_cloud_sync_enabled(false, cx);
-                    }
-                    Ok(Some(())) => {
-                        let synced =
-                            crate::product::cloud::attachments::notify_attachment_sync_changed(cx);
-                        if let Some(service) = this.attachment_service.take() {
-                            this.attachment_service = Some(service.with_generation(synced));
+                if this.attachment_epoch == epoch && this.init.document.id == document_id {
+                    this.attachment_backup_pending.remove(&doc_id);
+                    match result {
+                        Ok(None) => {
+                            this.device_cloud_sync_enabled = Some(false);
+                            crate::product::cloud::attachments::set_cloud_sync_enabled(false, cx);
                         }
-                        if let Some(cached) = this.attachment_previews.get_mut(&doc_id) {
-                            cached.generation = 0;
+                        Ok(Some(())) => {
+                            if let Some(synced) = synced
+                                && let Some(service) = this.attachment_service.take()
+                            {
+                                this.attachment_service = Some(service.with_generation(synced));
+                            }
+                            if let Some(cached) = this.attachment_previews.get_mut(&doc_id) {
+                                cached.generation = 0;
+                            }
+                            this.request_attachment_preview(doc_id, true, cx);
                         }
-                        this.request_attachment_preview(doc_id, true, cx);
+                        Err(error) => {
+                            this.message = error;
+                        }
                     }
-                    Err(error) => {
-                        this.message = error;
-                    }
+                    cx.notify();
                 }
-                cx.notify();
+                #[cfg(test)]
+                {
+                    this.attachment_tasks_pending = this.attachment_tasks_pending.saturating_sub(1);
+                }
             });
         })
         .detach();
@@ -2609,15 +3753,19 @@ impl EditorPane {
             return;
         };
         let session = self.init.session_id.clone();
+        let document_id = self.init.document.id.clone();
+        let epoch = self.attachment_epoch;
+        let cancel = self.attachment_cancel.clone();
         let job = cx.background_executor().spawn(async move {
-            let preview = service
-                .resolve(session, id.0.to_string(), CancellationToken::new())
-                .await?;
+            let preview = service.resolve(session, id.0.to_string(), cancel).await?;
             crate::platform::os::open(preview.path.as_ref()).map_err(|error| error.to_string())
         });
         cx.spawn(async move |entity, cx| {
             if let Err(error) = job.await {
                 let _ = entity.update(cx, |this, cx| {
+                    if this.attachment_epoch != epoch || this.init.document.id != document_id {
+                        return;
+                    }
                     this.message = error;
                     cx.notify();
                 });
@@ -2627,13 +3775,15 @@ impl EditorPane {
     }
 
     pub(crate) fn choose_attachment(&mut self, cx: &mut Context<Self>) {
-        if self.attachment_importing || self.read_only {
+        if self.is_attachment_importing() || !self.can_mutate_document() {
             return;
         }
         let Some(service) = self.attachment_service.clone() else {
             return;
         };
-        self.attachment_importing = true;
+        let epoch = self.attachment_epoch;
+        let document_id = self.init.document.id.clone();
+        self.begin_attachment_import(epoch);
         let session = self.init.session_id.clone();
         let job = cx.background_executor().spawn(async move {
             let Some(file) =
@@ -2649,29 +3799,49 @@ impl EditorPane {
         cx.spawn(async move |entity, cx| {
             let result = job.await;
             let _ = entity.update(cx, |this, cx| {
-                match result {
-                    Ok(Some(preview)) => {
-                        let generation = this.attachment_generation();
-                        this.cache_attachment_preview(
-                            preview.id.clone(),
-                            generation,
-                            Ok(preview.clone()),
-                        );
-                        this.pending_attachment = Some(preview);
-                        this.insert_pending_attachment(cx);
-                    }
-                    Ok(None) => {}
-                    Err(error) => this.message = error,
-                }
-                this.attachment_importing = false;
-                cx.notify();
+                this.finish_picker_attachment_import(epoch, &document_id, result, cx);
             });
         })
         .detach();
     }
 
+    pub(super) fn finish_picker_attachment_import(
+        &mut self,
+        epoch: u64,
+        document_id: &DocumentId,
+        result: Result<Option<super::AttachmentPreview>, String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.attachment_epoch != epoch || self.init.document.id != *document_id {
+            return;
+        }
+        self.finish_attachment_import(epoch);
+        if self.is_remotely_deleted() {
+            self.attachment_import.pending_insert = None;
+            cx.notify();
+            return;
+        }
+        match result {
+            Ok(Some(preview)) => {
+                if self.can_mutate_document() {
+                    self.insert_attachments(vec![preview], None, cx);
+                } else {
+                    self.retain_pending_attachments(epoch, vec![preview]);
+                }
+            }
+            Ok(None) => {}
+            Err(error) => {
+                self.message = error;
+            }
+        }
+        cx.notify();
+    }
+
     pub(super) fn paste_image(&mut self, image: gpui::Image, cx: &mut Context<Self>) {
-        if self.attachment_importing {
+        if !self.can_mutate_document() {
+            return;
+        }
+        if self.is_attachment_importing() {
             self.message =
                 "Wait for the current attachment import before pasting another image.".into();
             return;
@@ -2680,7 +3850,9 @@ impl EditorPane {
             self.message = "Configure the active vault before importing attachments.".into();
             return;
         };
-        self.attachment_importing = true;
+        let epoch = self.attachment_epoch;
+        let document_id = self.init.document.id.clone();
+        self.begin_attachment_import(epoch);
         let session = self.init.session_id.clone();
         let job = cx.background_executor().spawn(async move {
             let extension = image
@@ -2697,20 +3869,27 @@ impl EditorPane {
         cx.spawn(async move |entity, cx| {
             let result = job.await;
             let _ = entity.update(cx, |this, cx| {
+                if this.attachment_epoch != epoch || this.init.document.id != document_id {
+                    return;
+                }
+                this.finish_attachment_import(epoch);
+                if this.is_remotely_deleted() {
+                    this.attachment_import.pending_insert = None;
+                    cx.notify();
+                    return;
+                }
                 match result {
                     Ok(preview) => {
-                        let generation = this.attachment_generation();
-                        this.cache_attachment_preview(
-                            preview.id.clone(),
-                            generation,
-                            Ok(preview.clone()),
-                        );
-                        this.pending_attachment = Some(preview);
-                        this.insert_pending_attachment(cx);
+                        if this.can_mutate_document() {
+                            this.insert_attachments(vec![preview], None, cx);
+                        } else {
+                            this.retain_pending_attachments(epoch, vec![preview]);
+                        }
                     }
-                    Err(error) => this.message = error,
+                    Err(error) => {
+                        this.message = error;
+                    }
                 }
-                this.attachment_importing = false;
                 cx.notify();
             });
         })
@@ -2737,15 +3916,26 @@ impl EditorPane {
             .insert(id, CachedAttachmentPreview { generation, result });
     }
 
-    fn insert_pending_attachment(&mut self, cx: &mut Context<Self>) {
-        let (Some(preview), Some(model)) = (&self.pending_attachment, &mut self.model) else {
+    pub(super) fn insert_pending_attachment(&mut self, cx: &mut Context<Self>) {
+        if !self.can_mutate_document() {
+            return;
+        }
+        let previews = self.pending_attachment_previews().to_vec();
+        if previews.is_empty() {
+            return;
+        }
+        let Some(model) = &mut self.model else {
             return;
         };
-        let (kind, attrs) = attachment_node(preview);
         let before = model.revision;
-        let result = model.insert_block_atom(kind, attrs);
+        let result = model.transaction(|model| {
+            previews.iter().try_for_each(|preview| {
+                let (kind, attrs) = attachment_node(preview);
+                model.insert_block_atom(kind, attrs)
+            })
+        });
         if result.is_ok() {
-            self.pending_attachment = None;
+            self.attachment_import.pending_insert = None;
         }
         self.edited(before, result, cx);
     }
@@ -2818,8 +4008,9 @@ impl EditorPane {
                 .flex_shrink_0()
                 .items_center()
                 .gap_1()
-                .px_2()
+                .px(px(10.))
                 .py(px(3.))
+                .rounded(crate::ui::theme::radius::FULL)
                 .border_1()
                 .border_color(colors.border)
                 .bg(if overlay {
@@ -2873,8 +4064,9 @@ impl EditorPane {
             .flex_shrink_0()
             .items_center()
             .gap_1()
-            .px_2()
+            .px(px(10.))
             .py(px(3.))
+            .rounded(crate::ui::theme::radius::FULL)
             .border_1()
             .border_color(if focused { colors.ring } else { colors.border })
             .bg(if focused {
@@ -3095,6 +4287,7 @@ impl EditorPane {
                 .when(!left, |view| view.right(px(4.)))
                 .h(px(56.))
                 .w(px(16.))
+                .rounded(crate::ui::theme::radius::FULL)
                 .flex()
                 .items_center()
                 .justify_center()
@@ -3103,7 +4296,13 @@ impl EditorPane {
                 .bg(colors.card.opacity(0.95))
                 .shadow_sm()
                 .cursor(gpui::CursorStyle::ResizeLeftRight)
-                .child(div().h(px(32.)).w(px(4.)).bg(colors.muted_foreground))
+                .child(
+                    div()
+                        .h(px(32.))
+                        .w(px(4.))
+                        .rounded(crate::ui::theme::radius::FULL)
+                        .bg(colors.muted_foreground),
+                )
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
@@ -3211,6 +4410,7 @@ impl EditorPane {
                     .child(
                         gpui::img(source)
                             .w_full()
+                            .rounded(crate::ui::theme::radius::MD)
                             .bg(colors.card)
                             .object_fit(gpui::ObjectFit::Contain),
                     )
@@ -3223,6 +4423,7 @@ impl EditorPane {
                                 .left(px(-3.))
                                 .right(px(-3.))
                                 .bottom(px(-3.))
+                                .rounded(crate::ui::theme::radius::LG)
                                 .border_1()
                                 .border_color(if selected {
                                     colors.foreground.opacity(0.55)
@@ -3335,6 +4536,7 @@ impl EditorPane {
                     div()
                         .id(("attachment", node.id))
                         .my_1()
+                        .rounded(crate::ui::theme::radius::LG)
                         .border_1()
                         .px_3()
                         .py(px(10.))
@@ -3372,6 +4574,7 @@ impl EditorPane {
                                 gpui::img(image_path)
                                     .w(px(40.))
                                     .h(px(40.))
+                                    .rounded(crate::ui::theme::radius::SM)
                                     .object_fit(gpui::ObjectFit::Contain),
                             )
                         })
@@ -3412,6 +4615,7 @@ impl EditorPane {
                 Some(
                     div()
                         .my_1()
+                        .rounded(crate::ui::theme::radius::LG)
                         .border_1()
                         .px_3()
                         .py(px(10.))
@@ -3554,9 +4758,7 @@ impl EditorPane {
         }).detach();
     }
 
-    fn fetch_conflict(&mut self, cx: &mut Context<Self>) {
-        self.external_generation += 1;
-        let generation = self.external_generation;
+    fn fetch_conflict(&mut self, generation: u64, cx: &mut Context<Self>) {
         // This editor's own document: a summary's conflict is never the session's memo.
         let load =
             super::services::stored(self.context.runtime.clone(), self.init.document.clone());
@@ -3566,11 +4768,52 @@ impl EditorPane {
                 if this.external_generation != generation {
                     return;
                 }
+                if !matches!(
+                    this.lifecycle,
+                    DocumentLifecycle::Loaded(SyncState::SaveConflict {
+                        generation: current,
+                        ..
+                    }) if current == generation
+                ) {
+                    return;
+                }
                 match result {
-                    Ok(snapshot) => this.external = snapshot,
+                    Ok(DocumentWatchEvent::Present(snapshot)) => {
+                        this.lifecycle = DocumentLifecycle::Loaded(SyncState::SaveConflict {
+                            generation,
+                            remote: ConflictRemote::Ready(ExternalRevision {
+                                generation,
+                                snapshot,
+                            }),
+                        });
+                        this.message.clear();
+                    }
+                    Ok(DocumentWatchEvent::Absent { observed_seq }) => {
+                        if this.init.document.is_unsaved()
+                            && !this.journal_saved_before(observed_seq)
+                            && this
+                                .journal
+                                .as_ref()
+                                .is_some_and(SaveJournal::reopen_unsaved_conflict_for_retry)
+                        {
+                            this.lifecycle = DocumentLifecycle::Loaded(SyncState::SaveError {
+                                external: None,
+                            });
+                            this.message =
+                                "Unsaved changes: Competing note was removed. Draft retained; retry save to create this note."
+                                    .into();
+                        } else {
+                            this.mark_remotely_deleted(observed_seq, cx);
+                        }
+                    }
                     Err(error) => {
-                        this.message =
-                            format!("Draft retained. Cannot load the conflicting revision: {error}")
+                        this.lifecycle = DocumentLifecycle::Loaded(SyncState::SaveConflict {
+                            generation,
+                            remote: ConflictRemote::LoadFailed,
+                        });
+                        this.message = format!(
+                            "Draft retained. Cannot load the conflicting revision: {error}"
+                        );
                     }
                 }
                 cx.notify();
@@ -3580,22 +4823,28 @@ impl EditorPane {
     }
 
     pub fn merge_external(&mut self, cx: &mut Context<Self>) {
-        let (Some(model), Some(remote)) = (&self.model, self.external.clone()) else {
+        let (Some(model), Some(journal), Some(external)) = (
+            &self.model,
+            &self.journal,
+            self.mergeable_external().cloned(),
+        ) else {
             return;
         };
-        if model.composing() || model.read_only {
+        if model.composing() || model.read_only || self.read_only {
             self.message = "Finish composition and enable editing before merging".into();
             cx.notify();
             return;
         }
         let revision = model.revision;
         let selection = model.selection;
-        let generation = self.external_generation;
+        let generation = external.generation;
+        let remote = external.snapshot;
         let local = model.document.clone();
-        let base = if self.init.document.body_format.as_ref() == "prosemirror_json" {
-            normalize_stored_prosemirror(self.init.document.body.clone())
+        let ancestor = journal.base();
+        let base = if ancestor.body_format.as_ref() == "prosemirror_json" {
+            normalize_stored_prosemirror(ancestor.body.clone())
         } else {
-            self.init.document.body.clone()
+            ancestor.body.clone()
         };
         let remote_body = if remote.body_format.as_ref() == "prosemirror_json" {
             normalize_stored_prosemirror(remote.body.clone())
@@ -3622,29 +4871,76 @@ impl EditorPane {
         cx.spawn(async move |entity, cx| {
             let result = job.await;
             let _ = entity.update(cx, |this, cx| {
-                if this.external_generation != generation { return; }
-                if this.model.as_ref().is_none_or(|model| model.revision != revision || model.composing()) {
-                    this.message = "Draft changed during merge. Retry merge when typing has stopped.".into(); cx.notify(); return;
+                if this.external_generation != generation
+                    || this
+                        .mergeable_external()
+                        .is_none_or(|current| current.generation != generation)
+                {
+                    return;
+                }
+                if this.read_only
+                    || this.is_remotely_deleted()
+                    || this
+                        .model
+                        .as_ref()
+                        .is_none_or(|model| model.revision != revision || model.composing() || model.read_only)
+                {
+                    this.message = "Draft changed during merge. Retry merge when typing has stopped.".into();
+                    cx.notify();
+                    return;
                 }
                 match result {
                     Ok(document) => {
                         let next = revision + 1;
-                        let result = this.journal.as_ref().ok_or(ServiceError::Closed).and_then(|journal| journal.resolve_conflict(remote.clone(), next, document.clone()));
-                        match result {
-                            Ok(()) => {
+                        match this.journal.as_ref().map(|journal| {
+                            journal.apply_merge(
+                                &ancestor,
+                                remote.clone(),
+                                revision,
+                                next,
+                                document.clone(),
+                            )
+                        }) {
+                            Some(ApplyMergeOutcome::Applied) => {
+                                let was_dirty = this.is_dirty();
                                 let mut model = EditorModel::new(document);
                                 model.revision = next;
                                 model.read_only = this.read_only;
-                                if model.document.resolve(selection.head).is_ok() && model.document.resolve(selection.anchor).is_ok() { model.select(selection); }
+                                if model.document.resolve(selection.head).is_ok()
+                                    && model.document.resolve(selection.anchor).is_ok()
+                                {
+                                    model.select(selection);
+                                }
                                 this.list_count = model.document.root.children.render_blocks();
                                 this.model = Some(model);
+                                this.brief_preview_base_model = None;
                                 this.reset_list(cx);
-                                this.init.document = remote;
-                                this.external = None;
+                                this.adopt_document_snapshot(remote);
+                                this.pending_composition_publish = false;
+                                this.lifecycle =
+                                    DocumentLifecycle::Loaded(SyncState::Dirty { external: None });
                                 this.projection.clear();
+                                this.invalidate_spellcheck();
+                                this.record_share_source_edit(cx);
                                 this.message = "Nonoverlapping changes merged; saving. Undo history reset after merge.".into();
+                                if !was_dirty {
+                                    cx.emit(EditorEvent::Dirty {
+                                        session_id: this.init.session_id.clone(),
+                                        dirty: true,
+                                    });
+                                }
                             }
-                            Err(error) => this.message = error.to_string(),
+                            Some(ApplyMergeOutcome::Busy) => {
+                                this.message = ServiceError::Busy.to_string();
+                            }
+                            Some(ApplyMergeOutcome::StaleBase) => {
+                                this.message =
+                                    "The saved base changed during merge. Both drafts retained; retry merge."
+                                        .into();
+                            }
+                            None => {
+                                this.message = ServiceError::Closed.to_string();
+                            }
                         }
                     }
                     Err(error) => this.message = error,
@@ -3654,19 +4950,54 @@ impl EditorPane {
         }).detach();
     }
 
+    fn is_watch_stopped_message(&self) -> bool {
+        self.message.starts_with(WATCH_STOPPED_PREFIX)
+    }
+
+    fn set_external_available_message(&mut self) {
+        if !self.is_watch_stopped_message() {
+            self.message = EXTERNAL_AVAILABLE_MESSAGE.into();
+        }
+    }
+
+    fn active_clean_reload(&self) -> Option<&ExternalRevision> {
+        self.in_flight_external_reload
+            .as_ref()
+            .filter(|active| active.generation == self.external_generation)
+    }
+
     fn defers_external_revision(&self) -> bool {
-        self.dirty
-            || self.focused
+        self.focused
+            || self.is_dirty()
             || self.link_input.is_some()
             || self.model.as_ref().is_some_and(EditorModel::composing)
     }
 
-    fn maybe_load_deferred_external(&mut self, cx: &mut Context<Self>) {
-        if !self.defers_external_revision()
-            && let Some(snapshot) = self.external.take()
-        {
-            self.load_clean_revision(snapshot, cx);
+    fn set_deferred_external(&mut self, external: ExternalRevision) {
+        if let DocumentLifecycle::Loaded(sync) = &mut self.lifecycle {
+            match sync {
+                SyncState::Clean | SyncState::ExternalUpdateDeferred(_) => {
+                    *sync = SyncState::ExternalUpdateDeferred(external);
+                }
+                SyncState::Dirty { external: slot } | SyncState::SaveError { external: slot } => {
+                    *slot = Some(external);
+                }
+                SyncState::SaveConflict { .. } | SyncState::RemotelyDeleted { .. } => {}
+            }
         }
+    }
+
+    fn maybe_load_deferred_external(&mut self, cx: &mut Context<Self>) {
+        if self.defers_external_revision() {
+            return;
+        }
+        let snapshot = match &self.lifecycle {
+            DocumentLifecycle::Loaded(SyncState::ExternalUpdateDeferred(ext)) => {
+                ext.snapshot.clone()
+            }
+            _ => return,
+        };
+        self.load_clean_revision(snapshot, cx);
     }
 
     pub fn apply_external_revision(
@@ -3679,36 +5010,336 @@ impl EditorPane {
         self.remote_revision(snapshot, cx);
     }
 
+    fn supersede_same_content_observation(
+        &mut self,
+        snapshot: DocumentSnapshot,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let updated = match &self.journal {
+            Some(journal) => match journal.advance_base_observation(&snapshot) {
+                Some(updated) => updated,
+                None => return false,
+            },
+            None => snapshot.clone(),
+        };
+        self.external_generation += 1;
+        self.in_flight_external_reload = None;
+        self.init.document = updated;
+        if let DocumentLifecycle::Loaded(sync) = &mut self.lifecycle {
+            match sync {
+                SyncState::ExternalUpdateDeferred(ext)
+                    if ext.snapshot.id == snapshot.id && !ext.snapshot.is_newer_than(&snapshot) =>
+                {
+                    *sync = SyncState::Clean;
+                    if self.message == EXTERNAL_AVAILABLE_MESSAGE {
+                        self.message.clear();
+                    }
+                }
+                SyncState::Dirty { external }
+                    if external.as_ref().is_some_and(|ext| {
+                        ext.snapshot.id == snapshot.id && !ext.snapshot.is_newer_than(&snapshot)
+                    }) =>
+                {
+                    *external = None;
+                    if self.message == EXTERNAL_AVAILABLE_MESSAGE {
+                        self.message.clear();
+                    }
+                }
+                SyncState::SaveError { external }
+                    if external.as_ref().is_some_and(|ext| {
+                        ext.snapshot.id == snapshot.id && !ext.snapshot.is_newer_than(&snapshot)
+                    }) =>
+                {
+                    *external = None;
+                }
+                _ => {}
+            }
+        }
+        cx.notify();
+        true
+    }
+
     pub fn remote_revision(&mut self, snapshot: DocumentSnapshot, cx: &mut Context<Self>) {
-        if snapshot.id != self.init.document.id
+        if self.backend != EditorBackend::LocalJournal
+            || snapshot.id != self.init.document.id
             || snapshot.session_id != self.init.session_id
-            || snapshot.updated_at == self.init.document.updated_at
         {
             return;
         }
-        self.external_generation += 1;
-        if self.defers_external_revision() {
-            self.external = Some(snapshot);
-            if self.save_failed {
-                // A failed save plus another revision is the note banner's save conflict.
-                self.message.clear();
-            } else {
-                self.message = "A remote revision is available. Your draft and composition are retained; resolve before saving.".into();
+        match &mut self.lifecycle {
+            DocumentLifecycle::Loading { pending_watch, .. } => {
+                match pending_watch {
+                    Some(PendingWatchUpdate::Deleted {
+                        observed_seq: del_seq,
+                    }) => {
+                        if !is_snapshot_newer_than_deletion(
+                            &snapshot,
+                            *del_seq,
+                            &self.init.document,
+                        ) || (self.init.document.observed_seq.is_some()
+                            && !snapshot.is_newer_than(&self.init.document))
+                        {
+                            return;
+                        }
+                        *pending_watch = Some(PendingWatchUpdate::Revision(snapshot));
+                        if self.message == REMOTELY_DELETED_MESSAGE {
+                            self.message.clear();
+                        }
+                        self.apply_read_only(cx);
+                    }
+                    Some(PendingWatchUpdate::Revision(existing)) => {
+                        if !snapshot.is_newer_than(&self.init.document)
+                            || !snapshot.is_newer_than(existing)
+                        {
+                            return;
+                        }
+                        *pending_watch = Some(PendingWatchUpdate::Revision(snapshot));
+                    }
+                    None => {
+                        if !snapshot.is_newer_than(&self.init.document) {
+                            return;
+                        }
+                        *pending_watch = Some(PendingWatchUpdate::Revision(snapshot));
+                    }
+                }
+                return;
             }
-            cx.notify();
+            DocumentLifecycle::LoadFailed => return,
+            DocumentLifecycle::Loaded(SyncState::RemotelyDeleted {
+                dirty,
+                observed_seq: del_seq,
+            }) => {
+                let dirty = *dirty;
+                let del_seq = *del_seq;
+                if !is_snapshot_newer_than_deletion(&snapshot, del_seq, &self.init.document)
+                    || (self.init.document.observed_seq.is_some()
+                        && !snapshot.is_newer_than(&self.init.document))
+                {
+                    return;
+                }
+                if self.message == REMOTELY_DELETED_MESSAGE {
+                    self.message.clear();
+                }
+                if !dirty {
+                    self.lifecycle = DocumentLifecycle::Loaded(SyncState::Clean);
+                    self.apply_read_only(cx);
+                } else {
+                    match self.journal.as_ref().map(SaveJournal::status) {
+                        Some(JournalStatus::Conflicted) => {
+                            self.external_generation += 1;
+                            let generation = self.external_generation;
+                            self.in_flight_external_reload = None;
+                            self.lifecycle = DocumentLifecycle::Loaded(SyncState::SaveConflict {
+                                generation,
+                                remote: ConflictRemote::Ready(ExternalRevision {
+                                    generation,
+                                    snapshot,
+                                }),
+                            });
+                            self.message.clear();
+                            self.apply_read_only(cx);
+                            return;
+                        }
+                        Some(JournalStatus::Failed) => {
+                            self.lifecycle =
+                                DocumentLifecycle::Loaded(SyncState::SaveError { external: None });
+                            self.message =
+                                "Unsaved changes: Draft retained; retry or resolve the external revision."
+                                    .into();
+                            self.apply_read_only(cx);
+                        }
+                        Some(JournalStatus::Clean { acknowledged }) => {
+                            self.lifecycle =
+                                DocumentLifecycle::Loaded(SyncState::Dirty { external: None });
+                            let handled_same = snapshot.same_revision_content(&self.init.document)
+                                && self.supersede_same_content_observation(snapshot.clone(), cx);
+                            if !handled_same {
+                                self.external_generation += 1;
+                                let generation = self.external_generation;
+                                self.in_flight_external_reload = None;
+                                self.lifecycle = DocumentLifecycle::Loaded(SyncState::Dirty {
+                                    external: Some(ExternalRevision {
+                                        generation,
+                                        snapshot,
+                                    }),
+                                });
+                                self.set_external_available_message();
+                            }
+                            if let Some(model) = &self.model
+                                && model.revision > acknowledged
+                                && !model.composing()
+                            {
+                                self.pending_composition_publish = true;
+                            }
+                            self.apply_read_only(cx);
+                            return;
+                        }
+                        Some(JournalStatus::PendingOrSaving) | None => {
+                            self.lifecycle =
+                                DocumentLifecycle::Loaded(SyncState::Dirty { external: None });
+                            self.apply_read_only(cx);
+                        }
+                    }
+                }
+            }
+            DocumentLifecycle::Loaded(_) => {
+                if !snapshot.is_newer_than(&self.init.document) {
+                    return;
+                }
+            }
+        }
+        if self.current_external().is_some_and(|existing| {
+            existing.snapshot.id == snapshot.id && !snapshot.is_newer_than(&existing.snapshot)
+        }) || self.active_clean_reload().is_some_and(|active| {
+            active.snapshot.id == snapshot.id && !snapshot.is_newer_than(&active.snapshot)
+        }) {
             return;
+        }
+        if !matches!(
+            self.lifecycle,
+            DocumentLifecycle::Loaded(SyncState::SaveConflict { .. })
+        ) && snapshot.same_revision_content(&self.init.document)
+        {
+            if self.supersede_same_content_observation(snapshot.clone(), cx) {
+                return;
+            }
+            if matches!(
+                self.lifecycle,
+                DocumentLifecycle::Loaded(SyncState::Clean | SyncState::ExternalUpdateDeferred(_))
+            ) {
+                self.external_generation += 1;
+                let generation = self.external_generation;
+                self.in_flight_external_reload = None;
+                self.lifecycle = DocumentLifecycle::Loaded(SyncState::ExternalUpdateDeferred(
+                    ExternalRevision {
+                        generation,
+                        snapshot,
+                    },
+                ));
+                self.set_external_available_message();
+                cx.notify();
+                return;
+            }
+        }
+        match &mut self.lifecycle {
+            DocumentLifecycle::Loaded(SyncState::SaveConflict { .. }) => {
+                self.external_generation += 1;
+                let generation = self.external_generation;
+                self.in_flight_external_reload = None;
+                self.lifecycle = DocumentLifecycle::Loaded(SyncState::SaveConflict {
+                    generation,
+                    remote: ConflictRemote::Ready(ExternalRevision {
+                        generation,
+                        snapshot,
+                    }),
+                });
+                self.message.clear();
+                cx.notify();
+                return;
+            }
+            DocumentLifecycle::Loaded(SyncState::SaveError { external }) => {
+                self.external_generation += 1;
+                let generation = self.external_generation;
+                self.in_flight_external_reload = None;
+                *external = Some(ExternalRevision {
+                    generation,
+                    snapshot,
+                });
+                cx.notify();
+                return;
+            }
+            DocumentLifecycle::Loaded(SyncState::Dirty { external }) => {
+                self.external_generation += 1;
+                let generation = self.external_generation;
+                self.in_flight_external_reload = None;
+                *external = Some(ExternalRevision {
+                    generation,
+                    snapshot,
+                });
+                self.set_external_available_message();
+                cx.notify();
+                return;
+            }
+            DocumentLifecycle::Loaded(SyncState::Clean | SyncState::ExternalUpdateDeferred(_)) => {
+                if self.defers_external_revision() {
+                    self.external_generation += 1;
+                    let generation = self.external_generation;
+                    self.in_flight_external_reload = None;
+                    self.lifecycle = DocumentLifecycle::Loaded(SyncState::ExternalUpdateDeferred(
+                        ExternalRevision {
+                            generation,
+                            snapshot,
+                        },
+                    ));
+                    self.set_external_available_message();
+                    cx.notify();
+                    return;
+                }
+            }
+            _ => return,
         }
         self.load_clean_revision(snapshot, cx);
     }
 
     fn load_clean_revision(&mut self, snapshot: DocumentSnapshot, cx: &mut Context<Self>) {
+        if snapshot.id != self.init.document.id || !snapshot.is_newer_than(&self.init.document) {
+            if matches!(
+                &self.lifecycle,
+                DocumentLifecycle::Loaded(SyncState::ExternalUpdateDeferred(ext))
+                    if ext.snapshot.id == self.init.document.id
+                        && !ext.snapshot.is_newer_than(&self.init.document)
+            ) {
+                self.lifecycle = DocumentLifecycle::Loaded(SyncState::Clean);
+                if self.message == EXTERNAL_AVAILABLE_MESSAGE {
+                    self.message.clear();
+                }
+                cx.notify();
+            }
+            return;
+        }
+        if self.active_clean_reload().is_some_and(|active| {
+            active.snapshot.id == snapshot.id && !snapshot.is_newer_than(&active.snapshot)
+        }) {
+            return;
+        }
+        if snapshot.same_revision_content(&self.init.document) {
+            if !self.supersede_same_content_observation(snapshot.clone(), cx) {
+                self.external_generation += 1;
+                let generation = self.external_generation;
+                self.in_flight_external_reload = None;
+                self.set_deferred_external(ExternalRevision {
+                    generation,
+                    snapshot,
+                });
+                cx.notify();
+            }
+            return;
+        }
+        self.external_generation += 1;
+        let generation = self.external_generation;
         if snapshot.body_format.as_ref() != "prosemirror_json" {
+            self.in_flight_external_reload = None;
             self.message = "Unsupported remote format retained; local document unchanged".into();
-            self.external = Some(snapshot);
+            self.set_deferred_external(ExternalRevision {
+                generation,
+                snapshot,
+            });
             cx.notify();
             return;
         }
-        let generation = self.external_generation;
+        let in_flight = ExternalRevision {
+            generation,
+            snapshot: snapshot.clone(),
+        };
+        self.in_flight_external_reload = Some(in_flight.clone());
+        if let DocumentLifecycle::Loaded(SyncState::ExternalUpdateDeferred(ext)) =
+            &mut self.lifecycle
+            && (snapshot.is_newer_than(&ext.snapshot)
+                || (ext.snapshot.same_revision_content(&snapshot)
+                    && !ext.snapshot.is_newer_than(&snapshot)))
+        {
+            *ext = in_flight;
+        }
         let body = with_title(
             normalize_stored_prosemirror(snapshot.body.clone()),
             self.title.as_deref(),
@@ -3721,29 +5352,148 @@ impl EditorPane {
         cx.spawn(async move |entity, cx| {
             let parsed = job.await;
             let _ = entity.update(cx, |this, cx| {
-                if this.external_generation != generation { return; }
+                if this.external_generation != generation {
+                    return;
+                }
+                this.in_flight_external_reload = None;
+                if matches!(
+                    this.lifecycle,
+                    DocumentLifecycle::Loading { .. }
+                        | DocumentLifecycle::LoadFailed
+                        | DocumentLifecycle::Loaded(
+                            SyncState::RemotelyDeleted { .. } | SyncState::SaveConflict { .. }
+                        )
+                ) {
+                    return;
+                }
+                if snapshot.id != this.init.document.id
+                    || !snapshot.is_newer_than(&this.init.document)
+                {
+                    if matches!(
+                        &this.lifecycle,
+                        DocumentLifecycle::Loaded(SyncState::ExternalUpdateDeferred(ext))
+                            if ext.snapshot.id == this.init.document.id
+                                && (!ext.snapshot.is_newer_than(&this.init.document)
+                                    || ext.snapshot.same_revision_content(&this.init.document))
+                    ) {
+                        this.lifecycle = DocumentLifecycle::Loaded(SyncState::Clean);
+                        if this.message == EXTERNAL_AVAILABLE_MESSAGE {
+                            this.message.clear();
+                        }
+                        cx.notify();
+                    }
+                    return;
+                }
+                if snapshot.same_revision_content(&this.init.document) {
+                    if !this.supersede_same_content_observation(snapshot.clone(), cx) {
+                        this.set_deferred_external(ExternalRevision {
+                            generation,
+                            snapshot,
+                        });
+                        cx.notify();
+                    }
+                    return;
+                }
                 if this.defers_external_revision() {
-                    this.external = Some(snapshot); return;
+                    this.set_deferred_external(ExternalRevision {
+                        generation,
+                        snapshot,
+                    });
+                    if matches!(
+                        this.lifecycle,
+                        DocumentLifecycle::Loaded(
+                            SyncState::ExternalUpdateDeferred(_) | SyncState::Dirty { .. }
+                        )
+                    ) {
+                        this.set_external_available_message();
+                    }
+                    cx.notify();
+                    return;
                 }
                 match parsed {
-                    Ok(document) if this.journal.as_ref().is_some_and(|journal| journal.rebase_if_clean(snapshot.clone())) => {
-                        this.spell_menu = None;
-                        this.list_count = document.root.children.render_blocks();
-                        let mut model = EditorModel::new(document);
-                        model.read_only = this.read_only;
-                        this.model = Some(model);
-                        this.reset_list(cx);
-                        this.init.document = snapshot;
-                        this.projection.clear();
-                        this.message = "Remote revision loaded. Undo history was reset to protect remote edits.".into();
-                        this.external = None;
+                    Ok(document) => match this
+                        .journal
+                        .as_ref()
+                        .map(|journal| journal.rebase_if_clean(snapshot.clone()))
+                    {
+                        Some(RebaseOutcome::Rebased) => {
+                            this.spell_menu = None;
+                            this.invalidate_spellcheck();
+                            this.list_count = document.root.children.render_blocks();
+                            let mut model = EditorModel::new(document);
+                            model.read_only = this.read_only;
+                            this.model = Some(model);
+                            this.brief_preview_base_model = None;
+                            this.reset_list(cx);
+                            this.init.document = snapshot;
+                            this.pending_composition_publish = false;
+                            this.projection.clear();
+                            this.lifecycle = DocumentLifecycle::Loaded(SyncState::Clean);
+                            if !this.is_watch_stopped_message() {
+                                this.message.clear();
+                            }
+                        }
+                        Some(RebaseOutcome::Stale) => {
+                            if matches!(
+                                &this.lifecycle,
+                                DocumentLifecycle::Loaded(SyncState::ExternalUpdateDeferred(ext))
+                                    if ext.snapshot.id == snapshot.id
+                                        && !ext.snapshot.is_newer_than(&snapshot)
+                            ) {
+                                this.lifecycle = DocumentLifecycle::Loaded(SyncState::Clean);
+                                if this.message == EXTERNAL_AVAILABLE_MESSAGE {
+                                    this.message.clear();
+                                }
+                            }
+                        }
+                        Some(RebaseOutcome::Dirty) | None => {
+                            this.set_deferred_external(ExternalRevision {
+                                generation,
+                                snapshot,
+                            });
+                        }
+                    },
+                    Err(error) => {
+                        this.message = error;
+                        this.set_deferred_external(ExternalRevision {
+                            generation,
+                            snapshot,
+                        });
                     }
-                    Ok(_) => { this.external = Some(snapshot); }
-                    Err(error) => { this.message = error; this.external = Some(snapshot); }
                 }
                 cx.notify();
             });
-        }).detach();
+        })
+        .detach();
+    }
+
+    fn prune_projection(&mut self) {
+        if self.projection.len() >= 128 && !self.layouts.is_empty() {
+            let visible: HashSet<_> = self.layouts.keys().copied().collect();
+            self.projection.retain(|_, block| {
+                block.grid.is_some() || block.rows.iter().any(|row| visible.contains(&row.id))
+            });
+        }
+    }
+
+    fn cache_projection(&mut self, id: u64, projected: Arc<ProjectedBlock>) {
+        if self.projection.len() >= 128 && !self.projection.contains_key(&id) {
+            self.prune_projection();
+            if self.projection.len() >= 256 {
+                if !self.layouts.is_empty() {
+                    let visible: HashSet<_> = self.layouts.keys().copied().collect();
+                    self.projection
+                        .retain(|_, block| block.rows.iter().any(|row| visible.contains(&row.id)));
+                }
+                if self.projection.len() >= 256 {
+                    self.projection.retain(|_, block| block.grid.is_some());
+                    if self.projection.len() >= 256 {
+                        self.projection.clear();
+                    }
+                }
+            }
+        }
+        self.projection.insert(id, projected);
     }
 
     fn render_block(
@@ -3757,10 +5507,10 @@ impl EditorPane {
         {
             return footer.clone().into_any_element();
         }
-        let Some(model) = &self.model else {
-            return div().into_any_element();
-        };
-        let Some((node, start, style)) = surface::block_layout(&model.document, index) else {
+        let Some((node, start, style, selection)) = self.model.as_ref().and_then(|model| {
+            let (node, start, style) = surface::block_layout(&model.document, index)?;
+            Some((node, start, style, model.selection))
+        }) else {
             return div().into_any_element();
         };
         if let Some(preview) =
@@ -3769,39 +5519,66 @@ impl EditorPane {
             return preview;
         }
         let cached = self.projection.get(&node.id).cloned();
-        let current = cached
+        let mut current = cached
             .as_ref()
             .is_some_and(|cached| Arc::ptr_eq(&cached.source, &node) && cached.style == style);
-        if !current && self.projecting.len() < 8 && self.projecting.insert(node.id) {
-            let id = node.id;
-            let job = cx
-                .background_executor()
-                .spawn(async move { Arc::new(ProjectedBlock::with_layout(node, style)) });
-            cx.spawn(async move |entity, cx| {
-                let projected = job.await;
-                let _ = entity.update(cx, |this, cx| {
-                    this.projecting.remove(&id);
-                    if this.projection.len() >= 128 {
-                        let visible: HashSet<_> = this.layouts.keys().copied().collect();
-                        this.projection.retain(|_, block| {
-                            block.rows.iter().any(|row| visible.contains(&row.id))
-                        });
-                        if this.projection.len() >= 128 {
-                            this.projection.clear();
+        let selection_in_block = {
+            let block_end = start + node.units();
+            (start..block_end).contains(&selection.head)
+                || (start..block_end).contains(&selection.anchor)
+        };
+        let sync_project = if selection_in_block {
+            node.units() <= ACTIVE_SYNC_PROJECTION_MAX_UNITS
+        } else {
+            node.kind() != "table" && node.units() <= SYNC_PROJECTION_MAX_UNITS
+        };
+        let cached = if !current && sync_project {
+            // Project normal and edited blocks inline so keystrokes paint updated text,
+            // caret, and layouts on the same frame instead of blinking through a stale frame.
+            let projected = Arc::new(ProjectedBlock::with_layout(node.clone(), style.clone()));
+            self.cache_projection(node.id, projected.clone());
+            self.projecting.remove(&node.id);
+            current = true;
+            Some(projected)
+        } else {
+            if !current && self.projecting.len() < 8 && self.projecting.insert(node.id) {
+                let id = node.id;
+                let expected_source = node.clone();
+                let expected_style = style.clone();
+                let job = cx
+                    .background_executor()
+                    .spawn(async move { Arc::new(ProjectedBlock::with_layout(node, style)) });
+                cx.spawn(async move |entity, cx| {
+                    let projected = job.await;
+                    let _ = entity.update(cx, |this, cx| {
+                        this.projecting.remove(&id);
+                        let still_matches = this
+                            .model
+                            .as_ref()
+                            .and_then(|model| surface::block_layout(&model.document, index))
+                            .is_some_and(|(current_node, _, current_style)| {
+                                current_node.id == id
+                                    && Arc::ptr_eq(&current_node, &expected_source)
+                                    && current_style == expected_style
+                            });
+                        if still_matches {
+                            this.cache_projection(id, projected);
+                            if index < this.list_count {
+                                // Remeasure in place so completing an off-thread projection
+                                // preserves any scroll offset inside the anchored block.
+                                this.list.remeasure_items(index..index + 1);
+                            }
+                            if this.pending_reveal.is_some() {
+                                this.reveal_caret();
+                            }
                         }
-                    }
-                    this.projection.insert(id, projected);
-                    if index < this.list_count {
-                        this.splice_list_block(index, cx);
-                    }
-                    if this.pending_reveal.is_some() {
-                        this.reveal_caret();
-                    }
-                    cx.notify();
-                });
-            })
-            .detach();
-        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+            cached
+        };
         // Shipping's placeholder plugin labels the empty text block holding the selection anchor.
         let anchor = self.model.as_ref().map(|model| model.selection.anchor);
         let marked = self.model.as_ref().and_then(EditorModel::marked_range);
@@ -3832,6 +5609,12 @@ impl EditorPane {
                 let grid = block.grid.as_ref().expect("grid");
                 let colors = theme(window);
                 let table_id = block.source.id;
+                let max_row = grid
+                    .cells
+                    .iter()
+                    .map(|cell| cell.row + cell.rowspan as i16 - 1)
+                    .max()
+                    .unwrap_or(0);
                 div()
                     .id(("editor-table", table_id))
                     .role(gpui::Role::Table)
@@ -3840,10 +5623,13 @@ impl EditorPane {
                     .grid_cols(grid.columns)
                     .w_full()
                     .my_4()
-                    .border_t_1()
-                    .border_l_1()
+                    .overflow_hidden()
+                    .rounded(crate::ui::theme::radius::LG)
+                    .border_1()
                     .border_color(colors.border)
                     .children(grid.cells.iter().enumerate().map(|(cell_ix, cell)| {
+                        let last_col = cell.column + cell.colspan as i16 > grid.columns as i16;
+                        let last_row = cell.row + cell.rowspan as i16 > max_row;
                         div()
                             .id(("editor-cell", table_id.wrapping_mul(10007) + cell_ix as u64))
                             .role(if cell.header {
@@ -3858,8 +5644,8 @@ impl EditorPane {
                             .row_span(cell.rowspan)
                             .row_start(cell.row)
                             .min_w_0()
-                            .border_r_1()
-                            .border_b_1()
+                            .when(!last_col, |view| view.border_r_1())
+                            .when(!last_row, |view| view.border_b_1())
                             .border_color(colors.border)
                             .py_2()
                             .px_3()
@@ -4088,10 +5874,23 @@ impl EditorPane {
         {
             let head = model.selection.head;
             self.pending_reveal = Some(head);
-            if !self
-                .layouts
-                .values()
-                .any(|layout| layout.bounds_for(head..head).is_some())
+            // Typing at the end of a visible paragraph advances `head` past the previous frame's
+            // layout range; keep the viewport steady and let `finish_reveal` adjust if needed.
+            let block_rendered =
+                surface::block_layout(&model.document, index).is_some_and(|(node, _, _)| {
+                    self.layouts.contains_key(&node.id)
+                        || self.projection.get(&node.id).is_some_and(|block| {
+                            block
+                                .rows
+                                .iter()
+                                .any(|row| self.layouts.contains_key(&row.id))
+                        })
+                });
+            if !block_rendered
+                && !self
+                    .layouts
+                    .values()
+                    .any(|layout| layout.bounds_for(head..head).is_some())
             {
                 self.list.scroll_to(ListOffset {
                     item_ix: index,
@@ -4377,14 +6176,12 @@ impl Render for EditorPane {
         }
         self.refresh_find();
         if self.backend == EditorBackend::External
+            && !self.read_only
             && let Some(model) = &self.model
-            && model.revision != self.external_emitted_revision
             && !model.composing()
         {
-            self.external_emitted_revision = model.revision;
-            cx.emit(EditorExternalEvent::Changed {
-                revision: model.revision,
-            });
+            let revision = model.revision;
+            self.emit_external_change(revision, cx);
         }
         if !cx.has_active_drag() {
             self.drop_cursor = None;
@@ -4444,6 +6241,7 @@ impl Render for EditorPane {
         let menu_position =
             popup_position(trigger.and_then(anchor_at).or(caret), 280., 256., true, 4.);
         let toolbar_position = popup_position(caret, 186., 36., false, 8.);
+        self.prune_projection();
         self.layouts.clear();
         self.a11y_layouts.borrow_mut().clear();
         self.image_bounds.clear();
@@ -4468,6 +6266,7 @@ impl Render for EditorPane {
                         .max_h(px(256.))
                         .overflow_y_scroll()
                         .p_1()
+                        .rounded(crate::ui::theme::radius::LG)
                         .border_1()
                         .border_color(colors.border)
                         .bg(colors.popover)
@@ -4497,7 +6296,8 @@ impl Render for EditorPane {
                                         this.slash_commit(cx);
                                     })
                                     .h(px(32.))
-                                    .px_2()
+                                    .px_3()
+                                    .rounded(crate::ui::theme::radius::FULL)
                                     .flex()
                                     .items_center()
                                     .gap(px(6.))
@@ -4555,6 +6355,7 @@ impl Render for EditorPane {
                     .max_w(px(280.))
                     .min_w(px(160.))
                     .p_1()
+                    .rounded(crate::ui::theme::radius::LG)
                     .border_1()
                     .border_color(colors.border)
                     .bg(colors.popover)
@@ -4577,7 +6378,8 @@ impl Render for EditorPane {
                                     this.commit_mention(cx);
                                 })
                                 .h(px(32.))
-                                .px_2()
+                                .px_3()
+                                .rounded(crate::ui::theme::radius::FULL)
                                 .flex()
                                 .items_center()
                                 .gap(px(6.))
@@ -4635,6 +6437,7 @@ impl Render for EditorPane {
                 .min_w(px(180.))
                 .max_w(px(240.))
                 .p_1()
+                .rounded(crate::ui::theme::radius::LG)
                 .border_1()
                 .border_color(colors.border)
                 .bg(colors.popover)
@@ -4665,7 +6468,8 @@ impl Render for EditorPane {
                                     this.apply_spell_suggestion(&press_choice, window, cx);
                                 })
                                 .h(px(28.))
-                                .px_2()
+                                .px_3()
+                                .rounded(crate::ui::theme::radius::FULL)
                                 .flex()
                                 .items_center()
                                 .text_sm()
@@ -4690,7 +6494,8 @@ impl Render for EditorPane {
                         .a11y_menu_item("Ignore Spelling")
                         .a11y_press(cx, |this, window, cx| this.ignore_spelling(window, cx))
                         .h(px(28.))
-                        .px_2()
+                        .px_3()
+                        .rounded(crate::ui::theme::radius::FULL)
                         .flex()
                         .items_center()
                         .text_sm()
@@ -4712,7 +6517,8 @@ impl Render for EditorPane {
                         .a11y_menu_item("Add to Dictionary")
                         .a11y_press(cx, |this, window, cx| this.learn_spelling(window, cx))
                         .h(px(28.))
-                        .px_2()
+                        .px_3()
+                        .rounded(crate::ui::theme::radius::FULL)
                         .flex()
                         .items_center()
                         .text_sm()
@@ -4733,7 +6539,7 @@ impl Render for EditorPane {
         let weak_select = cx.weak_entity();
         let weak_replace = cx.weak_entity();
         let weak_set_value = cx.weak_entity();
-        let read_only = self.read_only;
+        let read_only = self.read_only || crate::ui::a11y::is_window_input_blocked(window, cx);
         div()
             .id("native-note-editor")
             .size_full()
@@ -4750,28 +6556,42 @@ impl Render for EditorPane {
                 view.aria_placeholder(placeholder)
             })
             .on_a11y_action(accesskit::Action::Focus, move |_, window, cx| {
+                if crate::ui::a11y::is_window_input_blocked(window, cx) {
+                    return;
+                }
                 let _ = weak_focus.update(cx, |this, cx| {
                     this.focus.focus(window, cx);
                     Caret::reset_entity(&this.caret, cx);
                     cx.notify();
                 });
             })
-            .on_a11y_action(accesskit::Action::SetTextSelection, move |data, _, cx| {
-                if let Some(accesskit::ActionData::SetTextSelection(selection)) = data {
-                    let selection = *selection;
-                    let _ = weak_select.update(cx, |this, cx| {
-                        this.apply_a11y_selection(selection, cx);
-                    });
-                }
-            })
+            .on_a11y_action(
+                accesskit::Action::SetTextSelection,
+                move |data, window, cx| {
+                    if crate::ui::a11y::is_window_input_blocked(window, cx) {
+                        return;
+                    }
+                    if let Some(accesskit::ActionData::SetTextSelection(selection)) = data {
+                        let selection = *selection;
+                        let _ = weak_select.update(cx, |this, cx| {
+                            this.apply_a11y_selection(selection, cx);
+                        });
+                    }
+                },
+            )
             .when(!read_only, |view| {
                 view.on_a11y_action(
                     accesskit::Action::ReplaceSelectedText,
-                    move |data, _, cx| {
+                    move |data, window, cx| {
+                        if crate::ui::a11y::is_window_input_blocked(window, cx) {
+                            return;
+                        }
                         if let Some(accesskit::ActionData::Value(text)) = data {
                             let text = text.to_string();
                             let _ = weak_replace.update(cx, |this, cx| {
-                                if let Some(model) = &mut this.model {
+                                if !this.read_only
+                                    && let Some(model) = &mut this.model
+                                {
                                     let before = model.revision;
                                     let result = model.replace(model.selection.range(), &text);
                                     this.edited(before, result, cx);
@@ -4780,18 +6600,26 @@ impl Render for EditorPane {
                         }
                     },
                 )
-                .on_a11y_action(accesskit::Action::SetValue, move |data, _, cx| {
-                    if let Some(accesskit::ActionData::Value(text)) = data {
-                        let text = text.to_string();
-                        let _ = weak_set_value.update(cx, |this, cx| {
-                            if let Some(model) = &mut this.model {
-                                let before = model.revision;
-                                let result = model.replace_all_plain_text(&text);
-                                this.edited(before, result, cx);
-                            }
-                        });
-                    }
-                })
+                .on_a11y_action(
+                    accesskit::Action::SetValue,
+                    move |data, window, cx| {
+                        if crate::ui::a11y::is_window_input_blocked(window, cx) {
+                            return;
+                        }
+                        if let Some(accesskit::ActionData::Value(text)) = data {
+                            let text = text.to_string();
+                            let _ = weak_set_value.update(cx, |this, cx| {
+                                if !this.read_only
+                                    && let Some(model) = &mut this.model
+                                {
+                                    let before = model.revision;
+                                    let result = model.replace_all_plain_text(&text);
+                                    this.edited(before, result, cx);
+                                }
+                            });
+                        }
+                    },
+                )
             })
             .when(window.is_a11y_active(), |view| {
                 let (text, doc_and_sel) = self
@@ -4973,18 +6801,28 @@ impl Render for EditorPane {
             .when(!self.message.is_empty(), |container| {
                 container.child(div().p_2().text_sm().child(self.message.clone()))
             })
-            .when(self.pending_attachment.is_some(), |view| {
-                view.child(
-                    div()
-                        .id("insert-upload")
-                        .px_3()
-                        .py_1()
-                        .text_sm()
-                        .cursor_pointer()
-                        .on_click(cx.listener(|this, _, _, cx| this.insert_pending_attachment(cx)))
-                        .child("Insert uploaded attachment at cursor"),
-                )
-            })
+            .when(
+                !self.pending_attachment_previews().is_empty() && self.can_mutate_document(),
+                |view| {
+                    let label = if self.pending_attachment_previews().len() == 1 {
+                        "Insert uploaded attachment at cursor"
+                    } else {
+                        "Insert uploaded attachments at cursor"
+                    };
+                    view.child(
+                        div()
+                            .id("insert-upload")
+                            .px_3()
+                            .py_1()
+                            .text_sm()
+                            .cursor_pointer()
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.insert_pending_attachment(cx)),
+                            )
+                            .child(label),
+                    )
+                },
+            )
             .when(
                 {
                     let has_selection = self
@@ -5004,7 +6842,8 @@ impl Render for EditorPane {
                     };
                     let can_comment_selection =
                         self.can_comment && self.capture_selection_comment_anchor().is_some();
-                    let read_only = self.read_only;
+                    let read_only =
+                        self.read_only || crate::ui::a11y::is_window_input_blocked(window, cx);
                     let supports_underline = self.supports_mark("underline");
                     view.child(gpui::deferred(
                         div()
@@ -5017,6 +6856,7 @@ impl Render for EditorPane {
                             .items_center()
                             .gap(px(2.))
                             .p_1()
+                            .rounded(crate::ui::theme::radius::FULL)
                             .border_1()
                             .border_color(colors.border)
                             .bg(colors.popover)
@@ -5056,6 +6896,7 @@ impl Render for EditorPane {
                                                 })
                                                 .group(kind)
                                                 .size(px(28.))
+                                                .rounded(crate::ui::theme::radius::FULL)
                                                 .flex()
                                                 .items_center()
                                                 .justify_center()
@@ -5111,7 +6952,8 @@ impl Render for EditorPane {
                                             this.request_comment_on_selection(cx);
                                         })
                                         .h(px(28.))
-                                        .px_2()
+                                        .px(px(10.))
+                                        .rounded(crate::ui::theme::radius::FULL)
                                         .flex()
                                         .items_center()
                                         .gap(px(4.))
@@ -5149,6 +6991,7 @@ impl Render for EditorPane {
                             .items_center()
                             .gap_2()
                             .p_2()
+                            .rounded(crate::ui::theme::radius::LG)
                             .border_1()
                             .border_color(colors.border)
                             .bg(colors.popover)
@@ -5167,8 +7010,9 @@ impl Render for EditorPane {
                                     .id("save-link")
                                     .a11y_button("Apply")
                                     .a11y_press(cx, |this, window, cx| this.commit_link(window, cx))
-                                    .px_2()
+                                    .px_3()
                                     .py_1()
+                                    .rounded(crate::ui::theme::radius::FULL)
                                     .text_sm()
                                     .cursor_pointer()
                                     .child("Apply")
@@ -5185,8 +7029,9 @@ impl Render for EditorPane {
                                     .id("remove-link")
                                     .a11y_button("Remove")
                                     .a11y_press(cx, |this, window, cx| this.remove_link(window, cx))
-                                    .px_2()
+                                    .px_3()
                                     .py_1()
+                                    .rounded(crate::ui::theme::radius::FULL)
                                     .text_sm()
                                     .cursor_pointer()
                                     .child("Remove")
@@ -5202,7 +7047,7 @@ impl Render for EditorPane {
                 },
             )
             // The note's conflict banner owns a save conflict; these rows cover everything else.
-            .when(self.save_failed && !self.save_conflict(), |container| {
+            .when(self.shows_retry_save(), |container| {
                 container.child(
                     div()
                         .id("retry-editor-save")
@@ -5214,21 +7059,18 @@ impl Render for EditorPane {
                         .child("Unsaved · Retry save"),
                 )
             })
-            .when(
-                self.external.is_some() && !self.save_conflict(),
-                |container| {
-                    container.child(
-                        div()
-                            .id("merge-editor-remote")
-                            .a11y_button("Merge nonoverlapping remote changes")
-                            .text_sm()
-                            .px_2()
-                            .cursor_pointer()
-                            .on_click(cx.listener(|this, _, _, cx| this.merge_external(cx)))
-                            .child("Merge nonoverlapping remote changes"),
-                    )
-                },
-            )
+            .when(self.shows_merge_external(), |container| {
+                container.child(
+                    div()
+                        .id("merge-editor-remote")
+                        .a11y_button("Merge nonoverlapping remote changes")
+                        .text_sm()
+                        .px_2()
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _, _, cx| this.merge_external(cx)))
+                        .child("Merge nonoverlapping remote changes"),
+                )
+            })
             .child(
                 div()
                     .relative()
@@ -5334,6 +7176,7 @@ impl Render for EditorPane {
 impl Drop for EditorPane {
     fn drop(&mut self) {
         self.watch_cancel.cancel();
+        self.attachment_cancel.cancel();
         if let Some(cancel) = &self.mention_cancel {
             cancel.cancel();
         }
@@ -5414,6 +7257,18 @@ fn attachment_node(
         "fileAttachment"
     };
     (kind, attrs)
+}
+
+fn is_snapshot_newer_than_deletion(
+    snapshot: &DocumentSnapshot,
+    deleted_seq: Option<u64>,
+    base: &DocumentSnapshot,
+) -> bool {
+    match (snapshot.observed_seq, deleted_seq) {
+        (Some(snap_seq), Some(del_seq)) => snap_seq > del_seq,
+        (Some(_), None) | (None, None) => snapshot.is_newer_than(base),
+        (None, Some(_)) => false,
+    }
 }
 
 const EMPTY_PROSEMIRROR_DOC: &str = r#"{"type":"doc","content":[{"type":"paragraph"}]}"#;

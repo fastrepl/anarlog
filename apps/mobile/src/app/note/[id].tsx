@@ -1,5 +1,6 @@
 import { useLocalSearchParams } from "expo-router";
 
+import { parseAutoListenParam } from "@/note/recording-consent";
 import { NoteScreen } from "@/note/screen";
 
 export default function NoteRoute() {
@@ -7,5 +8,11 @@ export default function NoteRoute() {
     id: string;
     listen?: string;
   }>();
-  return <NoteScreen key={id} id={id} autoListen={listen === "1"} />;
+  return (
+    <NoteScreen
+      key={id}
+      id={id}
+      autoListen={parseAutoListenParam(listen)}
+    />
+  );
 }

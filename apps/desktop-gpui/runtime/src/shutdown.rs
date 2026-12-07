@@ -22,6 +22,15 @@ impl ShutdownPhase {
             Self::DatabaseFallback | Self::StopServices => Duration::from_secs(10),
         }
     }
+
+    pub(crate) fn hard_cap_extension(self) -> Duration {
+        match self {
+            Self::PendingDeletions => Duration::from_secs(3),
+            Self::ApplicationState | Self::DatabaseFallback | Self::StopServices => {
+                Duration::from_secs(5)
+            }
+        }
+    }
 }
 
 pub(crate) struct Participant {

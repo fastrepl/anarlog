@@ -34,6 +34,8 @@ pub struct IntegrationCallback {
     pub status: String,
     pub disconnected_connection_id: Option<String>,
     pub return_to: Option<String>,
+    /// The value the app sent when it opened the integration page.
+    pub state: Option<String>,
 }
 
 #[derive(Clone)]

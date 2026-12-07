@@ -20,6 +20,26 @@
         "APP_VARIANT": "staging"
       }
     },
+    "e2e": {
+      "distribution": "internal",
+      "withoutCredentials": true,
+      "env": {
+        "APP_VARIANT": "dev",
+        "EXPO_PUBLIC_SUPABASE_URL": "http://localhost:8787",
+        "EXPO_PUBLIC_SUPABASE_ANON_KEY": "e2e-anon-key",
+        "EXPO_PUBLIC_API_URL": "http://localhost:8787",
+        "EXPO_PUBLIC_APP_URL": "http://localhost:8787",
+        "EXPO_PUBLIC_POSTHOG_API_KEY": "e2e-posthog-key",
+        "EXPO_PUBLIC_POSTHOG_HOST": "http://localhost:8787",
+        "EXPO_PUBLIC_SENTRY_DSN": "http://e2e@localhost:8787/1"
+      },
+      "ios": {
+        "simulator": true
+      },
+      "android": {
+        "buildType": "apk"
+      }
+    },
     "stable": {
       "distribution": "store",
       "environment": "production",

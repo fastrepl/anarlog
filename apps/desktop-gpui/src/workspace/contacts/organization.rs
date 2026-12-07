@@ -13,7 +13,7 @@ use super::{
 use crate::ui::a11y::Accessible;
 use crate::ui::{
     input::{InputEvent, TextInput},
-    theme::theme,
+    theme::{radius, theme},
 };
 
 pub(super) struct OrganizationPage {
@@ -103,6 +103,7 @@ impl Contacts {
         };
         let header = self.header(
             title,
+            None,
             compact,
             organization.team_workspace,
             organization.pinned,
@@ -210,6 +211,7 @@ impl Contacts {
                                                 })
                                                 .min_w_0()
                                                 .p_4()
+                                                .rounded(radius::LG)
                                                 .border_1()
                                                 .border_color(colors.border)
                                                 .bg(colors.card)
@@ -269,6 +271,7 @@ impl Contacts {
                                                                             .id(SharedString::from(format!("email-{}", human.id)))
                                                                             .a11y_link(format!("Email {}", human.name))
                                                                             .size(px(28.))
+                                                                            .rounded(radius::FULL)
                                                                             .flex()
                                                                             .items_center()
                                                                             .justify_center()
@@ -292,6 +295,7 @@ impl Contacts {
                                                                             .id(SharedString::from(format!("linkedin-{}", human.id)))
                                                                             .a11y_link(format!("LinkedIn: {}", human.name))
                                                                             .size(px(28.))
+                                                                            .rounded(radius::FULL)
                                                                             .flex()
                                                                             .items_center()
                                                                             .justify_center()

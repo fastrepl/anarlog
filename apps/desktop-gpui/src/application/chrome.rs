@@ -7,7 +7,7 @@ use super::ApplicationView;
 use crate::{
     ui::{
         a11y::Accessible,
-        theme::{system_font, theme},
+        theme::{radius, system_font, theme},
     },
     workspace::navigation::Route,
 };
@@ -24,6 +24,7 @@ enum Command {
     NewNote,
     Settings,
     Close,
+    Quit,
     Edit(&'static str),
     Zoom(crate::zoom::Step),
     Sidebar,
@@ -56,6 +57,11 @@ const MENUS: [(&str, &[Option<Entry>]); 4] = [
                 label: "Close",
                 shortcut: "Alt+F4",
                 command: Command::Close,
+            }),
+            Some(Entry {
+                label: "Quit",
+                shortcut: "Ctrl+Q",
+                command: Command::Quit,
             }),
         ],
     ),
@@ -186,6 +192,7 @@ impl ApplicationView {
             }
             Command::Settings => self.leave_product(Route::settings("app"), cx),
             Command::Close => self.close_main(window, cx),
+            Command::Quit => self.quit_now(window, cx),
             Command::Edit(key) => window.defer(cx, move |window, cx| {
                 window.dispatch_keystroke(Keystroke::parse(key).expect("menu shortcut"), cx);
             }),
@@ -204,7 +211,7 @@ impl ApplicationView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if cfg!(target_os = "macos") {
+        if !self.has_window_chrome() {
             return false;
         }
         let key = &event.keystroke;
@@ -276,6 +283,7 @@ impl ApplicationView {
                     .ml_2()
                     .size(px(28.))
                     .id("title-sidebar")
+                    .rounded(radius::FULL)
                     .flex()
                     .items_center()
                     .justify_center()
@@ -302,6 +310,7 @@ impl ApplicationView {
                         .a11y_language(label.locale)
                         .w(px(46.))
                         .h(px(28.))
+                        .rounded(radius::FULL)
                         .flex()
                         .items_center()
                         .justify_center()
@@ -335,11 +344,15 @@ impl ApplicationView {
                     .h_full()
                     .min_w(px(16.))
                     .id("window-drag")
+                    .debug_selector(|| "window-drag".into())
                     .on_mouse_down(MouseButton::Left, |event, window, _| {
                         if event.click_count == 2 {
                             crate::platform::windows::toggle_maximize(window);
                         } else {
+                            #[cfg(not(test))]
                             window.start_window_move();
+                            #[cfg(test)]
+                            let _ = window;
                         }
                     }),
             )
@@ -407,10 +420,14 @@ impl ApplicationView {
                     .child(
                         div()
                             .id("application-menu-popup")
+                            .debug_selector(move || {
+                                format!("application-menu-{}", MENUS[menu].0.to_ascii_lowercase())
+                            })
                             .a11y_group(gpui::Role::Menu, menu_title.text)
                             .a11y_language(menu_title.locale)
                             .w(px(224.))
                             .p_1()
+                            .rounded(radius::LG)
                             .border_1()
                             .border_color(colors.border)
                             .bg(colors.card)
@@ -456,8 +473,9 @@ impl ApplicationView {
                                     .id(("application-menu-entry", index))
                                     .a11y_menu_item(label.text)
                                     .a11y_language(label.locale)
-                                    .px_2()
+                                    .px_3()
                                     .py(px(6.))
+                                    .rounded(radius::FULL)
                                     .flex()
                                     .items_center()
                                     .justify_between()

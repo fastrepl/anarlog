@@ -15,7 +15,11 @@ use super::{
     model::ShareWorkspace,
     popover::{icon, select_item, select_list},
 };
-use crate::{i18n, product::account, ui::theme::theme};
+use crate::{
+    i18n,
+    product::account,
+    ui::theme::{radius, theme},
+};
 
 const RULES_ID: &str = "folder_default_share_access";
 const WORKSPACES_SQL: &str = "SELECT w.id, w.name FROM workspaces w
@@ -312,6 +316,7 @@ impl Render for FolderAccess {
                             .items_center()
                             .justify_between()
                             .gap_2()
+                            .rounded(radius::FULL)
                             .border_1()
                             .border_color(colors.input)
                             .bg(colors.card)
@@ -407,6 +412,7 @@ impl FolderAccess {
                 .flex()
                 .items_center()
                 .justify_center()
+                .rounded(radius::FULL)
                 .text_sm()
                 .line_height(px(20.))
                 .font_weight(crate::ui::theme::MEDIUM)
@@ -443,6 +449,7 @@ impl FolderAccess {
                             .flex()
                             .flex_col()
                             .gap_4()
+                            .rounded(radius::XL)
                             .border_1()
                             .border_color(colors.border)
                             .bg(colors.background)

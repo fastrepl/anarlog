@@ -79,7 +79,7 @@ Anarlog currently offers three built-in on-device Transcription providers. Setti
 
 Parakeet Batch does not always provide word-level audio timestamps. When it returns text without a usable speech alignment, Anarlog keeps the individual words editable and groups the display by audio channel and processing chunk. The order between channels within a chunk is uncertain, and those words cannot be used for precise audio seeking. Speech-aligned words retain their timing.
 
-You can also keep audio on your network by pointing **Custom**, or Deepgram's **Advanced** base URL, at a Deepgram-compatible server on this computer or your local network.
+You can also keep audio on your network by pointing **Custom**, or Deepgram's **Advanced** base URL, at a Deepgram-compatible server on this computer or your local network. These servers usually run without TLS, so Anarlog accepts a plain `http://` base URL on loopback and private network addresses, and for **Custom** endpoints configured without an API key. A public endpoint that requires or sends an API key still requires `https://`.
 
 <Note>
   Compatibility code still recognizes some older local model IDs, but they are not offered as new choices. The table above is the current user-facing model list.
@@ -122,8 +122,9 @@ Recent bring-your-own Intelligence providers include **Venice**, configured with
 
 Recent bring-your-own Transcription models in Settings include:
 
+- **ElevenLabs Scribe v3** (`scribe_v3` after recording) and **Scribe v3 Live** (`scribe_v3_live` during the meeting)
+- **AssemblyAI STT 3.7** (`assemblyai-stt-3-7` after recording) and **STT 3.7 Realtime** (`assemblyai-stt-3-7-realtime` during the meeting), alongside **Universal 3.5 Pro** (`universal-3-5-pro-realtime` during the meeting, `universal-3-5-pro` after recording)
 - **Google Gemini 3.5 Transcribe** (`gemini-3.5-transcribe-live` during the meeting, `gemini-3.5-transcribe` after recording)
-- **AssemblyAI Universal 3.5 Pro** (`universal-3-5-pro-realtime` during the meeting, `universal-3-5-pro` after recording)
 - **Smallest AI Pulse** (`pulse`) and **Pulse Pro** (`pulse-pro`) for live and after-recording transcription
 - **Meta Muse Voice Transcribe** (`muse-voice-transcribe-1.0`) for live and after-recording transcription with speaker labels
 - **Nari Labs** for live transcription with a Nari API key. Saved beta model IDs that ended in `:free` move to the current models.

@@ -110,8 +110,10 @@ fn frame(cx: &mut VisualTestContext) {
 }
 
 /// Draws, then runs foreground work until `done`, letting the runtime's replies land.
+#[track_caller]
 fn settle(cx: &mut VisualTestContext, done: impl Fn(&mut VisualTestContext) -> bool) {
-    for _ in 0..400 {
+    let start = std::time::Instant::now();
+    while start.elapsed() < Duration::from_secs(20) {
         frame(cx);
         cx.run_until_parked();
         if done(cx) {
@@ -119,7 +121,7 @@ fn settle(cx: &mut VisualTestContext, done: impl Fn(&mut VisualTestContext) -> b
         }
         std::thread::sleep(Duration::from_millis(5));
     }
-    panic!("editor did not settle");
+    panic!("editor did not settle within {:?}", start.elapsed());
 }
 
 fn body(editor: &Entity<EditorPane>, cx: &mut VisualTestContext) -> Value {
@@ -1368,7 +1370,8 @@ fn link_editor_defers_remote_reload_and_modifier_click_hits_last_glyph_and_hard_
     settle(cx, |cx| editor.read_with(cx, |e, _| !e.is_dirty()));
 
     let mut remote_snapshot = editor.read_with(cx, |e, _| e.init.document.clone());
-    remote_snapshot.updated_at = format!("{}-remote", remote_snapshot.updated_at).into();
+    remote_snapshot.observed_seq = None;
+    remote_snapshot.updated_at = "2099-01-01T00:00:01.000Z".into();
     remote_snapshot.body = json!({"type": "doc", "content": [paragraph("remote body")]})
         .to_string()
         .into();
@@ -1398,10 +1401,17 @@ fn link_editor_defers_remote_reload_and_modifier_click_hits_last_glyph_and_hard_
     frame(cx);
     assert!(editor.read_with(cx, |e, _| e.link_input.is_none()));
     settle(cx, |cx| texts(&editor, cx) == ["remote body"]);
+    editor.read_with(cx, |e, _| {
+        assert_eq!(
+            e.message, "",
+            "clean deferred remote reload must clear stale notice without showing a banner"
+        );
+    });
 
     // Submitting a URL while another remote revision is deferred applies the link cleanly.
     let mut remote_snapshot_2 = remote_snapshot;
-    remote_snapshot_2.updated_at = format!("{}-2", remote_snapshot_2.updated_at).into();
+    remote_snapshot_2.observed_seq = None;
+    remote_snapshot_2.updated_at = "2099-01-01T00:00:02.000Z".into();
     remote_snapshot_2.body = json!({"type": "doc", "content": [paragraph("remote body 2")]})
         .to_string()
         .into();
@@ -3438,4 +3448,1114 @@ fn external_editor_resolves_cached_shared_image_without_mutating_shared_id(
 
     drop(editor);
     block_on(runtime.shutdown()).unwrap();
+}
+
+#[gpui::test]
+fn memo_edits_do_not_advance_share_revisions_while_summary_edits_do(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(crate::ui::theme::UiFonts::init);
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("share-revisions.sqlite"),
+    })
+    .unwrap();
+    block_on(ready.receive()).unwrap();
+    let open = block_on(runtime.create_note("Shared Note".into()).unwrap().receive()).unwrap();
+    let session = open.summary.id.clone();
+    let memo_doc: DocumentSnapshot = open.note.unwrap();
+
+    let summary_id = desktop_runtime::DocumentId("summary-doc-1".into());
+    let initial_summary_body =
+        json!({"type": "doc", "content": [paragraph("Initial summary")]}).to_string();
+    let summary_ts = "2026-01-01T00:00:00Z";
+    block_on(
+        runtime
+            .service({
+                let sid = session.0.to_string();
+                let doc_id = summary_id.0.to_string();
+                let body = initial_summary_body.clone();
+                move |services| async move {
+                    sqlx::query(
+                        "INSERT INTO session_documents
+                           (id, session_id, kind, title, body, body_format, sort_order, created_at, updated_at)
+                         VALUES (?, ?, 'summary', '', ?, 'prosemirror_json', 0, ?, ?)",
+                    )
+                    .bind(doc_id)
+                    .bind(sid)
+                    .bind(body)
+                    .bind(summary_ts)
+                    .bind(summary_ts)
+                    .execute(services.db.pool())
+                    .await
+                    .unwrap();
+                    Ok(())
+                }
+            })
+            .unwrap()
+            .receive(),
+    )
+    .unwrap();
+    let summary_doc = DocumentSnapshot {
+        id: summary_id,
+        session_id: session.clone(),
+        body_format: "prosemirror_json".into(),
+        body: initial_summary_body.into(),
+        updated_at: summary_ts.into(),
+        observed_seq: None,
+    };
+
+    let (memo, cx) = cx.add_window_view(|window, cx| {
+        EditorPane::new(
+            LaneContext {
+                runtime: runtime.clone(),
+            },
+            EditorInit {
+                session_id: session.clone(),
+                document: memo_doc,
+                return_focus: cx.focus_handle(),
+            },
+            window,
+            cx,
+        )
+    });
+    let summary = cx.update(|window, cx| {
+        cx.new(|cx| {
+            EditorPane::titled(
+                LaneContext {
+                    runtime: runtime.clone(),
+                },
+                EditorInit {
+                    session_id: session.clone(),
+                    document: summary_doc,
+                    return_focus: cx.focus_handle(),
+                },
+                "Shared Note".into(),
+                window,
+                cx,
+            )
+        })
+    });
+    settle(cx, |cx| {
+        memo.read_with(cx, |editor, _| editor.model.is_some())
+            && summary.read_with(cx, |editor, _| editor.model.is_some())
+    });
+
+    let revisions = cx.update(|_, cx| cx.default_global::<super::holds::EditorRevisions>().clone());
+    assert_eq!(revisions.current(&session), 0);
+
+    // Typing in the memo editor must NOT advance share-source revisions.
+    let memo_edit = Document::parse(
+        json!({"type": "doc", "content": [paragraph("Memo note")]})
+            .to_string()
+            .into(),
+    )
+    .unwrap();
+    let memo_flush = memo.update(cx, |editor, cx| {
+        let model = editor.model.as_mut().unwrap();
+        let before = model.revision;
+        let result = model.replace_all(memo_edit);
+        editor.edited(before, result, cx);
+        editor.flush()
+    });
+    assert_eq!(
+        revisions.current(&session),
+        0,
+        "memo edits must not advance publication-source EditorRevisions"
+    );
+
+    // Editing the summary editor MUST advance share-source revisions.
+    let summary_edit = Document::parse(
+        json!({"type": "doc", "content": [paragraph("Edited summary")]})
+            .to_string()
+            .into(),
+    )
+    .unwrap();
+    let summary_flush = summary.update(cx, |editor, cx| {
+        let model = editor.model.as_mut().unwrap();
+        let before = model.revision;
+        let result = model.replace_all(summary_edit);
+        editor.edited(before, result, cx);
+        editor.flush()
+    });
+    assert_eq!(
+        revisions.current(&session),
+        1,
+        "summary edits must advance publication-source EditorRevisions"
+    );
+
+    block_on(memo_flush).unwrap().unwrap();
+    block_on(summary_flush).unwrap().unwrap();
+    drop(memo);
+    drop(summary);
+    block_on(runtime.shutdown()).unwrap();
+}
+
+#[gpui::test]
+fn unmark_text_on_clean_or_read_only_editor_does_not_publish_to_journal(cx: &mut TestAppContext) {
+    use gpui::EntityInputHandler;
+
+    let (fixture, cx) = fixture(cx, vec![paragraph("Clean body")]);
+    let editor = fixture.editor.clone();
+    let runtime = fixture._runtime.clone();
+    let doc_id = editor.read_with(cx, |e, _| e.init.document.id.clone());
+
+    // Flush the fixture's initial edit so both editor and SaveJournal are genuinely clean.
+    let flushed = editor.update(cx, |e, _| e.flush());
+    block_on(flushed).unwrap().unwrap();
+    settle(cx, |cx| {
+        editor.read_with(cx, |e, _| {
+            !e.is_dirty() && e.journal.as_ref().is_some_and(|j| j.is_clean())
+        })
+    });
+
+    let updated_at = || -> String {
+        let id = doc_id.clone();
+        block_on(
+            runtime
+                .submit(move |services| async move {
+                    Ok(
+                        sqlx::query_scalar("SELECT updated_at FROM session_documents WHERE id = ?")
+                            .bind(id.0.as_ref())
+                            .fetch_one(services.db.pool())
+                            .await
+                            .unwrap(),
+                    )
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap()
+    };
+    let clean_updated_at = updated_at();
+
+    // 1. Spurious IME unmark_text on a clean writable editor must not publish/dirty SaveJournal.
+    editor.update_in(cx, |e, window, cx| {
+        EntityInputHandler::unmark_text(e, window, cx);
+    });
+    cx.run_until_parked();
+    editor.read_with(cx, |e, _| {
+        assert!(!e.is_dirty());
+        assert!(e.journal.as_ref().unwrap().is_clean());
+    });
+    assert_eq!(updated_at(), clean_updated_at);
+
+    // 2. Spurious IME unmark_text on a read-only editor must never publish/write to SQLite.
+    editor.update_in(cx, |e, window, cx| {
+        e.set_read_only(true, cx);
+        EntityInputHandler::unmark_text(e, window, cx);
+    });
+    cx.run_until_parked();
+    editor.read_with(cx, |e, _| {
+        assert!(!e.is_dirty());
+        assert!(e.journal.as_ref().unwrap().is_clean());
+    });
+    assert_eq!(updated_at(), clean_updated_at);
+
+    // 3. Real IME composition on a writable editor stays unpublished until unmark_text commits.
+    editor.update_in(cx, |e, window, cx| {
+        e.set_read_only(false, cx);
+        let start = e.model.as_ref().unwrap().document.edge_caret(true);
+        e.model
+            .as_mut()
+            .unwrap()
+            .select(super::model::Selection::caret(start));
+        EntityInputHandler::replace_and_mark_text_in_range(e, None, " 漢", None, window, cx);
+    });
+    editor.read_with(cx, |e, _| {
+        assert!(e.is_dirty());
+        assert!(e.model.as_ref().unwrap().composing());
+        assert!(e.journal.as_ref().unwrap().is_clean());
+    });
+    editor.update_in(cx, |e, window, cx| {
+        EntityInputHandler::unmark_text(e, window, cx);
+    });
+    let flushed = editor.update(cx, |e, _| e.flush());
+    block_on(flushed).unwrap().unwrap();
+    settle(cx, |cx| editor.read_with(cx, |e, _| !e.is_dirty()));
+    assert_eq!(texts(&editor, cx), ["Clean body 漢"]);
+}
+
+#[gpui::test]
+fn ime_unmark_while_read_only_clears_mark_without_writing_and_preserves_caret_on_unlock(
+    cx: &mut TestAppContext,
+) {
+    use gpui::EntityInputHandler;
+
+    // 1. External (shared-note) editor: writable unmark_text emits EditorExternalEvent::Changed,
+    // while read-only unmark_text clears the active mark without emitting a write and lets later
+    // typing insert at a moved caret without overwriting the composed text.
+    cx.executor().allow_parking();
+    cx.update(crate::ui::theme::UiFonts::init);
+    let ext_dir = tempfile::tempdir().unwrap();
+    let (ext_runtime, ready) = RuntimeHandle::start(Profile {
+        database: ext_dir.path().join("external_ime.sqlite"),
+    })
+    .unwrap();
+    block_on(ready.receive()).unwrap();
+    let doc = Document::parse(
+        json!({"type": "doc", "content": [paragraph("Alpha")]})
+            .to_string()
+            .into(),
+    )
+    .unwrap();
+    let (ext_editor, vcx) = cx.add_window_view(|window, cx| {
+        EditorPane::external(
+            LaneContext {
+                runtime: ext_runtime.clone(),
+            },
+            doc,
+            false,
+            cx.focus_handle(),
+            window,
+            cx,
+        )
+    });
+    let emitted = Rc::new(RefCell::new(Vec::<u64>::new()));
+    let emitted_sub = emitted.clone();
+    let _sub = vcx.update(|_, cx| {
+        cx.subscribe(
+            &ext_editor,
+            move |_, event: &super::comment_anchors::EditorExternalEvent, _| {
+                let super::comment_anchors::EditorExternalEvent::Changed { revision } = event;
+                emitted_sub.borrow_mut().push(*revision);
+            },
+        )
+    });
+
+    // Writable IME composition stays unpublished until unmark_text alone commits it.
+    ext_editor.update_in(vcx, |e, window, cx| {
+        let end = e.model.as_ref().unwrap().document.edge_caret(true);
+        e.model
+            .as_mut()
+            .unwrap()
+            .select(super::model::Selection::caret(end));
+        EntityInputHandler::replace_and_mark_text_in_range(e, None, " one", None, window, cx);
+    });
+    assert!(emitted.borrow().is_empty());
+    ext_editor.update_in(vcx, |e, window, cx| {
+        EntityInputHandler::unmark_text(e, window, cx);
+    });
+    assert_eq!(emitted.borrow().len(), 1);
+    assert_eq!(texts(&ext_editor, vcx), ["Alpha one"]);
+
+    // Lock mid-composition, deliver unmark_text while read-only: mark clears with zero writes.
+    ext_editor.update_in(vcx, |e, window, cx| {
+        let end = e.model.as_ref().unwrap().document.edge_caret(true);
+        e.model
+            .as_mut()
+            .unwrap()
+            .select(super::model::Selection::caret(end));
+        EntityInputHandler::replace_and_mark_text_in_range(e, None, " 漢", None, window, cx);
+        e.set_read_only(true, cx);
+        EntityInputHandler::unmark_text(e, window, cx);
+    });
+    frame(vcx);
+    ext_editor.read_with(vcx, |e, _| {
+        assert!(!e.model.as_ref().unwrap().composing());
+        assert!(e.model.as_ref().unwrap().marked_range().is_none());
+    });
+    assert_eq!(
+        emitted.borrow().len(),
+        1,
+        "unmark_text and render while read-only must not emit external change"
+    );
+
+    // Unlocking alone publishes the retained composed revision without requiring another edit.
+    ext_editor.update(vcx, |e, cx| {
+        e.set_read_only(false, cx);
+    });
+    assert_eq!(
+        emitted.borrow().len(),
+        2,
+        "unlocking alone must publish the retained IME revision"
+    );
+    assert_eq!(texts(&ext_editor, vcx), ["Alpha one 漢"]);
+
+    // Subsequent typing at a moved caret inserts there instead of overwriting " 漢".
+    ext_editor.update_in(vcx, |e, window, cx| {
+        e.model
+            .as_mut()
+            .unwrap()
+            .select(super::model::Selection::caret(1));
+        EntityInputHandler::replace_text_in_range(e, None, "x", window, cx);
+    });
+    assert_eq!(
+        emitted.borrow().len(),
+        3,
+        "typing after unlock must emit a new external change"
+    );
+    assert_eq!(texts(&ext_editor, vcx), ["xAlpha one 漢"]);
+    drop(_sub);
+    drop(ext_editor);
+    block_on(ext_runtime.shutdown()).unwrap();
+
+    // 2. LocalJournal editor: lock mid-composition -> unmark clears mark without publishing ->
+    // unlock alone publishes to SaveJournal -> move caret + type inserts at new caret; close-path
+    // flush after read-only unmark succeeds cleanly, while a remotely deleted note with an
+    // unpublished IME edit immediately returns Conflict instead of hanging.
+    let (fixture, cx) = fixture(cx, vec![paragraph("Body")]);
+    let editor = fixture.editor.clone();
+    let flushed = editor.update(cx, |e, _| e.flush());
+    block_on(flushed).unwrap().unwrap();
+    settle(cx, |cx| {
+        editor.read_with(cx, |e, _| {
+            !e.is_dirty() && e.journal.as_ref().is_some_and(|j| j.is_clean())
+        })
+    });
+
+    editor.update_in(cx, |e, window, cx| {
+        let end = e.model.as_ref().unwrap().document.edge_caret(true);
+        e.model
+            .as_mut()
+            .unwrap()
+            .select(super::model::Selection::caret(end));
+        EntityInputHandler::replace_and_mark_text_in_range(e, None, " 漢", None, window, cx);
+        e.set_read_only(true, cx);
+        EntityInputHandler::unmark_text(e, window, cx);
+    });
+    cx.run_until_parked();
+    editor.read_with(cx, |e, _| {
+        assert!(!e.model.as_ref().unwrap().composing());
+        assert!(e.model.as_ref().unwrap().marked_range().is_none());
+        assert!(
+            e.journal.as_ref().unwrap().is_clean(),
+            "unmark_text while read-only must not write to SaveJournal"
+        );
+    });
+
+    let before_unlock_save_seq =
+        editor.read_with(cx, |e, _| e.saved_snapshot().map_or(0, |(seq, _)| seq));
+    editor.update(cx, |e, cx| {
+        e.set_read_only(false, cx);
+    });
+    settle(cx, |cx| {
+        editor.read_with(cx, |e, _| {
+            e.saved_snapshot().is_some_and(|(seq, snapshot)| {
+                seq > before_unlock_save_seq && snapshot.body.contains("Body 漢")
+            })
+        })
+    });
+    editor.update_in(cx, |e, window, cx| {
+        e.model
+            .as_mut()
+            .unwrap()
+            .select(super::model::Selection::caret(1));
+        EntityInputHandler::replace_text_in_range(e, None, "x", window, cx);
+    });
+    let flushed = editor.update(cx, |e, _| e.flush());
+    block_on(flushed).unwrap().unwrap();
+    settle(cx, |cx| editor.read_with(cx, |e, _| !e.is_dirty()));
+    assert_eq!(texts(&editor, cx), ["xBody 漢"]);
+
+    // Close-path sequence: compose -> lock -> unmark -> flush while still read-only.
+    editor.update_in(cx, |e, window, cx| {
+        let end = e.model.as_ref().unwrap().document.edge_caret(true);
+        e.model
+            .as_mut()
+            .unwrap()
+            .select(super::model::Selection::caret(end));
+        EntityInputHandler::replace_and_mark_text_in_range(e, None, " end", None, window, cx);
+        e.set_read_only(true, cx);
+        EntityInputHandler::unmark_text(e, window, cx);
+    });
+    assert!(editor.read_with(cx, |e, _| e.journal.as_ref().unwrap().is_clean()));
+    let flushed = editor.update(cx, |e, _| e.flush());
+    block_on(flushed).unwrap().unwrap();
+    settle(cx, |cx| editor.read_with(cx, |e, _| !e.is_dirty()));
+    assert_eq!(texts(&editor, cx), ["xBody 漢 end"]);
+
+    // Deleted note with an unpublished IME edit: compose -> unlock -> compose -> lock -> unmark ->
+    // remote delete watch arrives -> flush returns Conflict immediately instead of hanging.
+    editor.update_in(cx, |e, window, cx| {
+        e.set_read_only(false, cx);
+        let end = e.model.as_ref().unwrap().document.edge_caret(true);
+        e.model
+            .as_mut()
+            .unwrap()
+            .select(super::model::Selection::caret(end));
+        EntityInputHandler::replace_and_mark_text_in_range(e, None, " gone", None, window, cx);
+        e.set_read_only(true, cx);
+        EntityInputHandler::unmark_text(e, window, cx);
+        e.handle_watch_result(
+            Ok(desktop_runtime::DocumentWatchEvent::Absent { observed_seq: None }),
+            window,
+            cx,
+        );
+    });
+    assert!(editor.read_with(cx, |e, _| {
+        e.is_dirty() && e.is_remotely_deleted() && e.journal.as_ref().unwrap().is_clean()
+    }));
+    let mut deleted_flush = editor.update(cx, |e, _| e.flush());
+    assert!(
+        matches!(
+            deleted_flush.try_recv(),
+            Ok(Some(Err(desktop_runtime::ServiceError::Conflict)))
+        ),
+        "flushing a remotely deleted note with an unpublished IME edit must immediately return Conflict"
+    );
+}
+
+#[gpui::test]
+fn read_only_guards_paste_image_and_drop_files_and_vault_switch_ignores_stale_callbacks(
+    cx: &mut TestAppContext,
+) {
+    const ONE_PX_PNG: &[u8] = &[
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f,
+        0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x00,
+        0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00, 0x49,
+        0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ];
+
+    let (fixture, cx) = fixture(cx, vec![paragraph("Guarded note")]);
+    let editor = fixture.editor.clone();
+    let runtime = fixture._runtime.clone();
+    let vault_a = fixture.directory.path().join("vault-a");
+    let vault_b = fixture.directory.path().join("vault-b");
+    let session = editor.read_with(cx, |e, _| e.init.session_id.clone());
+
+    editor.update(cx, |e, cx| e.configure_attachments(vault_a.clone(), cx));
+
+    let count_attachments = || -> i64 {
+        let sess = session.clone();
+        block_on(
+            runtime
+                .submit(move |services| async move {
+                    Ok(sqlx::query_scalar(
+                        "SELECT COUNT(*) FROM session_attachments WHERE session_id = ?",
+                    )
+                    .bind(sess.0.as_ref())
+                    .fetch_one(services.db.pool())
+                    .await
+                    .unwrap())
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap()
+    };
+
+    // 1. Read-only mode blocks paste_image and drop_files BEFORE touching vault or SQLite.
+    let dropped_png = fixture.directory.path().join("blocked.png");
+    std::fs::write(&dropped_png, ONE_PX_PNG).unwrap();
+    editor.update_in(cx, |e, window, cx| {
+        e.set_read_only(true, cx);
+        e.paste_image(
+            gpui::Image::from_bytes(gpui::ImageFormat::Png, ONE_PX_PNG.to_vec()),
+            cx,
+        );
+        e.drop_files(std::slice::from_ref(&dropped_png), window, cx);
+    });
+    cx.run_until_parked();
+    frame(cx);
+    assert_eq!(count_attachments(), 0);
+    assert!(
+        !vault_a.exists(),
+        "read-only paste/drop must not write to vault"
+    );
+    assert_eq!(texts(&editor, cx), ["Guarded note"]);
+    editor.read_with(cx, |e, _| {
+        assert!(!e.is_attachment_importing());
+        assert!(e.pending_attachment_preview().is_none());
+    });
+
+    // 2. drop_files rejects a stale drop target when the document changes during async copy,
+    // retaining the already-imported file as PendingInsert so inserting at the current caret
+    // reuses it without duplicating files or catalog rows.
+    let count_vault_files = |vault: &std::path::Path| -> usize {
+        let dir = vault
+            .join("sessions")
+            .join(session.0.as_ref())
+            .join("attachments");
+        std::fs::read_dir(dir)
+            .map(|entries| {
+                entries
+                    .filter_map(Result::ok)
+                    .filter(|entry| entry.path().is_file())
+                    .count()
+            })
+            .unwrap_or(0)
+    };
+    editor.update(cx, |e, cx| e.set_read_only(false, cx));
+    let (gate_tx, gate_rx) = futures::channel::oneshot::channel::<()>();
+    let gate = runtime
+        .submit(move |_| async move {
+            let _ = gate_rx.await;
+            Ok(())
+        })
+        .unwrap();
+    editor.update_in(cx, |e, window, cx| {
+        e.drop_files(std::slice::from_ref(&dropped_png), window, cx);
+        // Mutate the document before the async drop copy completes.
+        let model = e.model.as_mut().unwrap();
+        let before = model.revision;
+        let res = model.replace(1..1, "Edited ");
+        e.edited(before, res, cx);
+    });
+    assert!(editor.read_with(cx, |e, _| e.is_attachment_importing()));
+    gate_tx.send(()).unwrap();
+    block_on(gate.receive()).unwrap();
+    settle(cx, |cx| {
+        editor.read_with(cx, |e, _| !e.is_attachment_importing())
+    });
+    assert_eq!(texts(&editor, cx), ["Edited Guarded note"]);
+    assert!(
+        !body(&editor, cx).to_string().contains("\"image\""),
+        "stale UTF-16 DropTarget must not mutate a changed document"
+    );
+    assert_eq!(count_attachments(), 1);
+    assert_eq!(count_vault_files(&vault_a), 1);
+    editor.read_with(cx, |e, _| {
+        assert!(
+            e.message.contains("Document changed"),
+            "expected stale-drop notice, got: {}",
+            e.message
+        );
+        assert_eq!(
+            e.pending_attachment_previews().len(),
+            1,
+            "committed stale-drop import must be retained for cursor insertion"
+        );
+    });
+    // Inserting the retained import reuses the existing copy and catalog row without duplicates.
+    editor.update(cx, |e, cx| e.insert_pending_attachment(cx));
+    assert!(body(&editor, cx).to_string().contains("\"image\""));
+    assert_eq!(count_attachments(), 1);
+    assert_eq!(count_vault_files(&vault_a), 1);
+    editor.read_with(cx, |e, _| {
+        assert!(e.pending_attachment_previews().is_empty());
+    });
+
+    // 2b. A paste_image import finishing during a temporary read-only lock retains its committed
+    // preview as PendingInsert without mutating the locked document, and inserts once unlocked.
+    let (lock_gate_tx, lock_gate_rx) = futures::channel::oneshot::channel::<()>();
+    let lock_gate = runtime
+        .submit(move |_| async move {
+            let _ = lock_gate_rx.await;
+            Ok(())
+        })
+        .unwrap();
+    editor.update(cx, |e, cx| {
+        e.paste_image(
+            gpui::Image::from_bytes(gpui::ImageFormat::Png, ONE_PX_PNG.to_vec()),
+            cx,
+        );
+        e.set_read_only(true, cx);
+    });
+    assert!(editor.read_with(cx, |e, _| e.is_attachment_importing()));
+    lock_gate_tx.send(()).unwrap();
+    block_on(lock_gate.receive()).unwrap();
+    settle(cx, |cx| {
+        editor.read_with(cx, |e, _| !e.is_attachment_importing())
+    });
+    assert_eq!(
+        body(&editor, cx).to_string().matches("\"image\"").count(),
+        1,
+        "locked document must not be mutated when import finishes"
+    );
+    assert_eq!(count_attachments(), 2);
+    assert_eq!(count_vault_files(&vault_a), 2);
+    editor.read_with(cx, |e, _| {
+        assert_eq!(
+            e.pending_attachment_previews().len(),
+            1,
+            "committed paste import must be retained across temporary read-only lock"
+        );
+    });
+    // Cancelling a subsequent picker or failing a subsequent drop must preserve the pending preview.
+    let missing_file = fixture.directory.path().join("does-not-exist.pdf");
+    editor.update_in(cx, |e, window, cx| {
+        e.set_read_only(false, cx);
+        let epoch = e.attachment_epoch;
+        let doc_id = e.init.document.id.clone();
+        e.begin_attachment_import(epoch);
+        e.finish_picker_attachment_import(epoch, &doc_id, Ok(None), cx);
+        assert!(
+            !e.is_attachment_importing() && e.pending_attachment_previews().len() == 1,
+            "cancelling a subsequent picker must preserve pending attachments"
+        );
+        e.drop_files(std::slice::from_ref(&missing_file), window, cx);
+    });
+    settle(cx, |cx| {
+        editor.read_with(cx, |e, _| !e.is_attachment_importing())
+    });
+    editor.read_with(cx, |e, _| {
+        assert_eq!(
+            e.pending_attachment_previews().len(),
+            1,
+            "a failed subsequent drop must preserve existing pending attachments"
+        );
+    });
+    editor.update(cx, |e, cx| {
+        e.insert_pending_attachment(cx);
+    });
+    assert_eq!(
+        body(&editor, cx).to_string().matches("\"image\"").count(),
+        2
+    );
+    assert_eq!(count_attachments(), 2);
+    assert_eq!(count_vault_files(&vault_a), 2);
+    editor.read_with(cx, |e, _| {
+        assert!(e.pending_attachment_previews().is_empty());
+    });
+
+    // 3. Stale attachment preview and cloud-backup toggle callbacks are ignored across vault switch,
+    // while committed backup toggles still wake the app-wide sync runner.
+    editor.update(cx, |e, _| e.message.clear());
+    cx.update(|_, cx| {
+        crate::product::account::set(
+            crate::product::account::Account {
+                user: Some(crate::product::account::User {
+                    id: "user-1".into(),
+                    email: Some("owner@example.com".into()),
+                    created_at: None,
+                }),
+                claims: Some(crate::product::account::Claims {
+                    entitlements: vec!["hyprnote_pro".into()],
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            cx,
+        );
+        crate::product::cloud::attachments::set_cloud_sync_enabled(true, cx);
+    });
+    let service_a = editor
+        .read_with(cx, |e, _| e.attachment_service())
+        .expect("vault-a service");
+    let spec_path = fixture.directory.path().join("spec.pdf");
+    std::fs::write(&spec_path, b"%PDF-1.7-vault-a").unwrap();
+    let imported = block_on(service_a.import(session.clone(), spec_path)).unwrap();
+    let doc_id = imported.id.clone();
+    let catalog_id = imported.backup.as_ref().unwrap().catalog_id.clone();
+
+    let synced_before = cx.update(|_, cx| {
+        cx.try_global::<crate::product::cloud::attachments::AttachmentsSynced>()
+            .map_or(0, |synced| synced.0)
+    });
+
+    // Hold the runtime DB queue while preview resolution and cloud-backup toggles (including one
+    // that errors) are in flight against vault-a, then switch to vault-b before releasing the queue.
+    let (vault_gate_tx, vault_gate_rx) = futures::channel::oneshot::channel::<()>();
+    let vault_gate = runtime
+        .submit(move |_| async move {
+            let _ = vault_gate_rx.await;
+            Ok(())
+        })
+        .unwrap();
+    editor.update(cx, |e, cx| {
+        e.request_attachment_preview(doc_id.clone(), true, cx);
+        e.toggle_attachment_cloud_backup(doc_id.clone(), catalog_id.clone(), true, cx);
+        e.toggle_attachment_cloud_backup("missing-doc".into(), "missing-catalog".into(), true, cx);
+    });
+    assert!(editor.read_with(cx, |e, _| e.has_pending_attachment_tasks()));
+    editor.update(cx, |e, cx| {
+        e.configure_attachments(vault_b.clone(), cx);
+    });
+    vault_gate_tx.send(()).unwrap();
+    block_on(vault_gate.receive()).unwrap();
+    // Deterministically wait for every stale vault-a operation and UI callback to drain.
+    settle(cx, |cx| {
+        editor.read_with(cx, |e, _| !e.has_pending_attachment_tasks())
+    });
+
+    let synced_after = cx.update(|_, cx| {
+        cx.try_global::<crate::product::cloud::attachments::AttachmentsSynced>()
+            .map_or(0, |synced| synced.0)
+    });
+    assert!(
+        synced_after > synced_before,
+        "committed backup toggle must notify attachment sync runner even after vault switch"
+    );
+    let persisted_sync_enabled: i64 = {
+        let cat = catalog_id.clone();
+        block_on(
+            runtime
+                .submit(move |services| async move {
+                    Ok(sqlx::query_scalar(
+                        "SELECT cloud_sync_enabled FROM session_attachments WHERE id = ?",
+                    )
+                    .bind(cat)
+                    .fetch_one(services.db.pool())
+                    .await
+                    .unwrap())
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap()
+    };
+    assert_eq!(persisted_sync_enabled, 1);
+
+    editor.read_with(cx, |e, _| {
+        assert!(
+            e.attachment_preview_path(&doc_id).is_none(),
+            "stale vault-a preview completion must not poison vault-b cache"
+        );
+        assert!(
+            !e.attachment_backup_pending(&doc_id) && !e.attachment_backup_pending("missing-doc"),
+            "vault-b must not retain stale backup-pending state"
+        );
+        assert!(
+            e.attachment_backup_state(&doc_id).is_none(),
+            "stale vault-a toggle must not trigger preview population under vault-b"
+        );
+        assert!(
+            e.message.is_empty(),
+            "stale vault-a callbacks must not overwrite vault-b status: {}",
+            e.message
+        );
+    });
+}
+
+#[gpui::test]
+fn multi_owner_read_only_locks_preserve_sibling_and_remotely_deleted_locks(
+    cx: &mut TestAppContext,
+) {
+    let (fixture, cx) = fixture(cx, vec![paragraph("Initial note")]);
+    let editor = fixture.editor.clone();
+    let runtime = fixture._runtime.clone();
+    let doc_id = editor.read_with(cx, |e, _| e.init.document.id.clone());
+
+    let flushed = editor.update(cx, |e, _| e.flush());
+    block_on(flushed).unwrap().unwrap();
+    settle(cx, |cx| editor.read_with(cx, |e, _| !e.is_dirty()));
+
+    // Acquire multiple independent lock reasons; legacy set_read_only(false) clears only
+    // ExternalReadOnly and never strips sibling owners.
+    editor.update(cx, |e, cx| {
+        e.lock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
+        e.lock_read_only(super::EditorReadOnlyReason::WindowClosing, cx);
+        e.lock_read_only(super::EditorReadOnlyReason::BriefGenerating, cx);
+        e.set_read_only(true, cx);
+        e.set_read_only(false, cx);
+    });
+    editor.read_with(cx, |e, _| {
+        assert!(e.is_read_only());
+        assert!(!e.has_read_only_reason(super::EditorReadOnlyReason::ExternalReadOnly));
+        assert!(e.has_read_only_reason(super::EditorReadOnlyReason::WritersPaused));
+        assert!(e.has_read_only_reason(super::EditorReadOnlyReason::WindowClosing));
+        assert!(e.has_read_only_reason(super::EditorReadOnlyReason::BriefGenerating));
+    });
+
+    // replace_content must refuse writes while WritersPaused/WindowClosing is held, even when
+    // BriefGenerating is also present.
+    editor.update(cx, |e, cx| {
+        e.replace_content(
+            r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Blocked write"}]}]}"#,
+            cx,
+        );
+    });
+    assert_eq!(texts(&editor, cx), ["Initial note"]);
+    assert!(!editor.read_with(cx, |e, _| e.is_dirty()));
+
+    // Releasing each owner preserves every remaining sibling lock until the last one releases.
+    editor.update(cx, |e, cx| {
+        e.unlock_read_only(super::EditorReadOnlyReason::BriefGenerating, cx);
+    });
+    editor.read_with(cx, |e, _| {
+        assert!(e.is_read_only());
+        assert!(e.has_read_only_reason(super::EditorReadOnlyReason::WritersPaused));
+        assert!(e.has_read_only_reason(super::EditorReadOnlyReason::WindowClosing));
+    });
+
+    editor.update(cx, |e, cx| {
+        e.unlock_read_only(super::EditorReadOnlyReason::WindowClosing, cx);
+    });
+    assert!(editor.read_with(cx, |e, _| e.is_read_only()));
+
+    editor.update(cx, |e, cx| {
+        e.unlock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
+    });
+    assert!(!editor.read_with(cx, |e, _| e.is_read_only()));
+
+    // Pending IME composition publishes only when the last read-only lock owner releases.
+    editor.update_in(cx, |e, window, cx| {
+        let end = e.model.as_ref().unwrap().document.edge_caret(true);
+        e.model
+            .as_mut()
+            .unwrap()
+            .select(super::model::Selection::caret(end));
+        gpui::EntityInputHandler::replace_and_mark_text_in_range(e, None, " 漢", None, window, cx);
+        e.lock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
+        e.lock_read_only(super::EditorReadOnlyReason::BriefGenerating, cx);
+        gpui::EntityInputHandler::unmark_text(e, window, cx);
+    });
+    cx.run_until_parked();
+    assert!(editor.read_with(cx, |e, _| e.journal.as_ref().unwrap().is_clean()));
+    editor.update(cx, |e, cx| {
+        e.unlock_read_only(super::EditorReadOnlyReason::BriefGenerating, cx);
+    });
+    cx.run_until_parked();
+    editor.read_with(cx, |e, _| {
+        assert!(e.is_read_only());
+        assert!(
+            e.journal.as_ref().unwrap().is_clean(),
+            "releasing one lock while a sibling lock remains must not publish pending IME edits"
+        );
+    });
+    let before_unlock_seq =
+        editor.read_with(cx, |e, _| e.saved_snapshot().map_or(0, |(seq, _)| seq));
+    editor.update(cx, |e, cx| {
+        e.unlock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
+    });
+    settle(cx, |cx| {
+        editor.read_with(cx, |e, _| {
+            !e.is_dirty()
+                && e.saved_snapshot().is_some_and(|(seq, snapshot)| {
+                    seq > before_unlock_seq && snapshot.body.contains("Initial note 漢")
+                })
+        })
+    });
+
+    // Remote deletion locks the editor against any sibling unlock or set_read_only(false).
+    let delete_id = doc_id.clone();
+    block_on(
+        runtime
+            .submit(move |services| async move {
+                sqlx::query("DELETE FROM session_documents WHERE id = ?")
+                    .bind(delete_id.0.as_ref())
+                    .execute(services.db.pool())
+                    .await
+                    .map_err(|error| {
+                        desktop_runtime::ServiceError::Failed(error.to_string().into())
+                    })?;
+                Ok(())
+            })
+            .unwrap()
+            .receive(),
+    )
+    .unwrap();
+    settle(cx, |cx| {
+        editor.read_with(cx, |e, _| {
+            e.has_read_only_reason(super::EditorReadOnlyReason::RemotelyDeleted)
+        })
+    });
+    editor.update(cx, |e, cx| {
+        e.lock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
+        e.unlock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
+        e.set_read_only(false, cx);
+        e.unlock_read_only(super::EditorReadOnlyReason::RemotelyDeleted, cx);
+    });
+    editor.read_with(cx, |e, _| {
+        assert!(e.is_read_only());
+        assert!(e.has_read_only_reason(super::EditorReadOnlyReason::RemotelyDeleted));
+    });
+
+    // Restoring the remotely deleted document clears RemotelyDeleted while preserving sibling locks.
+    let mut restored = editor.read_with(cx, |e, _| e.init.document.clone());
+    restored.observed_seq = Some(1_000_000);
+    restored.updated_at = "2099-01-01T00:00:00.000Z".into();
+    editor.update(cx, |e, cx| {
+        e.lock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
+        e.remote_revision(restored, cx);
+    });
+    editor.read_with(cx, |e, _| {
+        assert!(!e.has_read_only_reason(super::EditorReadOnlyReason::RemotelyDeleted));
+        assert!(e.has_read_only_reason(super::EditorReadOnlyReason::WritersPaused));
+        assert!(e.is_read_only());
+    });
+    editor.update(cx, |e, cx| {
+        e.unlock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
+    });
+    editor.read_with(cx, |e, _| {
+        assert!(!e.is_read_only());
+        assert!(e.read_only_locks().is_empty());
+    });
+}
+
+#[gpui::test]
+fn typing_projects_edited_and_new_blocks_synchronously_without_stale_frame_or_scroll_jump(
+    cx: &mut TestAppContext,
+) {
+    let (fixture, cx) = fixture(cx, vec![paragraph("First"), paragraph("Hello")]);
+    let editor = fixture.editor.clone();
+    // Ensure initial layout is recorded and viewport sits at block 0.
+    frame(cx);
+    assert_eq!(
+        editor.read_with(cx, |e, _| e.list.logical_scroll_top().item_ix),
+        0
+    );
+
+    // Place caret at the end of the second paragraph and type without draining background tasks.
+    editor.update(cx, |editor, cx| {
+        let model = editor.model.as_mut().unwrap();
+        let end = model.document.units() - 1;
+        model.select(super::model::Selection::caret(end));
+        let before = model.revision;
+        let result = model.type_text(end..end, " world");
+        editor.edited(before, result, cx);
+    });
+    // Typing at the end of an already-visible paragraph must not snap the viewport to that block.
+    assert_eq!(
+        editor.read_with(cx, |e, _| e.list.logical_scroll_top().item_ix),
+        0
+    );
+
+    // Render a single frame (without running background tasks): the edited block must already be
+    // projected and recorded in `layouts`, not waiting on `projecting`.
+    frame(cx);
+    editor.read_with(cx, |editor, _| {
+        assert!(editor.projecting.is_empty());
+        let model = editor.model.as_ref().unwrap();
+        let node = model.document.root.children.get(1).unwrap();
+        let projected = editor
+            .projection
+            .get(&node.id)
+            .expect("edited block projected on first frame");
+        assert!(std::sync::Arc::ptr_eq(&projected.source, node));
+        let layout = editor
+            .layouts
+            .get(&node.id)
+            .expect("edited block layout recorded on first frame");
+        assert_eq!(layout.row.text.as_ref(), "Hello world");
+    });
+
+    // Splitting creates a brand-new block ID (uncached); typing into it must also render on frame 1
+    // instead of flashing an empty 28px placeholder box.
+    editor.update(cx, |editor, cx| {
+        let model = editor.model.as_mut().unwrap();
+        let before = model.revision;
+        let result = model.split_block().and_then(|()| {
+            let caret = model.selection.head;
+            model.type_text(caret..caret, "Next")
+        });
+        editor.edited(before, result, cx);
+    });
+    frame(cx);
+    editor.read_with(cx, |editor, _| {
+        assert!(editor.projecting.is_empty());
+        let model = editor.model.as_ref().unwrap();
+        let node = model.document.root.children.get(2).unwrap();
+        let projected = editor
+            .projection
+            .get(&node.id)
+            .expect("new block projected on first frame");
+        assert!(std::sync::Arc::ptr_eq(&projected.source, node));
+        let layout = editor
+            .layouts
+            .get(&node.id)
+            .expect("new block layout recorded on first frame");
+        assert_eq!(layout.row.text.as_ref(), "Next");
+    });
+
+    // Cross-paragraph replace that shrinks the block count resets the list scroll anchor; the
+    // caret in a tall document scrolled to the bottom must still be brought back onscreen.
+    let many: Vec<Value> = (0..60).map(|i| paragraph(&format!("Line {i}"))).collect();
+    let fragment =
+        Document::parse(json!({"type": "doc", "content": many}).to_string().into()).expect("doc");
+    editor.update(cx, |editor, cx| {
+        let model = editor.model.as_mut().unwrap();
+        let before = model.revision;
+        let result = model.replace_all(fragment);
+        editor.edited(before, result, cx);
+    });
+    editor.update(cx, |editor, cx| {
+        let model = editor.model.as_mut().unwrap();
+        let end = model.document.units() - 1;
+        model.select(super::model::Selection::caret(end));
+        editor.reveal_caret();
+        cx.notify();
+    });
+    frame(cx);
+    assert!(
+        editor.read_with(cx, |e, _| e.list.logical_scroll_top().item_ix > 0),
+        "editor should be scrolled down to the tail of the document"
+    );
+    editor.update(cx, |editor, cx| {
+        let model = editor.model.as_mut().unwrap();
+        let end = model.document.units() - 1;
+        // Select from inside paragraph 58 across paragraph 59 and replace with a longer single line.
+        let start = end - "Line 59".len() - 4;
+        model.select(super::model::Selection {
+            anchor: start,
+            head: end,
+        });
+        let before = model.revision;
+        let result = model.replace(start..end, "pasted replacement line longer than both");
+        editor.edited(before, result, cx);
+    });
+    frame(cx);
+    editor.read_with(cx, |editor, _| {
+        let model = editor.model.as_ref().unwrap();
+        let last = model.document.root.children.get(58).unwrap();
+        assert!(
+            editor.list.logical_scroll_top().item_ix > 0,
+            "cross-paragraph replace must keep the viewport scrolled near the caret"
+        );
+        let layout = editor
+            .layouts
+            .get(&last.id)
+            .expect("merged caret paragraph must remain visible after list reset");
+        assert!(
+            layout
+                .row
+                .text
+                .contains("pasted replacement line longer than both")
+        );
+    });
+
+    // Pruning past 128 cached blocks must keep offscreen tables cached and, when a background
+    // projection completes on an anchored table, preserve the viewport's scroll offset inside it.
+    let table = json!({
+        "type": "table",
+        "content": (0..25).map(|r| json!({
+            "type": "tableRow",
+            "content": [{"type": "tableCell", "content": [paragraph(&format!("Cell {r}"))]}]
+        })).collect::<Vec<_>>()
+    });
+    let mut blocks = vec![table];
+    blocks.extend((0..140).map(|i| paragraph(&format!("Paragraph {i}"))));
+    let table_doc = Document::parse(json!({"type": "doc", "content": blocks}).to_string().into())
+        .expect("table doc");
+    editor.update(cx, |editor, cx| {
+        let model = editor.model.as_mut().unwrap();
+        let before = model.revision;
+        let result = model.replace_all(table_doc);
+        // Keep the caret outside the table so it takes the background-projection path.
+        let end = model.document.units() - 1;
+        model.select(super::model::Selection::caret(end));
+        editor.edited(before, result, cx);
+    });
+    let table_id = editor.read_with(cx, |e, _| {
+        e.model
+            .as_ref()
+            .unwrap()
+            .document
+            .root
+            .children
+            .get(0)
+            .unwrap()
+            .id
+    });
+    editor.update(cx, |editor, cx| {
+        editor.list.scroll_to(gpui::ListOffset {
+            item_ix: 0,
+            offset_in_item: px(0.),
+        });
+        cx.notify();
+    });
+    settle(cx, |cx| {
+        editor.read_with(cx, |e, _| e.projection.contains_key(&table_id))
+    });
+    // Force cache eviction and verify an uncached background rebuild preserves scroll offset.
+    editor.update(cx, |editor, cx| {
+        editor.list.scroll_to(gpui::ListOffset {
+            item_ix: 0,
+            offset_in_item: px(120.),
+        });
+        editor.projection.remove(&table_id);
+        cx.notify();
+    });
+    settle(cx, |cx| {
+        editor.read_with(cx, |e, _| e.projection.contains_key(&table_id))
+    });
+    frame(cx);
+    assert_eq!(
+        editor.read_with(cx, |e, _| e.list.logical_scroll_top()),
+        gpui::ListOffset {
+            item_ix: 0,
+            offset_in_item: px(120.),
+        }
+    );
 }

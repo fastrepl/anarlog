@@ -14,6 +14,8 @@ const LEGACY_SETTINGS: &str = "legacy_settings_document";
 const LEGACY_MAIN: &str = "legacy_main_values_document";
 const BINDING: &str = "cloudsync_workspace_binding";
 pub const MAX_VALUE_BYTES: usize = 512 * 1024;
+/// Synced preference rows this device wrote or received from its own workspace.
+pub const OWN_SYNCED_PREFERENCES: &str = "workspace_id IN ('', COALESCE((SELECT json_extract(value_json, '$.workspace_id') FROM app_settings WHERE id = 'cloudsync_workspace_binding'), ''))";
 
 #[derive(Debug)]
 pub struct Definition {
@@ -278,7 +280,11 @@ pub fn decode(rows: &[Value]) -> Result<Snapshot> {
     for def in definitions() {
         let local = raw(rows, &def.key, 0);
         let synced = raw(rows, &def.key, 1);
-        let direct = parse(synced.or(local)).and_then(|value| normalize(def, value, true));
+        let managed = rows
+            .iter()
+            .any(|row| row["id"] == def.key.as_str() && row["source_rank"] == 2);
+        let preferred = synced.filter(|_| def.synced && !managed);
+        let direct = parse(preferred.or(local)).and_then(|value| normalize(def, value, true));
         let inherited = if def.key == "audio_retention" {
             [
                 &settings["general"]["audio_retention"],
@@ -292,8 +298,14 @@ pub fn decode(rows: &[Value]) -> Result<Snapshot> {
         } else {
             legacy(def, &settings, &main).and_then(|value| normalize(def, value, false))
         };
-        let source = if direct.is_some() {
-            if synced.is_some() { "Synced" } else { "Device" }
+        let source = if managed {
+            "Managed"
+        } else if direct.is_some() {
+            if preferred.is_some() {
+                "Synced"
+            } else {
+                "Device"
+            }
         } else if inherited.is_some() {
             "Legacy"
         } else {
@@ -326,7 +338,9 @@ pub fn watch(runtime: &RuntimeHandle) -> Result<Reply<QueryWatch>> {
              UNION ALL
              SELECT id, CASE WHEN length(CAST(value_json AS BLOB)) <= {MAX_VALUE_BYTES} THEN value_json END,
              length(CAST(value_json AS BLOB)) > {MAX_VALUE_BYTES}, 1
-             FROM synced_preferences WHERE id IN (SELECT value FROM json_each(?1))
+             FROM synced_preferences WHERE id IN (SELECT value FROM json_each(?1)) AND {OWN_SYNCED_PREFERENCES}
+             UNION ALL
+             SELECT id, NULL, 0, 2 FROM managed_app_settings WHERE id IN (SELECT value FROM json_each(?1))
              ORDER BY id, source_rank"
         ),
         vec![json!(json!(keys).to_string())],
@@ -351,6 +365,7 @@ pub fn save(
     }
     let value = normalize(def, value, true)
         .ok_or_else(|| ServiceError::Failed("Invalid preference value".into()))?;
+    crate::telemetry::consent_saving(&key, &value);
     runtime.submit(move |services| async move {
         let serialized = value.to_string();
         if serialized.len() > MAX_VALUE_BYTES {
@@ -367,7 +382,7 @@ pub fn save(
                 "INSERT INTO {table} (id, value_json, updated_at{columns})
                  SELECT ?1, ?2, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'){workspace}
                  WHERE (SELECT value_json FROM app_settings WHERE id = ?1) IS ?3
-                 AND (SELECT value_json FROM synced_preferences WHERE id = ?1) IS ?4
+                 AND (SELECT value_json FROM synced_preferences WHERE id = ?1 AND {OWN_SYNCED_PREFERENCES}) IS ?4
                  AND (SELECT value_json FROM app_settings WHERE id = 'cloudsync_workspace_binding') IS ?5
                  AND (SELECT value_json FROM app_settings WHERE id = 'legacy_settings_document') IS ?6
                  AND (SELECT value_json FROM app_settings WHERE id = 'legacy_main_values_document') IS ?7

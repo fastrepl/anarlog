@@ -10,8 +10,15 @@ use crate::{
     product::services::{
         Mutation, Operation, Outcome, Panel, ProductServices, RequestGate, Scope, Surface,
     },
-    ui::theme::{Theme, theme},
+    ui::theme::{Theme, radius, theme},
 };
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LoadState {
+    Idle,
+    Foreground,
+    Background,
+}
 
 pub struct LocalSettingsView {
     services: Arc<dyn ProductServices>,
@@ -21,7 +28,7 @@ pub struct LocalSettingsView {
     panel: Option<Panel>,
     fields: BTreeMap<Arc<str>, Arc<str>>,
     error: String,
-    loading: bool,
+    load_state: LoadState,
     confirmation: Option<Operation>,
     suspended: bool,
     permission_statuses: BTreeMap<String, String>,
@@ -45,7 +52,7 @@ impl LocalSettingsView {
             panel: None,
             fields: BTreeMap::new(),
             error: String::new(),
-            loading: false,
+            load_state: LoadState::Idle,
             confirmation: None,
             suspended: false,
             permission_statuses: BTreeMap::new(),
@@ -62,8 +69,8 @@ impl LocalSettingsView {
                             if this.suspended {
                                 return false;
                             }
-                            if !this.loading && !this.gate.busy() {
-                                this.reload(cx);
+                            if this.load_state == LoadState::Idle && !this.gate.busy() {
+                                this.poll(cx);
                             }
                             true
                         })
@@ -83,6 +90,7 @@ impl LocalSettingsView {
     }
     pub fn suspend(&mut self) {
         self.suspended = true;
+        self.load_state = LoadState::Idle;
         self.gate.next(self.scope.clone());
     }
 
@@ -96,14 +104,24 @@ impl LocalSettingsView {
     }
 
     pub fn reload(&mut self, cx: &mut Context<Self>) {
+        self.load(LoadState::Foreground, cx);
+    }
+
+    fn poll(&mut self, cx: &mut Context<Self>) {
+        self.load(LoadState::Background, cx);
+    }
+
+    fn load(&mut self, mode: LoadState, cx: &mut Context<Self>) {
+        debug_assert!(mode != LoadState::Idle);
         if self.gate.busy() {
             return;
         }
+        let foreground = mode == LoadState::Foreground;
         let request = self.gate.next(self.scope.clone());
         let worker_request = request.clone();
         let services = self.services.clone();
         let surface = self.surface;
-        self.loading = true;
+        self.load_state = mode;
         let worker = cx
             .background_executor()
             .spawn(async move { services.load(surface, worker_request).await });
@@ -113,16 +131,19 @@ impl LocalSettingsView {
                 if !this.gate.accepts(&request, &this.scope) {
                     return;
                 }
-                this.loading = false;
-                match result.and_then(|panel| {
+                let was_foreground = this.load_state == LoadState::Foreground;
+                this.load_state = LoadState::Idle;
+                let changed = match result.and_then(|panel| {
                     panel.validate(&this.scope)?;
                     Ok(panel)
                 }) {
                     Ok(panel) => {
+                        let mut fields_changed = false;
                         for field in panel.fields.iter() {
-                            this.fields
-                                .entry(field.id.clone())
-                                .or_insert_with(|| field.value.clone());
+                            this.fields.entry(field.id.clone()).or_insert_with(|| {
+                                fields_changed = true;
+                                field.value.clone()
+                            });
                         }
                         if this.surface == Surface::Permissions {
                             for row in panel.rows.iter() {
@@ -146,16 +167,28 @@ impl LocalSettingsView {
                                 }
                             }
                         }
+                        let panel_changed = this.panel.as_ref() != Some(&panel);
+                        let error_changed = !this.error.is_empty();
                         this.panel = Some(panel);
                         this.error.clear();
+                        panel_changed || fields_changed || error_changed
                     }
-                    Err(error) => this.error = error.to_string(),
+                    Err(error) => {
+                        let message = error.to_string();
+                        let error_changed = this.error != message;
+                        this.error = message;
+                        error_changed
+                    }
+                };
+                if was_foreground || changed {
+                    cx.notify();
                 }
-                cx.notify();
             });
         })
         .detach();
-        cx.notify();
+        if foreground {
+            cx.notify();
+        }
     }
 
     fn choose(&mut self, operation: Operation, cx: &mut Context<Self>) {
@@ -187,6 +220,7 @@ impl LocalSettingsView {
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect::<Vec<_>>()
             .into();
+        self.load_state = LoadState::Idle;
         self.confirmation = None;
         self.error.clear();
         let worker = cx.background_executor().spawn(async move {
@@ -313,6 +347,7 @@ impl LocalSettingsView {
                             .flex()
                             .items_center()
                             .justify_center()
+                            .rounded(radius::FULL)
                             .when(!granted, |view| {
                                 view.bg(colors.primary)
                                     .hover(|style| style.bg(colors.primary.opacity(0.9)))
@@ -421,9 +456,11 @@ impl Render for LocalSettingsView {
                         .child(self.error.clone()),
                 )
             })
-            .when(self.loading, |view| {
+            .when(self.load_state == LoadState::Foreground, |view| {
                 view.child(
                     div()
+                        .id("local-settings-loading")
+                        .a11y_status("Loading…", false)
                         .text_sm()
                         .text_color(colors.muted_foreground)
                         .child("Loading…"),
@@ -452,12 +489,16 @@ impl Render for LocalSettingsView {
                             .gap_1()
                             .child(
                                 div()
+                                    .id(SharedString::from(format!("row-title-{}", row.id)))
+                                    .a11y_text(row.title.to_string())
                                     .text_sm()
                                     .font_weight(crate::ui::theme::MEDIUM)
                                     .child(row.title.to_string()),
                             )
                             .child(
                                 div()
+                                    .id(SharedString::from(format!("row-detail-{}", row.id)))
+                                    .a11y_text(row.detail.to_string())
                                     .text_xs()
                                     .text_color(colors.muted_foreground)
                                     .child(row.detail.to_string()),
@@ -492,6 +533,7 @@ impl Render for LocalSettingsView {
                                     .a11y_radio(format.to_uppercase(), selected)
                                     .px_3()
                                     .py_2()
+                                    .rounded(radius::FULL)
                                     .border_1()
                                     .border_color(colors.border)
                                     .when(selected, |v| v.bg(colors.accent))
@@ -560,6 +602,7 @@ impl Render for LocalSettingsView {
                                 .a11y_disabled(!enabled)
                                 .px_3()
                                 .py_2()
+                                .rounded(radius::FULL)
                                 .bg(colors.accent)
                                 .text_sm()
                                 .child(operation.label.to_string())
@@ -578,6 +621,7 @@ impl Render for LocalSettingsView {
             view = view.child(
                 div()
                     .p_4()
+                    .rounded(radius::LG)
                     .border_1()
                     .border_color(colors.border)
                     .flex()
@@ -641,7 +685,110 @@ impl Render for LocalSettingsView {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    };
+    use std::time::Duration;
+
+    use desktop_runtime::{Result, ServiceError};
+    use futures::channel::oneshot;
+    use futures::future::BoxFuture;
+    use gpui::{Role, px};
+
+    use super::LocalSettingsView;
     use crate::platform::permissions::NOT_REQUESTED;
+    use crate::product::services::{
+        Mutation, Outcome, Panel, ProductServices, Request, Row, Scope, Surface,
+    };
+    use crate::ui::a11y::TestA11yWindow;
+
+    struct StubProductServices {
+        response: Mutex<Result<Panel>>,
+        gate: Mutex<Option<oneshot::Receiver<()>>>,
+    }
+
+    impl StubProductServices {
+        fn new(panel: Panel) -> Self {
+            Self {
+                response: Mutex::new(Ok(panel)),
+                gate: Mutex::new(None),
+            }
+        }
+
+        fn set_panel(&self, panel: Panel) {
+            *self.response.lock().unwrap() = Ok(panel);
+        }
+
+        fn block_next_load(&self) -> oneshot::Sender<()> {
+            let (tx, rx) = oneshot::channel();
+            *self.gate.lock().unwrap() = Some(rx);
+            tx
+        }
+    }
+
+    impl ProductServices for StubProductServices {
+        fn load(&self, _: Surface, _: Request) -> BoxFuture<'static, Result<Panel>> {
+            let gate = self.gate.lock().unwrap().take();
+            let result = self.response.lock().unwrap().clone();
+            Box::pin(async move {
+                if let Some(gate) = gate {
+                    let _ = gate.await;
+                }
+                result
+            })
+        }
+
+        fn perform(
+            &self,
+            _: Surface,
+            _: Request,
+            _: Mutation,
+        ) -> BoxFuture<'static, Result<Outcome>> {
+            Box::pin(async { Err(ServiceError::Unsupported("unused".into())) })
+        }
+    }
+
+    fn sample_panel(detail: &str) -> Panel {
+        Panel {
+            scope: Scope::default(),
+            status: "".into(),
+            rows: Arc::from([Row {
+                id: "model-1".into(),
+                title: "Parakeet".into(),
+                detail: detail.into(),
+            }]),
+            fields: Arc::from([]),
+            operations: Arc::from([]),
+            permissions_ready: true,
+        }
+    }
+
+    fn open_observed_view(
+        services: Arc<StubProductServices>,
+        surface: Surface,
+    ) -> (TestA11yWindow<LocalSettingsView>, Arc<AtomicUsize>) {
+        let notifications = Arc::new(AtomicUsize::new(0));
+        let observed = notifications.clone();
+        let window = TestA11yWindow::open(
+            gpui::size(px(640.), px(480.)),
+            |cx| cx.set_global(crate::i18n::LocaleState::default()),
+            move |_, cx| {
+                let entity = cx.entity();
+                cx.observe(&entity, move |_, _, _| {
+                    observed.fetch_add(1, Ordering::SeqCst);
+                })
+                .detach();
+                LocalSettingsView::new(services, surface, Scope::default(), cx)
+            },
+        );
+        window.platform.dispatcher.run_until_parked();
+        (window, notifications)
+    }
+
+    fn tree_has_text(tree: &crate::ui::a11y::test_tree::Tree, text: &str) -> bool {
+        tree.all().iter().any(|node| node.value() == Some(text))
+    }
 
     #[test]
     fn a_denied_permission_opens_system_settings_instead_of_a_prompt_that_cannot_show() {
@@ -659,5 +806,125 @@ mod tests {
             super::permission_action("microphone", NOT_REQUESTED, false),
             "request"
         );
+    }
+
+    #[test]
+    fn idle_polling_skips_redraws_until_changed_and_manual_refresh_clears_loading() {
+        let services = Arc::new(StubProductServices::new(sample_panel("Installed")));
+        let (window, notifications) = open_observed_view(services.clone(), Surface::Models);
+
+        let initial_tree = window.draw_tree();
+        assert!(tree_has_text(&initial_tree, "Installed"));
+        assert!(initial_tree.try_find(Role::Status, "Loading…").is_none());
+        notifications.store(0, Ordering::SeqCst);
+
+        // An in-flight background poll neither shows the loading indicator nor triggers redraws
+        // while pending or after completing with an unchanged panel.
+        let release_poll = services.block_next_load();
+        window
+            .platform
+            .dispatcher
+            .advance_clock(Duration::from_secs(1));
+        window.platform.dispatcher.run_until_parked();
+        assert_eq!(notifications.load(Ordering::SeqCst), 0);
+        let during_poll = window.draw_tree();
+        assert!(during_poll.try_find(Role::Status, "Loading…").is_none());
+        release_poll.send(()).unwrap();
+        window.platform.dispatcher.run_until_parked();
+        assert_eq!(notifications.load(Ordering::SeqCst), 0);
+
+        // A second unchanged poll also triggers zero redraws.
+        window
+            .platform
+            .dispatcher
+            .advance_clock(Duration::from_secs(1));
+        window.platform.dispatcher.run_until_parked();
+        assert_eq!(notifications.load(Ordering::SeqCst), 0);
+
+        // When the panel changes on a later poll, the view updates and notifies once.
+        services.set_panel(sample_panel("Downloading 42%"));
+        window
+            .platform
+            .dispatcher
+            .advance_clock(Duration::from_secs(1));
+        window.platform.dispatcher.run_until_parked();
+        assert_eq!(notifications.load(Ordering::SeqCst), 1);
+        let updated_tree = window.draw_tree();
+        assert!(tree_has_text(&updated_tree, "Downloading 42%"));
+        assert!(updated_tree.try_find(Role::Status, "Loading…").is_none());
+
+        // A manual foreground refresh shows the loading indicator immediately and notifies again
+        // on completion to clear it even when the returned panel is identical.
+        notifications.store(0, Ordering::SeqCst);
+        let release_refresh = services.block_next_load();
+        window.press(updated_tree.find(Role::Button, "Refresh").id);
+        assert_eq!(notifications.load(Ordering::SeqCst), 1);
+        let loading_tree = window.draw_tree();
+        assert!(loading_tree.try_find(Role::Status, "Loading…").is_some());
+        release_refresh.send(()).unwrap();
+        window.platform.dispatcher.run_until_parked();
+        assert_eq!(notifications.load(Ordering::SeqCst), 2);
+        let cleared_tree = window.draw_tree();
+        assert!(cleared_tree.try_find(Role::Status, "Loading…").is_none());
+        assert!(tree_has_text(&cleared_tree, "Downloading 42%"));
+
+        window.update_view(|view, _, _| view.suspend());
+    }
+
+    #[test]
+    fn permissions_idle_polling_skips_redraws_until_a_grant_changes() {
+        let make_panel = |detail: &str| Panel {
+            scope: Scope::default(),
+            status: "".into(),
+            rows: Arc::from([Row {
+                id: "microphone".into(),
+                title: "Microphone".into(),
+                detail: detail.into(),
+            }]),
+            fields: Arc::from([]),
+            operations: Arc::from([]),
+            permissions_ready: detail == super::super::PERMISSION_ALLOWED,
+        };
+        let button_state = |tree: &crate::ui::a11y::test_tree::Tree| {
+            let buttons: Vec<_> = tree
+                .all()
+                .into_iter()
+                .filter(|node| node.role() == Role::Button)
+                .collect();
+            assert_eq!(buttons.len(), 1);
+            (
+                buttons[0].label().to_owned(),
+                buttons[0].raw().description().map(str::to_owned),
+            )
+        };
+        let services = Arc::new(StubProductServices::new(make_panel(NOT_REQUESTED)));
+        let (window, notifications) = open_observed_view(services.clone(), Surface::Permissions);
+
+        let initial_tree = window.draw_tree();
+        let (initial_label, initial_description) = button_state(&initial_tree);
+        assert!(initial_description.is_some());
+        notifications.store(0, Ordering::SeqCst);
+
+        window
+            .platform
+            .dispatcher
+            .advance_clock(Duration::from_secs(1));
+        window.platform.dispatcher.run_until_parked();
+        assert_eq!(notifications.load(Ordering::SeqCst), 0);
+
+        services.set_panel(make_panel(super::super::PERMISSION_ALLOWED));
+        window
+            .platform
+            .dispatcher
+            .advance_clock(Duration::from_secs(1));
+        window.platform.dispatcher.run_until_parked();
+        assert_eq!(notifications.load(Ordering::SeqCst), 1);
+        let granted_tree = window.draw_tree();
+        let (granted_label, granted_description) = button_state(&granted_tree);
+        assert!(granted_description.is_some());
+        assert_ne!(granted_label, initial_label);
+        assert_ne!(granted_description, initial_description);
+
+        window.update_view(|view, _, _| view.suspend());
     }
 }

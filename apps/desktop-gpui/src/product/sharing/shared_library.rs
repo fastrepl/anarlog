@@ -12,7 +12,10 @@ use crate::{
         account,
         cloud::resources::{ResourceKind, SharedResource},
     },
-    ui::{input::TextInput, theme::theme},
+    ui::{
+        input::TextInput,
+        theme::{radius, theme},
+    },
     workspace::{
         folders,
         resource_list::{dialog_button, glass_dialog, modal},
@@ -374,6 +377,7 @@ impl Render for SharedLibrary {
                     .flex()
                     .items_center()
                     .gap_2()
+                    .rounded(radius::MD)
                     .cursor_pointer()
                     .hover(|s| s.bg(colors.accent.opacity(0.5)))
                     .on_click(cx.listener(move |this, _, _, cx| {

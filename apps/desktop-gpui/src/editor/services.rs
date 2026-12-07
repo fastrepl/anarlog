@@ -1,5 +1,6 @@
 use desktop_runtime::{
-    CancellationToken, DocumentId, DocumentSnapshot, DocumentWatch, RuntimeHandle, ServiceError,
+    CancellationToken, DocumentId, DocumentSnapshot, DocumentWatch, DocumentWatchEvent,
+    RuntimeHandle, ServiceError,
 };
 use futures::{SinkExt, channel::mpsc};
 use serde_json::json;
@@ -39,61 +40,44 @@ pub(super) async fn mentions(
 pub(super) async fn stored(
     runtime: RuntimeHandle,
     document: DocumentSnapshot,
-) -> Result<Option<DocumentSnapshot>, ServiceError> {
+) -> Result<DocumentWatchEvent, ServiceError> {
     if document.is_unsaved() {
-        return Ok(runtime
-            .open_session(document.session_id, CancellationToken::new())?
-            .receive()
-            .await?
-            .note);
+        return Ok(
+            match runtime
+                .open_session(document.session_id, CancellationToken::new())?
+                .receive()
+                .await?
+                .note
+            {
+                Some(note) => DocumentWatchEvent::Present(note),
+                None => DocumentWatchEvent::Absent { observed_seq: None },
+            },
+        );
     }
-    let rows = runtime
-        .read(CancellationToken::new(), move |services| async move {
-            services
-                .executor
-                .execute(
-                    "SELECT id, session_id, body_format, body, updated_at FROM session_documents WHERE id = ? AND session_id = ? AND deleted_at IS NULL".into(),
-                    vec![json!(document.id), json!(document.session_id)],
-                )
-                .await
-                .map_err(|error| ServiceError::Failed(error.to_string().into()))
-        })?
+    runtime
+        .load_document_observation(
+            document.id,
+            Some(document.session_id),
+            CancellationToken::new(),
+        )?
         .receive()
-        .await?;
-    rows.into_iter()
-        .next()
-        .map(serde_json::from_value)
-        .transpose()
-        .map_err(|error| ServiceError::Failed(error.to_string().into()))
+        .await
 }
 
 pub(super) async fn watch(
     runtime: RuntimeHandle,
     document: DocumentId,
     cancel: CancellationToken,
-    mut sender: mpsc::Sender<Result<Option<DocumentSnapshot>, String>>,
+    mut sender: mpsc::Sender<Result<DocumentWatchEvent, String>>,
 ) {
     let result = async {
         // By document id, so a summary editor follows its own document, not the session memo.
-        let watch = runtime
-            .watch_query(
-                "SELECT id, session_id, body_format, body, updated_at FROM session_documents WHERE id = ? AND deleted_at IS NULL".into(),
-                vec![json!(document)],
-            )?
-            .receive()
-            .await?;
+        let watch = runtime.watch_document_by_id(document)?.receive().await?;
         let mut watch = DocumentWatch(watch);
         loop {
-            let snapshot = if let Some(error) = watch.0.terminal_error() {
-                Err(error.to_string())
-            } else {
-                let rows = watch.0.snapshots.borrow_and_update().rows.clone();
-                rows.first()
-                    .cloned()
-                    .map(serde_json::from_value)
-                    .transpose()
-                    .map_err(|error| error.to_string())
-            };
+            let snapshot = watch
+                .snapshot_and_update()
+                .map_err(|error| error.to_string());
             tokio::select! {
                 biased;
                 _ = cancel.cancelled() => break,

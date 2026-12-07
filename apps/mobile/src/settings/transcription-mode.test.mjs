@@ -26,6 +26,7 @@ const LIVE_ONLY_PROVIDERS = new Set([
 ]);
 
 const BATCH_ONLY_PROVIDERS = new Set([
+  "apple_speech",
   "openrouter",
   "zai",
   "siliconflow",
@@ -44,10 +45,14 @@ const BATCH_ONLY_PROVIDERS = new Set([
 ]);
 
 const MIXED_LIVE_MODELS = {
-  assemblyai: new Set(["universal-3-5-pro-realtime"]),
+  assemblyai: new Set([
+    "assemblyai-stt-3-7-realtime",
+    "universal-3-6-pro-realtime",
+    "universal-3-5-pro-realtime",
+  ]),
   openai: new Set(["gpt-live-transcribe"]),
   google_generative_ai: new Set(["gemini-3.5-transcribe-live"]),
-  elevenlabs: new Set(["scribe_v2_realtime"]),
+  elevenlabs: new Set(["scribe_v3_live", "scribe_v2_realtime"]),
   soniox: new Set(["stt-rt-v6"]),
   mistral: new Set(["voxtral-mini-transcribe-realtime-2602"]),
   gladia: new Set(["solaria-1"]),
@@ -114,7 +119,9 @@ test("mobile model modes classify every preset remote model consistently with de
 
 test("a saved recording uses the corresponding batch model after live failure", () => {
   for (const [provider, live, batch] of [
+    ["assemblyai", "assemblyai-stt-3-7-realtime", "assemblyai-stt-3-7"],
     ["assemblyai", "universal-3-5-pro-realtime", "universal-3-5-pro"],
+    ["assemblyai", "universal-3-6-pro-realtime", "universal-3-5-pro"],
     ["openai", "gpt-live-transcribe", "gpt-transcribe"],
     ["deepgram", "flux-general-en", "nova-3-general"],
     ["soniox", "stt-rt-v6", "stt-async-v6"],
@@ -125,6 +132,7 @@ test("a saved recording uses the corresponding batch model after live failure", 
       "gemini-3.5-transcribe-live",
       "gemini-3.5-transcribe",
     ],
+    ["elevenlabs", "scribe_v3_live", "scribe_v3"],
     ["elevenlabs", "scribe_v2_realtime", "scribe_v2"],
     ["mistral", "voxtral-mini-transcribe-realtime-2602", "voxtral-mini-2602"],
     ["custom", "own-model", "own-model"],

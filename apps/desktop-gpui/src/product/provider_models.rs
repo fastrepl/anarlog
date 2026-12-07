@@ -1,5 +1,6 @@
 use std::{collections::HashSet, sync::OnceLock, time::Duration};
 
+use anlg_http::ANARLOG_USER_AGENT;
 use futures::stream::{self, StreamExt};
 use serde_json::{Value, json};
 
@@ -35,6 +36,15 @@ pub const CLOUDFLARE_WORKERS_AI_MODELS: &[&str] = &[
     "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
 ];
 
+const CHATGPT_CODEX_CLIENT_VERSION: &str = "0.145.0";
+
+const CLAUDE_SUBSCRIPTION_FALLBACK_MODELS: &[&str] =
+    &["claude-sonnet-5", "claude-opus-5", "claude-haiku-4-5"];
+const GROK_SUBSCRIPTION_FALLBACK_MODELS: &[&str] = &["grok-4.6", "grok-4.5", "grok-4.3"];
+const COPILOT_SUBSCRIPTION_FALLBACK_MODELS: &[&str] =
+    &["gpt-5.5", "claude-sonnet-5", "gemini-3.6-flash"];
+const KIMI_CODE_FALLBACK_MODELS: &[&str] = &["kimi-for-coding"];
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModelEntry {
     pub id: String,
@@ -46,6 +56,11 @@ pub fn supports_live_models(kind: ProviderKind, provider: &str) -> bool {
         ProviderKind::Llm => matches!(
             provider,
             "anarlog"
+                | "claude"
+                | "chatgpt"
+                | "grok"
+                | "github_copilot"
+                | "kimi_code"
                 | "openai"
                 | "anthropic"
                 | "google_generative_ai"
@@ -70,6 +85,7 @@ pub fn supports_live_models(kind: ProviderKind, provider: &str) -> bool {
                 | "cerebras"
                 | "lmstudio"
                 | "unsloth"
+                | "custom"
         ),
         ProviderKind::Stt => matches!(
             provider,
@@ -90,6 +106,14 @@ pub fn supports_live_models(kind: ProviderKind, provider: &str) -> bool {
 }
 
 pub fn fallback_models(kind: ProviderKind, provider: &str) -> Vec<ModelEntry> {
+    let ids_as_entries = |ids: &[&str]| -> Vec<ModelEntry> {
+        ids.iter()
+            .map(|id| ModelEntry {
+                id: (*id).to_owned(),
+                label: (*id).to_owned(),
+            })
+            .collect()
+    };
     match (kind, provider) {
         (ProviderKind::Llm, "anarlog") => provider_catalog::ANARLOG_LLM_MODELS
             .iter()
@@ -98,20 +122,16 @@ pub fn fallback_models(kind: ProviderKind, provider: &str) -> Vec<ModelEntry> {
                 label: (*label).to_owned(),
             })
             .collect(),
-        (ProviderKind::Llm, "google_vertex_ai") => GOOGLE_VERTEX_AI_MODELS
-            .iter()
-            .map(|id| ModelEntry {
-                id: (*id).to_owned(),
-                label: (*id).to_owned(),
-            })
-            .collect(),
-        (ProviderKind::Llm, "cloudflare_workers_ai") => CLOUDFLARE_WORKERS_AI_MODELS
-            .iter()
-            .map(|id| ModelEntry {
-                id: (*id).to_owned(),
-                label: (*id).to_owned(),
-            })
-            .collect(),
+        (ProviderKind::Llm, "claude") => ids_as_entries(CLAUDE_SUBSCRIPTION_FALLBACK_MODELS),
+        (ProviderKind::Llm, "grok") => ids_as_entries(GROK_SUBSCRIPTION_FALLBACK_MODELS),
+        (ProviderKind::Llm, "github_copilot") => {
+            ids_as_entries(COPILOT_SUBSCRIPTION_FALLBACK_MODELS)
+        }
+        (ProviderKind::Llm, "kimi_code") => ids_as_entries(KIMI_CODE_FALLBACK_MODELS),
+        (ProviderKind::Llm, "google_vertex_ai") => ids_as_entries(GOOGLE_VERTEX_AI_MODELS),
+        (ProviderKind::Llm, "cloudflare_workers_ai") => {
+            ids_as_entries(CLOUDFLARE_WORKERS_AI_MODELS)
+        }
         (ProviderKind::Stt, _) => provider_catalog::stt_models(provider)
             .iter()
             .map(|id| ModelEntry {
@@ -206,6 +226,127 @@ pub async fn fetch_models(
                 }
                 fallback_models(kind, provider)
             }
+            "claude" => {
+                if let (false, Some(raw)) = (trimmed_base.is_empty(), trimmed_key) {
+                    let parsed = crate::meeting::subscription::parse(raw);
+                    let token = parsed.as_ref().map_or(raw, |cred| cred.access.as_str());
+                    if !token.is_empty() {
+                        let url = format!("{trimmed_base}/models");
+                        let auth = format!("Bearer {token}");
+                        if let Some(body) = get_json(
+                            &url,
+                            &[
+                                ("authorization", &auth),
+                                ("anthropic-version", "2023-06-01"),
+                                ("anthropic-beta", "oauth-2025-04-20"),
+                            ],
+                        )
+                        .await
+                        {
+                            let live = parse_openai_like_models(&body, None);
+                            if !live.is_empty() {
+                                return live;
+                            }
+                        }
+                    }
+                }
+                fallback_models(kind, provider)
+            }
+            "chatgpt" => {
+                let Some(raw) = trimmed_key else {
+                    return Vec::new();
+                };
+                let parsed = crate::meeting::subscription::parse(raw);
+                let token = parsed.as_ref().map_or(raw, |cred| cred.access.as_str());
+                if token.is_empty() {
+                    return Vec::new();
+                }
+                let endpoint = if trimmed_base.is_empty() || trimmed_base.contains("api.openai.com")
+                {
+                    crate::meeting::subscription::CHATGPT_API_BASE_URL
+                } else {
+                    trimmed_base
+                };
+                let url =
+                    format!("{endpoint}/models?client_version={CHATGPT_CODEX_CLIENT_VERSION}");
+                let auth = format!("Bearer {token}");
+                let account_id = parsed
+                    .as_ref()
+                    .and_then(|cred| cred.account_id.clone())
+                    .or_else(|| crate::meeting::subscription::parse_chatgpt_account_id(token));
+                let mut headers: Vec<(&'static str, &str)> = vec![
+                    ("authorization", &auth),
+                    ("originator", "codex_cli_rs"),
+                    ("openai-beta", "responses=experimental"),
+                    ("user-agent", "codex_cli_rs"),
+                ];
+                if let Some(account_id) = account_id.as_deref() {
+                    headers.push(("chatgpt-account-id", account_id));
+                }
+                let Some(body) = get_json(&url, &headers).await else {
+                    return Vec::new();
+                };
+                parse_chatgpt_models(&body)
+            }
+            "github_copilot" => {
+                if let (false, Some(raw)) = (trimmed_base.is_empty(), trimmed_key) {
+                    let parsed = crate::meeting::subscription::parse(raw);
+                    let token = parsed.as_ref().map_or(raw, |cred| cred.access.as_str());
+                    if !token.is_empty() {
+                        let url = format!("{trimmed_base}/models");
+                        let auth = format!("Bearer {token}");
+                        if let Some(body) = get_json(
+                            &url,
+                            &[
+                                ("authorization", &auth),
+                                (
+                                    "user-agent",
+                                    crate::meeting::subscription::COPILOT_USER_AGENT,
+                                ),
+                                (
+                                    "editor-version",
+                                    crate::meeting::subscription::COPILOT_EDITOR_VERSION,
+                                ),
+                                (
+                                    "editor-plugin-version",
+                                    crate::meeting::subscription::COPILOT_PLUGIN_VERSION,
+                                ),
+                                (
+                                    "copilot-integration-id",
+                                    crate::meeting::subscription::COPILOT_INTEGRATION_ID,
+                                ),
+                            ],
+                        )
+                        .await
+                        {
+                            let live = parse_copilot_models(&body);
+                            if !live.is_empty() {
+                                return live;
+                            }
+                        }
+                    }
+                }
+                fallback_models(kind, provider)
+            }
+            "grok" | "kimi_code" => {
+                if let (false, Some(raw)) = (trimmed_base.is_empty(), trimmed_key) {
+                    let parsed = (provider == "grok")
+                        .then(|| crate::meeting::subscription::parse(raw))
+                        .flatten();
+                    let token = parsed.as_ref().map_or(raw, |cred| cred.access.as_str());
+                    if !token.is_empty() {
+                        let url = format!("{trimmed_base}/models");
+                        let auth = format!("Bearer {token}");
+                        if let Some(body) = get_json(&url, &[("authorization", &auth)]).await {
+                            let live = parse_openai_like_models(&body, None);
+                            if !live.is_empty() {
+                                return live;
+                            }
+                        }
+                    }
+                }
+                fallback_models(kind, provider)
+            }
             "anthropic" => {
                 let (false, Some(key)) = (trimmed_base.is_empty(), trimmed_key) else {
                     return Vec::new();
@@ -284,11 +425,31 @@ pub async fn fetch_models(
                 }
                 fetch_ollama_models_within(REQUEST_TIMEOUT, trimmed_base, &headers).await
             }
+            "custom" => {
+                let Some(url) =
+                    crate::meeting::provider::openai_compat_endpoint(base_url, "models")
+                else {
+                    return Vec::new();
+                };
+                let mut headers = Vec::new();
+                let auth = trimmed_key.map(|key| format!("Bearer {key}"));
+                if let Some(auth) = auth.as_deref() {
+                    headers.push(("authorization", auth));
+                }
+                let Some(body) = get_json(&url, &headers).await else {
+                    return Vec::new();
+                };
+                parse_openai_like_models(&body, Some(is_custom_chat_item))
+            }
             _ => {
                 let (false, Some(key)) = (trimmed_base.is_empty(), trimmed_key) else {
                     return Vec::new();
                 };
-                let url = format!("{trimmed_base}/models");
+                let Some(url) =
+                    crate::meeting::provider::openai_compat_endpoint(base_url, "models")
+                else {
+                    return Vec::new();
+                };
                 let auth = format!("Bearer {key}");
                 let Some(body) = get_json(&url, &[("authorization", &auth)]).await else {
                     return Vec::new();
@@ -418,6 +579,7 @@ fn http_client() -> Option<&'static reqwest::Client> {
     CLIENT
         .get_or_init(|| {
             reqwest::Client::builder()
+                .user_agent(ANARLOG_USER_AGENT)
                 .timeout(REQUEST_TIMEOUT)
                 .redirect(reqwest::redirect::Policy::none())
                 .build()
@@ -426,17 +588,14 @@ fn http_client() -> Option<&'static reqwest::Client> {
         .as_ref()
 }
 
-fn validate_url(raw: &str) -> Option<reqwest::Url> {
+fn validate_url(raw: &str, has_credentials: bool) -> Option<reqwest::Url> {
     let url = reqwest::Url::parse(raw).ok()?;
     if !url.username().is_empty() || url.password().is_some() {
         return None;
     }
     let allowed = url.scheme() == "https"
         || (url.scheme() == "http"
-            && matches!(
-                url.host_str(),
-                Some("localhost" | "127.0.0.1" | "::1" | "[::1]")
-            ));
+            && (!has_credentials || super::providers::is_private_network_url(&url)));
     allowed.then_some(url)
 }
 
@@ -447,7 +606,7 @@ async fn get_json_owned(url: &str, headers: &[(&'static str, String)]) -> Option
 }
 
 async fn get_json(url: &str, headers: &[(&'static str, &str)]) -> Option<Value> {
-    let parsed = validate_url(url)?;
+    let parsed = validate_url(url, !headers.is_empty())?;
     let client = http_client()?;
     let mut request = client.get(parsed);
     for (name, value) in headers {
@@ -457,7 +616,7 @@ async fn get_json(url: &str, headers: &[(&'static str, &str)]) -> Option<Value> 
 }
 
 async fn post_json(url: &str, headers: &[(&'static str, &str)], body: &Value) -> Option<Value> {
-    let parsed = validate_url(url)?;
+    let parsed = validate_url(url, !headers.is_empty())?;
     let client = http_client()?;
     let mut request = client.post(parsed).json(body);
     for (name, value) in headers {
@@ -657,6 +816,46 @@ fn dedupe_ids(ids: Vec<String>) -> Vec<String> {
         .collect()
 }
 
+fn parse_chatgpt_models(body: &Value) -> Vec<ModelEntry> {
+    let Some(items) = body.get("models").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let entries = items
+        .iter()
+        .filter_map(|item| {
+            if item.get("visibility").and_then(Value::as_str) == Some("hide") {
+                return None;
+            }
+            let slug = item.get("slug").and_then(Value::as_str)?.trim();
+            (!slug.is_empty()).then(|| ModelEntry {
+                id: slug.to_owned(),
+                label: slug.to_owned(),
+            })
+        })
+        .collect();
+    dedupe_entries(entries)
+}
+
+fn parse_copilot_models(body: &Value) -> Vec<ModelEntry> {
+    let Some(items) = body.get("data").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let entries = items
+        .iter()
+        .filter_map(|item| {
+            if item.get("model_picker_enabled").and_then(Value::as_bool) == Some(false) {
+                return None;
+            }
+            let id = item.get("id").and_then(Value::as_str)?.trim();
+            (!id.is_empty()).then(|| ModelEntry {
+                id: id.to_owned(),
+                label: id.to_owned(),
+            })
+        })
+        .collect();
+    dedupe_entries(entries)
+}
+
 fn parse_anarlog_models(body: &Value) -> Vec<ModelEntry> {
     let Some(items) = body
         .get("data")
@@ -813,10 +1012,17 @@ fn is_non_chat_cf_id(id: &str) -> bool {
     .any(|needle| lower.contains(needle))
 }
 
+fn non_empty_str(value: Option<&Value>) -> Option<&str> {
+    value
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+}
+
 fn openai_like_items(body: &Value) -> Option<&[Value]> {
     body.get("data")
-        .or_else(|| body.get("models"))
         .and_then(Value::as_array)
+        .or_else(|| body.get("models").and_then(Value::as_array))
         .or_else(|| body.as_array())
         .map(Vec::as_slice)
 }
@@ -831,21 +1037,20 @@ fn parse_openai_like_models(
     let entries = items
         .iter()
         .filter_map(|item| {
-            let id = item
-                .get("id")
-                .or_else(|| item.get("key"))
-                .or_else(|| item.get("name"))
-                .and_then(Value::as_str)?
-                .trim();
-            if id.is_empty() || filter.is_some_and(|pred| !pred(id, item)) {
+            let id = non_empty_str(Some(item))
+                .or_else(|| non_empty_str(item.get("id")))
+                .or_else(|| non_empty_str(item.get("key")))
+                .or_else(|| non_empty_str(item.get("name")))
+                .or_else(|| non_empty_str(item.get("model")))?;
+            if id.len() > 512
+                || id.contains(['\r', '\n'])
+                || filter.is_some_and(|pred| !pred(id, item))
+            {
                 return None;
             }
-            let label = item
-                .get("display_name")
-                .or_else(|| item.get("name"))
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|label| !label.is_empty())
+            let label = non_empty_str(item.get("display_name"))
+                .or_else(|| non_empty_str(item.get("name")))
+                .filter(|label| !label.contains(['\r', '\n']))
                 .unwrap_or(id);
             Some(ModelEntry {
                 id: id.to_owned(),
@@ -885,6 +1090,47 @@ fn is_mistral_chat_item(id: &str, item: &Value) -> bool {
         return flag;
     }
     !is_vertex_non_chat_id(id)
+}
+
+fn is_custom_chat_item(_id: &str, item: &Value) -> bool {
+    if item
+        .get("capabilities")
+        .and_then(|caps| caps.get("completion_chat"))
+        .and_then(Value::as_bool)
+        == Some(false)
+    {
+        return false;
+    }
+    for field in ["type", "mode"] {
+        if let Some(kind) = item
+            .get(field)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            && matches!(
+                kind.to_ascii_lowercase().as_str(),
+                "embedding"
+                    | "embeddings"
+                    | "audio"
+                    | "audio_transcription"
+                    | "audio_speech"
+                    | "transcription"
+                    | "stt"
+                    | "speech"
+                    | "tts"
+                    | "image"
+                    | "image_generation"
+                    | "moderation"
+                    | "rerank"
+                    | "reranking"
+                    | "video"
+                    | "video_generation"
+            )
+        {
+            return false;
+        }
+    }
+    true
 }
 
 fn is_together_chat_item(id: &str, item: &Value) -> bool {
@@ -1348,6 +1594,8 @@ mod tests {
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
                 { "model_id": "eleven_multilingual_v2", "can_do_text_to_speech": true },
                 { "model_id": "eleven_english_sts_v2", "can_do_text_to_speech": false },
+                { "model_id": "scribe_v3", "can_do_text_to_speech": false },
+                { "model_id": "scribe_v3_live" },
                 { "model_id": "scribe_v2", "can_do_text_to_speech": false },
                 { "model_id": "scribe_v2_realtime" }
             ])))
@@ -1376,19 +1624,36 @@ mod tests {
             .collect::<Vec<_>>(),
             vec!["nova-3-general"]
         );
+        let elevenlabs = fetch_models(
+            ProviderKind::Stt,
+            "elevenlabs",
+            &server.uri(),
+            Some("xi-key"),
+            None,
+        )
+        .await;
         assert_eq!(
-            fetch_models(
-                ProviderKind::Stt,
-                "elevenlabs",
-                &server.uri(),
-                Some("xi-key"),
-                None,
-            )
-            .await
-            .into_iter()
-            .map(|m| m.id)
-            .collect::<Vec<_>>(),
-            vec!["scribe_v2", "scribe_v2_realtime"]
+            elevenlabs
+                .iter()
+                .map(|m| (m.id.as_str(), m.label.as_str()))
+                .collect::<Vec<_>>(),
+            vec![
+                ("scribe_v3", "Scribe v3"),
+                ("scribe_v3_live", "Scribe v3 Live"),
+                ("scribe_v2", "Scribe V2"),
+                ("scribe_v2_realtime", "Scribe V2 Realtime"),
+            ]
+        );
+        assert_eq!(
+            fallback_models(ProviderKind::Stt, "assemblyai")
+                .iter()
+                .take(2)
+                .map(|m| (m.id.as_str(), m.label.as_str()))
+                .collect::<Vec<_>>(),
+            vec![
+                ("assemblyai-stt-3-7", "STT 3.7"),
+                ("assemblyai-stt-3-7-realtime", "STT 3.7 Realtime"),
+            ]
         );
         assert_eq!(
             fetch_models(
@@ -1408,9 +1673,32 @@ mod tests {
 
     #[tokio::test]
     async fn rejects_non_https_remote_urls_and_redirects() {
-        assert!(validate_url("http://api.openai.com/v1/models").is_none());
-        assert!(validate_url("http://127.0.0.1:11434/v1/models").is_some());
-        assert!(validate_url("https://api.openai.com/v1/models").is_some());
+        assert!(validate_url("http://api.openai.com/v1/models", true).is_none());
+        assert!(validate_url("http://8.8.8.8/v1/models", true).is_none());
+        assert!(validate_url("http://172.32.0.1/v1/models", true).is_none());
+        assert!(validate_url("http://[2606:4700::1111]/v1/models", true).is_none());
+        for local in [
+            "http://localhost:11434/v1/models",
+            "http://127.0.0.1:11434/v1/models",
+            "http://[::1]:11434/v1/models",
+            "http://192.168.1.2:11434/v1/models",
+            "http://10.0.0.5:8080/v1/models",
+            "http://172.16.4.2/v1/models",
+            "http://169.254.10.20/v1/models",
+            "http://100.100.1.1:11434/v1/models",
+            "http://studio.local:8081/v1/models",
+            "http://[fd00::2]:8000/v1/models",
+            "http://[fe80::1]:8000/v1/models",
+            "http://[::ffff:192.168.1.2]:8000/v1/models",
+        ] {
+            assert!(
+                validate_url(local, true).is_some(),
+                "expected local-network URL to be accepted: {local}"
+            );
+        }
+        assert!(validate_url("https://api.openai.com/v1/models", true).is_some());
+        assert!(validate_url("http://remote.example/v1/models", false).is_some());
+        assert!(validate_url("http://remote.example/v1/models", true).is_none());
 
         let server = MockServer::start().await;
         Mock::given(method("GET"))
@@ -1883,5 +2171,308 @@ mod tests {
         .await;
         assert!(models.is_empty());
         assert!(started.elapsed() < Duration::from_millis(300));
+    }
+
+    #[tokio::test]
+    async fn subscription_model_discovery_uses_provider_headers_and_filters() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/models"))
+            .and(wiremock::matchers::query_param(
+                "client_version",
+                CHATGPT_CODEX_CLIENT_VERSION,
+            ))
+            .and(header("authorization", "Bearer chatgpt-tok"))
+            .and(header("chatgpt-account-id", "acct_123"))
+            .and(header("user-agent", "codex_cli_rs"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "models": [
+                    { "slug": "gpt-5.4", "visibility": "list" },
+                    { "slug": "internal-hidden", "visibility": "hide" }
+                ]
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let chatgpt_cred = serde_json::json!({
+            "type": "oauth",
+            "refresh": "r",
+            "access": "chatgpt-tok",
+            "expires": 9999999999999_u64,
+            "accountId": "acct_123"
+        })
+        .to_string();
+        assert_eq!(
+            fetch_models(
+                ProviderKind::Llm,
+                "chatgpt",
+                &server.uri(),
+                Some(&chatgpt_cred),
+                None,
+            )
+            .await,
+            vec![ModelEntry {
+                id: "gpt-5.4".into(),
+                label: "gpt-5.4".into(),
+            }]
+        );
+
+        let claude_server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/models"))
+            .and(header("authorization", "Bearer claude-tok"))
+            .and(header("anthropic-version", "2023-06-01"))
+            .and(header("anthropic-beta", "oauth-2025-04-20"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": [{ "id": "claude-sonnet-5", "display_name": "Claude Sonnet 5" }]
+            })))
+            .expect(1)
+            .mount(&claude_server)
+            .await;
+        let claude_cred = serde_json::json!({
+            "type": "oauth",
+            "refresh": "r",
+            "access": "claude-tok",
+            "expires": 9999999999999_u64
+        })
+        .to_string();
+        assert_eq!(
+            fetch_models(
+                ProviderKind::Llm,
+                "claude",
+                &claude_server.uri(),
+                Some(&claude_cred),
+                None,
+            )
+            .await,
+            vec![ModelEntry {
+                id: "claude-sonnet-5".into(),
+                label: "Claude Sonnet 5".into(),
+            }]
+        );
+
+        let copilot_server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/models"))
+            .and(header("authorization", "Bearer copilot-tok"))
+            .and(header(
+                "user-agent",
+                crate::meeting::subscription::COPILOT_USER_AGENT,
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": [
+                    { "id": "gpt-5.5", "model_picker_enabled": true },
+                    { "id": "text-embedding-3-small", "model_picker_enabled": false }
+                ]
+            })))
+            .expect(1)
+            .mount(&copilot_server)
+            .await;
+        let copilot_cred = serde_json::json!({
+            "type": "oauth",
+            "refresh": "gho_1",
+            "access": "copilot-tok",
+            "expires": 9999999999999_u64
+        })
+        .to_string();
+        assert_eq!(
+            fetch_models(
+                ProviderKind::Llm,
+                "github_copilot",
+                &copilot_server.uri(),
+                Some(&copilot_cred),
+                None,
+            )
+            .await,
+            vec![ModelEntry {
+                id: "gpt-5.5".into(),
+                label: "gpt-5.5".into(),
+            }]
+        );
+    }
+
+    #[tokio::test]
+    async fn custom_llm_discovers_gateway_models_and_degrades_gracefully() {
+        assert!(supports_live_models(ProviderKind::Llm, "custom"));
+        assert!(!supports_live_models(ProviderKind::Stt, "custom"));
+
+        // 1. Keyed OpenAI-compatible gateway with path prefix and trailing slash.
+        let keyed_server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/openai/v1/models"))
+            .and(header("authorization", "Bearer gw-key"))
+            .and(header("user-agent", ANARLOG_USER_AGENT))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "object": "list",
+                "data": [
+                    { "id": "anthropic/claude-sonnet-4" },
+                    { "id": "openai/gpt-5", "name": "GPT-5" },
+                    { "id": "gemini-2.5-pro" },
+                    { "id": "bad\nmodel" }
+                ]
+            })))
+            .expect(1)
+            .mount(&keyed_server)
+            .await;
+
+        let keyed_models = fetch_models(
+            ProviderKind::Llm,
+            "custom",
+            &format!("{}/openai/v1/", keyed_server.uri()),
+            Some("gw-key"),
+            None,
+        )
+        .await;
+        assert_eq!(
+            keyed_models,
+            vec![
+                ModelEntry {
+                    id: "anthropic/claude-sonnet-4".into(),
+                    label: "anthropic/claude-sonnet-4".into(),
+                },
+                ModelEntry {
+                    id: "openai/gpt-5".into(),
+                    label: "GPT-5".into(),
+                },
+                ModelEntry {
+                    id: "gemini-2.5-pro".into(),
+                    label: "gemini-2.5-pro".into(),
+                },
+            ]
+        );
+
+        // 2. Keyless localhost gateway returning `{ "models": [...] }` (even with `"data": null`)
+        //    without sending an Authorization header.
+        let keyless_server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v1/models"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": null,
+                "models": [
+                    { "id": "anthropic/claude-opus-4", "display_name": "Claude Opus 4" },
+                    { "model": "local/qwen3-32b" }
+                ]
+            })))
+            .expect(1)
+            .mount(&keyless_server)
+            .await;
+
+        let keyless_models = fetch_models(
+            ProviderKind::Llm,
+            "custom",
+            &format!("{}/v1///", keyless_server.uri()),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(
+            keyless_models,
+            vec![
+                ModelEntry {
+                    id: "anthropic/claude-opus-4".into(),
+                    label: "Claude Opus 4".into(),
+                },
+                ModelEntry {
+                    id: "local/qwen3-32b".into(),
+                    label: "local/qwen3-32b".into(),
+                },
+            ]
+        );
+        let keyless_requests = keyless_server.received_requests().await.unwrap();
+        assert_eq!(keyless_requests.len(), 1);
+        assert!(
+            !keyless_requests[0]
+                .headers
+                .contains_key(reqwest::header::AUTHORIZATION),
+            "keyless custom gateway requests must not send an Authorization header"
+        );
+
+        // 3. Top-level array response (objects + strings), `/chat/completions` base normalization,
+        //    and filtering explicitly non-chat typed entries while keeping untyped aliases.
+        let array_server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v1/models"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
+                { "id": "openai/gpt-4.1" },
+                { "id": "local/chat-model", "type": "chat" },
+                { "id": "nomic-embed", "type": "embedding" },
+                { "id": "whisper-gateway", "mode": "audio_transcription" },
+                { "id": "no-chat-cap", "capabilities": { "completion_chat": false } },
+                "magpie/fast-route"
+            ])))
+            .expect(1)
+            .mount(&array_server)
+            .await;
+
+        let array_models = fetch_models(
+            ProviderKind::Llm,
+            "custom",
+            &format!("{}/v1/chat/completions/", array_server.uri()),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(
+            array_models,
+            vec![
+                ModelEntry {
+                    id: "openai/gpt-4.1".into(),
+                    label: "openai/gpt-4.1".into(),
+                },
+                ModelEntry {
+                    id: "local/chat-model".into(),
+                    label: "local/chat-model".into(),
+                },
+                ModelEntry {
+                    id: "magpie/fast-route".into(),
+                    label: "magpie/fast-route".into(),
+                },
+            ]
+        );
+
+        // 4. Graceful empty fallback on 404, malformed JSON, empty shape, and public HTTP with key.
+        let error_server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/missing/models"))
+            .respond_with(ResponseTemplate::new(404))
+            .mount(&error_server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/malformed/models"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("<html>not json</html>"))
+            .mount(&error_server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/empty/models"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
+            .mount(&error_server)
+            .await;
+
+        for suffix in ["/missing", "/malformed", "/empty"] {
+            assert!(
+                fetch_models(
+                    ProviderKind::Llm,
+                    "custom",
+                    &format!("{}{suffix}", error_server.uri()),
+                    None,
+                    None,
+                )
+                .await
+                .is_empty(),
+                "expected graceful empty fallback for {suffix}"
+            );
+        }
+        assert!(
+            fetch_models(
+                ProviderKind::Llm,
+                "custom",
+                "http://remote.example/v1",
+                Some("sk-must-not-leak"),
+                None,
+            )
+            .await
+            .is_empty()
+        );
     }
 }

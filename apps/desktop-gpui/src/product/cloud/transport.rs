@@ -67,6 +67,64 @@ pub(crate) struct Response {
     pub body: Value,
 }
 
+pub(crate) const SESSION_EXPIRED: &str = "Your session has expired. Sign in again";
+
+fn parse_response_body(status: StatusCode, bytes: &[u8]) -> Result<Value> {
+    if status == StatusCode::NO_CONTENT || bytes.is_empty() {
+        return Ok(Value::Null);
+    }
+    if status.is_success() {
+        serde_json::from_slice(bytes).map_err(|_| failure("Malformed cloud response"))
+    } else {
+        // Non-success responses from proxies/gateways (e.g. Cloudflare 502/503 HTML or
+        // plain-text 401/403/404) are often not JSON; parse best-effort and preserve trimmed
+        // text so callers can match known plain-text error codes (like `subscription_required`)
+        // or map the HTTP status instead of misreporting a malformed response.
+        Ok(serde_json::from_slice(bytes).unwrap_or_else(|_| {
+            let text = String::from_utf8_lossy(bytes);
+            let trimmed = text.trim();
+            if trimmed.is_empty() {
+                Value::Null
+            } else {
+                Value::String(trimmed.to_owned())
+            }
+        }))
+    }
+}
+
+fn is_session_expired_response(status: StatusCode, body: &Value) -> bool {
+    if status == StatusCode::UNAUTHORIZED {
+        return true;
+    }
+    if !status.is_client_error() {
+        return false;
+    }
+    let code = body
+        .get("error_code")
+        .and_then(Value::as_str)
+        .or_else(|| body.get("code").and_then(Value::as_str));
+    if matches!(
+        code,
+        Some(
+            "refresh_token_not_found"
+                | "refresh_token_already_used"
+                | "session_expired"
+                | "session_not_found"
+                | "bad_jwt"
+        )
+    ) {
+        return true;
+    }
+    body.get("error").and_then(Value::as_str) == Some("invalid_grant")
+}
+
+fn http_status_error(status: StatusCode) -> String {
+    match status.canonical_reason() {
+        Some(reason) => format!("Cloud service returned HTTP {} {reason}", status.as_u16()),
+        None => format!("Cloud service returned HTTP {}", status.as_u16()),
+    }
+}
+
 pub(super) fn check_directory_size(
     existing: usize,
     batch: &[Value],
@@ -101,6 +159,10 @@ impl Transport {
         body: Option<&Value>,
         headers: &[(&str, String)],
     ) -> Result<Response> {
+        let targets_api = bearer.is_some()
+            && url.origin() == self.config.api.origin()
+            && (url.origin() != self.config.supabase.origin()
+                || !(url.path().starts_with("/auth/") || url.path().starts_with("/rest/")));
         let mut request = self
             .client
             .request(method, url)
@@ -110,6 +172,12 @@ impl Transport {
                 .map_err(|_| failure("Invalid authorization credential"))?;
             header.set_sensitive(true);
             request = request.header("Authorization", header);
+            if targets_api {
+                request = request.header(
+                    "x-anarlog-client-version",
+                    format!("desktop@{}", crate::platform::package::VERSION),
+                );
+            }
         }
         for (key, value) in headers {
             request = request.header(*key, value);
@@ -138,48 +206,66 @@ impl Transport {
             }
             bytes.extend_from_slice(&chunk);
         }
-        let body = if bytes.is_empty() {
-            Value::Null
-        } else {
-            serde_json::from_slice(&bytes).map_err(|_| failure("Malformed cloud response"))?
-        };
+        let body = parse_response_body(status, &bytes)?;
         Ok(Response { status, body })
     }
 
     pub fn checked(response: Response) -> Result<Value> {
+        if response.status.is_success() {
+            return Ok(response.body);
+        }
+        if is_session_expired_response(response.status, &response.body) {
+            return Err(failure(SESSION_EXPIRED));
+        }
         match response.status {
-            status if status.is_success() => Ok(response.body),
-            StatusCode::UNAUTHORIZED => Err(failure("Your session has expired. Sign in again")),
-            StatusCode::FORBIDDEN => Err(failure("This account does not have permission")),
+            StatusCode::FORBIDDEN => {
+                if is_subscription_required(&response.body) {
+                    Err(failure(crate::product::integrations::PRO_REQUIRED))
+                } else {
+                    Err(failure("This account does not have permission"))
+                }
+            }
             StatusCode::CONFLICT => Err(ServiceError::Conflict),
             StatusCode::TOO_MANY_REQUESTS => {
                 Err(failure("Too many requests. Please try again later"))
             }
-            _ => Err(failure(
-                "Cloud service rejected the request; local data was retained",
-            )),
+            status => Err(failure(&http_status_error(status))),
         }
     }
 
-    /// `checked` for PostgREST calls whose rejections reach the user as written: shipping's
-    /// Supabase client surfaces the server's `message`, because the RPCs raise reasons a
-    /// manager needs (seat limit, permission). Sign-in, conflict and rate-limit responses keep
-    /// their own handling.
+    /// `checked` for PostgREST and API calls whose client-error rejections reach the user as
+    /// written (seat limits, permissions, or explicit API errors). Sign-in, Pro entitlement,
+    /// conflict and rate-limit responses keep their own handling.
     pub fn checked_reason(response: Response) -> Result<Value> {
+        if is_session_expired_response(response.status, &response.body) {
+            return Err(failure(SESSION_EXPIRED));
+        }
         let rejected = response.status.is_client_error()
             && !matches!(
                 response.status,
                 StatusCode::UNAUTHORIZED | StatusCode::CONFLICT | StatusCode::TOO_MANY_REQUESTS
             );
         if rejected
-            && let Some(message) = response.body["message"]
-                .as_str()
-                .filter(|message| !message.is_empty())
+            && !is_subscription_required(&response.body)
+            && let Some(message) = error_message(&response.body)
         {
             return Err(failure(message));
         }
         Self::checked(response)
     }
+}
+
+pub(crate) fn is_subscription_required(body: &Value) -> bool {
+    body.as_str() == Some("subscription_required")
+        || body["error"]["code"].as_str() == Some("subscription_required")
+}
+
+fn error_message(body: &Value) -> Option<&str> {
+    body["error"]["message"]
+        .as_str()
+        .or_else(|| body["message"].as_str())
+        .map(str::trim)
+        .filter(|message| !message.is_empty())
 }
 
 pub(crate) fn failure(message: &str) -> ServiceError {

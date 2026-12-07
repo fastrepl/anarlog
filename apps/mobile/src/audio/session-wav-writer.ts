@@ -6,28 +6,143 @@ import {
   type FileHandle,
 } from "expo-file-system";
 
-import { WAV_HEADER_BYTES, wavHeader } from "@/audio/pcm-wav";
+import { retainSessionAudioReader } from "@/audio/audio-file-readers";
+import { recoverableWav, WAV_HEADER_BYTES, wavHeader } from "@/audio/pcm-wav";
+import { id } from "@/lib/ids";
 
 export class SessionWavWriter {
   readonly file: File;
 
   private handle: FileHandle | null;
-  private dataBytes = 0;
-  private sampleRate = 16_000;
-  private channels = 1;
-  private initialized = false;
+  private dataBytes: number;
+  private sampleRate: number;
+  private channels: number;
+  private initialized: boolean;
   private finalized = false;
-  private checkpointDataBytes = 0;
+  private checkpointDataBytes: number;
+  readonly previousDurationMs: number;
+  private readonly initialDataBytes: number;
 
-  constructor(sessionId: string) {
+  private constructor(init: {
+    file: File;
+    handle: FileHandle;
+    dataBytes: number;
+    sampleRate: number;
+    channels: number;
+    initialized: boolean;
+  }) {
+    this.file = init.file;
+    this.handle = init.handle;
+    this.dataBytes =
+      this.initialDataBytes =
+      this.checkpointDataBytes =
+        init.dataBytes;
+    this.sampleRate = init.sampleRate;
+    this.channels = init.channels;
+    this.initialized = init.initialized;
+    this.previousDurationMs = this.durationMs;
+  }
+
+  static async open(
+    sessionId: string,
+    previousFilename?: string,
+  ): Promise<SessionWavWriter> {
     const directory = new Directory(Paths.document, "sessions", sessionId);
     directory.create({ intermediates: true, idempotent: true });
-    this.file = new File(directory, "audio.wav");
-    if (this.file.exists && this.file.size <= WAV_HEADER_BYTES) {
-      this.file.delete();
+    const file = new File(
+      directory,
+      previousFilename ? `audio-resume-${id()}.wav` : "audio.wav",
+    );
+    let dataBytes = 0;
+    let sampleRate = 16_000;
+    let channels = 1;
+    let initialized = false;
+
+    if (previousFilename) {
+      const releasePreviousReader = retainSessionAudioReader(
+        sessionId,
+        previousFilename,
+      );
+      try {
+        const previous = new File(directory, previousFilename);
+        const reader = previous.open(FileMode.ReadOnly);
+        let format;
+        try {
+          format = recoverableWav(
+            reader.readBytes(WAV_HEADER_BYTES),
+            previous.size,
+          );
+          if (
+            !format ||
+            format.sampleRate !== 16_000 ||
+            format.channels !== 1 ||
+            format.dataBytes + WAV_HEADER_BYTES !== previous.size
+          ) {
+            throw new Error(
+              "Resume requires a 16 kHz mono WAV recording from mobile.",
+            );
+          }
+        } finally {
+          reader.close();
+        }
+        // Keep the cataloged file immutable while uploads or playback may read it;
+        // catalog publication tracks it for retirement once its last reader releases.
+        try {
+          await previous.copy(file);
+          if (
+            !file.exists ||
+            file.size !== WAV_HEADER_BYTES + format.dataBytes
+          ) {
+            throw new Error("Failed to copy saved recording for resume.");
+          }
+        } catch (error) {
+          if (file.exists) {
+            try {
+              file.delete();
+            } catch {}
+          }
+          throw error;
+        }
+        dataBytes = format.dataBytes;
+        sampleRate = format.sampleRate;
+        channels = format.channels;
+        initialized = true;
+      } finally {
+        releasePreviousReader();
+      }
+    } else {
+      if (file.exists && file.size <= WAV_HEADER_BYTES) {
+        file.delete();
+      }
+      file.create();
     }
-    this.file.create();
-    this.handle = this.file.open(FileMode.ReadWrite);
+
+    let handle: FileHandle | null = null;
+    try {
+      handle = file.open(FileMode.ReadWrite);
+      if (previousFilename) {
+        handle.offset = WAV_HEADER_BYTES + dataBytes;
+      }
+    } catch (error) {
+      try {
+        handle?.close();
+      } catch {}
+      if (previousFilename && file.exists) {
+        try {
+          file.delete();
+        } catch {}
+      }
+      throw error;
+    }
+
+    return new SessionWavWriter({
+      file,
+      handle,
+      dataBytes,
+      sampleRate,
+      channels,
+      initialized,
+    });
   }
 
   append(buffer: ArrayBuffer, sampleRate: number, channels: number) {
@@ -57,6 +172,12 @@ export class SessionWavWriter {
     return (this.dataBytes * 1_000) / (this.sampleRate * this.channels * 2);
   }
 
+  get previousSizeBytes(): number {
+    return this.initialDataBytes > 0
+      ? WAV_HEADER_BYTES + this.initialDataBytes
+      : 0;
+  }
+
   finalize(): File {
     if (this.finalized) return this.file;
     if (!this.handle) throw new Error("Recording file is unavailable");
@@ -79,7 +200,8 @@ export class SessionWavWriter {
 
   closeAndDiscardEmpty() {
     this.close();
-    if (this.dataBytes === 0 && this.file.exists) this.file.delete();
+    if (this.dataBytes === this.initialDataBytes && this.file.exists)
+      this.file.delete();
   }
 
   private writeHeader() {

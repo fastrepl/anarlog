@@ -21,7 +21,7 @@ use crate::{
     ui::{
         a11y::Accessible,
         input::{InputEvent, TextInput},
-        theme::{MEDIUM, Theme, theme},
+        theme::{MEDIUM, Theme, radius, theme},
     },
 };
 
@@ -241,8 +241,14 @@ impl PreferencesView {
             let result = service.open("github", action, connection, "todo").await;
             let _ = this.update(cx, |this, cx| {
                 this.ticket.opening = None;
-                if result.is_err() {
-                    toasts::error(crate::i18n::t(integrations::SETUP_ERROR, cx), cx);
+                if let Err(error) = result
+                    && !matches!(error, desktop_runtime::ServiceError::Cancelled)
+                {
+                    if integrations::is_pro_required(&error) {
+                        account::notify_plan_required(cx);
+                    } else {
+                        toasts::error(integrations::setup_error_message(&error, cx), cx);
+                    }
                 }
                 this.load_ticket(cx);
                 cx.notify();
@@ -311,9 +317,12 @@ impl PreferencesView {
                             div()
                                 .id(group.clone())
                                 .group(group.clone())
+                                .mx(px(-12.))
+                                .px_3()
                                 .flex()
                                 .items_center()
                                 .gap_1()
+                                .rounded(radius::FULL)
                                 .cursor_pointer()
                                 .hover(move |style| style.bg(accent))
                                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -520,6 +529,7 @@ impl PreferencesView {
                             .mt_1()
                             .w(px(288.))
                             .p_1()
+                            .rounded(radius::LG)
                             .border_1()
                             .border_color(colors.border)
                             .bg(colors.popover)
@@ -538,6 +548,7 @@ impl PreferencesView {
                                         )))
                                         .px_3()
                                         .py(px(6.))
+                                        .rounded(radius::FULL)
                                         .text_sm()
                                         .text_color(muted)
                                         .cursor_pointer()
@@ -582,6 +593,7 @@ impl PreferencesView {
                     .px_3()
                     .flex()
                     .items_center()
+                    .rounded(radius::FULL)
                     .border_1()
                     .border_color(colors.input)
                     .shadow_xs()
@@ -661,6 +673,7 @@ impl PreferencesView {
                     .flex()
                     .items_center()
                     .justify_center()
+                    .rounded(radius::FULL)
                     .bg(colors.primary)
                     .when(self.ticket.requesting, |button| button.opacity(0.5))
                     .when(!self.ticket.requesting, |button| {

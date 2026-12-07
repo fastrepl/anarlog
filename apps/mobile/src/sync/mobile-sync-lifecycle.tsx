@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { AppState } from "react-native";
 
 import { activateMobileAttachmentUploads } from "@/attachment-sync/upload-runner";
@@ -5,6 +6,7 @@ import { retryPendingTranscriptions } from "@/data/transcribe";
 import { useMountEffect } from "@/lib/use-mount-effect";
 import { shouldSyncAfterAppStateChange } from "@/sync/app-state";
 import { activateMobileBackgroundSync } from "@/sync/background-sync";
+import { DeviceApprovalPrompt } from "@/sync/device-approval-prompt";
 import {
   activateMobileSync,
   getMobileSyncSnapshot,
@@ -21,15 +23,21 @@ export function MobileSyncLifecycle({
   accountUserId: string;
   syncEnabled: boolean;
 }) {
+  const accessTokenRef = useRef(accessToken);
+  accessTokenRef.current = accessToken;
+
   useMountEffect(() => {
     const deactivate = syncEnabled
-      ? activateMobileSync({ accessToken, accountUserId })
+      ? activateMobileSync({
+          accessToken: accessTokenRef.current,
+          accountUserId,
+        })
       : () => {};
     const background = syncEnabled
       ? activateMobileBackgroundSync()
       : { refresh: () => {}, stop: () => {} };
     const uploads = activateMobileAttachmentUploads({
-      accessToken,
+      getAccessToken: () => accessTokenRef.current,
       onActivity: background.refresh,
     });
     let transcriptionRetryTimer: ReturnType<typeof setInterval> | undefined;
@@ -76,5 +84,10 @@ export function MobileSyncLifecycle({
       deactivate();
     };
   });
-  return null;
+  return syncEnabled ? (
+    <DeviceApprovalPrompt
+      accessToken={accessToken}
+      accountUserId={accountUserId}
+    />
+  ) : null;
 }

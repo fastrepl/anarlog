@@ -371,7 +371,7 @@ export function SlashCommandMenu() {
           <button
             key={item.id}
             className={cn([
-              "flex h-8 w-full items-center gap-1.5 rounded-xl px-2 text-left",
+              "flex h-8 w-full items-center gap-1.5 rounded-full px-3 text-left",
               "cursor-pointer border-none bg-transparent transition-colors outline-none",
               index === selectedIndex && "bg-muted",
             ])}

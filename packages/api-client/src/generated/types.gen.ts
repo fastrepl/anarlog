@@ -376,6 +376,57 @@ export type CrmContact = {
     url?: string | null;
 };
 
+export type CrmContactContextRequest = {
+    connection_id: string;
+    email?: string | null;
+    limit?: number | null;
+    name?: string | null;
+    provider: string;
+};
+
+export type CrmContactContextResponse = {
+    contact?: null | CrmContact;
+    deals: Array<CrmDeal>;
+    notes: Array<CrmNote>;
+};
+
+export type CrmDeal = {
+    amount?: string | null;
+    closeDate?: string | null;
+    id?: string | null;
+    name?: string | null;
+    stage?: string | null;
+    url?: string | null;
+};
+
+export type CrmLogNoteRequest = {
+    body: string;
+    connection_id: string;
+    contact_id?: string | null;
+    email?: string | null;
+    name?: string | null;
+    occurred_at?: string | null;
+    provider: string;
+    title: string;
+};
+
+export type CrmLogNoteResponse = CrmLoggedNote;
+
+export type CrmLoggedNote = {
+    contactId: string;
+    contactName?: string | null;
+    dealId?: string | null;
+    noteId?: string | null;
+    url?: string | null;
+};
+
+export type CrmNote = {
+    body: string;
+    createdAt?: string | null;
+    id?: string | null;
+    title?: string | null;
+};
+
 export type CrmSearchContactsRequest = {
     connection_id: string;
     email?: string | null;
@@ -521,6 +572,8 @@ export type Document = {
     updated_at: string;
 };
 
+export type DomainStatus = 'unverified' | 'pending_review' | 'verified';
+
 export type DriveConnectionRequest = {
     connection_id: string;
 };
@@ -566,15 +619,19 @@ export type E2EeDeviceEnrollmentPackage = {
     nonce: string;
 };
 
-export type E2EeDeviceEnrollmentStatus = 'pending' | 'sealed' | 'consumed';
+export type E2EeDeviceEnrollmentStatus = 'pending' | 'sealed' | 'denied' | 'consumed';
 
 export type E2EeDeviceEnrollmentSummary = {
+    approverPublicKey?: string | null;
+    commitment: string;
     createdAt: string;
     deviceFingerprint: string;
     deviceName?: string | null;
     expiresAt: string;
+    platform?: string | null;
     publicKey: string;
     requestId: string;
+    revealedNonce?: string | null;
     status: E2EeDeviceEnrollmentStatus;
 };
 
@@ -1255,11 +1312,7 @@ export type MeetingPage = {
 };
 
 export type MeetingRecapEmailRequest = {
-    deliveryId: string;
-    noteBody: string;
-    noteTitle: string;
     recipients: Array<string>;
-    senderName: string;
 };
 
 export type Message = {
@@ -1553,11 +1606,21 @@ export type RecurrenceRange = {
 export type RecurrenceRangeType = 'endDate' | 'noEnd' | 'numbered' | 'unknown';
 
 export type RegisterE2EeDeviceEnrollmentRequest = {
+    /**
+     * Commitment to the requesting device's verification nonce, sent together with
+     * `pickupToken`. Clients that omit both predate explicit approval: they can still set up an
+     * account's first device (409 `e2ee_enrollment_requires_existing_key`), and get 426
+     * `cloudsync_upgrade_required` once the account has a recovery key.
+     */
+    commitment?: string | null;
+    pickupToken?: string | null;
+    platform?: string | null;
     publicKey: string;
     replaceFingerprint?: string | null;
 };
 
 export type RegisterE2EeDeviceEnrollmentResponse = {
+    approverPublicKey?: string | null;
     expiresAt: string;
     package?: null | E2EeDeviceEnrollmentPackage;
     requestId: string;
@@ -1636,6 +1699,11 @@ export type ResponseStatus = {
 };
 
 export type ResponseType = 'none' | 'organizer' | 'tentativelyAccepted' | 'accepted' | 'declined' | 'notResponded' | 'unknown';
+
+export type RevealE2EeDeviceEnrollmentNonceRequest = {
+    nonce: string;
+    pickupToken: string;
+};
 
 export type ScheduledAttachmentBackupDeletion = {
     attachmentRef: string;
@@ -1816,6 +1884,10 @@ export type Speaker = {
 export type StableSharedNoteSnapshot = {
     accessScope: string;
     snapshot: SharedNoteSnapshot;
+};
+
+export type StartE2EeDeviceEnrollmentApprovalRequest = {
+    approverPublicKey: string;
 };
 
 export type StartTrialReason = 'started' | 'not_eligible';
@@ -2047,6 +2119,17 @@ export type TrialOffer = 'referral' | 'work_email' | 'personal_email';
 
 export type UpdateSettingsBody = {
     enabled: boolean;
+};
+
+export type VerifyDomainRequest = {
+    domain: string;
+};
+
+export type VerifyDomainResponse = {
+    domain: string;
+    status: DomainStatus;
+    txt_record_name: string;
+    txt_record_value: string;
 };
 
 export type Visibility = 'default' | 'public' | 'private' | 'confidential' | 'unknown';
@@ -2482,6 +2565,88 @@ export type OutlookListEventsResponses = {
 
 export type OutlookListEventsResponse2 = OutlookListEventsResponses[keyof OutlookListEventsResponses];
 
+export type CrmContactContextData = {
+    body: CrmContactContextRequest;
+    path?: never;
+    query?: never;
+    url: '/crm/contact-context';
+};
+
+export type CrmContactContextErrors = {
+    /**
+     * Unknown provider or missing query
+     */
+    400: unknown;
+    /**
+     * Unauthorized
+     */
+    401: unknown;
+    /**
+     * No Nango connection for the provider
+     */
+    404: unknown;
+    /**
+     * CRM connection requires reconnect
+     */
+    424: unknown;
+    /**
+     * Internal server error
+     */
+    500: unknown;
+};
+
+export type CrmContactContextResponses = {
+    /**
+     * CRM contact profile with recent deals and notes
+     */
+    200: CrmContactContextResponse;
+};
+
+export type CrmContactContextResponse2 = CrmContactContextResponses[keyof CrmContactContextResponses];
+
+export type CrmLogNoteData = {
+    body: CrmLogNoteRequest;
+    path?: never;
+    query?: never;
+    url: '/crm/log-note';
+};
+
+export type CrmLogNoteErrors = {
+    /**
+     * Unknown provider or invalid note request
+     */
+    400: unknown;
+    /**
+     * Unauthorized
+     */
+    401: unknown;
+    /**
+     * No matching contact or connection
+     */
+    404: unknown;
+    /**
+     * Multiple CRM contacts matched the provided name
+     */
+    409: unknown;
+    /**
+     * CRM connection requires reconnect
+     */
+    424: unknown;
+    /**
+     * Internal server error
+     */
+    500: unknown;
+};
+
+export type CrmLogNoteResponses = {
+    /**
+     * Meeting note logged to CRM
+     */
+    200: CrmLogNoteResponse;
+};
+
+export type CrmLogNoteResponse2 = CrmLogNoteResponses[keyof CrmLogNoteResponses];
+
 export type CrmSearchContactsData = {
     body: CrmSearchContactsRequest;
     path?: never;
@@ -2502,6 +2667,10 @@ export type CrmSearchContactsErrors = {
      * No Nango connection for the provider
      */
     404: unknown;
+    /**
+     * CRM connection requires reconnect
+     */
+    424: unknown;
     /**
      * Internal server error
      */
@@ -3497,6 +3666,10 @@ export type SendSharedNoteInvitationEmailErrors = {
      */
     404: unknown;
     /**
+     * Daily email limit reached
+     */
+    429: unknown;
+    /**
      * Invitation email service unavailable
      */
     502: unknown;
@@ -3965,7 +4138,7 @@ export type SendSharedNoteRecapEmailData = {
 
 export type SendSharedNoteRecapEmailErrors = {
     /**
-     * Invalid recap email request
+     * Invalid recap email request or a recipient without access to the note
      */
     400: unknown;
     /**
@@ -3976,6 +4149,10 @@ export type SendSharedNoteRecapEmailErrors = {
      * Shared note unavailable
      */
     404: unknown;
+    /**
+     * Daily email limit reached
+     */
+    429: unknown;
     /**
      * Recap email service unavailable
      */
@@ -4245,6 +4422,54 @@ export type StartTrialResponses = {
 };
 
 export type StartTrialResponse2 = StartTrialResponses[keyof StartTrialResponses];
+
+export type VerifyDomainData = {
+    body: VerifyDomainRequest;
+    path: {
+        /**
+         * Workspace ID
+         */
+        workspace_id: string;
+    };
+    query?: never;
+    url: '/subscription/workspaces/{workspace_id}/domains/verify';
+};
+
+export type VerifyDomainErrors = {
+    /**
+     * The domain cannot be claimed
+     */
+    400: unknown;
+    /**
+     * Unauthorized
+     */
+    401: unknown;
+    /**
+     * Not allowed to manage this workspace's domains
+     */
+    403: unknown;
+    /**
+     * Another workspace already verified this domain
+     */
+    409: unknown;
+    /**
+     * Directory service unavailable
+     */
+    502: unknown;
+    /**
+     * DNS lookup failed; retry later
+     */
+    503: unknown;
+};
+
+export type VerifyDomainResponses = {
+    /**
+     * Current verification state of the domain claim
+     */
+    200: VerifyDomainResponse;
+};
+
+export type VerifyDomainResponse2 = VerifyDomainResponses[keyof VerifyDomainResponses];
 
 export type DeleteAttachmentBackupData = {
     body: DeleteAttachmentBackupRequest;
@@ -4593,6 +4818,12 @@ export type GrantAttachmentBackupUploadResponse = GrantAttachmentBackupUploadRes
 
 export type GetDevicesData = {
     body?: never;
+    headers?: {
+        /**
+         * `explicit-v1` when this client asks the user to approve each new device; other clients get no pending devices
+         */
+        'x-anarlog-device-approval'?: string | null;
+    };
     path?: never;
     query?: never;
     url: '/sync/devices';
@@ -4733,9 +4964,13 @@ export type RegisterE2EeDeviceEnrollmentErrors = {
      */
     403: unknown;
     /**
-     * An existing device must establish encrypted sync first
+     * An existing device must establish encrypted sync first, or the enrollment key belongs to another request
      */
     409: unknown;
+    /**
+     * Client predates explicit device approval
+     */
+    426: unknown;
     /**
      * Enrollment service unavailable
      */
@@ -4750,6 +4985,54 @@ export type RegisterE2EeDeviceEnrollmentResponses = {
 };
 
 export type RegisterE2EeDeviceEnrollmentResponse2 = RegisterE2EeDeviceEnrollmentResponses[keyof RegisterE2EeDeviceEnrollmentResponses];
+
+export type StartE2EeDeviceEnrollmentApprovalData = {
+    body: StartE2EeDeviceEnrollmentApprovalRequest;
+    path: {
+        /**
+         * Enrollment request ID
+         */
+        request_id: string;
+    };
+    query?: never;
+    url: '/sync/e2ee/device-enrollments/{request_id}/approval';
+};
+
+export type StartE2EeDeviceEnrollmentApprovalErrors = {
+    /**
+     * Invalid approver key
+     */
+    400: unknown;
+    /**
+     * Authentication required
+     */
+    401: unknown;
+    /**
+     * Anarlog Pro subscription required
+     */
+    403: unknown;
+    /**
+     * Enrollment request unavailable
+     */
+    404: unknown;
+    /**
+     * Another device is approving this request, or it is no longer pending
+     */
+    409: unknown;
+    /**
+     * Enrollment service unavailable
+     */
+    502: unknown;
+};
+
+export type StartE2EeDeviceEnrollmentApprovalResponses = {
+    /**
+     * Approver key recorded
+     */
+    204: void;
+};
+
+export type StartE2EeDeviceEnrollmentApprovalResponse = StartE2EeDeviceEnrollmentApprovalResponses[keyof StartE2EeDeviceEnrollmentApprovalResponses];
 
 export type ConsumeE2EeDeviceEnrollmentData = {
     body: ConsumeE2EeDeviceEnrollmentRequest;
@@ -4801,6 +5084,102 @@ export type ConsumeE2EeDeviceEnrollmentResponses = {
 
 export type ConsumeE2EeDeviceEnrollmentResponse = ConsumeE2EeDeviceEnrollmentResponses[keyof ConsumeE2EeDeviceEnrollmentResponses];
 
+export type DenyE2EeDeviceEnrollmentData = {
+    body?: never;
+    path: {
+        /**
+         * Enrollment request ID
+         */
+        request_id: string;
+    };
+    query?: never;
+    url: '/sync/e2ee/device-enrollments/{request_id}/deny';
+};
+
+export type DenyE2EeDeviceEnrollmentErrors = {
+    /**
+     * Invalid enrollment request
+     */
+    400: unknown;
+    /**
+     * Authentication required
+     */
+    401: unknown;
+    /**
+     * Anarlog Pro subscription required
+     */
+    403: unknown;
+    /**
+     * Enrollment request unavailable
+     */
+    404: unknown;
+    /**
+     * Enrollment request is already approved
+     */
+    409: unknown;
+    /**
+     * Enrollment service unavailable
+     */
+    502: unknown;
+};
+
+export type DenyE2EeDeviceEnrollmentResponses = {
+    /**
+     * Enrollment request denied
+     */
+    204: void;
+};
+
+export type DenyE2EeDeviceEnrollmentResponse = DenyE2EeDeviceEnrollmentResponses[keyof DenyE2EeDeviceEnrollmentResponses];
+
+export type RevealE2EeDeviceEnrollmentNonceData = {
+    body: RevealE2EeDeviceEnrollmentNonceRequest;
+    path: {
+        /**
+         * Enrollment request ID
+         */
+        request_id: string;
+    };
+    query?: never;
+    url: '/sync/e2ee/device-enrollments/{request_id}/reveal';
+};
+
+export type RevealE2EeDeviceEnrollmentNonceErrors = {
+    /**
+     * Invalid requester nonce
+     */
+    400: unknown;
+    /**
+     * Authentication required
+     */
+    401: unknown;
+    /**
+     * Anarlog Pro subscription required
+     */
+    403: unknown;
+    /**
+     * Enrollment request unavailable
+     */
+    404: unknown;
+    /**
+     * No approver key yet, or a different nonce was revealed
+     */
+    409: unknown;
+    /**
+     * Enrollment service unavailable
+     */
+    502: unknown;
+};
+
+export type RevealE2EeDeviceEnrollmentNonceResponses = {
+    /**
+     * Requester nonce recorded
+     */
+    204: void;
+};
+
+export type RevealE2EeDeviceEnrollmentNonceResponse = RevealE2EeDeviceEnrollmentNonceResponses[keyof RevealE2EeDeviceEnrollmentNonceResponses];
+
 export type SealE2EeDeviceEnrollmentData = {
     body: E2EeDeviceEnrollmentPackage;
     path: {
@@ -4831,7 +5210,7 @@ export type SealE2EeDeviceEnrollmentErrors = {
      */
     404: unknown;
     /**
-     * Enrollment request already sealed
+     * Enrollment request is not verified, was denied, or is already sealed
      */
     409: unknown;
     /**
@@ -6205,6 +6584,10 @@ export type SendWorkspaceInvitationEmailErrors = {
      * Invitation unavailable
      */
     404: unknown;
+    /**
+     * Daily email limit reached
+     */
+    429: unknown;
     /**
      * Invitation email service unavailable
      */

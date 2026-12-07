@@ -22,7 +22,7 @@ use crate::ui::a11y::Accessible;
 use crate::{
     chat::state::distance_to_now,
     editor::EditorPane,
-    ui::theme::{MEDIUM, Theme},
+    ui::theme::{MEDIUM, Theme, radius},
 };
 
 /// Note documents use id == session_id, so both conflict kinds key off the session id.
@@ -60,6 +60,49 @@ struct Entry {
     body_format: Arc<str>,
 }
 
+/// Explicit lifecycle for an active sync-conflict or version-history mutation.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) enum VersionOperation {
+    #[default]
+    Idle,
+    /// Dismissing all unresolved sync conflicts ("Keep this version").
+    ResolvingConflicts { generation: u64, session: SessionId },
+    /// Replacing the title with the conflicting value and dismissing that conflict.
+    RestoringTitleConflict { generation: u64, session: SessionId },
+    /// Replacing the memo body with a conflicting value and dismissing that conflict.
+    RestoringBodyConflict { generation: u64, session: SessionId },
+    /// Restoring a version from the Version History dialog.
+    RestoringHistory { generation: u64, session: SessionId },
+}
+
+impl VersionOperation {
+    pub(super) fn is_busy(&self) -> bool {
+        !matches!(self, Self::Idle)
+    }
+
+    fn matches(&self, generation: u64, session: &SessionId) -> bool {
+        match self {
+            Self::Idle => false,
+            Self::ResolvingConflicts {
+                generation: current,
+                session: target,
+            }
+            | Self::RestoringTitleConflict {
+                generation: current,
+                session: target,
+            }
+            | Self::RestoringBodyConflict {
+                generation: current,
+                session: target,
+            }
+            | Self::RestoringHistory {
+                generation: current,
+                session: target,
+            } => *current == generation && target == session,
+        }
+    }
+}
+
 /// The open note's unresolved sync conflicts and its version history dialog.
 #[derive(Default)]
 pub(super) struct Versions {
@@ -69,14 +112,55 @@ pub(super) struct Versions {
     /// editors mirror theirs in `SummaryEditor`).
     memo_conflict: bool,
     memo_observer: Option<Subscription>,
-    busy: bool,
+    operation: VersionOperation,
+    next_generation: u64,
     history: Option<History>,
+}
+
+impl Versions {
+    pub(super) fn is_busy(&self) -> bool {
+        self.operation.is_busy()
+    }
+
+    pub(super) fn is_restoring_title(&self) -> bool {
+        matches!(
+            self.operation,
+            VersionOperation::RestoringTitleConflict { .. }
+        )
+    }
+
+    fn begin(&mut self, build: impl FnOnce(u64) -> VersionOperation) -> u64 {
+        self.next_generation = self.next_generation.wrapping_add(1);
+        let generation = self.next_generation;
+        self.operation = build(generation);
+        generation
+    }
+
+    fn finish(&mut self, generation: u64, session: &SessionId) -> bool {
+        if !self.operation.matches(generation, session) {
+            return false;
+        }
+        self.operation = VersionOperation::Idle;
+        true
+    }
+
+    pub(super) fn reset(&mut self) {
+        self.cancel.cancel();
+        self.cancel = CancellationToken::new();
+        if let Some(history) = self.history.take() {
+            history.cancel.cancel();
+        }
+        self.conflicts.clear();
+        self.memo_conflict = false;
+        self.memo_observer = None;
+        self.operation = VersionOperation::Idle;
+        self.next_generation = self.next_generation.wrapping_add(1);
+    }
 }
 
 struct History {
     rows: Vec<Value>,
     entries: Vec<(Entry, SharedString)>,
-    restoring: bool,
     error: Option<String>,
     focus: FocusHandle,
     return_focus: Option<FocusHandle>,
@@ -96,7 +180,7 @@ impl Drop for Versions {
 impl NoteView {
     /// Follows the shown note's unresolved conflicts, replacing any earlier note's.
     pub(super) fn watch_conflicts(&mut self, id: SessionId, cx: &mut Context<Self>) {
-        self.versions = Versions::default();
+        self.versions.reset();
         let cancel = self.versions.cancel.clone();
         watch_rows(
             &self.runtime,
@@ -155,7 +239,6 @@ impl NoteView {
         self.versions.history = Some(History {
             rows: Vec::new(),
             entries: Vec::new(),
-            restoring: false,
             error: None,
             focus: focus.clone(),
             return_focus: window.focused(cx),
@@ -204,8 +287,21 @@ impl NoteView {
         cx.notify();
     }
 
+    #[cfg(test)]
+    pub(crate) fn version_conflicts_len(&self) -> usize {
+        self.versions.conflicts.len()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn keep_this_version_for_test(&mut self, cx: &mut Context<Self>) {
+        self.keep_this_version(cx);
+    }
+
     /// "Keep this version": the shown note stays; its open conflicts are dismissed.
     pub(super) fn keep_this_version(&mut self, cx: &mut Context<Self>) {
+        if self.versions.is_busy() || self.is_writers_paused_or_closing() {
+            return;
+        }
         let Some(session) = &self.current else {
             return;
         };
@@ -215,12 +311,23 @@ impl NoteView {
         if self.versions.conflicts.is_empty() {
             return;
         }
-        let reply = resolve_all(&self.runtime, session.summary.id.clone());
-        self.run_conflict_action(async move { reply?.receive().await }, cx);
+        let session_id = session.summary.id.clone();
+        let reply = resolve_all(&self.runtime, session_id.clone());
+        self.run_conflict_action(
+            move |generation| VersionOperation::ResolvingConflicts {
+                generation,
+                session: session_id,
+            },
+            async move { reply?.receive().await },
+            cx,
+        );
     }
 
     /// "Use the other version": the newest conflicting value replaces the shown one.
     fn use_other_version(&mut self, cx: &mut Context<Self>) {
+        if self.versions.is_busy() || self.is_writers_paused_or_closing() {
+            return;
+        }
         if let Some(editor) = self.conflicted_editors(cx).into_iter().next() {
             editor.update(cx, |editor, cx| editor.use_external(cx));
             return;
@@ -232,7 +339,7 @@ impl NoteView {
         let runtime = self.runtime.clone();
         let id = conflict.id.clone();
         if conflict.title {
-            if self.has_unsaved_title(cx) {
+            if self.has_unsaved_title(cx) || self.title_sync.is_reloading() {
                 self.message = "Save or restore your title before using the other version.".into();
                 cx.notify();
                 return;
@@ -242,7 +349,13 @@ impl NoteView {
                 title: conflict.value.clone(),
             });
             let shown = session.summary.id.clone();
-            self.versions.busy = true;
+            let generation =
+                self.versions
+                    .begin(|generation| VersionOperation::RestoringTitleConflict {
+                        generation,
+                        session: shown.clone(),
+                    });
+            self.hold_title(cx);
             cx.notify();
             cx.spawn(async move |this, cx| {
                 let renamed = async { rename?.receive().await }.await;
@@ -252,10 +365,12 @@ impl NoteView {
                 };
                 let _ = this.update(cx, |this, cx| {
                     // Another note may be shown by now; its header and conflicts are its own.
-                    if this.session_id() != Some(&shown) {
+                    if this.session_id() != Some(&shown)
+                        || !this.versions.finish(generation, &shown)
+                    {
                         return;
                     }
-                    this.versions.busy = false;
+                    this.hold_title(cx);
                     // A saved title is shown even if dismissing the conflict failed.
                     let error = match renamed {
                         Ok(session) => {
@@ -264,6 +379,8 @@ impl NoteView {
                                 title.set_text(session.summary.title.to_string(), cx)
                             });
                             this.current = Some(session.clone());
+                            this.newer_session = None;
+                            this.rename_state = super::RenameState::Idle;
                             cx.emit(NoteEvent::TitleUpdated(session));
                             resolved.err()
                         }
@@ -280,10 +397,15 @@ impl NoteView {
             let Some(memo) = self.memo() else {
                 return;
             };
+            let session_id = session.summary.id.clone();
             let restore = memo.update(cx, |memo, cx| {
                 memo.restore(conflict.value.clone(), conflict.body_format.clone(), cx)
             });
             self.run_conflict_action(
+                move |generation| VersionOperation::RestoringBodyConflict {
+                    generation,
+                    session: session_id,
+                },
                 async move {
                     restore
                         .await
@@ -297,21 +419,21 @@ impl NoteView {
 
     fn run_conflict_action(
         &mut self,
+        build_op: impl FnOnce(u64) -> VersionOperation,
         action: impl Future<Output = Result<()>> + 'static,
         cx: &mut Context<Self>,
     ) {
         let Some(shown) = self.session_id().cloned() else {
             return;
         };
-        self.versions.busy = true;
+        let generation = self.versions.begin(build_op);
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = action.await;
             let _ = this.update(cx, |this, cx| {
-                if this.session_id() != Some(&shown) {
+                if this.session_id() != Some(&shown) || !this.versions.finish(generation, &shown) {
                     return;
                 }
-                this.versions.busy = false;
                 if let Err(error) = result {
                     this.message = format!("Could not resolve the conflict: {error}");
                 }
@@ -322,25 +444,38 @@ impl NoteView {
     }
 
     fn restore_entry(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.versions.is_busy() || self.is_writers_paused_or_closing() {
+            return;
+        }
+        let Some(shown) = self.session_id().cloned() else {
+            return;
+        };
         let (Some(memo), Some(history)) = (self.memo(), &mut self.versions.history) else {
             return;
         };
         let Some((entry, _)) = history.entries.get(index).cloned() else {
             return;
         };
-        history.restoring = true;
         history.error = None;
+        let generation = self
+            .versions
+            .begin(|generation| VersionOperation::RestoringHistory {
+                generation,
+                session: shown.clone(),
+            });
         let restore = memo.update(cx, |memo, cx| {
             memo.restore(entry.body, entry.body_format, cx)
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = restore.await;
             let _ = this.update_in(cx, |this, window, cx| {
+                if this.session_id() != Some(&shown) || !this.versions.finish(generation, &shown) {
+                    return;
+                }
                 match result {
                     Ok(()) => this.close_history(window, cx),
                     Err(error) => {
                         if let Some(history) = &mut this.versions.history {
-                            history.restoring = false;
                             history.error = Some(error);
                         }
                     }
@@ -364,7 +499,7 @@ impl NoteView {
         }
         let dark = is_dark(colors);
         let amber: Hsla = rgb(0xf59e0b).into();
-        let busy = self.versions.busy;
+        let busy = self.versions.is_busy();
         // A memo save that lost to another revision has no shipping counterpart; nothing was
         // kept yet, so it says so.
         let text = if synced {
@@ -393,6 +528,7 @@ impl NoteView {
                         .gap_3()
                         .px_3()
                         .py_2()
+                        .rounded(radius::LG)
                         .border_1()
                         .border_color(amber.opacity(0.35))
                         .bg(amber.opacity(0.1))
@@ -564,7 +700,7 @@ impl NoteView {
                                         ("version-restore", index),
                                         restore_label,
                                         true,
-                                        history.restoring,
+                                        self.versions.is_busy(),
                                         colors,
                                     )
                                     .on_click(cx.listener(
@@ -592,6 +728,7 @@ impl NoteView {
                 .flex()
                 .flex_col()
                 .gap_4()
+                .rounded(radius::XL)
                 .overflow_hidden()
                 .p_6()
                 .border_1()
@@ -644,10 +781,15 @@ impl NoteView {
                         .a11y_button(close_label.text)
                         .a11y_language(close_label.locale)
                         .absolute()
-                        .top_4()
-                        .right_4()
+                        .top(px(10.))
+                        .right(px(10.))
+                        .size(px(28.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(radius::FULL)
                         .opacity(0.7)
-                        .hover(|style| style.opacity(1.))
+                        .hover(move |style| style.bg(colors.accent).opacity(1.))
                         .cursor_pointer()
                         .on_click(cx.listener(|this, _, window, cx| this.close_history(window, cx)))
                         .child(icon("editor/XIcon.svg", 16., colors.foreground)),
@@ -689,7 +831,8 @@ fn button(
     div()
         .id(id)
         .h(px(28.))
-        .px_2()
+        .px_3()
+        .rounded(radius::FULL)
         .flex()
         .flex_shrink_0()
         .items_center()
@@ -1033,6 +1176,103 @@ mod tests {
             assert_eq!(note.session_id(), Some(&second.summary.id));
             assert_eq!(note.title.read(cx).buffer.text, "Second");
         });
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn in_flight_version_operation_blocks_note_close_navigation_and_delete(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("versions-guard.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        let first = block_on(runtime.create_note("First".into()).unwrap().receive()).unwrap();
+        let second = block_on(runtime.create_note("Second".into()).unwrap().receive()).unwrap();
+        let execute = |sql: &'static str, id: &SessionId| {
+            let id = id.clone();
+            let reply = runtime
+                .submit(move |services| async move {
+                    services
+                        .executor
+                        .execute(sql.into(), vec![json!(id)])
+                        .await
+                        .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                })
+                .unwrap();
+            block_on(reply.receive()).unwrap()
+        };
+        execute(
+            "INSERT INTO e2ee_field_conflicts (id, table_name, row_id, field_name, value_json)
+             VALUES ('c1', 'sessions', ?, 'title', '\"Remote title\"')",
+            &first.summary.id,
+        );
+        let (note, cx) =
+            cx.add_window_view(|window, cx| NoteView::new(runtime.clone(), window, cx));
+        let settle = |cx: &mut gpui::VisualTestContext,
+                      done: &dyn Fn(&mut gpui::VisualTestContext) -> bool| {
+            for _ in 0..400 {
+                cx.run_until_parked();
+                if done(cx) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            panic!("the note did not settle");
+        };
+        let first_id = first.summary.id.clone();
+        note.update(cx, |note, cx| note.show(first, cx));
+        settle(cx, &|cx| {
+            note.read_with(cx, |note, _| note.versions.conflicts.len() == 1)
+        });
+
+        // Hold the runtime DB queue so the version conflict resolution stays in flight.
+        let (gate_tx, gate_rx) = futures::channel::oneshot::channel::<()>();
+        let gate = runtime
+            .submit(move |_| async move {
+                let _ = gate_rx.await;
+                Ok(())
+            })
+            .unwrap();
+
+        note.update(cx, |note, cx| note.keep_this_version(cx));
+        note.read_with(cx, |note, cx| {
+            assert!(note.is_versions_busy());
+            assert!(note.is_busy());
+            assert!(!note.can_close(cx));
+        });
+
+        // Navigation (`open`) and deletion (`flush_drafts`) are blocked while Versions is busy.
+        note.update(cx, |note, cx| {
+            note.open(second.summary.id.clone(), cx);
+            assert!(
+                !note.load_phase.is_opening(),
+                "open must be refused while a version operation is in flight"
+            );
+            let flushes = note.flush_drafts(std::slice::from_ref(&first_id), &[], cx);
+            assert_eq!(flushes.len(), 1);
+            assert!(matches!(
+                block_on(flushes.into_iter().next().unwrap()),
+                Ok(Err(ServiceError::Busy))
+            ));
+        });
+
+        // Release the gate; once the version operation finishes, guards clear cleanly.
+        gate_tx.send(()).unwrap();
+        block_on(gate.receive()).unwrap();
+        settle(cx, &|cx| {
+            note.read_with(cx, |note, _| !note.is_versions_busy())
+        });
+        note.read_with(cx, |note, cx| {
+            assert!(!note.is_busy());
+            assert!(note.can_close(cx));
+            assert_eq!(note.session_id(), Some(&first_id));
+        });
+        drop(note);
         block_on(runtime.shutdown()).unwrap();
     }
 }

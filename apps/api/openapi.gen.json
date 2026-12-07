@@ -185,6 +185,109 @@
         ]
       }
     },
+    "/crm/contact-context": {
+      "post": {
+        "tags": [
+          "crm"
+        ],
+        "operationId": "crm_contact_context",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CrmContactContextRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "CRM contact profile with recent deals and notes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CrmContactContextResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown provider or missing query"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "404": {
+            "description": "No Nango connection for the provider"
+          },
+          "424": {
+            "description": "CRM connection requires reconnect"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/crm/log-note": {
+      "post": {
+        "tags": [
+          "crm"
+        ],
+        "operationId": "crm_log_note",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CrmLogNoteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Meeting note logged to CRM",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CrmLogNoteResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown provider or invalid note request"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "404": {
+            "description": "No matching contact or connection"
+          },
+          "409": {
+            "description": "Multiple CRM contacts matched the provided name"
+          },
+          "424": {
+            "description": "CRM connection requires reconnect"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
     "/crm/search-contacts": {
       "post": {
         "tags": [
@@ -221,10 +324,18 @@
           "404": {
             "description": "No Nango connection for the provider"
           },
+          "424": {
+            "description": "CRM connection requires reconnect"
+          },
           "500": {
             "description": "Internal server error"
           }
-        }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
       }
     },
     "/fathom/import-meetings": {
@@ -1722,6 +1833,9 @@
           "404": {
             "description": "Invitation unavailable"
           },
+          "429": {
+            "description": "Daily email limit reached"
+          },
           "502": {
             "description": "Invitation email service unavailable"
           }
@@ -2317,13 +2431,16 @@
             "description": "Meeting recap email sent"
           },
           "400": {
-            "description": "Invalid recap email request"
+            "description": "Invalid recap email request or a recipient without access to the note"
           },
           "401": {
             "description": "Authentication required"
           },
           "404": {
             "description": "Shared note unavailable"
+          },
+          "429": {
+            "description": "Daily email limit reached"
           },
           "502": {
             "description": "Recap email service unavailable"
@@ -2737,6 +2854,70 @@
           },
           "500": {
             "description": "Internal server error"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/subscription/workspaces/{workspace_id}/domains/verify": {
+      "post": {
+        "tags": [
+          "subscription"
+        ],
+        "operationId": "verify_domain",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "description": "Workspace ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyDomainRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Current verification state of the domain claim",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VerifyDomainResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The domain cannot be claimed"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "403": {
+            "description": "Not allowed to manage this workspace's domains"
+          },
+          "409": {
+            "description": "Another workspace already verified this domain"
+          },
+          "502": {
+            "description": "Directory service unavailable"
+          },
+          "503": {
+            "description": "DNS lookup failed; retry later"
           }
         },
         "security": [
@@ -3174,6 +3355,20 @@
           "sync"
         ],
         "operationId": "get_devices",
+        "parameters": [
+          {
+            "name": "x-anarlog-device-approval",
+            "in": "header",
+            "description": "`explicit-v1` when this client asks the user to approve each new device; other clients get no pending devices",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Approved and pending sync devices",
@@ -3352,7 +3547,67 @@
             "description": "Anarlog Pro or a free device slot is required"
           },
           "409": {
-            "description": "An existing device must establish encrypted sync first"
+            "description": "An existing device must establish encrypted sync first, or the enrollment key belongs to another request"
+          },
+          "426": {
+            "description": "Client predates explicit device approval"
+          },
+          "502": {
+            "description": "Enrollment service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/sync/e2ee/device-enrollments/{request_id}/approval": {
+      "post": {
+        "tags": [
+          "sync"
+        ],
+        "operationId": "start_e2ee_device_enrollment_approval",
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "description": "Enrollment request ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartE2eeDeviceEnrollmentApprovalRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Approver key recorded"
+          },
+          "400": {
+            "description": "Invalid approver key"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Anarlog Pro subscription required"
+          },
+          "404": {
+            "description": "Enrollment request unavailable"
+          },
+          "409": {
+            "description": "Another device is approving this request, or it is no longer pending"
           },
           "502": {
             "description": "Enrollment service unavailable"
@@ -3428,6 +3683,110 @@
         ]
       }
     },
+    "/sync/e2ee/device-enrollments/{request_id}/deny": {
+      "post": {
+        "tags": [
+          "sync"
+        ],
+        "operationId": "deny_e2ee_device_enrollment",
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "description": "Enrollment request ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Enrollment request denied"
+          },
+          "400": {
+            "description": "Invalid enrollment request"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Anarlog Pro subscription required"
+          },
+          "404": {
+            "description": "Enrollment request unavailable"
+          },
+          "409": {
+            "description": "Enrollment request is already approved"
+          },
+          "502": {
+            "description": "Enrollment service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
+    "/sync/e2ee/device-enrollments/{request_id}/reveal": {
+      "post": {
+        "tags": [
+          "sync"
+        ],
+        "operationId": "reveal_e2ee_device_enrollment_nonce",
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "description": "Enrollment request ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevealE2eeDeviceEnrollmentNonceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Requester nonce recorded"
+          },
+          "400": {
+            "description": "Invalid requester nonce"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Anarlog Pro subscription required"
+          },
+          "404": {
+            "description": "Enrollment request unavailable"
+          },
+          "409": {
+            "description": "No approver key yet, or a different nonce was revealed"
+          },
+          "502": {
+            "description": "Enrollment service unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ]
+      }
+    },
     "/sync/e2ee/device-enrollments/{request_id}/seal": {
       "post": {
         "tags": [
@@ -3472,7 +3831,7 @@
             "description": "Enrollment request unavailable"
           },
           "409": {
-            "description": "Enrollment request already sealed"
+            "description": "Enrollment request is not verified, was denied, or is already sealed"
           },
           "502": {
             "description": "Enrollment service unavailable"
@@ -5733,6 +6092,9 @@
           "404": {
             "description": "Invitation unavailable"
           },
+          "429": {
+            "description": "Daily email limit reached"
+          },
           "502": {
             "description": "Invitation email service unavailable"
           }
@@ -7378,6 +7740,231 @@
           }
         }
       },
+      "CrmContactContextRequest": {
+        "type": "object",
+        "required": [
+          "provider",
+          "connection_id"
+        ],
+        "properties": {
+          "connection_id": {
+            "type": "string"
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "provider": {
+            "type": "string"
+          }
+        }
+      },
+      "CrmContactContextResponse": {
+        "type": "object",
+        "required": [
+          "deals",
+          "notes"
+        ],
+        "properties": {
+          "contact": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CrmContact"
+              }
+            ]
+          },
+          "deals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CrmDeal"
+            }
+          },
+          "notes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CrmNote"
+            }
+          }
+        }
+      },
+      "CrmDeal": {
+        "type": "object",
+        "properties": {
+          "amount": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "closeDate": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stage": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "CrmLogNoteRequest": {
+        "type": "object",
+        "required": [
+          "provider",
+          "connection_id",
+          "title",
+          "body"
+        ],
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "connection_id": {
+            "type": "string"
+          },
+          "contact_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "occurred_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "provider": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "CrmLogNoteResponse": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/CrmLoggedNote"
+          }
+        ]
+      },
+      "CrmLoggedNote": {
+        "type": "object",
+        "required": [
+          "contactId"
+        ],
+        "properties": {
+          "contactId": {
+            "type": "string"
+          },
+          "contactName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dealId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "noteId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "CrmNote": {
+        "type": "object",
+        "required": [
+          "body"
+        ],
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "CrmSearchContactsRequest": {
         "type": "object",
         "required": [
@@ -7808,6 +8395,14 @@
           }
         }
       },
+      "DomainStatus": {
+        "type": "string",
+        "enum": [
+          "unverified",
+          "pending_review",
+          "verified"
+        ]
+      },
       "DriveConnectionRequest": {
         "type": "object",
         "required": [
@@ -7962,6 +8557,7 @@
         "enum": [
           "pending",
           "sealed",
+          "denied",
           "consumed"
         ]
       },
@@ -7971,11 +8567,21 @@
           "requestId",
           "deviceFingerprint",
           "publicKey",
+          "commitment",
           "createdAt",
           "expiresAt",
           "status"
         ],
         "properties": {
+          "approverPublicKey": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "commitment": {
+            "type": "string"
+          },
           "createdAt": {
             "type": "string"
           },
@@ -7991,11 +8597,23 @@
           "expiresAt": {
             "type": "string"
           },
+          "platform": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "publicKey": {
             "type": "string"
           },
           "requestId": {
             "type": "string"
+          },
+          "revealedNonce": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "status": {
             "$ref": "#/components/schemas/E2eeDeviceEnrollmentStatus"
@@ -10485,33 +11103,16 @@
       "MeetingRecapEmailRequest": {
         "type": "object",
         "required": [
-          "recipients",
-          "senderName",
-          "noteTitle",
-          "noteBody",
-          "deliveryId"
+          "recipients"
         ],
         "properties": {
-          "deliveryId": {
-            "type": "string"
-          },
-          "noteBody": {
-            "type": "string"
-          },
-          "noteTitle": {
-            "type": "string"
-          },
           "recipients": {
             "type": "array",
             "items": {
               "type": "string"
             }
-          },
-          "senderName": {
-            "type": "string"
           }
-        },
-        "additionalProperties": false
+        }
       },
       "Message": {
         "type": "object",
@@ -11729,6 +12330,25 @@
           "publicKey"
         ],
         "properties": {
+          "commitment": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Commitment to the requesting device's verification nonce, sent together with\n`pickupToken`. Clients that omit both predate explicit approval: they can still set up an\naccount's first device (409 `e2ee_enrollment_requires_existing_key`), and get 426\n`cloudsync_upgrade_required` once the account has a recovery key."
+          },
+          "pickupToken": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "platform": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "publicKey": {
             "type": "string"
           },
@@ -11749,6 +12369,12 @@
           "status"
         ],
         "properties": {
+          "approverPublicKey": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "expiresAt": {
             "type": "string"
           },
@@ -12058,6 +12684,22 @@
           "notResponded",
           "unknown"
         ]
+      },
+      "RevealE2eeDeviceEnrollmentNonceRequest": {
+        "type": "object",
+        "required": [
+          "pickupToken",
+          "nonce"
+        ],
+        "properties": {
+          "nonce": {
+            "type": "string"
+          },
+          "pickupToken": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
       },
       "ScheduledAttachmentBackupDeletion": {
         "type": "object",
@@ -12709,6 +13351,18 @@
             "$ref": "#/components/schemas/SharedNoteSnapshot"
           }
         }
+      },
+      "StartE2eeDeviceEnrollmentApprovalRequest": {
+        "type": "object",
+        "required": [
+          "approverPublicKey"
+        ],
+        "properties": {
+          "approverPublicKey": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
       },
       "StartTrialReason": {
         "type": "string",
@@ -13539,6 +14193,40 @@
         "properties": {
           "enabled": {
             "type": "boolean"
+          }
+        }
+      },
+      "VerifyDomainRequest": {
+        "type": "object",
+        "required": [
+          "domain"
+        ],
+        "properties": {
+          "domain": {
+            "type": "string"
+          }
+        }
+      },
+      "VerifyDomainResponse": {
+        "type": "object",
+        "required": [
+          "domain",
+          "status",
+          "txt_record_name",
+          "txt_record_value"
+        ],
+        "properties": {
+          "domain": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/DomainStatus"
+          },
+          "txt_record_name": {
+            "type": "string"
+          },
+          "txt_record_value": {
+            "type": "string"
           }
         }
       },
@@ -15250,7 +15938,7 @@
     },
     {
       "name": "crm",
-      "description": "CRM contact lookup"
+      "description": "CRM contact lookup, context, and note logging"
     }
   ]
 }

@@ -35,3 +35,57 @@ export function experimentProperties<K extends ExperimentKey>(
     variant,
   };
 }
+
+export type ExperimentClient = {
+  onFeatureFlags: (callback: () => void) => () => void;
+  getFeatureFlag: (flag: string) => unknown;
+};
+
+export function createExperimentSubscription<K extends ExperimentKey>(
+  key: K,
+  client: ExperimentClient | null,
+  override: string | null = null,
+) {
+  const { flag } = EXPERIMENTS[key];
+  const fallback: { variant: ExperimentVariant<K>; ready: boolean } = {
+    variant: resolveExperimentVariant(key, undefined),
+    ready: false,
+  };
+
+  if (override !== null) {
+    const resolved = {
+      variant: resolveExperimentVariant(key, override),
+      ready: true,
+    };
+    return {
+      subscribe: () => () => {},
+      getSnapshot: () => resolved,
+      getServerSnapshot: () => fallback,
+    };
+  }
+
+  let current = fallback;
+
+  return {
+    subscribe(onStoreChange: () => void) {
+      if (!client) return () => {};
+      let active = true;
+      const cancel = client.onFeatureFlags(() => {
+        if (!active) return;
+        const nextVariant = resolveExperimentVariant(
+          key,
+          client.getFeatureFlag(flag),
+        );
+        if (current.ready && current.variant === nextVariant) return;
+        current = { variant: nextVariant, ready: true };
+        onStoreChange();
+      });
+      return () => {
+        active = false;
+        cancel();
+      };
+    },
+    getSnapshot: () => current,
+    getServerSnapshot: () => fallback,
+  };
+}

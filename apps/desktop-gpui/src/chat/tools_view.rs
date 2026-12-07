@@ -18,7 +18,7 @@ use super::{
 use crate::ui::a11y::Accessible;
 use crate::{
     meeting::ai_view::AiViewServices,
-    ui::theme::{MEDIUM, Theme},
+    ui::theme::{MEDIUM, Theme, radius},
     workspace::{edit_review, navigation::Route},
 };
 
@@ -176,6 +176,7 @@ impl ChatView {
                 .my_2()
                 .px_2()
                 .py_1()
+                .rounded(radius::LG)
                 .border_1()
                 .border_color(colors.border)
                 .child(
@@ -466,6 +467,7 @@ impl ChatView {
                 .child(
                     div()
                         .size_6()
+                        .rounded(radius::FULL)
                         .flex()
                         .items_center()
                         .justify_center()
@@ -509,6 +511,7 @@ impl ChatView {
                                             })
                                             .aria_description(excerpt.to_string())
                                             .h_full()
+                                            .rounded(radius::LG)
                                             .border_1()
                                             .border_color(colors.border)
                                             .bg(colors.muted)
@@ -660,6 +663,7 @@ impl ChatView {
         div()
             .my(px(10.))
             .overflow_hidden()
+            .rounded(radius::LG)
             .border_1()
             .border_color(if failed {
                 rgb(0xfecaca).into()
@@ -710,6 +714,8 @@ impl ChatView {
                         .py(px(10.))
                         .child(
                             div()
+                                .overflow_hidden()
+                                .rounded(radius::MD)
                                 .border_1()
                                 .border_color(colors.border.opacity(0.8))
                                 .bg(colors.card)
@@ -747,6 +753,7 @@ impl ChatView {
                                     .flex()
                                     .flex_col()
                                     .gap_1()
+                                    .rounded(radius::MD)
                                     .border_1()
                                     .border_color(colors.border)
                                     .bg(colors.muted)

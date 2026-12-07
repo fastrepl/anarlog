@@ -119,7 +119,6 @@ pub enum Action {
     ImportRecoveryKey,
     CopyRecoveryKey,
     ExportRecoveryKey,
-    ApproveDevice,
     ReplaceDevice,
     RenameDevice,
     RemoveDevice,
@@ -201,14 +200,14 @@ impl Action {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Field {
     pub id: Arc<str>,
     pub label: Arc<str>,
     pub value: Arc<str>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Operation {
     pub id: Arc<str>,
     pub label: Arc<str>,
@@ -218,14 +217,14 @@ pub struct Operation {
     pub confirmation: Option<Arc<str>>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
     pub id: Arc<str>,
     pub title: Arc<str>,
     pub detail: Arc<str>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Panel {
     pub scope: Scope,
     pub status: Arc<str>,

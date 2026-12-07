@@ -9,17 +9,17 @@ let package = Package(
     .library(
       name: "soniqo-swift",
       type: .static,
-      targets: ["swift-lib"])
+      targets: ["soniqo-bridge"])
   ],
   dependencies: [
     .package(
       url: "https://github.com/Brendonovich/swift-rs",
-      revision: "01980f981bc642a6da382cc0788f18fdd4cde6df"),
+      revision: "207e4bfe5d36fdd0cc08f28d1849ff94ac7e24b8"),
     .package(url: "https://github.com/soniqo/speech-swift", exact: "0.0.27"),
   ],
   targets: [
     .target(
-      name: "swift-lib",
+      name: "soniqo-bridge",
       dependencies: [
         .product(name: "AudioCommon", package: "speech-swift"),
         .product(name: "OmnilingualASR", package: "speech-swift"),

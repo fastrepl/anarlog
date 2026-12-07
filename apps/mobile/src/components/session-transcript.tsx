@@ -2,6 +2,7 @@ import { useRef, type ReactNode } from "react";
 import { FlatList, Text, View } from "react-native";
 
 import { Spacing, Typography } from "@/constants/theme";
+import type { LiveTranscriptionStatus } from "@/data/live-transcription";
 import {
   useSessionTranscripts,
   type TranscriptSegment,
@@ -15,7 +16,7 @@ export function SessionTranscript({
 }: {
   sessionId: string;
   live?: {
-    status: "connecting" | "live" | "fallback";
+    status: LiveTranscriptionStatus;
     text: string;
   };
   recordingDetails?: ReactNode;
@@ -59,9 +60,11 @@ export function SessionTranscript({
               : error
                 ? "Couldn't load the transcript. Reopen the transcript to retry."
                 : live
-                  ? live.status === "fallback"
-                    ? "Your recording will be transcribed after you stop listening."
-                    : "Your transcript will appear here as you speak."
+                  ? live.status === "local_only"
+                    ? "Recording locally on this device. You can transcribe it later."
+                    : live.status === "fallback"
+                      ? "Your recording will be transcribed after you stop listening."
+                      : "Your transcript will appear here as you speak."
                   : "No transcript yet."}
           </Text>
         ) : null

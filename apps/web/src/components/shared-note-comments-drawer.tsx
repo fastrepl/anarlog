@@ -27,7 +27,7 @@ export function SharedNoteCommentsDrawer({
           type="button"
           aria-label={`Open comments${count ? ` (${count})` : ""}`}
           className={cn([
-            "relative grid size-9 place-items-center rounded-lg bg-transparent text-stone-600",
+            "relative grid size-9 place-items-center rounded-full bg-transparent text-stone-600",
             "transition-colors hover:text-stone-900",
             "focus-visible:ring-2 focus-visible:ring-stone-900 focus-visible:ring-offset-2 focus-visible:outline-hidden",
           ])}

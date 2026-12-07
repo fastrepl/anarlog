@@ -25,6 +25,7 @@ import {
   checkoutSourceSchema,
   type CheckoutSource,
 } from "@/lib/checkout-source";
+import { CHECKOUT_TAX_FIELDS } from "@/lib/checkout-tax";
 import { captureOperationalError } from "@/lib/error-reporting";
 import { captureServerAnalytics } from "@/lib/server-analytics";
 import {
@@ -426,6 +427,7 @@ async function createCheckoutUrl({
           },
         ],
         mode: "subscription",
+        ...CHECKOUT_TAX_FIELDS,
         ...(promotionCodeId
           ? { discounts: [{ promotion_code: promotionCodeId }] }
           : { allow_promotion_codes: trial ? undefined : true }),
@@ -829,6 +831,7 @@ export const createTeamCheckoutSession = createServerFn({ method: "POST" })
               },
             ],
             mode: "subscription",
+            ...CHECKOUT_TAX_FIELDS,
             metadata,
             subscription_data: {
               metadata,

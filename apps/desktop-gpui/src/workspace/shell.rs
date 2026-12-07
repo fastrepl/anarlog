@@ -17,7 +17,7 @@ use gpui::{
 
 use super::{
     automations::view::{AutomationsEvent, AutomationsView},
-    calendar::{CalendarFolders, CalendarOpen, CalendarView, Clock},
+    calendar::{CalendarFolders, CalendarOpen, CalendarTemplates, CalendarView, Clock},
     calendar_sidebar::{CalendarSidebar, CalendarSidebarEvent},
     contacts::{Contacts, ContactsEvent, Selection},
     folders_view::{FoldersEvent, FoldersView},
@@ -230,12 +230,18 @@ impl WorkspaceView {
         self.calendar_sync.update(cx, |sync, cx| sync.schedule(cx));
     }
 
+    pub fn automation_client(&self) -> Option<super::automation_runner::AutomationClient> {
+        self.automation_client.clone()
+    }
+
     pub fn set_automation_client(
         &mut self,
         client: Option<super::automation_runner::AutomationClient>,
         cx: &mut Context<Self>,
     ) {
         self.automation_client = client.clone();
+        self.note
+            .update(cx, |note, _| note.set_automation_client(client.clone()));
         self.automations
             .update(cx, |automations, cx| automations.set_client(client, cx));
     }
@@ -244,6 +250,11 @@ impl WorkspaceView {
     pub fn integrations_changed(&mut self, cx: &mut Context<Self>) {
         self.automations
             .update(cx, |automations, cx| automations.refresh_connections(cx));
+    }
+
+    pub fn refresh_calendar_accounts(&mut self, cx: &mut Context<Self>) {
+        self.calendar_sync
+            .update(cx, |sync, cx| sync.refresh_accounts(cx));
     }
     pub fn new(
         context: LaneContext,
@@ -391,6 +402,10 @@ impl WorkspaceView {
             .subscribe(&calendar, |this, _, _: &CalendarFolders, cx| {
                 this.open_route(Route::Folders, true, cx)
             });
+        let calendar_templates_subscription = cx
+            .subscribe(&calendar, |this, _, _: &CalendarTemplates, cx| {
+                this.open_route(Route::Templates, true, cx)
+            });
         let calendar_sidebar_subscription = cx.subscribe(
             &calendar_sidebar,
             |this, _, event: &CalendarSidebarEvent, cx| match event {
@@ -477,6 +492,7 @@ impl WorkspaceView {
                 calendar_subscription,
                 calendar_sidebar_subscription,
                 calendar_folders_subscription,
+                calendar_templates_subscription,
                 calendar_note_subscription,
                 templates_subscription,
                 automations_subscription,
@@ -567,8 +583,26 @@ impl WorkspaceView {
                 })
                 .detach();
             }
-            OpenNote::Delete(ids) => self.delete_notes(ids, false, cx),
-            OpenNote::DeleteSelected(ids) => self.request_delete_selected(ids.clone(), cx),
+            OpenNote::Delete(ids) => {
+                if self.any_session_versions_busy(ids, cx) {
+                    self.set_status(
+                        "Finish resolving or restoring this note before deleting it.".into(),
+                        cx,
+                    );
+                    return;
+                }
+                self.delete_notes(ids, false, cx);
+            }
+            OpenNote::DeleteSelected(ids) => {
+                if self.any_session_versions_busy(ids, cx) {
+                    self.set_status(
+                        "Finish resolving or restoring this note before deleting it.".into(),
+                        cx,
+                    );
+                    return;
+                }
+                self.request_delete_selected(ids.clone(), cx);
+            }
             OpenNote::Move {
                 ids,
                 folder,
@@ -791,13 +825,32 @@ impl WorkspaceView {
 
     pub fn invalidate(&mut self, route: &Route, cx: &mut Context<Self>) {
         if let Route::Session(id) = route
-            && (self.dirty.contains(id) || self.note.read(cx).has_unsaved_title(cx))
+            && (self.dirty.contains(id)
+                || self.note.read(cx).has_unsaved_title(cx)
+                || (self.note.read(cx).session_id() == Some(id)
+                    && self.note.read(cx).is_versions_busy()))
         {
             self.set_status("The note was removed remotely. Unsaved local work is retained; resolve it before leaving.".into(), cx);
             return;
         }
         self.navigation.invalidate(route);
         self.sync_route(cx);
+    }
+
+    fn any_session_versions_busy(&self, ids: &[SessionId], cx: &App) -> bool {
+        let note = self.note.read(cx);
+        if note.is_versions_busy() && note.session_id().is_some_and(|id| ids.contains(id)) {
+            return true;
+        }
+        cx.windows().into_iter().any(|window| {
+            window
+                .downcast::<crate::note_window::NoteWindow>()
+                .and_then(|window| window.read(cx).ok().map(|view| view.note()))
+                .is_some_and(|note| {
+                    let note = note.read(cx);
+                    note.is_versions_busy() && note.session_id().is_some_and(|id| ids.contains(id))
+                })
+        })
     }
 
     /// Saves edits that wait on a debounce (the open template), for the quit flush.
@@ -818,8 +871,8 @@ impl WorkspaceView {
     }
 
     /// Whether the workspace can flush and close once the caller flushes `mounted_editor` and
-    /// open summary editors. Recording, note creation, unsaved titles, and dirty memos outside
-    /// `mounted_editor` still block.
+    /// open summary editors. Recording, note creation, unsaved titles, in-flight version
+    /// operations, and dirty memos outside `mounted_editor` still block.
     pub fn can_flush_to_close(
         &mut self,
         mounted_editor: Option<&SessionId>,
@@ -832,8 +885,19 @@ impl WorkspaceView {
             );
             return false;
         }
+        self.can_flush_drafts_to_close(mounted_editor, cx)
+    }
+
+    /// `can_flush_to_close` without its recording check, for a quit that leaves a recording
+    /// still finalizing to the next launch's recovery.
+    pub fn can_flush_drafts_to_close(
+        &mut self,
+        mounted_editor: Option<&SessionId>,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let note = self.note.read(cx);
         if self.creating
+            || note.is_busy()
             || note.has_unsaved_title(cx)
             || self.dirty.iter().any(|id| mounted_editor != Some(id))
         {
@@ -850,6 +914,7 @@ impl WorkspaceView {
     fn can_navigate(&mut self, cx: &mut Context<Self>) -> bool {
         let note = self.note.read(cx);
         if self.creating
+            || note.is_busy()
             || note.has_unsaved_title(cx)
             || note.has_unsaved_summary(cx)
             || !self.dirty.is_empty()
@@ -904,6 +969,13 @@ impl WorkspaceView {
     }
 
     pub(super) fn navigate(&mut self, intent: Navigate, cx: &mut Context<Self>) {
+        if self.note.read(cx).is_versions_busy() {
+            self.set_status(
+                "Finish resolving or restoring this note before changing tabs.".into(),
+                cx,
+            );
+            return;
+        }
         if self.note.read(cx).has_unsaved_title(cx) {
             self.pending = Some(intent);
             self.note.update(cx, |note, cx| note.rename(cx));
@@ -1271,6 +1343,8 @@ impl WorkspaceView {
                                         && a.tag_line == b.tag_line
                                         && a.event_start == b.event_start
                                         && a.event_end == b.event_end
+                                        && a.has_event == b.has_event
+                                        && a.has_content == b.has_content
                                 })
                         }) {
                             return;
@@ -1342,8 +1416,12 @@ impl WorkspaceView {
         // Shipping centers it on the app shell's first panel, which starts after the 4px left
         // padding the shell has while the sidebar is open.
         let offset = gpui::px(if self.sidebar.expanded { 2. } else { 0. });
+        let active = match self.current_route() {
+            Route::Session(id) => Some(id),
+            _ => None,
+        };
         self.picker
-            .update(cx, |picker, cx| picker.open(offset, window, cx));
+            .update(cx, |picker, cx| picker.open(offset, active, window, cx));
         cx.notify();
     }
 

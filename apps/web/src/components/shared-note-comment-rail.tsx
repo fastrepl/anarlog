@@ -343,7 +343,7 @@ function CommentActions({
         type="button"
         aria-label="Comment actions"
         aria-expanded={open}
-        className="grid size-6 place-items-center rounded-md text-stone-500 hover:bg-stone-100 hover:text-stone-700 focus-visible:ring-2 focus-visible:ring-stone-900 focus-visible:outline-hidden"
+        className="grid size-6 place-items-center rounded-full text-stone-500 hover:bg-stone-100 hover:text-stone-700 focus-visible:ring-2 focus-visible:ring-stone-900 focus-visible:outline-hidden"
         disabled={deleteDisabled}
         onClick={(event) => {
           event.stopPropagation();
@@ -363,7 +363,7 @@ function CommentActions({
         >
           <button
             type="button"
-            className="w-full rounded-md px-2 py-1.5 text-left text-xs text-stone-700 hover:bg-stone-100"
+            className="w-full rounded-full px-3 py-1.5 text-left text-xs text-stone-700 hover:bg-stone-100"
             disabled={deleteDisabled}
             onClick={() => {
               setOpen(false);

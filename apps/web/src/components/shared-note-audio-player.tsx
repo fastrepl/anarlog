@@ -117,7 +117,7 @@ export function SharedNoteAudioPlayer({
       <section
         aria-label={`Audio recording: ${attachment.filename}`}
         className={cn([
-          "mb-6 flex min-w-0 items-center gap-3 rounded-[22px] border border-stone-200 bg-white/80 px-3 py-2",
+          "mb-6 flex min-w-0 items-center gap-3 rounded-full border border-stone-200 bg-white/80 px-4 py-2",
           "text-stone-600",
         ])}
       >
@@ -148,7 +148,7 @@ export function SharedNoteAudioPlayer({
     <section
       aria-label={`Audio recording: ${attachment.filename}`}
       className={cn([
-        "mb-6 flex min-w-0 items-center gap-2 rounded-[22px] border border-stone-200 bg-white/80 p-1.5 pr-2",
+        "mb-6 flex min-w-0 items-center gap-2 rounded-full border border-stone-200 bg-white/80 p-1.5 pr-3",
         "text-stone-600",
       ])}
     >

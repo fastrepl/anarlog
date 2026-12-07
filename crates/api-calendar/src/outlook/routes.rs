@@ -185,3 +185,85 @@ async fn outlook_read_error(
     }
     mapped
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use anlg_nango::{NangoClient, OwnedNangoHttpClient, OwnedNangoProxy};
+    use anlg_outlook_calendar::{ListEventsRequest, OutlookCalendarClient};
+    use axum::{Router, extract::OriginalUri, routing::get};
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn outlook_pagination_preserves_adjacent_slashes_in_quoted_calendar_id_through_nango_proxy()
+     {
+        let seen_uris: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let recorded = seen_uris.clone();
+
+        let app = Router::new().route(
+            "/proxy/{*rest}",
+            get(move |OriginalUri(uri): OriginalUri| {
+                let recorded = recorded.clone();
+                async move {
+                    let raw = uri.to_string();
+                    let call_index = {
+                        let mut list = recorded.lock().unwrap();
+                        list.push(raw);
+                        list.len()
+                    };
+                    if call_index == 1 {
+                        axum::Json(json!({
+                            "value": [{"id": "ev-1"}],
+                            "@odata.nextLink": "https://graph.microsoft.com/v1.0/me/calendars('AAMk//8=')/calendarView?$skiptoken=opaque%2B1%2F2"
+                        }))
+                    } else {
+                        axum::Json(json!({
+                            "value": [{"id": "ev-2"}]
+                        }))
+                    }
+                }
+            }),
+        );
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+
+        let nango = NangoClient::builder()
+            .api_base(format!("http://{addr}"))
+            .api_key("test-nango-key")
+            .build()
+            .unwrap();
+        let proxy = OwnedNangoProxy::new(&nango, "outlook".into(), "conn-1".into())
+            .retries(0)
+            .base_url_override("https://graph.microsoft.com/v1.0");
+        let client = OutlookCalendarClient::new(OwnedNangoHttpClient::new(proxy));
+
+        let response = client
+            .list_events(ListEventsRequest {
+                calendar_id: "AAMk//8=".into(),
+                start_date_time: Some("2026-10-01T00:00:00Z".parse().unwrap()),
+                end_date_time: Some("2026-11-01T00:00:00Z".parse().unwrap()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+
+        server.abort();
+
+        let event_ids: Vec<&str> = response.value.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(event_ids, ["ev-1", "ev-2"]);
+
+        let uris = seen_uris.lock().unwrap();
+        assert_eq!(
+            uris.as_slice(),
+            [
+                "/proxy/me/calendars/AAMk%2F%2F8%3D/calendarView?startDateTime=2026-10-01T00%3A00%3A00%2B00%3A00&endDateTime=2026-11-01T00%3A00%3A00%2B00%3A00",
+                "/proxy/me/calendars('AAMk%2F%2F8=')/calendarView?$skiptoken=opaque%2B1%2F2",
+            ]
+        );
+    }
+}

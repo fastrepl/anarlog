@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use futures_util::{Stream, StreamExt};
 
+use anlg_http::ANARLOG_USER_AGENT;
 use anlg_ws_client::client::{
     ClientRequestBuilder, Message, WebSocketClient, WebSocketHandle, WebSocketIO,
 };
@@ -115,19 +116,31 @@ impl<A: RealtimeSttAdapter> ListenClientBuilder<A> {
             )
         })?;
 
+        let is_proxy = is_anarlog_proxy(original_api_base);
+        let has_custom_user_agent = is_proxy
+            && self
+                .extra_headers
+                .iter()
+                .any(|(name, _)| name.eq_ignore_ascii_case("user-agent"));
         let mut request = anlg_ws_client::client::ClientRequestBuilder::new(uri);
+        if !has_custom_user_agent {
+            request = request.with_header("User-Agent", ANARLOG_USER_AGENT);
+        }
+        let api_key = self
+            .api_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|key| !key.is_empty());
 
-        if is_anarlog_proxy(original_api_base) {
-            if let Some(api_key) = self.api_key.as_deref() {
+        if is_proxy {
+            if let Some(api_key) = api_key {
                 request = request.with_header("Authorization", format!("Bearer {}", api_key));
             }
             for (name, value) in &self.extra_headers {
                 request = request.with_header(name, value);
             }
         } else {
-            if let Some((header_name, header_value)) =
-                adapter.build_auth_header(self.api_key.as_deref())
-            {
+            if let Some((header_name, header_value)) = adapter.build_auth_header(api_key) {
                 request = request.with_header(header_name, header_value);
             }
             for (name, value) in adapter.extra_headers() {
@@ -331,10 +344,17 @@ impl WebSocketIO for ListenClientIO {
     }
 
     fn from_message(msg: Message) -> Result<Option<Self::Output>, anlg_ws_client::Error> {
-        Ok(match msg {
-            Message::Text(text) => Some(text.to_string()),
-            _ => None,
-        })
+        Ok(provider_payload(msg))
+    }
+}
+
+// Gemini Live sends its JSON events as binary frames, so text-only decoding drops every
+// transcript from that provider.
+fn provider_payload(msg: Message) -> Option<String> {
+    match msg {
+        Message::Text(text) => Some(text.to_string()),
+        Message::Binary(data) => String::from_utf8(data.to_vec()).ok(),
+        _ => None,
     }
 }
 
@@ -366,10 +386,7 @@ impl WebSocketIO for ListenClientDualIO {
     }
 
     fn from_message(msg: Message) -> Result<Option<Self::Output>, anlg_ws_client::Error> {
-        Ok(match msg {
-            Message::Text(text) => Some(text.to_string()),
-            _ => None,
-        })
+        Ok(provider_payload(msg))
     }
 }
 

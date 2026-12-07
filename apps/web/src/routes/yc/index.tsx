@@ -66,6 +66,7 @@ function YcPerkPage() {
             source: "yc_perk",
             code: result.code,
           },
+          reloadDocument: true,
         });
       }
     },
@@ -149,6 +150,7 @@ function YcPerkPage() {
                 {appliedToAccount ? (
                   <Link
                     to="/app/account/"
+                    reloadDocument
                     className="mt-5 inline-flex min-h-11 items-center justify-center rounded-full bg-[#181613] px-5 text-sm font-medium text-white transition-colors hover:bg-[#363029]"
                   >
                     View account

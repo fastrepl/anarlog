@@ -684,6 +684,7 @@ mod tests {
 
     #[test]
     fn operational_error_respects_consent_and_filters_user_errors() {
+        let _consent = super::super::consent_test_guard();
         let captured = Arc::new(std::sync::Mutex::new(Vec::new()));
         let sink = captured.clone();
         let _guard = ::sentry::init((
@@ -746,6 +747,71 @@ mod tests {
                 .get("http.response.status_code")
                 .map(String::as_str),
             Some("502")
+        );
+    }
+
+    #[test]
+    fn share_usage_data_off_stops_error_reports_while_their_consent_is_default() {
+        let _consent = super::super::consent_test_guard();
+        let captured = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = captured.clone();
+        let _guard = ::sentry::init((
+            "https://public@example.ingest.sentry.io/123456",
+            ::sentry::ClientOptions {
+                traces_sample_rate: 0.0,
+                auto_session_tracking: false,
+                before_send: Some(Arc::new(move |event| {
+                    if super::super::crash_reporting_enabled() {
+                        sink.lock().unwrap().push(event.message.clone());
+                    }
+                    None
+                })),
+                ..Default::default()
+            },
+        ));
+        let dir = tempfile::tempdir().unwrap();
+        futures::executor::block_on(async {
+            let (settings, ready) =
+                desktop_runtime::RuntimeHandle::start(desktop_runtime::Profile {
+                    database: dir.path().join("library.sqlite"),
+                })
+                .unwrap();
+            ready.receive().await.unwrap();
+            let read = || async {
+                let watch = crate::product::settings::watch(&settings)
+                    .unwrap()
+                    .receive()
+                    .await
+                    .unwrap();
+                let snapshot =
+                    crate::product::settings::decode(&watch.snapshots.borrow().rows).unwrap();
+                watch.unsubscribe().await.unwrap();
+                snapshot
+            };
+            let snapshot = read().await;
+            super::super::apply_consent(&snapshot);
+            ::sentry::capture_message("before_opt_out", ::sentry::Level::Error);
+
+            let saved = crate::product::settings::save(
+                &settings,
+                "telemetry_consent".into(),
+                snapshot["telemetry_consent"].clone(),
+                json!(false),
+            )
+            .unwrap();
+            capture_operational_error("cloud_sync_manual", Some("push"), "timeout", None, None);
+            ::sentry::capture_message("right_after_opt_out", ::sentry::Level::Error);
+            saved.receive().await.unwrap();
+
+            let stored = read().await;
+            assert_eq!(stored["crash_reporting_consent"].source, "Default");
+            super::super::apply_consent(&stored);
+            capture_operational_error("cloud_sync_manual", Some("push"), "timeout", None, None);
+            settings.shutdown().await.unwrap();
+        });
+        assert_eq!(
+            *captured.lock().unwrap(),
+            [Some("before_opt_out".to_owned())]
         );
     }
 }

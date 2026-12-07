@@ -1,12 +1,21 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
+import { desktopDownloadSections } from "../src/lib/download.ts";
 import {
   desktopUpdateRoutes,
   GPUI_BRIDGE_VERSION,
   vercelBuildConfig,
   versionsFrom,
 } from "../vercel-build-config.ts";
+
+const releasePlatforms = JSON.parse(
+  readFileSync(
+    new URL("../../../scripts/desktop-release-platforms.json", import.meta.url),
+    "utf8",
+  ),
+);
 
 function matches(condition, request) {
   if (condition.type === "host") return condition.value === request.hostname;
@@ -151,6 +160,34 @@ test("the deployed feed gate opens at its bridge version", () => {
         ?.destination,
       `${feed}/${path(version)}`,
     );
+  }
+});
+
+test("desktop downloads serve every published platform from the GPUI app", () => {
+  const published = ["macos", "linux", "windows"].flatMap(
+    (group) => releasePlatforms[group].publicPlatforms,
+  );
+  for (const platform of published) {
+    const path = `latest/platform/${platform}?channel=stable`;
+    const route = routeFor(`https://desktop.anarlog.so/download/${path}`);
+    assert.equal(route?.status, 302);
+    assert.equal(
+      route?.destination,
+      `https://cdn.crabnebula.app/download/fastrepl/anarlog/${path}`,
+    );
+  }
+
+  const offered = desktopDownloadSections
+    .flatMap((section) => section.downloads)
+    .map((download) => new URL(download.url))
+    .filter((url) => url.hostname === "desktop.anarlog.so");
+  assert.ok(offered.length > 0);
+  for (const url of offered) {
+    const platform = /^\/download\/latest\/platform\/([^/]+)$/.exec(
+      url.pathname,
+    )?.[1];
+    assert.ok(published.includes(platform), url.href);
+    assert.equal(url.searchParams.get("channel"), "stable", url.href);
   }
 });
 

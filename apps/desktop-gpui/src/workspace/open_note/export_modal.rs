@@ -24,7 +24,7 @@ use crate::{
         },
         settings::{self, Snapshot},
     },
-    ui::theme::{MEDIUM, Theme, theme},
+    ui::theme::{MEDIUM, Theme, radius, theme},
 };
 
 /// Shows a finished export; tests install a recorder instead of Finder.
@@ -92,22 +92,93 @@ pub enum ExportEvent {
     Close,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct EditedFields {
+    format: bool,
+    memo: bool,
+    summary: bool,
+    transcript: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ExportForm {
+    format: Format,
+    memo: bool,
+    summary: bool,
+    transcript: bool,
+}
+
+impl Default for ExportForm {
+    fn default() -> Self {
+        Self {
+            format: Format::Pdf,
+            memo: false,
+            summary: true,
+            transcript: false,
+        }
+    }
+}
+
+impl ExportForm {
+    fn has_selection(&self) -> bool {
+        self.memo || self.summary || self.transcript
+    }
+
+    fn hydrate_untouched(&mut self, snapshot: &Snapshot, edited: EditedFields) {
+        let value = |key: &str| snapshot.get(key).map(|setting| &setting.value);
+        if !edited.format {
+            self.format = parse_format(
+                value("export_format")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("pdf"),
+            );
+        }
+        if !edited.memo {
+            self.memo = value("export_include_memo")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+        }
+        if !edited.summary {
+            self.summary = value("export_include_summary")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
+        }
+        if !edited.transcript {
+            self.transcript = value("export_include_transcript")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+        }
+    }
+}
+
+enum ExportModalPhase {
+    Loading {
+        edited: EditedFields,
+    },
+    Ready {
+        settings: Option<Snapshot>,
+        edited: EditedFields,
+        failed: bool,
+    },
+    Exporting {
+        settings: Option<Snapshot>,
+        pending_settings: Option<Snapshot>,
+        edited: EditedFields,
+    },
+}
+
 pub struct ExportModal {
     runtime: RuntimeHandle,
     session: SessionId,
     title: Arc<str>,
     /// The summary the note shows; shipping exports only that one, and none from other views.
     summary_id: Option<DocumentId>,
-    format: Format,
-    memo: bool,
-    summary: bool,
-    transcript: bool,
-    settings: Option<Snapshot>,
-    pending: bool,
-    failed: bool,
+    form: ExportForm,
+    phase: ExportModalPhase,
     focus: FocusHandle,
     /// The note's open editors, saved before reading the note so recent typing is exported.
     editors: Vec<WeakEntity<EditorPane>>,
+    _settings_watch: gpui::Task<()>,
     _locale: gpui::Subscription,
 }
 
@@ -123,62 +194,195 @@ impl ExportModal {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let settings_watch = Self::watch_settings(runtime.clone(), cx);
+        Self::new_inner(
+            runtime,
+            session,
+            title,
+            summary_id,
+            editors,
+            settings_watch,
+            window,
+            cx,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn new_inner(
+        runtime: RuntimeHandle,
+        session: SessionId,
+        title: Arc<str>,
+        summary_id: Option<DocumentId>,
+        editors: Vec<WeakEntity<EditorPane>>,
+        settings_watch: gpui::Task<()>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
-        let reply = settings::watch(&runtime);
-        cx.spawn(async move |this, cx| {
-            let Ok(watch) = async { reply?.receive().await }.await else {
-                return;
-            };
-            let rows = watch.snapshots.borrow().rows.clone();
-            let _ = watch.unsubscribe().await;
-            if let Ok(snapshot) = settings::decode(&rows) {
-                let _ = this.update(cx, |this, cx| {
-                    let value = |key: &str| snapshot.get(key).map(|setting| setting.value.clone());
-                    this.format = parse_format(
-                        value("export_format")
-                            .and_then(|v| v.as_str().map(str::to_owned))
-                            .as_deref()
-                            .unwrap_or("pdf"),
-                    );
-                    this.memo = value("export_include_memo")
-                        .and_then(|v| v.as_bool())
-                        .unwrap_or(false);
-                    this.summary = value("export_include_summary")
-                        .and_then(|v| v.as_bool())
-                        .unwrap_or(true);
-                    this.transcript = value("export_include_transcript")
-                        .and_then(|v| v.as_bool())
-                        .unwrap_or(false);
-                    this.settings = Some(snapshot);
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
         let locale = cx.observe_global::<crate::i18n::LocaleState>(|_, cx| cx.notify());
         Self {
             runtime,
             session,
             title,
             summary_id,
-            format: Format::Pdf,
-            memo: false,
-            summary: true,
-            transcript: false,
-            settings: None,
-            pending: false,
-            failed: false,
+            form: ExportForm::default(),
+            phase: ExportModalPhase::Loading {
+                edited: EditedFields::default(),
+            },
             focus,
             editors,
+            _settings_watch: settings_watch,
             _locale: locale,
         }
     }
 
+    fn watch_settings(runtime: RuntimeHandle, cx: &mut Context<Self>) -> gpui::Task<()> {
+        let reply = settings::watch(&runtime);
+        cx.spawn(async move |this, cx| {
+            let Ok(mut watch) = async { reply?.receive().await }.await else {
+                let _ = this.update(cx, |this, cx| this.finish_loading_without_settings(cx));
+                return;
+            };
+            loop {
+                if watch
+                    .terminal_error()
+                    .or_else(|| watch.errors.try_recv().ok())
+                    .is_some()
+                {
+                    let _ = this.update(cx, |this, cx| this.finish_loading_without_settings(cx));
+                    break;
+                }
+                let rows = watch.snapshots.borrow_and_update().rows.clone();
+                let decoded = settings::decode(&rows);
+                let alive = this
+                    .update(cx, |this, cx| match decoded {
+                        Ok(snapshot) => this.apply_settings_snapshot(snapshot, cx),
+                        Err(error) => {
+                            tracing::warn!(%error, "export settings could not be decoded");
+                            this.finish_loading_without_settings(cx);
+                        }
+                    })
+                    .is_ok();
+                if !alive || watch.snapshots.changed().await.is_err() {
+                    break;
+                }
+            }
+            let _ = watch.unsubscribe().await;
+        })
+    }
+
+    fn finish_loading_without_settings(&mut self, cx: &mut Context<Self>) {
+        if let ExportModalPhase::Loading { edited } = self.phase {
+            self.phase = ExportModalPhase::Ready {
+                settings: None,
+                edited,
+                failed: false,
+            };
+            cx.notify();
+        }
+    }
+
+    fn apply_settings_snapshot(&mut self, snapshot: Snapshot, cx: &mut Context<Self>) {
+        match &mut self.phase {
+            ExportModalPhase::Loading { edited } => {
+                let edited = *edited;
+                self.form.hydrate_untouched(&snapshot, edited);
+                self.phase = ExportModalPhase::Ready {
+                    settings: Some(snapshot),
+                    edited,
+                    failed: false,
+                };
+                cx.notify();
+            }
+            ExportModalPhase::Ready {
+                settings, edited, ..
+            } => {
+                let edited = *edited;
+                self.form.hydrate_untouched(&snapshot, edited);
+                *settings = Some(snapshot);
+                cx.notify();
+            }
+            ExportModalPhase::Exporting {
+                pending_settings, ..
+            } => {
+                *pending_settings = Some(snapshot);
+            }
+        }
+    }
+
+    fn is_ready(&self) -> bool {
+        matches!(self.phase, ExportModalPhase::Ready { .. })
+    }
+
+    fn is_exporting(&self) -> bool {
+        matches!(self.phase, ExportModalPhase::Exporting { .. })
+    }
+
+    fn can_export(&self) -> bool {
+        self.is_ready() && self.form.has_selection()
+    }
+
+    fn failed(&self) -> bool {
+        matches!(self.phase, ExportModalPhase::Ready { failed: true, .. })
+    }
+
+    fn settings(&self) -> Option<&Snapshot> {
+        match &self.phase {
+            ExportModalPhase::Loading { .. } => None,
+            ExportModalPhase::Ready { settings, .. }
+            | ExportModalPhase::Exporting { settings, .. } => settings.as_ref(),
+        }
+    }
+
+    fn editable_fields_mut(&mut self) -> Option<&mut EditedFields> {
+        match &mut self.phase {
+            ExportModalPhase::Loading { edited } | ExportModalPhase::Ready { edited, .. } => {
+                Some(edited)
+            }
+            ExportModalPhase::Exporting { .. } => None,
+        }
+    }
+
+    fn set_format(&mut self, format: Format, cx: &mut Context<Self>) {
+        let Some(edited) = self.editable_fields_mut() else {
+            return;
+        };
+        edited.format = true;
+        self.form.format = format;
+        cx.notify();
+    }
+
+    fn toggle_memo(&mut self, cx: &mut Context<Self>) {
+        let Some(edited) = self.editable_fields_mut() else {
+            return;
+        };
+        edited.memo = true;
+        self.form.memo = !self.form.memo;
+        cx.notify();
+    }
+
+    fn toggle_summary(&mut self, cx: &mut Context<Self>) {
+        let Some(edited) = self.editable_fields_mut() else {
+            return;
+        };
+        edited.summary = true;
+        self.form.summary = !self.form.summary;
+        cx.notify();
+    }
+
+    fn toggle_transcript(&mut self, cx: &mut Context<Self>) {
+        let Some(edited) = self.editable_fields_mut() else {
+            return;
+        };
+        edited.transcript = true;
+        self.form.transcript = !self.form.transcript;
+        cx.notify();
+    }
+
     fn directory(&self) -> Option<PathBuf> {
         let stored = self
-            .settings
-            .as_ref()
+            .settings()
             .and_then(|snapshot| snapshot.get("export_directory"))
             .and_then(|setting| setting.value.as_str())
             .unwrap_or_default();
@@ -190,38 +394,55 @@ impl ExportModal {
     }
 
     pub(super) fn export(&mut self, cx: &mut Context<Self>) {
-        if self.pending || !(self.memo || self.summary || self.transcript) {
+        if !self.can_export() {
             return;
         }
         let Some(directory) = self.directory() else {
-            self.failed = true;
+            if let ExportModalPhase::Ready { failed, .. } = &mut self.phase {
+                *failed = true;
+            }
             cx.notify();
             return;
         };
+        let ExportModalPhase::Ready {
+            settings, edited, ..
+        } = std::mem::replace(
+            &mut self.phase,
+            ExportModalPhase::Loading {
+                edited: EditedFields::default(),
+            },
+        )
+        else {
+            return;
+        };
+        self.phase = ExportModalPhase::Exporting {
+            settings,
+            pending_settings: None,
+            edited,
+        };
+        let form = self.form;
         let options = ExportOptions {
-            format: self.format,
-            memo: self.memo,
-            summary: self.summary && self.summary_id.is_some(),
-            transcript: self.transcript,
+            format: form.format,
+            memo: form.memo,
+            summary: form.summary && self.summary_id.is_some(),
+            transcript: form.transcript,
             summary_id: self.summary_id.as_ref().map(|id| id.0.to_string()),
         };
         let path = directory.join(file_name_for_locale(
             &self.title,
             chrono::Utc::now(),
-            self.format,
+            form.format,
             crate::i18n::current_locale(cx),
         ));
         let submitted = [
-            ("export_format", json!(format_key(self.format))),
-            ("export_include_memo", json!(self.memo)),
-            ("export_include_summary", json!(self.summary)),
-            ("export_include_transcript", json!(self.transcript)),
+            ("export_format", json!(format_key(form.format))),
+            ("export_include_memo", json!(form.memo)),
+            ("export_include_summary", json!(form.summary)),
+            ("export_include_transcript", json!(form.transcript)),
         ];
-        let export_format = format_key(self.format);
+        let export_format = format_key(form.format);
         let export_summary = options.summary;
         let export_transcript = options.transcript;
-        self.pending = true;
-        self.failed = false;
         cx.notify();
         let flushes: Vec<_> = self
             .editors
@@ -245,7 +466,19 @@ impl ExportModal {
             }
             .await;
             let _ = this.update(cx, |this, cx| {
-                this.pending = false;
+                let ExportModalPhase::Exporting {
+                    settings,
+                    pending_settings,
+                    edited,
+                } = std::mem::replace(
+                    &mut this.phase,
+                    ExportModalPhase::Loading {
+                        edited: EditedFields::default(),
+                    },
+                )
+                else {
+                    return;
+                };
                 match result {
                     Ok(()) => {
                         crate::telemetry::track(
@@ -256,13 +489,29 @@ impl ExportModal {
                                 ("include_transcript", json!(export_transcript)),
                             ],
                         );
-                        this.persist(&submitted);
+                        this.persist(settings.as_ref(), &submitted);
+                        this.phase = ExportModalPhase::Ready {
+                            settings: pending_settings.or(settings),
+                            edited,
+                            failed: false,
+                        };
                         reveal(&path, cx);
                         cx.emit(ExportEvent::Close);
                     }
                     Err(error) => {
                         tracing::warn!(%error, "note export failed");
-                        this.failed = true;
+                        let next_settings = match pending_settings {
+                            Some(latest) => {
+                                this.form.hydrate_untouched(&latest, edited);
+                                Some(latest)
+                            }
+                            None => settings,
+                        };
+                        this.phase = ExportModalPhase::Ready {
+                            settings: next_settings,
+                            edited,
+                            failed: true,
+                        };
                     }
                 }
                 cx.notify();
@@ -272,8 +521,8 @@ impl ExportModal {
     }
 
     /// Remembers the choices like shipping; a lost race with another writer only skips that.
-    fn persist(&self, submitted: &[(&'static str, Value)]) {
-        let Some(snapshot) = &self.settings else {
+    fn persist(&self, snapshot: Option<&Snapshot>, submitted: &[(&'static str, Value)]) {
+        let Some(snapshot) = snapshot else {
             return;
         };
         for (key, value) in submitted {
@@ -290,26 +539,35 @@ impl ExportModal {
         colors: Theme,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        let checked = self.format == format;
+        let checked = self.form.format == format;
+        let disabled = self.is_exporting();
         div()
             .id(SharedString::from(format!(
                 "export-format-{}",
                 format.extension()
             )))
             .a11y_radio(label, checked)
+            .a11y_disabled(disabled)
             .flex()
             .items_center()
             .gap(px(6.))
             .text_sm()
             .line_height(px(20.))
-            .cursor_pointer()
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.format = format;
-                cx.notify();
-            }))
+            .when_else(
+                disabled,
+                |control| control.opacity(0.5).cursor_not_allowed(),
+                |control| {
+                    control
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.set_format(format, cx);
+                        }))
+                },
+            )
             .child(
                 div()
                     .size(px(13.))
+                    .rounded(radius::FULL)
                     .flex()
                     .items_center()
                     .justify_center()
@@ -321,7 +579,7 @@ impl ExportModal {
                     })
                     .bg(colors.background)
                     .when(checked, |control| {
-                        control.child(div().size(px(7.)).bg(colors.primary))
+                        control.child(div().size(px(7.)).rounded(radius::FULL).bg(colors.primary))
                     }),
             )
             .child(label)
@@ -332,27 +590,35 @@ impl ExportModal {
         id: &'static str,
         label: crate::i18n::LocalizedText,
         checked: bool,
-        toggle: fn(&mut Self),
+        toggle: fn(&mut Self, &mut Context<Self>),
         colors: Theme,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
+        let disabled = self.is_exporting();
         div()
             .id(id)
             .a11y_checkbox(label.text, checked)
-            .a11y_language(label.locale)
+            .a11y_disabled_language(disabled, label.locale)
             .flex()
             .items_center()
             .gap(px(6.))
             .text_sm()
             .line_height(px(20.))
-            .cursor_pointer()
-            .on_click(cx.listener(move |this, _, _, cx| {
-                toggle(this);
-                cx.notify();
-            }))
+            .when_else(
+                disabled,
+                |control| control.opacity(0.5).cursor_not_allowed(),
+                |control| {
+                    control
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            toggle(this, cx);
+                        }))
+                },
+            )
             .child(
                 div()
                     .size(px(13.))
+                    .rounded(radius::SM)
                     .flex()
                     .items_center()
                     .justify_center()
@@ -384,8 +650,7 @@ fn control_border() -> Hsla {
 impl Render for ExportModal {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme(window);
-        let selected = self.memo || self.summary || self.transcript;
-        let disabled = self.pending || !selected;
+        let disabled = !self.can_export();
         let section = |title: &'static str| {
             div()
                 .text_sm()
@@ -401,6 +666,7 @@ impl Render for ExportModal {
             .flex_col()
             .gap_4()
             .p_5()
+            .rounded(radius::XL)
             .border_1()
             .border_color(colors.border.opacity(0.8))
             .bg(colors.background)
@@ -487,31 +753,31 @@ impl Render for ExportModal {
                                     .child(self.checkbox(
                                         "export-memo",
                                         crate::i18n::t_resolved("Memo", cx),
-                                        self.memo,
-                                        |this| this.memo = !this.memo,
+                                        self.form.memo,
+                                        Self::toggle_memo,
                                         colors,
                                         cx,
                                     ))
                                     .child(self.checkbox(
                                         "export-summary",
                                         crate::i18n::t_resolved("Summary", cx),
-                                        self.summary,
-                                        |this| this.summary = !this.summary,
+                                        self.form.summary,
+                                        Self::toggle_summary,
                                         colors,
                                         cx,
                                     ))
                                     .child(self.checkbox(
                                         "export-transcript",
                                         crate::i18n::t_resolved("Transcript", cx),
-                                        self.transcript,
-                                        |this| this.transcript = !this.transcript,
+                                        self.form.transcript,
+                                        Self::toggle_transcript,
                                         colors,
                                         cx,
                                     ))
                             }),
                     ),
             )
-            .when(self.failed, |card| {
+            .when(self.failed(), |card| {
                 let error_text = crate::i18n::t_resolved(
                     "Could not export. Check the export location in Settings and try again.",
                     cx,
@@ -530,7 +796,7 @@ impl Render for ExportModal {
             })
             .child({
                 let submit = crate::i18n::t_resolved(
-                    if self.pending {
+                    if self.is_exporting() {
                         "Exporting..."
                     } else {
                         "Export"
@@ -546,6 +812,7 @@ impl Render for ExportModal {
                         .a11y_disabled(disabled)
                         .h(px(40.))
                         .w_full()
+                        .rounded(radius::FULL)
                         .flex()
                         .items_center()
                         .justify_center()
@@ -598,13 +865,13 @@ impl Render for ExportModal {
                         .on_mouse_down(
                             gpui::MouseButton::Left,
                             cx.listener(|this, _, _, cx| {
-                                if !this.pending {
+                                if !this.is_exporting() {
                                     cx.emit(ExportEvent::Close)
                                 }
                             }),
                         )
                         .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
-                            if event.keystroke.key == "escape" && !this.pending {
+                            if event.keystroke.key == "escape" && !this.is_exporting() {
                                 cx.emit(ExportEvent::Close);
                                 cx.stop_propagation();
                             }
@@ -618,9 +885,24 @@ impl Render for ExportModal {
 
 #[cfg(test)]
 mod tests {
-    use std::{sync::Mutex, time::Duration};
+    use std::{cell::RefCell, rc::Rc, sync::Mutex, time::Duration};
 
     use super::*;
+
+    fn snapshot_with(entries: &[(&str, Value)]) -> Snapshot {
+        let rows: Vec<Value> = entries
+            .iter()
+            .map(|(key, value)| {
+                json!({
+                    "id": key,
+                    "value_json": value.to_string(),
+                    "oversized": 0,
+                    "source_rank": 0,
+                })
+            })
+            .collect();
+        settings::decode(&rows).unwrap()
+    }
 
     #[gpui::test]
     fn export_writes_the_chosen_parts_into_the_export_folder_and_remembers_them(
@@ -689,20 +971,44 @@ mod tests {
             panic!("export did not settle");
         };
         settle(cx, &|cx| {
+            window.read_with(cx, |modal, _| modal.is_ready()).unwrap()
+        });
+        window
+            .update(cx, |modal, _, cx| {
+                modal.set_format(Format::Markdown, cx);
+                modal.toggle_memo(cx);
+            })
+            .unwrap();
+        // A later settings::watch snapshot must refresh revisions without clobbering user edits.
+        let base_format = window
+            .read_with(cx, |modal, _| {
+                modal.settings().unwrap()["export_format"].clone()
+            })
+            .unwrap();
+        futures::executor::block_on(
+            settings::save(&runtime, "export_format".into(), base_format, json!("txt"))
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        settle(cx, &|cx| {
             window
-                .read_with(cx, |modal, _| modal.settings.is_some())
+                .read_with(cx, |modal, _| {
+                    modal
+                        .settings()
+                        .is_some_and(|snapshot| snapshot["export_format"].value == json!("txt"))
+                })
                 .unwrap()
         });
         window
             .update(cx, |modal, _, cx| {
-                modal.format = Format::Markdown;
-                modal.memo = true;
                 modal.export(cx);
             })
             .unwrap();
         settle(cx, &|_| revealed.lock().unwrap().is_some());
         let path = revealed.lock().unwrap().clone().unwrap();
         assert_eq!(path.parent(), Some(exports.path()));
+        assert_eq!(path.extension().and_then(|ext| ext.to_str()), Some("md"));
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("## Memo\nMemo line"));
         assert!(text.contains("## Summary\n## Shown summary"));
@@ -745,6 +1051,9 @@ mod tests {
         futures::executor::block_on(ready.receive()).unwrap();
 
         let modal_runtime = runtime.clone();
+        let modal_slot: Rc<RefCell<Option<gpui::Entity<ExportModal>>>> =
+            Rc::new(RefCell::new(None));
+        let capture = modal_slot.clone();
         let window = crate::ui::a11y::TestA11yWindow::open(
             gpui::size(px(480.), px(480.)),
             |cx| cx.set_global(crate::i18n::LocaleState::default()),
@@ -760,8 +1069,23 @@ mod tests {
                         cx,
                     )
                 });
+                *capture.borrow_mut() = Some(modal.clone());
                 crate::i18n::LocalizedRoot::new(modal, cx)
             },
+        );
+        let modal = modal_slot.borrow().clone().unwrap();
+        let mut ready_settled = false;
+        for _ in 0..400 {
+            window.platform.dispatcher.run_until_parked();
+            if window.app.update(|cx| modal.read(cx).is_ready()) {
+                ready_settled = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            ready_settled,
+            "export modal did not finish loading settings"
         );
 
         let assert_controls =
@@ -819,6 +1143,174 @@ mod tests {
         window.press(ko_tree.find(Role::CheckBox, summary.text).id);
         let disabled_tree = window.draw_tree();
         assert_controls(&disabled_tree, "ko", true);
+
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[test]
+    fn export_modal_disables_export_while_loading_preserves_edits_across_late_snapshots_and_locks_controls_while_exporting()
+     {
+        use gpui::Role;
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+
+        let modal_runtime = runtime.clone();
+        let modal_slot: Rc<RefCell<Option<gpui::Entity<ExportModal>>>> =
+            Rc::new(RefCell::new(None));
+        let capture = modal_slot.clone();
+        let window = crate::ui::a11y::TestA11yWindow::open(
+            gpui::size(px(480.), px(480.)),
+            |cx| cx.set_global(crate::i18n::LocaleState::default()),
+            move |window, cx| {
+                let modal = cx.new(|cx| {
+                    ExportModal::new_inner(
+                        modal_runtime,
+                        SessionId("s".into()),
+                        "Sync".into(),
+                        None,
+                        Vec::new(),
+                        gpui::Task::ready(()),
+                        window,
+                        cx,
+                    )
+                });
+                *capture.borrow_mut() = Some(modal.clone());
+                crate::i18n::LocalizedRoot::new(modal, cx)
+            },
+        );
+        let modal = modal_slot.borrow().clone().unwrap();
+
+        let assert_selections = |tree: &crate::ui::a11y::test_tree::Tree,
+                                 selected_format: &str,
+                                 memo: bool,
+                                 summary: bool,
+                                 transcript: bool| {
+            for (_, label) in FORMATS {
+                assert_eq!(
+                    tree.find(Role::RadioButton, label).toggled(),
+                    Some(crate::ui::a11y::toggled(label == selected_format)),
+                    "radio {label:?} toggled state"
+                );
+            }
+            for (label, expected) in [
+                ("Memo", memo),
+                ("Summary", summary),
+                ("Transcript", transcript),
+            ] {
+                assert_eq!(
+                    tree.find(Role::CheckBox, label).toggled(),
+                    Some(crate::ui::a11y::toggled(expected)),
+                    "checkbox {label:?} toggled state"
+                );
+            }
+        };
+
+        // While Loading, Export is disabled and invoking export() is ignored.
+        let loading_tree = window.draw_tree();
+        assert!(loading_tree.find(Role::Button, "Export").disabled());
+        window.press(loading_tree.find(Role::Button, "Export").id);
+        window.app.update(|cx| {
+            modal.update(cx, |modal, cx| modal.export(cx));
+        });
+        let still_loading_tree = window.draw_tree();
+        assert!(still_loading_tree.find(Role::Button, "Export").disabled());
+        assert!(
+            still_loading_tree
+                .try_find(Role::Button, "Exporting...")
+                .is_none()
+        );
+
+        // User edits radio/checkbox while Loading; a late initial snapshot hydrates only untouched
+        // fields and transitions Loading -> Ready without clobbering user choices.
+        window.press(still_loading_tree.find(Role::RadioButton, "Markdown").id);
+        window.press(still_loading_tree.find(Role::CheckBox, "Memo").id);
+        let initial_snapshot = snapshot_with(&[
+            ("export_format", json!("org")),
+            ("export_include_memo", json!(false)),
+            ("export_include_summary", json!(false)),
+            ("export_include_transcript", json!(true)),
+        ]);
+        window.app.update(|cx| {
+            modal.update(cx, |modal, cx| {
+                modal.apply_settings_snapshot(initial_snapshot, cx);
+            });
+        });
+        let ready_tree = window.draw_tree();
+        assert!(!ready_tree.find(Role::Button, "Export").disabled());
+        assert_selections(&ready_tree, "Markdown", true, false, true);
+
+        // Subsequent snapshot in Ready still never overwrites locally edited fields.
+        window.press(ready_tree.find(Role::CheckBox, "Transcript").id);
+        let later_snapshot = snapshot_with(&[
+            ("export_format", json!("txt")),
+            ("export_include_memo", json!(false)),
+            ("export_include_summary", json!(true)),
+            ("export_include_transcript", json!(true)),
+        ]);
+        window.app.update(|cx| {
+            modal.update(cx, |modal, cx| {
+                modal.apply_settings_snapshot(later_snapshot, cx);
+            });
+        });
+        let updated_tree = window.draw_tree();
+        assert!(!updated_tree.find(Role::Button, "Export").disabled());
+        assert_selections(&updated_tree, "Markdown", true, true, false);
+
+        // While Exporting, submit button and every form control render disabled and ignore edits.
+        window.app.update(|cx| {
+            modal.update(cx, |modal, cx| {
+                let ExportModalPhase::Ready {
+                    settings, edited, ..
+                } = std::mem::replace(
+                    &mut modal.phase,
+                    ExportModalPhase::Loading {
+                        edited: EditedFields::default(),
+                    },
+                )
+                else {
+                    panic!("expected Ready phase");
+                };
+                modal.phase = ExportModalPhase::Exporting {
+                    settings,
+                    pending_settings: None,
+                    edited,
+                };
+                cx.notify();
+            });
+        });
+        let exporting_tree = window.draw_tree();
+        assert!(exporting_tree.find(Role::Button, "Exporting...").disabled());
+        for (_, label) in FORMATS {
+            assert!(exporting_tree.find(Role::RadioButton, label).disabled());
+        }
+        for label in ["Memo", "Summary", "Transcript"] {
+            let checkbox = exporting_tree.find(Role::CheckBox, label);
+            assert!(checkbox.disabled());
+            assert_eq!(checkbox.effective_language(), Some("en"));
+        }
+        assert_selections(&exporting_tree, "Markdown", true, true, false);
+        window.press(exporting_tree.find(Role::RadioButton, "Org").id);
+        window.press(exporting_tree.find(Role::CheckBox, "Memo").id);
+        window.press(exporting_tree.find(Role::CheckBox, "Summary").id);
+        window.press(exporting_tree.find(Role::CheckBox, "Transcript").id);
+        let after_press_tree = window.draw_tree();
+        assert!(
+            after_press_tree
+                .find(Role::Button, "Exporting...")
+                .disabled()
+        );
+        for (_, label) in FORMATS {
+            assert!(after_press_tree.find(Role::RadioButton, label).disabled());
+        }
+        for label in ["Memo", "Summary", "Transcript"] {
+            assert!(after_press_tree.find(Role::CheckBox, label).disabled());
+        }
+        assert_selections(&after_press_tree, "Markdown", true, true, false);
 
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }

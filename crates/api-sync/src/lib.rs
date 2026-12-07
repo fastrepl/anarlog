@@ -17,4 +17,4 @@ pub use shared_notes::{
     openapi as shared_notes_openapi, recap_openapi as shared_note_recap_openapi,
     router as shared_notes_router,
 };
-pub use state::{AppState, ReplicaState};
+pub use state::{AppState, LiveSessionDraining, LiveSessionGate, LiveSessionPermit, ReplicaState};

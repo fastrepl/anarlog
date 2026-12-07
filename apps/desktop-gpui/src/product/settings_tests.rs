@@ -55,6 +55,32 @@ fn invalid_synced_value_falls_back_to_legacy_without_reviving_shadowed_local() {
 }
 
 #[test]
+fn synced_rows_override_only_synced_preferences_that_are_not_managed() {
+    let managed = |key: &str| json!({ "id": key, "value_json": null, "source_rank": 2 });
+    let snapshot = decode(&[
+        row("current_llm_provider", json!("local"), 0),
+        row("current_llm_provider", json!("custom"), 1),
+        row("telemetry_consent", json!(false), 0),
+        row("telemetry_consent", json!(true), 1),
+        managed("telemetry_consent"),
+        row("theme", json!("light"), 0),
+        row("theme", json!("dark"), 1),
+        managed("theme"),
+        row("week_start", json!("sunday"), 0),
+        row("week_start", json!("monday"), 1),
+    ])
+    .unwrap();
+    assert_eq!(snapshot["current_llm_provider"].value, "local");
+    assert_eq!(snapshot["current_llm_provider"].source, "Device");
+    assert_eq!(snapshot["telemetry_consent"].value, false);
+    assert_eq!(snapshot["telemetry_consent"].source, "Managed");
+    assert_eq!(snapshot["theme"].value, "light");
+    assert_eq!(snapshot["theme"].source, "Managed");
+    assert_eq!(snapshot["week_start"].value, "monday");
+    assert_eq!(snapshot["week_start"].source, "Synced");
+}
+
+#[test]
 fn normalization_retains_empty_choices_and_rejects_invalid_direct_values() {
     let def = definition("spoken_languages").unwrap();
     assert_eq!(normalize(def, json!([]), true), Some(json!("[]")));
@@ -163,6 +189,21 @@ impl Fixture {
                     .await
                     .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
                 Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+    }
+
+    async fn execute(&self, sql: &'static str) {
+        self.runtime
+            .submit(move |services| async move {
+                services
+                    .executor
+                    .execute(sql.into(), vec![])
+                    .await
+                    .map_err(|error| ServiceError::Failed(error.to_string().into()))
             })
             .unwrap()
             .receive()
@@ -305,6 +346,39 @@ fn workspace_binding_change_blocks_stale_synced_preference_and_correctly_scopes_
 }
 
 #[test]
+fn synced_preferences_from_another_workspace_are_ignored_and_replaced_on_save() {
+    block_on(async {
+        let fixture = Fixture::start().await;
+        fixture
+            .insert(BINDING, json!({"workspace_id": "workspace-a"}), false)
+            .await;
+        fixture
+            .execute(
+                "INSERT INTO synced_preferences (id, workspace_id, value_json)
+                 VALUES ('theme', 'team-b', '\"dark\"')",
+            )
+            .await;
+        let snapshot = fixture.snapshot().await;
+        assert_eq!(snapshot["theme"].source, "Default");
+        assert_eq!(snapshot["theme"].value, "system");
+
+        save(
+            &fixture.runtime,
+            "theme".into(),
+            snapshot["theme"].clone(),
+            json!("light"),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+        let current = fixture.snapshot().await;
+        assert_eq!(current["theme"].value, "light");
+        assert_eq!(current["theme"].source, "Synced");
+    });
+}
+
+#[test]
 fn side_effect_preferences_never_claim_persistence_without_platform_services() {
     block_on(async {
         let fixture = Fixture::start().await;
@@ -326,6 +400,28 @@ fn side_effect_preferences_never_claim_persistence_without_platform_services() {
         }
         assert_eq!(write_gate("theme"), None);
         assert_eq!(fixture.snapshot().await, snapshot);
+    });
+}
+
+#[test]
+fn settings_locked_by_managed_settings_report_a_managed_source() {
+    block_on(async {
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::write(
+            directory.path().join("managed_settings.json"),
+            br#"{"schema_version":1,"settings":{"telemetry_consent":false}}"#,
+        )
+        .unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let fixture = Fixture { directory, runtime };
+        let snapshot = fixture.snapshot().await;
+        assert_eq!(snapshot["telemetry_consent"].value, false);
+        assert_eq!(snapshot["telemetry_consent"].source, "Managed");
+        assert_eq!(snapshot["crash_reporting_consent"].source, "Default");
     });
 }
 

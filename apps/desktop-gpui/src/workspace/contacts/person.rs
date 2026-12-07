@@ -17,7 +17,7 @@ use crate::ui::a11y::Accessible;
 use crate::{
     ui::{
         input::{InputEvent, TextInput},
-        theme::{Theme, theme},
+        theme::{Theme, radius, theme},
     },
     workspace::sidebar::{floating_panel, floating_panel_body},
 };
@@ -456,14 +456,45 @@ impl Contacts {
                 .collect::<Vec<_>>()
         };
         let notes = page.notes.clone().unwrap_or_default();
-        let enrich = (!read_only).then(|| self.enrich(&human, colors, cx).into_any_element());
+        let is_self = !human.id.is_empty() && self.data.is_self(&human.id);
+        let self_badge = is_self.then(|| {
+            let you = crate::i18n::t_resolved("You", cx);
+            div()
+                .id("contact-self-badge")
+                .debug_selector(|| "contact-self-badge".into())
+                .flex_shrink_0()
+                .px_2()
+                .py(px(2.))
+                .rounded(radius::FULL)
+                .bg(colors.secondary)
+                .text_color(colors.secondary_foreground)
+                .text_size(px(11.))
+                .line_height(px(16.))
+                .font_weight(crate::ui::theme::MEDIUM)
+                .child(you.text)
+                .into_any_element()
+        });
+        let actions = (!human.id.is_empty()).then(|| {
+            let self_toggle = self
+                .self_toggle(&human, is_self, colors, cx)
+                .into_any_element();
+            let enrich = (!read_only).then(|| self.enrich(&human, colors, cx).into_any_element());
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(self_toggle)
+                .children(enrich)
+                .into_any_element()
+        });
         let header = self.header(
             human.localized_display_name(cx),
+            self_badge,
             compact,
             read_only,
             human.pinned,
             human.avatar.is_some(),
-            enrich,
+            actions,
             colors,
             cx,
         );
@@ -626,9 +657,10 @@ impl Contacts {
                             .id("add-email")
                             .a11y_button(add_email.text)
                             .a11y_language(add_email.locale)
-                            .ml(px(-8.))
+                            .ml(px(-12.))
                             .h(px(28.))
-                            .px_2()
+                            .px_3()
+                            .rounded(radius::FULL)
                             .flex()
                             .items_center()
                             .w_auto()
@@ -693,9 +725,10 @@ impl Contacts {
                     .map(|o| o.name.clone())
                     .unwrap_or_else(|| "Select company".into()),
             )
-            .ml(px(-8.))
-            .px_2()
+            .ml(px(-12.))
+            .px_3()
             .py_1()
+            .rounded(radius::FULL)
             .flex()
             .items_center()
             .cursor_pointer()
@@ -800,6 +833,7 @@ impl Contacts {
             .w_full()
             .flex()
             .flex_col()
+            .rounded(radius::MD)
             .overflow_hidden()
             .border_1()
             .border_color(colors.border)
@@ -814,6 +848,7 @@ impl Contacts {
                         div()
                             .mr_2()
                             .size(px(20.))
+                            .rounded(radius::FULL)
                             .flex_shrink_0()
                             .flex()
                             .items_center()
@@ -846,6 +881,7 @@ impl Contacts {
                             div()
                                 .mr_2()
                                 .size(px(20.))
+                                .rounded(radius::FULL)
                                 .flex_shrink_0()
                                 .flex()
                                 .items_center()
@@ -901,8 +937,9 @@ impl Contacts {
                                 .child(
                                     div()
                                         .w_full()
-                                        .px_2()
+                                        .px_3()
                                         .py(px(4.))
+                                        .rounded(radius::FULL)
                                         .flex()
                                         .items_center()
                                         .gap_2()
@@ -991,6 +1028,7 @@ impl Contacts {
                 let selected = selected.clone();
                 div()
                     .p_2()
+                    .rounded(radius::LG)
                     .flex()
                     .items_center()
                     .justify_between()
@@ -1026,7 +1064,8 @@ impl Contacts {
                         text_xs(div())
                             .id(SharedString::from(format!("merge-{duplicate_id}")))
                             .h(px(28.))
-                            .px_2()
+                            .px_3()
+                            .rounded(radius::FULL)
                             .flex()
                             .items_center()
                             .font_weight(crate::ui::theme::MEDIUM)
@@ -1201,6 +1240,66 @@ impl Contacts {
         )
     }
 
+    fn self_toggle(
+        &self,
+        human: &Human,
+        is_self: bool,
+        colors: Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let label = crate::i18n::t_resolved(if is_self { "Not me" } else { "This is me" }, cx);
+        let id = human.id.clone();
+        let foreground = colors.foreground;
+        text_xs(div())
+            .id("contact-this-is-me")
+            .debug_selector(|| "contact-this-is-me".into())
+            .a11y_button(label.text)
+            .a11y_language(label.locale)
+            .h(px(28.))
+            .px_3()
+            .rounded(radius::FULL)
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .font_weight(crate::ui::theme::MEDIUM)
+            .border_1()
+            .border_color(colors.border)
+            .cursor_pointer()
+            .when_else(
+                is_self,
+                |button| {
+                    button
+                        .bg(colors.secondary)
+                        .text_color(colors.secondary_foreground)
+                        .hover(move |style| style.bg(colors.accent).text_color(foreground))
+                },
+                |button| {
+                    button
+                        .text_color(colors.muted_foreground)
+                        .hover(move |style| style.bg(colors.accent).text_color(foreground))
+                },
+            )
+            .child(
+                svg()
+                    .path(if is_self {
+                        "product/CheckIcon.svg"
+                    } else {
+                        "product/UserIcon.svg"
+                    })
+                    .size(px(14.))
+                    .flex_shrink_0()
+                    .text_color(if is_self {
+                        colors.secondary_foreground
+                    } else {
+                        colors.muted_foreground
+                    }),
+            )
+            .child(label.text)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.set_self_human((!is_self).then(|| id.clone()), cx);
+            }))
+    }
+
     /// `EnrichContactButton`: disabled with a connect prompt on hover until a CRM is connected.
     fn enrich(&self, human: &Human, colors: Theme, cx: &mut Context<Self>) -> impl IntoElement {
         let loading = self.crm.connected.is_none();
@@ -1225,7 +1324,8 @@ impl Contacts {
                     .a11y_disabled(!enabled)
                     .group("enrich-contact-button")
                     .h(px(28.))
-                    .px_2()
+                    .px_3()
+                    .rounded(radius::FULL)
                     .flex()
                     .items_center()
                     .gap_2()
@@ -1267,6 +1367,7 @@ impl Contacts {
                         .w(px(288.))
                         .px_3()
                         .py(px(10.))
+                        .rounded(radius::LG)
                         .border_1()
                         .border_color(colors.border)
                         .bg(colors.popover)
@@ -1432,8 +1533,9 @@ impl Contacts {
                             .id(SharedString::from(format!("related-{}", note.id)))
                             .a11y_button(label.clone())
                             .w_full()
-                            .px_2()
+                            .px_3()
                             .py_2()
+                            .rounded(radius::FULL)
                             .flex()
                             .items_center()
                             .gap_3()
@@ -1447,6 +1549,7 @@ impl Contacts {
                             .child(
                                 div()
                                     .size(px(6.))
+                                    .rounded(radius::FULL)
                                     .flex_shrink_0()
                                     .bg(colors.muted_foreground),
                             )
@@ -1479,7 +1582,8 @@ impl Contacts {
             .h(px(32.))
             .w(px(208.))
             .max_w(gpui::relative(0.48))
-            .px(px(10.))
+            .px_3()
+            .rounded(radius::FULL)
             .flex()
             .items_center()
             .gap_2()
@@ -1580,6 +1684,7 @@ fn summary(facts: &[SharedString], colors: Theme, cx: &gpui::App) -> impl IntoEl
         .child(
             div()
                 .p_4()
+                .rounded(radius::LG)
                 .border_1()
                 .border_color(colors.border)
                 .bg(colors.muted)
@@ -1608,7 +1713,12 @@ fn summary(facts: &[SharedString], colors: Theme, cx: &gpui::App) -> impl IntoEl
                                         .pl(px(3.5))
                                         .flex()
                                         .items_center()
-                                        .child(div().size(px(5.)).bg(colors.foreground)),
+                                        .child(
+                                            div()
+                                                .size(px(5.))
+                                                .rounded(radius::FULL)
+                                                .bg(colors.foreground),
+                                        ),
                                 )
                                 .child(div().flex_1().min_w_0().child(fact.clone()))
                         })))

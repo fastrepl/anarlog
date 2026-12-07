@@ -17,9 +17,10 @@ Workspace Owners and Admins with SSO permissions configure domain policy in the 
 
 1. Open **Settings → Teams** and select your Enterprise workspace.
 2. Scroll to **Admin → Policies**.
-3. Under **Claim email domain**, enter your company domain (for example, `company.com`) and select **Verify domain**. Claiming a domain captures future account sign-ups and email updates on that domain into the workspace; pre-existing accounts with matching emails are not added retroactively.
-4. Turn on **Require SSO**. This requires a claimed domain on the workspace.
-5. Click **Save policies**.
+3. Under **Claim email domain**, enter your company domain (for example, `company.com`) and select **Verify domain**.
+4. Add the TXT record Anarlog shows (name `_anarlog-challenge.<domain>`) to your domain's DNS, then select **Verify domain** again. Once the domain is verified, future account sign-ups and email updates on that domain join the workspace; pre-existing accounts with matching emails are not added retroactively. Public email providers such as Gmail can't be claimed.
+5. Turn on **Require SSO**. This requires a verified domain on the workspace.
+6. Click **Save policies**.
 
 ### How users sign in with SSO
 

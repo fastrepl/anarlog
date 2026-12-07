@@ -2,7 +2,10 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use owhisper_interface::{
     batch::Response as BatchResponse,
-    stream::{StreamResponse, Word},
+    stream::{
+        PENDING_COMMIT_EXTRA_KEY, PENDING_COMMIT_ID_EXTRA_KEY, PROVISIONAL_PARTIALS_EXTRA_KEY,
+        SEGMENT_INDEX_EXTRA_KEY, StreamResponse, Word,
+    },
 };
 
 use super::channel_state::ChannelState;
@@ -88,6 +91,10 @@ impl CorrectionPromotion {
 
 struct ParsedStreamResponse<'a> {
     is_final: bool,
+    provisional_partials: bool,
+    pending_commit: bool,
+    segment_index: Option<u64>,
+    pending_commit_id: Option<u64>,
     channel: i32,
     words: &'a [Word],
     transcript: &'a str,
@@ -151,6 +158,16 @@ impl TranscriptProcessor {
         let parsed = ParsedStreamResponse::from_response(response)?;
         let raw_words = assemble(parsed.words, parsed.transcript, parsed.channel);
         if raw_words.is_empty() {
+            if !parsed.is_final
+                && !parsed.pending_commit
+                && parsed.provisional_partials
+                && self
+                    .channels
+                    .get_mut(&parsed.channel)
+                    .is_some_and(ChannelState::clear_provisional_partials)
+            {
+                return Some(self.partial_snapshot().into_delta(vec![], vec![]));
+            }
             return None;
         }
 
@@ -184,6 +201,8 @@ impl TranscriptProcessor {
                 word_state,
                 self.finalize_partials,
                 self.stitch_final_words,
+                parsed.segment_index,
+                parsed.pending_commit_id,
             );
 
             let mut replaced_ids = vec![];
@@ -214,6 +233,16 @@ impl TranscriptProcessor {
             }
 
             Some(snapshot.into_delta(new_words, replaced_ids))
+        } else if parsed.pending_commit {
+            let new_words = channel_state.apply_pending_commit(
+                raw_words,
+                parsed.segment_index,
+                parsed.pending_commit_id,
+            );
+            Some(self.partial_snapshot().into_delta(new_words, vec![]))
+        } else if parsed.provisional_partials {
+            channel_state.apply_provisional_partial(raw_words);
+            Some(self.partial_snapshot().into_delta(vec![], vec![]))
         } else {
             let new_words = channel_state
                 .apply_partial(raw_words, self.finalize_partials || self.flush_partials);
@@ -417,12 +446,39 @@ impl<'a> ParsedStreamResponse<'a> {
         };
 
         let alt = channel.alternatives.first()?;
-        if alt.words.is_empty() && alt.transcript.is_empty() {
+        let provisional_partials = metadata
+            .extra
+            .as_ref()
+            .and_then(|extra| extra.get(PROVISIONAL_PARTIALS_EXTRA_KEY))
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        let pending_commit = metadata
+            .extra
+            .as_ref()
+            .and_then(|extra| extra.get(PENDING_COMMIT_EXTRA_KEY))
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        if alt.words.is_empty()
+            && alt.transcript.is_empty()
+            && !(!*is_final && !pending_commit && provisional_partials)
+        {
             return None;
         }
 
         Some(Self {
             is_final: *is_final,
+            provisional_partials,
+            pending_commit,
+            segment_index: metadata
+                .extra
+                .as_ref()
+                .and_then(|extra| extra.get(SEGMENT_INDEX_EXTRA_KEY))
+                .and_then(serde_json::Value::as_u64),
+            pending_commit_id: metadata
+                .extra
+                .as_ref()
+                .and_then(|extra| extra.get(PENDING_COMMIT_ID_EXTRA_KEY))
+                .and_then(serde_json::Value::as_u64),
             channel: channel_index.first().copied().unwrap_or(0),
             words: &alt.words,
             transcript: &alt.transcript,
@@ -680,6 +736,8 @@ mod tests {
             WordState::Final,
             false,
             true,
+            None,
+            None,
         );
 
         let delta = processor.flush();
@@ -744,6 +802,8 @@ mod tests {
             WordState::Final,
             true,
             true,
+            None,
+            None,
         );
         channel.apply_partial(vec![word(" world", 900, 1_300)], true);
 
@@ -772,6 +832,8 @@ mod tests {
             WordState::Final,
             true,
             true,
+            None,
+            None,
         );
         assert_eq!(
             finals
@@ -1060,5 +1122,275 @@ mod tests {
                 .all(|word| word.state == WordState::Final)
         );
         assert!(processor.pending_corrections.is_empty());
+    }
+
+    #[test]
+    fn provisional_partial_without_timed_words_clears_obsolete_preview() {
+        use owhisper_interface::stream::{Alternatives, Channel, Metadata};
+
+        let mut processor = TranscriptProcessor::new().with_partial_finalization(false);
+        let provisional_extra = Some(HashMap::from([(
+            PROVISIONAL_PARTIALS_EXTRA_KEY.to_string(),
+            serde_json::json!(true),
+        )]));
+        let empty_provisional = |transcript: &str| StreamResponse::TranscriptResponse {
+            start: 0.0,
+            duration: 0.0,
+            is_final: false,
+            speech_final: false,
+            from_finalize: false,
+            channel: Channel {
+                alternatives: vec![Alternatives {
+                    transcript: transcript.to_string(),
+                    words: vec![],
+                    confidence: 1.0,
+                    languages: vec![],
+                }],
+            },
+            metadata: Metadata {
+                extra: provisional_extra.clone(),
+                ..Default::default()
+            },
+            channel_index: vec![0, 1],
+        };
+
+        // Without an existing preview, an untimed provisional replacement is a no-op.
+        assert!(processor.process(&empty_provisional("unaligned")).is_none());
+        assert!(processor.channels.is_empty());
+
+        // Emit a pending commit plus a provisional preview after it.
+        let pending_extra = Some(HashMap::from([
+            (
+                PENDING_COMMIT_EXTRA_KEY.to_string(),
+                serde_json::json!(true),
+            ),
+            (SEGMENT_INDEX_EXTRA_KEY.to_string(), serde_json::json!(0)),
+        ]));
+        let pending_delta = processor
+            .process(&stream_response(0, false, pending_extra))
+            .expect("pending commit delta");
+        assert_eq!(pending_delta.partials.len(), 1);
+
+        let preview_delta = processor
+            .process(&stream_response(1, false, provisional_extra.clone()))
+            .expect("provisional preview delta");
+        assert_eq!(preview_delta.partials.len(), 2);
+
+        // An untimed provisional replacement clears the obsolete preview while keeping the pending commit.
+        let cleared = processor
+            .process(&empty_provisional("revised unaligned text"))
+            .expect("obsolete preview should clear");
+        assert!(cleared.new_words.is_empty());
+        assert_eq!(cleared.partials.len(), 1);
+        assert_eq!(cleared.partials[0].text, " word-0");
+
+        // Repeating with nothing left to clear returns None.
+        assert!(processor.process(&empty_provisional("")).is_none());
+
+        // A provisional preview followed by a replacement whose words fall below the watermark also clears.
+        let final_delta = processor
+            .process(&stream_response(2, true, None))
+            .expect("final delta advances watermark");
+        assert!(!final_delta.new_words.is_empty());
+
+        let later_preview = processor
+            .process(&stream_response(5, false, provisional_extra.clone()))
+            .expect("later provisional preview");
+        let preview_texts: Vec<&str> = later_preview
+            .partials
+            .iter()
+            .map(|word| word.text.as_str())
+            .collect();
+        assert_eq!(preview_texts, [" word-5", " word-2"]);
+
+        let stale_replacement = processor
+            .process(&stream_response(1, false, provisional_extra))
+            .expect("stale provisional replacement clears preview");
+        let remaining_texts: Vec<&str> = stale_replacement
+            .partials
+            .iter()
+            .map(|word| word.text.as_str())
+            .collect();
+        assert_eq!(remaining_texts, [" word-2"]);
+    }
+
+    #[test]
+    fn unindexed_final_promotes_earlier_unindexed_pending_commit_and_keeps_later_one() {
+        let mut processor = TranscriptProcessor::new()
+            .with_partial_finalization(false)
+            .with_final_word_stitching(false);
+        let pending_extra = Some(HashMap::from([(
+            PENDING_COMMIT_EXTRA_KEY.to_string(),
+            serde_json::json!(true),
+        )]));
+
+        assert!(
+            processor
+                .process(&stream_response(1, false, pending_extra.clone()))
+                .is_some()
+        );
+        assert!(
+            processor
+                .process(&stream_response(5, false, pending_extra))
+                .is_some()
+        );
+
+        let final_delta = processor
+            .process(&stream_response(3, true, None))
+            .expect("final promotes earlier unindexed pending commit");
+        let emitted: Vec<&str> = final_delta
+            .new_words
+            .iter()
+            .map(|word| word.text.as_str())
+            .collect();
+        assert_eq!(emitted, [" word-1", " word-3"]);
+        let remaining_partials: Vec<&str> = final_delta
+            .partials
+            .iter()
+            .map(|word| word.text.as_str())
+            .collect();
+        assert_eq!(remaining_partials, [" word-5"]);
+
+        let flushed = processor.flush();
+        let flushed_texts: Vec<&str> = flushed
+            .new_words
+            .iter()
+            .map(|word| word.text.as_str())
+            .collect();
+        assert_eq!(flushed_texts, [" word-5"]);
+    }
+
+    #[test]
+    fn unindexed_final_keeps_touching_later_pending_commit_and_replaces_shifted_commit_id() {
+        let mut processor = TranscriptProcessor::new()
+            .with_partial_finalization(false)
+            .with_final_word_stitching(false);
+
+        let word_response =
+            |text: &str,
+             start: f64,
+             end: f64,
+             is_final: bool,
+             extra: Option<HashMap<String, serde_json::Value>>| {
+                StreamResponse::TranscriptResponse {
+                    start,
+                    duration: (end - start).max(0.0),
+                    is_final,
+                    speech_final: is_final,
+                    from_finalize: false,
+                    channel: Channel {
+                        alternatives: vec![Alternatives {
+                            transcript: text.to_string(),
+                            words: vec![Word {
+                                word: text.to_string(),
+                                start,
+                                end,
+                                confidence: 1.0,
+                                speaker: None,
+                                punctuated_word: Some(text.to_string()),
+                                language: None,
+                            }],
+                            confidence: 1.0,
+                            languages: vec![],
+                        }],
+                    },
+                    metadata: Metadata {
+                        request_id: "request".to_string(),
+                        model_info: ModelInfo {
+                            name: "model".to_string(),
+                            version: "1".to_string(),
+                            arch: "test".to_string(),
+                        },
+                        model_uuid: "uuid".to_string(),
+                        extra,
+                    },
+                    channel_index: vec![0, 1],
+                }
+            };
+
+        // Uncorrelated final (0.1-0.8) retains a touching later pending commit (0.8-1.2).
+        let pending_only = Some(HashMap::from([(
+            PENDING_COMMIT_EXTRA_KEY.to_string(),
+            serde_json::json!(true),
+        )]));
+        processor.process(&word_response(
+            "First.",
+            0.1,
+            0.8,
+            false,
+            pending_only.clone(),
+        ));
+        processor.process(&word_response("Second.", 0.8, 1.2, false, pending_only));
+        let delta = processor
+            .process(&word_response("First.", 0.1, 0.8, true, None))
+            .expect("final for First.");
+        assert_eq!(
+            delta
+                .new_words
+                .iter()
+                .map(|w| w.text.as_str())
+                .collect::<Vec<_>>(),
+            ["First."]
+        );
+        assert_eq!(
+            delta
+                .partials
+                .iter()
+                .map(|w| w.text.as_str())
+                .collect::<Vec<_>>(),
+            ["Second."]
+        );
+        let flushed = processor.flush();
+        assert_eq!(
+            flushed
+                .new_words
+                .iter()
+                .map(|w| w.text.as_str())
+                .collect::<Vec<_>>(),
+            ["Second."]
+        );
+
+        // Exact pending_commit_id replaces a shifted unindexed pending commit without duplicating it.
+        let mut shifted = TranscriptProcessor::new()
+            .with_partial_finalization(false)
+            .with_final_word_stitching(false);
+        shifted.process(&word_response(
+            "Hello.",
+            0.5,
+            0.9,
+            false,
+            Some(HashMap::from([
+                (
+                    PENDING_COMMIT_EXTRA_KEY.to_string(),
+                    serde_json::json!(true),
+                ),
+                (
+                    PENDING_COMMIT_ID_EXTRA_KEY.to_string(),
+                    serde_json::json!(7),
+                ),
+            ])),
+        ));
+        let replaced = shifted
+            .process(&word_response(
+                "Hello.",
+                0.1,
+                0.4,
+                true,
+                Some(HashMap::from([(
+                    PENDING_COMMIT_ID_EXTRA_KEY.to_string(),
+                    serde_json::json!(7),
+                )])),
+            ))
+            .expect("shifted final");
+        assert_eq!(
+            replaced
+                .new_words
+                .iter()
+                .map(|w| (w.text.as_str(), w.start_ms, w.end_ms))
+                .collect::<Vec<_>>(),
+            [("Hello.", 100, 400)]
+        );
+        assert!(replaced.partials.is_empty());
+        assert!(shifted.flush().new_words.is_empty());
     }
 }

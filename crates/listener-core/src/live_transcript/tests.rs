@@ -708,6 +708,83 @@ fn checkpointed_engine_ignores_replayed_words_and_keeps_segments_continuous() {
     );
 }
 
+// A reconnect opens a new provider session, which numbers its voices from zero again whoever is
+// speaking, so its speaker 0 is not the voice the user named before the drop.
+#[test]
+fn reconnected_stream_keeps_its_voices_apart_from_the_dropped_streams() {
+    let artem = IdentityAssignment {
+        human_id: "artem".to_string(),
+        scope: anlg_transcript::IdentityScope::ChannelSpeaker {
+            channel: anlg_transcript::ChannelProfile::RemoteParty,
+            speaker_index: 0,
+        },
+    };
+    let mut engine = LiveTranscriptEngine::with_speaker_assignments(
+        "deepgram",
+        &[],
+        Some("self"),
+        vec![artem.clone()],
+        false,
+        0,
+    );
+    let spoken = |text: &str, start: f64, speaker: i32| {
+        let mut words = words_from_text(text, start, 1.0);
+        for word in &mut words {
+            word.speaker = Some(speaker);
+        }
+        transcript_response_at(text, words, true, 1, start, 1.0)
+    };
+    let mut segments = std::collections::HashMap::new();
+    let mut apply = |delta: Option<LiveTranscriptSegmentDelta>| {
+        for id in delta.iter().flat_map(|delta| &delta.removed_ids) {
+            segments.remove(id);
+        }
+        for segment in delta.into_iter().flat_map(|delta| delta.upserts) {
+            segments.insert(segment.id.clone(), segment);
+        }
+    };
+    let segment_delta = |update: Option<LiveTranscriptUpdate>| update?.segment_delta;
+
+    apply(segment_delta(engine.process(&spoken(
+        "thanks for joining everyone",
+        0.0,
+        0,
+    ))));
+    // The dropped listener checkpoints the engine and its replacement re-applies identities.
+    apply(segment_delta(engine.checkpoint()));
+    apply(engine.update_identities(&[], Some("self"), vec![artem], false, 10_000));
+    apply(segment_delta(engine.process(&spoken(
+        "hi I am the new guest",
+        10.0,
+        0,
+    ))));
+    apply(segment_delta(engine.flush()));
+
+    let by_text = |needle: &str| {
+        segments
+            .values()
+            .find(|segment| segment.text.contains(needle))
+            .unwrap_or_else(|| panic!("no segment holds {needle:?}"))
+            .key
+            .clone()
+    };
+    let before = by_text("thanks for joining");
+    let after = by_text("new guest");
+    assert_eq!(
+        before.speaker_index,
+        Some(0),
+        "the first stream keeps its keys"
+    );
+    assert_eq!(before.speaker_human_id.as_deref(), Some("artem"));
+    assert_ne!(after, before, "a new session's speaker 0 is another voice");
+    assert_eq!(after.speaker_human_id, None, "it does not inherit the name");
+    assert_eq!(
+        after.speaker_index,
+        Some(1),
+        "it takes the next index after the dropped stream's voices"
+    );
+}
+
 #[test]
 fn updating_attendance_does_not_merge_remote_voices() {
     let mut engine = LiveTranscriptEngine::new("deepgram", &[], Some("self"));
@@ -1085,4 +1162,1029 @@ fn nari_empty_final_clears_only_its_preview_and_never_persists_unconfirmed_text(
     assert_eq!(update.transcript_delta.partials[0].text, "still pending");
     let flushed = engine.flush();
     assert!(flushed.is_none_or(|update| update.transcript_delta.new_words.is_empty()));
+}
+
+#[test]
+fn elevenlabs_scribe_v3_live_unaligned_partial_does_not_duplicate_finalized_words() {
+    use owhisper_client::{ElevenLabsAdapter, RealtimeSttAdapter};
+    use owhisper_interface::ListenParams;
+
+    let run_frames = |provider: &str, frames: &[&str]| {
+        let adapter = ElevenLabsAdapter::default();
+        let _ = adapter.build_ws_url(
+            "https://api.elevenlabs.io",
+            &ListenParams {
+                model: Some("scribe_v3_live".to_string()),
+                ..Default::default()
+            },
+            1,
+        );
+
+        let mut engine = LiveTranscriptEngine::new(provider, &[], None);
+        let mut finalized = Vec::new();
+        let mut partial_snapshots = Vec::new();
+
+        for frame in frames {
+            for response in adapter.parse_response(frame) {
+                if let Some(update) = engine.process(&response) {
+                    if !update.transcript_delta.partials.is_empty() {
+                        partial_snapshots.push(
+                            update
+                                .transcript_delta
+                                .partials
+                                .iter()
+                                .map(|w| (w.text.clone(), w.start_ms, w.end_ms))
+                                .collect::<Vec<_>>(),
+                        );
+                    }
+                    finalized.extend(update.transcript_delta.new_words);
+                }
+            }
+        }
+        if let Some(update) = engine.flush() {
+            assert!(update.transcript_delta.partials.is_empty());
+            finalized.extend(update.transcript_delta.new_words);
+        }
+
+        (finalized, partial_snapshots)
+    };
+
+    // Unchanged-timing case: unaligned partial words are omitted while aligned preview words
+    // render live and finalize once with diarized speakers.
+    let unchanged_frames = [
+        r#"{"message_type":"session_started","session_id":"s1","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
+        r#"{
+            "message_type": "partial_transcript",
+            "text": "Hello there",
+            "words": [
+                {"text": "Hello", "start": 0.1, "end": 0.4, "type": "word", "speaker_id": "speaker_0"},
+                {"text": " ", "start": null, "end": null, "type": "spacing", "speaker_id": null},
+                {"text": "there", "start": null, "end": null, "type": "word", "speaker_id": null}
+            ]
+        }"#,
+        r#"{"message_type":"committed_transcript","segment_index":0,"text":"Hello there."}"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "segment_index": 0,
+            "text": "Hello there.",
+            "words": [
+                {"text": "Hello", "start": 0.1, "end": 0.4, "type": "word"},
+                {"text": "there.", "start": 0.5, "end": 0.9, "type": "word"}
+            ]
+        }"#,
+        r#"{
+            "message_type": "diarized_transcript",
+            "segment_index": 0,
+            "text": "Hello there.",
+            "language_code": "en",
+            "words": [
+                {"text": "Hello", "start": 0.1, "end": 0.4, "type": "word", "speaker_id": "speaker_0"},
+                {"text": " ", "start": 0.4, "end": 0.5, "type": "spacing", "speaker_id": "speaker_0"},
+                {"text": "there.", "start": 0.5, "end": 0.9, "type": "word", "speaker_id": "speaker_1"}
+            ]
+        }"#,
+    ];
+
+    let (finalized, partial_snapshots) = run_frames("elevenlabs", &unchanged_frames);
+    assert_eq!(
+        partial_snapshots.first().map(Vec::as_slice),
+        Some(&[("Hello".to_string(), 100, 400)][..]),
+    );
+    let texts: Vec<&str> = finalized.iter().map(|w| w.text.as_str()).collect();
+    let speakers: Vec<Option<i32>> = finalized.iter().map(|w| w.speaker_index).collect();
+    assert_eq!(texts, vec!["Hello", " there."]);
+    assert_eq!(texts.concat().trim(), "Hello there.");
+    assert_eq!(speakers, vec![Some(0), Some(1)]);
+
+    // Timestamp-revision case: partial at 0.1-0.4 followed directly by confirmed segment at 0.5-0.9
+    // must keep the partial provisional (both direct and via the anarlog proxy) and emit
+    // only the confirmed word at 0.5-0.9.
+    let revised_forward_frames = [
+        r#"{"message_type":"session_started","session_id":"s2","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
+        r#"{
+            "message_type": "partial_transcript",
+            "text": "Hello.",
+            "words": [
+                {"text": "Hello.", "start": 0.1, "end": 0.4, "type": "word", "speaker_id": "speaker_0"}
+            ]
+        }"#,
+        r#"{
+            "message_type": "diarized_transcript",
+            "segment_index": 0,
+            "text": "Hello.",
+            "language_code": "en",
+            "words": [
+                {"text": "Hello.", "start": 0.5, "end": 0.9, "type": "word", "speaker_id": "speaker_0"}
+            ]
+        }"#,
+    ];
+
+    for provider in ["elevenlabs", "anarlog"] {
+        let (finalized, partial_snapshots) = run_frames(provider, &revised_forward_frames);
+        assert_eq!(
+            partial_snapshots,
+            vec![vec![("Hello.".to_string(), 100, 400)]],
+            "provider={provider}: aligned partial should remain visible as a live preview"
+        );
+        assert_eq!(finalized.len(), 1, "provider={provider}");
+        assert_eq!(finalized[0].text, "Hello.");
+        assert_eq!(finalized[0].start_ms, 500);
+        assert_eq!(finalized[0].end_ms, 900);
+        assert_eq!(finalized[0].speaker_index, Some(0));
+    }
+
+    // Partial-to-partial revision followed by backward final revision: a later partial at 0.5-0.9
+    // replaces the 0.1-0.4 preview without duplicating, and a final moving earlier to 0.1-0.4
+    // clears the stale 0.5-0.9 preview and finalizes only the confirmed span.
+    let revised_snapshot_and_backward_frames = [
+        r#"{"message_type":"session_started","session_id":"s3","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
+        r#"{
+            "message_type": "partial_transcript",
+            "text": "Hello.",
+            "words": [
+                {"text": "Hello.", "start": 0.1, "end": 0.4, "type": "word", "speaker_id": "speaker_0"}
+            ]
+        }"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "segment_index": 0,
+            "text": "Hello.",
+            "words": [
+                {"text": "Hello.", "start": 0.5, "end": 0.9, "type": "word"}
+            ]
+        }"#,
+        r#"{
+            "message_type": "diarized_transcript",
+            "segment_index": 0,
+            "text": "Hello.",
+            "language_code": "en",
+            "words": [
+                {"text": "Hello.", "start": 0.1, "end": 0.4, "type": "word", "speaker_id": "speaker_0"}
+            ]
+        }"#,
+    ];
+
+    for provider in ["elevenlabs", "anarlog"] {
+        let (finalized, partial_snapshots) =
+            run_frames(provider, &revised_snapshot_and_backward_frames);
+        assert_eq!(
+            partial_snapshots,
+            vec![
+                vec![("Hello.".to_string(), 100, 400)],
+                vec![("Hello.".to_string(), 500, 900)],
+            ],
+            "provider={provider}: revised partial should replace live preview without duplicating"
+        );
+        assert_eq!(finalized.len(), 1, "provider={provider}");
+        assert_eq!(finalized[0].text, "Hello.");
+        assert_eq!(finalized[0].start_ms, 100);
+        assert_eq!(finalized[0].end_ms, 400);
+        assert_eq!(finalized[0].speaker_index, Some(0));
+    }
+}
+
+#[test]
+fn elevenlabs_scribe_v3_live_saves_committed_words_at_stop_when_diarization_misses_deadline() {
+    use owhisper_client::{ElevenLabsAdapter, RealtimeSttAdapter};
+    use owhisper_interface::ListenParams;
+
+    let run_until_stop = |provider: &str, frames: &[&str]| {
+        let adapter = ElevenLabsAdapter::default();
+        let _ = adapter.build_ws_url(
+            "https://api.elevenlabs.io",
+            &ListenParams {
+                model: Some("scribe_v3_live".to_string()),
+                ..Default::default()
+            },
+            1,
+        );
+
+        let mut engine = LiveTranscriptEngine::new(provider, &[], None);
+        let mut finalized = Vec::new();
+        for frame in frames {
+            for response in adapter.parse_response(frame) {
+                if let Some(update) = engine.process(&response) {
+                    finalized.extend(update.transcript_delta.new_words);
+                }
+            }
+        }
+        if let Some(update) = engine.flush() {
+            assert!(update.transcript_delta.partials.is_empty());
+            finalized.extend(update.transcript_delta.new_words);
+        }
+        finalized
+    };
+
+    // Case 1: Timestamped commit arrives before stop, followed by a speculative preview,
+    // and the diarized follow-up misses the stop deadline -> committed words persist
+    // without claiming speaker labels while the speculative preview is discarded.
+    let stop_without_diarization_frames = [
+        r#"{"message_type":"session_started","session_id":"s4","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "segment_index": 0,
+            "text": "See you tomorrow.",
+            "words": [
+                {"text": "See", "start": 0.1, "end": 0.3, "type": "word"},
+                {"text": "you", "start": 0.35, "end": 0.55, "type": "word"},
+                {"text": "tomorrow.", "start": 0.6, "end": 0.95, "type": "word"}
+            ]
+        }"#,
+        r#"{
+            "message_type": "partial_transcript",
+            "text": "Wait",
+            "words": [
+                {"text": "Wait", "start": 1.1, "end": 1.3, "type": "word", "speaker_id": "speaker_0"}
+            ]
+        }"#,
+    ];
+
+    for provider in ["elevenlabs", "anarlog"] {
+        let finalized = run_until_stop(provider, &stop_without_diarization_frames);
+        let texts: Vec<&str> = finalized.iter().map(|w| w.text.as_str()).collect();
+        let speakers: Vec<Option<i32>> = finalized.iter().map(|w| w.speaker_index).collect();
+        assert_eq!(
+            texts,
+            vec!["See", " you", " tomorrow."],
+            "provider={provider}"
+        );
+        assert_eq!(speakers, vec![None, None, None], "provider={provider}");
+    }
+
+    // Case 2: Segment 0 commits without a diarized follow-up, then Segment 1 finalizes with
+    // diarization -> Segment 0 is promoted without speakers and Segment 1 keeps its speaker.
+    let skipped_diarization_mid_session_frames = [
+        r#"{"message_type":"session_started","session_id":"s5","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "segment_index": 0,
+            "text": "First line.",
+            "words": [
+                {"text": "First", "start": 0.1, "end": 0.4, "type": "word"},
+                {"text": "line.", "start": 0.45, "end": 0.8, "type": "word"}
+            ]
+        }"#,
+        r#"{
+            "message_type": "diarized_transcript",
+            "segment_index": 1,
+            "text": "Second.",
+            "language_code": "en",
+            "words": [
+                {"text": "Second.", "start": 1.2, "end": 1.6, "type": "word", "speaker_id": "speaker_1"}
+            ]
+        }"#,
+    ];
+
+    for provider in ["elevenlabs", "anarlog"] {
+        let finalized = run_until_stop(provider, &skipped_diarization_mid_session_frames);
+        let texts: Vec<&str> = finalized.iter().map(|w| w.text.as_str()).collect();
+        let speakers: Vec<Option<i32>> = finalized.iter().map(|w| w.speaker_index).collect();
+        assert_eq!(
+            texts,
+            vec!["First", " line.", "Second."],
+            "provider={provider}"
+        );
+        assert_eq!(speakers, vec![None, None, Some(1)], "provider={provider}");
+    }
+
+    // Case 3: Same skipped-diarization sequence with `segment_index` omitted from both frames ->
+    // earlier unindexed commit is promoted instead of silently dropped.
+    let unindexed_skipped_diarization_frames = [
+        r#"{"message_type":"session_started","session_id":"s6","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "text": "First line.",
+            "words": [
+                {"text": "First", "start": 0.1, "end": 0.4, "type": "word"},
+                {"text": "line.", "start": 0.45, "end": 0.8, "type": "word"}
+            ]
+        }"#,
+        r#"{
+            "message_type": "diarized_transcript",
+            "text": "Second.",
+            "language_code": "en",
+            "words": [
+                {"text": "Second.", "start": 1.2, "end": 1.6, "type": "word", "speaker_id": "speaker_1"}
+            ]
+        }"#,
+    ];
+
+    for provider in ["elevenlabs", "anarlog"] {
+        let finalized = run_until_stop(provider, &unindexed_skipped_diarization_frames);
+        let texts: Vec<&str> = finalized.iter().map(|w| w.text.as_str()).collect();
+        let speakers: Vec<Option<i32>> = finalized.iter().map(|w| w.speaker_index).collect();
+        assert_eq!(
+            texts,
+            vec!["First", " line.", "Second."],
+            "provider={provider}"
+        );
+        assert_eq!(speakers, vec![None, None, Some(1)], "provider={provider}");
+    }
+
+    // Case 4: Provider-indexed commit followed by a backward-revised diarized follow-up with the
+    // matching `segment_index` replaces the first commit without duplicating it, while a genuinely
+    // distinct later pending commit still survives through stop.
+    let indexed_backward_revision_with_later_commit_frames = [
+        r#"{"message_type":"session_started","session_id":"s7","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "segment_index": 0,
+            "text": "Hello.",
+            "words": [
+                {"text": "Hello.", "start": 0.5, "end": 0.9, "type": "word"}
+            ]
+        }"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "segment_index": 1,
+            "text": "Later.",
+            "words": [
+                {"text": "Later.", "start": 1.5, "end": 1.9, "type": "word"}
+            ]
+        }"#,
+        r#"{
+            "message_type": "diarized_transcript",
+            "segment_index": 0,
+            "text": "Hello.",
+            "language_code": "en",
+            "words": [
+                {"text": "Hello.", "start": 0.1, "end": 0.4, "type": "word", "speaker_id": "speaker_0"}
+            ]
+        }"#,
+    ];
+
+    for provider in ["elevenlabs", "anarlog"] {
+        let finalized = run_until_stop(
+            provider,
+            &indexed_backward_revision_with_later_commit_frames,
+        );
+        let summary: Vec<(&str, i64, i64, Option<i32>)> = finalized
+            .iter()
+            .map(|w| (w.text.as_str(), w.start_ms, w.end_ms, w.speaker_index))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![("Hello.", 100, 400, Some(0)), ("Later.", 1500, 1900, None)],
+            "provider={provider}"
+        );
+    }
+
+    // Case 5: Repeated text ("Yes.") across two pending commits matches the overlapping second
+    // utterance instead of replacing the first.
+    let repeated_text_frames = [
+        r#"{"message_type":"session_started","session_id":"s8","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "segment_index": 0,
+            "text": "Yes.",
+            "words": [{"text": "Yes.", "start": 0.1, "end": 0.3, "type": "word"}]
+        }"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "segment_index": 1,
+            "text": "Yes.",
+            "words": [{"text": "Yes.", "start": 0.9, "end": 1.1, "type": "word"}]
+        }"#,
+        r#"{
+            "message_type": "diarized_transcript",
+            "text": "Yes.",
+            "language_code": "en",
+            "words": [{"text": "Yes.", "start": 0.9, "end": 1.1, "type": "word", "speaker_id": "speaker_1"}]
+        }"#,
+    ];
+    for provider in ["elevenlabs", "anarlog"] {
+        let finalized = run_until_stop(provider, &repeated_text_frames);
+        let summary: Vec<(&str, i64, i64, Option<i32>)> = finalized
+            .iter()
+            .map(|w| (w.text.as_str(), w.start_ms, w.end_ms, w.speaker_index))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![("Yes.", 100, 300, None), ("Yes.", 900, 1100, Some(1))],
+            "provider={provider}"
+        );
+    }
+
+    // Case 6: Unindexed diarized-only segment 0 followed by unindexed commit + indexed final
+    // for segment 1 must not invent a colliding index or duplicate segment 1.
+    let unindexed_then_indexed_frames = [
+        r#"{"message_type":"session_started","session_id":"s9","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
+        r#"{
+            "message_type": "diarized_transcript",
+            "text": "Zero.",
+            "language_code": "en",
+            "words": [{"text": "Zero.", "start": 0.1, "end": 0.3, "type": "word", "speaker_id": "speaker_0"}]
+        }"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "text": "One.",
+            "words": [{"text": "One.", "start": 1.0, "end": 1.4, "type": "word"}]
+        }"#,
+        r#"{
+            "message_type": "diarized_transcript",
+            "segment_index": 1,
+            "text": "One.",
+            "language_code": "en",
+            "words": [{"text": "One.", "start": 1.0, "end": 1.4, "type": "word", "speaker_id": "speaker_1"}]
+        }"#,
+    ];
+    for provider in ["elevenlabs", "anarlog"] {
+        let finalized = run_until_stop(provider, &unindexed_then_indexed_frames);
+        let summary: Vec<(&str, i64, i64, Option<i32>)> = finalized
+            .iter()
+            .map(|w| (w.text.as_str(), w.start_ms, w.end_ms, w.speaker_index))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![("Zero.", 100, 300, Some(0)), ("One.", 1000, 1400, Some(1))],
+            "provider={provider}"
+        );
+    }
+
+    // Case 7: Touching boundary timestamp (0.1-0.8 then 0.8-1.2) does not count as overlap, so
+    // the earlier indexed commit is promoted instead of discarded.
+    let boundary_touching_frames = [
+        r#"{"message_type":"session_started","session_id":"s10","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "segment_index": 0,
+            "text": "First.",
+            "words": [{"text": "First.", "start": 0.1, "end": 0.8, "type": "word"}]
+        }"#,
+        r#"{
+            "message_type": "diarized_transcript",
+            "text": "Second.",
+            "language_code": "en",
+            "words": [{"text": "Second.", "start": 0.8, "end": 1.2, "type": "word", "speaker_id": "speaker_1"}]
+        }"#,
+    ];
+    for provider in ["elevenlabs", "anarlog"] {
+        let finalized = run_until_stop(provider, &boundary_touching_frames);
+        let summary: Vec<(&str, i64, i64, Option<i32>)> = finalized
+            .iter()
+            .map(|w| (w.text.as_str(), w.start_ms, w.end_ms, w.speaker_index))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![("First.", 100, 800, None), ("Second.", 800, 1200, Some(1))],
+            "provider={provider}"
+        );
+    }
+
+    // Case 8: Delayed earlier unindexed diarized final without a matching pending commit leaves
+    // a later pending commit intact until stop.
+    let delayed_earlier_final_frames = [
+        r#"{"message_type":"session_started","session_id":"s11","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "segment_index": 1,
+            "text": "Next topic.",
+            "words": [
+                {"text": "Next", "start": 1.5, "end": 1.7, "type": "word"},
+                {"text": "topic.", "start": 1.75, "end": 1.9, "type": "word"}
+            ]
+        }"#,
+        r#"{
+            "message_type": "diarized_transcript",
+            "text": "Moving on.",
+            "language_code": "en",
+            "words": [
+                {"text": "Moving", "start": 0.1, "end": 0.25, "type": "word", "speaker_id": "speaker_0"},
+                {"text": "on.", "start": 0.28, "end": 0.4, "type": "word", "speaker_id": "speaker_0"}
+            ]
+        }"#,
+    ];
+    for provider in ["elevenlabs", "anarlog"] {
+        let finalized = run_until_stop(provider, &delayed_earlier_final_frames);
+        let texts: Vec<&str> = finalized.iter().map(|w| w.text.as_str()).collect();
+        let speakers: Vec<Option<i32>> = finalized.iter().map(|w| w.speaker_index).collect();
+        assert_eq!(
+            texts,
+            vec!["Moving", " on.", "Next", " topic."],
+            "provider={provider}"
+        );
+        assert_eq!(
+            speakers,
+            vec![Some(0), Some(0), None, None],
+            "provider={provider}"
+        );
+    }
+
+    // Case 9: Delayed earlier diarized final repeating a later pending utterance across disjoint
+    // spans (both indexed without a matching pending index and unindexed) must not discard the
+    // later pending utterance before stop.
+    let delayed_repeated_phrase_indexed_frames = [
+        r#"{"message_type":"session_started","session_id":"s12","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "text": "Yes.",
+            "words": [{"text": "Yes.", "start": 1.5, "end": 1.9, "type": "word"}]
+        }"#,
+        r#"{
+            "message_type": "diarized_transcript",
+            "segment_index": 0,
+            "text": "Yes.",
+            "language_code": "en",
+            "words": [{"text": "Yes.", "start": 0.1, "end": 0.4, "type": "word", "speaker_id": "speaker_0"}]
+        }"#,
+    ];
+    let delayed_repeated_phrase_unindexed_frames = [
+        r#"{"message_type":"session_started","session_id":"s13","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "text": "Yes.",
+            "words": [{"text": "Yes.", "start": 1.5, "end": 1.9, "type": "word"}]
+        }"#,
+        r#"{
+            "message_type": "diarized_transcript",
+            "text": "Yes.",
+            "language_code": "en",
+            "words": [{"text": "Yes.", "start": 0.1, "end": 0.4, "type": "word", "speaker_id": "speaker_0"}]
+        }"#,
+    ];
+    for (label, frames) in [
+        ("indexed", &delayed_repeated_phrase_indexed_frames[..]),
+        ("unindexed", &delayed_repeated_phrase_unindexed_frames[..]),
+    ] {
+        for provider in ["elevenlabs", "anarlog"] {
+            let finalized = run_until_stop(provider, frames);
+            let summary: Vec<(&str, i64, i64, Option<i32>)> = finalized
+                .iter()
+                .map(|w| (w.text.as_str(), w.start_ms, w.end_ms, w.speaker_index))
+                .collect();
+            assert_eq!(
+                summary,
+                vec![("Yes.", 100, 400, Some(0)), ("Yes.", 1500, 1900, None)],
+                "case={label} provider={provider}"
+            );
+        }
+    }
+
+    // Case 10: Touching boundary (First 100-800ms + Second 800-1200ms) retains Second when
+    // First's diarized final arrives and preserves Second on stop.
+    let touching_later_pending_frames = [
+        r#"{"message_type":"session_started","session_id":"s14","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "text": "First.",
+            "words": [{"text": "First.", "start": 0.1, "end": 0.8, "type": "word"}]
+        }"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "text": "Second.",
+            "words": [{"text": "Second.", "start": 0.8, "end": 1.2, "type": "word"}]
+        }"#,
+        r#"{
+            "message_type": "diarized_transcript",
+            "text": "First.",
+            "language_code": "en",
+            "words": [{"text": "First.", "start": 0.1, "end": 0.8, "type": "word", "speaker_id": "speaker_0"}]
+        }"#,
+    ];
+    for provider in ["elevenlabs", "anarlog"] {
+        let finalized = run_until_stop(provider, &touching_later_pending_frames);
+        let summary: Vec<(&str, i64, i64, Option<i32>)> = finalized
+            .iter()
+            .map(|w| (w.text.as_str(), w.start_ms, w.end_ms, w.speaker_index))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![("First.", 100, 800, Some(0)), ("Second.", 800, 1200, None)],
+            "provider={provider}"
+        );
+    }
+
+    // Case 11: Backward-retimed indexed final shifting before an older unindexed pending commit
+    // keeps the older commit pending (rather than promoting it ahead of the watermark) so its
+    // delayed diarized final replaces it once with its speaker label.
+    let backward_retimed_before_older_unindexed_frames = [
+        r#"{"message_type":"session_started","session_id":"s15","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "text": "First.",
+            "words": [{"text": "First.", "start": 0.3, "end": 0.45, "type": "word"}]
+        }"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "segment_index": 1,
+            "text": "Second.",
+            "words": [{"text": "Second.", "start": 0.5, "end": 0.9, "type": "word"}]
+        }"#,
+        r#"{
+            "message_type": "diarized_transcript",
+            "segment_index": 1,
+            "text": "Second.",
+            "language_code": "en",
+            "words": [{"text": "Second.", "start": 0.1, "end": 0.2, "type": "word", "speaker_id": "speaker_1"}]
+        }"#,
+        r#"{
+            "message_type": "diarized_transcript",
+            "text": "First.",
+            "language_code": "en",
+            "words": [{"text": "First.", "start": 0.3, "end": 0.45, "type": "word", "speaker_id": "speaker_0"}]
+        }"#,
+    ];
+    for provider in ["elevenlabs", "anarlog"] {
+        let finalized = run_until_stop(provider, &backward_retimed_before_older_unindexed_frames);
+        let summary: Vec<(&str, i64, i64, Option<i32>)> = finalized
+            .iter()
+            .map(|w| (w.text.as_str(), w.start_ms, w.end_ms, w.speaker_index))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                ("Second.", 100, 200, Some(1)),
+                ("First.", 300, 450, Some(0))
+            ],
+            "provider={provider}"
+        );
+    }
+
+    // Case 12: A matched final whose retimed span overlaps a distinct unindexed pending commit
+    // keeps the distinct commit whole (so its delayed final can still replace it, or stop flushes
+    // it intact) instead of dropping or splitting it.
+    let matched_final_overlapping_distinct_unindexed_frames = [
+        r#"{"message_type":"session_started","session_id":"s16","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "text": "Other two.",
+            "words": [
+                {"text": "Other", "start": 0.3, "end": 0.5, "type": "word"},
+                {"text": "two.", "start": 0.75, "end": 0.9, "type": "word"}
+            ]
+        }"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "segment_index": 1,
+            "text": "Matched.",
+            "words": [{"text": "Matched.", "start": 1.0, "end": 1.2, "type": "word"}]
+        }"#,
+        r#"{
+            "message_type": "diarized_transcript",
+            "segment_index": 1,
+            "text": "Matched.",
+            "language_code": "en",
+            "words": [{"text": "Matched.", "start": 0.4, "end": 0.6, "type": "word", "speaker_id": "speaker_1"}]
+        }"#,
+    ];
+    for provider in ["elevenlabs", "anarlog"] {
+        let finalized = run_until_stop(
+            provider,
+            &matched_final_overlapping_distinct_unindexed_frames,
+        );
+        let mut summary: Vec<(&str, i64, i64, Option<i32>)> = finalized
+            .iter()
+            .map(|w| (w.text.as_str(), w.start_ms, w.end_ms, w.speaker_index))
+            .collect();
+        summary.sort_by_key(|&(_, start_ms, end_ms, _)| (start_ms, end_ms));
+        assert_eq!(
+            summary,
+            vec![
+                ("Other", 300, 500, None),
+                ("Matched.", 400, 600, Some(1)),
+                (" two.", 750, 900, None),
+            ],
+            "provider={provider}"
+        );
+    }
+
+    // Case 13: An earlier indexed pending commit extending past a backward-retimed later final
+    // stays whole (without advancing the watermark past `final_end`), so both new speech and the
+    // earlier commit's delayed final (even with words retimed across the watermark) emit once.
+    let overlapping_earlier_indexed_delayed_final_frames = [
+        r#"{"message_type":"session_started","session_id":"s17","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "segment_index": 0,
+            "text": "Early middle late.",
+            "words": [
+                {"text": "Early", "start": 0.3, "end": 0.5, "type": "word"},
+                {"text": "middle", "start": 0.55, "end": 0.7, "type": "word"},
+                {"text": "late.", "start": 0.72, "end": 0.8, "type": "word"}
+            ]
+        }"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "segment_index": 1,
+            "text": "Retimed.",
+            "words": [{"text": "Retimed.", "start": 0.9, "end": 1.1, "type": "word"}]
+        }"#,
+        r#"{
+            "message_type": "diarized_transcript",
+            "segment_index": 1,
+            "text": "Retimed.",
+            "language_code": "en",
+            "words": [{"text": "Retimed.", "start": 0.1, "end": 0.55, "type": "word", "speaker_id": "speaker_1"}]
+        }"#,
+        r#"{
+            "message_type": "diarized_transcript",
+            "segment_index": 0,
+            "text": "Early middle late.",
+            "language_code": "en",
+            "words": [
+                {"text": "Early", "start": 0.3, "end": 0.57, "type": "word", "speaker_id": "speaker_0"},
+                {"text": "middle", "start": 0.45, "end": 0.54, "type": "word", "speaker_id": "speaker_0"},
+                {"text": "late.", "start": 0.72, "end": 0.8, "type": "word", "speaker_id": "speaker_0"}
+            ]
+        }"#,
+        r#"{
+            "message_type": "diarized_transcript",
+            "segment_index": 2,
+            "text": "Fresh.",
+            "language_code": "en",
+            "words": [{"text": "Fresh.", "start": 0.85, "end": 0.95, "type": "word", "speaker_id": "speaker_2"}]
+        }"#,
+    ];
+    for provider in ["elevenlabs", "anarlog"] {
+        let finalized = run_until_stop(provider, &overlapping_earlier_indexed_delayed_final_frames);
+        let mut summary: Vec<(&str, i64, i64, Option<i32>)> = finalized
+            .iter()
+            .map(|w| (w.text.as_str(), w.start_ms, w.end_ms, w.speaker_index))
+            .collect();
+        summary.sort_by_key(|&(_, start_ms, end_ms, _)| (start_ms, end_ms));
+        assert_eq!(
+            summary,
+            vec![
+                ("Retimed.", 100, 550, Some(1)),
+                ("Early", 300, 570, Some(0)),
+                (" middle", 450, 540, Some(0)),
+                (" late.", 720, 800, Some(0)),
+                ("Fresh.", 850, 950, Some(2)),
+            ],
+            "provider={provider}"
+        );
+    }
+
+    // Case 14: An unindexed diarized-only frame overlapping an earlier indexed commit that
+    // survived a different indexed final must not claim or erase that earlier commit.
+    let unindexed_diarized_does_not_erase_survived_indexed_frames = [
+        r#"{"message_type":"session_started","session_id":"s18","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "segment_index": 0,
+            "text": "Early late.",
+            "words": [
+                {"text": "Early", "start": 0.3, "end": 0.5, "type": "word"},
+                {"text": "late.", "start": 0.6, "end": 0.8, "type": "word"}
+            ]
+        }"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "segment_index": 1,
+            "text": "Retimed.",
+            "words": [{"text": "Retimed.", "start": 0.9, "end": 1.1, "type": "word"}]
+        }"#,
+        r#"{
+            "message_type": "diarized_transcript",
+            "segment_index": 1,
+            "text": "Retimed.",
+            "language_code": "en",
+            "words": [{"text": "Retimed.", "start": 0.1, "end": 0.4, "type": "word", "speaker_id": "speaker_1"}]
+        }"#,
+        r#"{
+            "message_type": "diarized_transcript",
+            "text": "Fresh.",
+            "language_code": "en",
+            "words": [{"text": "Fresh.", "start": 0.45, "end": 0.85, "type": "word", "speaker_id": "speaker_2"}]
+        }"#,
+    ];
+    for provider in ["elevenlabs", "anarlog"] {
+        let finalized = run_until_stop(
+            provider,
+            &unindexed_diarized_does_not_erase_survived_indexed_frames,
+        );
+        let mut summary: Vec<(&str, i64, i64, Option<i32>)> = finalized
+            .iter()
+            .map(|w| (w.text.as_str(), w.start_ms, w.end_ms, w.speaker_index))
+            .collect();
+        summary.sort_by_key(|&(_, start_ms, end_ms, _)| (start_ms, end_ms));
+        assert_eq!(
+            summary,
+            vec![
+                ("Retimed.", 100, 400, Some(1)),
+                ("Early", 300, 500, None),
+                ("Fresh.", 450, 850, Some(2)),
+                (" late.", 600, 800, None),
+            ],
+            "provider={provider}"
+        );
+    }
+
+    // Case 15: An unmatched unindexed final spanning across two unindexed pending commits
+    // resolves overlap at word granularity, preserving uncovered words on both sides through stop,
+    // and a delayed diarized follow-up for the trimmed commit labels only its unresolved suffix.
+    let unmatched_unindexed_overlapping_two_commits_frames = [
+        r#"{"message_type":"session_started","session_id":"s19","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "text": "Before overlap.",
+            "words": [
+                {"text": "Before", "start": 0.1, "end": 0.35, "type": "word"},
+                {"text": "overlap.", "start": 0.5, "end": 0.8, "type": "word"}
+            ]
+        }"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "text": "Mid after.",
+            "words": [
+                {"text": "Mid", "start": 0.8, "end": 0.95, "type": "word"},
+                {"text": "after.", "start": 1.1, "end": 1.2, "type": "word"}
+            ]
+        }"#,
+        r#"{
+            "message_type": "diarized_transcript",
+            "text": "Spoken.",
+            "language_code": "en",
+            "words": [{"text": "Spoken.", "start": 0.45, "end": 1.0, "type": "word", "speaker_id": "speaker_1"}]
+        }"#,
+    ];
+    let unmatched_unindexed_with_late_diarized_followup_frames = [
+        unmatched_unindexed_overlapping_two_commits_frames[0],
+        unmatched_unindexed_overlapping_two_commits_frames[1],
+        unmatched_unindexed_overlapping_two_commits_frames[2],
+        unmatched_unindexed_overlapping_two_commits_frames[3],
+        r#"{
+            "message_type": "diarized_transcript",
+            "text": "Mid after.",
+            "language_code": "en",
+            "words": [
+                {"text": "Mid", "start": 0.8, "end": 0.95, "type": "word", "speaker_id": "speaker_2"},
+                {"text": "after.", "start": 1.1, "end": 1.2, "type": "word", "speaker_id": "speaker_2"}
+            ]
+        }"#,
+    ];
+    for provider in ["elevenlabs", "anarlog"] {
+        let finalized = run_until_stop(
+            provider,
+            &unmatched_unindexed_overlapping_two_commits_frames,
+        );
+        let summary: Vec<(&str, i64, i64, Option<i32>)> = finalized
+            .iter()
+            .map(|w| (w.text.as_str(), w.start_ms, w.end_ms, w.speaker_index))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                ("Before", 100, 350, None),
+                ("Spoken.", 450, 1000, Some(1)),
+                (" after.", 1100, 1200, None),
+            ],
+            "stop-only provider={provider}"
+        );
+
+        let finalized_with_followup = run_until_stop(
+            provider,
+            &unmatched_unindexed_with_late_diarized_followup_frames,
+        );
+        let followup_summary: Vec<(&str, i64, i64, Option<i32>)> = finalized_with_followup
+            .iter()
+            .map(|w| (w.text.as_str(), w.start_ms, w.end_ms, w.speaker_index))
+            .collect();
+        assert_eq!(
+            followup_summary,
+            vec![
+                ("Before", 100, 350, None),
+                ("Spoken.", 450, 1000, Some(1)),
+                (" after.", 1100, 1200, Some(2)),
+            ],
+            "late-followup provider={provider}"
+        );
+    }
+
+    // Case 16: Mixed-index single candidate with identical timestamps replaces a completely
+    // corrected word ("Four." -> "Ford.") in both directions without duplicating the stale word.
+    let mixed_index_commit_indexed_frames = [
+        r#"{"message_type":"session_started","session_id":"s20","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "segment_index": 0,
+            "text": "Four.",
+            "words": [{"text": "Four.", "start": 0.3, "end": 0.6, "type": "word"}]
+        }"#,
+        r#"{
+            "message_type": "diarized_transcript",
+            "text": "Ford.",
+            "language_code": "en",
+            "words": [{"text": "Ford.", "start": 0.3, "end": 0.6, "type": "word", "speaker_id": "speaker_0"}]
+        }"#,
+    ];
+    let mixed_index_final_indexed_frames = [
+        r#"{"message_type":"session_started","session_id":"s21","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "text": "Four.",
+            "words": [{"text": "Four.", "start": 0.3, "end": 0.6, "type": "word"}]
+        }"#,
+        r#"{
+            "message_type": "diarized_transcript",
+            "segment_index": 0,
+            "text": "Ford.",
+            "language_code": "en",
+            "words": [{"text": "Ford.", "start": 0.3, "end": 0.6, "type": "word", "speaker_id": "speaker_0"}]
+        }"#,
+    ];
+    for (label, frames) in [
+        ("commit_indexed", &mixed_index_commit_indexed_frames[..]),
+        ("final_indexed", &mixed_index_final_indexed_frames[..]),
+    ] {
+        for provider in ["elevenlabs", "anarlog"] {
+            let finalized = run_until_stop(provider, frames);
+            let summary: Vec<(&str, i64, i64, Option<i32>)> = finalized
+                .iter()
+                .map(|w| (w.text.as_str(), w.start_ms, w.end_ms, w.speaker_index))
+                .collect();
+            assert_eq!(
+                summary,
+                vec![("Ford.", 300, 600, Some(0))],
+                "case={label} provider={provider}"
+            );
+        }
+    }
+
+    // Case 17: A unique shared-word match replaces its commit even when its revised end slightly
+    // overlaps an unrelated neighboring commit with no shared words.
+    let shared_word_with_unrelated_neighbor_overlap_frames = [
+        r#"{"message_type":"session_started","session_id":"s22","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "segment_index": 0,
+            "text": "Call Four",
+            "words": [
+                {"text": "Call", "start": 0.3, "end": 0.45, "type": "word"},
+                {"text": "Four", "start": 0.46, "end": 0.6, "type": "word"}
+            ]
+        }"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "segment_index": 1,
+            "text": "Tomorrow",
+            "words": [{"text": "Tomorrow", "start": 0.6, "end": 0.85, "type": "word"}]
+        }"#,
+        r#"{
+            "message_type": "diarized_transcript",
+            "text": "Call Ford",
+            "language_code": "en",
+            "words": [
+                {"text": "Call", "start": 0.3, "end": 0.46, "type": "word", "speaker_id": "speaker_0"},
+                {"text": "Ford", "start": 0.47, "end": 0.62, "type": "word", "speaker_id": "speaker_0"}
+            ]
+        }"#,
+    ];
+    for provider in ["elevenlabs", "anarlog"] {
+        let finalized = run_until_stop(
+            provider,
+            &shared_word_with_unrelated_neighbor_overlap_frames,
+        );
+        let summary: Vec<(&str, i64, i64, Option<i32>)> = finalized
+            .iter()
+            .map(|w| (w.text.as_str(), w.start_ms, w.end_ms, w.speaker_index))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                ("Call", 300, 460, Some(0)),
+                (" Ford", 470, 620, Some(0)),
+                ("Tomorrow", 600, 850, None),
+            ],
+            "provider={provider}"
+        );
+    }
+
+    // Case 18: A different-text mixed-index final with a nonidentical span must not whole-commit
+    // replace an indexed commit and erase uncovered leading speech ("Wait" at 300-400 ms).
+    let nonidentical_different_text_mixed_index_frames = [
+        r#"{"message_type":"session_started","session_id":"s23","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "segment_index": 0,
+            "text": "Wait please",
+            "words": [
+                {"text": "Wait", "start": 0.3, "end": 0.4, "type": "word"},
+                {"text": "please", "start": 0.5, "end": 1.0, "type": "word"}
+            ]
+        }"#,
+        r#"{
+            "message_type": "diarized_transcript",
+            "text": "Different.",
+            "language_code": "en",
+            "words": [{"text": "Different.", "start": 0.42, "end": 1.0, "type": "word", "speaker_id": "speaker_1"}]
+        }"#,
+    ];
+    for provider in ["elevenlabs", "anarlog"] {
+        let finalized = run_until_stop(provider, &nonidentical_different_text_mixed_index_frames);
+        let mut summary: Vec<(&str, i64, i64, Option<i32>)> = finalized
+            .iter()
+            .map(|w| (w.text.as_str(), w.start_ms, w.end_ms, w.speaker_index))
+            .collect();
+        summary.sort_by_key(|&(_, start_ms, end_ms, _)| (start_ms, end_ms));
+        assert_eq!(
+            summary,
+            vec![
+                ("Wait", 300, 400, None),
+                ("Different.", 420, 1000, Some(1)),
+                (" please", 500, 1000, None),
+            ],
+            "provider={provider}"
+        );
+    }
 }

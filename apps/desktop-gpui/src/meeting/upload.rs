@@ -22,7 +22,7 @@ use futures::{
 };
 use gpui::{
     App, AppContext, Bounds, Context, Entity, EventEmitter, ExternalPaths, Global, IntoElement,
-    SharedString, Window, canvas, div, fill, point, prelude::*, px, rgba, size, svg,
+    SharedString, Window, canvas, div, point, prelude::*, px, rgba, size, svg,
 };
 use owhisper_interface::batch::Response;
 use serde_json::{Value, json};
@@ -34,9 +34,11 @@ use super::retention::{Activities, session_directory};
 use super::{MeetingServices, store::statement};
 use crate::application::toasts;
 use crate::platform::dialogs::{DialogAdapter, FileFilter, NativePicker, Picker};
-use crate::ui::theme::{MEDIUM, Theme};
+use crate::ui::theme::{MEDIUM, Theme, radius};
 
-pub const AUDIO_EXTENSIONS: [&str; 8] = ["wav", "mp3", "ogg", "mp4", "m4a", "flac", "webm", "aac"];
+pub const AUDIO_EXTENSIONS: [&str; 9] = [
+    "wav", "mp3", "ogg", "opus", "mp4", "m4a", "flac", "webm", "aac",
+];
 const TRANSCRIPT_EXTENSIONS: [&str; 2] = ["vtt", "srt"];
 const EMPTY_TRANSCRIPT: &str = "No speech was detected in the audio.";
 const INCOMPLETE_TRANSCRIPT: &str = "The new transcription returned much less text. Your saved transcript and recording were kept. Try transcribing again.";
@@ -232,13 +234,21 @@ pub async fn import_audio(
     let id = session.0.to_string();
     let target = directory.clone();
     let path = tokio::task::spawn_blocking(move || {
-        anlg_fs_sync_core::audio::import_to_session(
+        let imported = anlg_fs_sync_core::audio::import_to_session(
             &ImportProgress(progress),
             &id,
             &target,
             &source,
         )
-        .map_err(failure)
+        .map_err(failure)?;
+        // A newly imported recording is governed by current retention, not a leftover
+        // zero-retention live-capture marker from an earlier interrupted recording.
+        match std::fs::remove_file(target.join(".delete-audio-on-stop")) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(failure(error)),
+        }
+        Ok(imported)
     })
     .await
     .map_err(failure)??;
@@ -522,12 +532,29 @@ pub(crate) async fn finish_session_audio_unlink(
         .await
 }
 
+async fn read_source_metadata(
+    source: PathBuf,
+) -> Option<anlg_fs_sync_core::audio::AudioSourceMetadata> {
+    tokio::task::spawn_blocking(move || anlg_fs_sync_core::audio::source_metadata(&source).ok())
+        .await
+        .ok()
+        .flatten()
+}
+
 /// Shipping's `applyEstimatedAudioNoteDate` (picked files: created or modified time less the
 /// duration) and `applyDroppedAudioNoteDate` (dropped files: modified time). Notes linked to a
 /// calendar event keep their date.
-async fn date_note(runtime: &RuntimeHandle, session: SessionId, source: PathBuf, dropped: bool) {
+async fn date_note(
+    runtime: &RuntimeHandle,
+    session: SessionId,
+    metadata: Option<anlg_fs_sync_core::audio::AudioSourceMetadata>,
+    normalized: Option<PathBuf>,
+    dropped: bool,
+) {
+    let Some(metadata) = metadata else {
+        return;
+    };
     let date = tokio::task::spawn_blocking(move || {
-        let metadata = anlg_fs_sync_core::audio::source_metadata(&source).ok()?;
         let anchor = if dropped {
             metadata.modified_at
         } else {
@@ -537,7 +564,15 @@ async fn date_note(runtime: &RuntimeHandle, session: SessionId, source: PathBuf,
         let duration = if dropped {
             0
         } else {
-            metadata.duration_ms.unwrap_or(0)
+            // Prefer the decoded/normalized MP3's duration over container metadata so chained
+            // Ogg links and WebM/video files whose container timeline differs from the audio
+            // track date the note by the actual imported audio length.
+            normalized
+                .as_deref()
+                .and_then(|path| anlg_fs_sync_core::audio::source_metadata(path).ok())
+                .and_then(|meta| meta.duration_ms)
+                .or(metadata.duration_ms)
+                .unwrap_or(0)
         };
         let date = anchor - chrono::Duration::milliseconds(i64::try_from(duration).ok()?);
         Some(
@@ -1004,9 +1039,8 @@ async fn delete_local_audio(
     runtime: &RuntimeHandle,
     directory: PathBuf,
     session: SessionId,
+    target_sha: Option<String>,
 ) -> Result<()> {
-    let target_sha =
-        resolve_session_audio_eviction_sha(runtime, directory.clone(), session.clone()).await?;
     if let Some(ref sha) = target_sha {
         begin_session_audio_unlink(runtime, session.clone(), sha.clone()).await?;
     }
@@ -1049,7 +1083,28 @@ async fn apply_retention(
     if !processed {
         return Ok(false);
     }
-    delete_local_audio(runtime, directory, session).await?;
+    let target_sha =
+        resolve_session_audio_eviction_sha(runtime, directory.clone(), session.clone()).await?;
+    if let Some(ref sha) = target_sha
+        && !sha.is_empty()
+    {
+        let session_for_exempt = session.clone();
+        let exempt_sha = runtime
+            .submit(move |services| async move {
+                anlg_db_app::get_session_audio_retention_exempt_sha(
+                    services.db.pool(),
+                    &session_for_exempt.0,
+                )
+                .await
+                .map_err(failure)
+            })?
+            .receive()
+            .await?;
+        if exempt_sha.as_deref() == Some(sha.as_str()) {
+            return Ok(false);
+        }
+    }
+    delete_local_audio(runtime, directory, session, target_sha).await?;
     Ok(true)
 }
 
@@ -1285,7 +1340,7 @@ impl Uploads {
             move |host, session, updates, cancellation| {
                 Box::pin(async move {
                     let _lease = host.activities.acquire(session.clone())?;
-                    date_note(&host.runtime, session.clone(), source.clone(), dropped).await;
+                    let source_metadata = read_source_metadata(source.clone()).await;
                     let progress = updates.clone();
                     let audio = import_audio(
                         &host.runtime,
@@ -1297,6 +1352,14 @@ impl Uploads {
                         }),
                     )
                     .await?;
+                    date_note(
+                        &host.runtime,
+                        session.clone(),
+                        source_metadata,
+                        Some(audio.clone()),
+                        dropped,
+                    )
+                    .await;
                     let _ = updates.unbounded_send(Update::AudioChanged);
                     crate::telemetry::track("file_uploaded", &[("file_type", json!("audio"))]);
                     let _ = updates.unbounded_send(Update::Phase(Phase::Transcribing));
@@ -1666,7 +1729,7 @@ fn drop_overlay(colors: Theme) -> impl IntoElement {
                     while y < height {
                         let mut x = offset(width) + step / 2.;
                         while x < width {
-                            window.paint_quad(fill(
+                            window.paint_quad(radius::pill_fill(
                                 Bounds::new(
                                     bounds.origin + point(px(x - 1.), px(y - 1.)),
                                     size(px(2.), px(2.)),
@@ -1688,6 +1751,7 @@ fn drop_overlay(colors: Theme) -> impl IntoElement {
                 .flex()
                 .items_center()
                 .gap_3()
+                .rounded(radius::XL)
                 .border_1()
                 .border_color(colors.border.opacity(0.7))
                 .bg(colors.card.opacity(0.95))
@@ -2085,6 +2149,64 @@ mod tests {
             .await
             .unwrap();
 
+        // A durable retention exemption scoped to the current recording SHA-256 blocks
+        // `apply_retention` until cleared.
+        {
+            let s_id = session_id.clone();
+            let att_id = attachment_id.clone();
+            fixture
+                .runtime
+                .submit(move |services| async move {
+                    let sha: String =
+                        sqlx::query_scalar("SELECT sha256 FROM session_attachments WHERE id = ?")
+                            .bind(&att_id)
+                            .fetch_one(services.db.pool())
+                            .await
+                            .map_err(failure)?;
+                    let mut tx = services
+                        .db
+                        .pool()
+                        .begin_with("BEGIN IMMEDIATE")
+                        .await
+                        .map_err(failure)?;
+                    anlg_db_app::set_session_audio_retention_exempt(&mut tx, &s_id, &sha)
+                        .await
+                        .map_err(failure)?;
+                    tx.commit().await.map_err(failure)
+                })
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+        }
+        assert!(
+            !apply_retention(&fixture.runtime, directory.clone(), fixture.session.clone())
+                .await
+                .unwrap()
+        );
+        assert!(directory.join("audio.mp3").exists());
+        {
+            let s_id = session_id.clone();
+            fixture
+                .runtime
+                .submit(move |services| async move {
+                    let mut tx = services
+                        .db
+                        .pool()
+                        .begin_with("BEGIN IMMEDIATE")
+                        .await
+                        .map_err(failure)?;
+                    anlg_db_app::clear_session_audio_retention_exempt(&mut tx, &s_id)
+                        .await
+                        .map_err(failure)?;
+                    tx.commit().await.map_err(failure)
+                })
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+        }
+
         assert!(
             apply_retention(&fixture.runtime, directory.clone(), fixture.session.clone())
                 .await
@@ -2175,6 +2297,260 @@ mod tests {
         assert_eq!(words[1]["channel"], 2);
     }
 
+    #[tokio::test]
+    async fn picked_opus_import_subtracts_duration_while_dropped_and_calendar_guards_hold() {
+        let fixture = Fixture::new().await;
+        let opus_fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../crates/audio-norm/tests/data/opus-120ms-packets.ogg");
+        let opus_path = fixture.directory.join("voice-note.opus");
+        std::fs::copy(&opus_fixture, &opus_path).unwrap();
+
+        let metadata = read_source_metadata(opus_path).await.unwrap();
+        let duration_ms = metadata
+            .duration_ms
+            .expect("Opus source_metadata should report duration");
+        assert!(
+            (2_900..=3_100).contains(&duration_ms),
+            "expected ~3000ms duration, got {duration_ms}ms"
+        );
+        let picked_anchor = chrono::DateTime::parse_from_rfc3339(
+            metadata
+                .created_at
+                .as_deref()
+                .or(metadata.modified_at.as_deref())
+                .unwrap(),
+        )
+        .unwrap();
+        let expected_picked = (picked_anchor
+            - chrono::Duration::milliseconds(i64::try_from(duration_ms).unwrap()))
+        .with_timezone(&chrono::Utc)
+        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+
+        date_note(
+            &fixture.runtime,
+            fixture.session.clone(),
+            Some(metadata.clone()),
+            None,
+            false,
+        )
+        .await;
+        let rows = fixture
+            .rows("SELECT created_at FROM sessions WHERE id = ?")
+            .await;
+        assert_eq!(
+            rows[0]["created_at"].as_str(),
+            Some(expected_picked.as_str())
+        );
+
+        let dropped_anchor =
+            chrono::DateTime::parse_from_rfc3339(metadata.modified_at.as_deref().unwrap())
+                .unwrap()
+                .with_timezone(&chrono::Utc)
+                .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        date_note(
+            &fixture.runtime,
+            fixture.session.clone(),
+            Some(metadata.clone()),
+            None,
+            true,
+        )
+        .await;
+        let rows = fixture
+            .rows("SELECT created_at FROM sessions WHERE id = ?")
+            .await;
+        assert_eq!(
+            rows[0]["created_at"].as_str(),
+            Some(dropped_anchor.as_str())
+        );
+
+        let calendar_date = "2026-01-01T00:00:00.000Z";
+        let session = fixture.session.clone();
+        fixture
+            .runtime
+            .submit(move |services| async move {
+                services
+                    .executor
+                    .execute(
+                        "UPDATE sessions SET created_at = ?, event_json = '{\"id\":\"ev-1\"}' WHERE id = ?".into(),
+                        vec![json!(calendar_date), json!(session)],
+                    )
+                    .await
+                    .map_err(failure)?;
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        date_note(
+            &fixture.runtime,
+            fixture.session.clone(),
+            Some(metadata),
+            None,
+            false,
+        )
+        .await;
+        let rows = fixture
+            .rows("SELECT created_at FROM sessions WHERE id = ?")
+            .await;
+        assert_eq!(rows[0]["created_at"].as_str(), Some(calendar_date));
+    }
+
+    #[tokio::test]
+    async fn picked_chained_opus_and_webm_use_decoded_audio_duration_for_note_date() {
+        fn ogg_crc(page: &[u8]) -> u32 {
+            let mut crc = 0u32;
+            for &byte in page {
+                crc ^= u32::from(byte) << 24;
+                for _ in 0..8 {
+                    if crc & 0x8000_0000 != 0 {
+                        crc = (crc << 1) ^ 0x04c1_1db7;
+                    } else {
+                        crc <<= 1;
+                    }
+                }
+            }
+            crc
+        }
+
+        fn rewrite_ogg_serial(bytes: &[u8], new_serial: u32) -> Vec<u8> {
+            let mut out = bytes.to_vec();
+            let mut offset = 0usize;
+            while offset + 27 <= out.len() {
+                assert_eq!(&out[offset..offset + 4], b"OggS");
+                let segment_count = usize::from(out[offset + 26]);
+                let header_len = 27 + segment_count;
+                let body_len: usize = out[offset + 27..offset + header_len]
+                    .iter()
+                    .map(|&seg| usize::from(seg))
+                    .sum();
+                let page_end = offset + header_len + body_len;
+                out[offset + 14..offset + 18].copy_from_slice(&new_serial.to_le_bytes());
+                out[offset + 22..offset + 26].fill(0);
+                let crc = ogg_crc(&out[offset..page_end]);
+                out[offset + 22..offset + 26].copy_from_slice(&crc.to_le_bytes());
+                offset = page_end;
+            }
+            assert_eq!(offset, out.len());
+            out
+        }
+
+        // 1. Chained Ogg Opus: two 3s links (~6s total decoded audio).
+        let chained_fixture = Fixture::new().await;
+        let link_1 = std::fs::read(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../crates/audio-norm/tests/data/opus-120ms-packets.ogg"),
+        )
+        .unwrap();
+        let link_2 = rewrite_ogg_serial(&link_1, 0x1234_5678);
+        let chained_path = chained_fixture.directory.join("chained.opus");
+        let mut combined = Vec::with_capacity(link_1.len() + link_2.len());
+        combined.extend_from_slice(&link_1);
+        combined.extend_from_slice(&link_2);
+        std::fs::write(&chained_path, combined).unwrap();
+
+        let chained_meta = read_source_metadata(chained_path.clone()).await.unwrap();
+        assert_eq!(
+            chained_meta.duration_ms, None,
+            "chained Ogg source_metadata should not report first-link-only duration"
+        );
+        let chained_audio = import_audio(
+            &chained_fixture.runtime,
+            chained_fixture.audio_directory(),
+            chained_fixture.session.clone(),
+            chained_path,
+            quiet(),
+        )
+        .await
+        .unwrap();
+        let chained_anchor = chrono::DateTime::parse_from_rfc3339(
+            chained_meta
+                .created_at
+                .as_deref()
+                .or(chained_meta.modified_at.as_deref())
+                .unwrap(),
+        )
+        .unwrap();
+        date_note(
+            &chained_fixture.runtime,
+            chained_fixture.session.clone(),
+            Some(chained_meta),
+            Some(chained_audio),
+            false,
+        )
+        .await;
+        let rows = chained_fixture
+            .rows("SELECT created_at FROM sessions WHERE id = ?")
+            .await;
+        let stored_chained =
+            chrono::DateTime::parse_from_rfc3339(rows[0]["created_at"].as_str().unwrap()).unwrap();
+        let chained_delta_ms = (chained_anchor - stored_chained).num_milliseconds();
+        assert!(
+            (5_500..=6_500).contains(&chained_delta_ms),
+            "expected ~6000ms full chained Opus duration subtracted, got {chained_delta_ms}ms"
+        );
+
+        // 2. WebM Opus with container Info.Duration (60s) exceeding the Opus audio track (~0.5s).
+        let webm_fixture = Fixture::new().await;
+        let mut webm_bytes = std::fs::read(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../crates/audio-norm/tests/data/opus-5.1.webm"),
+        )
+        .unwrap();
+        let duration_pos = webm_bytes
+            .windows(3)
+            .position(|window| window == [0x44, 0x89, 0x88])
+            .expect("WebM fixture should contain an 8-byte Info.Duration element");
+        webm_bytes[duration_pos + 3..duration_pos + 11]
+            .copy_from_slice(&60_000.0_f64.to_be_bytes());
+        let webm_path = webm_fixture.directory.join("longer-video.webm");
+        std::fs::write(&webm_path, webm_bytes).unwrap();
+
+        let mut webm_meta = read_source_metadata(webm_path.clone()).await.unwrap();
+        assert_eq!(
+            webm_meta.duration_ms, None,
+            "WebM source_metadata should not trust container Info.Duration"
+        );
+        let webm_audio = import_audio(
+            &webm_fixture.runtime,
+            webm_fixture.audio_directory(),
+            webm_fixture.session.clone(),
+            webm_path,
+            quiet(),
+        )
+        .await
+        .unwrap();
+        let webm_anchor = chrono::DateTime::parse_from_rfc3339(
+            webm_meta
+                .created_at
+                .as_deref()
+                .or(webm_meta.modified_at.as_deref())
+                .unwrap(),
+        )
+        .unwrap();
+        // Even if pre-decode metadata carries a longer container duration, date_note must
+        // prefer the normalized MP3's decoded audio duration.
+        webm_meta.duration_ms = Some(60_000);
+        date_note(
+            &webm_fixture.runtime,
+            webm_fixture.session.clone(),
+            Some(webm_meta),
+            Some(webm_audio),
+            false,
+        )
+        .await;
+        let rows = webm_fixture
+            .rows("SELECT created_at FROM sessions WHERE id = ?")
+            .await;
+        let stored_webm =
+            chrono::DateTime::parse_from_rfc3339(rows[0]["created_at"].as_str().unwrap()).unwrap();
+        let webm_delta_ms = (webm_anchor - stored_webm).num_milliseconds();
+        assert!(
+            (200..=1_500).contains(&webm_delta_ms),
+            "expected ~500ms decoded WebM audio duration subtracted (not 60000ms), got {webm_delta_ms}ms"
+        );
+    }
+
     #[test]
     fn text_only_responses_get_evenly_timed_synthetic_words() {
         let response = Response {
@@ -2205,7 +2581,11 @@ mod tests {
                 .unwrap()
                 .contains("synthetic_text")
         );
-        assert!(is_audio(Path::new("call.M4A")) && !is_audio(Path::new("notes.txt")));
+        assert!(
+            is_audio(Path::new("call.M4A"))
+                && is_audio(Path::new("voice-note.opus"))
+                && !is_audio(Path::new("notes.txt"))
+        );
     }
 
     #[gpui::test]

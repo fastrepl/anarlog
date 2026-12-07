@@ -2,9 +2,10 @@ mod chunks;
 mod disk;
 pub(crate) use chunks::recover_interrupted_captures_except;
 pub use chunks::{
-    RecoveryAudioChunk, acknowledge_recovery_chunk, delete_capture_audio,
+    DELETE_ON_STOP, RecoveryAudioChunk, acknowledge_recovery_chunk, delete_capture_audio,
     delete_transcribed_capture_audio, delete_transcribed_capture_audio_with, list_recovery_chunks,
-    recover_interrupted_captures,
+    list_recovery_chunks_after, recover_interrupted_captures,
+    recover_interrupted_captures_protected,
 };
 
 use std::collections::HashSet;
@@ -31,6 +32,7 @@ pub struct RecArgs {
     pub runtime: Arc<dyn crate::ListenerRuntime>,
     pub app_dir: PathBuf,
     pub retain_audio: bool,
+    pub preserve_existing_archive: bool,
     pub capture_started_at: u64,
     pub offset_ms: u64,
     pub session_id: String,
@@ -54,6 +56,19 @@ static WRITER_SLOTS: LazyLock<Arc<tokio::sync::Semaphore>> =
     LazyLock::new(|| Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_WRITERS)));
 static ACTIVE_WRITER_PATHS: LazyLock<Mutex<HashSet<PathBuf>>> =
     LazyLock::new(|| Mutex::new(HashSet::new()));
+
+/// Serializes parallel unit tests against the process-global `WRITER_SLOTS` cap without altering
+/// production admission limits.
+#[cfg(test)]
+pub(crate) async fn reserve_test_writer_slots(count: u32) -> tokio::sync::OwnedSemaphorePermit {
+    static TEST_WRITER_BUDGET: LazyLock<Arc<tokio::sync::Semaphore>> =
+        LazyLock::new(|| Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_WRITERS)));
+    TEST_WRITER_BUDGET
+        .clone()
+        .acquire_many_owned(count)
+        .await
+        .expect("test writer budget semaphore closed")
+}
 
 struct WriterPathGuard {
     path: PathBuf,
@@ -134,6 +149,7 @@ impl Actor for RecorderActor {
                 args.capture_started_at,
                 args.offset_ms,
                 args.retain_audio,
+                args.preserve_existing_archive,
                 persist_config,
             )?;
             Ok::<_, ActorProcessingErr>((sink, writer_permit, writer_path))

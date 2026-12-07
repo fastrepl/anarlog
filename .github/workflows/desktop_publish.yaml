@@ -1,14 +1,16 @@
 # Publishes verified stable GPUI desktop artifacts built by desktop_cd.yaml
 # (channel=stable) to a dedicated CrabNebula app (default: fastrepl/anarlog,
 # --channel stable) while leaving fastrepl/hyprnote2 untouched as the legacy
-# 1.4.36 bridge release.
+# 1.4.36 bridge release. After a fastrepl/anarlog publication, it attaches the
+# verified installers and SHA-256 sidecars to the desktop_v<version> GitHub
+# Release through desktop_github_release.yaml.
 #
 # Cutover safety while the Vercel bridge version gate is active:
 # - Do NOT run linux-package-bump: APT (apps/web/public/apt) and AUR
 #   (packaging/aur/anarlog-bin) bypass the feed's bridge version gate, and AUR
 #   does not declare libxkbcommon-x11.
-# - Do NOT publish a makeLatest: true GitHub Release or Microsoft Store
-#   submission from this workflow while the bridge gate controls cutover.
+# - Do NOT publish a Microsoft Store submission from this workflow while the
+#   bridge gate controls cutover.
 
 on:
   workflow_dispatch:
@@ -132,7 +134,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.parse.outputs.candidate_sha }}
           fetch-depth: 0
@@ -167,7 +169,7 @@ jobs:
       actions: read
       contents: read
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.parse.outputs.candidate_sha }}
           persist-credentials: false
@@ -261,7 +263,7 @@ jobs:
       actions: read
       contents: write
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.parse.outputs.candidate_sha }}
           fetch-depth: 0
@@ -543,3 +545,19 @@ jobs:
             echo "- Tag: \`desktop_v$VERSION\`"
             echo "- Published in this run: \`$PUBLISH_NEEDED\`"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  github-release:
+    needs: [parse, cn-publish]
+    if: ${{ !cancelled() && needs.cn-publish.result == 'success' && needs.parse.outputs.cn_application == 'fastrepl/anarlog' }}
+    permissions:
+      actions: read
+      contents: write
+    uses: $/.github/workflows/desktop_github_release.yaml
+    with:
+      version: ${{ needs.parse.outputs.version }}
+      candidate_sha: ${{ needs.parse.outputs.candidate_sha }}
+      dry_run_id: ${{ needs.parse.outputs.dry_run_id }}
+      include_linux: ${{ needs.parse.outputs.include_linux == 'true' }}
+      include_windows: ${{ needs.parse.outputs.include_windows == 'true' }}
+    secrets:
+      CN_API_KEY: ${{ secrets.CN_API_KEY }}

@@ -13,9 +13,9 @@ use sqlx::{Connection, SqliteConnection, sqlite::SqliteConnectOptions};
 use uuid::Uuid;
 
 use crate::{
-    CancellationToken, DocumentSnapshot, LibraryPage, LibraryQuery, MAX_DOCUMENT_BYTES,
-    OpenSession, RenameSession, Reply, Result, RuntimeHandle, SaveDocument, ServiceError, Services,
-    SessionId, SessionSummary, types::failure,
+    CancellationToken, DocumentId, DocumentSnapshot, DocumentWatchEvent, LibraryPage, LibraryQuery,
+    MAX_DOCUMENT_BYTES, OpenSession, RenameSession, Reply, Result, RuntimeHandle, SaveDocument,
+    ServiceError, Services, SessionId, SessionSummary, types::failure,
 };
 
 const PAGE_STRIDE: u32 = 256;
@@ -171,14 +171,90 @@ fn page_slice(page: &LibraryPage, offset: u32, limit: u32) -> LibraryPage {
     }
 }
 
+const EMPTY_PROSEMIRROR_DOC: &str = "{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\"}]}";
+
+/// Whether a stored note body contains any visible text or non-empty media/embed nodes.
+pub fn has_note_body_content(body: &str, format: &str) -> bool {
+    let trimmed = body.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if format == "prosemirror_json" {
+        if trimmed == EMPTY_PROSEMIRROR_DOC {
+            return false;
+        }
+        return match serde_json::from_str::<serde_json::Value>(trimmed) {
+            Ok(value) => prosemirror_value_has_content(&value),
+            // Keep corrupt or unknown JSON rather than hiding a potentially non-empty note.
+            Err(_) => true,
+        };
+    }
+    trimmed != "&nbsp;"
+}
+
+fn prosemirror_task_done(node: &serde_json::Value) -> bool {
+    let Some(attrs) = node.get("attrs").and_then(serde_json::Value::as_object) else {
+        return false;
+    };
+    match attrs.get("status") {
+        None => false,
+        Some(serde_json::Value::Bool(done)) => *done,
+        Some(serde_json::Value::String(status))
+            if matches!(status.as_str(), "todo" | "in_progress") =>
+        {
+            false
+        }
+        Some(serde_json::Value::String(status)) if status == "done" => true,
+        Some(_) => attrs.get("checked") == Some(&serde_json::Value::Bool(true)),
+    }
+}
+
+fn prosemirror_value_has_content(node: &serde_json::Value) -> bool {
+    if let Some(text) = node.get("text").and_then(serde_json::Value::as_str) {
+        let trimmed = text.trim_matches(|ch: char| ch.is_whitespace() || ch == '\u{00a0}');
+        if !trimmed.is_empty() && trimmed != "&nbsp;" {
+            return true;
+        }
+    }
+    if let Some(kind) = node.get("type").and_then(serde_json::Value::as_str) {
+        if kind == "taskItem" && prosemirror_task_done(node) {
+            return true;
+        }
+        if !matches!(
+            kind,
+            "doc"
+                | "paragraph"
+                | "heading"
+                | "blockquote"
+                | "bulletList"
+                | "orderedList"
+                | "listItem"
+                | "taskList"
+                | "taskItem"
+                | "codeBlock"
+                | "tableRow"
+                | "tableCell"
+                | "tableHeader"
+                | "text"
+                | "hardBreak"
+        ) {
+            return true;
+        }
+    }
+    node.get("content")
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|children| children.iter().any(prosemirror_value_has_content))
+}
+
 /// Notes ordered like shipping's timeline: by the start of the calendar event they were created
 /// from (the live event, else the copy saved on the note), falling back to creation time.
 fn library_sql(filter: &str, oldest: bool) -> String {
     let order = if oldest { "ASC" } else { "DESC" };
     format!(
         "WITH base AS (
-            SELECT id, title, created_at, updated_at, folder_path, event_id,
-                CASE WHEN json_valid(event_json) THEN event_json END AS saved
+            SELECT id, title, created_at, updated_at, folder_path, event_id, owner_user_id, locked,
+                CASE WHEN json_valid(event_json) THEN event_json END AS saved,
+                CASE WHEN event_id <> '' OR event_json <> '' THEN 1 ELSE 0 END AS has_event
             FROM sessions
             WHERE deleted_at IS NULL AND {filter}
         ), linked AS (
@@ -195,12 +271,40 @@ fn library_sql(filter: &str, oldest: bool) -> String {
                 CASE WHEN live IS NULL THEN json_extract(saved, '$.started_at')
                     ELSE (SELECT started_at FROM events WHERE id = live) END AS event_start,
                 CASE WHEN live IS NULL THEN json_extract(saved, '$.ended_at')
-                    ELSE (SELECT ended_at FROM events WHERE id = live) END AS event_end
+                    ELSE (SELECT ended_at FROM events WHERE id = live) END AS event_end,
+                CASE WHEN locked <> 0
+                    OR EXISTS(SELECT 1 FROM session_documents d WHERE d.session_id = linked.id
+                        AND d.kind <> 'note' AND d.deleted_at IS NULL)
+                    OR EXISTS(SELECT 1 FROM transcripts t WHERE t.session_id = linked.id
+                        AND t.deleted_at IS NULL
+                        AND (trim(t.memo) <> '' OR (trim(t.words_json) <> '' AND trim(t.words_json) <> '[]')))
+                    OR EXISTS(SELECT 1 FROM session_attachments a WHERE a.session_id = linked.id
+                        AND a.deleted_at IS NULL)
+                    OR EXISTS(SELECT 1 FROM session_participants p WHERE p.session_id = linked.id
+                        AND p.source NOT IN ('auto', 'excluded')
+                        AND p.human_id <> linked.owner_user_id AND p.deleted_at IS NULL)
+                    OR EXISTS(SELECT 1 FROM session_tags st WHERE st.session_id = linked.id
+                        AND st.deleted_at IS NULL)
+                    OR EXISTS(SELECT 1 FROM app_settings ap
+                        WHERE ap.id = 'capture_lifecycle_pending:' || linked.id)
+                THEN 1 ELSE 0 END AS has_related_content
             FROM linked
         )
         SELECT id, title, created_at, updated_at, folder_path,
             COALESCE(CAST(event_start AS TEXT), '') AS event_start,
-            COALESCE(CAST(event_end AS TEXT), '') AS event_end
+            COALESCE(CAST(event_end AS TEXT), '') AS event_end,
+            has_event,
+            has_related_content,
+            CASE WHEN has_related_content = 0 THEN COALESCE(
+                (SELECT d.body FROM session_documents d
+                    WHERE d.session_id = timed.id AND d.kind = 'note' AND d.deleted_at IS NULL
+                    ORDER BY CASE WHEN d.id = d.session_id THEN 0 ELSE 1 END, d.created_at, d.id LIMIT 1), '')
+            ELSE '' END AS note_body,
+            CASE WHEN has_related_content = 0 THEN COALESCE(
+                (SELECT d.body_format FROM session_documents d
+                    WHERE d.session_id = timed.id AND d.kind = 'note' AND d.deleted_at IS NULL
+                    ORDER BY CASE WHEN d.id = d.session_id THEN 0 ELSE 1 END, d.created_at, d.id LIMIT 1), '')
+            ELSE '' END AS note_format
         FROM timed
         ORDER BY julianday(COALESCE(NULLIF(event_start, ''), created_at)) {order},
             created_at {order}, id {order}
@@ -220,6 +324,16 @@ struct LibraryRow {
     folder_path: String,
     event_start: String,
     event_end: String,
+    has_event: i64,
+    has_related_content: i64,
+    note_body: String,
+    note_format: String,
+}
+
+impl LibraryRow {
+    fn has_content(&self) -> bool {
+        self.has_related_content != 0 || has_note_body_content(&self.note_body, &self.note_format)
+    }
 }
 
 /// Reads `limit` rows (and whether more follow) with their tag lines.
@@ -247,15 +361,20 @@ async fn read_rows(
     }
     let items = rows
         .into_iter()
-        .map(|row| SessionSummary {
-            tag_line: tags.remove(&row.id).unwrap_or_default(),
-            id: row.id.into(),
-            title: row.title.into(),
-            updated_at: row.updated_at.into(),
-            created_at: row.created_at.into(),
-            folder_path: row.folder_path.into(),
-            event_start: row.event_start.into(),
-            event_end: row.event_end.into(),
+        .map(|row| {
+            let has_content = row.has_content();
+            SessionSummary {
+                tag_line: tags.remove(&row.id).unwrap_or_default(),
+                id: row.id.into(),
+                title: row.title.into(),
+                updated_at: row.updated_at.into(),
+                created_at: row.created_at.into(),
+                folder_path: row.folder_path.into(),
+                event_start: row.event_start.into(),
+                event_end: row.event_end.into(),
+                has_event: row.has_event != 0,
+                has_content,
+            }
         })
         .collect();
     Ok((items, has_more))
@@ -348,6 +467,30 @@ impl RuntimeHandle {
         })
     }
 
+    pub fn load_document(
+        &self,
+        id: DocumentId,
+        session_id: Option<SessionId>,
+        cancel: CancellationToken,
+    ) -> Result<Reply<Option<DocumentSnapshot>>> {
+        self.read(cancel, move |services| async move {
+            load_document_observation_inner(&services, id, session_id)
+                .await
+                .map(DocumentWatchEvent::into_snapshot)
+        })
+    }
+
+    pub fn load_document_observation(
+        &self,
+        id: DocumentId,
+        session_id: Option<SessionId>,
+        cancel: CancellationToken,
+    ) -> Result<Reply<DocumentWatchEvent>> {
+        self.read(cancel, move |services| async move {
+            load_document_observation_inner(&services, id, session_id).await
+        })
+    }
+
     pub fn create_note(&self, title: Arc<str>) -> Result<Reply<OpenSession>> {
         self.submit(move |services| async move {
             let id = Uuid::new_v4().to_string();
@@ -421,14 +564,57 @@ impl RuntimeHandle {
                     "INSERT INTO session_documents (id, workspace_id, session_id, kind, body_format, body, created_by, updated_by) SELECT ?, workspace_id, id, 'note', 'prosemirror_json', ?, owner_user_id, owner_user_id FROM sessions WHERE id = ? AND deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM session_documents WHERE session_id = sessions.id AND kind = 'note' AND deleted_at IS NULL) ON CONFLICT(id) DO UPDATE SET kind = 'note', body_format = excluded.body_format, body = excluded.body, updated_by = excluded.updated_by, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), deleted_at = NULL WHERE session_documents.deleted_at IS NOT NULL AND session_documents.session_id = excluded.session_id RETURNING id, session_id, body_format, body, updated_at".into(),
                     vec![json!(input.base.id), json!(input.body), json!(input.base.session_id)],
                 ).await.map_err(failure)?.into_iter().next().ok_or(ServiceError::Conflict)?;
-                return serde_json::from_value(row).map_err(failure);
+                let mut snapshot: DocumentSnapshot =
+                    serde_json::from_value(row).map_err(failure)?;
+                snapshot.observed_seq =
+                    Some(services.observe_document(&snapshot.id, &snapshot.session_id));
+                return Ok(snapshot);
             }
             let row = services.executor.execute(
                 "UPDATE session_documents SET body = ?, body_format = 'prosemirror_json', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND session_id = ? AND body = ? AND body_format = ? AND updated_at = ? AND deleted_at IS NULL AND EXISTS (SELECT 1 FROM sessions WHERE id = session_documents.session_id AND deleted_at IS NULL) RETURNING id, session_id, body_format, body, updated_at".into(),
                 vec![json!(input.body), json!(input.base.id), json!(input.base.session_id), json!(input.base.body), json!(input.base.body_format), json!(input.base.updated_at)],
             ).await.map_err(failure)?.into_iter().next().ok_or(ServiceError::Conflict)?;
-            serde_json::from_value(row).map_err(failure)
+            let mut snapshot: DocumentSnapshot = serde_json::from_value(row).map_err(failure)?;
+            snapshot.observed_seq =
+                Some(services.observe_document(&snapshot.id, &snapshot.session_id));
+            Ok(snapshot)
         })
+    }
+}
+
+async fn load_document_observation_inner(
+    services: &Services,
+    id: DocumentId,
+    session_id: Option<SessionId>,
+) -> Result<DocumentWatchEvent> {
+    let rows = match &session_id {
+        Some(session_id) => services
+            .executor
+            .execute(
+                "SELECT id, session_id, body_format, body, updated_at FROM session_documents WHERE id = ? AND session_id = ? AND deleted_at IS NULL".into(),
+                vec![json!(id), json!(session_id)],
+            )
+            .await
+            .map_err(failure)?,
+        None => services
+            .executor
+            .execute(
+                "SELECT id, session_id, body_format, body, updated_at FROM session_documents WHERE id = ? AND deleted_at IS NULL".into(),
+                vec![json!(id)],
+            )
+            .await
+            .map_err(failure)?,
+    };
+    match rows.into_iter().next() {
+        Some(row) => {
+            let mut snapshot: DocumentSnapshot = serde_json::from_value(row).map_err(failure)?;
+            snapshot.observed_seq =
+                Some(services.observe_document(&snapshot.id, &snapshot.session_id));
+            Ok(DocumentWatchEvent::Present(snapshot))
+        }
+        None => Ok(DocumentWatchEvent::Absent {
+            observed_seq: Some(services.observe_document_absence(&id, session_id.as_ref())),
+        }),
     }
 }
 
@@ -444,17 +630,29 @@ async fn load_session(services: &Services, id: SessionId) -> Result<OpenSession>
         .await
         .map_err(failure)?
         .ok_or(ServiceError::Conflict)?;
-    let note = anlg_db_app::get_session_note(services.db.pool(), &id.0)
+    let note = match anlg_db_app::get_session_note(services.db.pool(), &id.0)
         .await
         .map_err(failure)?
-        .map(|row| DocumentSnapshot {
-            id: row.id.into(),
-            session_id: row.session_id.into(),
-            body_format: row.body_format.into(),
-            body: row.body.into(),
-            updated_at: row.updated_at.into(),
-        });
-    let (event_start, event_end) =
+    {
+        Some(row) => {
+            let doc_id: DocumentId = row.id.into();
+            let session_id: SessionId = row.session_id.into();
+            let observed_seq = Some(services.observe_document(&doc_id, &session_id));
+            Some(DocumentSnapshot {
+                id: doc_id,
+                session_id,
+                body_format: row.body_format.into(),
+                body: row.body.into(),
+                updated_at: row.updated_at.into(),
+                observed_seq,
+            })
+        }
+        None => {
+            services.observe_session_absence(&id);
+            None
+        }
+    };
+    let (event_start, event_end, has_event, has_content) =
         sqlx::query_as::<_, LibraryRow>(sqlx::AssertSqlSafe(library_sql("id = ?1", false)))
             .bind(id.0.as_ref())
             .bind(1_i64)
@@ -462,12 +660,22 @@ async fn load_session(services: &Services, id: SessionId) -> Result<OpenSession>
             .fetch_optional(services.db.pool())
             .await
             .map_err(failure)?
-            .map(|row| (row.event_start, row.event_end))
+            .map(|row| {
+                let has_content = row.has_content();
+                (
+                    row.event_start,
+                    row.event_end,
+                    row.has_event != 0,
+                    has_content,
+                )
+            })
             .unwrap_or_default();
     Ok(OpenSession {
         summary: SessionSummary {
             event_start: event_start.into(),
             event_end: event_end.into(),
+            has_event,
+            has_content,
             tag_line: services
                 .session_tag_lines(&[&id.0])
                 .await?
@@ -565,5 +773,26 @@ mod tests {
             tags.line().as_ref(),
             &expected[..expected.floor_char_boundary(TAG_LINE_BYTES)]
         );
+    }
+
+    #[test]
+    fn prosemirror_content_keeps_blank_tables_and_completed_tasks() {
+        let blank_table = r#"{"type":"doc","content":[{"type":"table","content":[{"type":"tableRow","content":[{"type":"tableCell","content":[{"type":"paragraph"}]}]}]}]}"#;
+        assert!(has_note_body_content(blank_table, "prosemirror_json"));
+
+        let done_task = r#"{"type":"doc","content":[{"type":"taskList","content":[{"type":"taskItem","attrs":{"status":"done","checked":true},"content":[{"type":"paragraph"}]}]}]}"#;
+        assert!(has_note_body_content(done_task, "prosemirror_json"));
+
+        let bool_done_task = r#"{"type":"doc","content":[{"type":"taskList","content":[{"type":"taskItem","attrs":{"status":true},"content":[{"type":"paragraph"}]}]}]}"#;
+        assert!(has_note_body_content(bool_done_task, "prosemirror_json"));
+
+        let unchecked_task = r#"{"type":"doc","content":[{"type":"taskList","content":[{"type":"taskItem","attrs":{"status":"todo","checked":true},"content":[{"type":"paragraph"}]}]}]}"#;
+        assert!(!has_note_body_content(unchecked_task, "prosemirror_json"));
+
+        let missing_status_task = r#"{"type":"doc","content":[{"type":"taskList","content":[{"type":"taskItem","attrs":{"checked":true},"content":[{"type":"paragraph"}]}]}]}"#;
+        assert!(!has_note_body_content(
+            missing_status_task,
+            "prosemirror_json"
+        ));
     }
 }

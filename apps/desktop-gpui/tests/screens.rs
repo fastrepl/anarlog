@@ -108,12 +108,32 @@ fn main() {
         chat_edits(&mut cx, window, &runtime, &out);
         return;
     }
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("account") {
+        account_states(&mut cx, window, &out);
+        return;
+    }
     if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("ai-features") {
         ai_features(&mut cx, window, &runtime, profile.path(), &out);
         return;
     }
     if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("zoom") {
         zoom(&mut cx, window, &out);
+        return;
+    }
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("processing-choice") {
+        processing_choice(&mut cx, window, &runtime, &out);
+        return;
+    }
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("device-approval") {
+        device_approval(&mut cx, window, &out);
+        return;
+    }
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("teams") {
+        teams_and_sync(&mut cx, window, &out);
+        return;
+    }
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("toasts") {
+        toasts(&mut cx, window, &out);
         return;
     }
 
@@ -279,6 +299,7 @@ fn main() {
     instruction(&mut cx, &out);
     polish(&mut cx, window, &out);
     teams_and_sync(&mut cx, window, &out);
+    device_approval(&mut cx, window, &out);
     imports_crm_ticket(&mut cx, window, &out);
     app_links_and_transcript_selection(&mut cx, window, &out);
     ai_features(&mut cx, window, &runtime, profile.path(), &out);
@@ -660,7 +681,32 @@ fn ai_features(
     settle(cx);
     capture(cx, window, out, "ai-upload-summary");
     SUMMARY_GATE.store(true, std::sync::atomic::Ordering::Release);
+    let saved = || {
+        let reply = runtime
+            .submit(|services| async move {
+                services
+                    .executor
+                    .execute(
+                        "SELECT id FROM session_documents WHERE session_id = 's-blank-upload' AND body LIKE '%Next steps%'".into(),
+                        vec![],
+                    )
+                    .await
+                    .map_err(|error| ServiceError::Failed(error.to_string().into()))
+            })
+            .unwrap();
+        !futures::executor::block_on(reply.receive())
+            .unwrap()
+            .is_empty()
+    };
+    assert!(
+        (0..30).any(|_| {
+            settle(cx);
+            saved()
+        }),
+        "the generated summary was never saved"
+    );
     settle(cx);
+    capture(cx, window, out, "ai-upload-summary-saved");
 
     script(
         runtime,
@@ -719,6 +765,29 @@ fn toasts(
         toasts::dismiss("failed", cx);
     });
     pointer(cx, window, 300., 300.);
+    // Notices as the registry shows them, each with its action and Dismiss.
+    for (name, toast) in [
+        (
+            "toast-sign-in",
+            Toast::info("Sign in to get the most out of Anarlog")
+                .id("sign-in-benefits")
+                .image("product/AnarlogIcon.png")
+                .action("Sign in", |_, _| {}),
+        ),
+        (
+            "toast-upgrade",
+            Toast::info("Pro features available")
+                .id("upgrade-to-pro")
+                .action("Upgrade", |_, _| {}),
+        ),
+    ] {
+        let id = toast.id_ref().clone();
+        cx.update(|cx| toasts::show(toast.sticky(), cx));
+        pointer(cx, window, 300., 300.);
+        capture(cx, window, out, name);
+        cx.update(|cx| toasts::dismiss(&id, cx));
+        pointer(cx, window, 300., 300.);
+    }
 }
 
 fn modified_click(
@@ -1053,9 +1122,22 @@ impl desktop_gpui::meeting::ai::ProviderAdapter for EditingModel {
             .iter()
             .flat_map(|message| &message.parts)
             .any(|part| matches!(part, Part::Tool { .. }));
+        let correction = request
+            .messages
+            .iter()
+            .flat_map(|message| &message.parts)
+            .any(|part| matches!(part, Part::Text { text } if text.contains("critique notes")));
         Box::pin(async move {
-            let event = if decided {
+            let event = if decided && correction {
+                ProviderEvent::Text("I fixed Mina's name in **Design critique**.".into())
+            } else if decided {
                 ProviderEvent::Text("I shortened the **Design critique** summary.".into())
+            } else if correction {
+                ProviderEvent::Tool {
+                    call_id: "call-live-correction".into(),
+                    name: "apply_session_correction".into(),
+                    input: serde_json::json!({"sessionId": "s-critique", "target": "summary", "oldText": "Mina", "newText": "Mina Park", "dictionaryTerms": ["Mina Park"]}),
+                }
             } else {
                 ProviderEvent::Tool {
                     call_id: "call-live-summary".into(),
@@ -1163,6 +1245,41 @@ fn chat_edits(
         chat.event(ChatEvent::Open, window, cx)
     });
     capture(cx, window, out, "chat-edit-applied");
+    chat(cx, window, |chat, window, cx| {
+        chat.event(ChatEvent::Close, window, cx)
+    });
+
+    // A correction to another note waits in the review tab until it's applied.
+    open(cx, window, Route::Session(SessionId("s-sync".into())));
+    chat(cx, window, |chat, window, cx| {
+        chat.new_chat(cx);
+        chat.event(ChatEvent::Open, window, cx)
+    });
+    write(cx, window, "Fix Mina's name in the design critique notes");
+    type_text(cx, window, &["enter"]);
+    capture(cx, window, out, "chat-correction-pending");
+    chat(cx, window, |chat, window, cx| {
+        chat.event(ChatEvent::Close, window, cx)
+    });
+    capture(cx, window, out, "edit-review-correction");
+    cx.update(|cx| {
+        let workspace = window
+            .update(cx, |root, _, _| root.workspace().downgrade())
+            .unwrap();
+        desktop_gpui::workspace::edit_review::decide(
+            runtime.clone(),
+            workspace,
+            "call-live-correction".into(),
+            true,
+            cx,
+        )
+        .detach();
+    });
+    settle(cx);
+    chat(cx, window, |chat, window, cx| {
+        chat.event(ChatEvent::Open, window, cx)
+    });
+    capture(cx, window, out, "chat-correction-applied");
     chat(cx, window, |chat, window, cx| {
         chat.event(ChatEvent::Close, window, cx)
     });
@@ -1289,6 +1406,76 @@ fn polish(
     open(cx, window, Route::Session(SessionId("s-sync".into())));
     draw(cx);
     capture(cx, window, out, "timeline-reveal");
+}
+
+/// FAS-78: a Pro trial starting on an account whose sign-in page saw an EU IP country. After
+/// the trial-started dialog, the account picks where meetings are processed; the second
+/// choice is this device on Apple Silicon and the user's own provider elsewhere, and it
+/// opens Settings › Transcription.
+fn processing_choice(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<ApplicationView>,
+    runtime: &RuntimeHandle,
+    out: &std::path::Path,
+) {
+    use desktop_gpui::product::{
+        account::{self, Account, Claims, User},
+        processing,
+    };
+    let user = "4d1e7b2a-9c3f-4a8e-b6d5-2f0e1c9a7b31";
+    futures::executor::block_on(processing::pin_sign_in(runtime, user, Some("DE"))).unwrap();
+    let now = account::now();
+    cx.update(|cx| {
+        account::set(
+            Account {
+                user: Some(User {
+                    id: user.into(),
+                    email: Some("lena@example.eu".into()),
+                    created_at: None,
+                }),
+                claims: Some(Claims {
+                    subscription_status: Some("trialing".into()),
+                    trial_end: Some(now + 7 * 86_400 - 60),
+                    has_payment_method: Some(false),
+                    ..Claims::default()
+                }),
+                workspaces: Some(vec![].into()),
+                trial_eligible: false,
+                devices: None,
+            },
+            cx,
+        )
+    });
+    for _ in 0..400 {
+        settle(cx);
+        if cx.update(|cx| {
+            cx.try_global::<processing::Ask>()
+                .is_some_and(|ask| ask.0.is_some())
+        }) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    capture(cx, window, out, "processing-trial-started");
+    click(cx, window, 455., 371.);
+    capture(cx, window, out, "processing-choice");
+    // Keyboard only: Tab twice reaches the second choice and Enter picks it.
+    type_text(cx, window, &["tab", "tab"]);
+    capture(cx, window, out, "processing-choice-keyboard");
+    let enter = gpui::Keystroke::parse("enter").unwrap();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.draw(cx).clear(cx);
+        window.dispatch_keystroke(enter.clone(), cx);
+        window.dispatch_event(
+            gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke: enter }),
+            cx,
+        );
+    })
+    .unwrap();
+    settle(cx);
+    // "Not now" on the payment reminder that follows a 7-day trial.
+    click(cx, window, 383., 371.);
+    capture(cx, window, out, "processing-choice-settings");
 }
 
 struct Apps(Vec<&'static str>);
@@ -1883,8 +2070,16 @@ fn account_states(
     capture(cx, window, out, "settings-plan-required");
     cx.update(|cx| account::set(free, cx));
     open(cx, window, Route::Settings("account".into()));
-    click(cx, window, 850., 100.);
+    click(cx, window, 842., 148.);
     capture(cx, window, out, "settings-account-sign-out");
+    click(cx, window, 400., 338.);
+    capture(
+        cx,
+        window,
+        out,
+        "settings-account-sign-out-remove-recovery-key",
+    );
+    click(cx, window, 383., 392.);
     cx.update(|cx| account::set(Account::default(), cx));
 }
 
@@ -3464,6 +3659,7 @@ fn teams_and_sync(
             format!("{} INFO cloudsync: manual sync requested", ago(3)),
             format!("{} INFO cloudsync: encrypted sync started", ago(42)),
         ],
+        approval: None,
     };
     *fake.sync.lock().unwrap() = synced.clone();
     cx.update(|cx| cx.set_global(AccountCloud(fake.clone())));
@@ -3530,6 +3726,29 @@ fn teams_and_sync(
         }
         capture(cx, window, out, &format!("settings-team-{name}"));
     }
+    // Verifying an email domain shows the DNS TXT record to publish, then its verified state.
+    let verify = format!("POST /subscription/workspaces/{northwind}/domains/verify");
+    let claim = |status: &str| {
+        serde_json::json!({"domain": "northwind.example", "status": status,
+            "txt_record_name": "_anarlog-challenge.northwind.example",
+            "txt_record_value": "anarlog-domain-verification=3f9c2a7d41e85b06c1d7e2a9b4f60c38"})
+    };
+    fake.set(&verify, claim("unverified"));
+    team(cx);
+    scroll_content(cx, window, -TEAMS_DOMAIN.0);
+    click(cx, window, TEAMS_DOMAIN.1.0, TEAMS_DOMAIN.1.1);
+    type_text(
+        cx,
+        window,
+        &[
+            "n", "o", "r", "t", "h", "w", "i", "n", "d", ".", "e", "x", "a", "m", "p", "l", "e",
+        ],
+    );
+    click(cx, window, TEAMS_DOMAIN.2.0, TEAMS_DOMAIN.2.1);
+    capture(cx, window, out, "settings-team-domain-record");
+    fake.set(&verify, claim("verified"));
+    click(cx, window, TEAMS_DOMAIN.2.0, TEAMS_DOMAIN.2.1);
+    capture(cx, window, out, "settings-team-domain-verified");
 
     // Another workspace where the viewer is a member: read-only roles and Leave.
     team(cx);
@@ -3611,6 +3830,8 @@ const TEAMS_CLICKS: [(&str, f32, Point, Option<Point>); 6] = [
     ("cancel-invitation", 560., (853., 232.), Some((773., 304.))),
 ];
 const TEAMS_CONTOSO_TAB: Point = (435., 110.);
+/// Scroll, then the email domain field and its Verify domain button.
+const TEAMS_DOMAIN: (f32, Point, Point) = (1120., (387., 165.), (281., 205.));
 /// Sync interactions from the synced page: capture name and click.
 const SYNC_CLICKS: [(&str, Point); 3] = [
     ("log", (550., 227.)),
@@ -3618,7 +3839,176 @@ const SYNC_CLICKS: [(&str, Point); 3] = [
     ("add-device", (833., 303.)),
 ];
 const SYNC_SWITCH: Point = (864., 105.);
-const SYNC_SETUP_CREATE: Point = (455., 340.);
+const SYNC_SETUP_CREATE: Point = (455., 320.);
+
+/// Device approval: the prompt another device's request raises on a syncing device (over the
+/// notes, not the Sync page), its code step, the Sync page's Review entry, and the new
+/// device's Sync page with its code, then after a denial.
+fn device_approval(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<ApplicationView>,
+    out: &std::path::Path,
+) {
+    use desktop_gpui::product::{
+        account::{self, Account, Claims, User},
+        cloud::{
+            calls::{
+                AccountCloud, ApprovalCode, DeviceRequest, SyncBlock, SyncHealth, SyncState,
+                SyncStatus,
+            },
+            device_approval_view,
+        },
+    };
+    let fake = Arc::new(FakeCloud::default());
+    let now = chrono::Utc::now();
+    let ago = |minutes: i64| (now - chrono::Duration::minutes(minutes)).to_rfc3339();
+    let requested = (now - chrono::Duration::minutes(2)).to_rfc3339();
+    let request = serde_json::json!({"requestId": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+        "deviceFingerprint": "fp-iphone-0003", "deviceName": "Alex's iPhone", "platform": "ios",
+        "publicKey": "p".repeat(43), "commitment": "c".repeat(43), "approverPublicKey": null,
+        "revealedNonce": null, "createdAt": requested, "expiresAt": ago(-10), "status": "pending"});
+    fake.set(
+        "GET /sync/devices",
+        serde_json::json!({"maxDevices": 3,
+            "devices": [
+                {"deviceFingerprint": "fp-macbook-0001", "deviceName": "Alex's MacBook Pro", "lastSeenAt": ago(1)},
+            ],
+            "pendingDevices": [request.clone()]}),
+    );
+    let synced = SyncState {
+        enabled: true,
+        block: None,
+        status: SyncStatus {
+            configured: true,
+            running: true,
+            last_sync_at_ms: Some((now.timestamp_millis() - 3 * 60_000) as u64),
+            ..SyncStatus::default()
+        },
+        health: SyncHealth::default(),
+        fingerprint: "fp-macbook-0001".into(),
+        log: vec![],
+        approval: None,
+    };
+    *fake.sync.lock().unwrap() = synced.clone();
+    cx.update(|cx| {
+        cx.set_global(AccountCloud(fake.clone()));
+        account::set(
+            Account {
+                user: Some(User {
+                    id: "7f1c2a9e-3b4d-4e5f-8a6b-9c0d1e2f3a4b".into(),
+                    email: Some("alex@example.com".into()),
+                    created_at: None,
+                }),
+                claims: Some(Claims {
+                    entitlements: vec!["hyprnote_pro".into()],
+                    subscription_status: Some("active".into()),
+                    current_period_end: Some(account::now() + 20 * 86_400),
+                    ..Claims::default()
+                }),
+                workspaces: Some(vec![].into()),
+                trial_eligible: false,
+                devices: None,
+            },
+            cx,
+        )
+    });
+    open(cx, window, Route::Session(SessionId("s-sync".into())));
+    let parsed = DeviceRequest::parse(&request).unwrap();
+    cx.update(|cx| device_approval_view::ask(vec![parsed], cx));
+    settle(cx);
+    capture(cx, window, out, "desktop-01-approve-new-device");
+    click(
+        cx,
+        window,
+        DEVICE_APPROVAL_CONTINUE.0,
+        DEVICE_APPROVAL_CONTINUE.1,
+    );
+    capture(cx, window, out, "desktop-02-approver-code");
+    click(
+        cx,
+        window,
+        DEVICE_APPROVAL_NOT_NOW.0,
+        DEVICE_APPROVAL_NOT_NOW.1,
+    );
+
+    open(cx, window, Route::Settings("app".into()));
+    open(cx, window, Route::Settings("sync".into()));
+    capture(cx, window, out, "desktop-03-sync-page-review");
+
+    fake.set(
+        "GET /sync/devices",
+        serde_json::json!({"maxDevices": 3,
+            "devices": [
+                {"deviceFingerprint": "fp-macbook-0001", "deviceName": "Alex's MacBook Pro", "lastSeenAt": ago(1)},
+            ],
+            "pendingDevices": [request]}),
+    );
+    let waiting = SyncState {
+        block: Some(SyncBlock::ApprovalPending),
+        status: SyncStatus::default(),
+        fingerprint: "fp-iphone-0003".into(),
+        ..synced.clone()
+    };
+    for (approval, name) in [
+        (None, "desktop-04-new-device-waiting"),
+        (Some(false), "desktop-05-new-device-code"),
+        (Some(true), "desktop-06-new-device-confirmed"),
+    ] {
+        *fake.sync.lock().unwrap() = SyncState {
+            approval: approval.map(|confirmed| ApprovalCode {
+                code: "042917".into(),
+                confirmed,
+            }),
+            ..waiting.clone()
+        };
+        open(cx, window, Route::Settings("app".into()));
+        open(cx, window, Route::Settings("sync".into()));
+        capture(cx, window, out, name);
+    }
+    // The API no longer lists a denied request.
+    fake.set(
+        "GET /sync/devices",
+        serde_json::json!({"maxDevices": 3, "pendingDevices": [], "devices": [
+            {"deviceFingerprint": "fp-macbook-0001", "deviceName": "Alex's MacBook Pro", "lastSeenAt": ago(1)},
+        ]}),
+    );
+    *fake.sync.lock().unwrap() = SyncState {
+        block: Some(SyncBlock::ApprovalDenied),
+        status: SyncStatus::default(),
+        fingerprint: "fp-iphone-0003".into(),
+        ..synced.clone()
+    };
+    open(cx, window, Route::Settings("app".into()));
+    open(cx, window, Route::Settings("sync".into()));
+    capture(cx, window, out, "desktop-07-new-device-denied");
+    // A new desktop on an account that already has a key can ask another device from setup.
+    *fake.sync.lock().unwrap() = SyncState {
+        enabled: false,
+        block: Some(SyncBlock::SetupRequired),
+        status: SyncStatus::default(),
+        fingerprint: "fp-iphone-0003".into(),
+        ..synced
+    };
+    open(cx, window, Route::Settings("app".into()));
+    open(cx, window, Route::Settings("sync".into()));
+    click(
+        cx,
+        window,
+        DEVICE_APPROVAL_SYNC_SWITCH.0,
+        DEVICE_APPROVAL_SYNC_SWITCH.1,
+    );
+    capture(cx, window, out, "desktop-08-new-device-setup");
+
+    cx.update(|cx| {
+        cx.remove_global::<AccountCloud>();
+        account::set(Account::default(), cx);
+    });
+    open(cx, window, Route::Settings("app".into()));
+}
+
+const DEVICE_APPROVAL_CONTINUE: Point = (576., 354.);
+const DEVICE_APPROVAL_NOT_NOW: Point = (485., 382.);
+const DEVICE_APPROVAL_SYNC_SWITCH: Point = (864., 142.);
 
 /// Scrolls the settings content; negative deltas move the content up.
 fn scroll_content(cx: &mut HeadlessAppContext, window: WindowHandle<ApplicationView>, y: f32) {
@@ -3703,6 +4093,12 @@ impl desktop_gpui::product::cloud::calls::CloudCalls for FakeCloud {
             "https://anarlog.so/team/invite/{invitation}/#token={token}"
         ))
     }
+    fn devices(
+        &self,
+    ) -> futures::future::BoxFuture<'static, desktop_runtime::Result<serde_json::Value>> {
+        let value = self.answer("GET /sync/devices", None);
+        Box::pin(async move { Ok(value) })
+    }
     fn sync_state(
         &self,
     ) -> futures::future::BoxFuture<
@@ -3731,6 +4127,7 @@ impl desktop_gpui::product::cloud::calls::CloudCalls for FakeCloud {
                 state.enabled = enabled;
                 None
             }
+            SyncCommand::DeviceCode(_) => Some(zeroize::Zeroizing::new("042917".to_owned())),
             _ => None,
         };
         Box::pin(async move { Ok(key) })

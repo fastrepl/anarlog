@@ -4,9 +4,10 @@ use std::time::Duration;
 
 use common::{
     CloseInfo, MessageKind, MockUpstreamConfig, collect_text_messages, connect_to_proxy,
-    load_fixture, start_mock_server_with_config, start_server_with_upstream_url,
+    connect_to_url, load_fixture, start_mock_server_with_config, start_server_with_upstream_url,
 };
 use owhisper_client::Provider;
+use transcribe_proxy::WebSocketProxy;
 
 const TEST_RESPONSE_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -151,5 +152,53 @@ async fn replays_provider_errors() {
 
         assert_any_message_contains(&result.messages, needles, fixture);
         assert_close_code_in(result.close_info, close_codes, fixture);
+    }
+}
+
+#[tokio::test]
+async fn preserves_custom_user_agent_and_appends_anarlog_once_on_handshake() {
+    let _ = tracing_subscriber::fmt::try_init();
+
+    for configured_user_agent in ["Provider/1.0", "Provider/1.0 Anarlog"] {
+        let recording = load_fixture("deepgram_normal.jsonl");
+        let mock_handle = start_mock_server_with_config(
+            recording,
+            MockUpstreamConfig::default().expected_user_agent("Provider/1.0 Anarlog"),
+        )
+        .await
+        .expect("failed to start mock server");
+
+        let proxy = WebSocketProxy::builder()
+            .upstream_url(mock_handle.ws_url())
+            .header("User-Agent", configured_user_agent)
+            .build()
+            .expect("valid websocket proxy");
+
+        let app = axum::Router::new().route(
+            "/listen",
+            axum::routing::get(move |ws: axum::extract::ws::WebSocketUpgrade| {
+                let proxy = proxy.clone();
+                async move { proxy.handle_upgrade_with_guard(ws, ()).await }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy_addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+
+        let ws_stream = connect_to_url(&format!("ws://{proxy_addr}/listen")).await;
+        let (messages, close_info) = collect_text_messages(ws_stream, TEST_RESPONSE_TIMEOUT).await;
+        let result = ReplayResult {
+            messages,
+            close_info,
+        };
+
+        assert_replay_messages(
+            &result,
+            &["Hello world", "This is a test"],
+            configured_user_agent,
+        );
+        assert_close_code(result.close_info, 1000, configured_user_agent);
     }
 }

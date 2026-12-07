@@ -15,27 +15,38 @@ use crate::{
         state::{ChatEvent, ChatMode},
     },
     contracts::{EditorEvent, EditorInit, LaneContext, WorkspaceEvent},
-    editor::{EditorPane, menu::EditorRequest},
+    editor::{EditorPane, EditorReadOnlyReason, menu::EditorRequest},
     ui::theme::{system_font, theme},
     workspace::{NoteEvent, NoteView, WorkspaceView, navigation::Route},
 };
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum CloseState {
+    #[default]
+    Open,
+    /// Closing waits for an unsaved title to save first.
+    WaitingForTitle,
+    /// Flushing drafts before closing the window.
+    Flushing,
+}
 
 /// Shipping's standalone note window (`routes/app/note.$sessionId.tsx`): the whole note with
 /// its chat. Navigation, meeting and product requests go to the main window.
 pub struct NoteWindow {
     id: SessionId,
+    window: gpui::AnyWindowHandle,
+    app: Option<WeakEntity<crate::application::ApplicationView>>,
     runtime: RuntimeHandle,
     vault: PathBuf,
     note: Entity<NoteView>,
     editor: Option<Entity<EditorPane>>,
     chat: Entity<ChatView>,
     focus: FocusHandle,
-    closing: bool,
-    /// Writers are paused (a storage move): the note and its chat are hidden, as in the main
-    /// window, so nothing here can write until the app relaunches or resumes.
+    restore_focus: Option<FocusHandle>,
+    close_state: CloseState,
+    /// Writers are paused or the app is quitting: the note and its chat stay visible under an
+    /// input/accessibility-blocking overlay so nothing here can write until relaunch or resume.
     paused: bool,
-    /// Closing waits for an unsaved title to save first.
-    close_after_title: bool,
     status: String,
     /// Width added so the note keeps its minimum beside the chat's right panel.
     widened: Option<Pixels>,
@@ -80,6 +91,11 @@ impl NoteWindow {
             false
         });
         let subscriptions = vec![
+            cx.on_focus_lost(window, |this, window, cx| {
+                if this.input_blocked() {
+                    this.focus.focus(window, cx);
+                }
+            }),
             cx.observe_in(&chat, window, |this, _, window, cx| {
                 this.fit_right_panel(window, cx)
             }),
@@ -100,11 +116,13 @@ impl NoteWindow {
                 |this, _, event: &NoteEvent, window, cx| match event {
                     NoteEvent::TitleUpdated(session) => {
                         window.set_window_title(&session.summary.title);
-                        if std::mem::take(&mut this.close_after_title) {
+                        if this.close_state == CloseState::WaitingForTitle {
+                            this.close_state = CloseState::Open;
                             this.close(window, cx);
                         }
                     }
-                    NoteEvent::RenameFailed if std::mem::take(&mut this.close_after_title) => {
+                    NoteEvent::RenameFailed if this.close_state == CloseState::WaitingForTitle => {
+                        this.close_state = CloseState::Open;
                         this.status = "Close paused; the title was not saved.".into();
                         cx.notify();
                     }
@@ -123,20 +141,30 @@ impl NoteWindow {
         note.update(cx, |note, cx| note.show(session, cx));
         Self {
             id,
+            window: window.window_handle(),
+            app: None,
             runtime,
             vault,
             note,
             editor: None,
             chat,
             focus: cx.focus_handle(),
-            closing: false,
+            restore_focus: None,
+            close_state: CloseState::Open,
             paused: false,
-            close_after_title: false,
             status: String::new(),
             widened: None,
             editor_subscriptions: Vec::new(),
             _subscriptions: subscriptions,
         }
+    }
+
+    fn is_closing(&self) -> bool {
+        self.close_state == CloseState::Flushing
+    }
+
+    fn input_blocked(&self) -> bool {
+        self.paused || self.is_closing()
     }
 
     /// The memo editor, which the note view shows as its content.
@@ -147,6 +175,8 @@ impl NoteWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let paused = self.paused;
+        let closing = self.is_closing();
         let editor = match &self.editor {
             Some(editor) if &editor.read(cx).init.session_id == session_id => editor.clone(),
             _ => {
@@ -159,6 +189,12 @@ impl NoteWindow {
                 let editor = cx.new(|cx| {
                     let mut editor = EditorPane::new(LaneContext { runtime }, init, window, cx);
                     editor.configure_attachments(vault, cx);
+                    if paused {
+                        editor.lock_read_only(EditorReadOnlyReason::WritersPaused, cx);
+                    }
+                    if closing {
+                        editor.lock_read_only(EditorReadOnlyReason::WindowClosing, cx);
+                    }
                     editor
                 });
                 self.editor_subscriptions = vec![
@@ -178,22 +214,37 @@ impl NoteWindow {
         });
     }
 
+    /// Flushes unsaved memo and summary edits. When `read_only` is `true`, acquires
+    /// [`EditorReadOnlyReason::WritersPaused`]; when `false`, flushes without clearing any
+    /// existing read-only lock owners.
     pub fn flush(
         &mut self,
         read_only: bool,
         cx: &mut Context<Self>,
     ) -> BoxFuture<'static, Result<()>> {
-        if self.note.read(cx).has_unsaved_title(cx) {
+        self.flush_with_lock(read_only.then_some(EditorReadOnlyReason::WritersPaused), cx)
+    }
+
+    pub fn flush_with_lock(
+        &mut self,
+        lock: Option<EditorReadOnlyReason>,
+        cx: &mut Context<Self>,
+    ) -> BoxFuture<'static, Result<()>> {
+        if let Some(reason) = lock {
+            self.lock_read_only(reason, cx);
+        }
+        if self.note.read(cx).has_unsaved_title(cx) || self.note.read(cx).is_versions_busy() {
             return Box::pin(async { Err(ServiceError::Busy) });
         }
         let mut flushes = self
             .note
-            .update(cx, |note, cx| note.flush_summaries(read_only, cx));
+            .update(cx, |note, cx| note.flush_summaries_with_reason(None, cx));
+        flushes.extend(
+            self.note
+                .update(cx, |note, cx| note.flush_transcript(false, cx)),
+        );
         if let Some(editor) = &self.editor {
-            flushes.push(editor.update(cx, |editor, cx| {
-                editor.set_read_only(read_only, cx);
-                editor.flush()
-            }));
+            flushes.push(editor.update(cx, |editor, _| editor.flush()));
         }
         Box::pin(async move {
             for flush in flushes {
@@ -203,23 +254,73 @@ impl NoteWindow {
         })
     }
 
+    fn sync_input_blocked(&self, cx: &mut gpui::App) {
+        crate::ui::a11y::set_window_input_blocked(self.window, self.input_blocked(), cx);
+    }
+
     pub fn pause(&mut self, cx: &mut Context<Self>) -> BoxFuture<'static, Result<()>> {
         self.paused = true;
+        self.sync_input_blocked(cx);
         cx.notify();
-        self.flush(true, cx)
+        self.flush_with_lock(Some(EditorReadOnlyReason::WritersPaused), cx)
     }
 
     pub fn note(&self) -> Entity<NoteView> {
         self.note.clone()
     }
 
+    pub fn lock_read_only(&mut self, reason: EditorReadOnlyReason, cx: &mut Context<Self>) {
+        self.note
+            .update(cx, |note, cx| note.lock_summaries(reason, cx));
+        if let Some(editor) = &self.editor {
+            editor.update(cx, |editor, cx| editor.lock_read_only(reason, cx));
+        }
+    }
+
+    pub fn unlock_read_only(&mut self, reason: EditorReadOnlyReason, cx: &mut Context<Self>) {
+        if let Some(editor) = &self.editor {
+            editor.update(cx, |editor, cx| editor.unlock_read_only(reason, cx));
+        }
+        self.note
+            .update(cx, |note, cx| note.unlock_summaries(reason, cx));
+    }
+
     pub fn resume(&mut self, cx: &mut Context<Self>) {
         self.paused = false;
+        self.sync_input_blocked(cx);
+        self.unlock_read_only(EditorReadOnlyReason::WritersPaused, cx);
         cx.notify();
-        if let Some(editor) = &self.editor {
-            editor.update(cx, |editor, cx| editor.set_read_only(false, cx));
+    }
+
+    pub fn reveal_transcript_conflict(&mut self, cx: &mut Context<Self>) -> bool {
+        self.note
+            .update(cx, |note, cx| note.reveal_transcript_conflict(cx))
+    }
+
+    pub(crate) fn set_app(&mut self, app: WeakEntity<crate::application::ApplicationView>) {
+        self.app = Some(app);
+    }
+
+    fn capture_input_block_key(
+        &mut self,
+        event: &KeyDownEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.input_blocked() {
+            return;
         }
-        self.note.update(cx, |note, cx| note.resume_summaries(cx));
+        if crate::application::is_quit_shortcut(&event.keystroke) {
+            if let Some(app) = &self.app
+                && app
+                    .update(cx, |app, cx| app.handle_quit_shortcut_key_down(event, cx))
+                    .unwrap_or(false)
+            {
+                cx.stop_propagation();
+            }
+            return;
+        }
+        cx.stop_propagation();
     }
 
     #[cfg(test)]
@@ -234,27 +335,60 @@ impl NoteWindow {
         self.editor.clone()
     }
 
+    #[cfg(test)]
+    pub(crate) fn close_for_test(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close(window, cx);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn status(&self) -> &str {
+        &self.status
+    }
+
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.closing {
+        if self.is_closing() {
+            return;
+        }
+        if self.note.read(cx).is_versions_busy() {
+            self.status = "Close paused; finish resolving or restoring this note first.".into();
+            cx.notify();
             return;
         }
         if self.note.read(cx).has_unsaved_title(cx) {
-            self.close_after_title = true;
+            if self.paused {
+                self.status = "Close paused; writers are paused with an unsaved title.".into();
+                cx.notify();
+                return;
+            }
+            self.close_state = CloseState::WaitingForTitle;
             self.note.update(cx, |note, cx| note.rename(cx));
             return;
         }
-        self.closing = true;
+        self.close_state = CloseState::Flushing;
+        self.sync_input_blocked(cx);
         self.status.clear();
-        let flush = self.flush(true, cx);
+        cx.notify();
+        let flush = self.flush_with_lock(Some(EditorReadOnlyReason::WindowClosing), cx);
         cx.spawn_in(window, async move |this, cx| {
             let result = flush.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                this.closing = false;
+                this.close_state = CloseState::Open;
                 match result {
-                    Ok(()) => window.remove_window(),
+                    Ok(()) => {
+                        crate::ui::a11y::set_window_input_blocked(this.window, false, cx);
+                        window.remove_window();
+                    }
                     Err(error) => {
-                        this.resume(cx);
-                        this.status = format!("Close paused; draft retained: {error}");
+                        // Release only this close attempt's lock so an active pause or sibling
+                        // read-only owner remains intact.
+                        this.unlock_read_only(EditorReadOnlyReason::WindowClosing, cx);
+                        this.sync_input_blocked(cx);
+                        let revealed_transcript = this.reveal_transcript_conflict(cx);
+                        this.status = if revealed_transcript {
+                            format!("Close paused; review transcript draft: {error}")
+                        } else {
+                            format!("Close paused; draft retained: {error}")
+                        };
                         cx.notify();
                     }
                 }
@@ -298,30 +432,59 @@ impl NoteWindow {
 impl Render for NoteWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme(window);
+        let input_blocked = self.input_blocked();
+        self.sync_input_blocked(cx);
+        let lock_gate = crate::application::lock::gate(window, cx);
+        if input_blocked {
+            if self.restore_focus.is_none()
+                && let Some(focused) = window.focused(cx)
+                && focused != self.focus
+                && focused.is_rendered(window)
+            {
+                self.restore_focus = Some(focused);
+            }
+            if window
+                .focused(cx)
+                .is_none_or(|focused| !focused.is_rendered(window))
+                || (self.focus.is_rendered(window) && !self.focus.contains_focused(window, cx))
+            {
+                self.focus.focus(window, cx);
+            }
+        } else {
+            let restore = self.restore_focus.take();
+            if self.focus.is_focused(window) {
+                if lock_gate.is_some() {
+                    window.blur(cx);
+                } else if let Some(previous) =
+                    restore.filter(|handle| handle != &self.focus && handle.is_rendered(window))
+                {
+                    previous.focus(window, cx);
+                }
+            }
+        }
         // Shipping wraps every window in `AppLockGate`; the note and its chat hide with the app.
-        let body = if let Some(gate) = crate::application::lock::gate(window, cx) {
+        let body = if let Some(gate) = lock_gate {
             div()
                 .id("note-window")
                 .size_full()
                 .font_family(system_font(cx))
+                .when(input_blocked, |view| view.track_focus(&self.focus))
+                .capture_key_down(cx.listener(Self::capture_input_block_key))
                 .child(gate)
-                .into_any_element()
-        } else if self.paused {
-            div()
-                .id("note-window")
-                .size_full()
-                .bg(colors.background)
                 .into_any_element()
         } else {
             let route = Route::Session(self.id.clone());
+            let chat_panel = crate::chat::right_panel(&self.chat, window, cx);
             div()
                 .id("note-window")
+                .relative()
                 .size_full()
                 .flex()
                 .font_family(system_font(cx))
                 .text_color(colors.foreground)
                 .bg(colors.background)
                 .track_focus(&self.focus)
+                .capture_key_down(cx.listener(Self::capture_input_block_key))
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                     if event.keystroke.key == "escape" {
                         this.escape(window, cx);
@@ -329,34 +492,361 @@ impl Render for NoteWindow {
                     }
                 }))
                 .child(
-                    // Shipping's `MainPanel`: a bordered card.
                     div()
+                        .id("note-window-content-scope")
                         .relative()
                         .flex_1()
                         .min_w_0()
                         .h_full()
                         .flex()
-                        .flex_col()
-                        .overflow_hidden()
-                        .bg(colors.card)
-                        .border_1()
-                        .border_color(colors.border)
-                        .child(div().flex_1().min_h_0().child(self.note.clone()))
-                        .when(!self.status.is_empty(), |card| {
-                            card.child(
-                                div()
-                                    .px_3()
-                                    .py_1()
-                                    .text_xs()
-                                    .text_color(colors.muted_foreground)
-                                    .child(self.status.clone()),
-                            )
+                        .when(input_blocked, |view| {
+                            view.role(gpui::Role::Group)
+                                .a11y_synthetic_children(|builder| {
+                                    let node = builder.parent_node();
+                                    node.set_hidden();
+                                    node.set_disabled();
+                                })
+                                .capture_any_mouse_down(|_, window, cx| {
+                                    window.prevent_default();
+                                    cx.stop_propagation();
+                                })
+                                .capture_any_mouse_up(|_, window, cx| {
+                                    window.prevent_default();
+                                    cx.stop_propagation();
+                                })
                         })
-                        .children(crate::chat::overlay(&self.chat, &route, window, cx)),
+                        .child(
+                            // Shipping's `MainPanel`: a bordered card.
+                            div()
+                                .relative()
+                                .flex_1()
+                                .min_w_0()
+                                .h_full()
+                                .flex()
+                                .flex_col()
+                                .overflow_hidden()
+                                .bg(colors.card)
+                                .border_1()
+                                // The chat panel's own border divides them.
+                                .when(chat_panel.is_some(), |card| card.border_r_0())
+                                .border_color(colors.border)
+                                .child(div().flex_1().min_h_0().child(self.note.clone()))
+                                .when(!self.status.is_empty(), |card| {
+                                    card.child(
+                                        div()
+                                            .px_3()
+                                            .py_1()
+                                            .text_xs()
+                                            .text_color(colors.muted_foreground)
+                                            .child(self.status.clone()),
+                                    )
+                                })
+                                .children(crate::chat::overlay(&self.chat, &route, window, cx)),
+                        )
+                        .children(chat_panel)
+                        .when(input_blocked, |view| {
+                            view.child(
+                                div()
+                                    .id("note-window-input-block")
+                                    .absolute()
+                                    .inset_0()
+                                    .bg(colors.background.opacity(0.35))
+                                    .occlude()
+                                    .on_any_mouse_down(|_, window, cx| {
+                                        window.prevent_default();
+                                        cx.stop_propagation();
+                                    })
+                                    .on_scroll(|_, _, cx| {
+                                        cx.stop_propagation();
+                                    }),
+                            )
+                        }),
                 )
-                .children(crate::chat::right_panel(&self.chat, window, cx))
                 .into_any_element()
         };
         crate::i18n::locale_scope("note-window-locale-root", crate::i18n::SOURCE_LOCALE, body)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use desktop_runtime::Profile;
+    use futures::executor::block_on;
+    use gpui::{EntityInputHandler, TestAppContext};
+
+    use super::*;
+
+    fn settle(
+        cx: &mut gpui::VisualTestContext,
+        done: impl Fn(&mut gpui::VisualTestContext) -> bool,
+    ) {
+        for _ in 0..600 {
+            cx.run_until_parked();
+            if done(cx) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("note window did not settle");
+    }
+
+    #[gpui::test]
+    fn flush_without_read_only_preserves_locks_and_failed_close_while_paused_keeps_pause(
+        cx: &mut TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("note-window.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        let open = block_on(runtime.create_note("Standalone".into()).unwrap().receive()).unwrap();
+        let doc_id = open.note.as_ref().unwrap().id.clone();
+
+        let runtime_view = runtime.clone();
+        let vault = directory.path().to_path_buf();
+        let (note_window, cx) = cx.add_window_view(|window, cx| {
+            NoteWindow::new(
+                runtime_view,
+                open,
+                vault,
+                WeakEntity::new_invalid(),
+                window,
+                cx,
+            )
+        });
+        settle(cx, |cx| {
+            note_window.read_with(cx, |win, cx| win.is_editor_loaded(cx))
+        });
+        let editor = note_window.read_with(cx, |win, _| win.editor().unwrap());
+
+        // 1. `NoteWindow::flush(false)` must never clear BriefGenerating, WritersPaused, or
+        // WindowClosing locks.
+        editor.update(cx, |editor, cx| {
+            editor.lock_read_only(EditorReadOnlyReason::BriefGenerating, cx);
+            editor.lock_read_only(EditorReadOnlyReason::WritersPaused, cx);
+            editor.lock_read_only(EditorReadOnlyReason::WindowClosing, cx);
+        });
+        let flushed = note_window.update(cx, |win, cx| win.flush(false, cx));
+        block_on(flushed).unwrap();
+        editor.read_with(cx, |editor, _| {
+            assert!(editor.is_read_only());
+            assert!(editor.has_read_only_reason(EditorReadOnlyReason::BriefGenerating));
+            assert!(editor.has_read_only_reason(EditorReadOnlyReason::WritersPaused));
+            assert!(editor.has_read_only_reason(EditorReadOnlyReason::WindowClosing));
+        });
+        editor.update(cx, |editor, cx| {
+            editor.unlock_read_only(EditorReadOnlyReason::BriefGenerating, cx);
+            editor.unlock_read_only(EditorReadOnlyReason::WritersPaused, cx);
+            editor.unlock_read_only(EditorReadOnlyReason::WindowClosing, cx);
+        });
+        assert!(!editor.read_with(cx, |editor, _| editor.is_read_only()));
+
+        // 2. If `NoteWindow::close` flush fails while `paused` is active, it must release only
+        // WindowClosing and keep `paused`, `WritersPaused`, and input-blocking intact.
+        editor.update_in(cx, |editor, window, cx| {
+            EntityInputHandler::replace_and_mark_text_in_range(
+                editor,
+                None,
+                "composing",
+                None,
+                window,
+                cx,
+            );
+        });
+        let paused_flush = note_window.update(cx, |win, cx| win.pause(cx));
+        assert!(block_on(paused_flush).is_err());
+        note_window.read_with(cx, |win, _| assert!(win.paused));
+        assert!(editor.read_with(cx, |editor, _| {
+            editor.has_read_only_reason(EditorReadOnlyReason::WritersPaused)
+        }));
+
+        note_window.update_in(cx, |win, window, cx| win.close(window, cx));
+        settle(cx, |cx| {
+            note_window.read_with(cx, |win, _| {
+                win.close_state == CloseState::Open && win.status.contains("Close paused")
+            })
+        });
+        note_window.update_in(cx, |win, window, cx| {
+            assert!(
+                win.paused,
+                "failed close while paused must not unpause the window"
+            );
+            assert!(win.input_blocked());
+            assert!(crate::ui::a11y::is_window_input_blocked(window, cx));
+        });
+        editor.read_with(cx, |editor, _| {
+            assert!(editor.is_read_only());
+            assert!(editor.has_read_only_reason(EditorReadOnlyReason::WritersPaused));
+            assert!(!editor.has_read_only_reason(EditorReadOnlyReason::WindowClosing));
+        });
+
+        // 3. After resuming and resolving composition, `flush(false)` also preserves RemotelyDeleted.
+        note_window.update(cx, |win, cx| win.resume(cx));
+        editor.update_in(cx, |editor, window, cx| {
+            EntityInputHandler::unmark_text(editor, window, cx);
+        });
+        let saved = editor.update(cx, |editor, _| editor.flush());
+        block_on(saved).unwrap().unwrap();
+        settle(cx, |cx| {
+            editor.read_with(cx, |editor, _| !editor.is_dirty())
+        });
+
+        block_on(
+            runtime
+                .submit(move |services| async move {
+                    sqlx::query("DELETE FROM session_documents WHERE id = ?")
+                        .bind(doc_id.0.as_ref())
+                        .execute(services.db.pool())
+                        .await
+                        .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
+                    Ok(())
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        settle(cx, |cx| {
+            editor.read_with(cx, |editor, _| {
+                editor.has_read_only_reason(EditorReadOnlyReason::RemotelyDeleted)
+            })
+        });
+        let flushed = note_window.update(cx, |win, cx| win.flush(false, cx));
+        block_on(flushed).unwrap();
+        editor.read_with(cx, |editor, _| {
+            assert!(editor.is_read_only());
+            assert!(editor.has_read_only_reason(EditorReadOnlyReason::RemotelyDeleted));
+        });
+
+        drop((editor, note_window));
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn standalone_close_is_blocked_while_version_operation_is_in_flight(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("note-window-versions.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        let open = block_on(runtime.create_note("Standalone".into()).unwrap().receive()).unwrap();
+        let session_id = open.summary.id.clone();
+
+        block_on(
+            runtime
+                .submit(move |services| async move {
+                    services
+                        .executor
+                        .execute(
+                            "INSERT INTO e2ee_field_conflicts (id, table_name, row_id, field_name, value_json)
+                             VALUES ('c1', 'sessions', ?, 'title', '\"Remote title\"')"
+                                .into(),
+                            vec![serde_json::json!(session_id)],
+                        )
+                        .await
+                        .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
+                    Ok(())
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+
+        let runtime_view = runtime.clone();
+        let vault = directory.path().to_path_buf();
+        let note_window = cx.add_window(|window, cx| {
+            NoteWindow::new(
+                runtime_view,
+                open,
+                vault,
+                WeakEntity::new_invalid(),
+                window,
+                cx,
+            )
+        });
+        let settle_app = |cx: &mut TestAppContext, done: &dyn Fn(&mut TestAppContext) -> bool| {
+            for _ in 0..600 {
+                cx.run_until_parked();
+                if done(cx) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            panic!("note window did not settle");
+        };
+        settle_app(cx, &|cx| {
+            note_window
+                .read_with(cx, |win, cx| {
+                    win.is_editor_loaded(cx) && win.note().read(cx).version_conflicts_len() == 1
+                })
+                .unwrap_or(false)
+        });
+        let editor = note_window
+            .read_with(cx, |win, _| win.editor().unwrap())
+            .unwrap();
+        let window_handle: gpui::AnyWindowHandle = note_window.into();
+
+        // Hold the runtime DB queue so conflict resolution remains in flight.
+        let (gate_tx, gate_rx) = futures::channel::oneshot::channel::<()>();
+        let gate = runtime
+            .submit(move |_| async move {
+                let _ = gate_rx.await;
+                Ok(())
+            })
+            .unwrap();
+
+        let note = note_window.read_with(cx, |win, _| win.note()).unwrap();
+        cx.update(|cx| note.update(cx, |note, cx| note.keep_this_version_for_test(cx)));
+        assert!(cx.read(|cx| note.read(cx).is_versions_busy()));
+
+        // Exercise NoteWindow::close directly: its guard must stop immediately without entering
+        // Flushing, blocking input, or acquiring WindowClosing.
+        note_window
+            .update(cx, |win, window, cx| {
+                win.close(window, cx);
+                assert_eq!(win.close_state, CloseState::Open);
+                assert!(!win.input_blocked());
+                assert!(!crate::ui::a11y::is_window_input_blocked(window, cx));
+                assert!(!win.status.is_empty());
+            })
+            .unwrap();
+        assert!(!cx.read(|cx| {
+            editor
+                .read(cx)
+                .has_read_only_reason(EditorReadOnlyReason::WindowClosing)
+        }));
+        cx.run_until_parked();
+        assert!(
+            cx.read(|cx| cx.windows().contains(&window_handle)),
+            "standalone window must stay open while version operation is in flight"
+        );
+        let flush_while_busy = note_window
+            .update(cx, |win, _, cx| win.flush_with_lock(None, cx))
+            .unwrap();
+        assert!(matches!(
+            block_on(flush_while_busy),
+            Err(ServiceError::Busy)
+        ));
+
+        // Release the gate; once the version operation finishes, standalone close succeeds.
+        gate_tx.send(()).unwrap();
+        block_on(gate.receive()).unwrap();
+        settle_app(cx, &|cx| cx.read(|cx| !note.read(cx).is_versions_busy()));
+        note_window
+            .update(cx, |win, window, cx| win.close(window, cx))
+            .unwrap();
+        settle_app(cx, &|cx| {
+            !cx.read(|cx| cx.windows().contains(&window_handle))
+        });
+
+        drop((editor, note));
+        block_on(runtime.shutdown()).unwrap();
     }
 }

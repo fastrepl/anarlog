@@ -11,7 +11,7 @@ use gpui::{
 };
 
 use crate::ui::a11y::Accessible;
-use crate::ui::theme::Theme;
+use crate::ui::theme::{Theme, radius};
 
 /// Width of the fixed control column in a setting row (`w-48`).
 pub const CONTROL_WIDTH: f32 = 192.;
@@ -134,6 +134,7 @@ pub fn switch(
         .flex_shrink_0()
         .flex()
         .items_center()
+        .rounded(radius::FULL)
         .border_2()
         .border_color(if checked {
             colors.primary
@@ -146,11 +147,17 @@ pub fn switch(
             colors.muted
         })
         .when(checked, |view| view.pl(px(20.)))
-        .child(div().size(px(20.)).shadow_lg().bg(if checked {
-            colors.primary_foreground
-        } else {
-            colors.background
-        }))
+        .child(
+            div()
+                .size(px(20.))
+                .rounded(radius::FULL)
+                .shadow_lg()
+                .bg(if checked {
+                    colors.primary_foreground
+                } else {
+                    colors.background
+                }),
+        )
         .when(!enabled, |view| view.opacity(0.5))
         .when(enabled, |view| view.cursor_pointer().on_click(on_click))
 }
@@ -174,6 +181,7 @@ pub fn outline_button(
         .items_center()
         .justify_center()
         .gap_2()
+        .rounded(radius::FULL)
         .border_1()
         .border_color(colors.input)
         .bg(colors.background)
@@ -216,12 +224,12 @@ pub fn select_trigger(
         .a11y_disabled(!enabled)
         .w_full()
         .h(px(36.))
-        .pl_3()
-        .pr_2()
+        .px_3()
         .flex()
         .items_center()
         .justify_between()
         .gap_2()
+        .rounded(radius::FULL)
         .border_1()
         .border_color(colors.input)
         .bg(colors.card)
@@ -409,6 +417,7 @@ pub fn menu_panel(colors: &Theme) -> Stateful<Div> {
         .p_1()
         .flex()
         .flex_col()
+        .rounded(radius::LG)
         .border_1()
         .border_color(colors.border)
         .bg(colors.popover)
@@ -432,11 +441,12 @@ pub fn select_item(
         .relative()
         .w_full()
         .py(px(6.))
-        .pl_2()
+        .pl_3()
         .pr_8()
         .flex()
         .items_center()
         .gap_2()
+        .rounded(radius::FULL)
         .text_sm()
         .cursor_pointer()
         .hover(move |style| style.bg(hover))
@@ -446,7 +456,7 @@ pub fn select_item(
                     .absolute()
                     .top_0()
                     .bottom_0()
-                    .right_2()
+                    .right_3()
                     .flex()
                     .items_center()
                     .child(icon("product/CheckIcon.svg", 16., colors.foreground)),
@@ -491,10 +501,11 @@ pub fn command_item(
         .a11y_option(option_name(&label, &detail), selected)
         .w_full()
         .py(px(6.))
-        .px_2()
+        .px_3()
         .flex()
         .items_center()
         .gap_2()
+        .rounded(radius::FULL)
         .text_sm()
         .cursor_pointer()
         .hover(move |style| style.bg(hover))

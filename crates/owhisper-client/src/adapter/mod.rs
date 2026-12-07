@@ -336,8 +336,12 @@ pub(crate) fn build_url_with_scheme(
     use_ws: bool,
 ) -> url::Url {
     let host = parsed.host_str().unwrap_or(default_host);
-    let is_local = is_local_host(host);
-    let scheme = match (use_ws, is_local) {
+    let is_plaintext = match parsed.scheme() {
+        "http" | "ws" => true,
+        "https" | "wss" => false,
+        _ => is_local_host(host),
+    };
+    let scheme = match (use_ws, is_plaintext) {
         (true, true) => "ws",
         (true, false) => "wss",
         (false, true) => "http",
@@ -353,13 +357,13 @@ pub(crate) fn build_url_with_scheme(
 }
 
 pub fn set_scheme_from_host(url: &mut url::Url) {
-    if let Some(host) = url.host_str() {
-        if is_local_host(host) {
-            let _ = url.set_scheme("ws");
-        } else {
-            let _ = url.set_scheme("wss");
-        }
-    }
+    let scheme = match url.scheme() {
+        "http" | "ws" => "ws",
+        "https" | "wss" => "wss",
+        _ if url.host_str().is_some_and(is_local_host) => "ws",
+        _ => "wss",
+    };
+    let _ = url.set_scheme(scheme);
 }
 
 pub fn is_local_host(host: &str) -> bool {
@@ -809,7 +813,7 @@ impl AdapterKind {
                 DeepgramAdapter::language_support_live(languages, model)
             }
             Self::Soniox => SonioxAdapter::language_support_live(languages),
-            Self::AssemblyAI => AssemblyAIAdapter::language_support_live(languages),
+            Self::AssemblyAI => AssemblyAIAdapter::language_support_live(languages, model),
             Self::Gladia => GladiaAdapter::language_support_live(languages, model),
             Self::OpenAI => OpenAIAdapter::language_support_live(languages),
             Self::OpenRouter => LanguageSupport::NotSupported,

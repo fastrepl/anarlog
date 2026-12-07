@@ -376,6 +376,7 @@ impl NativeServices {
             }),
             secret: crate::meeting::config::keyring_secrets(identifier.into()),
             secret_write: crate::meeting::subscription::keyring_writer(identifier.into()),
+            subscription_coordinator: Default::default(),
         };
         let stop_models = models.clone();
         runtime

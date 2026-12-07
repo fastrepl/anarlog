@@ -11,23 +11,38 @@ pub(super) fn collect_segments(
 ) -> Vec<ProtoSegment> {
     let max_gap_ms = options.and_then(|opts| opts.max_gap_ms).unwrap_or(3000);
     let mut segments: Vec<ProtoSegment> = Vec::new();
+    let mut segment_end_ms: Vec<i64> = Vec::new();
     let mut last_segment_by_channel: HashMap<ChannelProfile, usize> = HashMap::new();
 
     for frame in frames {
         let key = determine_key(&frame, &segments, &last_segment_by_channel);
 
-        let should_merge = segments.last().is_some_and(|last| {
-            last.key == key
-                && (frame.word.start_ms - last.words.last().map_or(0, |word| word.word.end_ms))
-                    <= max_gap_ms
-        });
+        let merge_index = last_segment_by_channel
+            .get(&key.channel)
+            .copied()
+            .filter(|&index| {
+                let last = &segments[index];
+                let last_end = segment_end_ms[index];
+                if last.key != key || frame.word.start_ms - last_end > max_gap_ms {
+                    return false;
+                }
+                // Continue only past overlapping turns with no complete word inside this pause.
+                segments[index + 1..].iter().all(|segment| {
+                    segment
+                        .words
+                        .first()
+                        .is_some_and(|word| word.word.start_ms < last_end)
+                }) && !has_complete_word_in_pause(&segments, index, last_end, frame.word.start_ms)
+            });
 
-        if should_merge {
-            segments.last_mut().unwrap().words.push(frame);
+        if let Some(index) = merge_index {
+            segment_end_ms[index] = segment_end_ms[index].max(frame.word.end_ms);
+            segments[index].words.push(frame);
             continue;
         }
 
         let channel = key.channel;
+        segment_end_ms.push(frame.word.end_ms);
         segments.push(ProtoSegment {
             key,
             words: vec![frame],
@@ -40,14 +55,32 @@ pub(super) fn collect_segments(
 
 pub(super) fn propagate_identity(segments: &mut Vec<ProtoSegment>, speaker_state: &SpeakerState) {
     let mut write_index = 0;
-    let mut last_kept_key: Option<SegmentKey> = None;
     let mut last_kept_idx: Option<usize> = None;
 
     for read_index in 0..segments.len() {
         assign_complete_channel_human_id(&mut segments[read_index], speaker_state);
 
-        let should_merge = last_kept_key.as_ref().is_some_and(|last_key| {
-            should_merge_adjacent_keys(last_key, &segments[read_index].key)
+        let should_merge = last_kept_idx.is_some_and(|kept_index| {
+            should_merge_adjacent_keys(&segments[kept_index].key, &segments[read_index].key)
+                && !segments[kept_index]
+                    .words
+                    .iter()
+                    .map(|word| word.word.end_ms)
+                    .max()
+                    .zip(
+                        segments[read_index]
+                            .words
+                            .first()
+                            .map(|word| word.word.start_ms),
+                    )
+                    .is_some_and(|(kept_end, next_start)| {
+                        has_complete_word_in_pause(
+                            &segments[..write_index],
+                            kept_index,
+                            kept_end,
+                            next_start,
+                        )
+                    })
         });
 
         if should_merge {
@@ -58,7 +91,6 @@ pub(super) fn propagate_identity(segments: &mut Vec<ProtoSegment>, speaker_state
             continue;
         }
 
-        last_kept_key = Some(segments[read_index].key.clone());
         if write_index != read_index {
             segments.swap(write_index, read_index);
         }
@@ -67,6 +99,28 @@ pub(super) fn propagate_identity(segments: &mut Vec<ProtoSegment>, speaker_state
     }
 
     segments.truncate(write_index);
+}
+
+fn has_complete_word_in_pause(
+    segments: &[ProtoSegment],
+    skip_index: usize,
+    pause_start: i64,
+    pause_end: i64,
+) -> bool {
+    if pause_start > pause_end {
+        return false;
+    }
+    segments.iter().enumerate().any(|(index, segment)| {
+        if index == skip_index {
+            return false;
+        }
+        let start = segment
+            .words
+            .partition_point(|word| word.word.start_ms < pause_start);
+        segment.words[start..]
+            .iter()
+            .any(|word| word.word.end_ms <= pause_end)
+    })
 }
 
 pub(super) fn finalize_segments(proto_segments: Vec<ProtoSegment>) -> Vec<Segment> {

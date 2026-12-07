@@ -9,23 +9,38 @@ import { captureAnalytics } from "@/lib/analytics";
 import { env } from "@/lib/env";
 import { captureOperationalError } from "@/lib/error-reporting";
 import { id, nowIso } from "@/lib/ids";
+import { hasAiRecipientConsent } from "@/settings/ai-consent-model";
 import { readPreferences } from "@/settings/preferences";
 import {
   applyTranscriptionPreferences,
   type Preferences,
 } from "@/settings/preferences-model";
+import {
+  checkAiDataSharingConsent,
+  getPrivacyPreferences,
+  subscribePrivacyPreferences,
+} from "@/settings/privacy-store";
 import { readProviderConfig, readProviderKey } from "@/settings/providers";
+import { ON_DEVICE_TRANSCRIPTION_PROVIDER } from "@/settings/providers-model";
 import { supportsLiveTranscription } from "@/settings/transcription-mode";
 
+import { clearTranscriptionContinuationStatement } from "./audio-catalog-model";
 import {
   parseHostedTranscriptionMessage,
   type LiveSpeakerHint,
   type LiveTranscriptWord,
 } from "./live-transcription-model";
-import { pendingSummaryStatement } from "./summary-job";
+import {
+  clearPendingSummaryStatement,
+  pendingSummaryStatement,
+} from "./summary-job";
 import { sharedMicrophoneContextStatement } from "./transcript-model";
 
-export type LiveTranscriptionStatus = "connecting" | "live" | "fallback";
+export type LiveTranscriptionStatus =
+  | "connecting"
+  | "live"
+  | "fallback"
+  | "local_only";
 
 const MAX_QUEUED_AUDIO_BYTES = 320_000;
 const MAX_SOCKET_BUFFERED_BYTES = 1_000_000;
@@ -94,9 +109,12 @@ WHERE transcript_id = ?
 
 const MARK_AUDIO_COMPLETE_SQL = `
 UPDATE session_attachments
-SET metadata_json = json_set(
-  CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END,
-  '$.transcript_status', 'complete'
+SET metadata_json = json_remove(
+  json_set(
+    CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END,
+    '$.transcript_status', 'complete'
+  ),
+  '$.skip_auto_transcription'
 ), updated_at = ?
 WHERE id = ? AND session_id = ? AND source_type = 'session_audio'
   AND source_id = 'primary' AND deleted_at IS NULL
@@ -124,7 +142,7 @@ function liveUrl(
 }
 
 export class SessionLiveTranscription {
-  readonly transcriptId = id();
+  readonly transcriptId: string;
   private readonly sessionId: string;
   private readonly onUpdate: (update: {
     status: LiveTranscriptionStatus;
@@ -143,7 +161,8 @@ export class SessionLiveTranscription {
   private hintsById = new Map<string, LiveSpeakerHint>();
   private segmentWordIds = new Map<string, string[]>();
   private inserted = false;
-  private readonly startedAtMs = Date.now();
+  private readonly startedAtMs: number;
+  private readonly resuming: boolean;
   private writeChain = Promise.resolve();
   private stopping = false;
   private stopPromise: Promise<boolean> | null = null;
@@ -152,20 +171,29 @@ export class SessionLiveTranscription {
   private trialEnd: number | null = null;
   private trialTimer: ReturnType<typeof setTimeout> | null = null;
   private unsubscribeAuth: (() => void) | null = null;
-  private terminalResolve: (() => void) | null = null;
-  private terminalPromise = new Promise<void>((resolve) => {
-    this.terminalResolve = resolve;
-  });
+  private unsubscribePrivacy: (() => void) | null = null;
+  private recipientKey: string | null = null;
+  private finalizeResolve:
+    | ((outcome: "acknowledged" | "closed" | "timeout") => void)
+    | null = null;
 
   constructor(
     sessionId: string,
     sampleRate: number,
     channels: number,
     onUpdate: SessionLiveTranscription["onUpdate"],
+    capture?: { startedAtMs: number; resuming: boolean; transcriptId?: string },
   ) {
+    this.transcriptId = capture?.transcriptId ?? id();
     this.sessionId = sessionId;
     this.onUpdate = onUpdate;
+    this.startedAtMs = Math.round(capture?.startedAtMs ?? Date.now());
+    this.resuming = capture?.resuming ?? false;
     this.connectPromise = this.connect(sampleRate, channels);
+  }
+
+  get hasWords(): boolean {
+    return this.inserted && this.wordsById.size > 0;
   }
 
   private setStatus(status: LiveTranscriptionStatus, text = "") {
@@ -183,9 +211,41 @@ export class SessionLiveTranscription {
       );
       this.provider = provider.provider;
       this.model = provider.model;
+      if (provider.provider === ON_DEVICE_TRANSCRIPTION_PROVIDER) {
+        this.fallBack();
+        return;
+      }
+      const { consented, recipient } = await checkAiDataSharingConsent(
+        "stt",
+        provider,
+      );
+      this.recipientKey = recipient.key;
+      if (!consented) {
+        this.fallBack();
+        return;
+      }
       const preferences = await readPreferences();
       const accountId = auth?.data.session?.user.id ?? null;
       if (this.stopping || this.status === "fallback") return;
+      this.unsubscribePrivacy = subscribePrivacyPreferences(() => {
+        if (
+          !hasAiRecipientConsent(
+            getPrivacyPreferences().aiConsentedRecipients,
+            recipient.key,
+          )
+        ) {
+          this.fallBack();
+        }
+      });
+      if (
+        !hasAiRecipientConsent(
+          getPrivacyPreferences().aiConsentedRecipients,
+          recipient.key,
+        )
+      ) {
+        this.fallBack();
+        return;
+      }
       const subscription = supabase?.auth.onAuthStateChange(
         (_event, session) => {
           if ((session?.user.id ?? null) !== accountId) this.fallBack();
@@ -201,7 +261,24 @@ export class SessionLiveTranscription {
         this.fallBack();
         return;
       }
-      if (this.stopping || this.connectAbort.signal.aborted) return;
+      if (
+        this.stopping ||
+        this.connectAbort.signal.aborted ||
+        !hasAiRecipientConsent(
+          getPrivacyPreferences().aiConsentedRecipients,
+          recipient.key,
+        )
+      ) {
+        if (
+          !hasAiRecipientConsent(
+            getPrivacyPreferences().aiConsentedRecipients,
+            recipient.key,
+          )
+        ) {
+          this.fallBack();
+        }
+        return;
+      }
       if (provider.provider !== "anarlog") {
         if (
           Platform.OS === "web" ||
@@ -215,12 +292,19 @@ export class SessionLiveTranscription {
           "stt",
           provider.provider,
         );
-        if (!apiKey) {
+        if (
+          !apiKey ||
+          !hasAiRecipientConsent(
+            getPrivacyPreferences().aiConsentedRecipients,
+            recipient.key,
+          )
+        ) {
           this.fallBack();
           return;
         }
         const { startProviderLiveTranscription } =
           await import("@anlg/mobile-bridge");
+        if (this.stopping || this.connectAbort.signal.aborted) return;
         const native = await startProviderLiveTranscription(
           JSON.stringify({
             provider: provider.provider,
@@ -249,8 +333,17 @@ export class SessionLiveTranscription {
           },
           { signal: this.connectAbort.signal },
         );
-        if (this.stopping || this.connectAbort.signal.aborted) {
+        const stillConsented = hasAiRecipientConsent(
+          getPrivacyPreferences().aiConsentedRecipients,
+          recipient.key,
+        );
+        if (
+          this.stopping ||
+          this.connectAbort.signal.aborted ||
+          !stillConsented
+        ) {
           native.cancel();
+          if (!stillConsented) this.fallBack();
           return;
         }
         this.native = native;
@@ -285,8 +378,21 @@ export class SessionLiveTranscription {
       );
       socket.binaryType = "arraybuffer";
       socket.onopen = () => {
-        if (!this.checkTrial() || this.stopping || this.status === "fallback") {
-          socket.close();
+        const stillConsented = hasAiRecipientConsent(
+          getPrivacyPreferences().aiConsentedRecipients,
+          recipient.key,
+        );
+        if (
+          !this.checkTrial() ||
+          this.stopping ||
+          this.status === "fallback" ||
+          !stillConsented
+        ) {
+          if (!stillConsented) {
+            this.fallBack();
+          } else {
+            socket.close();
+          }
           return;
         }
         this.setStatus("live");
@@ -308,12 +414,14 @@ export class SessionLiveTranscription {
       };
       socket.onclose = () => {
         this.clearKeepAlive();
-        this.terminalResolve?.();
+        this.finalizeResolve?.("closed");
         if (!this.stopping && this.status !== "fallback") {
           this.fail(
             new Error("Live transcription socket closed unexpectedly"),
             "socket_closed",
           );
+        } else if (!this.stopping) {
+          this.clearPrivacySubscription();
         }
       };
       this.socket = socket;
@@ -368,10 +476,10 @@ export class SessionLiveTranscription {
     )) {
       if (event.type === "error") {
         this.fail(new Error(event.message), "response");
-        continue;
+        return;
       }
-      if (event.type === "terminal") {
-        this.terminalResolve?.();
+      if (event.type === "terminal" || event.type === "finalized") {
+        this.finalizeResolve?.("acknowledged");
         continue;
       }
       if (event.type === "partial") {
@@ -412,11 +520,15 @@ export class SessionLiveTranscription {
       .then(async () => {
         const now = nowIso();
         if (!this.inserted) {
-          const [, inserted = 0, stateInserted = 0] = await executeTransaction([
-            {
-              sql: TRANSCRIPT_TOMBSTONE_SQL,
-              params: [now, now, this.sessionId],
-            },
+          const results = await executeTransaction([
+            ...(!this.resuming
+              ? [
+                  {
+                    sql: TRANSCRIPT_TOMBSTONE_SQL,
+                    params: [now, now, this.sessionId],
+                  },
+                ]
+              : []),
             {
               sql: LIVE_TRANSCRIPT_INSERT_SQL,
               params: [
@@ -437,6 +549,7 @@ export class SessionLiveTranscription {
               params: [now, this.transcriptId],
             },
           ]);
+          const [inserted = 0, stateInserted = 0] = results.slice(-2);
           if (inserted !== 1 || stateInserted !== 1) {
             throw new Error("Live transcript could not be initialized");
           }
@@ -490,8 +603,10 @@ export class SessionLiveTranscription {
     if (this.status === "fallback") return;
     this.setStatus("fallback");
     this.clearKeepAlive();
+    this.clearPrivacySubscription();
     this.queuedAudio = [];
     this.queuedAudioBytes = 0;
+    this.finalizeResolve?.("closed");
     this.socket?.close();
     this.connectAbort.abort();
     this.native?.cancel();
@@ -524,34 +639,63 @@ export class SessionLiveTranscription {
     await this.connectPromise;
     this.clearKeepAlive();
     const socket = this.socket;
+    let finalized = false;
     try {
-      if (this.native) {
+      if (
+        this.recipientKey &&
+        !hasAiRecipientConsent(
+          getPrivacyPreferences().aiConsentedRecipients,
+          this.recipientKey,
+        )
+      ) {
+        this.fallBack();
+      }
+      if (this.native && this.status !== "fallback") {
         const native = this.native;
         const completed = await native.finish();
         native.cancel();
-        this.native = null;
-        if (!completed)
+        if (this.native === native) {
+          this.native = null;
+        }
+        if (this.status !== "live") {
+          finalized = false;
+        } else if (!completed) {
           this.fail(
             new Error("Live transcription could not finish"),
             "finalize",
           );
+        } else {
+          finalized = true;
+        }
       } else if (
         socket?.readyState === WebSocket.OPEN &&
         this.status === "live"
       ) {
-        socket.send(JSON.stringify({ type: "Finalize" }));
-        let timer: ReturnType<typeof setTimeout>;
-        await Promise.race([
-          this.terminalPromise,
-          new Promise<void>((resolve) => {
-            timer = setTimeout(resolve, FINALIZE_TIMEOUT_MS);
-          }),
-        ]);
-        clearTimeout(timer!);
-        if (socket.readyState === WebSocket.OPEN) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        let outcome: "acknowledged" | "closed" | "timeout";
+        try {
+          const finalizeWait = new Promise<
+            "acknowledged" | "closed" | "timeout"
+          >((resolve) => {
+            this.finalizeResolve = resolve;
+            timer = setTimeout(() => resolve("timeout"), FINALIZE_TIMEOUT_MS);
+          });
+          socket.send(JSON.stringify({ type: "Finalize" }));
+          outcome = await finalizeWait;
+        } finally {
+          clearTimeout(timer);
+          this.finalizeResolve = null;
+        }
+        if (this.status === "live" && socket.readyState === WebSocket.OPEN) {
           socket.send(JSON.stringify({ type: "CloseStream" }));
           socket.close();
+        } else if (socket.readyState === WebSocket.OPEN) {
+          socket.close();
         }
+        // Only treat a wordless resumed stream as complete when the provider
+        // explicitly acknowledged finalization; timeouts and unacknowledged
+        // closes must fall back to batch transcription.
+        finalized = this.status === "live" && outcome === "acknowledged";
       } else {
         socket?.close();
       }
@@ -560,6 +704,8 @@ export class SessionLiveTranscription {
       try {
         socket?.close();
       } catch {}
+    } finally {
+      this.clearPrivacySubscription();
     }
     await this.writeChain;
     if (this.inserted) {
@@ -567,13 +713,17 @@ export class SessionLiveTranscription {
         (a, b) => a.start_ms - b.start_ms || a.end_ms - b.end_ms,
       );
       const hints = [...this.hintsById.values()];
+      const durationMs = words.reduce(
+        (end, word) => Math.max(end, word.end_ms),
+        0,
+      );
       const [finished = 0] = await executeTransaction([
         {
           sql: TRANSCRIPT_FINISH_SQL,
           params: [
             JSON.stringify(words),
             JSON.stringify(hints),
-            Date.now(),
+            Math.round(this.startedAtMs + durationMs),
             nowIso(),
             this.transcriptId,
           ],
@@ -585,7 +735,7 @@ export class SessionLiveTranscription {
         sharedMicrophoneContextStatement(
           this.sessionId,
           this.startedAtMs,
-          words.reduce((end, word) => Math.max(end, word.end_ms), 0),
+          durationMs,
           nowIso(),
         ),
       ]).catch((error) => {
@@ -599,9 +749,12 @@ export class SessionLiveTranscription {
         );
       }
     }
+    const hasWords = this.inserted && this.wordsById.size > 0;
+    const silentResumedContinuation =
+      this.resuming && finalized && !this.inserted && this.wordsById.size === 0;
     const complete =
-      this.status === "live" && this.inserted && this.wordsById.size > 0;
-    if (complete) {
+      this.status === "live" && (hasWords || silentResumedContinuation);
+    if (complete && hasWords) {
       captureAnalytics("transcription_completed", {
         mode: "live",
         entry_point: "mobile_audio",
@@ -618,16 +771,26 @@ export class SessionLiveTranscription {
     this.unsubscribeAuth?.();
     this.unsubscribeAuth = null;
   }
+
+  private clearPrivacySubscription() {
+    this.unsubscribePrivacy?.();
+    this.unsubscribePrivacy = null;
+  }
 }
 
 export async function markSessionAudioTranscribed(
   sessionId: string,
+  options?: { scheduleSummary?: boolean },
 ): Promise<void> {
+  const scheduleSummary = options?.scheduleSummary ?? true;
   await executeTransaction([
     {
       sql: MARK_AUDIO_COMPLETE_SQL,
       params: [nowIso(), `session-audio:${sessionId}`, sessionId],
     },
-    pendingSummaryStatement(sessionId),
+    clearTranscriptionContinuationStatement(sessionId),
+    scheduleSummary
+      ? pendingSummaryStatement(sessionId)
+      : clearPendingSummaryStatement(sessionId),
   ]);
 }

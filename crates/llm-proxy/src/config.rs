@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use crate::analytics::AnalyticsReporter;
 use crate::env::ApiKey;
+use crate::limits::SpendLedger;
 use crate::model::{ModelContext, ModelResolver, StaticModelResolver};
 use crate::provider::{OpenRouterProvider, Provider};
 
@@ -31,6 +32,7 @@ pub struct LlmProxyConfig {
     pub timeout: Duration,
     resolver: Arc<dyn ModelResolver>,
     pub analytics: Option<Arc<dyn AnalyticsReporter>>,
+    pub spend_ledger: Option<SpendLedger>,
     pub provider: Arc<dyn Provider>,
     pub retry_config: RetryConfig,
 }
@@ -42,6 +44,7 @@ impl LlmProxyConfig {
             timeout: Duration::from_millis(DEFAULT_TIMEOUT_MS),
             resolver: Arc::new(StaticModelResolver::default()),
             analytics: None,
+            spend_ledger: None,
             provider: Arc::new(OpenRouterProvider::default()),
             retry_config: RetryConfig::default(),
         }
@@ -63,6 +66,11 @@ impl LlmProxyConfig {
 
     pub fn with_analytics(mut self, reporter: Arc<dyn AnalyticsReporter>) -> Self {
         self.analytics = Some(reporter);
+        self
+    }
+
+    pub fn with_spend_ledger(mut self, ledger: SpendLedger) -> Self {
+        self.spend_ledger = Some(ledger);
         self
     }
 

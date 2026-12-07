@@ -17,7 +17,7 @@ use crate::meeting::{
     live::{LiveState, SessionMode},
     widgets::{dancing_sticks, spinner as spinner_icon},
 };
-use crate::ui::theme::{Theme, monospace_font, theme};
+use crate::ui::theme::{Theme, monospace_font, radius, theme};
 
 const HEADING_HEIGHT: f32 = 28.;
 const NOTE_ROW_HEIGHT: f32 = 54.;
@@ -305,6 +305,8 @@ impl LibraryView {
 
     fn rebuild(&mut self, remeasure: bool, cx: &mut Context<Self>) {
         let events = self.events.clone();
+        let active = self.active.as_ref();
+        let recording = &self.recording;
         let timeline = timeline::build_for_locale(
             &self.page.items,
             &events,
@@ -312,6 +314,7 @@ impl LibraryView {
             Utc::now(),
             self.timezone,
             crate::i18n::current_locale(cx),
+            |id| active == Some(id) || recording.contains(id),
         );
         let keys = row_keys(&timeline, &self.page, &events);
         let old = &self.keys;
@@ -366,8 +369,7 @@ impl LibraryView {
         if self.active != active {
             self.active = active;
             self.reveal_active = self.active.is_some();
-            self.reveal_active_row();
-            cx.notify();
+            self.rebuild(false, cx);
         }
     }
 
@@ -413,7 +415,7 @@ impl LibraryView {
             self.recording.remove(&id)
         };
         if changed {
-            cx.notify();
+            self.rebuild(false, cx);
         }
     }
 
@@ -451,11 +453,9 @@ impl LibraryView {
     }
 
     fn selected_ids(&self) -> Arc<[SessionId]> {
-        self.page
-            .items
-            .iter()
-            .filter(|item| self.selection.ids.contains(&item.id))
-            .map(|item| item.id.clone())
+        self.visible_sessions()
+            .into_iter()
+            .filter(|id| self.selection.ids.contains(id))
             .collect()
     }
 
@@ -625,6 +625,7 @@ impl LibraryView {
                         .when(self.now_hovered, |badge| {
                             badge.debug_selector(|| "timeline-current-time-badge".into())
                         })
+                        .rounded(radius::FULL)
                         .border_1()
                         .border_color(rgb(RED_500))
                         .bg(rgb(RED_500))
@@ -781,6 +782,7 @@ impl LibraryView {
             .when(live, |view| view.pr_10())
             .when(lock_glyph.is_some(), |view| view.pr(px(lock_right + 22.)))
             .cursor_pointer()
+            .rounded(radius::LG)
             .overflow_hidden()
             .when(!selected && !live, |view| {
                 view.hover(|style| style.bg(colors.accent.opacity(0.5)))
@@ -994,6 +996,7 @@ impl LibraryView {
                                 .a11y_button(stop_listening.text)
                                 .a11y_language(stop_listening.locale)
                                 .size_5()
+                                .rounded(radius::FULL)
                                 .flex()
                                 .items_center()
                                 .justify_center()
@@ -1038,6 +1041,7 @@ impl LibraryView {
                         .bottom_2()
                         .left(px(6.))
                         .w(px(2.))
+                        .rounded(radius::FULL)
                         .overflow_hidden()
                         .child(
                             div()
@@ -1046,6 +1050,7 @@ impl LibraryView {
                                 .left_0()
                                 .w_full()
                                 .h(gpui::relative(upcoming.progress))
+                                .rounded(radius::FULL)
                                 .bg(colors.destructive),
                         ),
                 )
@@ -1233,6 +1238,7 @@ fn chip(id: &'static str, colors: Theme) -> gpui::Stateful<gpui::Div> {
         .items_center()
         .gap_1()
         .px(px(10.))
+        .rounded(radius::FULL)
         .border_1()
         .border_color(colors.border)
         .bg(colors.card)
@@ -1430,8 +1436,7 @@ impl Render for LibraryView {
                     return;
                 }
                 if event.keystroke.modifiers.secondary(cx) && event.keystroke.key == "a" {
-                    this.selection.ids =
-                        this.page.items.iter().map(|item| item.id.clone()).collect();
+                    this.selection.ids = this.visible_sessions().into_iter().collect();
                     cx.stop_propagation();
                     cx.notify();
                 } else if event.keystroke.key == "escape" && !this.selection.ids.is_empty() {
@@ -1466,6 +1471,7 @@ impl Render for LibraryView {
                                 .role(gpui::Role::Menu)
                                 .w(px(224.))
                                 .p_1()
+                                .rounded(radius::LG)
                                 .bg(colors.card)
                                 .border_1()
                                 .border_color(colors.border)
@@ -1484,6 +1490,7 @@ impl Render for LibraryView {
                                             .id(index)
                                             .h(px(30.))
                                             .px_3()
+                                            .rounded(radius::FULL)
                                             .flex()
                                             .items_center()
                                             .text_sm()
@@ -1526,6 +1533,8 @@ mod tests {
                     tag_line: "".into(),
                     event_start: "".into(),
                     event_end: "".into(),
+                    has_event: false,
+                    has_content: false,
                 }
             })
             .collect();
@@ -1605,6 +1614,8 @@ mod tests {
                     tag_line: "".into(),
                     event_start: "".into(),
                     event_end: "".into(),
+                    has_event: false,
+                    has_content: false,
                 }
             })
             .collect();
@@ -1712,6 +1723,8 @@ mod tests {
                 tag_line: "".into(),
                 event_start: "".into(),
                 event_end: "".into(),
+                has_event: false,
+                has_content: false,
             }]),
             offset: 0,
             has_more: false,
@@ -1802,6 +1815,8 @@ mod tests {
                 tag_line: "".into(),
                 event_start: "".into(),
                 event_end: "".into(),
+                has_event: false,
+                has_content: false,
             }
         };
         let page = Arc::new(LibraryPage {
@@ -1892,6 +1907,91 @@ mod tests {
                 .find(Role::Heading, no_folder.text)
                 .effective_language(),
             Some(no_folder.locale)
+        );
+    }
+
+    #[gpui::test]
+    fn select_all_and_bulk_delete_skip_hidden_empty_past_notes(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::ui::theme::UiFonts::init);
+        cx.update(|cx| cx.set_global(crate::i18n::LocaleState::default()));
+        let newer: Arc<str> = (Utc::now() - chrono::Duration::days(1)).to_rfc3339().into();
+        let past_start: Arc<str> = (Utc::now() - chrono::Duration::days(2)).to_rfc3339().into();
+        let past_end: Arc<str> = (Utc::now() - chrono::Duration::days(2)
+            + chrono::Duration::minutes(30))
+        .to_rfc3339()
+        .into();
+        let page = Arc::new(LibraryPage {
+            items: Arc::from([
+                desktop_runtime::SessionSummary {
+                    id: SessionId("visible-1".into()),
+                    title: "Project notes".into(),
+                    created_at: newer.clone(),
+                    updated_at: newer,
+                    folder_path: "".into(),
+                    tag_line: "".into(),
+                    event_start: "".into(),
+                    event_end: "".into(),
+                    has_event: false,
+                    has_content: true,
+                },
+                desktop_runtime::SessionSummary {
+                    id: SessionId("hidden-empty-event".into()),
+                    title: "Skipped standup".into(),
+                    created_at: past_start.clone(),
+                    updated_at: past_start.clone(),
+                    folder_path: "".into(),
+                    tag_line: "".into(),
+                    event_start: past_start.clone(),
+                    event_end: past_end,
+                    has_event: true,
+                    has_content: false,
+                },
+                desktop_runtime::SessionSummary {
+                    id: SessionId("visible-2".into()),
+                    title: "Design review".into(),
+                    created_at: past_start.clone(),
+                    updated_at: past_start,
+                    folder_path: "".into(),
+                    tag_line: "".into(),
+                    event_start: "".into(),
+                    event_end: "".into(),
+                    has_event: false,
+                    has_content: true,
+                },
+            ]),
+            offset: 0,
+            has_more: false,
+        });
+        let (library, cx) = cx.add_window_view(|_, cx| {
+            let mut library = LibraryView::new(cx);
+            library.set_page(page, cx);
+            library
+        });
+        let deleted = Arc::new(std::sync::Mutex::new(Vec::<Arc<[SessionId]>>::new()));
+        let recorded = deleted.clone();
+        let _subscription = cx.update(|_, cx| {
+            cx.subscribe(&library, move |_, event, _| {
+                if let OpenNote::DeleteSelected(ids) = event {
+                    recorded.lock().unwrap().push(ids.clone());
+                }
+            })
+        });
+        cx.update(|window, cx| {
+            let focus = library.read(cx).focus.clone();
+            focus.focus(window, cx);
+            window.draw(cx).clear(cx);
+        });
+        cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+            "cmd-a"
+        } else {
+            "ctrl-a"
+        });
+        cx.simulate_keystrokes("backspace");
+        let batches = deleted.lock().unwrap();
+        assert_eq!(batches.len(), 1);
+        assert_eq!(
+            batches[0].as_ref(),
+            &[SessionId("visible-1".into()), SessionId("visible-2".into())]
         );
     }
 }

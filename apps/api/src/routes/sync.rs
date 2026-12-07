@@ -4,7 +4,20 @@ use crate::{
     env::RuntimeConfig,
 };
 use axum::{Router, middleware};
-use std::{num::NonZeroU32, time::Duration};
+use std::{num::NonZeroU32, sync::Arc, time::Duration};
+
+pub(crate) struct SyncLiveSessionGate(pub(crate) anlg_transcribe_proxy::SessionGate);
+
+impl anlg_api_sync::LiveSessionGate for SyncLiveSessionGate {
+    fn try_acquire(
+        &self,
+    ) -> Result<anlg_api_sync::LiveSessionPermit, anlg_api_sync::LiveSessionDraining> {
+        self.0
+            .try_acquire()
+            .map(|permit| Box::new(permit) as anlg_api_sync::LiveSessionPermit)
+            .map_err(|_| anlg_api_sync::LiveSessionDraining)
+    }
+}
 
 pub(crate) fn build_sync_routes(
     state: anlg_api_sync::AppState,
@@ -88,7 +101,10 @@ pub(crate) fn build_sync_routes(
         .merge(live_socket_routes)
 }
 
-pub(crate) fn router(env: &RuntimeConfig) -> Router {
+pub(crate) fn router(
+    env: &RuntimeConfig,
+    session_gate: anlg_transcribe_proxy::SessionGate,
+) -> Router {
     let build_sync_rate_limit = || {
         let quota = || {
             governor::Quota::with_period(Duration::from_secs(30))
@@ -169,7 +185,8 @@ pub(crate) fn router(env: &RuntimeConfig) -> Router {
     );
 
     tracing::info!("sync_configured");
-    let mut sync_state = anlg_api_sync::AppState::new(sync_config);
+    let mut sync_state = anlg_api_sync::AppState::new(sync_config)
+        .with_live_session_gate(Arc::new(SyncLiveSessionGate(session_gate)));
     if let Ok(app_name) = std::env::var("FLY_APP_NAME") {
         let app_name = app_name.trim().to_string();
         if !app_name.is_empty() {

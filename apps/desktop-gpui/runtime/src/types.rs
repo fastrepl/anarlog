@@ -111,6 +111,11 @@ pub struct SessionSummary {
     /// still exists, else the copy saved on the note); empty for notes without one.
     pub event_start: Arc<str>,
     pub event_end: Arc<str>,
+    /// Whether this note is linked to a calendar event (even if its live event was removed).
+    pub has_event: bool,
+    /// Whether this note has any persisted content beyond its title (memo text/media, summary,
+    /// transcript words, attachments/audio, manual participants, tags, lock, or pending capture).
+    pub has_content: bool,
 }
 
 impl SessionSummary {
@@ -160,6 +165,10 @@ pub struct DocumentSnapshot {
     /// Exact stored bytes, including unknown nodes, marks and attributes.
     pub body: Arc<str>,
     pub updated_at: Arc<str>,
+    /// Monotonic runtime DB observation order assigned by the serialized database worker.
+    /// `None` for unsaved notes or synthetic snapshots.
+    #[serde(skip)]
+    pub observed_seq: Option<u64>,
 }
 
 impl DocumentSnapshot {
@@ -173,12 +182,59 @@ impl DocumentSnapshot {
             body_format: "prosemirror_json".into(),
             body: r#"{"type":"doc","content":[{"type":"paragraph"}]}"#.into(),
             updated_at: "".into(),
+            observed_seq: None,
         }
     }
 
     /// Not stored yet: see [`Self::unsaved_note`].
     pub fn is_unsaved(&self) -> bool {
         self.updated_at.is_empty()
+    }
+
+    /// Whether `self` and `other` hold identical stored document fields, ignoring runtime
+    /// observation order.
+    pub fn same_revision_content(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.session_id == other.session_id
+            && self.body_format == other.body_format
+            && self.body == other.body
+            && self.updated_at == other.updated_at
+    }
+
+    /// Compares two snapshots of the same document by `updated_at` revision ordering.
+    /// Unsaved snapshots sort strictly before any saved snapshot; RFC 3339 timestamps compare
+    /// chronologically, with lexicographic fallback for synthetic or non-RFC 3339 values.
+    pub fn cmp_revision(&self, other: &Self) -> std::cmp::Ordering {
+        match (self.is_unsaved(), other.is_unsaved()) {
+            (true, true) => std::cmp::Ordering::Equal,
+            (true, false) => std::cmp::Ordering::Less,
+            (false, true) => std::cmp::Ordering::Greater,
+            (false, false) => match (
+                chrono::DateTime::parse_from_rfc3339(&self.updated_at),
+                chrono::DateTime::parse_from_rfc3339(&other.updated_at),
+            ) {
+                (Ok(a), Ok(b)) => a.cmp(&b),
+                _ => self.updated_at.as_ref().cmp(other.updated_at.as_ref()),
+            },
+        }
+    }
+
+    /// Whether `self` is strictly newer than `other`.
+    ///
+    /// When both snapshots carry a runtime DB observation sequence, strict DB observation order
+    /// takes precedence over wall-clock `updated_at` and stored content so synced rollbacks,
+    /// same-millisecond writes, and reverts back to an earlier body/timestamp still advance;
+    /// callers should check [`Self::same_revision_content`] only to skip redundant rebuilds.
+    /// Synthetic snapshots without an observation sequence fall back to [`Self::cmp_revision`]
+    /// and treat identical stored content as not newer.
+    pub fn is_newer_than(&self, other: &Self) -> bool {
+        if self.is_unsaved() || other.is_unsaved() {
+            return !self.is_unsaved();
+        }
+        match (self.observed_seq, other.observed_seq) {
+            (Some(a), Some(b)) => a > b,
+            _ => !self.same_revision_content(other) && self.cmp_revision(other).is_gt(),
+        }
     }
 }
 
@@ -198,4 +254,51 @@ pub struct SaveDocument {
 pub struct RenameSession {
     pub base: SessionSummary,
     pub title: Arc<str>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn snapshot(body: &str, updated_at: &str, observed_seq: Option<u64>) -> DocumentSnapshot {
+        DocumentSnapshot {
+            id: DocumentId("doc-1".into()),
+            session_id: SessionId("sess-1".into()),
+            body_format: "prosemirror_json".into(),
+            body: body.into(),
+            updated_at: updated_at.into(),
+            observed_seq,
+        }
+    }
+
+    #[test]
+    fn document_snapshot_ordering_prefers_observation_seq_and_preserves_synthetic_fallback() {
+        let base = snapshot("v1", "2026-01-01T10:01:00.000Z", Some(10));
+        let same_obs = snapshot("v1", "2026-01-01T10:01:00.000Z", Some(10));
+        assert!(!same_obs.is_newer_than(&base));
+
+        let reverted_later_obs = snapshot("v1", "2026-01-01T10:01:00.000Z", Some(20));
+        assert!(reverted_later_obs.same_revision_content(&base));
+        assert!(reverted_later_obs.is_newer_than(&base));
+
+        let rollback_newer_obs = snapshot("synced", "2026-01-01T10:00:00.000Z", Some(11));
+        assert!(rollback_newer_obs.is_newer_than(&base));
+
+        let same_ms_newer_obs = snapshot("same-ms", "2026-01-01T10:01:00.000Z", Some(11));
+        assert!(same_ms_newer_obs.is_newer_than(&base));
+
+        let stale_older_obs = snapshot("stale", "2099-01-01T00:00:00.000Z", Some(9));
+        assert!(!stale_older_obs.is_newer_than(&base));
+
+        let synthetic_same = snapshot("v1", "2026-01-01T10:01:00.000Z", None);
+        let synthetic_newer = snapshot("synth", "2026-01-01T10:02:00.000Z", None);
+        let synthetic_older = snapshot("synth-old", "2026-01-01T10:00:00.000Z", None);
+        assert!(!synthetic_same.is_newer_than(&base));
+        assert!(synthetic_newer.is_newer_than(&base));
+        assert!(!synthetic_older.is_newer_than(&base));
+
+        let unsaved = DocumentSnapshot::unsaved_note(SessionId("sess-1".into()));
+        assert!(base.is_newer_than(&unsaved));
+        assert!(!unsaved.is_newer_than(&base));
+    }
 }

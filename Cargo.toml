@@ -202,7 +202,9 @@ dotenvy = "0.15.7"
 envy = "0.4"
 gethostname = "1.1.0"
 governor = "0.10.4"
+hickory-resolver = "0.26"
 http = "1"
+hyper-util = "0.1.20"
 image = { version = "0.25.10", default-features = false, features = ["webp"] }
 indexmap = "2"
 indoc = "2"
@@ -323,7 +325,7 @@ sha2 = "0.11"
 whatlang = "0.18.0"
 whichlang = "0.1"
 
-swift-rs = { git = "https://github.com/Brendonovich/swift-rs", rev = "41a1605" }
+swift-rs = "1.0.9"
 
 wasapi = "0.23.0"
 windows = "0.62.2"

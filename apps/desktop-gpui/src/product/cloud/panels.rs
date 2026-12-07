@@ -248,10 +248,10 @@ impl Core {
                 }
             }
             Surface::CloudSync => {
-                let status = self.sync.hook.replica_status();
+                let status = self.sync.replica_status();
                 panel.status = if status.syncing {
                     "Syncing encrypted changes"
-                } else if self.sync.hook.replica_transport_configured() {
+                } else if self.sync.is_configured_for(account(&lease)?) {
                     "Encrypted sync connected"
                 } else {
                     tr("Sync paused")
@@ -304,7 +304,6 @@ impl Core {
                     operation(Action::ImportRecoveryKey, "Import recovery key"),
                     operation(Action::ExportRecoveryKey, "Save recovery key"),
                     operation(Action::CopyRecoveryKey, tr("Copy recovery key")),
-                    operation(Action::ApproveDevice, "Approve device"),
                     operation(Action::ReplaceDevice, "Enroll / replace device"),
                     operation(Action::RenameDevice, tr("Rename device")),
                     operation(Action::RemoveDevice, "Remove device"),
@@ -540,7 +539,6 @@ pub(super) fn allowed(surface: Surface, action: &Action) -> bool {
                 | Action::ImportRecoveryKey
                 | Action::CopyRecoveryKey
                 | Action::ExportRecoveryKey
-                | Action::ApproveDevice
                 | Action::ReplaceDevice
                 | Action::RenameDevice
                 | Action::RemoveDevice

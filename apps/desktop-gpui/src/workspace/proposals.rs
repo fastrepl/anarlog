@@ -5,8 +5,8 @@
 use std::sync::Arc;
 
 use desktop_runtime::{
-    CancellationToken, DocumentSnapshot, Result, RuntimeHandle, SaveDocument, ServiceError,
-    SessionId,
+    CancellationToken, DocumentId, DocumentSnapshot, Result, RuntimeHandle, SaveDocument,
+    ServiceError, SessionId,
 };
 use serde_json::{Value, json};
 
@@ -179,17 +179,16 @@ pub async fn apply(runtime: &RuntimeHandle, id: Arc<str>) -> Result<()> {
     } else {
         &proposal.target_id
     };
-    let stored = rows(
-        runtime,
-        "SELECT id, session_id, body_format, body, updated_at FROM session_documents WHERE id = ? AND session_id = ? AND deleted_at IS NULL".into(),
-        vec![json!(target), json!(proposal.session_id)],
-    )
-    .await?
-    .into_iter()
-    .next();
+    let stored = runtime
+        .load_document(
+            DocumentId(target.clone()),
+            Some(SessionId(proposal.session_id.clone())),
+            CancellationToken::new(),
+        )?
+        .receive()
+        .await?;
     let base = match stored {
-        Some(row) => {
-            let base: DocumentSnapshot = serde_json::from_value(row).map_err(failure)?;
+        Some(base) => {
             if base.updated_at != proposal.base_updated_at {
                 return Err(stale());
             }

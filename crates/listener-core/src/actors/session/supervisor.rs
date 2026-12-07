@@ -28,6 +28,76 @@ const LISTENER_RETRY_DELAYS: [Duration; 5] = [
 const MAX_LISTENER_RETRY_AFTER: Duration = Duration::from_secs(30);
 const RECORDER_RETRY_DELAY: Duration = Duration::from_secs(5);
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SessionLifecycle {
+    Running,
+    Stopping,
+}
+
+struct ScheduledTimer(
+    ractor::concurrency::JoinHandle<Result<(), ractor::MessagingErr<SessionMsg>>>,
+);
+
+impl Drop for ScheduledTimer {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+struct ScheduledRetry {
+    generation: u64,
+    _timer: ScheduledTimer,
+}
+
+#[derive(Default)]
+struct ListenerRetrySchedule {
+    attempt: usize,
+    next_generation: u64,
+    pending: Option<ScheduledRetry>,
+}
+
+impl ListenerRetrySchedule {
+    fn attempt(&self) -> usize {
+        self.attempt
+    }
+
+    fn schedule(&mut self, myself: &ActorRef<SessionMsg>, delay: Duration) -> (u64, usize) {
+        self.next_generation = self.next_generation.wrapping_add(1);
+        let generation = self.next_generation;
+        self.attempt = self.attempt.saturating_add(1);
+        let timer = myself.send_after(delay, move || SessionMsg::RetryListener(generation));
+        // Overwriting `pending` aborts any prior scheduled timer via `ScheduledTimer::drop`.
+        self.pending = Some(ScheduledRetry {
+            generation,
+            _timer: ScheduledTimer(timer),
+        });
+        (generation, self.attempt)
+    }
+
+    fn consume(&mut self, generation: u64) -> bool {
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|pending| pending.generation == generation)
+        {
+            self.pending = None;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn cancel(&mut self) {
+        self.pending = None;
+        self.next_generation = self.next_generation.wrapping_add(1);
+    }
+
+    fn reset(&mut self) {
+        self.cancel();
+        self.attempt = 0;
+    }
+}
+
 pub struct SessionState {
     ctx: SessionContext,
     source_cell: Option<ActorCell>,
@@ -36,16 +106,37 @@ pub struct SessionState {
     source_restarts: anlg_supervisor::RestartTracker,
     recorder_restarts: anlg_supervisor::RestartTracker,
     mode: SessionModeState,
-    listener_retry_attempt: usize,
+    listener_retry: ListenerRetrySchedule,
+    recorder_retry: Option<ScheduledTimer>,
     listener_mic_isolated: bool,
-    shutting_down: bool,
+    lifecycle: SessionLifecycle,
+}
+
+impl SessionState {
+    fn is_stopping(&self) -> bool {
+        self.lifecycle == SessionLifecycle::Stopping
+    }
+
+    fn begin_shutdown(&mut self) {
+        self.lifecycle = SessionLifecycle::Stopping;
+        self.listener_retry.cancel();
+        self.recorder_retry = None;
+    }
+
+    fn schedule_recorder_retry(&mut self, myself: &ActorRef<SessionMsg>) {
+        if self.is_stopping() {
+            return;
+        }
+        let timer = myself.send_after(RECORDER_RETRY_DELAY, || SessionMsg::RetryRecorder);
+        self.recorder_retry = Some(ScheduledTimer(timer));
+    }
 }
 
 pub struct SessionActor;
 
 pub enum SessionMsg {
     Shutdown,
-    RetryListener,
+    RetryListener(u64),
     RetryRecorder,
     SourceHealthy,
     SourceRoutingChanged,
@@ -72,14 +163,16 @@ impl Actor for SessionActor {
                 ctx.requested_transcription_mode,
                 ctx.params.transcription_mode,
             );
-            let recorder_cell = match children::spawn_recorder(myself.get_cell(), &ctx).await {
-                Ok(cell) => Some(cell),
-                Err(error) => {
-                    emit_storage_error(&ctx, &error.to_string());
-                    myself.send_after(RECORDER_RETRY_DELAY, || SessionMsg::RetryRecorder);
-                    None
-                }
-            };
+            let (recorder_cell, recorder_retry) =
+                match children::spawn_recorder(myself.get_cell(), &ctx).await {
+                    Ok(cell) => (Some(cell), None),
+                    Err(error) => {
+                        emit_storage_error(&ctx, &error.to_string());
+                        let timer =
+                            myself.send_after(RECORDER_RETRY_DELAY, || SessionMsg::RetryRecorder);
+                        (None, Some(ScheduledTimer(timer)))
+                    }
+                };
             let source_ref = children::spawn_source(
                 myself.get_cell(),
                 &ctx,
@@ -97,9 +190,10 @@ impl Actor for SessionActor {
                 source_restarts: anlg_supervisor::RestartTracker::new(),
                 recorder_restarts: anlg_supervisor::RestartTracker::new(),
                 mode,
-                listener_retry_attempt: 0,
+                listener_retry: ListenerRetrySchedule::default(),
+                recorder_retry,
                 listener_mic_isolated: false,
-                shutting_down: false,
+                lifecycle: SessionLifecycle::Running,
             })
         }
         .instrument(span)
@@ -124,6 +218,7 @@ impl Actor for SessionActor {
                 Ok((listener_cell, mic_isolated)) => {
                     state.listener_cell = Some(listener_cell);
                     state.listener_mic_isolated = mic_isolated;
+                    state.listener_retry.reset();
                     state.mode.on_listener_attached();
                     children::attach_listener_to_source(state).await;
                 }
@@ -153,31 +248,37 @@ impl Actor for SessionActor {
                 refresh_listener_on_isolation_change(&myself, state).await;
             }
             SessionMsg::Shutdown => {
-                state.shutting_down = true;
+                state.begin_shutdown();
                 children::shutdown_children(state, "session_stop").await;
                 myself.stop(None);
             }
             SessionMsg::UpdateCredentials(api_key) => {
                 if !api_key.is_empty() && api_key != state.ctx.params.api_key {
                     state.ctx.params.api_key = api_key;
-                    if state.listener_cell.is_none() && !state.shutting_down {
-                        state.listener_retry_attempt = 0;
+                    if state.listener_cell.is_none()
+                        && !state.is_stopping()
+                        && state.mode.should_retry_listener()
+                    {
+                        state.listener_retry.reset();
                         retry_listener(myself, state).await;
                     }
                 }
             }
             SessionMsg::RetryRecorder => {
-                if !state.shutting_down && state.recorder_cell.is_none() {
+                state.recorder_retry = None;
+                if !state.is_stopping() && state.recorder_cell.is_none() {
                     state
                         .recorder_restarts
                         .maybe_reset(&children::RECORDER_RESTART_BUDGET);
                     if !children::try_restart_recorder(myself.get_cell(), state).await {
-                        myself.send_after(RECORDER_RETRY_DELAY, || SessionMsg::RetryRecorder);
+                        state.schedule_recorder_retry(&myself);
                     }
                 }
             }
-            SessionMsg::RetryListener => {
-                retry_listener(myself, state).await;
+            SessionMsg::RetryListener(generation) => {
+                if state.listener_retry.consume(generation) {
+                    retry_listener(myself, state).await;
+                }
             }
             SessionMsg::UpdateConfig(update) => {
                 update_config(myself, state, update).await;
@@ -198,7 +299,7 @@ impl Actor for SessionActor {
                 .recorder_restarts
                 .maybe_reset(&children::RECORDER_RESTART_BUDGET);
 
-            if state.shutting_down {
+            if state.is_stopping() {
                 return Ok(());
             }
 
@@ -243,7 +344,7 @@ impl Actor for SessionActor {
                                 &state.ctx,
                                 reason.as_deref().unwrap_or("Audio saving stopped"),
                             );
-                            myself.send_after(RECORDER_RETRY_DELAY, || SessionMsg::RetryRecorder);
+                            state.schedule_recorder_retry(&myself);
                         }
                         None => {
                             tracing::warn!("unknown_child_terminated");
@@ -280,7 +381,7 @@ impl Actor for SessionActor {
                             state.recorder_cell = None;
                             children::sync_source_recorder(state).await;
                             emit_storage_error(&state.ctx, &error.to_string());
-                            myself.send_after(RECORDER_RETRY_DELAY, || SessionMsg::RetryRecorder);
+                            state.schedule_recorder_retry(&myself);
                         }
                         None => {
                             tracing::warn!("unknown_child_failed");
@@ -299,8 +400,11 @@ impl Actor for SessionActor {
         _myself: ActorRef<Self::Msg>,
         state: &mut Self::State,
     ) -> Result<(), ActorProcessingErr> {
+        state.begin_shutdown();
         children::shutdown_children(state, "session_stop").await;
-        if state.ctx.params.retain_audio == Some(false) {
+        if state.ctx.params.retain_audio == Some(false)
+            && !state.ctx.params.preserve_existing_archive
+        {
             let dir = crate::actors::recorder::find_session_dir(
                 &state.ctx.app_dir,
                 &state.ctx.params.session_id,
@@ -345,15 +449,27 @@ pub async fn spawn_session_supervisor(
     Ok((actor_ref.get_cell(), handle))
 }
 
+pub(crate) async fn spawn_linked_session_supervisor(
+    ctx: SessionContext,
+    supervisor: ActorCell,
+) -> Result<(ActorCell, tokio::task::JoinHandle<()>), ActorProcessingErr> {
+    let supervisor_name = session_supervisor_name(&ctx.params.session_id);
+    let (actor_ref, handle) =
+        Actor::spawn_linked(Some(supervisor_name), SessionActor, ctx, supervisor).await?;
+    Ok((actor_ref.get_cell(), handle))
+}
+
 async fn emit_active_lifecycle_event(state: &SessionState, error: Option<DegradedError>) {
-    state.ctx.runtime.emit_lifecycle(
+    state.ctx.runtime.emit_capture_lifecycle(
         state
             .mode
             .active_event(state.ctx.params.session_id.clone(), error),
+        state.ctx.capture_id.as_deref(),
     );
 }
 
 async fn enter_batch_fallback(state: &mut SessionState, degraded: DegradedError) {
+    state.listener_retry.cancel();
     state.mode.enter_batch_fallback();
     children::attach_listener_to_source(state).await;
     emit_active_lifecycle_event(state, Some(degraded)).await;
@@ -395,9 +511,10 @@ async fn update_config(
 }
 
 async fn refresh_listener(myself: ActorRef<SessionMsg>, state: &mut SessionState) {
+    state.listener_retry.cancel();
     let replay_duration_secs = children::stop_listener(state, "config_update").await;
 
-    if !state.mode.should_spawn_listener() {
+    if state.is_stopping() || !state.mode.should_spawn_listener() {
         return;
     }
 
@@ -408,6 +525,7 @@ async fn refresh_listener(myself: ActorRef<SessionMsg>, state: &mut SessionState
         Ok((listener_cell, mic_isolated)) => {
             state.listener_cell = Some(listener_cell);
             state.listener_mic_isolated = mic_isolated;
+            state.listener_retry.reset();
             state.mode.on_listener_attached();
             children::attach_listener_to_source(state).await;
         }
@@ -467,7 +585,7 @@ async fn handle_listener_failure(
     } else {
         let should_retry = should_retry_listener_failure(&degraded);
         enter_batch_fallback(state, degraded).await;
-        if should_retry {
+        if should_retry && state.mode.should_retry_listener() && !state.is_stopping() {
             schedule_listener_retry(myself, state, retry_after);
         }
     }
@@ -517,18 +635,18 @@ fn schedule_listener_retry(
     retry_after: Option<Duration>,
 ) {
     let delay = listener_retry_delay(
-        state.listener_retry_attempt,
+        state.listener_retry.attempt(),
         retry_after,
         &state.ctx.params.session_id,
     );
-    state.listener_retry_attempt = state.listener_retry_attempt.saturating_add(1);
+    let (generation, attempt) = state.listener_retry.schedule(myself, delay);
     tracing::info!(
         ?delay,
         ?retry_after,
-        attempt = state.listener_retry_attempt,
+        attempt,
+        generation,
         "listener_retry_scheduled"
     );
-    myself.send_after(delay, || SessionMsg::RetryListener);
 }
 
 fn listener_retry_base_delay(attempt: usize) -> Duration {
@@ -554,7 +672,8 @@ fn listener_retry_delay(
 }
 
 async fn retry_listener(myself: ActorRef<SessionMsg>, state: &mut SessionState) {
-    if state.shutting_down || state.listener_cell.is_some() || !state.mode.should_retry_listener() {
+    if state.is_stopping() || state.listener_cell.is_some() || !state.mode.should_retry_listener() {
+        state.listener_retry.cancel();
         return;
     }
 
@@ -565,12 +684,12 @@ async fn retry_listener(myself: ActorRef<SessionMsg>, state: &mut SessionState) 
     match children::spawn_listener(myself.get_cell(), &state.ctx, Some(replay_offset_secs)).await {
         Ok((listener_cell, mic_isolated)) => {
             tracing::info!(
-                attempts = state.listener_retry_attempt,
+                attempts = state.listener_retry.attempt(),
                 "listener_reconnected"
             );
             state.listener_cell = Some(listener_cell);
             state.listener_mic_isolated = mic_isolated;
-            state.listener_retry_attempt = 0;
+            state.listener_retry.reset();
             state.mode.on_listener_attached();
             children::attach_listener_to_source(state).await;
             emit_active_lifecycle_event(state, None).await;
@@ -595,14 +714,14 @@ async fn stop_after_listener_failure(
     degraded: DegradedError,
 ) {
     emit_active_lifecycle_event(state, Some(degraded.clone())).await;
-    state.shutting_down = true;
+    state.begin_shutdown();
     children::shutdown_children(state, "listener_failure").await;
     let reason = serde_json::to_string(&degraded).ok();
     myself.stop(reason);
 }
 
 async fn meltdown(myself: ActorRef<SessionMsg>, state: &mut SessionState) {
-    state.shutting_down = true;
+    state.begin_shutdown();
     children::shutdown_children(state, "meltdown").await;
     myself.stop(Some("restart_limit_exceeded".to_string()));
 }
@@ -717,7 +836,7 @@ mod tests {
 
     pub(super) struct SessionStopProbe;
 
-    struct SessionRetryProbe(tokio::sync::mpsc::UnboundedSender<()>);
+    struct SessionRetryProbe(tokio::sync::mpsc::UnboundedSender<u64>);
 
     #[ractor::async_trait]
     impl Actor for SessionRetryProbe {
@@ -739,8 +858,8 @@ mod tests {
             message: Self::Msg,
             _state: &mut Self::State,
         ) -> Result<(), ActorProcessingErr> {
-            if matches!(message, SessionMsg::RetryListener) {
-                let _ = self.0.send(());
+            if let SessionMsg::RetryListener(generation) = message {
+                let _ = self.0.send(generation);
             }
             Ok(())
         }
@@ -791,6 +910,7 @@ mod tests {
         SessionContext {
             runtime: Arc::new(TestRuntime),
             audio: Arc::new(TestRuntime),
+            capture_id: None,
             requested_transcription_mode: crate::TranscriptionMode::Live,
             params: SessionParams {
                 retain_audio: None,
@@ -806,6 +926,8 @@ mod tests {
                 participant_human_ids: vec![],
                 self_human_id: None,
                 speaker_assignments: vec![],
+                capture_started_at_ms: None,
+                preserve_existing_archive: false,
             },
             app_dir: std::env::temp_dir(),
             started_at_instant: Instant::now(),
@@ -815,6 +937,10 @@ mod tests {
     }
 
     pub(super) fn test_state(ctx: SessionContext) -> SessionState {
+        let mode = SessionModeState::new(
+            ctx.requested_transcription_mode,
+            ctx.params.transcription_mode,
+        );
         SessionState {
             ctx,
             source_cell: None,
@@ -822,10 +948,11 @@ mod tests {
             recorder_cell: None,
             source_restarts: RestartTracker::new(),
             recorder_restarts: RestartTracker::new(),
-            mode: SessionModeState::new(TranscriptionMode::Live, TranscriptionMode::Live),
-            listener_retry_attempt: 0,
+            mode,
+            listener_retry: ListenerRetrySchedule::default(),
+            recorder_retry: None,
             listener_mic_isolated: false,
-            shutting_down: false,
+            lifecycle: SessionLifecycle::Running,
         }
     }
 
@@ -1067,7 +1194,7 @@ mod tests {
                 .await
                 .expect("stalled streams should schedule a reconnect")
                 .unwrap();
-            assert!(!state.shutting_down);
+            assert!(!state.is_stopping());
             assert!(state.mode.should_retry_listener());
             assert_eq!(recorder.get_status(), ActorStatus::Running);
             assert!(stop_rx.try_recv().is_err());
@@ -1133,7 +1260,7 @@ mod tests {
             )
             .await
             .unwrap();
-        assert!(!state.shutting_down);
+        assert!(!state.is_stopping());
         assert!(state.recorder_cell.is_none());
         assert_eq!(state.listener_cell.unwrap().get_id(), listener.get_id());
         assert_eq!(listener.get_status(), ractor::ActorStatus::Running);
@@ -1184,9 +1311,10 @@ mod tests {
             source_restarts: RestartTracker::new(),
             recorder_restarts: RestartTracker::new(),
             mode: SessionModeState::new(TranscriptionMode::Live, TranscriptionMode::Live),
-            listener_retry_attempt: 0,
+            listener_retry: ListenerRetrySchedule::default(),
+            recorder_retry: None,
             listener_mic_isolated: false,
-            shutting_down: false,
+            lifecycle: SessionLifecycle::Running,
         };
 
         children::shutdown_children(&mut state, "test_shutdown").await;
@@ -1208,5 +1336,161 @@ mod tests {
         assert_eq!(source_ref.get_status(), ActorStatus::Stopped);
         assert_eq!(listener_ref.get_status(), ActorStatus::Stopped);
         assert_eq!(recorder_ref.get_status(), ActorStatus::Stopped);
+    }
+
+    #[tokio::test]
+    async fn update_credentials_in_effective_batch_mode_does_not_start_live_retry_loop() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = socket.local_addr().unwrap();
+        let connections = Arc::new(AtomicUsize::new(0));
+        let counter = connections.clone();
+        let server = tokio::spawn(async move {
+            while let Ok((_stream, _)) = socket.accept().await {
+                counter.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+
+        let mut ctx = test_ctx();
+        ctx.requested_transcription_mode = TranscriptionMode::Live;
+        ctx.params.transcription_mode = TranscriptionMode::Batch;
+        ctx.params.base_url = format!("http://{addr}/stt");
+        ctx.params.api_key = "initial-key".to_string();
+        let mut state = test_state(ctx);
+        let (retry_tx, mut retry_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (supervisor, supervisor_task) = Actor::spawn(None, SessionRetryProbe(retry_tx), ())
+            .await
+            .unwrap();
+
+        SessionActor
+            .handle(
+                supervisor.clone(),
+                SessionMsg::UpdateCredentials("refreshed-key".to_string()),
+                &mut state,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(state.ctx.params.api_key, "refreshed-key");
+        assert!(state.listener_cell.is_none());
+        assert!(!state.mode.should_retry_listener());
+        assert_eq!(
+            connections.load(Ordering::SeqCst),
+            0,
+            "effective batch-only session must never open a live listener on credential refresh"
+        );
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), retry_rx.recv())
+                .await
+                .is_err(),
+            "effective batch-only session must never schedule live retries"
+        );
+
+        server.abort();
+        supervisor.stop(None);
+        supervisor_task.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn superseded_and_cancelled_listener_retry_timers_do_not_multiply() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = socket.local_addr().unwrap();
+        let connections = Arc::new(AtomicUsize::new(0));
+        let counter = connections.clone();
+        let server = tokio::spawn(async move {
+            while let Ok((stream, _)) = socket.accept().await {
+                counter.fetch_add(1, Ordering::SeqCst);
+                drop(stream);
+            }
+        });
+
+        let mut ctx = test_ctx();
+        ctx.params.base_url = format!("http://{addr}/stt");
+        ctx.params.api_key = "key-1".to_string();
+        let mut state = test_state(ctx);
+        let (retry_tx, mut retry_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (supervisor, supervisor_task) = Actor::spawn(None, SessionRetryProbe(retry_tx), ())
+            .await
+            .unwrap();
+
+        // Repeatedly trigger listener failure before any timer fires: each reschedule must abort
+        // and supersede the prior timer instead of letting multiple retry chains run in parallel.
+        let mut scheduled_generations = Vec::new();
+        for _ in 0..4 {
+            handle_listener_failure(
+                &supervisor,
+                &mut state,
+                DegradedError::ConnectionTimeout,
+                None,
+            )
+            .await;
+            scheduled_generations.push(state.listener_retry.pending.as_ref().unwrap().generation);
+        }
+        let stale_gen = scheduled_generations[0];
+
+        // Refreshing credentials cancels the pending timer, runs one immediate attempt, and
+        // schedules a single replacement timer.
+        SessionActor
+            .handle(
+                supervisor.clone(),
+                SessionMsg::UpdateCredentials("key-2".to_string()),
+                &mut state,
+            )
+            .await
+            .unwrap();
+        let attempts_after_refresh = connections.load(Ordering::SeqCst);
+        assert_eq!(attempts_after_refresh, 1);
+        let active_gen = state.listener_retry.pending.as_ref().unwrap().generation;
+        assert!(active_gen > *scheduled_generations.last().unwrap());
+
+        // A stale RetryListener message that already reached the mailbox before cancellation must
+        // be ignored without spawning another connection attempt or rescheduling timers.
+        SessionActor
+            .handle(
+                supervisor.clone(),
+                SessionMsg::RetryListener(stale_gen),
+                &mut state,
+            )
+            .await
+            .unwrap();
+        assert_eq!(connections.load(Ordering::SeqCst), attempts_after_refresh);
+        assert_eq!(
+            state.listener_retry.pending.as_ref().unwrap().generation,
+            active_gen
+        );
+
+        // Only the single active timer generation fires.
+        let fired = tokio::time::timeout(Duration::from_secs(4), retry_rx.recv())
+            .await
+            .expect("the single active retry timer should fire")
+            .unwrap();
+        assert_eq!(fired, active_gen);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(250), retry_rx.recv())
+                .await
+                .is_err(),
+            "superseded retry timers must not fire alongside the active schedule"
+        );
+
+        // Shutting down cancels any newly scheduled timer.
+        handle_listener_failure(
+            &supervisor,
+            &mut state,
+            DegradedError::ConnectionTimeout,
+            None,
+        )
+        .await;
+        SessionActor
+            .handle(supervisor.clone(), SessionMsg::Shutdown, &mut state)
+            .await
+            .unwrap();
+        assert!(state.listener_retry.pending.is_none());
+
+        server.abort();
+        supervisor.stop(None);
+        supervisor_task.await.unwrap();
     }
 }

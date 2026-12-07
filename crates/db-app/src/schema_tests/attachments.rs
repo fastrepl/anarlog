@@ -576,11 +576,16 @@ async fn set_attachment_cloud_sync_enabled_updates_flag_and_transfer_jobs() {
             id, workspace_id, session_id, filename, relative_path,
             content_type, size_bytes, sha256, storage_kind,
             cloud_object_key, cloud_sync_enabled, source_type, source_id
-         ) VALUES (
-            'att-local', 'workspace-1', 'session-1', 'deck.pdf', 'attachments/deck.pdf',
-            'application/pdf', 128, ?, 'local_file', '', 0, 'note_upload', 's1'
-         )",
+         ) VALUES
+            ('att-local', 'workspace-1', 'session-1', 'deck.pdf', 'attachments/deck.pdf',
+             'application/pdf', 128, ?, 'local_file', '', 0, 'note_upload', 's1'),
+            ('att-cataloged-queued', 'workspace-1', 'session-1', 'q.pdf', 'attachments/q.pdf',
+             'application/pdf', 128, ?, 'private_cloud', 'old/key', 0, 'note_upload', 's1q'),
+            ('att-cataloged-attempted', 'workspace-1', 'session-1', 'a.pdf', 'attachments/a.pdf',
+             'application/pdf', 128, ?, 'private_cloud', 'old/scheduled-key', 0, 'note_upload', 's1a')",
     )
+    .bind(&sha256)
+    .bind(&sha256)
     .bind(&sha256)
     .execute(db.pool())
     .await
@@ -589,7 +594,10 @@ async fn set_attachment_cloud_sync_enabled_updates_flag_and_transfer_jobs() {
     sqlx::query(
         "INSERT INTO attachment_local_state (
             attachment_id, session_id, relative_path, availability
-         ) VALUES ('att-local', 'session-1', 'attachments/deck.pdf', 'present')",
+         ) VALUES
+            ('att-local', 'session-1', 'attachments/deck.pdf', 'present'),
+            ('att-cataloged-queued', 'session-1', 'attachments/q.pdf', 'present'),
+            ('att-cataloged-attempted', 'session-1', 'attachments/a.pdf', 'present')",
     )
     .execute(db.pool())
     .await
@@ -598,13 +606,27 @@ async fn set_attachment_cloud_sync_enabled_updates_flag_and_transfer_jobs() {
     sqlx::query(
         "INSERT INTO attachment_transfer_jobs (
             id, attachment_id, session_id, workspace_id, direction,
-            expected_sha256, expected_size_bytes, object_key, phase
-         ) VALUES ('job-del', 'att-local', 'session-1', 'workspace-1', 'delete', ?, 128, 'old/key', 'queued')",
+            expected_sha256, expected_size_bytes, object_key, phase, attempt_count
+         ) VALUES
+            ('job-del', 'att-cataloged-queued', 'session-1', 'workspace-1', 'delete', ?, 128, 'old/key', 'queued', 0),
+            ('job-del-attempted', 'att-cataloged-attempted', 'session-1', 'workspace-1', 'delete', ?, 128, 'old/scheduled-key', 'retry_wait', 1)",
     )
+    .bind(&sha256)
     .bind(&sha256)
     .execute(db.pool())
     .await
     .unwrap();
+
+    assert!(
+        set_attachment_cloud_sync_enabled(db.pool(), "session-1", "att-cataloged-queued", true)
+            .await
+            .unwrap()
+    );
+    assert!(
+        set_attachment_cloud_sync_enabled(db.pool(), "session-1", "att-cataloged-attempted", true)
+            .await
+            .unwrap()
+    );
 
     let updated = set_attachment_cloud_sync_enabled(db.pool(), "session-1", "att-local", true)
         .await
@@ -625,6 +647,16 @@ async fn set_attachment_cloud_sync_enabled_updates_flag_and_transfer_jobs() {
             .await
             .unwrap();
     assert_eq!(delete_phase, "completed");
+
+    // An already-attempted retry_wait delete job may have scheduled a server deletion, so
+    // re-enabling sync must leave it retryable for the runner to cancel explicitly.
+    let attempted_delete_phase: String = sqlx::query_scalar(
+        "SELECT phase FROM attachment_transfer_jobs WHERE id = 'job-del-attempted'",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(attempted_delete_phase, "retry_wait");
 
     let upload_jobs: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM attachment_transfer_jobs
@@ -821,4 +853,339 @@ async fn attachment_local_state_absent_version_migration_is_plain_and_downgrade_
     .execute(db.pool())
     .await
     .unwrap();
+}
+
+#[tokio::test]
+async fn opt_out_of_retention_evicted_audio_skips_download_and_fences_inflight_uploads() {
+    let db = test_db().await;
+    let pool = db.pool();
+    let sha = "a".repeat(64);
+    sqlx::query(
+        "INSERT INTO sessions (id, workspace_id, title) VALUES
+           ('s-evicted', 'ws1', 'Evicted'),
+           ('s-uploading', 'ws1', 'Uploading')",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+
+    // 1. Retention-evicted session_audio with cloud backup: opting out must NOT queue a
+    // preservation download or remote delete, and must fence any active explicit-restore download.
+    sqlx::query(
+        "INSERT INTO session_attachments (
+           id, workspace_id, session_id, filename, relative_path, content_type,
+           size_bytes, sha256, storage_kind, cloud_object_key, cloud_sync_enabled,
+           source_type, source_id
+         ) VALUES (
+           'session-audio:s-evicted', 'ws1', 's-evicted', 'audio.mp3', 'audio.mp3', 'audio/mpeg',
+           512, ?, 'private_cloud', 'ws1/evicted.anb1', 1, 'session_audio', 'primary'
+         )",
+    )
+    .bind(&sha)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO attachment_local_state (
+           attachment_id, session_id, relative_path, availability, absent_sha256
+         ) VALUES ('session-audio:s-evicted', 's-evicted', 'audio.mp3', 'absent', ?)",
+    )
+    .bind(&sha)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO attachment_transfer_jobs (
+           id, attachment_id, session_id, workspace_id, direction,
+           expected_sha256, expected_size_bytes, object_key, cache_id, phase, attempt_count
+         ) VALUES (
+           'job-dl-evicted', 'session-audio:s-evicted', 's-evicted', 'ws1', 'download',
+           ?, 512, 'ws1/evicted.anb1', 'dl-cache', 'transferring', 1
+         )",
+    )
+    .bind(&sha)
+    .execute(pool)
+    .await
+    .unwrap();
+
+    assert!(
+        set_attachment_cloud_sync_enabled(pool, "s-evicted", "session-audio:s-evicted", false)
+            .await
+            .unwrap()
+    );
+    let evicted_pending: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM attachment_transfer_jobs
+         WHERE attachment_id = 'session-audio:s-evicted' AND phase <> 'completed'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(evicted_pending, 0);
+    let (dl_phase, dl_attempt): (String, i64) = sqlx::query_as(
+        "SELECT phase, attempt_count FROM attachment_transfer_jobs WHERE id = 'job-dl-evicted'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(dl_phase, "completed");
+    assert_eq!(dl_attempt, 2);
+
+    // Re-enabling cloud sync on retention-evicted audio also must NOT enqueue auto-download.
+    assert!(
+        set_attachment_cloud_sync_enabled(pool, "s-evicted", "session-audio:s-evicted", true)
+            .await
+            .unwrap()
+    );
+    let evicted_after_reenable: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM attachment_transfer_jobs
+         WHERE attachment_id = 'session-audio:s-evicted' AND phase <> 'completed'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(evicted_after_reenable, 0);
+
+    // 2. Opting out while an upload is active (transferring or finalizing with an object key)
+    // fences the upload without enqueuing orphan deletes: unpromoted reservations expire under
+    // server GC, and promoted `current` backups are shared across devices by `(owner, version_ref)`.
+    sqlx::query(
+        "INSERT INTO sessions (id, workspace_id, title)
+         VALUES ('s-uploading-promoted', 'ws1', 'UploadingPromoted')",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO session_attachments (
+           id, workspace_id, session_id, filename, relative_path, content_type,
+           size_bytes, sha256, storage_kind, cloud_object_key, cloud_sync_enabled,
+           source_type, source_id
+         ) VALUES
+           ('att-uploading', 'ws1', 's-uploading', 'deck.pdf', 'attachments/deck.pdf',
+            'application/pdf', 256, ?, 'local_file', '', 1, 'note_upload', 'deck.pdf'),
+           ('att-uploading-promoted', 'ws1', 's-uploading-promoted', 'deck2.pdf',
+            'attachments/deck2.pdf', 'application/pdf', 256, ?, 'local_file', '', 1,
+            'note_upload', 'deck2.pdf')",
+    )
+    .bind(&sha)
+    .bind(&sha)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability)
+         VALUES
+           ('att-uploading', 's-uploading', 'attachments/deck.pdf', 'present'),
+           ('att-uploading-promoted', 's-uploading-promoted', 'attachments/deck2.pdf', 'present')",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO attachment_transfer_jobs (
+           id, attachment_id, session_id, workspace_id, direction,
+           expected_sha256, expected_size_bytes, object_key, cache_id, phase, attempt_count
+         ) VALUES
+           ('job-up-active', 'att-uploading', 's-uploading', 'ws1', 'upload',
+            ?, 256, 'ws1/reserved-obj.anb1', 'up-cache', 'transferring', 1),
+           ('job-up-promoted', 'att-uploading-promoted', 's-uploading-promoted', 'ws1', 'upload',
+            ?, 256, 'ws1/promoted-obj.anb1', 'up-cache-2', 'finalizing', 1)",
+    )
+    .bind(&sha)
+    .bind(&sha)
+    .execute(pool)
+    .await
+    .unwrap();
+
+    assert!(
+        set_attachment_cloud_sync_enabled(pool, "s-uploading", "att-uploading", false)
+            .await
+            .unwrap()
+    );
+    assert!(
+        set_attachment_cloud_sync_enabled(
+            pool,
+            "s-uploading-promoted",
+            "att-uploading-promoted",
+            false,
+        )
+        .await
+        .unwrap()
+    );
+    for job_id in ["job-up-active", "job-up-promoted"] {
+        let (phase, attempt, cache): (String, i64, String) = sqlx::query_as(
+            "SELECT phase, attempt_count, cache_id FROM attachment_transfer_jobs WHERE id = ?",
+        )
+        .bind(job_id)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        assert_eq!(phase, "completed");
+        assert_eq!(attempt, 2);
+        assert_eq!(cache, "");
+    }
+
+    let orphan_deletes: Vec<(String, String)> = sqlx::query_as(
+        "SELECT object_key, phase FROM attachment_transfer_jobs
+         WHERE attachment_id IN ('att-uploading', 'att-uploading-promoted')
+           AND direction = 'delete'",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    assert!(
+        orphan_deletes.is_empty(),
+        "fencing active uploads on opt-out must not enqueue orphan deletes, got {orphan_deletes:?}"
+    );
+}
+
+#[tokio::test]
+async fn orphan_delete_jobs_for_reserved_keys_survive_opt_out_retries_and_reenable() {
+    let db = test_db().await;
+    let pool = db.pool();
+    let sha = "d".repeat(64);
+    sqlx::query("INSERT INTO sessions (id, workspace_id, title) VALUES ('s1', 'ws1', 'Orphans')")
+        .execute(pool)
+        .await
+        .unwrap();
+
+    // Uncataloged attachment (cloud_object_key == '') with orphan delete jobs for reserved keys,
+    // plus a cataloged attachment (cloud_object_key == job.object_key) to verify normal completion.
+    sqlx::query(
+        "INSERT INTO session_attachments (
+           id, workspace_id, session_id, filename, relative_path, content_type,
+           size_bytes, sha256, storage_kind, cloud_object_key, cloud_sync_enabled,
+           source_type, source_id
+         ) VALUES
+           ('att-orphan', 'ws1', 's1', 'orphan.pdf', 'attachments/orphan.pdf', 'application/pdf',
+            256, ?, 'local_file', '', 0, 'note_upload', 'orphan.pdf'),
+           ('att-cataloged', 'ws1', 's1', 'cat.pdf', 'attachments/cat.pdf', 'application/pdf',
+            256, ?, 'private_cloud', 'ws1/cataloged.anb1', 0, 'note_upload', 'cat.pdf')",
+    )
+    .bind(&sha)
+    .bind(&sha)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability)
+         VALUES
+           ('att-orphan', 's1', 'attachments/orphan.pdf', 'present'),
+           ('att-cataloged', 's1', 'attachments/cat.pdf', 'present')",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO attachment_transfer_jobs (
+           id, attachment_id, session_id, workspace_id, direction,
+           expected_sha256, expected_size_bytes, object_key, phase, attempt_count
+         ) VALUES
+           ('job-orphan-queued', 'att-orphan', 's1', 'ws1', 'delete', ?, 256, 'ws1/orphan-queued.anb1', 'queued', 0),
+           ('job-orphan-failed', 'att-orphan', 's1', 'ws1', 'delete', ?, 256, 'ws1/orphan-failed.anb1', 'failed', 1),
+           ('job-cataloged-failed', 'att-cataloged', 's1', 'ws1', 'delete', ?, 256, 'ws1/cataloged.anb1', 'failed', 1)",
+    )
+    .bind(&sha)
+    .bind(&sha)
+    .bind(&sha)
+    .execute(pool)
+    .await
+    .unwrap();
+
+    // 1. Retrying opt-out keeps queued orphan deletes and recreates failed orphan deletes as queued
+    //    (with a fresh job id), while recreating failed cataloged deletes from cloud_object_key.
+    assert!(
+        set_attachment_cloud_sync_enabled(pool, "s1", "att-orphan", false)
+            .await
+            .unwrap()
+    );
+    assert!(
+        set_attachment_cloud_sync_enabled(pool, "s1", "att-cataloged", false)
+            .await
+            .unwrap()
+    );
+
+    let orphan_active_after_optout: Vec<(String, String)> = sqlx::query_as(
+        "SELECT object_key, phase FROM attachment_transfer_jobs
+         WHERE attachment_id = 'att-orphan' AND direction = 'delete' AND phase <> 'completed'
+         ORDER BY object_key",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        orphan_active_after_optout,
+        vec![
+            ("ws1/orphan-failed.anb1".to_string(), "queued".to_string()),
+            ("ws1/orphan-queued.anb1".to_string(), "queued".to_string()),
+        ]
+    );
+    let old_failed_phase: String = sqlx::query_scalar(
+        "SELECT phase FROM attachment_transfer_jobs WHERE id = 'job-orphan-failed'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(old_failed_phase, "completed");
+
+    let cataloged_after_optout: Vec<(String, String)> = sqlx::query_as(
+        "SELECT object_key, phase FROM attachment_transfer_jobs
+         WHERE attachment_id = 'att-cataloged' AND direction = 'delete' AND phase <> 'completed'",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        cataloged_after_optout,
+        vec![("ws1/cataloged.anb1".to_string(), "queued".to_string())]
+    );
+
+    // 2. Re-enabling cloud sync preserves queued orphan deletes and recreates failed orphan deletes,
+    //    while still completing normal unattempted cataloged delete jobs.
+    sqlx::query(
+        "UPDATE attachment_transfer_jobs
+         SET phase = 'failed'
+         WHERE attachment_id = 'att-orphan'
+           AND object_key = 'ws1/orphan-failed.anb1'
+           AND phase = 'queued'",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+
+    assert!(
+        set_attachment_cloud_sync_enabled(pool, "s1", "att-orphan", true)
+            .await
+            .unwrap()
+    );
+    assert!(
+        set_attachment_cloud_sync_enabled(pool, "s1", "att-cataloged", true)
+            .await
+            .unwrap()
+    );
+
+    let orphan_active_after_reenable: Vec<(String, String)> = sqlx::query_as(
+        "SELECT object_key, phase FROM attachment_transfer_jobs
+         WHERE attachment_id = 'att-orphan' AND direction = 'delete' AND phase <> 'completed'
+         ORDER BY object_key",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        orphan_active_after_reenable,
+        vec![
+            ("ws1/orphan-failed.anb1".to_string(), "queued".to_string()),
+            ("ws1/orphan-queued.anb1".to_string(), "queued".to_string()),
+        ]
+    );
+
+    let cataloged_active_after_reenable: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM attachment_transfer_jobs
+         WHERE attachment_id = 'att-cataloged' AND direction = 'delete' AND phase <> 'completed'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(cataloged_active_after_reenable, 0);
 }

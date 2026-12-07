@@ -11,11 +11,14 @@ import { useCallback, useRef, useState } from "react";
 import { Linking } from "react-native";
 
 import { ProRequiredError } from "@/auth/billing";
+import { iosCompanion } from "@/auth/companion";
 import { useAuth } from "@/auth/context";
+import { isOnDeviceTranscriptionAvailable } from "@/data/on-device-transcription";
 import { FieldGroup } from "@/settings/field-group";
 import { Button, ListItem, Text, TextInput } from "@/settings/fields";
 
 import { SettingsPage } from "./components";
+import { OnDeviceModel } from "./on-device-model";
 import { createProviderAutosave } from "./provider-autosave";
 import { ProviderIcon } from "./provider-icon";
 import { ProviderModelPicker } from "./provider-model-picker";
@@ -30,8 +33,11 @@ import {
   saveProviderSetup,
 } from "./providers";
 import {
+  activeTranscriptionConfig,
   defaultProviderConfig,
+  isBuiltInProvider,
   isOAuthSubscriptionProvider,
+  ON_DEVICE_TRANSCRIPTION_PROVIDER,
   providersFor,
   type ProviderConfig,
   type ProviderKind,
@@ -42,6 +48,7 @@ import { useColors } from "./theme-provider";
 export function ProviderSettings({ kind }: { kind: ProviderKind }) {
   const auth = useAuth();
   const account = auth.session?.user.id ?? null;
+  const canUseAnarlog = auth.billing.isPro || auth.bypass;
   const config = useQuery({
     queryKey: ["provider", account, kind],
     queryFn: () => readProviderConfig(account, kind),
@@ -56,9 +63,10 @@ export function ProviderSettings({ kind }: { kind: ProviderKind }) {
         <Button label="Try again" onPress={() => void config.refetch()} />
       ) : (
         <ProviderForm
-          key={`${account}:${kind}`}
+          key={`${account}:${kind}:${canUseAnarlog}`}
           kind={kind}
           account={account}
+          canUseAnarlog={canUseAnarlog}
           config={config.data}
         />
       )}
@@ -66,20 +74,32 @@ export function ProviderSettings({ kind }: { kind: ProviderKind }) {
   );
 }
 
+// The form keeps the picked provider in state, so Pro access is part of its key:
+// losing or gaining Pro changes the effective transcription provider.
 function ProviderForm({
   kind,
   account,
+  canUseAnarlog,
   config,
 }: {
   kind: ProviderKind;
   account: string | null;
+  canUseAnarlog: boolean;
   config: ProviderConfig;
 }) {
   const Colors = useColors();
-  const auth = useAuth();
   const router = useRouter();
   const queryClient = useQueryClient();
-  const definitions = providersFor(kind).filter(({ id }) => id !== "anarlog");
+  const onDeviceAvailable =
+    kind === "stt" && isOnDeviceTranscriptionAvailable();
+  const activeProvider =
+    kind === "stt"
+      ? activeTranscriptionConfig(config, { canUseAnarlog, onDeviceAvailable })
+          .provider
+      : config.provider;
+  const definitions = providersFor(kind).filter(
+    ({ id }) => !isBuiltInProvider(id),
+  );
   const setups = useQueries({
     queries: definitions.map(({ id }) => ({
       queryKey: ["provider-setup", account, kind, id],
@@ -87,8 +107,8 @@ function ProviderForm({
     })),
   });
   const [expanded, setExpanded] = useState<string | null>(null);
-  const [selectedProvider, setSelectedProvider] = useState(config.provider);
-  const selectedProviderRef = useRef(config.provider);
+  const [selectedProvider, setSelectedProvider] = useState(activeProvider);
+  const selectedProviderRef = useRef(activeProvider);
   const modelDrafts = useRef<Record<string, string>>({});
   const selectedSetup =
     setups[definitions.findIndex(({ id }) => id === selectedProvider)];
@@ -98,7 +118,10 @@ function ProviderForm({
     ),
   );
   const providerOptions = providersFor(kind).filter(
-    ({ id }) => id === "anarlog" || configuredIds.has(id),
+    ({ id }) =>
+      id === "anarlog" ||
+      (id === ON_DEVICE_TRANSCRIPTION_PROVIDER && onDeviceAvailable) ||
+      configuredIds.has(id),
   );
   const visibleProvider = providerOptions.some(
     ({ id }) => id === selectedProvider,
@@ -114,7 +137,7 @@ function ProviderForm({
       provider: string;
       model?: string;
     }) => {
-      if (provider === "anarlog" && !auth.billing.isPro && !auth.bypass)
+      if (provider === "anarlog" && !canUseAnarlog)
         throw new ProRequiredError();
       const setup = await readProviderSetup(account, kind, provider);
       const save =
@@ -136,12 +159,13 @@ function ProviderForm({
     },
     onError: (error) => {
       if (error instanceof ProRequiredError) {
-        selectedProviderRef.current = config.provider;
-        setSelectedProvider(config.provider);
-        router.push("/settings/pro");
+        selectedProviderRef.current = activeProvider;
+        setSelectedProvider(activeProvider);
+        if (!iosCompanion) router.push("/settings/pro");
       }
     },
   });
+  const cloudLockedOnIos = iosCompanion && !canUseAnarlog;
   return (
     <>
       <FieldGroup.Section>
@@ -158,13 +182,15 @@ function ProviderForm({
                 delete modelDrafts.current[provider];
               selectedProviderRef.current = provider;
               setSelectedProvider(provider);
-              setExpanded(provider === "anarlog" ? null : provider);
+              setExpanded(isBuiltInProvider(provider) ? null : provider);
               select.mutate({ provider, model: modelDrafts.current[provider] });
             }}
           />
         </Row>
         {!visibleProvider ? (
           <Text>Choose a configured provider to select a model.</Text>
+        ) : selectedProvider === ON_DEVICE_TRANSCRIPTION_PROVIDER ? (
+          <OnDeviceModel />
         ) : selectedProvider === "anarlog" ? (
           <Row alignment="center">
             <Text>Model</Text>
@@ -205,11 +231,19 @@ function ProviderForm({
                 : undefined
             }
           >
-            {select.error instanceof Error
-              ? select.error.message
-              : selectedProvider === "anarlog"
-                ? "Included with your Pro trial or subscription. No API key needed."
-                : "Choose your model here. Configure connections below."}
+            {cloudLockedOnIos &&
+            (select.error instanceof ProRequiredError ||
+              selectedProvider === "anarlog")
+              ? onDeviceAvailable
+                ? "Requires Anarlog Pro. Choose On device, or set up your own provider below."
+                : "Requires Anarlog Pro. Set up your own provider below."
+              : select.error instanceof Error
+                ? select.error.message
+                : selectedProvider === ON_DEVICE_TRANSCRIPTION_PROVIDER
+                  ? "Transcribes on this iPhone after you stop recording. Audio stays on the device, and there's no live transcript while you record."
+                  : selectedProvider === "anarlog"
+                    ? "Included with your Pro trial or subscription. No API key needed."
+                    : "Choose your model here. Configure connections below."}
           </Text>
         </FieldGroup.SectionFooter>
       </FieldGroup.Section>

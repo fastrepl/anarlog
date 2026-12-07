@@ -8,6 +8,7 @@ anlg-analytics = { workspace = true }
 anlg-api-auth = { workspace = true }
 anlg-api-env = { workspace = true }
 anlg-audio-mime = { workspace = true }
+anlg-http = { workspace = true }
 anlg-language = { workspace = true }
 anlg-observability = { workspace = true }
 anlg-supabase-storage = { workspace = true }

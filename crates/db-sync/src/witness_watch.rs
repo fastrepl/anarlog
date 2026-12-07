@@ -11,8 +11,36 @@ const WATCH_POLL_PACING: std::time::Duration = std::time::Duration::from_secs(1)
 const WATCH_ERROR_BACKOFF_MIN: std::time::Duration = std::time::Duration::from_secs(5);
 const WATCH_ERROR_BACKOFF_MAX: std::time::Duration = std::time::Duration::from_secs(300);
 
+const WATCH_STOP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
 pub struct WitnessWatchTask {
-    _shutdown_tx: tokio::sync::oneshot::Sender<()>,
+    shutdown_tx: Option<tokio::sync::oneshot::Sender<()>>,
+    join: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl WitnessWatchTask {
+    /// Signals shutdown and waits for the background witness watch task to exit, aborting it if
+    /// it does not stop promptly so no SQLx connection stays checked out.
+    pub async fn stop(mut self) {
+        drop(self.shutdown_tx.take());
+        if let Some(mut join) = self.join.take()
+            && tokio::time::timeout(WATCH_STOP_TIMEOUT, &mut join)
+                .await
+                .is_err()
+        {
+            join.abort();
+            let _ = join.await;
+        }
+    }
+}
+
+impl Drop for WitnessWatchTask {
+    fn drop(&mut self) {
+        drop(self.shutdown_tx.take());
+        if let Some(join) = self.join.take() {
+            join.abort();
+        }
+    }
 }
 
 /// Long-polls the witness service so remote changes trigger a sync round
@@ -21,7 +49,7 @@ pub struct WitnessWatchTask {
 /// hook's change notifications; dropping the returned handle stops it.
 pub fn spawn_witness_watch(db: Arc<Db>, hook: Arc<E2eeSyncHook>) -> WitnessWatchTask {
     let (shutdown_tx, mut shutdown_rx) = tokio::sync::oneshot::channel::<()>();
-    super::spawn_background(async move {
+    let join = super::spawn_background(async move {
         loop {
             let witness_changed = hook.witness_changed.notified();
             tokio::pin!(witness_changed);
@@ -64,7 +92,8 @@ pub fn spawn_witness_watch(db: Arc<Db>, hook: Arc<E2eeSyncHook>) -> WitnessWatch
         }
     });
     WitnessWatchTask {
-        _shutdown_tx: shutdown_tx,
+        shutdown_tx: Some(shutdown_tx),
+        join: Some(join),
     }
 }
 

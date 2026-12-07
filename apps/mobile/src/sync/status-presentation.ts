@@ -13,9 +13,24 @@ const phaseCopy: Record<
     description: "Setting up encrypted cloud sync.",
   },
   approval_pending: {
-    title: "Connecting this device",
+    title: "Waiting for approval",
     description:
-      "Open Anarlog on an existing synced device signed in to the same account. This device will connect automatically. Your local notes are safe while you wait.",
+      "Open Anarlog on a device that’s already syncing with this account and approve this one. Your local notes are safe while you wait.",
+  },
+  approval_denied: {
+    title: "Request denied",
+    description:
+      "Your other device denied this request. Try again, or use your recovery key instead.",
+  },
+  approval_interrupted: {
+    title: "Approval was interrupted",
+    description:
+      "This request changed before it was approved. Try again to start a new one.",
+  },
+  approval_cancelled: {
+    title: "Request cancelled",
+    description:
+      "This device won’t connect from that request. Try again, or use your recovery key instead.",
   },
   ready: {
     title: "Cloud sync is on",
@@ -116,7 +131,25 @@ export function syncStatusPresentation(
                 description:
                   "Your notes are saved on this device and waiting to sync.",
               }
-            : phaseCopy[snapshot.phase];
+            : snapshot.phase === "approval_pending" && snapshot.verification
+              ? snapshot.verification.finishing
+                ? {
+                    title: "Finishing setup",
+                    description:
+                      "Your other device approved this one. Finishing setup on this device.",
+                  }
+                : snapshot.verification.confirmed
+                  ? {
+                      title: "Finishing approval",
+                      description:
+                        "Approve this device on your other device to finish connecting.",
+                    }
+                  : {
+                      title: "Confirm the code",
+                      description:
+                        "Check that your other device shows the same code. Only continue if the codes match.",
+                    }
+              : phaseCopy[snapshot.phase];
 
   const detail =
     snapshot.phase !== "ready"
