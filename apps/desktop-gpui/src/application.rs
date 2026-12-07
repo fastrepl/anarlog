@@ -76,6 +76,9 @@ impl anlg_storage::StorageRuntime for ProfileStorage {
 /// A start that finishes later still installs.
 const NATIVE_STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
 
+/// Every native-startup failure toast shares this id, so a late success can clear it.
+const STARTUP_FAILED_TOAST: &str = "native-startup-failed";
+
 /// Tests hold native startup here, after the runtime is ready, and release it with a result.
 #[cfg(test)]
 struct HeldStartup(
@@ -589,6 +592,7 @@ impl ApplicationView {
             let _ = this.update(cx, |this, cx| match result {
                 Ok((services, native, ai, interrupted, recovery_error)) => {
                     this.startup_error = None;
+                    toasts::dismiss(STARTUP_FAILED_TOAST, cx);
                     this.workspace
                         .update(cx, |workspace, cx| workspace.set_native_startup(Ok(()), cx));
                     cx.set_global(services.clone());
@@ -1602,8 +1606,8 @@ impl ApplicationView {
         let view = cx.weak_entity();
         let retry = crate::i18n::t_resolved("Retry", cx);
         toasts::show(
-            toasts::Toast::error(message.clone())
-                .id(message)
+            toasts::Toast::error(message)
+                .id(STARTUP_FAILED_TOAST)
                 .localized_action(retry, move |_, cx| {
                     let _ = view.update(cx, |this, cx| this.relaunch(cx));
                 }),

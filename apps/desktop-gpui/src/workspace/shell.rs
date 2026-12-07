@@ -92,6 +92,7 @@ pub struct WorkspaceView {
     pub(super) route_content: Option<(Route, AnyView)>,
     /// Native services' startup: `None` while starting, then its outcome.
     pub(super) native_startup: Option<Result<(), SharedString>>,
+    pub(crate) startup_retry: FocusHandle,
     pub(super) pin_persistence: bool,
     pub(super) deletions: Vec<super::undo_delete::Pending>,
     /// Shipping asks before deleting a multi-selection.
@@ -492,6 +493,7 @@ impl WorkspaceView {
             auto_start: None,
             route_content: None,
             native_startup: None,
+            startup_retry: cx.focus_handle().tab_stop(true),
             pin_persistence: false,
             deletions: Vec::new(),
             confirm_delete: None,

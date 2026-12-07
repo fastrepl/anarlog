@@ -353,6 +353,10 @@ impl Render for WorkspaceView {
                         ),
                         Route::Settings(_) => match self.native_startup.clone() {
                             Some(Err(error)) => {
+                                // Retry is the page's only action, so keyboard users land on it.
+                                if self.focus.is_focused(window) {
+                                    self.startup_retry.focus(window, cx);
+                                }
                                 let message = format!("Native services failed to start: {error}");
                                 let retry = crate::i18n::t_resolved("Retry", cx);
                                 view.child(
@@ -379,6 +383,7 @@ impl Render for WorkspaceView {
                                             div()
                                                 .id("native-startup-retry")
                                                 .debug_selector(|| "native-startup-retry".into())
+                                                .track_focus(&self.startup_retry)
                                                 .a11y_button(retry.text)
                                                 .a11y_language(retry.locale)
                                                 .h(px(32.))
@@ -387,7 +392,13 @@ impl Render for WorkspaceView {
                                                 .items_center()
                                                 .rounded(radius::FULL)
                                                 .border_1()
-                                                .border_color(colors.border)
+                                                .border_color(
+                                                    if self.startup_retry.is_focused(window) {
+                                                        colors.ring
+                                                    } else {
+                                                        colors.border
+                                                    },
+                                                )
                                                 .text_color(colors.foreground)
                                                 .cursor_pointer()
                                                 .hover(|style| style.bg(colors.accent))

@@ -3339,6 +3339,18 @@ mod tests {
                 assert!(app.product.is_none());
             });
             assert!(retry_shown(main_window, cx));
+            let retry_focused = cx
+                .update(|cx| {
+                    cx.update_window(main_window, |_, window, cx| {
+                        app.read(cx)
+                            .workspace
+                            .read(cx)
+                            .startup_retry
+                            .is_focused(window)
+                    })
+                })
+                .unwrap();
+            assert!(retry_focused, "keyboard users land on Retry");
             let _ = cx
                 .update(|cx| cx.update_window(main_window, |_, window, _| window.remove_window()));
             let _ = futures::executor::block_on(runtime.shutdown());
@@ -3374,6 +3386,9 @@ mod tests {
                 .advance_clock(crate::application::NATIVE_STARTUP_TIMEOUT);
             wait_until(cx, |cx| cx.read(|cx| app.read(cx).startup_error.is_some()));
             assert!(retry_shown(main_window, cx));
+            assert!(cx.read(|cx| {
+                crate::application::toasts::is_showing(crate::application::STARTUP_FAILED_TOAST, cx)
+            }));
             release.send(Ok(())).unwrap();
             wait_until(cx, |cx| {
                 cx.executor().advance_clock(Duration::from_millis(5));
@@ -3385,6 +3400,10 @@ mod tests {
             cx.read(|cx| {
                 let app = app.read(cx);
                 assert!(app.startup_error.is_none());
+                assert!(!crate::application::toasts::is_showing(
+                    crate::application::STARTUP_FAILED_TOAST,
+                    cx
+                ));
                 let product = app.product.as_ref().unwrap().read(cx);
                 assert_eq!(product.active_section(), "transcription");
             });
