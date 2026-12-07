@@ -512,8 +512,8 @@ fn app_links_and_transcript_selection(
     click(cx, window, TRANSCRIPT_TAB_AFTER.0, TRANSCRIPT_TAB_AFTER.1);
     click(cx, window, 122., 70.);
     // The select circles of "It does." (Speaker 2) and the Speaker 3 segment after it.
-    click(cx, window, 20., 483.);
-    click(cx, window, 20., 552.);
+    click(cx, window, 20., 460.);
+    click(cx, window, 20., 529.);
     capture(cx, window, out, "transcript-selection-bar");
     click(cx, window, 393., 521.);
     capture(cx, window, out, "transcript-selection-speaker");
@@ -672,7 +672,7 @@ fn ai_features(
         Route::Session(SessionId("s-ai-followup".into())),
     );
     capture(cx, window, out, "ai-brief-suggestion");
-    click(cx, window, 888., 23.);
+    click(cx, window, 888., 70.);
     click(cx, window, MEETING_INFO.0, MEETING_INFO.1);
     capture(cx, window, out, "ai-meeting-info");
     click(cx, window, ENHANCE_SAM.0, ENHANCE_SAM.1);
@@ -783,9 +783,9 @@ fn ai_features(
 
 /// The memo's "Create a brief" row, the note menu's Meeting info row and Sam's sparkle, by
 /// window position.
-const BRIEF: (f32, f32) = (300., 104.);
-const MEETING_INFO: (f32, f32) = (790., 65.);
-const ENHANCE_SAM: (f32, f32) = (596., 199.);
+const BRIEF: (f32, f32) = (150., 150.);
+const MEETING_INFO: (f32, f32) = (790., 112.);
+const ENHANCE_SAM: (f32, f32) = (596., 246.);
 /// App toasts, stacked and expanded on hover; a timeline delete's Undo toast and its undo;
 /// and the multi-selection's delete confirmation.
 fn toasts(
@@ -798,7 +798,7 @@ fn toasts(
     // Home reveals the last opened note; the rows below are counted from the top.
     scroll(cx, window, 5000.);
     // "Welcome to Anarlog" in the timeline: Delete Note is its menu's third item.
-    right_click(cx, window, 335., 383.);
+    right_click(cx, window, 335., 350.);
     type_text(cx, window, &["down", "down", "enter"]);
     capture(cx, window, out, "toast-undo");
     pointer(cx, window, 734., 560.);
@@ -806,8 +806,9 @@ fn toasts(
     click(cx, window, 597., 558.);
     capture(cx, window, out, "toast-undo-restored");
     open(cx, window, Route::Home);
-    modified_click(cx, window, 335., 329.);
-    modified_click(cx, window, 335., 383.);
+    scroll(cx, window, 5000.);
+    modified_click(cx, window, 335., 296.);
+    modified_click(cx, window, 335., 350.);
     type_text(cx, window, &["backspace"]);
     capture(cx, window, out, "delete-confirm");
     type_text(cx, window, &["escape"]);
@@ -1787,7 +1788,7 @@ fn timeline_details(
     let mut live = LiveMeeting::new(SessionId("s-standup".into()), SessionMode::Active);
     live.amplitude = 0.35;
     set_live(cx, Some(live));
-    pointer(cx, window, 335., 337.);
+    pointer(cx, window, 335., 155.);
     capture(cx, window, out, "timeline-live-hover");
     set_live(cx, None);
 }
