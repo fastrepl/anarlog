@@ -1302,7 +1302,7 @@ fn discard_processing_audio_statement(
            AND deleted_at IS NULL \
            AND json_valid(metadata_json) \
            AND json_extract(metadata_json, '$.transcript_status') = 'processing' \
-           AND json_extract(metadata_json, '$.untranscribed_audio') IS NULL",
+           AND json_extract(CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END, '$.untranscribed_audio') IS NULL",
         vec![
             json!(format!("session-audio:{}", session.0)),
             json!(session),

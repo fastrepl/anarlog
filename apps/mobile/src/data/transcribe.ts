@@ -184,7 +184,7 @@ WHERE attachment.session_id = ?
   AND attachment.deleted_at IS NULL
   AND (? = 1 OR COALESCE(json_extract(attachment.metadata_json, '$.transcript_status'), '') <> 'complete')
   -- Audio a desktop recorded without transcription waits for that desktop.
-  AND COALESCE(json_extract(attachment.metadata_json, '$.untranscribed_audio'), 0) <> 1
+  AND COALESCE(json_extract(CASE WHEN json_valid(attachment.metadata_json) THEN attachment.metadata_json ELSE '{}' END, '$.untranscribed_audio'), 0) <> 1
 LIMIT 1
 `;
 
@@ -216,7 +216,7 @@ WHERE attachment.source_type = 'session_audio'
   )
   AND COALESCE(json_extract(attachment.metadata_json, '$.transcript_status'), '') <> 'complete'
   AND COALESCE(json_extract(attachment.metadata_json, '$.skip_auto_transcription'), 0) <> 1
-  AND COALESCE(json_extract(attachment.metadata_json, '$.untranscribed_audio'), 0) <> 1
+  AND COALESCE(json_extract(CASE WHEN json_valid(attachment.metadata_json) THEN attachment.metadata_json ELSE '{}' END, '$.untranscribed_audio'), 0) <> 1
   AND attachment.session_id NOT IN (SELECT value FROM json_each(?))
 ORDER BY attachment.updated_at, attachment.id
 LIMIT 8

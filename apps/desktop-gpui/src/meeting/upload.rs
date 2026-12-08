@@ -555,7 +555,7 @@ async fn mark_session_audio_archive_transcribed(
     Ok(!archived)
 }
 
-const HAS_UNTRANSCRIBED_AUDIO: &str = "SELECT EXISTS (SELECT 1 FROM session_attachments WHERE id = 'session-audio:' || ? AND deleted_at IS NULL AND json_valid(metadata_json) AND json_extract(metadata_json, '$.untranscribed_audio') = 1)";
+const HAS_UNTRANSCRIBED_AUDIO: &str = "SELECT EXISTS (SELECT 1 FROM session_attachments WHERE id = 'session-audio:' || ? AND deleted_at IS NULL AND COALESCE(json_extract(CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END, '$.untranscribed_audio'), 0) = 1)";
 
 /// Resolves the specific primary audio version (`sha256`) targeted for eviction on this device,
 /// preferring the on-disk recording's hash so an empty or stale sweep never overwrites an earlier
