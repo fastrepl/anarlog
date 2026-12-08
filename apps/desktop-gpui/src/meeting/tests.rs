@@ -4018,6 +4018,8 @@ async fn transcription_keeps_the_main_language_with_additional_ones() {
 
 #[tokio::test]
 async fn dictation_keeps_an_undownloaded_on_device_model_off_pro_cloud() {
+    use super::config::Setup;
+
     let fixture = Fixture::new().await;
     fixture
         .setting("current_stt_provider", json!("anarlog"))
@@ -4043,11 +4045,7 @@ async fn dictation_keeps_an_undownloaded_on_device_model_off_pro_cloud() {
         .await
         .map(|target| target.provider)
         .unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        crate::product::local::failure(crate::product::local::models::MODEL_NOT_DOWNLOADED)
-            .to_string()
-    );
+    assert_eq!(Setup::of(&error), Some(Setup::Model));
     fixture.close().await;
 }
 
