@@ -4309,6 +4309,27 @@ async fn apple_speech_readiness_targets_the_meeting_language_not_the_primary_loc
     fixture.close().await;
 }
 
+#[test]
+fn an_apple_speech_fallback_must_have_every_language_it_transcribes_in_batch() {
+    let languages = |codes: &[&str]| -> Vec<anlg_language::Language> {
+        codes.iter().map(|code| code.parse().unwrap()).collect()
+    };
+    let ready = |preferred: &[&str], codes: &[&str], batch: bool| {
+        let preferred: Vec<String> = preferred.iter().map(|&locale| locale.to_owned()).collect();
+        super::config::apple_speech_ready(&preferred, &languages(codes), batch, |locale| {
+            locale == "en-US"
+        })
+    };
+
+    assert!(ready(&["en-US"], &["en"], true));
+    assert!(!ready(&["en-US"], &["en", "hi"], true));
+    assert!(!ready(&["en-US", "hi-IN"], &["en", "hi"], true));
+    assert!(
+        ready(&["en-US"], &["en", "hi"], false),
+        "a live meeting still runs its first language"
+    );
+}
+
 /// A tenth of a second of silence; recovery chunks keep their `.mp3` name, decoders probe content.
 fn silent_chunk(path: &std::path::Path) {
     let spec = hound::WavSpec {

@@ -552,11 +552,12 @@ impl ProviderServices {
                         continue;
                     };
                     let downloaded = tokio::task::spawn_blocking(move || {
-                        anlg_transcribe_speechanalyzer::resolve_session_locale(&languages)
-                            .is_some_and(|locale| {
-                                anlg_transcribe_speechanalyzer::is_model_downloaded(&locale)
+                        anlg_transcribe_speechanalyzer::preferred_locales().is_ok_and(|preferred| {
+                            apple_speech_ready(&preferred, &languages, batch, |locale| {
+                                anlg_transcribe_speechanalyzer::is_model_downloaded(locale)
                                     .unwrap_or(false)
                             })
+                        })
                     })
                     .await
                     .unwrap_or(false);
@@ -692,6 +693,26 @@ pub(crate) fn is_local(provider: &str, model: &str) -> bool {
             || model.starts_with("am-")
             || model == "apple-speech"
             || model == "local-file"))
+}
+
+/// Whether Apple Speech has the meeting's language downloaded. A batch transcription must also
+/// have every requested language, as a chosen Apple Speech model must.
+pub(super) fn apple_speech_ready(
+    preferred: &[String],
+    languages: &[anlg_language::Language],
+    batch: bool,
+    downloaded: impl Fn(&str) -> bool,
+) -> bool {
+    let locale = |languages: &[anlg_language::Language]| {
+        anlg_transcribe_speechanalyzer::session_locale(preferred, languages)
+            .is_some_and(|locale| downloaded(&locale))
+    };
+    if batch && !languages.is_empty() {
+        return languages
+            .iter()
+            .all(|language| locale(std::slice::from_ref(language)));
+    }
+    locale(languages)
 }
 
 pub(crate) fn batch_provider(provider: &str, model: &str) -> Result<BatchProvider> {
