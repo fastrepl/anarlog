@@ -1060,6 +1060,21 @@ pub async fn import_subtitle(
     session: SessionId,
     path: PathBuf,
 ) -> Result<usize> {
+    // The transcript covers the audio there was when the import began, not a version synced
+    // while it was read.
+    let archive = session.clone();
+    let audio_sha256 = runtime
+        .submit(move |services| async move {
+            sqlx::query_scalar::<_, String>(
+                "SELECT sha256 FROM session_attachments WHERE id = 'session-audio:' || ? AND deleted_at IS NULL",
+            )
+            .bind(archive.0.as_ref())
+            .fetch_optional(services.db.pool())
+            .await
+            .map_err(failure)
+        })?
+        .receive()
+        .await?;
     let subtitle = tokio::task::spawn_blocking(move || {
         anlg_listener2_core::parse_subtitle_from_path(&path).map_err(failure)
     })
@@ -1099,8 +1114,8 @@ pub async fn import_subtitle(
                 vec![json!(transcript), json!(now.timestamp_millis()), json!(words), json!(created_at), json!(created_at), json!(session), super::access::param()],
                 Some(1),
             ), statement(
-                "UPDATE session_attachments SET metadata_json = json_remove(json_set(CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END, '$.transcript_status', 'complete'), '$.untranscribed_audio'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? AND session_id = ? AND source_type = 'session_audio' AND source_id = 'primary' AND deleted_at IS NULL",
-                vec![json!(format!("session-audio:{}", session.0)), json!(session)],
+                "UPDATE session_attachments SET metadata_json = json_remove(json_set(CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END, '$.transcript_status', 'complete'), '$.untranscribed_audio'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? AND session_id = ? AND source_type = 'session_audio' AND source_id = 'primary' AND deleted_at IS NULL AND sha256 = ?",
+                vec![json!(format!("session-audio:{}", session.0)), json!(session), json!(audio_sha256)],
                 None,
             )]).await.map_err(failure)?;
             Ok(count)
@@ -2536,6 +2551,62 @@ mod tests {
             .await;
         assert_eq!(rows[0]["status"], "complete");
         assert!(rows[0]["untranscribed"].is_null());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_uploaded_transcript_leaves_audio_synced_while_it_was_read_untranscribed() {
+        let fixture = Fixture::new().await;
+        let audio = fixture.audio_directory().join("audio.wav");
+        std::fs::create_dir_all(fixture.audio_directory()).unwrap();
+        std::fs::copy(fixture.wav(), &audio).unwrap();
+        catalog_session_audio_file(&fixture.runtime, audio, fixture.session.clone(), false)
+            .await
+            .unwrap();
+        // A pipe holds the import inside its read until the newer version has synced.
+        let path = fixture.directory.join("meeting.srt");
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&path)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let (reading, reader_opened) = std::sync::mpsc::channel();
+        let (synced, sync_done) = std::sync::mpsc::channel::<()>();
+        let pipe = path.clone();
+        std::thread::spawn(move || {
+            let mut first = true;
+            loop {
+                let Ok(mut writer) = std::fs::OpenOptions::new().write(true).open(&pipe) else {
+                    return;
+                };
+                if std::mem::take(&mut first) {
+                    let _ = reading.send(());
+                    let _ = sync_done.recv();
+                }
+                let _ = std::io::Write::write_all(
+                    &mut writer,
+                    b"1\n00:00:01,000 --> 00:00:02,000\nHello.\n",
+                );
+            }
+        });
+        let (runtime, session) = (fixture.runtime.clone(), fixture.session.clone());
+        let import = tokio::spawn(async move { import_subtitle(&runtime, session, path).await });
+        tokio::task::spawn_blocking(move || reader_opened.recv().unwrap())
+            .await
+            .unwrap();
+        fixture
+            .rows("UPDATE session_attachments SET sha256 = 'newer-version', metadata_json = json_set(metadata_json, '$.untranscribed_audio', json('true')) WHERE session_id = ? AND source_type = 'session_audio'")
+            .await;
+        synced.send(()).unwrap();
+        assert_eq!(import.await.unwrap().unwrap(), 1);
+
+        let rows = fixture
+            .rows("SELECT json_extract(metadata_json, '$.transcript_status') AS status, json_extract(metadata_json, '$.untranscribed_audio') AS untranscribed FROM session_attachments WHERE session_id = ? AND source_type = 'session_audio'")
+            .await;
+        assert_eq!(rows[0]["status"], "processing");
+        assert_eq!(rows[0]["untranscribed"], 1);
     }
 
     #[tokio::test]
