@@ -44,6 +44,7 @@ import {
   PENDING_TRANSCRIPTION_CONTINUATION_PREFIX,
   type TranscriptionContinuation,
 } from "./audio-catalog-model";
+import { hashFileSha256 } from "./file-sha256";
 import {
   finishOnDeviceTranscription,
   transcribeOnDevice,
@@ -162,7 +163,6 @@ const PENDING_AUDIO_SQL = `
 SELECT
   attachment.content_type,
   attachment.size_bytes,
-  attachment.sha256,
   COALESCE(json_extract(attachment.metadata_json, '$.capture_started_at_ms'),
     (SELECT MIN(started_at_ms) FROM transcripts WHERE audio_attachment_id = attachment.id),
     CAST((julianday(attachment.created_at) - 2440587.5) * 86400000 AS INTEGER)) AS capture_started_at_ms,
@@ -285,7 +285,7 @@ SET
   updated_at = ?
 WHERE id = ? AND session_id = ? AND source_type = 'session_audio'
   AND source_id = 'primary' AND deleted_at IS NULL
-  -- Another device may have appended untranscribed audio meanwhile.
+  -- The catalogued version must be the one transcribed.
   AND sha256 = ?
 `;
 
@@ -740,7 +740,6 @@ async function runTranscription(
   const rows = await execute<{
     content_type: string;
     size_bytes: number;
-    sha256: string;
     local_relative_path: string;
     capture_started_at_ms: number | null;
     skip_auto_transcription?: number | boolean | null;
@@ -787,6 +786,12 @@ async function runTranscription(
     sessionId,
     audio.local_relative_path,
   );
+  // Completion counts only for the bytes transcribed: sync can bring a newer
+  // version's catalog row before its file.
+  const transcribedSha256 = await hashFileSha256(file).then(
+    ({ sha256 }) => sha256,
+    () => null,
+  );
   try {
     if (continuation) {
       const sliced = sliceContinuationWav(sessionId, file, continuation);
@@ -799,7 +804,7 @@ async function runTranscription(
               now,
               `session-audio:${sessionId}`,
               sessionId,
-              audio.sha256,
+              transcribedSha256,
             ] as unknown[],
           },
           clearTranscriptionContinuationStatement(sessionId),
@@ -938,7 +943,7 @@ async function runTranscription(
             now,
             `session-audio:${sessionId}`,
             sessionId,
-            audio.sha256,
+            transcribedSha256,
           ] as unknown[],
         },
         clearTranscriptionContinuationStatement(sessionId),
@@ -1004,7 +1009,7 @@ async function runTranscription(
     },
     {
       sql: MARK_COMPLETE_SQL,
-      params: [now, attachmentId, sessionId, audio.sha256] as unknown[],
+      params: [now, attachmentId, sessionId, transcribedSha256] as unknown[],
     },
     clearTranscriptionContinuationStatement(sessionId),
     scheduleSummary

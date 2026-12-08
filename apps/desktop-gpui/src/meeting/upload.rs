@@ -305,30 +305,12 @@ pub async fn import_audio(
     Ok(path)
 }
 
-fn audio_file_metadata(
-    path: &Path,
-) -> std::io::Result<anlg_fs_sync_core::audio::AudioFileMetadata> {
+/// The catalog's size and sha256 of an audio file's bytes.
+fn hash_file(path: &Path) -> std::io::Result<(u64, String)> {
     use sha2::{Digest, Sha256};
     use std::fmt::Write as _;
     use std::io::Read;
 
-    let Some(filename) = path.file_name().and_then(|name| name.to_str()) else {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "audio_filename_missing",
-        ));
-    };
-    let content_type = match filename {
-        "audio.mp3" => "audio/mpeg",
-        "audio.wav" => "audio/wav",
-        "audio.ogg" => "audio/ogg",
-        _ => {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "unsupported_audio_filename",
-            ));
-        }
-    };
     let mut file = std::fs::File::open(path)?;
     let mut hasher = Sha256::new();
     let mut buffer = [0_u8; 64 * 1024];
@@ -350,6 +332,30 @@ fn audio_file_metadata(
             write!(&mut output, "{byte:02x}").unwrap();
             output
         });
+    Ok((size_bytes, sha256))
+}
+
+fn audio_file_metadata(
+    path: &Path,
+) -> std::io::Result<anlg_fs_sync_core::audio::AudioFileMetadata> {
+    let Some(filename) = path.file_name().and_then(|name| name.to_str()) else {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "audio_filename_missing",
+        ));
+    };
+    let content_type = match filename {
+        "audio.mp3" => "audio/mpeg",
+        "audio.wav" => "audio/wav",
+        "audio.ogg" => "audio/ogg",
+        _ => {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "unsupported_audio_filename",
+            ));
+        }
+    };
+    let (size_bytes, sha256) = hash_file(path)?;
     Ok(anlg_fs_sync_core::audio::AudioFileMetadata {
         filename: filename.to_string(),
         content_type: content_type.to_string(),
@@ -515,24 +521,35 @@ pub(crate) async fn mark_session_audio_transcription_complete(
         .await
 }
 
-/// Marks the whole archive transcribed, including audio recorded without transcription. Only
-/// the version that was transcribed counts: another device may have appended untranscribed
-/// audio while this ran.
+/// Marks the whole archive transcribed, including audio recorded without transcription, when
+/// the transcribed bytes are the catalogued version: sync can replace the row or the file with a
+/// newer one holding untranscribed audio. False when a newer version stays to be transcribed.
 async fn mark_session_audio_archive_transcribed(
     transaction: &mut sqlx::SqliteConnection,
     session: &str,
     audio_sha256: Option<&str>,
-) -> Result<()> {
-    sqlx::query(
+) -> Result<bool> {
+    let marked = sqlx::query(
         "UPDATE session_attachments SET metadata_json = json_remove(json_set(CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END, '$.transcript_status', 'complete'), '$.untranscribed_audio'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = 'session-audio:' || ? AND session_id = ? AND source_type = 'session_audio' AND source_id = 'primary' AND deleted_at IS NULL AND sha256 = ?",
     )
     .bind(session)
     .bind(session)
     .bind(audio_sha256)
-    .execute(transaction)
+    .execute(&mut *transaction)
     .await
-    .map(|_| ())
-    .map_err(failure)
+    .map_err(failure)?
+    .rows_affected();
+    if marked > 0 {
+        return Ok(true);
+    }
+    let archived: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM session_attachments WHERE id = 'session-audio:' || ? AND deleted_at IS NULL)",
+    )
+    .bind(session)
+    .fetch_one(transaction)
+    .await
+    .map_err(failure)?;
+    Ok(!archived)
 }
 
 const HAS_UNTRANSCRIBED_AUDIO: &str = "SELECT EXISTS (SELECT 1 FROM session_attachments WHERE id = 'session-audio:' || ? AND deleted_at IS NULL AND json_valid(metadata_json) AND json_extract(metadata_json, '$.untranscribed_audio') = 1)";
@@ -704,20 +721,24 @@ pub async fn transcribe(
     cancellation: CancellationToken,
 ) -> Result<()> {
     let started_at = chrono::Utc::now();
-    let session_for_sha = session.clone();
-    let audio_sha256 = runtime
-        .submit(move |services| async move {
-            sqlx::query_scalar::<_, String>(
-                "SELECT sha256 FROM session_attachments WHERE id = 'session-audio:' || ? AND deleted_at IS NULL",
-            )
-            .bind(session_for_sha.0.as_ref())
-            .fetch_optional(services.db.pool())
+    let digest = |audio: PathBuf| async move {
+        tokio::task::spawn_blocking(move || hash_file(&audio).map(|(_, sha256)| sha256))
             .await
-            .map_err(failure)
-        })?
-        .receive()
-        .await?;
-    let output = transcriber(session.clone(), audio, progress, warn, cancellation.clone()).await?;
+            .ok()
+            .and_then(|hashed| hashed.ok())
+    };
+    let before = digest(audio.clone()).await;
+    let output = transcriber(
+        session.clone(),
+        audio.clone(),
+        progress,
+        warn,
+        cancellation.clone(),
+    )
+    .await?;
+    // The transcript covers these bytes only if the file didn't change while it was read.
+    let after = digest(audio).await;
+    let audio_sha256 = before.filter(|before| after.as_ref() == Some(before));
     if cancellation.is_cancelled() {
         return Err(ServiceError::Cancelled);
     }
@@ -894,13 +915,14 @@ async fn save_whole_session(
         .await
         .map_err(failure)?;
     }
-    if replace_session {
+    let covered =
+        mark_session_audio_archive_transcribed(&mut transaction, &session, audio_sha256.as_deref())
+            .await?;
+    if replace_session && covered {
         anlg_db_app::clear_incomplete_capture_markers(&mut transaction, &session)
             .await
             .map_err(failure)?;
     }
-    mark_session_audio_archive_transcribed(&mut transaction, &session, audio_sha256.as_deref())
-        .await?;
     transaction.commit().await.map_err(failure)?;
     Ok(true)
 }
@@ -2447,6 +2469,52 @@ mod tests {
             .await;
         assert_eq!(rows[0]["status"], "processing");
         assert_eq!(rows[0]["untranscribed"], 1);
+    }
+
+    #[tokio::test]
+    async fn a_transcript_of_the_local_file_leaves_a_newer_synced_catalog_version_processing() {
+        let fixture = Fixture::new().await;
+        let audio = fixture.audio_directory().join("audio.wav");
+        std::fs::create_dir_all(fixture.audio_directory()).unwrap();
+        std::fs::copy(fixture.wav(), &audio).unwrap();
+        catalog_session_audio_file(
+            &fixture.runtime,
+            audio.clone(),
+            fixture.session.clone(),
+            false,
+        )
+        .await
+        .unwrap();
+        // Sync brings the row of a newer version with untranscribed audio before its file.
+        fixture
+            .rows("UPDATE session_attachments SET sha256 = 'newer-version', metadata_json = json_set(metadata_json, '$.untranscribed_audio', json('true')) WHERE session_id = ? AND source_type = 'session_audio'")
+            .await;
+
+        transcribe(
+            &fixture.runtime,
+            fixture.session.clone(),
+            audio,
+            fake(&["Hello", "there."]),
+            quiet(),
+            Arc::new(|_| {}),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+
+        let rows = fixture
+            .rows("SELECT json_extract(metadata_json, '$.transcript_status') AS status, json_extract(metadata_json, '$.untranscribed_audio') AS untranscribed FROM session_attachments WHERE session_id = ? AND source_type = 'session_audio'")
+            .await;
+        assert_eq!(rows[0]["status"], "processing");
+        assert_eq!(rows[0]["untranscribed"], 1);
+        let transcripts = fixture
+            .rows("SELECT id FROM transcripts WHERE session_id = ? AND deleted_at IS NULL")
+            .await;
+        assert_eq!(
+            transcripts.len(),
+            1,
+            "the transcript of the older audio is kept"
+        );
     }
 
     #[tokio::test]
