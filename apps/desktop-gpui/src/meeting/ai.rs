@@ -605,8 +605,10 @@ pub fn record_enhancement_result(
     provider: &str,
     model: &str,
     used_template: bool,
+    latency: std::time::Duration,
     result: &Result<DocumentSnapshot>,
 ) {
+    let latency_ms = json!(latency.as_millis() as u64);
     match result {
         Ok(_) => {
             crate::telemetry::track(
@@ -616,6 +618,7 @@ pub fn record_enhancement_result(
                     ("llm_provider", json!(provider)),
                     ("llm_model", json!(model)),
                     ("used_template", json!(used_template)),
+                    ("summary_latency_ms", latency_ms),
                 ],
             );
             if used_template {
@@ -636,6 +639,7 @@ pub fn record_enhancement_result(
                     ("is_auto", json!(is_auto)),
                     ("llm_provider", json!(provider)),
                     ("failure_stage", json!("generation")),
+                    ("summary_latency_ms", latency_ms),
                 ],
             );
             crate::telemetry::capture_operational_error(

@@ -609,6 +609,8 @@ pub async fn transcribe(
     cancellation: CancellationToken,
 ) -> Result<()> {
     let started_at = chrono::Utc::now();
+    let requested = std::time::Instant::now();
+    let latency_ms = || json!(requested.elapsed().as_millis() as u64);
     let output =
         match transcriber(session.clone(), audio, progress, warn, cancellation.clone()).await {
             Ok(output) => output,
@@ -620,6 +622,7 @@ pub async fn transcribe(
                             ("mode", json!("batch")),
                             ("failure_stage", json!("provider")),
                             ("error_code", json!("unknown")),
+                            ("transcription_latency_ms", latency_ms()),
                         ],
                     );
                     crate::telemetry::capture_operational_error(
@@ -645,6 +648,7 @@ pub async fn transcribe(
                 ("mode", json!("batch")),
                 ("failure_stage", json!("persist")),
                 ("provider", json!(provider_for_event)),
+                ("transcription_latency_ms", latency_ms()),
             ],
         );
         return Err(failure(EMPTY_TRANSCRIPT));
@@ -674,6 +678,7 @@ pub async fn transcribe(
                         ("mode", json!("batch")),
                         ("failure_stage", json!("persist")),
                         ("provider", json!(provider_for_event)),
+                        ("transcription_latency_ms", latency_ms()),
                     ],
                 );
                 crate::telemetry::capture_operational_error(
@@ -694,6 +699,7 @@ pub async fn transcribe(
                 ("mode", json!("batch")),
                 ("failure_stage", json!("persist")),
                 ("provider", json!(provider_for_event)),
+                ("transcription_latency_ms", latency_ms()),
             ],
         );
         return Err(failure(INCOMPLETE_TRANSCRIPT));
@@ -703,6 +709,7 @@ pub async fn transcribe(
         &[
             ("mode", json!("batch")),
             ("provider", json!(provider_for_event)),
+            ("transcription_latency_ms", latency_ms()),
         ],
     );
     Ok(())

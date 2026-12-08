@@ -499,7 +499,13 @@ impl ApplicationView {
                     crate::telemetry::sync_settings_properties(&snapshot);
                 }
             }
-            crate::telemetry::track("app_started", &[]);
+            crate::telemetry::track(
+                "app_started",
+                &[(
+                    "app_start_ms",
+                    serde_json::json!(crate::telemetry::app_start_ms()),
+                )],
+            );
             crate::telemetry::track("app_opened", &[]);
             crate::telemetry::track_first_open_if_needed(telemetry_store.as_ref());
             if let Some(mirror) = shipping_webview {

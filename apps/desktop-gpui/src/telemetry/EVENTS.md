@@ -31,6 +31,18 @@ Events go to PostHog only while "Share usage data" is on. Nothing here carries t
 
 `is_signed_up`, `is_internal`, `plan` (`free`, `lite`, `trial`, `pro`, `enterprise`), `account_created_date`, `trial_end_date`, `has_configured_ai`, `app_version`, `app_shell`, `platform`, `os_version`, `spoken_languages`, `current_stt_provider`, `current_stt_model`, `current_llm_provider`, `current_llm_model`.
 
+## Timings
+
+Whole milliseconds, measured on the device with a monotonic clock.
+
+| Property | Event | Measures |
+| --- | --- | --- |
+| `app_start_ms` | `app_started` | Process start (top of `main`) to the database being ready and consent loaded |
+| `start_latency_ms` | `session_started` | The start request reaching the capture worker to capture being live |
+| `transcription_latency_ms` | `transcription_completed`, `transcription_failed` | Recordings: capture stopping to the transcript being saved (or failing). Uploaded or re-transcribed audio: the provider request to the transcript being saved (or failing) |
+| `first_transcript_latency_ms` | `transcription_completed` with `mode: live` | Capture going live to the first finalized words; `null` when none arrived |
+| `summary_latency_ms` | `note_enhanced`, `enhancement_failed` | Summary generation starting to the summary being saved (or failing) |
+
 ## Failure properties
 
 Every failure event (`session_start_failed`, `recording_failed`, `transcription_failed`, `enhancement_failed`, `chat_response_failed`, `cloud_sync_failed`, `auth_failed`, `trial_flow_client_error`, `search_performed` with `outcome: failed`, `update_failed`) carries:
@@ -48,7 +60,8 @@ Every failure event (`session_start_failed`, `recording_failed`, `transcription_
 | Event | Properties | When |
 | --- | --- | --- |
 | `app_first_opened` | `first_open_marker` | First launch of a new install |
-| `app_started`, `app_opened`, `show_main_window`, `app_exit_requested` | | App lifecycle |
+| `app_started` | `app_start_ms` | App launched |
+| `app_opened`, `show_main_window`, `app_exit_requested` | | App lifecycle |
 | `onboarding_step_viewed`, `onboarding_step_completed`, `onboarding_step_skipped` | `step`, `platform` | Onboarding |
 | `onboarding_completed`, `onboarding_login_skipped` | | Onboarding |
 | `auth_started` | `entry_point`, `method` | Sign-in begins |
@@ -60,16 +73,16 @@ Every failure event (`session_start_failed`, `recording_failed`, `transcription_
 | `ai_provider_configured` | `provider`, `type` | Provider connected |
 | `note_created` | `has_event_id` | New note |
 | `note_edited` | `has_content` | Note edited |
-| `session_started` | `stt_provider`, `stt_model`, `has_calendar_event`, `transcription_mode` (`live`, `batch`, `batch_only_setup_required`), `setup_reason` (record-only starts) | Recording begins |
+| `session_started` | `stt_provider`, `stt_model`, `has_calendar_event`, `transcription_mode` (`live`, `batch`, `batch_only_setup_required`), `setup_reason` (record-only starts), `start_latency_ms` | Recording begins |
 | `session_start_failed` | failure properties | Recording couldn't start |
 | `recording_started` | `provider` | Capture is live |
 | `recording_completed` | | Capture stopped normally |
 | `recording_failed` | failure properties | Capture failed |
 | `session_completed` | `completion_reason`, `duration_seconds`, `transcription_requested` | Session closed |
-| `transcription_completed` | `mode`, `provider` | Transcript saved |
-| `transcription_failed` | `mode`, `provider`, failure properties | Transcription failed |
-| `note_enhanced` | `is_auto`, `llm_provider`, `llm_model`, `used_template` | Summary generated |
-| `enhancement_failed` | `is_auto`, `llm_provider`, failure properties | Summary failed |
+| `transcription_completed` | `mode`, `provider`, `transcription_latency_ms`, `first_transcript_latency_ms` (live) | Transcript saved |
+| `transcription_failed` | `mode`, `provider`, `transcription_latency_ms`, failure properties | Transcription failed |
+| `note_enhanced` | `is_auto`, `llm_provider`, `llm_model`, `used_template`, `summary_latency_ms` | Summary generated |
+| `enhancement_failed` | `is_auto`, `llm_provider`, `summary_latency_ms`, failure properties | Summary failed |
 | `meeting_note_completed` | | A summary or template note was saved |
 | `welcome_meeting_note_completed` | | Same, for the onboarding demo note |
 | `participant_assigned` | `assignment_scope` (`selection`, `all`, `segment`), `word_count` | Speaker assigned in the transcript |
@@ -127,4 +140,5 @@ Version 2 starts with the release that ships this schema. Compare across it with
 | No `update_failed` | `update_failed` |
 | `session_started` without `transcription_mode` | `transcription_mode` |
 | `os_version` and `plan` only as person properties; no build channel, device class or locale | `build_channel`, `os_version`, `plan`, `cpu_class`, `ram_gb_bucket`, `locale` on every event |
+| No timings | `app_start_ms`, `start_latency_ms`, `transcription_latency_ms`, `first_transcript_latency_ms`, `summary_latency_ms` |
 | Unlisted events and properties sent | Dropped by the client |

@@ -4,9 +4,9 @@ mod schema;
 mod sentry;
 
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::sync::{Arc, LazyLock};
+use std::time::{Duration, Instant};
 
 use anlg_desktop_identity::{Channel, store_json::StoreJson};
 use serde_json::{Map, Value, json};
@@ -20,6 +20,17 @@ static TELEMETRY_REVOKED: AtomicBool = AtomicBool::new(false);
 static CRASH_REPORTING_REVOKED: AtomicBool = AtomicBool::new(false);
 /// Whether error reports follow usage data, as of the last applied settings snapshot.
 static CRASH_REPORTING_FOLLOWS_TELEMETRY: AtomicBool = AtomicBool::new(true);
+static PROCESS_START: LazyLock<Instant> = LazyLock::new(Instant::now);
+
+/// Called first in `main`, so `app_start_ms` counts from process start.
+pub fn mark_process_start() {
+    LazyLock::force(&PROCESS_START);
+}
+
+/// Milliseconds since `mark_process_start`.
+pub fn app_start_ms() -> u64 {
+    PROCESS_START.elapsed().as_millis() as u64
+}
 
 pub fn set_telemetry_enabled(enabled: bool) {
     TELEMETRY_ENABLED.store(enabled, Ordering::SeqCst);

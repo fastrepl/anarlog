@@ -51,7 +51,7 @@ pub(super) const EVENTS: &[(&str, &[&str])] = &[
     ("app_exit_requested", &[]),
     ("app_first_opened", &["first_open_marker"]),
     ("app_opened", &[]),
-    ("app_started", &[]),
+    ("app_started", &["app_start_ms"]),
     (
         "auth_failed",
         &[
@@ -124,6 +124,7 @@ pub(super) const EVENTS: &[(&str, &[&str])] = &[
         &[
             "is_auto",
             "llm_provider",
+            "summary_latency_ms",
             "failure_stage",
             "error_code",
             "retryable",
@@ -140,7 +141,13 @@ pub(super) const EVENTS: &[(&str, &[&str])] = &[
     ("note_edited", &["has_content"]),
     (
         "note_enhanced",
-        &["is_auto", "llm_model", "llm_provider", "used_template"],
+        &[
+            "is_auto",
+            "llm_model",
+            "llm_provider",
+            "summary_latency_ms",
+            "used_template",
+        ],
     ),
     (
         "notification_actioned",
@@ -235,6 +242,7 @@ pub(super) const EVENTS: &[(&str, &[&str])] = &[
             "stt_provider",
             "transcription_mode",
             "setup_reason",
+            "start_latency_ms",
         ],
     ),
     ("settings_changed", &[]),
@@ -251,12 +259,21 @@ pub(super) const EVENTS: &[(&str, &[&str])] = &[
         &["entry_point", "section_count", "target_count"],
     ),
     ("template_deleted", &["entry_point"]),
-    ("transcription_completed", &["mode", "provider"]),
+    (
+        "transcription_completed",
+        &[
+            "first_transcript_latency_ms",
+            "mode",
+            "provider",
+            "transcription_latency_ms",
+        ],
+    ),
     (
         "transcription_failed",
         &[
             "mode",
             "provider",
+            "transcription_latency_ms",
             "failure_stage",
             "error_code",
             "retryable",

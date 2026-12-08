@@ -329,6 +329,9 @@ struct ActiveCapture {
     last_final: Instant,
     audible: Instant,
     capture_start: Instant,
+    live_at: Option<Instant>,
+    first_final_at: Option<Instant>,
+    stopped_at: Option<Instant>,
     repair_progress: RepairProgress,
     batch: bool,
     health: Health,
@@ -367,6 +370,9 @@ impl ActiveCapture {
             last_final: now,
             audible: now,
             capture_start: now,
+            live_at: None,
+            first_final_at: None,
+            stopped_at: None,
             repair_progress: RepairProgress::Complete,
             batch: false,
             health: Health::default(),
@@ -426,6 +432,8 @@ struct FinishSnapshot {
     batch: bool,
     live_active: bool,
     requested_live: bool,
+    stopped_at: Instant,
+    first_transcript_latency: Option<Duration>,
     repair: RepairContext,
     audio_locks: super::retention::SessionAudioLocks,
 }
@@ -556,6 +564,7 @@ impl Lifecycle {
                 let Self::Starting(mut active) = std::mem::take(self) else {
                     unreachable!();
                 };
+                active.live_at = Some(Instant::now());
                 active.apply_active_event(
                     requested_transcription_mode,
                     current_transcription_mode,
@@ -603,6 +612,7 @@ impl Lifecycle {
         };
         let mut active = active;
         active.status = "Finalizing transcript…".into();
+        active.stopped_at = Some(Instant::now());
         *self = Self::Finalizing(active);
         true
     }
@@ -638,6 +648,11 @@ impl Lifecycle {
             batch: active.batch,
             live_active: active.live_active == Some(true),
             requested_live: active.requested_live == Some(true),
+            stopped_at: active.stopped_at.unwrap_or_else(Instant::now),
+            first_transcript_latency: active
+                .live_at
+                .zip(active.first_final_at)
+                .map(|(live, first)| first.saturating_duration_since(live)),
             repair: active.repair.clone(),
             audio_locks: active.activity.session_audio_locks(),
         })
@@ -937,7 +952,9 @@ impl ListenerRuntime for Adapter {
                     .iter()
                     .any(|word| word.state == anlg_transcript::WordState::Final)
                 {
-                    active.last_final = Instant::now();
+                    let now = Instant::now();
+                    active.last_final = now;
+                    active.first_final_at.get_or_insert(now);
                 }
                 let persistence = active.persistence.handle();
                 drop(state);
@@ -4894,6 +4911,7 @@ async fn start(
     account_id: &str,
     extension_start: Option<&str>,
 ) -> Result<()> {
+    let requested = Instant::now();
     {
         let mut state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
         if state.lifecycle.is_busy() {
@@ -5270,6 +5288,10 @@ async fn start(
                         ("stt_provider", json!(stt_provider.as_str())),
                         ("stt_model", json!(stt_model)),
                         ("transcription_mode", json!(transcription_mode)),
+                        (
+                            "start_latency_ms",
+                            json!(requested.elapsed().as_millis() as u64),
+                        ),
                     ],
                 );
                 Ok(())
@@ -5799,37 +5821,51 @@ async fn handle_lifecycle(
     Ok(())
 }
 
-fn emit_capture_finish_events(
-    duration_seconds: u64,
-    transcription_requested: bool,
-    provider: &str,
-    batch: bool,
-    live_active: bool,
-    error: Option<(&'static str, &str)>,
-) {
+fn emit_capture_finish_events(snapshot: &FinishSnapshot, error: Option<(&'static str, &str)>) {
+    let transcription_requested = snapshot.live_active || snapshot.requested_live || snapshot.batch;
+    let provider = snapshot.provider.as_ref();
+    let latency_ms = json!(snapshot.stopped_at.elapsed().as_millis() as u64);
     crate::telemetry::track(
         "session_completed",
         &[
-            ("duration_seconds", json!(duration_seconds)),
+            ("duration_seconds", json!(snapshot.duration_seconds)),
             ("transcription_requested", json!(transcription_requested)),
             ("completion_reason", json!("capture_stopped")),
         ],
     );
     match error {
         None => {
-            if batch {
+            if snapshot.batch {
                 crate::telemetry::track(
                     "transcription_completed",
-                    &[("mode", json!("batch")), ("provider", json!(provider))],
+                    &[
+                        ("mode", json!("batch")),
+                        ("provider", json!(provider)),
+                        ("transcription_latency_ms", latency_ms),
+                    ],
                 );
-            } else if live_active || transcription_requested {
-                crate::telemetry::track("transcription_completed", &[("mode", json!("live"))]);
+            } else if snapshot.live_active || transcription_requested {
+                crate::telemetry::track(
+                    "transcription_completed",
+                    &[
+                        ("mode", json!("live")),
+                        ("transcription_latency_ms", latency_ms),
+                        (
+                            "first_transcript_latency_ms",
+                            json!(
+                                snapshot
+                                    .first_transcript_latency
+                                    .map(|latency| latency.as_millis() as u64)
+                            ),
+                        ),
+                    ],
+                );
             }
         }
         Some((stage, message)) => {
             let mode = if stage == "batch_repair" {
                 "post_capture"
-            } else if batch {
+            } else if snapshot.batch {
                 "batch"
             } else {
                 "live"
@@ -5840,6 +5876,7 @@ fn emit_capture_finish_events(
                     ("mode", json!(mode)),
                     ("failure_stage", json!(stage)),
                     ("provider", json!(provider)),
+                    ("transcription_latency_ms", latency_ms),
                 ],
             );
             crate::telemetry::capture_operational_error(
@@ -5919,7 +5956,6 @@ async fn finish_inner(
     // inherited batch requests; unfinished inherited chunks stay in the marker for later recovery.
     snapshot.repair.inherited_recovery.cancellation.cancel();
     let session = SessionId(session_id.as_str().into());
-    let transcription_requested = snapshot.live_active || snapshot.requested_live || snapshot.batch;
     snapshot.retirer.retire().await?;
     let validated_audio = if snapshot.retained
         && let Some(raw_audio_path) = audio_path.as_deref()
@@ -5959,14 +5995,7 @@ async fn finish_inner(
         );
     }
     if let Some(error) = error {
-        emit_capture_finish_events(
-            snapshot.duration_seconds,
-            transcription_requested,
-            snapshot.provider.as_ref(),
-            snapshot.batch,
-            snapshot.live_active,
-            Some(("persist", &error)),
-        );
+        emit_capture_finish_events(snapshot, Some(("persist", &error)));
         return Err(failure(error));
     }
     if let Err(error) = repair_current_once(runtime, shared, RepairPass::Finalizing).await {
@@ -5976,14 +6005,7 @@ async fn finish_inner(
             } else {
                 "batch_repair"
             };
-            emit_capture_finish_events(
-                snapshot.duration_seconds,
-                transcription_requested,
-                snapshot.provider.as_ref(),
-                snapshot.batch,
-                snapshot.live_active,
-                Some((stage, &error.to_string())),
-            );
+            emit_capture_finish_events(snapshot, Some((stage, &error.to_string())));
         }
         return Err(error);
     }
@@ -6000,14 +6022,7 @@ async fn finish_inner(
     if incomplete {
         let error =
             "Recording stopped with an incomplete transcript; its audio is kept for recovery.";
-        emit_capture_finish_events(
-            snapshot.duration_seconds,
-            transcription_requested,
-            snapshot.provider.as_ref(),
-            snapshot.batch,
-            snapshot.live_active,
-            Some(("persist", error)),
-        );
+        emit_capture_finish_events(snapshot, Some(("persist", error)));
         return Err(failure(error));
     }
     release_chunks(shared, true).await?;
@@ -6048,14 +6063,7 @@ async fn finish_inner(
         if !delete_transcribed(snapshot.repair.directory.clone(), eviction_sha.clone()).await? {
             let error =
                 "Don’t save audio is still waiting for transcription; it is kept for recovery.";
-            emit_capture_finish_events(
-                snapshot.duration_seconds,
-                transcription_requested,
-                snapshot.provider.as_ref(),
-                snapshot.batch,
-                snapshot.live_active,
-                Some(("persist", error)),
-            );
+            emit_capture_finish_events(snapshot, Some(("persist", error)));
             return Err(failure(error));
         }
         if let Some(expected_sha256) = eviction_sha {
@@ -6122,14 +6130,7 @@ async fn finish_inner(
     {
         super::hooks::spawn_after_listening_stopped(vault_base, directory);
     }
-    emit_capture_finish_events(
-        snapshot.duration_seconds,
-        transcription_requested,
-        snapshot.provider.as_ref(),
-        snapshot.batch,
-        snapshot.live_active,
-        None,
-    );
+    emit_capture_finish_events(snapshot, None);
     Ok(())
 }
 

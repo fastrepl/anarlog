@@ -16,6 +16,7 @@ use gpui::AppContext;
 use tracing_subscriber::prelude::*;
 
 fn main() -> anyhow::Result<()> {
+    desktop_gpui::telemetry::mark_process_start();
     let (mode, urls) = match launch::parse(
         std::env::args_os().skip(1),
         launch::COMPILED_CHANNEL,
