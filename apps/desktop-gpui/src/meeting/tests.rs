@@ -294,6 +294,13 @@ async fn start_needing_transcription_setup_uses_a_ready_on_device_engine_or_name
         Setup::of(&batch.expect_err("batch runs Soniqo's batch model, which isn't downloaded")),
         Some(Setup::Provider)
     );
+    fixture.setting("spoken_languages", json!("[\"ja\"]")).await;
+    assert_eq!(
+        setup(services.capture(fixture.session.clone()).await),
+        Some(Setup::Provider),
+        "Parakeet can't transcribe a Japanese meeting"
+    );
+    fixture.setting("spoken_languages", json!("")).await;
 
     fixture
         .setting("current_stt_provider", json!("anarlog"))

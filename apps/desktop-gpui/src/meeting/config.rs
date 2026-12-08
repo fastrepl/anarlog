@@ -484,11 +484,20 @@ impl ProviderServices {
         for provider in crate::product::provider_catalog::STT {
             for model in crate::product::provider_catalog::stt_models(provider.id) {
                 // Soniqo's batch path runs its batch model, whose assets are downloaded separately.
-                let model = match model.parse::<anlg_transcribe_soniqo::SoniqoModel>() {
-                    Ok(soniqo) if batch && provider.id == "soniqo" => soniqo.batch_model().as_str(),
-                    _ => *model,
-                };
+                let soniqo = model
+                    .parse::<anlg_transcribe_soniqo::SoniqoModel>()
+                    .ok()
+                    .filter(|_| provider.id == "soniqo")
+                    .map(|soniqo| if batch { soniqo.batch_model() } else { soniqo });
+                let model = soniqo.map_or(*model, |soniqo| soniqo.as_str());
                 if !is_local(provider.id, model) || !installed.contains(model) {
+                    continue;
+                }
+                if let Some(soniqo) = soniqo
+                    && !preferences
+                        .languages()
+                        .is_ok_and(|languages| soniqo.supports_languages(&languages))
+                {
                     continue;
                 }
                 // Apple Speech runs the meeting's language, which may differ from the one
