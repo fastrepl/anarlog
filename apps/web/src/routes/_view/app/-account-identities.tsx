@@ -1,4 +1,3 @@
-import { Icon } from "@iconify-icon/react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 
 import {
@@ -8,6 +7,7 @@ import {
 } from "@anlg/ui/components/icons";
 import { cn } from "@anlg/utils";
 
+import { Icon } from "@/components/icon";
 import {
   connectAccountIdentity,
   fetchAccountIdentities,
@@ -19,6 +19,12 @@ import {
   type IdentityLinkStatus,
 } from "@/functions/identity-link";
 import type { AccountClient } from "@/lib/account-tabs";
+import {
+  logosGithubIcon,
+  logosGoogleIcon,
+  logosMicrosoftIcon,
+  simpleIconsApple,
+} from "@/lib/icons";
 import { resetPrivateRouteAnalyticsIdentity } from "@/lib/private-route-analytics";
 
 import {
@@ -32,13 +38,13 @@ const identityButtonClassName = cn([
 ]);
 
 const providers = [
-  { id: "google", label: "Google", icon: "logos:google-icon" },
-  { id: "apple", label: "Apple", icon: "simple-icons:apple" },
-  { id: "azure", label: "Microsoft", icon: "logos:microsoft-icon" },
-  { id: "github", label: "GitHub", icon: "logos:github-icon" },
+  { id: "google", label: "Google", icon: logosGoogleIcon },
+  { id: "apple", label: "Apple", icon: simpleIconsApple },
+  { id: "azure", label: "Microsoft", icon: logosMicrosoftIcon },
+  { id: "github", label: "GitHub", icon: logosGithubIcon },
 ] as const;
 
-function ProviderIcon({ icon }: { icon: string }) {
+function ProviderIcon({ icon }: { icon: (typeof providers)[number]["icon"] }) {
   return <Icon icon={icon} width="20" height="20" />;
 }
 

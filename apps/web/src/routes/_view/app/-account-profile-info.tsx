@@ -1,4 +1,3 @@
-import { Icon } from "@iconify-icon/react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
@@ -9,8 +8,10 @@ import {
   authInputClassName,
   authNoticeClassName,
 } from "@/components/auth-shell";
+import { Icon } from "@/components/icon";
 import { updateUserEmail } from "@/functions/auth";
 import { getSupabaseBrowserClient } from "@/functions/supabase";
+import { logosLinkedinIcon } from "@/lib/icons";
 
 import { accountSessionQueryKey, useAccountSession } from "./-account-session";
 import {
@@ -295,7 +296,7 @@ export function ProfileInfoSection({ email }: { email?: string }) {
                 </div>
                 <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
                   <span className="text-color-muted flex items-center gap-2 text-sm font-medium">
-                    <Icon icon="logos:linkedin-icon" width="16" height="16" />
+                    <Icon icon={logosLinkedinIcon} width="16" height="16" />
                     LinkedIn
                   </span>
                   {profile?.linkedinUrl ? (

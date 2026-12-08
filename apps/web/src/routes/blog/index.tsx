@@ -1,12 +1,20 @@
-import { Icon } from "@iconify-icon/react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import allArticleSummaries from "article-summaries";
 import { useState } from "react";
 
 import { cn } from "@anlg/utils";
 
+import { Icon } from "@/components/icon";
 import { SiteFooter } from "@/components/site-footer";
 import { formatBlogDate } from "@/lib/blog-date";
+import {
+  lucideBookOpen,
+  lucideCode2,
+  lucideColumns2,
+  lucideLayoutGrid,
+  lucidePackage,
+  lucideRocket,
+} from "@/lib/icons";
 import { getCanonicalUrl } from "@/lib/seo";
 
 export const Route = createFileRoute("/blog/")({
@@ -29,16 +37,16 @@ export const Route = createFileRoute("/blog/")({
 function Component() {
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const categories = [
-    { label: "All", value: null, icon: "lucide:layout-grid" },
-    { label: "Product", value: "Product", icon: "lucide:package" },
-    { label: "Comparisons", value: "Comparisons", icon: "lucide:columns-2" },
-    { label: "Engineering", value: "Engineering", icon: "lucide:code-2" },
+    { label: "All", value: null, icon: lucideLayoutGrid },
+    { label: "Product", value: "Product", icon: lucidePackage },
+    { label: "Comparisons", value: "Comparisons", icon: lucideColumns2 },
+    { label: "Engineering", value: "Engineering", icon: lucideCode2 },
     {
       label: "Founders' notes",
       value: "Founders' notes",
-      icon: "lucide:rocket",
+      icon: lucideRocket,
     },
-    { label: "Guides", value: "Guides", icon: "lucide:book-open" },
+    { label: "Guides", value: "Guides", icon: lucideBookOpen },
   ];
   const sortedArticles = [...allArticleSummaries].sort(
     (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime(),

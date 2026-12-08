@@ -1,3 +1,10 @@
+import {
+  simpleIconsAndroid,
+  simpleIconsApple,
+  simpleIconsLinux,
+  simpleIconsWindows,
+} from "./icons.ts";
+
 const latestStableDownloadUrl =
   "https://desktop.anarlog.so/download/latest/platform";
 
@@ -20,11 +27,11 @@ export const windowsStoreDownloadUrl =
 export const comingSoonPlatforms = ["Apple Watch", "Galaxy Watch"] as const;
 
 export const platformIcons = {
-  macOS: "simple-icons:apple",
-  Windows: "simple-icons:windows",
-  Linux: "simple-icons:linux",
-  iOS: "simple-icons:apple",
-  Android: "simple-icons:android",
+  macOS: simpleIconsApple,
+  Windows: simpleIconsWindows,
+  Linux: simpleIconsLinux,
+  iOS: simpleIconsApple,
+  Android: simpleIconsAndroid,
 } as const;
 
 export const mobileLaunchLabel = "Coming October";
