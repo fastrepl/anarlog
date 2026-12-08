@@ -83,7 +83,7 @@ pub(super) async fn handle_non_stream_response(
             base_url: state.config.provider.base_url().to_string(),
         };
 
-        settle(&state, spender.as_ref(), event).await;
+        settle(&state, spender.as_ref(), event, analytics_ctx.opted_out).await;
     }
 
     Response::builder()

@@ -327,6 +327,14 @@ fn safe_event_name(value: &str) -> &str {
 #[derive(Clone)]
 pub struct AuthenticatedUserId(pub String);
 
+/// Sent by clients whose user turned usage data off; the server then captures no analytics for
+/// the request.
+pub const USAGE_DATA_HEADER: &str = "x-anarlog-usage-data";
+
+/// Request extension set when [`USAGE_DATA_HEADER`] is `off`.
+#[derive(Clone, Copy)]
+pub struct AnalyticsOptOut;
+
 struct PosthogState {
     client: posthog_rs::Client,
 }

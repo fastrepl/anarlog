@@ -11,5 +11,15 @@ pub async fn sentry_and_analytics(mut request: Request, next: Next) -> Response 
             .insert(anlg_analytics::AuthenticatedUserId(user_id));
     }
 
+    if request
+        .headers()
+        .get(anlg_analytics::USAGE_DATA_HEADER)
+        .is_some_and(|value| value.as_bytes().eq_ignore_ascii_case(b"off"))
+    {
+        request
+            .extensions_mut()
+            .insert(anlg_analytics::AnalyticsOptOut);
+    }
+
     next.run(request).await
 }
