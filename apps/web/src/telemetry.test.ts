@@ -141,7 +141,10 @@ test("browser tracing leaves errors to Sentry and keeps URLs to their origin and
     },
     __anarlogWebOtelSdk: undefined as unknown,
   };
-  const fakeDocument = { cookie: consentCookie(["necessary", "analytics"]) };
+  const fakeDocument = {
+    cookie: consentCookie(["necessary", "analytics"]),
+    baseURI: "https://anarlog.so/nested/page",
+  };
   for (const [key, value] of [
     ["window", fakeWindow],
     ["document", fakeDocument],
@@ -189,6 +192,8 @@ test("browser tracing leaves errors to Sentry and keeps URLs to their origin and
       "http.status_text": "aborted /Users/alice/notes?token=secret",
       "lcp.url": "/images/hero.webp?w=640",
       "lcp.element": "#alice@example.com",
+      "cls.element": "#alice@example.com",
+      "http.target": `https://anarlog.so${invite}?token=secret`,
       target_xpath: '//*[@id="alice@example.com"]',
       "resource.url": "data:text/plain,secret",
     } as Record<string, unknown>,
@@ -196,6 +201,7 @@ test("browser tracing leaves errors to Sentry and keeps URLs to their origin and
       {
         attributes: {
           "http.url": "https://static.anarlog.so/a.png?w=640",
+          "resource.url": "images/hero.png?token=secret",
           "blob.source":
             "blob:https://anarlog.so/550e8400-e29b-41d4-a716-446655440000",
         },
@@ -210,8 +216,10 @@ test("browser tracing leaves errors to Sentry and keeps URLs to their origin and
     "http.url": "https://api.anarlog.so/v1/notes/:id",
     "http.status_code": 200,
     "lcp.url": "https://anarlog.so/images/hero.webp",
+    "http.target": "/invite/:id",
   });
   assert.deepEqual(span.events[0].attributes, {
     "http.url": "https://static.anarlog.so/a.png",
+    "resource.url": "https://anarlog.so/nested/images/hero.png",
   });
 });

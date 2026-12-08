@@ -118,13 +118,14 @@ const DROPPED_ATTRIBUTES = new Set([
   "inp.element",
   "inp.interaction_target",
   "cls.largest_shift_target",
+  "cls.element",
 ]);
 const PATH_ATTRIBUTES = new Set(["page.route", "url.path", "http.target"]);
 const URL_VALUE = /^(https?|data|blob|file|wss?|[a-z-]+-extension):/i;
 
 function scrubUrl(value: string) {
   try {
-    const url = new URL(value, window.location.origin);
+    const url = new URL(value, document.baseURI);
     return /^https?:$/.test(url.protocol)
       ? `${url.origin}${normalizePath(url.pathname)}`
       : undefined;
@@ -144,7 +145,11 @@ function scrubAttributes(attributes: SpanAttributes | undefined) {
     } else if (typeof value !== "string") {
       continue;
     } else if (PATH_ATTRIBUTES.has(key)) {
-      attributes[key] = normalizePath(value.split(/[?#]/, 1)[0]);
+      const path = URL_VALUE.test(value)
+        ? scrubUrl(value)?.replace(/^https?:\/\/[^/]+/, "")
+        : normalizePath(value.split(/[?#]/, 1)[0]);
+      if (path) attributes[key] = path;
+      else delete attributes[key];
     } else if (/(^|[._])url$|^url\.full$/i.test(key) || URL_VALUE.test(value)) {
       const url = scrubUrl(value);
       if (url) attributes[key] = url;
