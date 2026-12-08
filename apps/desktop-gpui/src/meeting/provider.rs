@@ -465,10 +465,11 @@ impl Decoder {
                                     append(&mut item.input, &tool["function"]["arguments"]);
                                 }
                             }
-                            if matches!(
-                                choice["finish_reason"].as_str(),
-                                Some("length" | "content_filter")
-                            ) {
+                            // Like shipping's AI SDK, output-limit stops here and in the other
+                            // protocols keep the streamed text: local servers report `length`
+                            // whenever a transcript nearly fills the loaded context, so failing
+                            // it would fail every retry.
+                            if choice["finish_reason"] == "content_filter" {
                                 return Err(failure(
                                     "Provider stopped before completing its response.",
                                 ));
@@ -498,9 +499,6 @@ impl Decoder {
                             if let Some(tool) = self.tools.get_mut(&index) {
                                 append(&mut tool.input, &value["delta"]["partial_json"]);
                             }
-                        }
-                        Some("message_delta") if value["delta"]["stop_reason"] == "max_tokens" => {
-                            return Err(failure("Provider response exceeded its output limit."));
                         }
                         Some("message_stop") => self.finish(&mut events)?,
                         _ => {}
@@ -535,6 +533,12 @@ impl Decoder {
                         }
                     }
                     Some("response.completed") => self.finish(&mut events)?,
+                    Some("response.incomplete")
+                        if value["response"]["incomplete_details"]["reason"]
+                            == "max_output_tokens" =>
+                    {
+                        self.finish(&mut events)?
+                    }
                     Some("response.failed" | "response.incomplete") => {
                         return Err(failure("Provider did not complete its response."));
                     }
@@ -557,7 +561,7 @@ impl Decoder {
                                 }
                             }
                             if let Some(reason) = candidate["finishReason"].as_str() {
-                                if reason != "STOP" {
+                                if !matches!(reason, "STOP" | "MAX_TOKENS") {
                                     return Err(failure(
                                         "Provider response was blocked or truncated.",
                                     ));
@@ -1084,6 +1088,44 @@ mod tests {
     }
 
     #[test]
+    fn output_limit_finish_keeps_streamed_summary_instead_of_failing() {
+        for (protocol, payload) in [
+            (
+                Protocol::OpenAi,
+                concat!(
+                    "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"# Summary\"}}]}\n\n",
+                    "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"length\"}]}\n\n",
+                    "data: [DONE]\n\n"
+                ),
+            ),
+            (
+                Protocol::Responses,
+                concat!(
+                    "data: {\"type\":\"response.output_text.delta\",\"delta\":\"# Summary\"}\n\n",
+                    "data: {\"type\":\"response.incomplete\",\"response\":{\"incomplete_details\":{\"reason\":\"max_output_tokens\"}}}\n\n"
+                ),
+            ),
+            (
+                Protocol::Anthropic,
+                concat!(
+                    "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"# Summary\"}}\n\n",
+                    "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"}}\n\n",
+                    "data: {\"type\":\"message_stop\"}\n\n"
+                ),
+            ),
+            (
+                Protocol::Google,
+                "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"# Summary\"}]},\"finishReason\":\"MAX_TOKENS\"}]}\n\n",
+            ),
+        ] {
+            let mut decoder = Decoder::new(protocol);
+            let events = decoder.push(payload.as_bytes()).unwrap();
+            assert!(decoder.finished);
+            assert!(matches!(&events[..], [ProviderEvent::Text(text)] if text == "# Summary"));
+        }
+    }
+
+    #[test]
     fn responses_anthropic_and_google_preserve_tools_and_terminal_errors() {
         for (protocol, payload) in [
             (
@@ -1126,7 +1168,7 @@ mod tests {
         let mut decoder = Decoder::new(Protocol::Google);
         assert!(
             decoder
-                .push(b"data: {\"candidates\":[{\"finishReason\":\"MAX_TOKENS\"}]}\n\n")
+                .push(b"data: {\"candidates\":[{\"finishReason\":\"SAFETY\"}]}\n\n")
                 .is_err()
         );
     }
