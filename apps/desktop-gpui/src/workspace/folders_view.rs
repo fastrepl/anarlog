@@ -196,6 +196,10 @@ impl FoldersView {
         self.icon_overrides
             .retain(|path, icon| library.icon(path) != *icon);
         self.library = Arc::new(library);
+        // An inferred folder gets its catalog row on its first save; later saves go by that id.
+        if let Some(editor) = self.editor.as_mut().filter(|editor| editor.id.is_none()) {
+            editor.id = self.library.ids.get(&editor.path).cloned();
+        }
         self.follow_route(cx);
         // A folder renamed, deleted or replaced elsewhere takes its editor along. Its unsaved
         // context saves by catalog id, which follows a rename but reaches neither a deleted folder
@@ -1807,6 +1811,103 @@ mod tests {
             })
         });
         assert_eq!(shown, Some(("New context".into(), vec!["New.pdf".into()])));
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// An inferred folder's editor kept no catalog id after its first save created one, so context
+    /// typed later saved by path into the folder that then replaced it there.
+    #[gpui::test]
+    fn an_inferred_folders_later_context_never_saves_into_its_replacement(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        let execute = |sql: &'static str| {
+            block_on(
+                runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(sql.into(), vec![])
+                            .await
+                            .map_err(super::super::mutations::failure)
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()
+        };
+        // Only a material names the folder, so it has no catalog row yet.
+        execute(
+            "INSERT INTO folder_attachments (id, folder_path, filename)
+             VALUES ('memo', 'Inbox', 'Memo.pdf')",
+        );
+        let library = || {
+            let rows = block_on(
+                runtime
+                    .read(CancellationToken::new(), |services| async move {
+                        services
+                            .executor
+                            .execute(folders::LIBRARY_SQL.into(), vec![])
+                            .await
+                            .map_err(super::super::mutations::failure)
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap();
+            folders::decode_library(&rows)
+        };
+        let type_context = |view: &mut FoldersView, text: &str, cx: &mut Context<FoldersView>| {
+            let editor = view.editor.as_ref().unwrap();
+            editor
+                .instructions
+                .update(cx, |input, cx| input.set_text(text.into(), cx));
+        };
+        let view = cx.new(|cx| FoldersView::new(runtime.clone(), cx));
+        view.update(cx, |view, cx| {
+            view.apply_library(library(), cx);
+            view.select("Inbox".into(), cx);
+        });
+        settle(cx, &runtime, &view, "Inbox's materials load", |view| {
+            view.editor
+                .as_ref()
+                .is_some_and(|editor| editor.id.is_none() && !editor.materials.is_empty())
+        });
+        view.update(cx, |view, cx| {
+            type_context(view, "First context", cx);
+            view.commit_instructions(cx);
+        });
+        block_on(runtime.flush().unwrap().receive()).unwrap();
+        let saved = library();
+        view.update(cx, |view, cx| {
+            view.apply_library(saved, cx);
+            type_context(view, "Later context", cx);
+        });
+
+        execute("UPDATE folders SET deleted_at = '2026-12-08T00:00:00Z' WHERE path = 'Inbox'");
+        execute(
+            "INSERT INTO folders (id, path, instructions)
+             VALUES ('replacement', 'Inbox', 'Replacement context')",
+        );
+        let replaced = library();
+        view.update(cx, |view, cx| {
+            view.apply_library(replaced, cx);
+            view.suspend(cx);
+        });
+        block_on(runtime.flush().unwrap().receive()).unwrap();
+        let replacement = block_on(
+            folders::instructions(&runtime, "Inbox".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        assert_eq!(replacement.as_ref(), "Replacement context");
         block_on(runtime.shutdown()).unwrap();
     }
 
