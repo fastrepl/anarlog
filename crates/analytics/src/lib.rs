@@ -85,6 +85,12 @@ fn sanitized_entry(
     value: &serde_json::Value,
     allow_revision: bool,
 ) -> Option<serde_json::Value> {
+    if key == "sentry_event_id" && allow_revision {
+        return value
+            .as_str()
+            .filter(|id| is_sentry_event_id(id))
+            .map(|id| serde_json::Value::String(id.to_string()));
+    }
     if is_sensitive_property(key, value) {
         return None;
     }
@@ -141,6 +147,14 @@ fn sanitized_value(value: &serde_json::Value) -> Option<serde_json::Value> {
                 .collect(),
         )),
     }
+}
+
+/// Sentry's own event id form: a random UUID as 32 lowercase hex digits.
+fn is_sentry_event_id(value: &str) -> bool {
+    value.len() == 32
+        && value
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 fn is_safe_git_hash(value: &str) -> bool {
@@ -800,6 +814,35 @@ mod tests {
                 serde_json::json!({ "platform": "desktop" })
             )])
         );
+    }
+
+    #[test]
+    fn sentry_event_id_is_kept_only_as_a_top_level_sentry_event_id() {
+        let event_id = "9f1c2b3a4d5e46f78a9b0c1d2e3f4a5b";
+        let sanitize = |value: &str| {
+            sanitized_properties(&HashMap::from([
+                ("sentry_event_id".to_string(), serde_json::json!(value)),
+                (
+                    "$set".to_string(),
+                    serde_json::json!({ "sentry_event_id": event_id }),
+                ),
+            ]))
+        };
+
+        assert_eq!(
+            sanitize(event_id),
+            HashMap::from([
+                ("sentry_event_id".to_string(), serde_json::json!(event_id)),
+                ("$set".to_string(), serde_json::json!({})),
+            ])
+        );
+        for rejected in [
+            "9f1c2b3a-4d5e-46f7-8a9b-0c1d2e3f4a5b",
+            "9F1C2B3A4D5E46F78A9B0C1D2E3F4A5B",
+            "person@example.com",
+        ] {
+            assert!(!sanitize(rejected).contains_key("sentry_event_id"));
+        }
     }
 
     #[tokio::test]
