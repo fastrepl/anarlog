@@ -376,9 +376,10 @@ pub fn cancel_turn_on(cx: &mut App) {
     update(cx, |lock| lock.turning_on = false);
 }
 
-/// Turning the lock on failed to save, so the setting as last read applies again.
-pub fn turn_on_failed(cx: &mut App) {
-    if update(cx, |lock| std::mem::take(&mut lock.turning_on)) {
+/// A `lock_app` write failed. Only a failed turn-on falls back to the setting as last read: a
+/// failed turn-off leaves the stored setting on, and a newer turn-on stays pending.
+pub fn save_failed(value: &Value, cx: &mut App) {
+    if *value == Value::Bool(true) && update(cx, |lock| std::mem::take(&mut lock.turning_on)) {
         let stored = read(cx, |lock| lock.stored);
         set_enabled(stored, cx);
     }
