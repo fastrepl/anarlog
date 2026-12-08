@@ -42,12 +42,12 @@ pub(super) async fn fit(
         .flat_map(|transcript| &transcript.segments)
         .map(|segment| format!("{}: {}", segment.speaker, segment.text));
     let mut notes = condense_all(provider, pack(lines, budget), session, cancellation).await?;
-    for _ in 0..MAX_ROUNDS {
+    for round in 1..=MAX_ROUNDS {
         let rendered = render(&user, &notes)?;
         if fits(system, &rendered, window) {
             return Ok(rendered);
         }
-        if notes.len() < 2 {
+        if round == MAX_ROUNDS || notes.len() < 2 {
             break;
         }
         notes = condense_all(provider, pack(notes, budget), session, cancellation).await?;
@@ -95,9 +95,12 @@ async fn condense_all(
         let ignore: StreamObserver = Arc::new(|_| {});
         let text = consume(stream, cancellation, 0, &ignore).await?.text;
         let text = text.trim();
-        if !text.is_empty() {
-            notes.push(text.to_owned());
+        if text.is_empty() {
+            return Err(failure(
+                "The selected model returned no notes for part of this meeting.",
+            ));
         }
+        notes.push(text.to_owned());
     }
     Ok(notes)
 }

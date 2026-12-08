@@ -6641,7 +6641,7 @@ async fn summaries_reject_notes_active_capture_and_stale_targets() {
 }
 
 /// Apple Intelligence's on-device model: a request over its window fails instead of truncating.
-struct SmallWindowProvider(Arc<std::sync::Mutex<Vec<String>>>);
+struct SmallWindowProvider(Arc<std::sync::Mutex<Vec<String>>>, &'static str);
 
 impl ProviderAdapter for SmallWindowProvider {
     fn stream(
@@ -6662,6 +6662,7 @@ impl ProviderAdapter for SmallWindowProvider {
             .collect::<Vec<_>>()
             .join("\n");
         self.0.lock().unwrap().push(prompt.clone());
+        let notes = self.1;
         Box::pin(async move {
             if prompt.len() / 4 + 300 > 4096 {
                 return Err(super::model::failure("Exceeded model context window size"));
@@ -6669,7 +6670,7 @@ impl ProviderAdapter for SmallWindowProvider {
             let reply = if prompt.contains("# Transcript") {
                 "# Pricing\n- Bob owns the pricing page"
             } else {
-                "- Bob owns the pricing page"
+                notes
             };
             Ok(futures::stream::iter([Ok(ProviderEvent::Text(reply.into()))]).boxed())
         })
@@ -6699,17 +6700,21 @@ async fn small_context_models_summarize_hour_long_meetings_from_condensed_parts(
         )
         .await;
     let prompts = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let provider: Arc<dyn ProviderAdapter> = Arc::new(SmallWindowProvider(prompts.clone()));
-    let services = AiServices::new(
-        fixture.runtime.clone(),
-        Arc::new(move |_| {
-            let provider = provider.clone();
-            Box::pin(async move { Ok(provider) })
-        }),
-        Arc::new(|_, _, _| Box::pin(async { Ok(json!({})) })),
-        Arc::new(|_| false),
-    )
-    .unwrap();
+    let small_window = |notes: &'static str| {
+        let provider: Arc<dyn ProviderAdapter> =
+            Arc::new(SmallWindowProvider(prompts.clone(), notes));
+        AiServices::new(
+            fixture.runtime.clone(),
+            Arc::new(move |_| {
+                let provider = provider.clone();
+                Box::pin(async move { Ok(provider) })
+            }),
+            Arc::new(|_, _, _| Box::pin(async { Ok(json!({})) })),
+            Arc::new(|_| false),
+        )
+        .unwrap()
+    };
+    let services = small_window("- Bob owns the pricing page");
 
     let short = services
         .summarize(
@@ -6741,16 +6746,35 @@ async fn small_context_models_summarize_hour_long_meetings_from_condensed_parts(
         ended_at: None,
         now_ms: None,
     }];
+    let transcripts = context.user.transcripts.clone();
     prompts.lock().unwrap().clear();
     let saved = services
         .summarize(short, context, CancellationToken::new(), Arc::new(|_| {}))
         .await
         .unwrap();
     assert!(saved.body.contains("Pricing"));
-    let prompts = prompts.lock().unwrap().clone();
-    assert!(prompts.len() > 2);
-    assert!(prompts.iter().all(|prompt| prompt.len() / 4 + 300 <= 4096));
-    assert!(prompts.last().unwrap().contains("Notes on part 1 of"));
+    let sent = prompts.lock().unwrap().clone();
+    assert!(sent.len() > 2);
+    assert!(sent.iter().all(|prompt| prompt.len() / 4 + 300 <= 4096));
+    assert!(sent.last().unwrap().contains("Notes on part 1 of"));
+
+    // A part the model returns no notes for fails the summary rather than leaving it out.
+    let mut context = summary_context();
+    context.user.transcripts = transcripts;
+    prompts.lock().unwrap().clear();
+    assert!(
+        small_window("")
+            .summarize(saved, context, CancellationToken::new(), Arc::new(|_| {}))
+            .await
+            .is_err()
+    );
+    assert!(
+        prompts
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|prompt| !prompt.contains("Notes on part"))
+    );
     fixture.close().await;
 }
 
