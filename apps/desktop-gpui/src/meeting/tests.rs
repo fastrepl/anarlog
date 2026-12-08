@@ -3086,6 +3086,98 @@ async fn interrupted_mock_capture_recovers_through_configured_batch_provider() {
     fixture.close().await;
 }
 
+#[tokio::test]
+async fn batch_capture_saves_its_recording_when_a_chunk_has_no_speech() {
+    use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
+
+    let _lock = super::capture::CAPTURE_TEST_LOCK.lock().await;
+    for (transcript, saved) in [("", true), ("hello", false)] {
+        let fixture = Fixture::new().await;
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "metadata": {},
+                "results": {"channels": [{"alternatives": [{"transcript": transcript, "confidence": 1.0, "words": []}]}]},
+            })))
+            .mount(&server)
+            .await;
+        fixture
+            .setting("current_stt_provider", json!("deepgram"))
+            .await;
+        fixture.setting("current_stt_model", json!("nova-3")).await;
+        fixture.setting("spoken_languages", json!("[\"en\"]")).await;
+        fixture
+            .setting(
+                "ai_provider:stt:deepgram",
+                json!({"base_url": server.uri()}),
+            )
+            .await;
+        let services = fixture.providers(&server.uri());
+        let start = services.start_resolver();
+        let capture = super::capture::CaptureService::spawn(
+            fixture.runtime.clone(),
+            Arc::new(anlg_audio_mock::MockAudio::new(1)),
+            Arc::new(FixtureStorage(fixture.directory.clone())),
+            Arc::new(move |session| {
+                let start = start.clone();
+                Box::pin(async move {
+                    let mut config = start(session).await?;
+                    config.params.transcription_mode = anlg_listener_core::TranscriptionMode::Batch;
+                    Ok(config)
+                })
+            }),
+        )
+        .unwrap();
+        capture
+            .start(fixture.session.clone())
+            .unwrap()
+            .await
+            .unwrap()
+            .unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            while capture.take_update(0).amplitude == (0, 0) {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .unwrap();
+        capture.stop().unwrap().await.unwrap().unwrap();
+        let phase = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            loop {
+                let phase = capture.take_update(0).phase;
+                if matches!(
+                    phase,
+                    super::capture::Phase::Idle | super::capture::Phase::Failed
+                ) {
+                    break phase;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            phase == super::capture::Phase::Idle,
+            saved,
+            "{transcript:?}"
+        );
+        assert!(!server.received_requests().await.unwrap().is_empty());
+        assert_eq!(
+            fixture
+                .sql(
+                    "SELECT id FROM app_settings WHERE id LIKE 'capture_lifecycle_pending:%'",
+                    vec![]
+                )
+                .await
+                .is_empty(),
+            saved,
+            "{transcript:?}"
+        );
+        drop(capture);
+        fixture.close().await;
+    }
+}
+
 impl Fixture {
     async fn new() -> Self {
         let tempdir = tempfile::tempdir().unwrap();
