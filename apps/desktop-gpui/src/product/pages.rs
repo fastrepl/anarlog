@@ -209,7 +209,7 @@ impl PreferencesView {
                                     .map(|(value, label)| SelectOption::localized(value, label))
                                     .collect(),
                                     theme_choice,
-                                    i18n::LocalizedText::english(""),
+                                    i18n::t_resolved("Theme", cx),
                                     self.writable("theme"),
                                     false,
                                     controls::CONTROL_WIDTH,
