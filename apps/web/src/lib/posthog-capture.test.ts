@@ -96,6 +96,7 @@ test(
       "document",
       "navigator",
       "location",
+      "localStorage",
       "XMLHttpRequest",
     ] as const) {
       const previous = Object.getOwnPropertyDescriptor(globalThis, key);
@@ -238,6 +239,11 @@ test(
                   r: "https://github.com/fastrepl/anarlog/issues?q=privatestored",
                   u: `${host}/pricing?token=private-stored`,
                 },
+                $stored_person_properties: {
+                  $initial_referrer:
+                    "https://github.com/fastrepl/anarlog/issues?q=privatestored",
+                  plan: "pro",
+                },
               }),
             );
           }
@@ -262,27 +268,33 @@ test(
             },
           });
           sanitizePostHogPersistence(client, window.location.origin);
-          try {
-            client.identify("019c1234-abcd-7000-8000-123456789abc");
+          const sent = (name: string) =>
+            requests
+              .slice(start)
+              .some((request) =>
+                request.events.some((event) => event.event === name),
+              );
+          const flagsSince = (index: number) =>
+            flagRequests
+              .slice(index)
+              .filter(
+                (request) => request.person_properties?.$initial_referrer,
+              );
+          const waitFor = async (ready: () => boolean) => {
             const deadline = Date.now() + 5000;
-            const done = () =>
-              ["$pageview", "$identify"].every((name) =>
-                requests
-                  .slice(start)
-                  .some((request) =>
-                    request.events.some((event) => event.event === name),
-                  ),
-              ) &&
-              flagRequests
-                .slice(flagStart)
-                .some(
-                  (request) => request.person_properties?.$initial_referrer,
-                );
-            while (!done() && Date.now() < deadline) {
+            while (!ready() && Date.now() < deadline) {
               await new Promise((resolve) => setTimeout(resolve, 25));
             }
+          };
+          try {
+            client.identify("019c1234-abcd-7000-8000-123456789abc");
+            await waitFor(
+              () =>
+                sent("$pageview") &&
+                sent("$identify") &&
+                flagsSince(flagStart).length > 0,
+            );
             const events = requests.slice(start).flatMap((r) => r.events);
-            const flags = flagRequests.slice(flagStart);
             const site = returning
               ? "https://github.com/"
               : "https://www.google.com/";
@@ -290,16 +302,44 @@ test(
               (event) => event.event === "$identify",
             );
             assert.equal(identify?.$set_once?.$initial_referrer, site);
-            assert.equal(
-              flags.at(-1)?.person_properties?.$initial_referrer,
-              site,
-            );
+            const flags = flagsSince(flagStart).at(-1)?.person_properties;
+            assert.equal(flags?.$initial_referrer, site);
+            assert.equal(flags?.plan, returning ? "pro" : undefined);
             assert.equal(
               events.find((event) => event.event === "$pageview")?.properties
                 .$referrer,
               "https://www.google.com/",
             );
-            const serialized = JSON.stringify({ events, flags });
+
+            // $set reaches the flag overrides before before_send runs.
+            const setStart = flagRequests.length;
+            client.capture(
+              "download_clicked",
+              {},
+              { $set: { $referrer: document.referrer } },
+            );
+            await waitFor(() => flagRequests.length > setStart);
+            assert.equal(
+              flagRequests.at(-1)?.person_properties?.$referrer,
+              "https://www.google.com/",
+            );
+
+            // reset() clears persistence and the next capture stores it again.
+            const resetStart = flagRequests.length;
+            client.reset();
+            client.capture("$pageview");
+            client.reloadFeatureFlags();
+            await waitFor(() => flagsSince(resetStart).length > 0);
+            assert.equal(
+              flagsSince(resetStart).at(-1)?.person_properties
+                ?.$initial_referrer,
+              "https://www.google.com/",
+            );
+
+            const serialized = JSON.stringify({
+              events: requests.slice(start).flatMap((r) => r.events),
+              flags: flagRequests.slice(flagStart),
+            });
             for (const secret of [
               "privatekeyword",
               "privatestored",

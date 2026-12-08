@@ -544,18 +544,43 @@ export function sanitizePostHogEvent(
   };
 }
 
-// posthog-js stores the landing page's referrer and URL and sends them as
-// $initial_* person properties with every /flags/ request, which before_send
+// posthog-js sends the stored landing referrer and URL, plus any person
+// property overrides from $set, with every /flags/ request, which before_send
 // never sees. Its search term comes from the live document.referrer whenever
 // the stored referrer is a search engine, so flags get it overridden instead.
 export function sanitizePostHogPersistence(client: PostHog, origin: string) {
   const persistence = client.persistence;
   if (!persistence) return;
+  const update: Record<string, unknown> = {};
   for (const key of ["$initial_person_info", "$initial_referrer_info"]) {
     const value = persistence.get_property(key);
     if (value) {
-      persistence.register(sanitizePostHogProperties({ [key]: value }, origin));
+      Object.assign(
+        update,
+        sanitizePostHogProperties({ [key]: value }, origin),
+      );
     }
   }
-  client.setPersonPropertiesForFlags({ $initial_ph_keyword: null }, false);
+  const overrides: Record<string, unknown> = {
+    ...persistence.get_property("$stored_person_properties"),
+    $initial_ph_keyword: null,
+  };
+  for (const [key, value] of Object.entries(overrides)) {
+    if (key.toLowerCase().endsWith("ph_keyword")) {
+      overrides[key] = null;
+    } else if (isReferrerPropertyKey(key)) {
+      const referrer =
+        typeof value === "string"
+          ? normalizeReferrer(value, origin)
+          : undefined;
+      if (referrer === undefined) delete overrides[key];
+      else overrides[key] = referrer;
+    }
+  }
+  update.$stored_person_properties = overrides;
+  const changed = Object.entries(update).filter(
+    ([key, value]) =>
+      JSON.stringify(value) !== JSON.stringify(persistence.get_property(key)),
+  );
+  if (changed.length > 0) persistence.register(Object.fromEntries(changed));
 }
