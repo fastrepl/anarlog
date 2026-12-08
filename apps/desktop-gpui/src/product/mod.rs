@@ -325,7 +325,7 @@ impl ProductPane {
     }
 
     fn show_surface(&mut self, surface: Option<Surface>, cx: &mut Context<Self>) {
-        if !matches!(self.active.id, "transcription" | "intelligence") {
+        if surface.is_some() || !matches!(self.active.id, "transcription" | "intelligence") {
             self.hide_model_lists(cx);
         }
         if let Some(previous) = self.service.take() {
