@@ -2574,13 +2574,18 @@ mod tests {
         );
         let (reading, reader_opened) = std::sync::mpsc::channel();
         let (synced, sync_done) = std::sync::mpsc::channel::<()>();
-        let pipe = path.clone();
-        std::thread::spawn(move || {
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (pipe, finished) = (path.clone(), done.clone());
+        // The parser opens the file once per pass, so each open gets its own write.
+        let writer = std::thread::spawn(move || {
             let mut first = true;
             loop {
                 let Ok(mut writer) = std::fs::OpenOptions::new().write(true).open(&pipe) else {
                     return;
                 };
+                if finished.load(std::sync::atomic::Ordering::SeqCst) {
+                    return;
+                }
                 if std::mem::take(&mut first) {
                     let _ = reading.send(());
                     let _ = sync_done.recv();
@@ -2591,8 +2596,12 @@ mod tests {
                 );
             }
         });
-        let (runtime, session) = (fixture.runtime.clone(), fixture.session.clone());
-        let import = tokio::spawn(async move { import_subtitle(&runtime, session, path).await });
+        let (runtime, session, pipe) = (
+            fixture.runtime.clone(),
+            fixture.session.clone(),
+            path.clone(),
+        );
+        let import = tokio::spawn(async move { import_subtitle(&runtime, session, pipe).await });
         tokio::task::spawn_blocking(move || reader_opened.recv().unwrap())
             .await
             .unwrap();
@@ -2601,6 +2610,10 @@ mod tests {
             .await;
         synced.send(()).unwrap();
         assert_eq!(import.await.unwrap().unwrap(), 1);
+        // One more open releases the writer waiting for a reader, and it stops.
+        done.store(true, std::sync::atomic::Ordering::SeqCst);
+        drop(std::fs::File::open(&path).unwrap());
+        writer.join().unwrap();
 
         let rows = fixture
             .rows("SELECT json_extract(metadata_json, '$.transcript_status') AS status, json_extract(metadata_json, '$.untranscribed_audio') AS untranscribed FROM session_attachments WHERE session_id = ? AND source_type = 'session_audio'")
