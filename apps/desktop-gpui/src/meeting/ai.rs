@@ -528,43 +528,45 @@ impl AiServices {
             .save_document(SaveDocument { base, body })?
             .receive()
             .await?;
-        if crate::telemetry::telemetry_enabled() {
-            crate::telemetry::track(
-                meeting_note_completion_event(&self.runtime, session).await,
-                &[],
-            );
+        if crate::telemetry::telemetry_enabled()
+            && let Some(event) = meeting_note_completion_event(&self.runtime, session).await
+        {
+            crate::telemetry::track(event, &[]);
         }
         Ok(saved)
     }
 }
 
 /// Same names as 1.x so the onboarding funnel keeps the welcome demo's note out of real meetings.
+/// None when the session can't be read, so an unknown note is never counted as a real meeting.
 pub(super) async fn meeting_note_completion_event(
     runtime: &RuntimeHandle,
     session: SessionId,
-) -> &'static str {
+) -> Option<&'static str> {
     let welcome = async {
         runtime
             .read(CancellationToken::new(), move |services| async move {
                 let rows = services
                     .executor
                     .execute(
-                        "SELECT 1 FROM sessions WHERE id = ? AND CASE WHEN json_valid(event_json) THEN json_extract(event_json, '$.tracking_id') END = ?".into(),
-                        vec![json!(session), json!(WELCOME_TRACKING_ID)],
+                        "SELECT CASE WHEN json_valid(event_json) THEN json_extract(event_json, '$.tracking_id') END = ? AS welcome FROM sessions WHERE id = ?".into(),
+                        vec![json!(WELCOME_TRACKING_ID), json!(session)],
                     )
                     .await
                     .map_err(failure)?;
-                Ok(!rows.is_empty())
+                Ok(rows.first().map(|row| row["welcome"] == json!(1)))
             })?
             .receive()
             .await
     }
-    .await;
-    if welcome.unwrap_or(false) {
+    .await
+    .ok()
+    .flatten()?;
+    Some(if welcome {
         "welcome_meeting_note_completed"
     } else {
         "meeting_note_completed"
-    }
+    })
 }
 
 /// A generated summary as the editor's document, with an empty paragraph before each heading

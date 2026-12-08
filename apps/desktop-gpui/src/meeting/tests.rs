@@ -365,7 +365,7 @@ async fn a_saved_summary_completes_the_meeting_note_or_the_welcome_demo() {
     let fixture = Fixture::new().await;
     assert_eq!(
         super::ai::meeting_note_completion_event(&fixture.runtime, fixture.session.clone()).await,
-        "meeting_note_completed"
+        Some("meeting_note_completed")
     );
     fixture
         .sql(
@@ -378,7 +378,12 @@ async fn a_saved_summary_completes_the_meeting_note_or_the_welcome_demo() {
         .await;
     assert_eq!(
         super::ai::meeting_note_completion_event(&fixture.runtime, fixture.session.clone()).await,
-        "welcome_meeting_note_completed"
+        Some("welcome_meeting_note_completed")
+    );
+    assert_eq!(
+        super::ai::meeting_note_completion_event(&fixture.runtime, SessionId("missing".into()))
+            .await,
+        None
     );
     fixture.close().await;
 }
