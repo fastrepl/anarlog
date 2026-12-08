@@ -99,7 +99,7 @@ pub const PAGES: &[Page] = &[
     page_entry(
         "sync",
         "App",
-        "Sync",
+        "Notes and sync",
         "product/RefreshIcon.svg",
         &[
             "Cloud sync",

@@ -4153,6 +4153,10 @@ msgstr "notes"
 msgid "Notes"
 msgstr "Notes"
 
+#: src/product/navigation.rs
+msgid "Notes and sync"
+msgstr "Notes and sync"
+
 #: src/settings/general/storage/data-location.tsx
 msgid "Notes database"
 msgstr "Notes database"
