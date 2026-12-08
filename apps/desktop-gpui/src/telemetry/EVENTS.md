@@ -66,6 +66,7 @@ Every failure event (`session_start_failed`, `recording_failed`, `transcription_
 | `enhancement_failed` | `is_auto`, `llm_provider`, failure properties | Summary failed |
 | `meeting_note_completed` | | A summary or template note was saved |
 | `welcome_meeting_note_completed` | | Same, for the onboarding demo note |
+| `first_summary_viewed` | | A generated summary or template note is shown for the first time: once per install, never for the onboarding demo note |
 | `participant_assigned` | `assignment_scope` (`selection`, `all`, `segment`), `word_count` | Speaker assigned in the transcript |
 | `contact_created` | `entry_point`, `has_email` | Contact created |
 | `contact_merged` | `entry_point` | Contacts merged |
@@ -119,5 +120,6 @@ Version 2 starts with the release that ships this schema. Compare across it with
 | `cloud_sync_failed` on every background retry (every 5 s) | Once per failure streak, plus every manual sync failure |
 | `meeting_note_completed`, `welcome_meeting_note_completed`, `participant_assigned`, `contact_created` (speaker picker) missing | Sent again with the 1.x properties |
 | No `update_failed` | `update_failed` |
+| No `first_summary_viewed` | `first_summary_viewed` |
 | `session_started` without `transcription_mode` | `transcription_mode` |
 | Unlisted events and properties sent | Dropped by the client |

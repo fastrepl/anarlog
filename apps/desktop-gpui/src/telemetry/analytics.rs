@@ -19,6 +19,7 @@ const MAX_DURATION: Duration = Duration::from_secs(24 * 60 * 60);
 const ANALYTICS_STORE_SCOPE: &str = "analytics";
 const LEGACY_ALIAS_STORE_KEY: &str = "LegacyDistinctIdAliased";
 const FIRST_OPENED_STORE_KEY: &str = "AppFirstOpened";
+const FIRST_SUMMARY_VIEWED_STORE_KEY: &str = "FirstSummaryViewed";
 
 struct SessionTracker {
     id: uuid::Uuid,
@@ -118,6 +119,8 @@ struct AnalyticsCore {
     legacy_aliased_at_startup: bool,
     first_open_recorded: Arc<AtomicBool>,
     first_open_claimed: Arc<AtomicBool>,
+    /// Persisted, or already attempted in this launch; a failed delivery retries next launch.
+    first_summary_viewed: AtomicBool,
     groups: Mutex<HashMap<String, String>>,
     session: Mutex<SessionTracker>,
     last_identify: Mutex<Option<String>>,
@@ -232,6 +235,13 @@ impl AnalyticsCore {
                 .flatten()
                 == Some(Value::Bool(true))
         });
+        let first_summary_viewed = shipping_store.as_ref().is_some_and(|store| {
+            store
+                .get(ANALYTICS_STORE_SCOPE, FIRST_SUMMARY_VIEWED_STORE_KEY)
+                .ok()
+                .flatten()
+                == Some(Value::Bool(true))
+        });
         Self {
             client,
             permits: Arc::new(Semaphore::new(MAX_CONCURRENT_EVENTS)),
@@ -242,6 +252,7 @@ impl AnalyticsCore {
             legacy_aliased_at_startup,
             first_open_recorded: Arc::new(AtomicBool::new(false)),
             first_open_claimed: Arc::new(AtomicBool::new(false)),
+            first_summary_viewed: AtomicBool::new(first_summary_viewed),
             groups: Mutex::new(HashMap::new()),
             session: Mutex::new(SessionTracker::new(SystemTime::now())),
             last_identify: Mutex::new(None),
@@ -636,6 +647,58 @@ impl AnalyticsCore {
         true
     }
 
+    /// Called on every render of a displayed summary, so it costs an atomic load once sent.
+    fn track_first_summary_viewed(&self, onboarding_demo: bool) -> bool {
+        if onboarding_demo || self.first_summary_viewed.load(Ordering::Acquire) || !(self.enabled)()
+        {
+            return false;
+        }
+        let Some(store) = self.shipping_store.clone() else {
+            return false;
+        };
+        let Ok(permit) = self.permits.clone().try_acquire_owned() else {
+            return false;
+        };
+        if self.first_summary_viewed.swap(true, Ordering::AcqRel) {
+            return false;
+        }
+        let guard = self.in_flight.acquire();
+        let mut payload = AnalyticsPayload::builder("first_summary_viewed").build();
+        self.enrich(&mut payload);
+        let client = self.client.clone();
+        let aliased = self.legacy_aliased.clone();
+        let alias_claimed = self.legacy_alias_claimed.clone();
+        let machine_id = anlg_host::fingerprint();
+        self.runtime.spawn(async move {
+            let _permit = permit;
+            let _guard = guard;
+            ensure_legacy_alias_in_task(
+                &client,
+                Some(&store),
+                &machine_id,
+                &aliased,
+                &alias_claimed,
+            )
+            .await;
+            if let Err(error) = client.event(machine_id, payload).await {
+                tracing::debug!(%error, "first_summary_viewed event delivery failed");
+                return;
+            }
+            let persisted = tokio::task::spawn_blocking(move || {
+                store.set(
+                    ANALYTICS_STORE_SCOPE,
+                    FIRST_SUMMARY_VIEWED_STORE_KEY,
+                    Value::Bool(true),
+                )
+            })
+            .await;
+            if let Ok(Err(error)) = persisted {
+                tracing::debug!(%error, "failed to persist first_summary_viewed marker");
+            }
+        });
+        true
+    }
+
     fn clear_identity(&self) {
         self.groups
             .lock()
@@ -745,6 +808,12 @@ pub(super) fn track_first_open_if_needed(shipping_store: Option<&Arc<StoreJson>>
     }
 }
 
+pub(super) fn track_first_summary_viewed(onboarding_demo: bool) {
+    if let Some(holder) = ANALYTICS.get() {
+        let _ = holder.core.track_first_summary_viewed(onboarding_demo);
+    }
+}
+
 pub(super) fn clear_identity() {
     if let Some(holder) = ANALYTICS.get() {
         holder.core.clear_identity();
@@ -846,6 +915,49 @@ mod tests {
         assert!(!core.sync_identity());
         assert!(core.groups.lock().unwrap().is_empty());
         assert!(core.last_identify.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn first_summary_viewed_is_sent_once_per_install_and_not_for_the_demo_note() {
+        let rt = runtime();
+        let server = rt.block_on(MockServer::start());
+        rt.block_on(async {
+            Mock::given(method("POST"))
+                .and(path("/i/v0/e/"))
+                .respond_with(ResponseTemplate::new(200))
+                .mount(&server)
+                .await;
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(StoreJson::at(dir.path().join("store.json")));
+        let launch = || {
+            AnalyticsCore::new(
+                AnalyticsClientBuilder::default()
+                    .with_posthog_endpoint("phc_test", server.uri())
+                    .build(),
+                rt.handle().clone(),
+                Some(store.clone()),
+                Box::new(|| true),
+            )
+        };
+
+        let core = launch();
+        assert!(!core.track_first_summary_viewed(true));
+        assert!(core.track_first_summary_viewed(false));
+        assert!(!core.track_first_summary_viewed(false));
+        assert!(core.flush(Duration::from_secs(5)));
+        assert!(!launch().track_first_summary_viewed(false));
+
+        let sent = rt
+            .block_on(server.received_requests())
+            .unwrap()
+            .iter()
+            .filter(|request| {
+                serde_json::from_slice::<Value>(&request.body).unwrap()["event"]
+                    == "first_summary_viewed"
+            })
+            .count();
+        assert_eq!(sent, 1);
     }
 
     #[test]

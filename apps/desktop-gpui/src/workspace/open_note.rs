@@ -2785,6 +2785,7 @@ impl NoteView {
             }
             _ => self.open_summary_editor(&session.summary.id, document, title, window, cx),
         };
+        crate::telemetry::track_first_summary_viewed(self.details.is_welcome != Some(false));
         Some(
             div()
                 .debug_selector(|| "summary-editor".into())

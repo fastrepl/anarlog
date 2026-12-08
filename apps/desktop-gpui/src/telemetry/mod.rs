@@ -281,6 +281,11 @@ pub fn track_first_open_if_needed(shipping_store: Option<&Arc<StoreJson>>) {
     analytics::track_first_open_if_needed(shipping_store);
 }
 
+/// Sends `first_summary_viewed` once per install, skipping the onboarding demo note.
+pub fn track_first_summary_viewed(onboarding_demo: bool) {
+    analytics::track_first_summary_viewed(onboarding_demo);
+}
+
 pub fn clear_identity() {
     analytics::clear_identity();
 }
