@@ -252,3 +252,86 @@ it("sends subscription_payment_failed with only a decline class, even when the S
   expect(stderr).toBe("");
   expect(code).toBe(0);
 });
+
+it("answers the webhook promptly when the decline lookup is slow", async () => {
+  const child = Bun.spawn(
+    [
+      process.execPath,
+      "--eval",
+      `
+    import { mock } from "bun:test";
+    import assert from "node:assert/strict";
+    import { Hono } from "hono";
+    import Stripe from "stripe";
+    const invoiceLookups = [];
+    let releaseInvoice;
+    const invoiceHeld = new Promise((resolve) => { releaseInvoice = resolve; });
+    const stripeApi = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(request) {
+        const { pathname } = new URL(request.url);
+        if (pathname.startsWith("/v1/invoices/")) {
+          invoiceLookups.push(pathname);
+          await invoiceHeld;
+          return Response.json({ id: "in_slow", object: "invoice" });
+        }
+        return Response.json({ id: "cus_account", object: "customer", metadata: { userId: "a8b5c1d2-3e4f-4a5b-9c6d-7e8f9a0b1c2d" } });
+      },
+    });
+    mock.module("./src/integration/stripe", () => ({
+      stripe: new Stripe("sk_test_local", { host: "127.0.0.1", port: stripeApi.port, protocol: "http" }),
+    }));
+    const captured = [];
+    mock.module("posthog-node", () => ({ PostHog: class {
+      capture(message) { captured.push(message); }
+      async flush() {}
+    } }));
+    mock.module("./src/env", () => ({ env: { NODE_ENV: "production", POSTHOG_API_KEY: "phc_test" } }));
+    mock.module("./src/integration/stripe-sync", () => ({ stripeSync: { async processWebhook() {} } }));
+    mock.module("./src/error-reporting", () => ({ captureOperationalError() {} }));
+    for (const [path, names] of [
+      ["automatic-tax", ["enableAutomaticTaxForEvent"]],
+      ["new-customer-alert", ["sendNewCustomerAlert"]],
+      ["personal-plan-transition", ["scheduleReplacedPersonalPlanCancellation"]],
+      ["referral-rewards", ["issueReferralReward"]],
+      ["referral-month-worker", ["recordReferralTrial"]],
+      ["subscription-notices", ["sendSubscriptionAcknowledgment"]],
+      ["subscription-welcome-email", ["sendSubscriptionWelcomeEmail"]],
+      ["trial-emails", ["sendTrialEndingEmail"]],
+    ]) mock.module("./src/" + path, () => Object.fromEntries(names.map(name => [name, async () => {}])));
+    const { webhook } = await import("./src/routes/webhook");
+    const event = { id: "evt_slow", created: 1, type: "invoice.payment_failed", data: { object: { id: "in_slow", customer: "cus_account", amount_paid: 0, amount_due: 2000, currency: "usd", billing_reason: "subscription_cycle", attempt_count: 1 } } };
+    const app = new Hono();
+    app.use("*", async (c, next) => {
+      c.set("stripeEvent", event);
+      c.set("stripeRawBody", JSON.stringify(event));
+      c.set("stripeSignature", "verified-signature");
+      await next();
+    });
+    app.route("/webhook", webhook);
+    const started = performance.now();
+    const response = await app.request("/webhook/stripe", { method: "POST" });
+    const elapsed = performance.now() - started;
+    releaseInvoice();
+    stripeApi.stop(true);
+    assert.equal(response.status, 200);
+    assert.ok(elapsed < 2500, "webhook took " + Math.round(elapsed) + "ms");
+    assert.equal(invoiceLookups.length, 1);
+    assert.deepEqual(captured.map((message) => message.properties.decline_class), ["unknown"]);
+  `,
+    ],
+    {
+      cwd: new URL("..", import.meta.url).pathname,
+      stdout: "pipe",
+      stderr: "pipe",
+      timeout: 10_000,
+    },
+  );
+  const [code, stderr] = await Promise.all([
+    child.exited,
+    new Response(child.stderr).text(),
+  ]);
+  expect(stderr).toBe("");
+  expect(code).toBe(0);
+}, 15_000);

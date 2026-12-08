@@ -79,9 +79,12 @@ export async function captureBillingEvent(event: Stripe.Event) {
 async function getFailedInvoiceDeclineClass(invoiceId: string) {
   try {
     const { stripe } = await import("./integration/stripe");
-    const invoice = await stripe.invoices.retrieve(invoiceId, {
-      expand: ["payments.data.payment.payment_intent"],
-    });
+    // The webhook awaits this optional lookup before acknowledging Stripe.
+    const invoice = await stripe.invoices.retrieve(
+      invoiceId,
+      { expand: ["payments.data.payment.payment_intent"] },
+      { timeout: 1_000, maxNetworkRetries: 0 },
+    );
     return getDeclineClass(invoice);
   } catch (error) {
     captureOperationalError(error, {
