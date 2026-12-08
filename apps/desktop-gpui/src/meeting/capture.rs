@@ -4975,11 +4975,21 @@ impl CaptureService {
     }
 }
 
-fn report_start_failure(stage: &'static str, error: &ServiceError, provider: Option<&str>) {
+/// `error_code` names the failed step where the call site knows it better than the error does.
+fn report_start_failure(
+    stage: &'static str,
+    error_code: Option<&'static str>,
+    error: &ServiceError,
+    provider: Option<&str>,
+) {
     if matches!(error, ServiceError::Cancelled | ServiceError::Busy) {
         return;
     }
-    crate::telemetry::track("session_start_failed", &[("failure_stage", json!(stage))]);
+    let properties = match error_code {
+        Some(error_code) => crate::telemetry::failure_code_properties(stage, error_code),
+        None => crate::telemetry::failure_properties(error, stage),
+    };
+    crate::telemetry::track("session_start_failed", &properties);
     crate::telemetry::capture_operational_error(
         "session_start",
         Some(stage),
@@ -5137,7 +5147,7 @@ async fn start(
         let mut config = match resolver(session.clone()).await {
             Ok(config) => config,
             Err(error) => {
-                report_start_failure("capture_start", &error, None);
+                report_start_failure("capture_start", None, &error, None);
                 return Err(error);
             }
         };
@@ -5145,14 +5155,14 @@ async fn start(
         let stt_model = config.params.model.clone();
         if config.params.session_id != session.0.as_ref() {
             let error = ServiceError::Conflict;
-            report_start_failure("capture_start", &error, Some(stt_provider.as_ref()));
+            report_start_failure("capture_start", None, &error, Some(stt_provider.as_ref()));
             return Err(error);
         }
         if config.retention == Retention::Never
             && config.params.transcription_mode == anlg_listener_core::TranscriptionMode::Batch
         {
-            let error = ServiceError::Unsupported("This provider needs saved audio for batch transcription. Choose a live provider for Don’t save.".into());
-            report_start_failure("capture_start", &error, Some(stt_provider.as_ref()));
+            let error = ServiceError::Unsupported(super::config::NEEDS_SAVED_AUDIO.into());
+            report_start_failure("capture_start", None, &error, Some(stt_provider.as_ref()));
             return Err(error);
         }
         config.params.retain_audio = Some(config.retention != Retention::Never);
@@ -5160,7 +5170,7 @@ async fn start(
         let activity = match activities.acquire(session.clone()) {
             Ok(activity) => activity,
             Err(error) => {
-                report_start_failure("capture_start", &error, Some(stt_provider.as_ref()));
+                report_start_failure("capture_start", None, &error, Some(stt_provider.as_ref()));
                 return Err(error);
             }
         };
@@ -5171,7 +5181,12 @@ async fn start(
         {
             Ok(directory) => directory,
             Err(error) => {
-                report_start_failure("capture_start", &error, Some(stt_provider.as_ref()));
+                report_start_failure(
+                    "capture_start",
+                    Some("storage"),
+                    &error,
+                    Some(stt_provider.as_ref()),
+                );
                 return Err(error);
             }
         };
@@ -5214,13 +5229,18 @@ async fn start(
             {
                 Ok(result) => result,
                 Err(error) => {
-                    report_start_failure("capture_start", &error, Some(stt_provider.as_ref()));
+                    report_start_failure(
+                        "capture_start",
+                        Some("storage"),
+                        &error,
+                        Some(stt_provider.as_ref()),
+                    );
                     return Err(error);
                 }
             };
         config.params.preserve_existing_archive |= existing_retained_archive;
         if let Err(error) = drain_pending_prepared_cleanups(runtime, shared, &session).await {
-            report_start_failure("recovery_marker", &error, Some(stt_provider.as_ref()));
+            report_start_failure("recovery_marker", None, &error, Some(stt_provider.as_ref()));
             return Err(error);
         }
         let capture_guard = match begin_capture(
@@ -5232,7 +5252,7 @@ async fn start(
         ) {
             Ok(capture) => CaptureGuard::new(meeting_router, capture),
             Err(error) => {
-                report_start_failure("capture_start", &error, Some(stt_provider.as_ref()));
+                report_start_failure("capture_start", None, &error, Some(stt_provider.as_ref()));
                 return Err(error);
             }
         };
@@ -5248,7 +5268,7 @@ async fn start(
         {
             Ok(prepared) => prepared,
             Err(error) => {
-                report_start_failure("recovery_marker", &error, Some(stt_provider.as_ref()));
+                report_start_failure("recovery_marker", None, &error, Some(stt_provider.as_ref()));
                 return Err(error);
             }
         };
@@ -5287,7 +5307,12 @@ async fn start(
             drop(capture_guard);
             cleanup_prepared_start(runtime, shared, &session, &transcript, previous_marker).await;
             let error = failure(MeetingError::AccountMismatch);
-            report_start_failure("capture_start", &error, Some(stt_provider.as_ref()));
+            report_start_failure(
+                "capture_start",
+                Some("account_changed"),
+                &error,
+                Some(stt_provider.as_ref()),
+            );
             return Err(error);
         }
         let group = match shared
@@ -5300,7 +5325,7 @@ async fn start(
                 drop(capture_guard);
                 cleanup_prepared_start(runtime, shared, &session, &transcript, previous_marker)
                     .await;
-                report_start_failure("capture_start", &error, Some(stt_provider.as_ref()));
+                report_start_failure("capture_start", None, &error, Some(stt_provider.as_ref()));
                 return Err(error);
             }
         };
@@ -5310,7 +5335,7 @@ async fn start(
                 drop(capture_guard);
                 cleanup_prepared_start(runtime, shared, &session, &transcript, previous_marker)
                     .await;
-                report_start_failure("recovery_marker", &error, Some(stt_provider.as_ref()));
+                report_start_failure("recovery_marker", None, &error, Some(stt_provider.as_ref()));
                 return Err(error);
             }
         };
@@ -5319,7 +5344,12 @@ async fn start(
             drop(capture_guard);
             cleanup_prepared_start(runtime, shared, &session, &transcript, previous_marker).await;
             let error = failure(MeetingError::AccountMismatch);
-            report_start_failure("capture_start", &error, Some(stt_provider.as_ref()));
+            report_start_failure(
+                "capture_start",
+                Some("account_changed"),
+                &error,
+                Some(stt_provider.as_ref()),
+            );
             return Err(error);
         }
         let capture_identity = capture_guard.disarm();
@@ -5369,13 +5399,18 @@ async fn start(
         {
             Ok(response) => response,
             Err(error) => {
-                report_start_failure("capture_start", &error, Some(stt_provider.as_ref()));
+                report_start_failure(
+                    "capture_start",
+                    Some("recorder_unreachable"),
+                    &error,
+                    Some(stt_provider.as_ref()),
+                );
                 return Err(error);
             }
         };
-        let result = match response
-            .success_or_else(|| failure("Capture start timed out; its recovery marker is retained."))
-        {
+        let result = match response.success_or_else(|| {
+            failure("Capture start timed out; its recovery marker is retained.")
+        }) {
             Ok(result) => result,
             Err(error) => {
                 let root = root.clone();
@@ -5388,7 +5423,12 @@ async fn start(
                         )
                         .await;
                 });
-                report_start_failure("capture_start", &error, Some(stt_provider.as_ref()));
+                report_start_failure(
+                    "capture_start",
+                    Some("recorder_timeout"),
+                    &error,
+                    Some(stt_provider.as_ref()),
+                );
                 return Err(error);
             }
         };
@@ -5473,19 +5513,39 @@ async fn start(
                     .account()
                     .filter(|id| !id.is_empty())
                     .unwrap_or_else(|| LOCAL_ACCOUNT.to_string());
-                let error = if current_account != account_id {
-                    failure(MeetingError::AccountMismatch)
+                let (reason, error) = if current_account != account_id {
+                    ("account_changed", failure(MeetingError::AccountMismatch))
                 } else {
-                    failure("Capture ended before starting.")
+                    ("capture_ended", failure("Capture ended before starting."))
                 };
-                report_start_failure("capture_rejected", &error, Some(stt_provider.as_ref()));
+                report_start_failure(
+                    "capture_rejected",
+                    Some(reason),
+                    &error,
+                    Some(stt_provider.as_ref()),
+                );
                 Err(error)
             }
             Err(error) => {
+                let reason = match error {
+                    anlg_listener_core::StartSessionError::SessionAlreadyRunning => {
+                        "already_recording"
+                    }
+                    anlg_listener_core::StartSessionError::FailedToResolveSessionsDir => "storage",
+                    anlg_listener_core::StartSessionError::FailedToStartSession => {
+                        "recorder_start_failed"
+                    }
+                    anlg_listener_core::StartSessionError::CaptureEnded => "capture_ended",
+                };
                 let error = failure(format!(
                     "Capture failed: {error:?}; recovery marker retained."
                 ));
-                report_start_failure("capture_rejected", &error, Some(stt_provider.as_ref()));
+                report_start_failure(
+                    "capture_rejected",
+                    Some(reason),
+                    &error,
+                    Some(stt_provider.as_ref()),
+                );
                 Err(error)
             }
         }
@@ -6012,12 +6072,19 @@ fn emit_capture_finish_events(
             } else {
                 "live"
             };
+            let [failure_stage, error_code, retryable, attempt] = match kind {
+                Some(kind) => crate::telemetry::failure_code_properties(stage, kind.as_str()),
+                None => crate::telemetry::failure_properties_text(message, stage),
+            };
             crate::telemetry::track(
                 "transcription_failed",
                 &[
                     ("mode", json!(mode)),
-                    ("failure_stage", json!(stage)),
                     ("provider", json!(provider)),
+                    failure_stage,
+                    error_code,
+                    retryable,
+                    attempt,
                 ],
             );
             crate::telemetry::capture_operational_error_with_code(

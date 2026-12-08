@@ -28,7 +28,7 @@ use owhisper_interface::batch::Response;
 use serde_json::{Value, json};
 
 use super::config::{self, ProviderServices, normalize_keywords};
-use super::model::{Retention, TranscriptionError, failure};
+use super::model::{Retention, failure};
 use super::playback::Command;
 use super::retention::{Activities, session_directory};
 use super::{MeetingServices, store::statement};
@@ -92,7 +92,7 @@ pub type Transcriber = Arc<
             Progress,
             Warn,
             CancellationToken,
-        ) -> BoxFuture<'static, std::result::Result<Transcription, TranscriptionError>>
+        ) -> BoxFuture<'static, Result<Transcription>>
         + Send
         + Sync,
 >;
@@ -145,56 +145,101 @@ pub fn provider_transcriber(services: ProviderServices) -> Transcriber {
               progress: Progress,
               warn: Warn,
               cancellation: CancellationToken|
-              -> BoxFuture<'static, std::result::Result<Transcription, TranscriptionError>> {
+              -> BoxFuture<'static, Result<Transcription>> {
             let services = services.clone();
             Box::pin(async move {
-                let request = crate::dictation::transcribe::Request {
-                    preferences: config::preferences(&services.runtime).await?,
-                };
-                let target = crate::dictation::transcribe::target(&services, &request).await?;
-                if let Some(replaced) = &target.replaced {
-                    warn(replaced.clone());
+                let mut provider = None;
+                let mut kind = None;
+                let result = async {
+                    let request = crate::dictation::transcribe::Request {
+                        preferences: config::preferences(&services.runtime).await?,
+                    };
+                    let target = crate::dictation::transcribe::target(&services, &request).await?;
+                    let name = target.provider.to_string();
+                    provider = Some(name.clone());
+                    if let Some(replaced) = &target.replaced {
+                        warn(replaced.clone());
+                    }
+                    let (_, participants, mut keywords) =
+                        services.session_hints(session.clone()).await?;
+                    keywords.extend(request.keywords());
+                    normalize_keywords(&mut keywords);
+                    let speakers = participants.iter().collect::<HashSet<_>>().len() as u32;
+                    let model = target.model.clone();
+                    let params = BatchParams {
+                        session_id: session.0.to_string(),
+                        provider: target.provider,
+                        file_path: path
+                            .to_str()
+                            .ok_or_else(|| failure("Audio path is not valid UTF-8."))?
+                            .into(),
+                        model: Some(target.model),
+                        base_url: target.base_url,
+                        api_key: target.api_key,
+                        languages: request.languages(),
+                        keywords,
+                        num_speakers: (speakers > 1).then_some(speakers),
+                        min_speakers: None,
+                        max_speakers: None,
+                        known_speakers: Vec::new(),
+                    };
+                    let batch = Arc::new(Batch {
+                        cancellation: cancellation.clone(),
+                        progress,
+                    });
+                    let output = tokio::select! {
+                        _ = cancellation.cancelled() => return Err(ServiceError::Cancelled),
+                        result = run_batch(batch, params) => result.map_err(|error| {
+                            kind = Some(error.kind());
+                            failure(error)
+                        })?,
+                    };
+                    Ok::<_, ServiceError>(Transcription {
+                        response: output.response,
+                        provider: name,
+                        model,
+                    })
                 }
-                let (_, participants, mut keywords) =
-                    services.session_hints(session.clone()).await?;
-                keywords.extend(request.keywords());
-                normalize_keywords(&mut keywords);
-                let speakers = participants.iter().collect::<HashSet<_>>().len() as u32;
-                let provider = target.provider.to_string();
-                let model = target.model.clone();
-                let params = BatchParams {
-                    session_id: session.0.to_string(),
-                    provider: target.provider,
-                    file_path: path
-                        .to_str()
-                        .ok_or_else(|| failure("Audio path is not valid UTF-8."))?
-                        .into(),
-                    model: Some(target.model),
-                    base_url: target.base_url,
-                    api_key: target.api_key,
-                    languages: request.languages(),
-                    keywords,
-                    num_speakers: (speakers > 1).then_some(speakers),
-                    min_speakers: None,
-                    max_speakers: None,
-                    known_speakers: Vec::new(),
-                };
-                let batch = Arc::new(Batch {
-                    cancellation: cancellation.clone(),
-                    progress,
-                });
-                let output = tokio::select! {
-                    _ = cancellation.cancelled() => return Err(ServiceError::Cancelled.into()),
-                    result = run_batch(batch, params) => result?,
-                };
-                Ok(Transcription {
-                    response: output.response,
-                    provider,
-                    model,
-                })
+                .await;
+                if let Err(error) = &result {
+                    report_provider_failure(error, provider.as_deref(), kind);
+                }
+                result
             })
         },
     )
+}
+
+fn report_provider_failure(
+    error: &ServiceError,
+    provider: Option<&str>,
+    kind: Option<BatchFailureKind>,
+) {
+    if matches!(error, ServiceError::Cancelled) {
+        return;
+    }
+    let [failure_stage, error_code, retryable, attempt] = match kind {
+        Some(kind) => crate::telemetry::failure_code_properties("provider", kind.as_str()),
+        None => crate::telemetry::failure_properties(error, "provider"),
+    };
+    let mut properties = vec![
+        ("mode", json!("batch")),
+        failure_stage,
+        error_code,
+        retryable,
+        attempt,
+    ];
+    if let Some(provider) = provider {
+        properties.push(("provider", json!(provider)));
+    }
+    crate::telemetry::track("transcription_failed", &properties);
+    crate::telemetry::capture_operational_error_with_code(
+        "transcription",
+        Some("provider"),
+        &error.to_string(),
+        provider,
+        kind.map(BatchFailureKind::as_str),
+    );
 }
 
 struct Batch {
@@ -609,30 +654,7 @@ pub async fn transcribe(
     cancellation: CancellationToken,
 ) -> Result<()> {
     let started_at = chrono::Utc::now();
-    let output =
-        match transcriber(session.clone(), audio, progress, warn, cancellation.clone()).await {
-            Ok(output) => output,
-            Err(TranscriptionError { error, kind }) => {
-                if !matches!(error, ServiceError::Cancelled) {
-                    crate::telemetry::track(
-                        "transcription_failed",
-                        &[
-                            ("mode", json!("batch")),
-                            ("failure_stage", json!("provider")),
-                            ("error_code", json!("unknown")),
-                        ],
-                    );
-                    crate::telemetry::capture_operational_error_with_code(
-                        "transcription",
-                        Some("provider"),
-                        &error.to_string(),
-                        None,
-                        kind.map(BatchFailureKind::as_str),
-                    );
-                }
-                return Err(error);
-            }
-        };
+    let output = transcriber(session.clone(), audio, progress, warn, cancellation.clone()).await?;
     if cancellation.is_cancelled() {
         return Err(ServiceError::Cancelled);
     }
@@ -645,6 +667,9 @@ pub async fn transcribe(
                 ("mode", json!("batch")),
                 ("failure_stage", json!("persist")),
                 ("provider", json!(provider_for_event)),
+                ("error_code", json!("empty_transcript")),
+                ("retryable", json!(false)),
+                ("attempt", json!(1)),
             ],
         );
         return Err(failure(EMPTY_TRANSCRIPT));
@@ -668,12 +693,17 @@ pub async fn transcribe(
         Ok(saved) => saved,
         Err(error) => {
             if !matches!(error, ServiceError::Cancelled) {
+                let [failure_stage, error_code, retryable, attempt] =
+                    crate::telemetry::failure_properties(&error, "persist");
                 crate::telemetry::track(
                     "transcription_failed",
                     &[
                         ("mode", json!("batch")),
-                        ("failure_stage", json!("persist")),
                         ("provider", json!(provider_for_event)),
+                        failure_stage,
+                        error_code,
+                        retryable,
+                        attempt,
                     ],
                 );
                 crate::telemetry::capture_operational_error(
@@ -694,6 +724,9 @@ pub async fn transcribe(
                 ("mode", json!("batch")),
                 ("failure_stage", json!("persist")),
                 ("provider", json!(provider_for_event)),
+                ("error_code", json!("truncated_replacement")),
+                ("retryable", json!(false)),
+                ("attempt", json!(1)),
             ],
         );
         return Err(failure(INCOMPLETE_TRANSCRIPT));
@@ -1929,7 +1962,7 @@ mod tests {
                   progress: Progress,
                   _: Warn,
                   _: CancellationToken|
-                  -> BoxFuture<'static, std::result::Result<Transcription, TranscriptionError>> {
+                  -> BoxFuture<'static, Result<Transcription>> {
                 let response = Response {
                     metadata: json!({}),
                     results: Results {
@@ -2019,7 +2052,7 @@ mod tests {
              _: Progress,
              _: Warn,
              _: CancellationToken|
-             -> BoxFuture<'static, std::result::Result<Transcription, TranscriptionError>> {
+             -> BoxFuture<'static, Result<Transcription>> {
                 Box::pin(async {
                     Ok(Transcription {
                         response: Response {
