@@ -287,10 +287,12 @@ impl WorkspaceView {
             .then(|| self.sort_button(window, cx))
     }
 
-    /// Whether the route keeps the top row; custom sidebars carry their own header beside the
-    /// window controls instead.
+    /// Whether the route keeps the top row, as every route with the navigation sidebar does.
+    /// That includes Settings while native services start or after they failed to; custom
+    /// sidebars carry their own header beside the window controls instead.
     pub(crate) fn has_toolbar(&self) -> bool {
-        !self.current_route().custom_sidebar()
+        let route = self.current_route();
+        matches!(route, Route::Settings(_)) || !route.custom_sidebar()
     }
 
     /// Home's sort and filter button. It sits at the right edge, so the menu hangs from its
@@ -407,7 +409,7 @@ impl WorkspaceView {
                         "nav-settings",
                         "Settings",
                         "product/Settings02Icon.svg",
-                        false,
+                        matches!(route, Route::Settings(_)),
                         colors,
                         cx,
                     )

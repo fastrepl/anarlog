@@ -79,13 +79,14 @@ const NATIVE_STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
 /// Every native-startup failure toast shares this id, so a late success can clear it.
 const STARTUP_FAILED_TOAST: &str = "native-startup-failed";
 
-/// Tests hold native startup here, after the runtime is ready, and release it with a result.
-#[cfg(test)]
-struct HeldStartup(
-    std::sync::Mutex<Option<futures::channel::oneshot::Receiver<Result<(), ServiceError>>>>,
+/// Tests and the screens harness hold native startup here, after the runtime is ready, and
+/// release it with a result.
+#[cfg(debug_assertions)]
+pub struct HeldStartup(
+    pub std::sync::Mutex<Option<futures::channel::oneshot::Receiver<Result<(), ServiceError>>>>,
 );
 
-#[cfg(test)]
+#[cfg(debug_assertions)]
 impl gpui::Global for HeldStartup {}
 
 struct PendingProduct {
@@ -458,7 +459,7 @@ impl ApplicationView {
         let test_capture = cx
             .try_global::<crate::meeting::capture::TestCapture>()
             .cloned();
-        #[cfg(test)]
+        #[cfg(debug_assertions)]
         let held_startup = cx.try_global::<HeldStartup>().and_then(|held| {
             held.0
                 .lock()
@@ -477,7 +478,7 @@ impl ApplicationView {
                 }
                 state.changed().await.map_err(|_| ServiceError::Closed)?;
             }
-            #[cfg(test)]
+            #[cfg(debug_assertions)]
             if let Some(held) = held_startup {
                 held.await.map_err(|_| ServiceError::Closed)??;
             }

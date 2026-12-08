@@ -72,6 +72,18 @@ fn main() {
         cx.set_global(task::GithubOverride(Arc::new(Github)));
         cx.set_global(FilesGlobal(std::rc::Rc::new(NoFiles)));
     });
+    // The startup-error screens hold native startup until the library is seeded, then fail it.
+    #[cfg(debug_assertions)]
+    let held_startup =
+        (std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("startup-error")).then(|| {
+            let (release, held) = futures::channel::oneshot::channel();
+            cx.update(|cx| {
+                cx.set_global(desktop_gpui::application::HeldStartup(
+                    std::sync::Mutex::new(Some(held)),
+                ))
+            });
+            release
+        });
     let window = {
         let runtime = runtime.clone();
         let profile = profile.path().to_path_buf();
@@ -109,6 +121,11 @@ fn main() {
     });
     seed(&runtime, &out);
     settle(&mut cx);
+    #[cfg(debug_assertions)]
+    if let Some(release) = held_startup {
+        startup_error(&mut cx, window, release, &out);
+        return;
+    }
     if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("chat-edits") {
         chat_edits(&mut cx, window, &runtime, &out);
         return;
@@ -379,6 +396,23 @@ fn navigation(
     );
     settle(cx);
     capture(cx, window, out, "nav-home-no-upcoming");
+}
+
+/// Settings after native services failed to start: the error and Retry beside the navigation,
+/// with its toast.
+#[cfg(debug_assertions)]
+fn startup_error(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<ApplicationView>,
+    release: futures::channel::oneshot::Sender<desktop_runtime::Result<()>>,
+    out: &std::path::Path,
+) {
+    open(cx, window, Route::settings("app"));
+    release
+        .send(Err(ServiceError::Failed("disk is full".into())))
+        .unwrap();
+    settle(cx);
+    capture(cx, window, out, "startup-error");
 }
 
 /// UI zoom. Headless windows skip the platform adapter that zooms real windows

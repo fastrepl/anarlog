@@ -166,6 +166,33 @@ fn a_meeting_in_upcoming_opens_its_note_which_takes_its_place() {
     );
 }
 
+#[cfg(debug_assertions)]
+#[test]
+fn a_failed_native_startup_shows_retry_on_settings_selected_in_the_navigation() {
+    let (app, release) = Harness::held_startup();
+    app.open(Route::settings("app"));
+    release
+        .send(Err(desktop_runtime::ServiceError::Failed(
+            "disk is full".into(),
+        )))
+        .unwrap();
+    app.until("the startup error", |tree| {
+        tree.try_find(Role::Alert, "Native services failed to start: disk is full")
+            .map(|_| ())
+    });
+    let tree = app.tree();
+    tree.find(Role::Button, "Retry");
+    let navigation = tree.find(Role::Navigation, "Workspace");
+    assert_eq!(
+        navigation.find(Role::Button, "Settings").selected(),
+        Some(true)
+    );
+    assert_eq!(
+        navigation.find(Role::Button, "Home").selected(),
+        Some(false)
+    );
+}
+
 #[test]
 fn sort_menu_is_a_menu_with_checked_choices() {
     let app = Harness::start();
