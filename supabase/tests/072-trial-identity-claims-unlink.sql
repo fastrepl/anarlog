@@ -1,5 +1,5 @@
 begin;
-select plan(9);
+select plan(10);
 
 select tests.create_supabase_user('unlink_trial_owner', 'unlink-owner@example.com');
 select tests.create_supabase_user('unlink_other_device', 'unlink-other-device@example.com');
@@ -17,8 +17,8 @@ values (tests.get_supabase_uid('unlink_trial_owner'), now(), now(), now());
 delete from auth.users where id = (select tests.get_supabase_uid('unlink_trial_owner'));
 
 select results_eq(
-  $$ select kind, user_id is null, unlinked_at is not null from private.pro_trial_identity_claims where identity_hash in (extensions.digest('unlink-owner@example.com', 'sha256'), extensions.digest('a1b2c3d4e5f60718', 'sha256')) order by kind $$,
-  $$ values ('device'::text, true, true), ('email'::text, true, true) $$,
+  $$ select kind, user_id is null, created_at is null, unlinked_at is not null from private.pro_trial_identity_claims where identity_hash in (extensions.digest('unlink-owner@example.com', 'sha256'), extensions.digest('a1b2c3d4e5f60718', 'sha256')) order by kind $$,
+  $$ values ('device'::text, true, true, true), ('email'::text, true, true, true) $$,
   'Deleting the account keeps only its unlinked email and device hashes'
 );
 
@@ -37,6 +37,11 @@ select is(
   public.can_start_trial('a1b2c3d4e5f60718'),
   false,
   'A new account on a deleted account''s device cannot start another trial'
+);
+select is(
+  (select count(*) from public.reserve_pro_trial('native', 'a1b2c3d4e5f60718')),
+  0::bigint,
+  'A new account on a deleted account''s device cannot reserve another trial'
 );
 select throws_ok(
   $$ select public.purge_unlinked_trial_identity_claims() $$,

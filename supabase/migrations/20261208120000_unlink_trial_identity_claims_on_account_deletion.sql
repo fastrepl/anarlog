@@ -4,10 +4,35 @@
 
 ALTER TABLE private.pro_trial_identity_claims
   ALTER COLUMN user_id DROP NOT NULL,
+  ALTER COLUMN created_at DROP NOT NULL,
   ADD COLUMN unlinked_at timestamptz;
 
+CREATE FUNCTION private.unlink_deleted_user_trial_identity_claims()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+BEGIN
+  UPDATE private.pro_trial_identity_claims
+  SET user_id = NULL, created_at = NULL, unlinked_at = now()
+  WHERE user_id = OLD.id;
+  RETURN OLD;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION private.unlink_deleted_user_trial_identity_claims()
+  FROM PUBLIC, anon, authenticated;
+
+CREATE TRIGGER on_auth_user_deleted_unlink_trial_identity_claims
+  AFTER DELETE ON auth.users
+  FOR EACH ROW
+  EXECUTE FUNCTION private.unlink_deleted_user_trial_identity_claims();
+
+-- The trigger is installed first, so an account deleted while this migration runs is
+-- unlinked either by the trigger or by this backfill.
 UPDATE private.pro_trial_identity_claims AS claim
-SET user_id = NULL, unlinked_at = now()
+SET user_id = NULL, created_at = NULL, unlinked_at = now()
 WHERE NOT EXISTS (
   SELECT 1 FROM auth.users AS auth_user WHERE auth_user.id = claim.user_id
 );
@@ -23,28 +48,6 @@ CREATE INDEX pro_trial_identity_claims_user_id_idx
 CREATE INDEX pro_trial_identity_claims_unlinked_at_idx
   ON private.pro_trial_identity_claims (unlinked_at)
   WHERE unlinked_at IS NOT NULL;
-
-CREATE FUNCTION private.unlink_deleted_user_trial_identity_claims()
-RETURNS trigger
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = ''
-AS $$
-BEGIN
-  UPDATE private.pro_trial_identity_claims
-  SET user_id = NULL, unlinked_at = now()
-  WHERE user_id = OLD.id;
-  RETURN OLD;
-END;
-$$;
-
-REVOKE ALL ON FUNCTION private.unlink_deleted_user_trial_identity_claims()
-  FROM PUBLIC, anon, authenticated;
-
-CREATE TRIGGER on_auth_user_deleted_unlink_trial_identity_claims
-  AFTER DELETE ON auth.users
-  FOR EACH ROW
-  EXECUTE FUNCTION private.unlink_deleted_user_trial_identity_claims();
 
 CREATE FUNCTION public.purge_unlinked_trial_identity_claims()
 RETURNS integer
