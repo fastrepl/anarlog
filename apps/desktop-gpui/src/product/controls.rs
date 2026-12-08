@@ -65,27 +65,23 @@ pub fn setting_row(
 }
 
 /// `setting_row` for a setting the user can't change here: `lock` says who set it, under a
-/// lock icon after the description.
+/// lock icon after the description. It is its own text node so it keeps its own language
+/// when it falls back from the title's translation.
 pub fn locked_setting_row(
     title: impl Into<SharedString>,
     detail: Option<SharedString>,
-    lock: Option<SharedString>,
+    lock: Option<crate::i18n::LocalizedText>,
     fixed: bool,
     control: impl IntoElement,
     colors: &Theme,
 ) -> Stateful<Div> {
     let title = title.into();
-    let description = match (&detail, &lock) {
-        (Some(detail), Some(lock)) => Some(SharedString::from(format!("{detail}. {lock}"))),
-        (detail, lock) => detail.clone().or_else(|| lock.clone()),
-    };
     let has_detail = detail.is_some();
+    let lock_id = SharedString::from(format!("lock:{title}"));
     div()
         .id(SharedString::from(format!("setting:{title}")))
         .a11y_group(gpui::Role::Group, title.clone())
-        .when_some(description, |view, description| {
-            view.aria_description(description)
-        })
+        .when_some(detail.clone(), |view, detail| view.aria_description(detail))
         .w_full()
         .min_w_0()
         .flex()
@@ -116,6 +112,9 @@ pub fn locked_setting_row(
                 .when_some(lock, |view, lock| {
                     view.child(
                         div()
+                            .id(lock_id)
+                            .a11y_text(lock.text)
+                            .a11y_language(lock.locale)
                             .when(has_detail, |view| view.mt_1())
                             .flex()
                             .items_center()
@@ -128,7 +127,7 @@ pub fn locked_setting_row(
                                 12.,
                                 colors.muted_foreground,
                             ))
-                            .child(lock),
+                            .child(lock.text),
                     )
                 }),
         )
