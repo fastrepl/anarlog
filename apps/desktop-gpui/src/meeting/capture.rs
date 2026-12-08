@@ -608,7 +608,7 @@ impl Lifecycle {
                 let Self::Starting(mut active) = std::mem::take(self) else {
                     unreachable!();
                 };
-                active.live_at = Some(Instant::now());
+                active.live_at.get_or_insert_with(Instant::now);
                 active.apply_active_event(
                     requested_transcription_mode,
                     current_transcription_mode,
@@ -696,7 +696,7 @@ impl Lifecycle {
             first_transcript_latency: active
                 .live_at
                 .zip(active.first_final_at)
-                .map(|(live, first)| first.saturating_duration_since(live)),
+                .and_then(|(live, first)| first.checked_duration_since(live)),
             repair: active.repair.clone(),
             audio_locks: active.activity.session_audio_locks(),
         })
@@ -862,7 +862,19 @@ impl ListenerRuntime for Adapter {
                     },
                 );
             }
-            SessionLifecycleEvent::Active { .. } => {}
+            SessionLifecycleEvent::Active { session_id, .. } => {
+                // Final words can land before the worker takes this event off the queue, so the
+                // capture counts as live from here.
+                let mut state = self
+                    .state
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner());
+                if let Lifecycle::Starting(active) = &mut state.lifecycle
+                    && active.matches(session_id, capture_id)
+                {
+                    active.live_at.get_or_insert_with(Instant::now);
+                }
+            }
         }
         if self
             .events
@@ -1356,6 +1368,87 @@ mod callback_tests {
         );
         assert!(!adapter.capture_is_current(&capture.capture_id));
         assert!(meeting_runtime.active().is_none());
+    }
+
+    #[test]
+    fn first_transcript_latency_counts_from_the_listener_going_live() {
+        let (events, mut queued) = mpsc::channel(4);
+        let activities = Activities::default();
+        let mut state = sync_listening_state(SessionId("fixture".into()), "cap-live", &activities);
+        let Lifecycle::Listening(active) = std::mem::take(&mut state.lifecycle) else {
+            unreachable!();
+        };
+        state.lifecycle = Lifecycle::Starting(active);
+        let state = Arc::new(Mutex::new(state));
+        let (meeting_runtime, meeting_router) = test_meeting();
+        let adapter = Adapter {
+            runtime: None,
+            storage: Arc::new(Storage),
+            state: state.clone(),
+            meeting_runtime,
+            meeting_router,
+            events,
+            overload: tokio::sync::Notify::new(),
+        };
+
+        adapter.emit_capture_lifecycle(
+            SessionLifecycleEvent::Active {
+                session_id: "fixture".into(),
+                requested_transcription_mode: TranscriptionMode::Live,
+                current_transcription_mode: TranscriptionMode::Live,
+                error: None,
+            },
+            Some("cap-live"),
+        );
+        std::thread::sleep(Duration::from_millis(20));
+        // The first words arrive before the worker takes the Active event off the queue.
+        adapter.emit_data(SessionDataEvent::TranscriptDelta {
+            session_id: "fixture".into(),
+            delta: Box::new(anlg_listener_core::LiveTranscriptDelta {
+                new_words: vec![anlg_transcript::FinalizedWord {
+                    id: "w1".into(),
+                    text: "hello".into(),
+                    start_ms: 0,
+                    end_ms: 100,
+                    channel: 0,
+                    state: anlg_transcript::WordState::Final,
+                    speaker_index: None,
+                }],
+                replaced_ids: Vec::new(),
+                partials: Vec::new(),
+            }),
+        });
+        let (
+            SessionLifecycleEvent::Active {
+                session_id,
+                requested_transcription_mode,
+                current_transcription_mode,
+                error,
+            },
+            capture_id,
+        ) = queued.try_recv().unwrap()
+        else {
+            unreachable!();
+        };
+        let mut state = state.lock().unwrap();
+        assert!(state.lifecycle.on_active_event(
+            &session_id,
+            capture_id.as_deref(),
+            requested_transcription_mode,
+            current_transcription_mode,
+            error,
+        ));
+        let snapshot = state
+            .lifecycle
+            .begin_finish("fixture", Some("cap-live"))
+            .unwrap();
+        assert!(
+            snapshot
+                .first_transcript_latency
+                .is_some_and(|latency| latency >= Duration::from_millis(20)),
+            "{:?}",
+            snapshot.first_transcript_latency
+        );
     }
 
     #[tokio::test]
