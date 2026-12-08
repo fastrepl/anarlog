@@ -275,10 +275,9 @@ impl ProviderServices {
                 // A keyless local server must work where no keyring runs, as on minimal Linux desktops.
                 Err(_)
                     if key_optional
-                        && super::provider::is_local_provider(
-                            &connection.provider,
-                            &connection.base_url,
-                        ) =>
+                        && reqwest::Url::parse(&connection.base_url).is_ok_and(|url| {
+                            crate::product::providers::is_private_network_url(&url)
+                        }) =>
                 {
                     None
                 }

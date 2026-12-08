@@ -7042,15 +7042,23 @@ async fn local_models_resolve_without_a_desktop_keyring() {
     }
 
     fixture
-        .setting("current_llm_provider", json!("openai"))
+        .setting(
+            "ai_provider:llm:ollama",
+            json!({"base_url": "https://ollama.example.com/v1"}),
+        )
         .await;
-    let prefs = super::config::preferences(&fixture.runtime).await.unwrap();
-    let error = services
-        .connection(&prefs, super::config::ProviderKind::Llm, false)
-        .await
-        .err()
-        .unwrap();
-    assert!(error.to_string().contains("Secret Service is unavailable"));
+    for provider in ["ollama", "openai"] {
+        fixture
+            .setting("current_llm_provider", json!(provider))
+            .await;
+        let prefs = super::config::preferences(&fixture.runtime).await.unwrap();
+        let error = services
+            .connection(&prefs, super::config::ProviderKind::Llm, false)
+            .await
+            .err()
+            .unwrap();
+        assert!(error.to_string().contains("Secret Service is unavailable"));
+    }
 }
 
 #[tokio::test]
