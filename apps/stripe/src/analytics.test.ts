@@ -97,23 +97,37 @@ describe("getBillingAnalyticsPayload", () => {
 });
 
 describe("getDeclineClass", () => {
-  const invoiceWith = (paymentIntent?: Record<string, unknown>) =>
-    ({
-      payments: {
-        data: paymentIntent
-          ? [
-              {
-                payment: {
-                  type: "payment_intent",
-                  payment_intent: paymentIntent,
-                },
-              },
-            ]
-          : [],
+  const payment = (
+    paymentIntent: Record<string, unknown>,
+    { status = "open", isDefault = true } = {},
+  ) => ({
+    is_default: isDefault,
+    status,
+    payment: { type: "payment_intent", payment_intent: paymentIntent },
+  });
+  const invoiceWith = (...payments: ReturnType<typeof payment>[]) =>
+    ({ payments: { data: payments } }) as unknown as Stripe.Invoice;
+  const failedPayment = (lastPaymentError: Record<string, unknown>) =>
+    payment({
+      status: "requires_payment_method",
+      payment_method: null,
+      last_payment_error: lastPaymentError,
+    });
+  const paidPayment = (isDefault: boolean) =>
+    payment(
+      {
+        status: "succeeded",
+        payment_method: "pm_paid",
+        last_payment_error: null,
       },
-    }) as unknown as Stripe.Invoice;
+      { status: "paid", isDefault },
+    );
   const declined = (lastPaymentError: Record<string, unknown>) =>
-    invoiceWith({ payment_method: null, last_payment_error: lastPaymentError });
+    invoiceWith(failedPayment(lastPaymentError));
+  const expiredCard = failedPayment({
+    type: "card_error",
+    code: "expired_card",
+  });
   const card = (declineCode: string) =>
     declined({
       type: "card_error",
@@ -170,7 +184,28 @@ describe("getDeclineClass", () => {
     [
       "a payment intent without a payment method",
       "no_payment_method",
-      invoiceWith({ payment_method: null, last_payment_error: null }),
+      invoiceWith(
+        payment({
+          status: "requires_payment_method",
+          payment_method: null,
+          last_payment_error: null,
+        }),
+      ),
+    ],
+    [
+      "a failed default payment listed after a paid one",
+      "expired_card",
+      invoiceWith(paidPayment(false), expiredCard),
+    ],
+    [
+      "a failed default payment listed before a paid one",
+      "expired_card",
+      invoiceWith(expiredCard, paidPayment(false)),
+    ],
+    [
+      "an invoice paid since the failure",
+      "unknown",
+      invoiceWith(paidPayment(true)),
     ],
   ] as const)("maps %s to %s", (_label, expected, invoice) => {
     expect(getDeclineClass(invoice)).toBe(expected);
@@ -215,7 +250,7 @@ it("sends subscription_payment_failed with only a decline class, even when the S
       invoices: { async retrieve(id, params) {
         assert.deepEqual(params, { expand: ["payments.data.payment.payment_intent"] });
         if (id === "in_unreachable") throw new Error("Stripe unavailable");
-        return { id, payments: { data: [failedPayment] } };
+        return { id, payments: { data: [{ is_default: true, status: "open", ...failedPayment }] } };
       } },
     } }));
     const { captureBillingEvent } = await import("./src/analytics");

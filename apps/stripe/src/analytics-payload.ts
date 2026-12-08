@@ -203,13 +203,33 @@ const declineClassByCode = new Map(
 
 // Expects `payments.data.payment.payment_intent` expanded. Only the class
 // leaves this function: decline codes, messages and card details stay here.
+// An invoice can hold several payments, so only an unpaid attempt with an
+// error is classified; anything ambiguous or since paid is "unknown".
 export function getDeclineClass(invoice: Stripe.Invoice) {
-  const paymentIntent = invoice.payments?.data
-    .map(({ payment }) => payment.payment_intent)
-    .find((intent) => typeof intent === "object");
-  const error = paymentIntent?.last_payment_error;
+  const payments = invoice.payments?.data ?? [];
+  if (payments.length === 0) {
+    return "no_payment_method";
+  }
+
+  const openIntents = payments.flatMap(({ is_default, status, payment }) =>
+    status === "open" &&
+    typeof payment.payment_intent === "object" &&
+    payment.payment_intent.status !== "succeeded"
+      ? [{ isDefault: is_default, intent: payment.payment_intent }]
+      : [],
+  );
+  const failed = openIntents.filter(({ intent }) => intent.last_payment_error);
+  if (failed.length === 0) {
+    return openIntents.some(({ intent }) => !intent.payment_method)
+      ? "no_payment_method"
+      : "unknown";
+  }
+
+  const attempt =
+    failed.length === 1 ? failed[0] : failed.find(({ isDefault }) => isDefault);
+  const error = attempt?.intent.last_payment_error;
   if (!error) {
-    return paymentIntent?.payment_method ? "other" : "no_payment_method";
+    return "unknown";
   }
 
   return (
