@@ -711,14 +711,7 @@ impl ApplicationView {
         let title = crate::i18n::t_resolved("Recording without a transcript", cx);
         let toast = toasts::Toast::warning(title.text)
             .locale(title.locale)
-            .description(format!(
-                "{} {}",
-                crate::i18n::t(setup.message(), cx),
-                crate::i18n::t(
-                    "The audio is saved, so you can transcribe it after the meeting.",
-                    cx
-                )
-            ))
+            .description(setup.saved_audio_message(cx))
             .sticky();
         if setup == Setup::SignIn {
             self.setup_toast(toast, setup, cx);

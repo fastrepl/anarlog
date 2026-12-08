@@ -2940,14 +2940,7 @@ impl Render for TranscriptView {
                         .into_any_element(),
                         "Recording without a transcript",
                         // Settings can't open while recording, so the fix waits for the note.
-                        format!(
-                            "{} {}",
-                            crate::i18n::t(setup.message(), cx),
-                            crate::i18n::t(
-                                "The audio is saved, so you can transcribe it after the meeting.",
-                                cx
-                            )
-                        ),
+                        setup.saved_audio_message(cx),
                     )
                     .into_any_element(),
                     Screen::Empty {

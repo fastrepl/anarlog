@@ -62,6 +62,15 @@ impl Setup {
         }
     }
 
+    /// A recording without transcription names its fix and says the audio is kept for it.
+    pub fn saved_audio_message(self, cx: &gpui::App) -> String {
+        crate::i18n::tf(
+            "{0} The audio is saved, so you can transcribe it after the meeting.",
+            &[("0", crate::i18n::t(self.message(), cx))],
+            cx,
+        )
+    }
+
     pub fn of(error: &ServiceError) -> Option<Self> {
         let ServiceError::Failed(message) = error else {
             return None;
