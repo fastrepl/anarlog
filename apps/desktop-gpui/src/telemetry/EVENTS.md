@@ -63,7 +63,8 @@ Every failure event (`session_start_failed`, `recording_failed`, `transcription_
 | `app_started` | `app_start_ms` | App launched |
 | `app_opened`, `show_main_window`, `app_exit_requested` | | App lifecycle |
 | `onboarding_step_viewed`, `onboarding_step_completed`, `onboarding_step_skipped` | `step`, `platform` | Onboarding |
-| `onboarding_completed`, `onboarding_login_skipped` | | Onboarding |
+| `onboarding_completed` | | Onboarding |
+| `onboarding_login_skipped` | `choice`: `skip`, or `on_device` when on-device AI (Apple Speech and Apple Intelligence) was picked instead of an account | Account step left signed out |
 | `auth_started` | `entry_point`, `method` | Sign-in begins |
 | `auth_failed` | `entry_point`, `method`, failure properties | Sign-in fails |
 | `user_signed_in` | `download_token` (once, consented website download only) | Sign-in completes |
@@ -133,7 +134,7 @@ Version 2 starts with the release that ships this schema. Compare across it with
 | No `is_internal` | `is_internal` on every event and person |
 | Failure events without a cause (`recording_failed` had no properties) | `failure_stage`, `error_code`, `retryable`, `attempt` (and `sentry_event_id`) on every failure event |
 | `trial_flow_client_error.stage` | `trial_flow_client_error.failure_stage` |
-| `transcription_failed.error_code` always `unknown` for batch provider failures | Real `error_code` |
+| `transcription_failed.error_code` always `unknown`, and no `provider`, for batch provider failures | Real `error_code` and `provider` |
 | Setup failures reported under their pipeline stage | `failure_stage: setup` |
 | `cloud_sync_failed` on every background retry (every 5 s) | Once per failure streak, plus every manual sync failure |
 | `meeting_note_completed`, `welcome_meeting_note_completed`, `participant_assigned`, `contact_created` (speaker picker) missing | Sent again with the 1.x properties |
@@ -142,4 +143,5 @@ Version 2 starts with the release that ships this schema. Compare across it with
 | `os_version` and `plan` only as person properties; no build channel, device class or locale | `build_channel`, `os_version`, `plan`, `cpu_class`, `ram_gb_bucket`, `locale` on every event |
 | No timings | `app_start_ms`, `start_latency_ms`, `transcription_latency_ms`, `first_transcript_latency_ms`, `summary_latency_ms` |
 | `upgrade_clicked.plan`, `trial_checkout_started.plan`: the plan being bought | `target_plan`; `plan` is the account's current plan on every event |
+| `onboarding_login_skipped` without properties | `choice`: `skip` or `on_device` |
 | Unlisted events and properties sent | Dropped by the client |
