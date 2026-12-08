@@ -169,31 +169,43 @@ struct FishAudioSegment {
 #[derive(serde::Deserialize)]
 struct FishAudioSpeakerTurn {
     speaker: String,
+    #[serde(default)]
+    text: String,
     start: f64,
     end: f64,
 }
 
 fn build_batch_response(response: FishAudioResponse) -> BatchResponse {
-    let speaker_at = |segment: &FishAudioSegment| {
-        turn_at(&response.speaker_turns, segment)
-            .and_then(|turn| turn.speaker.strip_prefix("speaker:")?.parse().ok())
-    };
-    let words = response
+    let transcript = strip_speaker_markers(&response.text);
+    let segments: Vec<_> = response
         .segments
         .iter()
-        .filter_map(|segment| {
-            let text = segment.text.trim();
-            (!text.is_empty()).then(|| Word {
-                word: text.to_string(),
-                start: segment.start,
-                end: segment.end,
-                confidence: 1.0,
-                channel: MIXED_CAPTURE_CHANNEL,
-                speaker: speaker_at(segment),
-                punctuated_word: Some(text.to_string()),
-            })
-        })
+        .filter(|segment| !segment.text.trim().is_empty())
         .collect();
+    let words = if !response.speaker_turns.is_empty() {
+        let mut grouped = vec![Vec::new(); response.speaker_turns.len()];
+        for segment in &segments {
+            if let Some(index) = turn_index(&response.speaker_turns, segment) {
+                grouped[index].push(*segment);
+            }
+        }
+        response
+            .speaker_turns
+            .iter()
+            .zip(grouped)
+            .flat_map(|(turn, segments)| {
+                let speaker = turn
+                    .speaker
+                    .strip_prefix("speaker:")
+                    .and_then(|index| index.parse().ok());
+                turn_words(&turn.text, speaker, (turn.start, turn.end), &segments)
+            })
+            .collect()
+    } else if let (Some(first), Some(last)) = (segments.first(), segments.last()) {
+        turn_words(&transcript, None, (first.start, last.end), &segments)
+    } else {
+        Vec::new()
+    };
 
     BatchResponse {
         metadata: serde_json::json!({
@@ -205,7 +217,7 @@ fn build_batch_response(response: FishAudioResponse) -> BatchResponse {
         results: Results {
             channels: vec![Channel {
                 alternatives: vec![Alternatives {
-                    transcript: strip_speaker_markers(&response.text),
+                    transcript,
                     confidence: 1.0,
                     words,
                 }],
@@ -216,15 +228,54 @@ fn build_batch_response(response: FishAudioResponse) -> BatchResponse {
 
 /// Turns are ordered and can share a boundary, so a word belongs to the turn
 /// holding its midpoint rather than the first turn touching its start.
-fn turn_at<'a>(
-    turns: &'a [FishAudioSpeakerTurn],
-    segment: &FishAudioSegment,
-) -> Option<&'a FishAudioSpeakerTurn> {
+fn turn_index(turns: &[FishAudioSpeakerTurn], segment: &FishAudioSegment) -> Option<usize> {
     let midpoint = (segment.start + segment.end) / 2.0;
     turns
         .iter()
-        .find(|turn| midpoint < turn.end)
-        .or(turns.last())
+        .position(|turn| midpoint < turn.end)
+        .or(turns.len().checked_sub(1))
+}
+
+/// Segment text drops punctuation and can normalize numbers (`35` for `3.5`),
+/// so the turn text is what gets displayed. Segment timings are kept when the
+/// turn splits into one token per segment; otherwise, as with CJK segments of
+/// one character, the tokens are spread across the turn's span.
+fn turn_words(
+    text: &str,
+    speaker: Option<usize>,
+    span: (f64, f64),
+    segments: &[&FishAudioSegment],
+) -> Vec<Word> {
+    let word = |raw: &str, display: &str, start: f64, end: f64| Word {
+        word: raw.to_string(),
+        start,
+        end,
+        confidence: 1.0,
+        channel: MIXED_CAPTURE_CHANNEL,
+        speaker,
+        punctuated_word: Some(display.to_string()),
+    };
+    let tokens: Vec<_> = text.split_whitespace().collect();
+    if tokens.len() == segments.len() {
+        return tokens
+            .iter()
+            .zip(segments)
+            .map(|(token, segment)| word(segment.text.trim(), token, segment.start, segment.end))
+            .collect();
+    }
+    let (start, end) = match (segments.first(), segments.last()) {
+        (Some(first), Some(last)) => (first.start, last.end),
+        _ => span,
+    };
+    let step = (end - start) / tokens.len() as f64;
+    tokens
+        .iter()
+        .enumerate()
+        .map(|(index, token)| {
+            let start = start + step * index as f64;
+            word(token, token, start, start + step)
+        })
+        .collect()
 }
 
 /// Pro models mark speaker changes inline as `<|speaker:N|>`.
@@ -353,5 +404,50 @@ mod tests {
             .map(|word| word.speaker)
             .collect();
         assert_eq!(speakers, [Some(0), Some(1)]);
+    }
+
+    #[test]
+    fn keeps_turn_punctuation_and_written_numbers() {
+        let response: FishAudioResponse = serde_json::from_value(serde_json::json!({
+            "text": "<|speaker:0|> It costs 3.5 dollars. <|speaker:1|> 你好。",
+            "segments": [
+                { "text": "It", "start": 0.0, "end": 0.2 },
+                { "text": "costs", "start": 0.2, "end": 0.6 },
+                { "text": "35", "start": 0.6, "end": 1.0 },
+                { "text": "dollars", "start": 1.0, "end": 1.4 },
+                { "text": "你", "start": 2.0, "end": 2.2 },
+                { "text": "好", "start": 2.2, "end": 2.4 }
+            ],
+            "speaker_turns": [
+                { "speaker": "speaker:0", "text": "It costs 3.5 dollars.", "start": 0.0, "end": 1.4 },
+                { "speaker": "speaker:1", "text": "你好。", "start": 2.0, "end": 2.4 }
+            ]
+        }))
+        .unwrap();
+
+        let response = build_batch_response(response);
+
+        let words: Vec<_> = response.results.channels[0].alternatives[0]
+            .words
+            .iter()
+            .map(|word| {
+                (
+                    word.punctuated_word.as_deref().unwrap(),
+                    word.start,
+                    word.end,
+                    word.speaker,
+                )
+            })
+            .collect();
+        assert_eq!(
+            words,
+            [
+                ("It", 0.0, 0.2, Some(0)),
+                ("costs", 0.2, 0.6, Some(0)),
+                ("3.5", 0.6, 1.0, Some(0)),
+                ("dollars.", 1.0, 1.4, Some(0)),
+                ("你好。", 2.0, 2.4, Some(1))
+            ]
+        );
     }
 }
