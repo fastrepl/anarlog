@@ -104,7 +104,7 @@ fn error_code_text(message: &str) -> &'static str {
         return match status {
             401 | 403 => "provider_auth",
             402 => "provider_account",
-            404 => "model_not_found",
+            404 => "not_found",
             408 => "timeout",
             429 => "rate_limited",
             500..=599 => "provider_unavailable",
@@ -238,7 +238,7 @@ mod tests {
                 "empty_output",
             ),
             ("Malformed provider event.", "bad_response"),
-            ("Provider returned HTTP 404.", "model_not_found"),
+            ("Provider returned HTTP 404.", "not_found"),
             (
                 "Provider response exceeded its output limit.",
                 "output_truncated",
