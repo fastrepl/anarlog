@@ -1042,6 +1042,14 @@ fn korean_localization_smoke_updates_settings_ui_menus_and_accesskit_language() 
     assert_eq!(updates_switch.effective_language(), Some("en"));
     assert_eq!(go_home.effective_language(), Some("en"));
 
+    app.open(Route::Settings("account".into()));
+    assert_eq!(
+        app.tree()
+            .find(Role::Button, "Invite friends, Open")
+            .effective_language(),
+        Some("en")
+    );
+
     app.open(Route::Settings("referrals".into()));
     let referrals_tree = app.tree();
     assert_eq!(

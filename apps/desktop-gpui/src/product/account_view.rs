@@ -808,9 +808,14 @@ impl ProductPane {
                     ("referrals", "Invite friends"),
                     ("insights", "Your insights"),
                 ]
-                .map(|(id, title)| {
-                    let title = crate::i18n::t_resolved(title, cx);
-                    let name = format!("{}, {}", title.text, open.text);
+                .map(|(id, msgid)| {
+                    let title = crate::i18n::t_resolved(msgid, cx);
+                    // One language per name: a title translated while "Open" isn't reads as English.
+                    let (name, name_locale) = if title.locale == open.locale {
+                        (format!("{}, {}", title.text, open.text), open.locale)
+                    } else {
+                        (format!("{msgid}, Open"), crate::i18n::SOURCE_LOCALE)
+                    };
                     container(
                         title,
                         None,
@@ -828,6 +833,7 @@ impl ProductPane {
                                     }))),
                                 )
                                 .a11y_button(name)
+                                .a11y_language(name_locale)
                                 .debug_selector(move || format!("account-open-{id}")),
                             )
                             .into_any_element(),
