@@ -51,16 +51,17 @@ pub async fn query(
             );
         }
         Err(error) if !matches!(error, ServiceError::Cancelled) => {
-            let [failure_type, reason] =
-                crate::telemetry::failure_properties(error, "search_error");
+            let [failure_stage, error_code, retryable] =
+                crate::telemetry::failure_properties(error, "query");
             crate::telemetry::track(
                 "search_performed",
                 &[
                     ("outcome", json!("failed")),
                     ("latency_ms", json!(latency_ms)),
                     ("filter_count", json!(filter_count)),
-                    failure_type,
-                    reason,
+                    failure_stage,
+                    error_code,
+                    retryable,
                 ],
             );
             crate::telemetry::capture_operational_error(

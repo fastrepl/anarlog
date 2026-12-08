@@ -469,8 +469,8 @@ impl SyncView {
                     );
                 }
                 Err(error) => {
-                    let [failure_type, reason] =
-                        crate::telemetry::failure_properties_text(&error, "sync_error");
+                    let [failure_stage, error_code, retryable] =
+                        crate::telemetry::failure_properties_text(&error, "preference");
                     crate::telemetry::track(
                         "cloud_sync_failed",
                         &[
@@ -478,9 +478,9 @@ impl SyncView {
                                 "trigger",
                                 serde_json::json!(if enabled { "enable" } else { "disable" }),
                             ),
-                            ("failure_stage", serde_json::json!("preference")),
-                            failure_type,
-                            reason,
+                            failure_stage,
+                            error_code,
+                            retryable,
                         ],
                     );
                     crate::telemetry::capture_operational_error(
@@ -1017,18 +1017,17 @@ impl SyncView {
                                     |this, result, _| match result {
                                         Ok(_) => {}
                                         Err(error) => {
-                                            let [failure_type, reason] =
+                                            let [failure_stage, error_code, retryable] =
                                                 crate::telemetry::failure_properties_text(
-                                                    &error,
-                                                    "sync_error",
+                                                    &error, "sync",
                                                 );
                                             crate::telemetry::track(
                                                 "cloud_sync_failed",
                                                 &[
                                                     ("trigger", serde_json::json!("manual")),
-                                                    ("failure_stage", serde_json::json!("sync")),
-                                                    failure_type,
-                                                    reason,
+                                                    failure_stage,
+                                                    error_code,
+                                                    retryable,
                                                 ],
                                             );
                                             crate::telemetry::capture_operational_error(

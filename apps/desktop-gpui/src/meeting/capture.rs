@@ -4747,27 +4747,21 @@ impl CaptureService {
     }
 }
 
-/// `reason_hint` names the failed step where the call site knows it better than the error does.
+/// `error_code` names the failed step where the call site knows it better than the error does.
 fn report_start_failure(
     stage: &'static str,
-    reason_hint: Option<&'static str>,
+    error_code: Option<&'static str>,
     error: &ServiceError,
     provider: Option<&str>,
 ) {
     if matches!(error, ServiceError::Cancelled | ServiceError::Busy) {
         return;
     }
-    let [failure_type, reason] = match reason_hint {
-        Some(reason) => [
-            ("failure_type", json!("capture_error")),
-            ("reason", json!(reason)),
-        ],
-        None => crate::telemetry::failure_properties(error, "capture_error"),
+    let properties = match error_code {
+        Some(error_code) => crate::telemetry::failure_code_properties(stage, error_code),
+        None => crate::telemetry::failure_properties(error, stage),
     };
-    crate::telemetry::track(
-        "session_start_failed",
-        &[("failure_stage", json!(stage)), failure_type, reason],
-    );
+    crate::telemetry::track("session_start_failed", &properties);
     crate::telemetry::capture_operational_error(
         "session_start",
         Some(stage),
@@ -5895,16 +5889,16 @@ fn emit_capture_finish_events(
             } else {
                 "live"
             };
-            let [failure_type, reason] =
-                crate::telemetry::failure_properties_text(message, "transcription_error");
+            let [failure_stage, error_code, retryable] =
+                crate::telemetry::failure_properties_text(message, stage);
             crate::telemetry::track(
                 "transcription_failed",
                 &[
                     ("mode", json!(mode)),
-                    ("failure_stage", json!(stage)),
                     ("provider", json!(provider)),
-                    failure_type,
-                    reason,
+                    failure_stage,
+                    error_code,
+                    retryable,
                 ],
             );
             crate::telemetry::capture_operational_error(

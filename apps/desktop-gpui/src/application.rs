@@ -1047,21 +1047,11 @@ impl ApplicationView {
                         Phase::Listening => "recording",
                         _ => "finalize",
                     };
-                    let [failure_type, reason] = update.error.as_ref().map_or(
-                        [
-                            ("failure_type", serde_json::json!("capture_error")),
-                            ("reason", serde_json::json!("unknown")),
-                        ],
-                        |error| crate::telemetry::failure_properties(error, "capture_error"),
+                    let properties = update.error.as_ref().map_or(
+                        crate::telemetry::failure_code_properties(stage, "unknown"),
+                        |error| crate::telemetry::failure_properties(error, stage),
                     );
-                    crate::telemetry::track(
-                        "recording_failed",
-                        &[
-                            ("failure_stage", serde_json::json!(stage)),
-                            failure_type,
-                            reason,
-                        ],
-                    );
+                    crate::telemetry::track("recording_failed", &properties);
                     lock::capture_ended(&session, cx);
                 }
             }

@@ -614,16 +614,15 @@ pub async fn transcribe(
             Ok(output) => output,
             Err(error) => {
                 if !matches!(error, ServiceError::Cancelled) {
-                    let [failure_type, reason] =
-                        crate::telemetry::failure_properties(&error, "transcription_error");
+                    let [failure_stage, error_code, retryable] =
+                        crate::telemetry::failure_properties(&error, "provider");
                     crate::telemetry::track(
                         "transcription_failed",
                         &[
                             ("mode", json!("batch")),
-                            ("failure_stage", json!("provider")),
-                            ("error_code", json!("unknown")),
-                            failure_type,
-                            reason,
+                            failure_stage,
+                            error_code,
+                            retryable,
                         ],
                     );
                     crate::telemetry::capture_operational_error(
@@ -649,8 +648,8 @@ pub async fn transcribe(
                 ("mode", json!("batch")),
                 ("failure_stage", json!("persist")),
                 ("provider", json!(provider_for_event)),
-                ("failure_type", json!("transcription_error")),
-                ("reason", json!("empty_transcript")),
+                ("error_code", json!("empty_transcript")),
+                ("retryable", json!(false)),
             ],
         );
         return Err(failure(EMPTY_TRANSCRIPT));
@@ -674,16 +673,16 @@ pub async fn transcribe(
         Ok(saved) => saved,
         Err(error) => {
             if !matches!(error, ServiceError::Cancelled) {
-                let [failure_type, reason] =
-                    crate::telemetry::failure_properties(&error, "transcription_error");
+                let [failure_stage, error_code, retryable] =
+                    crate::telemetry::failure_properties(&error, "persist");
                 crate::telemetry::track(
                     "transcription_failed",
                     &[
                         ("mode", json!("batch")),
-                        ("failure_stage", json!("persist")),
                         ("provider", json!(provider_for_event)),
-                        failure_type,
-                        reason,
+                        failure_stage,
+                        error_code,
+                        retryable,
                     ],
                 );
                 crate::telemetry::capture_operational_error(
@@ -704,8 +703,8 @@ pub async fn transcribe(
                 ("mode", json!("batch")),
                 ("failure_stage", json!("persist")),
                 ("provider", json!(provider_for_event)),
-                ("failure_type", json!("transcription_error")),
-                ("reason", json!("truncated_replacement")),
+                ("error_code", json!("truncated_replacement")),
+                ("retryable", json!(false)),
             ],
         );
         return Err(failure(INCOMPLETE_TRANSCRIPT));

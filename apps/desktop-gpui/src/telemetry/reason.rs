@@ -8,7 +8,7 @@ use crate::meeting::config::{
 use crate::product::local::models::{MODEL_NOT_DOWNLOADED, NEEDS_APPLE_SILICON};
 
 /// Failures that ask the person to finish setting up a provider, by the message that asks.
-const SETUP_REASONS: &[(&str, &str)] = &[
+const SETUP_CODES: &[(&str, &str)] = &[
     (NO_PROVIDER, "no_provider"),
     (SIGNED_OUT_CLOUD, "signed_out_cloud"),
     (PLAN_LAPSED, "plan_lapsed"),
@@ -21,70 +21,79 @@ const SETUP_REASONS: &[(&str, &str)] = &[
     (NEEDS_SAVED_AUDIO, "needs_saved_audio"),
 ];
 
-/// The `failure_type` and `reason` properties of a failure event: `setup_required` with the
-/// unfinished setup step, or `error_type` with an enumerated error reason. Never the error text,
-/// which can hold paths, names or meeting content.
-pub fn failure_properties(
-    error: &ServiceError,
-    error_type: &'static str,
-) -> [(&'static str, Value); 2] {
-    properties(setup_reason(error), error_type, || error_reason(error))
-}
+/// Codes for failures that can succeed when tried again without changing anything.
+const RETRYABLE_CODES: &[&str] = &[
+    "busy",
+    "cancelled",
+    "conflict",
+    "stale",
+    "timeout",
+    "network",
+    "rate_limited",
+    "provider_unavailable",
+    "stream_interrupted",
+    "empty_output",
+    "bad_response",
+    "transcription_pending",
+];
 
-pub fn failure_properties_text(
-    message: &str,
-    error_type: &'static str,
-) -> [(&'static str, Value); 2] {
-    properties(setup_reason_text(message), error_type, || {
-        error_reason_text(message)
-    })
-}
-
-fn properties(
-    setup: Option<&'static str>,
-    error_type: &'static str,
-    reason: impl FnOnce() -> &'static str,
-) -> [(&'static str, Value); 2] {
-    match setup {
-        Some(reason) => [
-            ("failure_type", json!("setup_required")),
-            ("reason", json!(reason)),
-        ],
-        None => [
-            ("failure_type", json!(error_type)),
-            ("reason", json!(reason())),
-        ],
+/// The `failure_stage`, `error_code` and `retryable` properties of a failure event. A failure that
+/// asks the person to finish setup reports `failure_stage` `setup` with the unfinished step;
+/// anything else reports `stage` with an enumerated code. Never the error text, which can hold
+/// paths, names or meeting content.
+pub fn failure_properties(error: &ServiceError, stage: &'static str) -> [(&'static str, Value); 3] {
+    match setup_code(error) {
+        Some(code) => failure_code_properties("setup", code),
+        None => failure_code_properties(stage, error_code(error)),
     }
 }
 
-fn setup_reason(error: &ServiceError) -> Option<&'static str> {
+pub fn failure_properties_text(message: &str, stage: &'static str) -> [(&'static str, Value); 3] {
+    match setup_code_text(message) {
+        Some(code) => failure_code_properties("setup", code),
+        None => failure_code_properties(stage, error_code_text(message)),
+    }
+}
+
+pub fn failure_code_properties(
+    stage: &'static str,
+    error_code: &'static str,
+) -> [(&'static str, Value); 3] {
+    [
+        ("failure_stage", json!(stage)),
+        ("error_code", json!(error_code)),
+        ("retryable", json!(RETRYABLE_CODES.contains(&error_code))),
+    ]
+}
+
+fn setup_code(error: &ServiceError) -> Option<&'static str> {
     match error {
         ServiceError::Failed(message) | ServiceError::Unsupported(message) => {
-            setup_reason_text(message)
+            setup_code_text(message)
         }
         _ => None,
     }
 }
 
-fn setup_reason_text(message: &str) -> Option<&'static str> {
-    SETUP_REASONS
+fn setup_code_text(message: &str) -> Option<&'static str> {
+    SETUP_CODES
         .iter()
         .find(|(text, _)| message.contains(text.trim_end_matches('.')))
-        .map(|(_, reason)| *reason)
+        .map(|(_, code)| *code)
 }
 
-fn error_reason(error: &ServiceError) -> &'static str {
+fn error_code(error: &ServiceError) -> &'static str {
     match error {
         ServiceError::Busy => "busy",
         ServiceError::Closed => "closed",
         ServiceError::Cancelled => "cancelled",
         ServiceError::Conflict => "conflict",
         ServiceError::Unsupported(_) => "unsupported",
-        ServiceError::Failed(message) => error_reason_text(message),
+        ServiceError::Failed(message) => error_code_text(message),
     }
 }
 
-fn error_reason_text(message: &str) -> &'static str {
+fn error_code_text(message: &str) -> &'static str {
     let text = message.to_ascii_lowercase();
     if anlg_user_error::is_user_error_text(&text) {
         return "provider_account";
@@ -102,7 +111,7 @@ fn error_reason_text(message: &str) -> &'static str {
     MARKERS
         .iter()
         .find(|(_, markers)| markers.iter().any(|marker| text.contains(marker)))
-        .map_or("other", |(reason, _)| reason)
+        .map_or("other", |(code, _)| code)
 }
 
 const MARKERS: &[(&str, &[&str])] = &[
@@ -232,40 +241,46 @@ mod tests {
             ("Permission denied (os error 13)", "permission_denied"),
             ("/Users/someone/meeting notes.txt is weird", "other"),
         ];
-        for (message, reason) in cases {
-            assert_eq!(error_reason_text(message), reason, "{message}");
+        for (message, code) in cases {
+            assert_eq!(error_code_text(message), code, "{message}");
         }
-        assert_eq!(error_reason(&ServiceError::Conflict), "conflict");
+        assert_eq!(error_code(&ServiceError::Conflict), "conflict");
         assert_eq!(
             failure_properties(
                 &ServiceError::Failed("Sign in to use Anarlog AI".into()),
-                "summary_error"
+                "generation"
             )[1],
-            ("reason", json!("signed_out_cloud"))
+            ("error_code", json!("signed_out_cloud"))
         );
         assert_eq!(
-            failure_properties(&ServiceError::Failed(PLAN_LAPSED.into()), "capture_error"),
+            failure_properties(&ServiceError::Failed(PLAN_LAPSED.into()), "capture_start"),
             [
-                ("failure_type", json!("setup_required")),
-                ("reason", json!("plan_lapsed")),
+                ("failure_stage", json!("setup")),
+                ("error_code", json!("plan_lapsed")),
+                ("retryable", json!(false)),
             ]
         );
         assert_eq!(
             failure_properties_text(
                 &format!("Post-stop transcript repair failed: {MODEL_NOT_DOWNLOADED}"),
-                "transcription_error"
+                "repair"
             )[1],
-            ("reason", json!("model_not_downloaded"))
+            ("error_code", json!("model_not_downloaded"))
         );
         assert_eq!(
-            failure_properties(&ServiceError::Busy, "summary_error"),
+            failure_properties(&ServiceError::Busy, "generation"),
             [
-                ("failure_type", json!("summary_error")),
-                ("reason", json!("busy")),
+                ("failure_stage", json!("generation")),
+                ("error_code", json!("busy")),
+                ("retryable", json!(true)),
             ]
         );
         assert_eq!(
-            error_reason(&ServiceError::Unsupported("x".into())),
+            failure_properties_text("Provider returned HTTP 401.", "provider")[2],
+            ("retryable", json!(false))
+        );
+        assert_eq!(
+            error_code(&ServiceError::Unsupported("x".into())),
             "unsupported"
         );
     }
