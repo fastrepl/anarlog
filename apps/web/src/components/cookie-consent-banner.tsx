@@ -106,7 +106,7 @@ function buildConfig(
               {
                 title: "Analytics",
                 description:
-                  "PostHog, Google Analytics, Microsoft Clarity, and Honeycomb: page views, clicks, masked session replays, and performance traces that help us improve the site.",
+                  "PostHog, Google Analytics, Microsoft Clarity, Honeycomb, and Sentry: page views, clicks, masked session replays, performance traces, and error reports that help us improve the site.",
                 linkedCategory: "analytics",
               },
               {
