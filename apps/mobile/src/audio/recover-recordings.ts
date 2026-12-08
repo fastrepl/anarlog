@@ -7,6 +7,7 @@ import {
   wavHeader,
   type RecoverableWav,
 } from "@/audio/pcm-wav";
+import { ACCOUNT_SCOPE_CTE, visibleToAccount } from "@/data/account-scope";
 import { catalogSessionAudio, clearPendingCapture } from "@/data/audio-catalog";
 import { retireAllSupersededSessionAudio } from "@/data/session-audio-retirement";
 import { transcribeSession } from "@/data/transcribe";
@@ -19,6 +20,7 @@ import { clearStaleMeetingRecordingActivities } from "@/live-activity/meeting-re
 const COPY_CHUNK_BYTES = 64 * 1024;
 
 const RECOVERY_CANDIDATES_SQL = `
+WITH ${ACCOUNT_SCOPE_CTE}
 SELECT session.id, json_extract(pending.value_json, '$.filename') AS pending_filename,
   json_extract(pending.value_json, '$.previousSizeBytes') AS previous_size_bytes,
   json_extract(pending.value_json, '$.previousDurationMs') AS previous_duration_ms,
@@ -30,17 +32,7 @@ SELECT session.id, json_extract(pending.value_json, '$.filename') AS pending_fil
 FROM sessions AS session
 LEFT JOIN app_settings AS pending ON pending.id = 'mobile_capture_pending:' || session.id
 WHERE session.deleted_at IS NULL
-  AND (
-    ? IS NULL
-    OR session.owner_user_id = ?
-    OR session.owner_user_id = (
-      SELECT json_extract(value_json, '$.workspace_id')
-      FROM app_settings
-      WHERE id = 'cloudsync_workspace_binding'
-    )
-    OR session.owner_user_id IS NULL
-    OR session.owner_user_id = '00000000-0000-0000-0000-000000000000'
-  )
+  AND ${visibleToAccount("session")}
   AND (pending.id IS NOT NULL OR NOT EXISTS (
     SELECT 1
     FROM session_attachments AS attachment
@@ -184,7 +176,7 @@ export async function recoverInterruptedRecordings(
     continuation_transcript_id: string | null;
     local_only: number | boolean | null;
     skip_auto_summary: number | boolean | null;
-  }>(RECOVERY_CANDIDATES_SQL, [accountUserId, accountUserId]);
+  }>(RECOVERY_CANDIDATES_SQL, [accountUserId]);
   let recoveredCount = 0;
   const autoTranscribeSessionIds: string[] = [];
 

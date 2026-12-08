@@ -7,6 +7,8 @@ import { retainSessionAudioReader } from "@/audio/audio-file-readers";
 import { isMobileSessionCaptureActive } from "@/audio/capture-lifecycle";
 import { recoverableWav, WAV_HEADER_BYTES, wavHeader } from "@/audio/pcm-wav";
 import { ProRequiredError } from "@/auth/billing";
+import { supabase } from "@/auth/client";
+import { ACCOUNT_SCOPE_CTE, visibleToAccount } from "@/data/account-scope";
 import { execute, executeTransaction } from "@/db";
 import { captureAnalytics } from "@/lib/analytics";
 import { env } from "@/lib/env";
@@ -182,8 +184,10 @@ LIMIT 1
 `;
 
 const PENDING_TRANSCRIPTION_RETRY_SQL = `
+WITH ${ACCOUNT_SCOPE_CTE}
 SELECT attachment.session_id
 FROM session_attachments AS attachment
+JOIN sessions AS session ON session.id = attachment.session_id
 JOIN attachment_local_state AS local_state
   ON local_state.attachment_id = attachment.id
  AND local_state.availability = 'present'
@@ -191,6 +195,7 @@ LEFT JOIN app_settings AS continuation
   ON continuation.id = '${PENDING_TRANSCRIPTION_CONTINUATION_PREFIX}' || attachment.session_id
 WHERE attachment.source_type = 'session_audio'
   AND attachment.deleted_at IS NULL
+  AND ${visibleToAccount("session")}
   AND attachment.size_bytes > 0
   AND (
     attachment.size_bytes <= ?
@@ -1125,9 +1130,12 @@ async function retryPendingPass(): Promise<void> {
       languageBlocked.length > 0 &&
       (await resolveProvider("stt").catch(() => null))?.provider ===
         ON_DEVICE_TRANSCRIPTION_PROVIDER;
+    const auth = await supabase?.auth.getSession();
+    if (auth?.error) throw auth.error;
     const rows = await execute<{ session_id: string }>(
       PENDING_TRANSCRIPTION_RETRY_SQL,
       [
+        auth?.data.session?.user.id ?? null,
         MAX_TRANSCRIPTION_AUDIO_BYTES,
         MAX_TRANSCRIPTION_AUDIO_BYTES,
         JSON.stringify([
