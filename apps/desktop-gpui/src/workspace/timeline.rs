@@ -60,7 +60,8 @@ const EVENT_QUERY: &str = concat!(
     super::calendar::note_by_identity!(),
     ")
     AND CASE WHEN e.is_all_day = 1
-        THEN date(substr(COALESCE(NULLIF(e.ended_at,''), e.started_at),1,19),'-1 second') >= ?1
+        THEN max(COALESCE(date(substr(e.ended_at,1,19),'-1 second'),''),
+            date(substr(e.started_at,1,10))) >= ?1
         ELSE julianday(COALESCE(NULLIF(e.ended_at,''), e.started_at)) > julianday('now') END
     AND julianday(e.started_at) < julianday('now','+5 days')
     ORDER BY e.started_at, e.id LIMIT 200) e ON 1
@@ -1289,6 +1290,17 @@ mod tests {
             ],
         );
         assert_eq!(titles, ["Meeting"]);
+    }
+
+    /// The event query read an all-day event without an end as over the day before it started,
+    /// while Upcoming shows it through its start day.
+    #[test]
+    fn an_all_day_event_without_an_end_stays_through_its_start_day() {
+        let titles = events_after(&[
+            "INSERT INTO events (id, title, is_all_day, started_at, ended_at)
+             VALUES ('open', 'Open', 1, date('now'), '')",
+        ]);
+        assert_eq!(titles, ["Open"]);
     }
 
     #[test]
