@@ -457,8 +457,8 @@ impl ApplicationView {
         match crate::platform::windows::hide_main(window, cx) {
             Ok(()) => {
                 self.main_window_active = false;
-                self.sync_floating_bar(cx);
                 super::lock::main_hidden(cx);
+                self.sync_floating_bar(cx);
             }
             Err(ServiceError::Unsupported(_)) => self.request_quit(cx),
             Err(error) => self.status(&error.to_string(), cx),
@@ -581,8 +581,8 @@ impl ApplicationView {
                 match crate::platform::windows::hide_main(window, cx) {
                     Ok(()) => {
                         self.main_window_active = false;
-                        self.sync_floating_bar(cx);
                         super::lock::main_hidden(cx);
+                        self.sync_floating_bar(cx);
                     }
                     Err(error) => self.status(&error.to_string(), cx),
                 }

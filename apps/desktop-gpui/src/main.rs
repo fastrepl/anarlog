@@ -176,11 +176,25 @@ fn main() -> anyhow::Result<()> {
         match result {
             Ok(main) => {
                 let mut dock = desktop_gpui::platform::dock::DockIndicator::default();
+                // The tray also follows the app lock at once instead of on the next tick.
+                let (lock_changed, mut lock_changes) = futures::channel::mpsc::unbounded();
+                cx.observe_global::<desktop_gpui::application::lock::AppLock>(move |_| {
+                    let _ = lock_changed.unbounded_send(());
+                })
+                .detach();
                 cx.spawn(async move |cx| {
                     loop {
-                        cx.background_executor()
-                            .timer(std::time::Duration::from_millis(100))
-                            .await;
+                        let tick = cx
+                            .background_executor()
+                            .timer(std::time::Duration::from_millis(100));
+                        let woken = futures::future::select(
+                            tick,
+                            futures::StreamExt::next(&mut lock_changes),
+                        )
+                        .await;
+                        if let futures::future::Either::Right((None, tick)) = woken {
+                            tick.await;
+                        }
                         let done = cx.update(|cx| {
                             let Ok((tray, update, phase)) = main.update(cx, |view, _, cx| {
                                 view.native_tick(cx);

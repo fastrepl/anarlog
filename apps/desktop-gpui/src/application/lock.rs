@@ -651,6 +651,12 @@ pub fn is_gated(cx: &App) -> bool {
     })
 }
 
+/// The lock is on here, whether gated now or unlocked for this session. Content that can outlive
+/// the session, such as a posted notification, stays generic while this holds.
+pub fn enforced(cx: &App) -> bool {
+    is_gated(cx) || read(cx, |lock| lock.should_lock())
+}
+
 /// Replaces the main window's content while locked, or while the setting is still unknown.
 pub fn gate(window: &Window, cx: &App) -> Option<Div> {
     let lock = cx.try_global::<AppLock>()?;

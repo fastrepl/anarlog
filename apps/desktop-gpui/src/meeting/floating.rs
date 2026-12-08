@@ -270,6 +270,12 @@ pub fn shows_expand(live: &LiveMeeting) -> bool {
     live.capture == CaptureMode::Live || live.paused.is_some()
 }
 
+/// Whether the transcript drawer can show now. A locked app keeps the bar's controls but not the
+/// transcript, and unlocking restores the drawer as it was.
+pub fn transcript_allowed(live: &LiveMeeting, cx: &gpui::App) -> bool {
+    shows_expand(live) && !crate::application::lock::is_gated(cx)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Bubble {
     pub id: String,
@@ -788,9 +794,7 @@ impl Render for FloatingBar {
         };
         let dark = theme(window).background.l < 0.5;
         let palette = palette(dark);
-        // A locked app keeps the bar's controls but not the live transcript; unlocking restores
-        // the drawer as it was.
-        let shows_expand = shows_expand(&live) && !crate::application::lock::is_gated(cx);
+        let shows_expand = transcript_allowed(&live, cx);
         let expanded = self.expanded && shows_expand;
         let container = container_size(expanded, shows_expand);
         // The bar owns its window's size: compact, or tall enough for the live transcript.

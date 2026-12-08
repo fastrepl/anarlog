@@ -726,10 +726,10 @@ impl MeetingAutomation {
     }
 }
 
-/// Called when a summary finishes saving, from wherever it was generated. A locked app leaves the
-/// note's title out of the notification.
+/// Called when a summary finishes saving, from wherever it was generated. With the app lock on,
+/// the notification leaves out the note's title, since it can stay on screen after a relock.
 pub fn summary_ready(session: &SessionId, title: &str, cx: &mut App) {
-    let title = if crate::application::lock::is_gated(cx) {
+    let title = if crate::application::lock::enforced(cx) {
         ""
     } else {
         title
@@ -1066,7 +1066,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_locked_app_leaves_the_note_title_out_of_the_summary_notification(
+    fn the_app_lock_keeps_the_note_title_out_of_the_summary_notification(
         cx: &mut gpui::TestAppContext,
     ) {
         use futures::executor::block_on;
@@ -1099,10 +1099,14 @@ mod tests {
 
         assert!(ready(cx).contains("Board offsite"));
 
-        cx.update(|_, cx| {
-            crate::application::lock::lock_for_test(cx);
-        });
+        let approve = cx.update(|_, cx| crate::application::lock::lock_for_test(cx));
         cx.run_until_parked();
+        assert!(!ready(cx).contains("Board offsite"));
+
+        approve.store(true, std::sync::atomic::Ordering::SeqCst);
+        cx.update(|_, cx| crate::application::lock::unlock_app(cx).detach());
+        cx.run_until_parked();
+        assert!(cx.read(|cx| !crate::application::lock::is_gated(cx)));
         assert!(!ready(cx).contains("Board offsite"));
 
         block_on(runtime.shutdown()).unwrap();
