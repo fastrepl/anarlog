@@ -278,7 +278,8 @@ SET
       '$.transcript_status',
       'complete'
     ),
-    '$.skip_auto_transcription'
+    '$.skip_auto_transcription',
+    '$.untranscribed_audio'
   ),
   updated_at = ?
 WHERE id = ? AND session_id = ? AND source_type = 'session_audio'
