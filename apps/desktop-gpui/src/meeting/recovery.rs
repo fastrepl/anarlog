@@ -139,8 +139,9 @@ pub(super) struct CaptureTarget {
     /// approximate legacy timestamp heuristics must never assign unrelated chunks to it.
     pub(super) exact_chunk_stamp: bool,
     pub(super) allow_legacy_pre_start: bool,
-    /// True when this attempt recorded without transcription, so its audio needs no provider.
-    pub(super) audio_only: bool,
+    /// Where this attempt's audio starts in the archive when it recorded without transcription,
+    /// so its audio needs no provider.
+    pub(super) audio_only: Option<u64>,
 }
 
 impl CaptureTarget {
@@ -186,8 +187,9 @@ pub(super) fn target_marker(target: &CaptureTarget) -> serde_json::Value {
     if target.exact_chunk_stamp {
         marker["exactChunkStamp"] = json!(true);
     }
-    if target.audio_only {
+    if let Some(offset) = target.audio_only {
         marker["audioOnly"] = json!(true);
+        marker["audioOffsetMs"] = json!(offset);
     }
     marker
 }
@@ -217,10 +219,11 @@ fn marker_timestamp(value: &serde_json::Value) -> Option<i64> {
 pub(super) fn parse_target(value: &serde_json::Value) -> Option<CaptureTarget> {
     let raw_transcript = value["transcriptId"].as_str().filter(|id| !id.is_empty())?;
     let started = marker_timestamp(&value["startedAt"])?;
-    // Older markers have no audioOnly; a present non-boolean can't say whether to transcribe.
+    // Older markers have no audioOnly; a present non-boolean can't say whether to transcribe,
+    // and audio-only chunks are released only against where the archive holds them.
     let audio_only = match value.get("audioOnly") {
-        Some(value) => value.as_bool()?,
-        None => false,
+        Some(audio_only) if audio_only.as_bool()? => Some(value["audioOffsetMs"].as_u64()?),
+        Some(_) | None => None,
     };
     Some(CaptureTarget {
         transcript: raw_transcript.to_owned().into(),
@@ -881,6 +884,7 @@ async fn recover_marker_row(
         // Audio recorded without transcription needs no provider: its chunks go once the archive
         // holding them is cataloged.
         let mut audio_only_chunks = Vec::new();
+        let mut first_chunk_ms = BTreeMap::new();
         let mut deferred_error: Option<ServiceError> = None;
         let mut cursor: Option<(u64, u64)> = None;
         loop {
@@ -901,8 +905,16 @@ async fn recover_marker_row(
                     Some(target) if deleted_targets.contains(&target.transcript) => {
                         release(&directory, chunk.id).await?;
                     }
-                    Some(target) if target.audio_only && target.retained => {
-                        audio_only_chunks.push(chunk.id);
+                    Some(CaptureTarget {
+                        audio_only: Some(offset),
+                        retained: true,
+                        ..
+                    }) => {
+                        let first = first_chunk_ms
+                            .entry(chunk.capture_started_at)
+                            .or_insert(chunk.start_ms);
+                        *first = (*first).min(chunk.start_ms);
+                        audio_only_chunks.push((*offset, chunk));
                     }
                     Some(target) if target.transcript == primary.transcript => {
                         if !prepared.contains(&target.transcript) {
@@ -1063,8 +1075,21 @@ async fn recover_marker_row(
                     // Until its archive is cataloged, the chunks are this audio's only copy.
                     match cataloged {
                         Ok(true) => {
-                            for chunk in std::mem::take(&mut audio_only_chunks) {
-                                release(&directory, chunk).await?;
+                            let archived_ms = archived_ms(&directory).await?;
+                            // Startup turns an unfinished part into a chunk that can run past
+                            // what the archive saved; that chunk stays until the archive has it.
+                            for (offset, chunk) in std::mem::take(&mut audio_only_chunks) {
+                                let first_ms = first_chunk_ms
+                                    .get(&chunk.capture_started_at)
+                                    .copied()
+                                    .unwrap_or(chunk.start_ms);
+                                let archive_end = offset
+                                    .saturating_add(chunk.end_ms.saturating_sub(first_ms));
+                                if archived_ms.is_some_and(|archived| archive_end <= archived) {
+                                    release(&directory, chunk.id).await?;
+                                } else {
+                                    audio_only_chunks.push((offset, chunk));
+                                }
                             }
                         }
                         Ok(false) if audio_only_chunks.is_empty() => {}
@@ -1146,6 +1171,20 @@ async fn recover_marker_row(
         retained,
         result,
     }))
+}
+
+/// How much audio the session's archive holds, or None when it can't be read.
+async fn archived_ms(directory: &Path) -> Result<Option<u64>> {
+    let directory = directory.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        anlg_fs_sync_core::audio::path(&directory).and_then(|path| {
+            super::playback::decode_waveform(&path)
+                .ok()
+                .map(|(_, duration)| duration.as_millis() as u64)
+        })
+    })
+    .await
+    .map_err(failure)
 }
 
 /// Catalogs a session's retained archive, flagged when it holds audio recorded without
@@ -1320,7 +1359,7 @@ fn recovery_marker(
         "transcriptId": target.transcript.as_ref(),
         "startedAt": target.started,
         "createdAt": target.created_at.as_deref().unwrap_or_default(),
-        "audioOffsetMs": 0,
+        "audioOffsetMs": target.audio_only.unwrap_or(0),
         "preserveExistingTranscript": true,
         "ownerUserId": target.owner_user_id.as_str(),
         "memo": target.memo.as_str(),
@@ -1333,7 +1372,7 @@ fn recovery_marker(
     if untranscribed {
         marker["untranscribedAudio"] = json!(true);
     }
-    if target.audio_only {
+    if target.audio_only.is_some() {
         marker["audioOnly"] = json!(true);
     }
     if target.exact_chunk_stamp {

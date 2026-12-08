@@ -2718,7 +2718,19 @@ mod callback_tests {
         let storage: Arc<dyn StorageRuntime> = Arc::new(DirStorage(dir.path().to_path_buf()));
         let audio_dir = session_directory(&storage.vault_base().unwrap(), &session).unwrap();
         std::fs::create_dir_all(&audio_dir).unwrap();
-        std::fs::write(audio_dir.join("audio.wav"), b"RIFF-audio-only-recording").unwrap();
+        let archive = |ms: u32| {
+            let spec = hound::WavSpec {
+                channels: 2,
+                sample_rate: 16_000,
+                bits_per_sample: 16,
+                sample_format: hound::SampleFormat::Int,
+            };
+            let mut writer = hound::WavWriter::create(audio_dir.join("audio.wav"), spec).unwrap();
+            for _ in 0..ms * 16 * 2 {
+                writer.write_sample(0_i16).unwrap();
+            }
+            writer.finalize().unwrap();
+        };
         let config = CaptureConfig {
             params: SessionParams {
                 session_id: session.0.to_string(),
@@ -2758,16 +2770,28 @@ mod callback_tests {
         std::fs::create_dir_all(chunk.parent().unwrap()).unwrap();
         std::fs::write(&chunk, b"chunk").unwrap();
 
-        let resolver: RecoveryResolver =
-            Arc::new(|_, _| Box::pin(async { Err(failure("transcription isn't set up")) }));
-        let reports = super::super::recovery::recover_startup(
-            &runtime,
-            storage.vault_base().unwrap(),
-            Activities::default(),
-            resolver,
-        )
-        .await
-        .unwrap();
+        let recover = async || {
+            let resolver: RecoveryResolver =
+                Arc::new(|_, _| Box::pin(async { Err(failure("transcription isn't set up")) }));
+            super::super::recovery::recover_startup(
+                &runtime,
+                storage.vault_base().unwrap(),
+                Activities::default(),
+                resolver,
+            )
+            .await
+            .unwrap()
+        };
+
+        // The chunk runs past what the archive saved, so it's the only copy of that audio.
+        archive(500);
+        let reports = recover().await;
+        assert!(reports.iter().any(|report| report.result.is_err()));
+        assert!(chunk.exists());
+        assert_eq!(count_prepared_rows(&runtime, session.0.as_ref()).await.0, 1);
+
+        archive(1_000);
+        let reports = recover().await;
         assert!(reports.iter().all(|report| report.result.is_ok()));
         assert!(!chunk.exists());
         assert_eq!(count_prepared_rows(&runtime, session.0.as_ref()).await.0, 0);
@@ -4576,7 +4600,7 @@ mod callback_tests {
             retained: false,
             exact_chunk_stamp: true,
             allow_legacy_pre_start: false,
-            audio_only: false,
+            audio_only: None,
         };
         let (repair, primary, earlier) = {
             let mut guard = state.lock().unwrap();
@@ -6389,7 +6413,7 @@ async fn start(
                         retained: config.retention != Retention::Never,
                         exact_chunk_stamp: true,
                         allow_legacy_pre_start: false,
-                        audio_only: false,
+                        audio_only: None,
                     };
                     tokio::spawn(async move {
                         let capturing = inherited_state
@@ -7408,7 +7432,7 @@ async fn inherited_chunks_remain(repair: &RepairContext, transcript: &Arc<str>) 
         retained: true,
         exact_chunk_stamp: true,
         allow_legacy_pre_start: false,
-        audio_only: false,
+        audio_only: None,
     };
     has_inherited_recovery_audio(
         &repair.directory,
@@ -7494,7 +7518,7 @@ async fn repair_current_once(
             retained: true,
             exact_chunk_stamp: true,
             allow_legacy_pre_start: false,
-            audio_only: false,
+            audio_only: None,
         };
         let mut cursor: Option<(u64, u64)> = None;
         loop {
@@ -7723,7 +7747,7 @@ async fn release_chunks(shared: &Arc<Mutex<State>>, settled: bool) -> Result<()>
         retained: true,
         exact_chunk_stamp: true,
         allow_legacy_pre_start: false,
-        audio_only: false,
+        audio_only: None,
     };
     release_attempt_chunks(
         &repair.directory,

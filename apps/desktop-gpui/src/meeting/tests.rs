@@ -889,7 +889,7 @@ async fn retrying_capture_prepare_replaces_the_lifecycle_marker() {
         retained: true,
         exact_chunk_stamp: true,
         allow_legacy_pre_start: false,
-        audio_only: false,
+        audio_only: None,
     };
     let inherited = marker["inheritedCaptures"]
         .as_array()
@@ -999,7 +999,7 @@ async fn retrying_after_a_backward_clock_keeps_the_earlier_pending_target() {
         retained: true,
         exact_chunk_stamp: true,
         allow_legacy_pre_start: false,
-        audio_only: false,
+        audio_only: None,
     };
     let targets = marker["inheritedCaptures"]
         .as_array()
@@ -1231,7 +1231,7 @@ async fn backdated_retry_keeps_earlier_chunk_with_distinct_recorder_timestamp() 
         retained: true,
         exact_chunk_stamp: true,
         allow_legacy_pre_start: false,
-        audio_only: false,
+        audio_only: None,
     };
     let inherited = vec![super::recovery::CaptureTarget {
         transcript: a.into(),
@@ -1244,7 +1244,7 @@ async fn backdated_retry_keeps_earlier_chunk_with_distinct_recorder_timestamp() 
         retained: true,
         exact_chunk_stamp: false,
         allow_legacy_pre_start: true,
-        audio_only: false,
+        audio_only: None,
     }];
     // The earlier chunk must resolve to the inherited attempt, not the backdated retry.
     super::capture::release_attempt_chunks(&directory, &primary, &inherited, i64::MAX, true)
@@ -1284,7 +1284,7 @@ async fn release_attempt_chunks_releases_current_past_a_full_page_of_inherited()
         retained: true,
         exact_chunk_stamp: true,
         allow_legacy_pre_start: false,
-        audio_only: false,
+        audio_only: None,
     };
     let inherited = vec![super::recovery::CaptureTarget {
         transcript: uuid::Uuid::new_v4().to_string().into(),
@@ -1297,7 +1297,7 @@ async fn release_attempt_chunks_releases_current_past_a_full_page_of_inherited()
         retained: true,
         exact_chunk_stamp: false,
         allow_legacy_pre_start: true,
-        audio_only: false,
+        audio_only: None,
     }];
     super::capture::release_attempt_chunks(&directory, &primary, &inherited, i64::MAX, true)
         .await
@@ -1761,7 +1761,7 @@ async fn same_millisecond_retry_assigns_distinct_chunk_stamp_and_preserves_earli
         retained: true,
         exact_chunk_stamp: true,
         allow_legacy_pre_start: false,
-        audio_only: false,
+        audio_only: None,
     };
     super::capture::release_attempt_chunks(
         &directory,
@@ -4447,7 +4447,7 @@ async fn recovery_transcribes_a_configured_attempt_after_an_audio_only_one() {
     let chunks = directory.join("audio-recovery");
     std::fs::create_dir_all(&chunks).unwrap();
     silent_chunk(&directory.join("audio.wav"));
-    silent_chunk(&chunks.join("500-0-1000-0.mp3"));
+    silent_chunk(&chunks.join("500-0-100-0.mp3"));
     silent_chunk(&chunks.join("1000-0-1000-0.mp3"));
     // An audio-only attempt is still pending when a configured attempt is interrupted.
     let marker = json!({
@@ -4456,7 +4456,7 @@ async fn recovery_transcribes_a_configured_attempt_after_an_audio_only_one() {
         "untranscribedAudio": true,
         "inheritedCaptures": [{
             "transcriptId": "audio-only-earlier", "startedAt": 500, "retainAudio": true,
-            "exactChunkStamp": true, "audioOnly": true,
+            "exactChunkStamp": true, "audioOnly": true, "audioOffsetMs": 0,
         }],
     });
     fixture
@@ -8450,7 +8450,7 @@ fn resolve_chunk_target_prefers_started_capture_before_tolerance() {
         retained: true,
         exact_chunk_stamp: true,
         allow_legacy_pre_start: false,
-        audio_only: false,
+        audio_only: None,
     };
     let inherited = vec![
         super::recovery::CaptureTarget {
@@ -8464,7 +8464,7 @@ fn resolve_chunk_target_prefers_started_capture_before_tolerance() {
             retained: true,
             exact_chunk_stamp: false,
             allow_legacy_pre_start: true,
-            audio_only: false,
+            audio_only: None,
         },
         super::recovery::CaptureTarget {
             transcript: "newer".into(),
@@ -8477,7 +8477,7 @@ fn resolve_chunk_target_prefers_started_capture_before_tolerance() {
             retained: true,
             exact_chunk_stamp: false,
             allow_legacy_pre_start: true,
-            audio_only: false,
+            audio_only: None,
         },
     ];
     let target = super::recovery::resolve_chunk_target(&chunk, &primary, &inherited).unwrap();
@@ -8504,7 +8504,7 @@ fn resolve_chunk_target_prefers_started_capture_before_tolerance() {
         retained: true,
         exact_chunk_stamp: true,
         allow_legacy_pre_start: false,
-        audio_only: false,
+        audio_only: None,
     };
     let target =
         super::recovery::resolve_chunk_target(&legacy_pre_start, &backdated_retry, &inherited[..1])
@@ -8532,7 +8532,7 @@ fn resolve_chunk_target_prefers_started_capture_before_tolerance() {
         retained: true,
         exact_chunk_stamp: false,
         allow_legacy_pre_start: false,
-        audio_only: false,
+        audio_only: None,
     };
     let target =
         super::recovery::resolve_chunk_target(&legacy_post_start, &legacy_primary, &[]).unwrap();
