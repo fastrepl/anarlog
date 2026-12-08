@@ -12,6 +12,7 @@ uv run --with pillow python3 "$SK"/scripts/sheet.py shots 3               # shot
 uv run --with pillow python3 "$SK"/scripts/sheet.py shots 2 920,72,1800,1024  # same, cropped to the demo at full size
 node "$SK"/scripts/render.mjs film.html frames frames 30                 # every frame (run in the background)
 bash "$SK"/scripts/mux.sh frames film-voice.mp4 narration-1.mp3 2.2       # voice only, take untouched
+# only once the theme exists (music.md):
 python3 "$SK"/scripts/music.py bed music 2.2 <endAt> music.wav            # prints film_end
 MUSIC=music.wav bash "$SK"/scripts/mux.sh frames film.mp4 narration-1.mp3 2.2
 ```
@@ -24,7 +25,7 @@ python3 "$SK"/scripts/vertical-page.py film.html film-vertical.html --srt film.s
 node "$SK"/scripts/render.mjs film-vertical.html shots shots-vertical <times>
 uv run --with pillow python3 "$SK"/scripts/sheet.py shots-vertical 8
 node "$SK"/scripts/render.mjs film-vertical.html frames frames-vertical
-MUSIC=music.wav bash "$SK"/scripts/mux.sh frames-vertical film-vertical.mp4 narration-1.mp3 2.2
+bash "$SK"/scripts/mux.sh frames-vertical film-vertical.mp4 narration-1.mp3 2.2   # voice only; prefix MUSIC=music.wav once the theme exists
 ```
 
 Before a take exists, smoke-test the vertical pipeline with a hand-written `stub.srt` (one short cue per phrase on the identity timeline); never spend credits to test layout.
