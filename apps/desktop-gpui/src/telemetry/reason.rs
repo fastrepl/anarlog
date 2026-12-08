@@ -3,18 +3,23 @@ use serde_json::{Value, json};
 
 use crate::meeting::config::{
     MISSING_API_KEY, MISSING_BASE_URL, NEEDS_SAVED_AUDIO, NO_LOCAL_MODEL_FILE, NO_PROVIDER,
-    NVIDIA_ONE_LANGUAGE, PLAN_LAPSED, SIGNED_OUT_CLOUD,
+    NVIDIA_ONE_LANGUAGE, PLAN_LAPSED, SIGNED_OUT_CLOUD, Setup,
 };
 use crate::product::local::models::{MODEL_NOT_DOWNLOADED, NEEDS_APPLE_SILICON};
 
 /// Failures that ask the person to finish setting up a provider, by the message that asks.
 const SETUP_CODES: &[(&str, &str)] = &[
     (NO_PROVIDER, "no_provider"),
+    (Setup::Provider.message(), "no_provider"),
     (SIGNED_OUT_CLOUD, "signed_out_cloud"),
+    (Setup::SignIn.message(), "signed_out_cloud"),
     (PLAN_LAPSED, "plan_lapsed"),
+    (Setup::Plan.message(), "plan_lapsed"),
     (MISSING_API_KEY, "missing_api_key"),
+    (Setup::ApiKey.message(), "missing_api_key"),
     (NO_LOCAL_MODEL_FILE, "model_not_downloaded"),
     (MODEL_NOT_DOWNLOADED, "model_not_downloaded"),
+    (Setup::Model.message(), "model_not_downloaded"),
     (NEEDS_APPLE_SILICON, "model_unavailable"),
     (MISSING_BASE_URL, "missing_base_url"),
     (NVIDIA_ONE_LANGUAGE, "unsupported_language"),
@@ -323,6 +328,13 @@ mod tests {
                 ("error_code", json!("plan_lapsed")),
                 ("retryable", json!(false)),
                 ("attempt", json!(1)),
+            ]
+        );
+        assert_eq!(
+            failure_properties(&Setup::Plan.into(), "capture_start")[..2],
+            [
+                ("failure_stage", json!("setup")),
+                ("error_code", json!("plan_lapsed")),
             ]
         );
         assert_eq!(

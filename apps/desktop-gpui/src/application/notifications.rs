@@ -7,17 +7,20 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use desktop_runtime::ServiceError;
 use gpui::{Context, SharedString, Window};
 use serde_json::{Value, json};
 
 use super::{ApplicationView, toasts};
 use crate::{
     contracts::ProductRoute,
+    meeting::config::Setup,
     platform::tray::UpdateMenu,
     product::settings::{self, Snapshot},
 };
 
 const DISMISSALS_KEY: &str = "gpui_toast_dismissals";
+const CAPTURE_SETUP_TOAST: &str = "capture-setup";
 const DAY_MS: i64 = 24 * 60 * 60 * 1_000;
 
 #[derive(Default)]
@@ -170,6 +173,8 @@ impl Notice {
 struct Inputs<'a> {
     /// `None` while auth is resolving, as it stays when cloud sign-in is not configured.
     signed_in: Option<bool>,
+    /// The signed-in account's plan is known to be Free, so Anarlog's hosted models refuse it.
+    free: bool,
     stt: (&'a str, &'a str),
     llm: (&'a str, &'a str),
     section: Option<&'a str>,
@@ -290,7 +295,7 @@ fn registry(inputs: &Inputs) -> Vec<Notice> {
     let has_llm = !inputs.llm.0.is_empty() && !inputs.llm.1.is_empty();
     let pro_stt = matches!(inputs.stt, ("anarlog" | "hyprnote", "cloud"));
     let pro_llm = inputs.llm.0 == "anarlog";
-    let usable_stt = has_stt && (loading || authed || !pro_stt);
+    let usable_stt = has_stt && (!pro_stt || loading || (authed && !inputs.free));
     let usable_llm = has_llm && (loading || authed || !pro_llm);
     let signed_out = inputs.signed_in == Some(false);
     let mut notices = Vec::new();
@@ -580,10 +585,15 @@ impl ApplicationView {
             .native
             .as_ref()
             .is_some_and(|native| native.cloud.service.is_some());
-        let signed_in = cx
+        let account = cx
             .try_global::<crate::product::account::Account>()
-            .filter(|_| cloud)
-            .map(|account| account.signed_in());
+            .filter(|_| cloud);
+        let signed_in = account.map(|account| account.signed_in());
+        let free = account.is_some_and(|account| {
+            account.signed_in()
+                && account.tier(crate::product::account::now())
+                    == Some(crate::product::account::Tier::Free)
+        });
         let downloads = self.notifications.downloads.clone();
         let update = self.update_menu();
         // Session dismissals of a failed update or a finished download do not outlive them.
@@ -609,6 +619,7 @@ impl ApplicationView {
         } else {
             registry(&Inputs {
                 signed_in,
+                free,
                 stt: (
                     choice(&snapshot, "current_stt_provider"),
                     crate::product::provider_catalog::stt_model(
@@ -682,6 +693,28 @@ impl ApplicationView {
         toast.on_dismiss(move |_, cx| {
             let _ = view.update(cx, |this, cx| this.dismiss_notice(&notice, cx));
         })
+    }
+
+    /// A recording that can't start until a setting changes gets a toast that opens it.
+    pub(super) fn capture_failed(&mut self, error: &ServiceError, cx: &mut Context<Self>) {
+        let Some(setup) = Setup::of(error) else {
+            return self.status(&error.to_string(), cx);
+        };
+        let (label, act) = match setup {
+            Setup::SignIn => ("Sign in", Act::SignIn),
+            _ => ("Open Settings", Act::Transcription),
+        };
+        let message = crate::i18n::t_resolved(setup.message(), cx);
+        let view = cx.entity().downgrade();
+        toasts::show(
+            toasts::Toast::error(message.text)
+                .locale(message.locale)
+                .id(CAPTURE_SETUP_TOAST)
+                .localized_action(crate::i18n::t_resolved(label, cx), move |window, cx| {
+                    let _ = view.update(cx, |this, cx| this.notice_action(act, window, cx));
+                }),
+            cx,
+        );
     }
 
     fn notice_action(&mut self, act: Act, window: &mut Window, cx: &mut Context<Self>) {
@@ -786,6 +819,7 @@ mod tests {
     fn inputs<'a>(stt: (&'a str, &'a str), llm: (&'a str, &'a str)) -> Inputs<'a> {
         Inputs {
             signed_in: None,
+            free: false,
             stt,
             llm,
             section: None,
@@ -833,6 +867,13 @@ mod tests {
             })),
             ["sign-in-benefits", "missing-stt"]
         );
+        // A lapsed plan can't record with Anarlog's hosted transcription either.
+        let free = Inputs {
+            signed_in: Some(true),
+            free: true,
+            ..inputs(cloud, byok)
+        };
+        assert_eq!(ids(&registry(&free)), ["missing-stt"]);
         let update = UpdateMenu::Available("1.2.0".into());
         let downloads = [("Parakeet".to_owned(), 40)];
         let busy = Inputs {

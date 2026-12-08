@@ -10,9 +10,9 @@ use owhisper_interface::batch::Response;
 
 use super::preview::PreviewConfig;
 use crate::meeting::config::{
-    Preferences, ProviderKind, ProviderServices, batch_provider, is_local, normalize_keywords,
+    Preferences, ProviderKind, ProviderServices, Setup, batch_provider, is_local,
+    normalize_keywords,
 };
-use crate::product::local::models::MODEL_NOT_DOWNLOADED;
 
 fn failed(message: impl Into<String>) -> ServiceError {
     ServiceError::Failed(message.into().into())
@@ -167,10 +167,10 @@ pub(crate) async fn target(services: &ProviderServices, request: &Request) -> Re
                     api_key: connection.api_key,
                     replaced: None,
                 }),
-                Err(ServiceError::Failed(message))
-                    if is_local(&provider, &model) && *message == *MODEL_NOT_DOWNLOADED =>
+                Err(error)
+                    if is_local(&provider, &model) && Setup::of(&error) == Some(Setup::Model) =>
                 {
-                    not_downloaded = Some(ServiceError::Failed(message));
+                    not_downloaded = Some(error);
                     None
                 }
                 Err(_) => None,
