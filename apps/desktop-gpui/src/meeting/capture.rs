@@ -2449,6 +2449,73 @@ mod callback_tests {
     }
 
     #[tokio::test]
+    async fn recording_without_transcription_keeps_its_chunks_when_no_archive_is_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: dir.path().join("audio-only-no-archive.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let session = runtime
+            .create_note("Audio only, no archive".into())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+            .summary
+            .id;
+        let session_id = session.0.to_string();
+        let storage: Arc<dyn StorageRuntime> = Arc::new(DirStorage(dir.path().to_path_buf()));
+        let audio_dir = session_directory(&storage.vault_base().unwrap(), &session).unwrap();
+        let chunks_dir = audio_dir.join("audio-recovery");
+        std::fs::create_dir_all(&chunks_dir).unwrap();
+        let (_meeting_runtime, meeting_router) = test_meeting();
+        let activities = Activities::default();
+        let state = prepare_listening_state(
+            &runtime,
+            &session,
+            audio_dir.clone(),
+            "cap-no-archive",
+            &activities,
+            false,
+            0,
+        )
+        .await;
+        let chunk = {
+            let mut state = state.lock().unwrap();
+            let active = state.lifecycle.active_mut().unwrap();
+            active.setup = Some(super::super::config::Setup::Provider);
+            active.apply_active_event(
+                TranscriptionMode::Batch,
+                TranscriptionMode::Batch,
+                None,
+                true,
+            );
+            chunks_dir.join(format!("{}-0-1000-0.mp3", active.repair.started))
+        };
+        std::fs::write(&chunk, b"chunk").unwrap();
+
+        let finished = handle_lifecycle(
+            &runtime,
+            &state,
+            &meeting_router,
+            &storage,
+            SessionLifecycleEvent::Inactive {
+                session_id: session_id.clone(),
+                audio_path: None,
+                error: None,
+            },
+            Some("cap-no-archive".into()),
+        )
+        .await;
+
+        assert!(finished.is_err(), "a recording with no saved audio failed");
+        assert!(chunk.is_file());
+        assert_eq!(count_prepared_rows(&runtime, &session_id).await.0, 1);
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
     async fn a_later_capture_in_the_note_keeps_earlier_untranscribed_audio_processing() {
         let dir = tempfile::tempdir().unwrap();
         let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
@@ -6525,16 +6592,18 @@ async fn finish_inner(
     } else {
         None
     };
-    if let Some(validated_path) = validated_audio.clone()
-        && let Err(catalog_error) =
-            super::upload::catalog_session_audio_file(runtime, validated_path, session.clone())
-                .await
-    {
-        tracing::warn!(
-            session_id = %session.0,
-            %catalog_error,
-            "failed to catalog recorded audio"
-        );
+    let mut audio_cataloged = false;
+    if let Some(validated_path) = validated_audio.clone() {
+        match super::upload::catalog_session_audio_file(runtime, validated_path, session.clone())
+            .await
+        {
+            Ok(()) => audio_cataloged = true,
+            Err(catalog_error) => tracing::warn!(
+                session_id = %session.0,
+                %catalog_error,
+                "failed to catalog recorded audio"
+            ),
+        }
     }
     if let Some(error) = error {
         emit_capture_finish_events(
@@ -6580,6 +6649,19 @@ async fn finish_inner(
     if incomplete {
         let error =
             "Recording stopped with an incomplete transcript; its audio is kept for recovery.";
+        emit_capture_finish_events(
+            snapshot.duration_seconds,
+            transcription_requested,
+            snapshot.provider.as_ref(),
+            snapshot.batch,
+            snapshot.live_active,
+            Some(("persist", error, None)),
+        );
+        return Err(failure(error));
+    }
+    // Without a transcript, the recovery chunks are the only copy until the archive is cataloged.
+    if !snapshot.transcribed && !audio_cataloged {
+        let error = "Recording stopped before its audio was saved; it is kept for recovery.";
         emit_capture_finish_events(
             snapshot.duration_seconds,
             transcription_requested,
