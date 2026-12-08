@@ -138,6 +138,8 @@ impl WorkspaceView {
                 .flex()
                 .flex_col()
                 .pt_2()
+                // Keeps the Upcoming card off the surface's edges in a narrow window.
+                .px_2()
                 .child(
                     div()
                         .flex_1()
