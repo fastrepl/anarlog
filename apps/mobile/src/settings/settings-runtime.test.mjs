@@ -1663,6 +1663,43 @@ test("signed-in analytics join the account and sign-out starts a fresh anonymous
   }
 });
 
+test("switching accounts without signing out does not reuse the previous account's anonymous id or session", async () => {
+  globalThis.__DEV__ = false;
+  const { identifyAnalytics } = await import("../lib/analytics.ts");
+  const { setPrivacyPreference } = await import("./privacy-store.ts");
+  await setPrivacyPreference("analytics", true);
+  const originalFetch = globalThis.fetch;
+  const sent = [];
+  globalThis.fetch = async (_url, options) => {
+    sent.push(JSON.parse(options.body));
+    return new Response(null, { status: 200 });
+  };
+  const sentIdentify = async (userId) => {
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const event = sent.find(
+        (candidate) =>
+          candidate.event === "$identify" &&
+          candidate.properties.distinct_id === userId,
+      );
+      if (event) return event.properties;
+      await new Promise(setImmediate);
+    }
+    assert.fail(`$identify for ${userId} was not sent`);
+  };
+  try {
+    identifyAnalytics("account-a");
+    const first = await sentIdentify("account-a");
+
+    identifyAnalytics("account-b");
+    const second = await sentIdentify("account-b");
+    assert.ok(second.$anon_distinct_id);
+    assert.notEqual(second.$anon_distinct_id, first.$anon_distinct_id);
+    assert.notEqual(second.$session_id, first.$session_id);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("first-run usage data opt-out stops analytics and error reports in one write", async () => {
   globalThis.__DEV__ = false;
   const { captureAnalytics } = await import("../lib/analytics.ts");

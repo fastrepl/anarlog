@@ -192,6 +192,7 @@ export function screenAnalytics(pathname: string) {
 
 export function identifyAnalytics(userId: string | null) {
   if (userId === accountUserId) return;
+  if (userId && accountUserId) resetAnalytics();
   accountUserId = userId;
   if (userId) {
     void getAnonymousId().then((anonymousId) =>
