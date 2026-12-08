@@ -34,6 +34,7 @@ Every failure event (`session_start_failed`, `recording_failed`, `transcription_
 | `failure_stage` | `setup` when the person must finish setting up a provider; otherwise the step that failed (`capture_start`, `start`, `recording`, `finalize`, `generation`, `provider`, `persist`, `sync`, `download`, `install`, ...) |
 | `error_code` | Enumerated cause. Setup: `no_provider`, `signed_out_cloud`, `plan_lapsed`, `missing_api_key`, `model_not_downloaded`, `model_unavailable`, `missing_base_url`, `unsupported_language`, `needs_saved_audio`. Errors: `provider_auth`, `provider_account`, `rate_limited`, `provider_unavailable`, `provider_rejected`, `timeout`, `network`, `stream_interrupted`, `input_too_large`, `empty_output`, `bad_response`, `storage`, `permission_denied`, `other`, and the rest listed in `telemetry/reason.rs` |
 | `retryable` | Trying again unchanged can succeed |
+| `attempt` | Attempts made in the failed action; each failed action is reported once, not per retry |
 | `sentry_event_id` | The matching Sentry event, when crash reporting is on |
 
 ## Events
@@ -111,7 +112,7 @@ Version 2 starts with the release that ships this schema. Compare across it with
 | --- | --- |
 | Signed-in events on the device id; devices aliased with `$merge_dangerously`, which left most split from their account | Signed-in events on the account's user id; no `$merge_dangerously` |
 | No `is_internal` | `is_internal` on every event and person |
-| Failure events without a cause (`recording_failed` had no properties) | `failure_stage`, `error_code`, `retryable` (and `sentry_event_id`) on every failure event |
+| Failure events without a cause (`recording_failed` had no properties) | `failure_stage`, `error_code`, `retryable`, `attempt` (and `sentry_event_id`) on every failure event |
 | `trial_flow_client_error.stage` | `trial_flow_client_error.failure_stage` |
 | `transcription_failed.error_code` always `unknown` for batch provider failures | Real `error_code` |
 | Setup failures reported under their pipeline stage | `failure_stage: setup` |
