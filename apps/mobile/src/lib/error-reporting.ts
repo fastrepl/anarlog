@@ -47,20 +47,33 @@ async function withErrorReportingUser(event: ErrorEvent, generation: unknown) {
 }
 
 // React Native's global handler builds its own hint and awaits before it
-// captures. Its synchronous eventFromException call for the raised error gets
-// the generation in that hint; a handler that builds the event later sends it
-// without one.
+// captures. Its synchronous eventFromException call for the raised error object
+// gets the generation in that hint; a handler that builds the event later sends
+// it without one. Every captureException hint has a syntheticException, so a
+// capture nested in the handler stays unmarked.
 function recordGlobalErrors() {
   if (globalHandlerWrapped || typeof ErrorUtils === "undefined") return;
   globalHandlerWrapped = true;
   const handler = ErrorUtils.getGlobalHandler();
   ErrorUtils.setGlobalHandler((error, isFatal) => {
     const client = Sentry.getClient();
-    if (!client) return handler(error, isFatal);
-    const eventFromException = client.eventFromException;
+    if (!client || !error || typeof error !== "object") {
+      handler(error, isFatal);
+      return;
+    }
     const generation = analyticsIdentityGeneration();
+    const eventFromException = client.eventFromException;
+    const ownMethod = Object.prototype.hasOwnProperty.call(
+      client,
+      "eventFromException",
+    );
+    const restore = () => {
+      if (ownMethod) client.eventFromException = eventFromException;
+      else Reflect.deleteProperty(client, "eventFromException");
+    };
     client.eventFromException = (exception, hint) => {
-      if (exception === error && hint) {
+      if (exception === error && hint && !("syntheticException" in hint)) {
+        restore();
         hint.data = { ...hint.data, [IDENTITY_GENERATION]: generation };
       }
       return eventFromException.call(client, exception, hint);
@@ -68,7 +81,7 @@ function recordGlobalErrors() {
     try {
       handler(error, isFatal);
     } finally {
-      client.eventFromException = eventFromException;
+      restore();
     }
   });
 }

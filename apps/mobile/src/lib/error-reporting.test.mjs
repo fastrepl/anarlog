@@ -543,29 +543,72 @@ test("an error object raised again, or captured another way first, never takes a
 test("a global error gets no user when the SDK builds its event after the handler returns", async () => {
   const accountA = randomUUID();
   fixture.storage.set(PRIVACY_KEY, SHARING_ON);
+  // React Native's handler installs on the first Sentry init, so it must be in
+  // place before the stub that wraps it.
+  await launch("deferred-global-errors-primed");
   const previous = ErrorUtils.getGlobalHandler();
-  // A handler that, unlike React Native 8.20.0, waits before it builds the
-  // event.
-  ErrorUtils.setGlobalHandler((error) =>
-    setImmediate(async () => {
-      const client = Sentry.getClient();
-      const hint = { originalException: error };
-      client.captureEvent(await client.eventFromException(error, hint), hint);
-    }),
-  );
-  await launch("deferred-global-errors");
+  try {
+    // A handler that, unlike React Native 8.20.0, waits before it builds the
+    // event.
+    ErrorUtils.setGlobalHandler((error) =>
+      setImmediate(async () => {
+        const client = Sentry.getClient();
+        const hint = { originalException: error };
+        client.captureEvent(await client.eventFromException(error, hint), hint);
+      }),
+    );
+    await launch("deferred-global-errors");
+    app.identifyAnalytics(accountA);
+    app.captureAnalytics("deferred_global_errors_signed_in");
+    assert.equal(
+      (await sentEvent("deferred_global_errors_signed_in")).distinct_id,
+      accountA,
+    );
+
+    fixture.envelopes.length = 0;
+    ErrorUtils.getGlobalHandler()(
+      new Error("Synthetic deferred failure"),
+      false,
+    );
+    await new Promise(setImmediate);
+    const event = await transported();
+    assert.ok(event);
+    assert.equal(event.user, undefined);
+  } finally {
+    ErrorUtils.setGlobalHandler(previous);
+  }
+});
+
+test("a global error marks only the handler's own event, and only for an error object", async () => {
+  const accountA = randomUUID();
+  fixture.storage.set(PRIVACY_KEY, SHARING_ON);
+  await launch("marked-global-errors");
   app.identifyAnalytics(accountA);
-  app.captureAnalytics("deferred_global_errors_signed_in");
+  app.captureAnalytics("marked_global_errors_signed_in");
   assert.equal(
-    (await sentEvent("deferred_global_errors_signed_in")).distinct_id,
+    (await sentEvent("marked_global_errors_signed_in")).distinct_id,
     accountA,
   );
+  const client = Sentry.getClient();
+  const users = async (error) => {
+    fixture.envelopes.length = 0;
+    ErrorUtils.getGlobalHandler()(error, false);
+    return (await transportedEvents()).map((event) => event.user);
+  };
 
-  fixture.envelopes.length = 0;
-  ErrorUtils.getGlobalHandler()(new Error("Synthetic deferred failure"), false);
-  await new Promise(setImmediate);
-  const event = await transported();
-  assert.ok(event);
-  assert.equal(event.user, undefined);
-  ErrorUtils.setGlobalHandler(previous);
+  assert.equal(Object.hasOwn(client, "eventFromException"), false);
+  assert.deepEqual(await users(new Error("Synthetic global failure")), [
+    { id: accountA },
+  ]);
+  assert.equal(Object.hasOwn(client, "eventFromException"), false);
+
+  const nested = new Error("Synthetic nested failure");
+  Object.defineProperty(nested, "componentStack", {
+    get: () => {
+      Sentry.captureException(nested);
+      return undefined;
+    },
+  });
+  assert.deepEqual(await users(nested), [undefined]);
+  assert.deepEqual(await users("Synthetic string failure"), [undefined]);
 });
