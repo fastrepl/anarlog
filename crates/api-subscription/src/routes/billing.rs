@@ -1,8 +1,9 @@
-use anlg_analytics::{AnalyticsClient, DeviceFingerprint, ToAnalyticsPayload};
+use anlg_analytics::{AnalyticsClient, ToAnalyticsPayload};
 use anlg_api_auth::AuthContext;
 use axum::{
     Extension,
     extract::{Query, State},
+    http::HeaderMap,
     response::{IntoResponse, Response},
 };
 use serde::Deserialize;
@@ -28,18 +29,17 @@ use crate::trial::{Interval, StartTrialQuery, StartTrialResponse, TrialOffer, Tr
 )]
 #[tracing::instrument(
     name = "subscription.start_trial",
-    skip(state, query, auth, device_fingerprint),
+    skip(state, query, auth, headers),
     fields(anarlog.subsystem = "subscription")
 )]
 pub async fn start_trial(
     State(state): State<AppState>,
     Query(query): Query<StartTrialQuery>,
     Extension(auth): Extension<AuthContext>,
-    device_fingerprint: Option<Extension<DeviceFingerprint>>,
+    headers: HeaderMap,
 ) -> Response {
     let user_id = &auth.claims.sub;
-    let device_fingerprint =
-        device_fingerprint.map(|Extension(DeviceFingerprint(fingerprint))| fingerprint);
+    let device_fingerprint = super::device_fingerprint(&headers);
 
     let source = if device_fingerprint.is_some() {
         "desktop"
@@ -241,7 +241,7 @@ where
 mod tests {
     use std::sync::Arc;
 
-    use anlg_analytics::{AnalyticsClientBuilder, DeviceFingerprint};
+    use anlg_analytics::AnalyticsClientBuilder;
     use anlg_api_auth::{AuthContext, Claims};
     use anlg_api_env::{LoopsEnv, StripeEnv, SupabaseEnv};
     use axum::{
@@ -294,9 +294,6 @@ mod tests {
         .with_analytics(Arc::new(analytics));
 
         let response = billing_router(config)
-            .layer(Extension(DeviceFingerprint(
-                "device-fingerprint".to_string(),
-            )))
             .layer(Extension(AuthContext {
                 token: "user-token".to_string(),
                 claims: Claims {
@@ -313,6 +310,7 @@ mod tests {
                 Request::builder()
                     .method(Method::POST)
                     .uri("/start-trial")
+                    .header("x-device-fingerprint", "device-fingerprint")
                     .body(Body::empty())
                     .unwrap(),
             )
