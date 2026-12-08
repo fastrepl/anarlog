@@ -1364,8 +1364,15 @@ pub(super) fn button(
 }
 
 /// The DNS TXT record that proves a claimed email domain, or that it is already verified.
-/// `instructions` names the record's purpose, with `{0}` for the domain.
-fn domain_record(claim: &client::DomainClaim, instructions: &str, colors: &Theme, cx: &App) -> Div {
+/// `instructions` names the record's purpose, with `{0}` for the domain. `id` keeps each
+/// record's Copy buttons separate when two records are on the page.
+fn domain_record(
+    id: &'static str,
+    claim: &client::DomainClaim,
+    instructions: &str,
+    colors: &Theme,
+    cx: &App,
+) -> Stateful<Div> {
     let note = |text: String| {
         div()
             .text_xs()
@@ -1374,7 +1381,7 @@ fn domain_record(claim: &client::DomainClaim, instructions: &str, colors: &Theme
             .child(text)
     };
     if claim.verified {
-        return note(i18n::tf("{0} is verified.", &[("0", &claim.domain)], cx));
+        return note(i18n::tf("{0} is verified.", &[("0", &claim.domain)], cx)).id(id);
     }
     let row = |id: &'static str, label: &'static str, value: &Arc<str>| {
         let copied = value.to_string();
@@ -1421,6 +1428,7 @@ fn domain_record(claim: &client::DomainClaim, instructions: &str, colors: &Theme
             )
     };
     div()
+        .id(id)
         .flex()
         .flex_col()
         .gap_2()
@@ -2236,6 +2244,7 @@ impl TeamsView {
                 })
                 .when_some(claim, |view, claim| {
                     view.child(domain_record(
+                        "auto-join-domain-record",
                         &claim,
                         "Add this TXT record to the DNS for {0}, then select Verify domain again. Once it's verified, people with a verified @{0} email can join this team automatically.",
                         colors,
@@ -2884,6 +2893,7 @@ impl TeamsView {
                 )
                 .when_some(domain_claim, |enterprise, claim| {
                     enterprise.child(domain_record(
+                        "admin-domain-record",
                         &claim,
                         "Add this TXT record to the DNS for {0}, then select Verify domain again. Once it's verified, new sign-ups on {0} join this team and you can turn on Require SSO.",
                         colors,
