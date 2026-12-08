@@ -578,7 +578,7 @@ impl Composer {
                 _ => {}
             }
         }
-        if self.model.composing() {
+        if self.model.composing() || event.prefer_character_input {
             return;
         }
         let shift = modifiers.shift;
