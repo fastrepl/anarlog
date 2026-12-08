@@ -6,7 +6,7 @@ use chrono_tz::Tz;
 use desktop_runtime::{LibraryPage, SessionId};
 use gpui::{
     Context, EventEmitter, FocusHandle, Hsla, ListAlignment, ListOffset, ListState, Pixels, Render,
-    Window, div, linear_color_stop, linear_gradient, list, prelude::*, px, rgb, svg,
+    Window, div, linear_color_stop, linear_gradient, list, prelude::*, px, svg,
 };
 
 pub(super) use super::timeline::folder_label;
@@ -23,7 +23,6 @@ const HEADING_HEIGHT: f32 = 28.;
 const NOTE_ROW_HEIGHT: f32 = 54.;
 /// More new rows than this replace the list with height estimates instead of splicing them in.
 const BULK_ROWS: usize = 64;
-const RED_500: u32 = 0xfb2c36;
 
 pub struct LibraryView {
     page: Arc<LibraryPage>,
@@ -49,7 +48,6 @@ pub struct LibraryView {
     /// The open note's row has not loaded yet; reveal it when it does, like shipping's
     /// selected-row ref.
     reveal_active: bool,
-    now_hovered: bool,
     _locale_subscription: gpui::Subscription,
 }
 
@@ -165,41 +163,45 @@ enum RowKey {
     Heading(Arc<str>),
     Session(SessionId),
     Event(Arc<str>),
-    Now(u32, u32),
+    Section(Arc<str>),
+    /// The Upcoming card, by its days and items, so a changed card is measured again.
+    Upcoming(Vec<RowKey>),
 }
 
 fn row_keys(timeline: &Timeline, page: &LibraryPage, events: &EventWindow) -> Vec<RowKey> {
+    let item = |item: usize| match timeline.items[item].source {
+        Source::Session(index) => RowKey::Session(page.items[index].id.clone()),
+        Source::Event(index) => RowKey::Event(events.events[index].id.clone()),
+    };
     timeline
         .rows
         .iter()
         .map(|row| match row {
+            Row::Section { label, .. } => RowKey::Section(label.clone()),
+            Row::Upcoming => RowKey::Upcoming(
+                timeline
+                    .upcoming
+                    .iter()
+                    .flatten()
+                    .flat_map(|day| {
+                        std::iter::once(RowKey::Heading(day.date.to_string().into()))
+                            .chain(day.items.iter().map(|&index| item(index)))
+                    })
+                    .collect(),
+            ),
             Row::Heading { label, .. } => RowKey::Heading(label.clone()),
-            Row::Now { above, below } => RowKey::Now(*above as u32, *below as u32),
-            Row::Item { item, .. } => match timeline.items[*item].source {
-                Source::Session(index) => RowKey::Session(page.items[index].id.clone()),
-                Source::Event(index) => RowKey::Event(events.events[index].id.clone()),
-            },
+            Row::Item { item: index } => item(*index),
         })
         .collect()
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum Visibility {
-    Above,
-    Visible,
-    Below,
 }
 
 impl LibraryView {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let scroll = ListState::new(0, ListAlignment::Top, px(256.));
         let entity = cx.entity().downgrade();
-        // Chips, the sticky heading and the fade depend on the scroll position.
+        // The sticky heading and the fade depend on the scroll position.
         scroll.set_scroll_handler(move |_, _, cx| {
-            let _ = entity.update(cx, |this, cx| {
-                this.now_hovered = false;
-                cx.notify();
-            });
+            let _ = entity.update(cx, |_, cx| cx.notify());
         });
         let locale_subscription =
             cx.observe_global::<crate::i18n::LocaleState>(|this, cx| this.rebuild(true, cx));
@@ -227,7 +229,6 @@ impl LibraryView {
             show_tags: false,
             centring: None,
             reveal_active: false,
-            now_hovered: false,
             _locale_subscription: locale_subscription,
         }
     }
@@ -290,20 +291,19 @@ impl LibraryView {
         self.timeline.next_refresh()
     }
 
-    /// Whether the library has no notes and no events the timeline lists by date, whatever the
-    /// view groups by.
+    /// Whether Home has no Upcoming section and no past notes, so it shows its shortcuts.
     pub fn is_empty(&self) -> bool {
-        self.page.items.is_empty() && !self.events.lists_any(Utc::now(), self.timezone)
+        self.timeline.rows.is_empty()
     }
 
     /// The meeting the collapsed sidebar badge points at, unless it is the open note.
     pub fn has_upcoming_meeting(&self) -> bool {
-        self.timeline.upcoming.as_ref().is_some_and(|upcoming| {
-            match self.timeline.items[upcoming.item].source {
+        self.timeline
+            .meeting
+            .is_some_and(|item| match self.timeline.items[item].source {
                 Source::Session(index) => self.active.as_ref() != Some(&self.page.items[index].id),
                 Source::Event(_) => true,
-            }
-        })
+            })
     }
 
     fn rebuild(&mut self, remeasure: bool, cx: &mut Context<Self>) {
@@ -378,9 +378,11 @@ impl LibraryView {
 
     fn reveal_active_row(&mut self) {
         if let Some(row) = self.active.as_ref().and_then(|id| {
-            self.keys
-                .iter()
-                .position(|key| matches!(key, RowKey::Session(row) if row == id))
+            let shows = |key: &RowKey| matches!(key, RowKey::Session(row) if row == id);
+            self.keys.iter().position(|key| match key {
+                RowKey::Upcoming(keys) => keys.iter().any(shows),
+                key => shows(key),
+            })
         }) {
             self.reveal_active = false;
             self.reveal_row(row);
@@ -462,35 +464,15 @@ impl LibraryView {
             .collect()
     }
 
-    /// Session ids in timeline order, for keyboard and range selection.
+    /// Session ids in Home's order, for keyboard and range selection.
     fn visible_sessions(&self) -> Vec<SessionId> {
         self.timeline
-            .rows
-            .iter()
-            .filter_map(|row| match row {
-                Row::Item { item, .. } => match self.timeline.items[*item].source {
-                    Source::Session(index) => Some(self.page.items[index].id.clone()),
-                    Source::Event(_) => None,
-                },
-                _ => None,
+            .order()
+            .filter_map(|item| match self.timeline.items[item].source {
+                Source::Session(index) => Some(self.page.items[index].id.clone()),
+                Source::Event(_) => None,
             })
             .collect()
-    }
-
-    fn visibility(&self, row: usize) -> Visibility {
-        let viewport = self.scroll.viewport_bounds();
-        if viewport.size.height <= px(0.) {
-            return Visibility::Visible;
-        }
-        if row < self.scroll.logical_scroll_top().item_ix {
-            return Visibility::Above;
-        }
-        match self.scroll.bounds_for_item(row) {
-            Some(bounds) if bounds.bottom() <= viewport.top() => Visibility::Above,
-            Some(bounds) if bounds.top() >= viewport.bottom() => Visibility::Below,
-            Some(_) => Visibility::Visible,
-            None => Visibility::Below,
-        }
     }
 
     /// Scrolls a row so its middle sits at `ratio` of the viewport height.
@@ -543,109 +525,422 @@ impl LibraryView {
         let date_grouping = self.view.grouping == Grouping::Date;
         match self.timeline.rows.get(row).cloned() {
             None => div().into_any_element(),
+            Some(Row::Section { label, locale }) => div()
+                .id(("timeline-section", row))
+                .a11y_heading(gpui::SharedString::from(label.clone()), 2)
+                .a11y_language(locale)
+                .pl_3()
+                .pt(px(if row == 0 { 4. } else { 24. }))
+                .pb_2()
+                .text_xs()
+                .line_height(px(16.))
+                .font_weight(crate::ui::theme::MEDIUM)
+                .text_color(colors.muted_foreground)
+                .child(gpui::SharedString::from(label))
+                .block_mouse_except_scroll()
+                .into_any_element(),
+            Some(Row::Upcoming) => self.upcoming_card(colors, cx),
             Some(Row::Heading { label, locale }) => heading(label.clone(), colors)
                 .id(("timeline-heading", row))
                 .a11y_heading(gpui::SharedString::from(label), 3)
                 .when_some(locale, |heading, locale| heading.a11y_language(locale))
                 .block_mouse_except_scroll()
                 .into_any_element(),
-            Some(Row::Now { above, below }) => div()
-                .pt(px(above))
-                .pb(px(below))
-                .child(div().h(px(1.)).w_full())
-                .into_any_element(),
-            Some(Row::Item { item, .. }) => self.render_item(item, date_grouping, colors, cx),
+            Some(Row::Item { item }) => self.render_item(item, date_grouping, colors, cx),
         }
     }
 
-    /// Overlay element for the red current-time line so the centered timestamp badge never
-    /// clips behind the following bucket heading or item row.
-    fn now_indicator(&self, cx: &Context<Self>) -> Option<NowIndicatorLayer> {
-        let live = self
-            .page
-            .items
-            .iter()
-            .any(|item| self.recording.contains(&item.id));
-        if live {
-            return None;
-        }
-        let row = self.timeline.now_row()?;
-        let offset = match self.timeline.rows.get(row)? {
-            Row::Now { above, .. } => NowOffset::Above(*above),
-            Row::Item {
-                indicator: Some(position),
-                ..
-            } => NowOffset::Ratio(*position),
-            _ => return None,
-        };
-        Some(NowIndicatorLayer {
-            scroll: self.scroll.clone(),
-            row,
-            offset,
-            element: Some(self.now_line_element(cx)),
-        })
+    fn clock(&self, at: chrono::DateTime<Utc>) -> String {
+        local_time(at, self.timezone)
+            .format(if self.use_24_hour_time {
+                "%H:%M"
+            } else {
+                "%-I:%M %p"
+            })
+            .to_string()
     }
 
-    /// The red current-time line and centered badge.
-    fn now_line_element(&self, cx: &Context<Self>) -> gpui::AnyElement {
-        let label = self.timeline.now.map(|now| {
-            local_time(now, self.timezone)
-                .format(if self.use_24_hour_time {
-                    "%H:%M"
-                } else {
-                    "%-I:%M %p"
-                })
-                .to_string()
-        });
-        div()
-            .id("current-time")
-            .debug_selector(|| "timeline-current-time".into())
-            .group("current-time")
-            .relative()
+    /// The Upcoming card: one row per day, the date beside that day's meetings and notes.
+    fn upcoming_card(&mut self, colors: Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let days = self.timeline.upcoming.clone().unwrap_or_default();
+        let card = div()
+            .id("upcoming")
+            .a11y_group(gpui::Role::List, crate::i18n::t("Upcoming", cx))
             .w_full()
-            .h(px(20.))
+            .flex()
+            .flex_col()
+            .rounded(radius::XL)
+            .border_1()
+            .border_color(colors.border)
+            .bg(colors.muted);
+        if days.is_empty() {
+            let none = crate::i18n::t_resolved("No upcoming events", cx);
+            return card
+                .child(
+                    div()
+                        .id("upcoming-none")
+                        .a11y_text(none.text)
+                        .a11y_language(none.locale)
+                        .px_4()
+                        .py_3()
+                        .text_sm()
+                        .line_height(px(20.))
+                        .text_color(colors.muted_foreground)
+                        .child(none.text),
+                )
+                .into_any_element();
+        }
+        card.children(days.into_iter().enumerate().map(|(index, day)| {
+            let date = day.date;
+            div()
+                .id(("upcoming-day", index))
+                .a11y_group(gpui::Role::Group, date.format("%A, %B %-d").to_string())
+                .flex()
+                .gap_2()
+                .p_2()
+                .when(index > 0, |row| {
+                    row.border_t_1().border_color(colors.border)
+                })
+                .child(
+                    div()
+                        .w(px(76.))
+                        .h(px(44.))
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .pl_2()
+                        .child(
+                            div()
+                                .text_2xl()
+                                .line_height(px(28.))
+                                .font_weight(crate::ui::theme::MEDIUM)
+                                .text_color(colors.foreground)
+                                .child(date.day().to_string()),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .text_xs()
+                                .line_height(px(14.))
+                                .text_color(colors.muted_foreground)
+                                .child(date.format("%b").to_string())
+                                .child(date.format("%a").to_string()),
+                        ),
+                )
+                .child(
+                    div().flex_1().min_w_0().flex().flex_col().children(
+                        day.items
+                            .iter()
+                            .map(|&item| self.upcoming_entry(item, colors, cx)),
+                    ),
+                )
+        }))
+        .into_any_element()
+    }
+
+    /// A meeting or note in the Upcoming card, opened like a timeline row.
+    fn upcoming_entry(
+        &mut self,
+        item: usize,
+        colors: Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let entry = self.timeline.items[item].clone();
+        let (id, title, color, all_day, session) = match entry.source {
+            Source::Session(index) => {
+                let session = &self.page.items[index];
+                (
+                    gpui::SharedString::from(session.id.0.clone()),
+                    session.title.clone(),
+                    None,
+                    false,
+                    Some(session.id.clone()),
+                )
+            }
+            Source::Event(index) => {
+                let event = &self.events.events[index];
+                (
+                    gpui::SharedString::from(format!("event-{}", event.id)),
+                    event.title.clone(),
+                    super::calendar::parse_color(&event.color),
+                    event.all_day,
+                    None,
+                )
+            }
+        };
+        let time = match (entry.start, entry.end) {
+            _ if all_day => String::new(),
+            (Some(start), Some(end)) if end > start => {
+                format!("{} – {}", self.clock(start), self.clock(end))
+            }
+            (Some(start), _) => self.clock(start),
+            _ => String::new(),
+        };
+        let opening = match entry.source {
+            Source::Event(index) => self.opening.as_ref() == Some(&self.events.events[index].id),
+            Source::Session(_) => false,
+        };
+        let mode = session
+            .as_ref()
+            .map(|id| LiveState::mode(cx, id))
+            .unwrap_or_default();
+        let live = match LiveState::global(cx) {
+            Some(_) => mode == SessionMode::Active,
+            None => session
+                .as_ref()
+                .is_some_and(|id| self.recording.contains(id)),
+        };
+        let amplitude = session
+            .as_ref()
+            .zip(LiveState::global(cx))
+            .and_then(|(id, state)| state.read(cx).session(id).map(|live| live.amplitude))
+            .unwrap_or_default()
+            .max(0.25);
+        let selected = session
+            .as_ref()
+            .is_some_and(|id| self.selection.ids.contains(id) || self.active.as_ref() == Some(id));
+        let spinner = opening || !live && mode == SessionMode::Finalizing;
+        let lock_glyph = session
+            .as_ref()
+            .and_then(|id| super::note_lock::glyph(id, colors.muted_foreground, cx));
+        let cursor = session.is_some() && self.selection.cursor == session;
+        let untitled = crate::i18n::t("Untitled", cx);
+        let label = [
+            if title.is_empty() { untitled } else { &title },
+            &time,
+            if lock_glyph.is_some() {
+                crate::i18n::t("Locked note", cx)
+            } else {
+                ""
+            },
+        ]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(", ");
+        let content = div()
+            .id(id)
+            .a11y_row(label, selected)
+            .when(cursor, |view| view.aria_active_descendant())
+            .h(px(44.))
             .flex()
             .items_center()
-            .justify_center()
-            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                if this.now_hovered != *hovered {
-                    this.now_hovered = *hovered;
-                    cx.notify();
-                }
-            }))
+            .gap_2()
+            .px_2()
+            .rounded(radius::LG)
+            .cursor_pointer()
+            .when(!selected, |view| {
+                view.hover(|style| style.bg(colors.accent.opacity(0.5)))
+            })
+            .when(selected, |view| view.bg(colors.accent))
             .child(
                 div()
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .top(px(10.))
-                    .h(px(1.))
-                    .bg(Hsla::from(rgb(RED_500)).opacity(0.85)),
+                    .w(px(3.))
+                    .h(px(28.))
+                    .flex_shrink_0()
+                    .rounded(radius::FULL)
+                    .bg(color.unwrap_or(colors.border)),
             )
-            .when_some(label, |view, label| {
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .text_sm()
+                            .line_height(px(20.))
+                            .text_color(colors.foreground)
+                            .truncate()
+                            .child(if title.is_empty() {
+                                crate::i18n::t_shared("Untitled", cx)
+                            } else {
+                                gpui::SharedString::from(title.clone())
+                            }),
+                    )
+                    .when(!time.is_empty(), |view| {
+                        view.child(
+                            div()
+                                .font_family(monospace_font(cx))
+                                .text_xs()
+                                .line_height(px(16.))
+                                .text_color(colors.muted_foreground)
+                                .truncate()
+                                .child(time),
+                        )
+                    }),
+            )
+            .when_some(lock_glyph, |view, glyph| view.child(glyph))
+            .when(spinner, |view| {
+                view.child(spinner_icon(
+                    "upcoming-finalizing",
+                    14.,
+                    colors.muted_foreground,
+                ))
+            })
+            .when(live, |view| {
+                let stop_listening = crate::i18n::t_resolved("Stop listening", cx);
                 view.child(
                     div()
-                        .when(self.now_hovered, |badge| {
-                            badge.debug_selector(|| "timeline-current-time-badge".into())
-                        })
+                        .id("upcoming-live-stop")
+                        .a11y_button(stop_listening.text)
+                        .a11y_language(stop_listening.locale)
+                        .relative()
+                        .size_5()
+                        .flex_shrink_0()
                         .rounded(radius::FULL)
-                        .border_1()
-                        .border_color(rgb(RED_500))
-                        .bg(rgb(RED_500))
-                        .px_2()
-                        .py(px(2.))
-                        .font_family(monospace_font(cx))
-                        .text_size(px(11.))
-                        .line_height(px(14.))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(gpui::white())
-                        .shadow_xs()
-                        .opacity(if self.now_hovered { 1. } else { 0. })
-                        .group_hover("current-time", |style| style.opacity(1.))
-                        .child(label),
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .hover(|style| style.bg(colors.destructive.opacity(0.15)))
+                        .cursor_pointer()
+                        .on_click(cx.listener(|_, _, _, cx| {
+                            cx.stop_propagation();
+                            cx.emit(OpenNote::StopListening);
+                        }))
+                        .child(
+                            div()
+                                .group_hover("upcoming-live-item", |style| style.invisible())
+                                .child(dancing_sticks(
+                                    "upcoming-live",
+                                    amplitude,
+                                    colors.destructive,
+                                    (13., 14.),
+                                    (2., 2.),
+                                )),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .invisible()
+                                .group_hover("upcoming-live-item", |style| style.visible())
+                                .child(
+                                    svg()
+                                        .path("meeting/SquareIcon.svg")
+                                        .size(px(10.))
+                                        .text_color(colors.destructive),
+                                ),
+                        ),
                 )
-            })
+            });
+        self.interactive(content, entry.source, title, cx)
+            .group("upcoming-live-item")
             .into_any_element()
+    }
+
+    /// A timeline item's mouse handling: open on click, the note or event menu on right-click,
+    /// and dragging a note into chat or another note.
+    fn interactive(
+        &self,
+        view: gpui::Stateful<gpui::Div>,
+        source: Source,
+        title: Arc<str>,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let session = match source {
+            Source::Session(index) => Some(self.page.items[index].id.clone()),
+            Source::Event(_) => None,
+        };
+        let event_ids = match source {
+            Source::Event(index) => Some(&self.events.events[index])
+                .filter(|event| !event.tracking.is_empty())
+                .map(|event| (event.tracking.clone(), event.series.clone())),
+            Source::Session(_) => None,
+        };
+        view.when_some(session.clone(), |view, session| {
+            view.on_mouse_down(
+                gpui::MouseButton::Right,
+                cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                    this.focus.focus(window, cx);
+                    let ids = this.selected_ids();
+                    let bulk = !ids.is_empty();
+                    this.menu = Some(NoteMenu {
+                        position: event.position,
+                        ids: if bulk {
+                            ids
+                        } else {
+                            vec![session.clone()].into()
+                        },
+                        bulk,
+                        event: None,
+                        lock: super::note_lock::menu_row(&session, cx)
+                            .filter(|_| !bulk)
+                            .map(|(_, label, _)| label),
+                    });
+                    this.menu_index = 0;
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            )
+        })
+        // Shipping's timeline items drag into chat (as context) and into notes (as a mention).
+        .when_some(session, |view, session| {
+            view.on_drag(
+                crate::editor::drop::SessionDrag::localized(session, &title, cx),
+                |drag, _, _, cx| cx.new(|_| drag.clone()),
+            )
+        })
+        .when_some(event_ids, |view, event_ids| {
+            view.on_mouse_down(
+                gpui::MouseButton::Right,
+                cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                    this.focus.focus(window, cx);
+                    this.menu = Some(NoteMenu {
+                        position: event.position,
+                        ids: Arc::from([]),
+                        bulk: false,
+                        event: Some(event_ids.clone()),
+                        lock: None,
+                    });
+                    this.menu_index = 0;
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            )
+        })
+        .on_click(
+            cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                this.focus.focus(window, cx);
+                let id = match source {
+                    Source::Session(index) => this.page.items[index].id.clone(),
+                    Source::Event(index) => {
+                        if event.click_count() == 1 {
+                            cx.emit(OpenNote::Event(this.events.events[index].id.clone()));
+                        }
+                        return;
+                    }
+                };
+                let modifiers = event.modifiers();
+                let visible = this.visible_sessions();
+                this.selection.click(
+                    id.clone(),
+                    &visible,
+                    modifiers.secondary(cx),
+                    modifiers.shift,
+                );
+                if !modifiers.secondary(cx) && !modifiers.shift {
+                    if event.click_count() == 2 {
+                        cx.emit(OpenNote::Window(id));
+                    } else if event.click_count() == 1 {
+                        match super::note_lock::reveal_first(&id, cx) {
+                            Some(revealed) => cx
+                                .spawn(async move |this, cx| {
+                                    if revealed.await {
+                                        let _ =
+                                            this.update(cx, |_, cx| cx.emit(OpenNote::Current(id)));
+                                    }
+                                })
+                                .detach(),
+                            None => cx.emit(OpenNote::Current(id)),
+                        }
+                    }
+                }
+                cx.notify();
+            }),
+        )
     }
 
     fn render_item(
@@ -669,21 +964,9 @@ impl LibraryView {
                 )
             })
             .unwrap_or_default();
-        let muted = entry.start.is_some_and(|start| start > now);
-        let upcoming = self
-            .timeline
-            .upcoming
-            .clone()
-            .filter(|upcoming| upcoming.item == item);
         let event_opening = match entry.source {
             Source::Event(index) => self.opening.as_ref() == Some(&self.events.events[index].id),
             Source::Session(_) => false,
-        };
-        let event_ids = match entry.source {
-            Source::Event(index) => Some(&self.events.events[index])
-                .filter(|event| !event.tracking.is_empty())
-                .map(|event| (event.tracking.clone(), event.series.clone())),
-            Source::Session(_) => None,
         };
         let (id, title, folder, tags, session) = match entry.source {
             Source::Session(index) => {
@@ -769,8 +1052,8 @@ impl LibraryView {
         } else {
             colors.muted_foreground
         };
-        let content = div()
-            .id(id)
+        let content = self
+            .interactive(div().id(id), entry.source, title.clone(), cx)
             .a11y_row(label, selected)
             .when(cursor, |view| view.aria_active_descendant())
             .w_full()
@@ -781,7 +1064,6 @@ impl LibraryView {
             .gap(px(2.))
             .px_3()
             .py_2()
-            .when(upcoming.is_some(), |view| view.pl_4())
             .when(live, |view| view.pr_10())
             .when(lock_glyph.is_some(), |view| view.pr(px(lock_right + 22.)))
             .cursor_pointer()
@@ -796,101 +1078,6 @@ impl LibraryView {
                     .text_color(colors.destructive_foreground)
                     .hover(|style| style.bg(colors.destructive.opacity(0.9)))
             })
-            .when(muted && !live && upcoming.is_none(), |view| {
-                view.opacity(0.65)
-            })
-            .when_some(session.clone(), |view, session| {
-                view.on_mouse_down(
-                    gpui::MouseButton::Right,
-                    cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
-                        this.focus.focus(window, cx);
-                        let ids = this.selected_ids();
-                        let bulk = !ids.is_empty();
-                        this.menu = Some(NoteMenu {
-                            position: event.position,
-                            ids: if bulk {
-                                ids
-                            } else {
-                                vec![session.clone()].into()
-                            },
-                            bulk,
-                            event: None,
-                            lock: super::note_lock::menu_row(&session, cx)
-                                .filter(|_| !bulk)
-                                .map(|(_, label, _)| label),
-                        });
-                        this.menu_index = 0;
-                        cx.stop_propagation();
-                        cx.notify();
-                    }),
-                )
-            })
-            // Shipping's timeline items drag into chat (as context) and into notes (as a mention).
-            .when_some(session.clone(), |view, session| {
-                view.on_drag(
-                    crate::editor::drop::SessionDrag::localized(session, &title, cx),
-                    |drag, _, _, cx| cx.new(|_| drag.clone()),
-                )
-            })
-            .when_some(event_ids, |view, event_ids| {
-                view.on_mouse_down(
-                    gpui::MouseButton::Right,
-                    cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
-                        this.focus.focus(window, cx);
-                        this.menu = Some(NoteMenu {
-                            position: event.position,
-                            ids: Arc::from([]),
-                            bulk: false,
-                            event: Some(event_ids.clone()),
-                            lock: None,
-                        });
-                        this.menu_index = 0;
-                        cx.stop_propagation();
-                        cx.notify();
-                    }),
-                )
-            })
-            .on_click(cx.listener({
-                let source = entry.source;
-                move |this, event: &gpui::ClickEvent, window, cx| {
-                    this.focus.focus(window, cx);
-                    let id = match source {
-                        Source::Session(index) => this.page.items[index].id.clone(),
-                        Source::Event(index) => {
-                            if event.click_count() == 1 {
-                                cx.emit(OpenNote::Event(this.events.events[index].id.clone()));
-                            }
-                            return;
-                        }
-                    };
-                    let modifiers = event.modifiers();
-                    let visible = this.visible_sessions();
-                    this.selection.click(
-                        id.clone(),
-                        &visible,
-                        modifiers.secondary(cx),
-                        modifiers.shift,
-                    );
-                    if !modifiers.secondary(cx) && !modifiers.shift {
-                        if event.click_count() == 2 {
-                            cx.emit(OpenNote::Window(id));
-                        } else if event.click_count() == 1 {
-                            match super::note_lock::reveal_first(&id, cx) {
-                                Some(revealed) => cx
-                                    .spawn(async move |this, cx| {
-                                        if revealed.await {
-                                            let _ = this
-                                                .update(cx, |_, cx| cx.emit(OpenNote::Current(id)));
-                                        }
-                                    })
-                                    .detach(),
-                                None => cx.emit(OpenNote::Current(id)),
-                            }
-                        }
-                    }
-                    cx.notify();
-                }
-            }))
             .when(!folder.is_empty(), |view| {
                 view.child(
                     div()
@@ -1036,133 +1223,7 @@ impl LibraryView {
                         ),
                 )
             })
-            .when_some(upcoming.filter(|_| !live), |view, upcoming| {
-                view.child(
-                    div()
-                        .absolute()
-                        .top_2()
-                        .bottom_2()
-                        .left(px(6.))
-                        .w(px(2.))
-                        .rounded(radius::FULL)
-                        .overflow_hidden()
-                        .child(
-                            div()
-                                .absolute()
-                                .bottom_0()
-                                .left_0()
-                                .w_full()
-                                .h(gpui::relative(upcoming.progress))
-                                .rounded(radius::FULL)
-                                .bg(colors.destructive),
-                        ),
-                )
-            })
             .into_any_element()
-    }
-
-    /// The shipping chip stack above the timeline and the "Now" chip below it.
-    fn chips(
-        &self,
-        colors: Theme,
-        cx: &mut Context<Self>,
-    ) -> (Option<gpui::Div>, Option<gpui::Div>) {
-        if self.view.grouping != Grouping::Date {
-            return (None, None);
-        }
-        let upcoming = self.timeline.upcoming.as_ref().and_then(|upcoming| {
-            let row = self.timeline.item_row(upcoming.item)?;
-            (self.visibility(row) != Visibility::Visible)
-                .then(|| (row, upcoming.label.clone(), upcoming.locale))
-        });
-        let now = self
-            .timeline
-            .now_row()
-            .map(|row| (row, self.visibility(row)))
-            .filter(|_| upcoming.is_none());
-        let bottom = now
-            .filter(|(_, visibility)| *visibility == Visibility::Below)
-            .map(|(row, _)| {
-                div()
-                    .absolute()
-                    .bottom_2()
-                    .left_0()
-                    .right_0()
-                    .flex()
-                    .justify_center()
-                    .child(self.now_chip(row, false, colors, cx))
-            });
-        let now = now.filter(|(_, visibility)| *visibility == Visibility::Above);
-        if upcoming.is_none() && now.is_none() {
-            return (None, bottom);
-        }
-        let top = Some(
-            div()
-                .absolute()
-                .top_1()
-                .left_0()
-                .right_0()
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap_2()
-                .when_some(upcoming, |view, (row, label, locale)| {
-                    view.child(
-                        chip("upcoming-meeting", colors)
-                            .w(px(112.))
-                            .justify_center()
-                            .border_color(colors.destructive)
-                            .bg(colors.destructive)
-                            .text_color(colors.destructive_foreground)
-                            .font_weight(crate::ui::theme::MEDIUM)
-                            .shadow_md()
-                            .child(
-                                chip_icon("workspace/ArrowUp02IconBold.svg", 12.)
-                                    .text_color(colors.destructive_foreground),
-                            )
-                            .a11y_button(label.clone())
-                            .a11y_language(locale)
-                            .child(label)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.scroll_row_to(row, 0.45);
-                                cx.notify();
-                            })),
-                    )
-                })
-                .when_some(now, |view, (row, _)| {
-                    view.child(self.now_chip(row, true, colors, cx))
-                }),
-        );
-        (top, bottom)
-    }
-
-    fn now_chip(
-        &self,
-        row: usize,
-        up: bool,
-        colors: Theme,
-        cx: &mut Context<Self>,
-    ) -> gpui::Stateful<gpui::Div> {
-        let arrow = |path| chip_icon(path, 12.).text_color(colors.foreground);
-        let now = crate::i18n::t("Now", cx);
-        let go_back = crate::i18n::t_resolved("Go back to now", cx);
-        chip(if up { "now-up" } else { "now-down" }, colors)
-            .text_color(colors.foreground)
-            .font_weight(gpui::FontWeight::SEMIBOLD)
-            .shadow_md()
-            .hover(|style| style.bg(colors.accent))
-            .when(up, |view| view.child(arrow("workspace/ArrowUp02Icon.svg")))
-            .child(chip_icon("workspace/Sun01Icon.svg", 13.).text_color(rgb(0xfac800)))
-            .child(now)
-            .when(!up, |view| {
-                view.child(arrow("workspace/ArrowDown02Icon.svg"))
-            })
-            .a11y_button(go_back.text)
-            .a11y_language(go_back.locale)
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.scroll_row_to(row, 0.5);
-                cx.notify();
-            }))
     }
 
     /// Shipping's `sticky` bucket heading: one pins at a time, and the next bucket pushes it up
@@ -1209,28 +1270,6 @@ fn heading(label: Arc<str>, colors: Theme) -> gpui::Div {
         .child(gpui::SharedString::from(label))
 }
 
-fn chip(id: &'static str, colors: Theme) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .group(id)
-        .h_6()
-        .flex()
-        .items_center()
-        .gap_1()
-        .px(px(10.))
-        .rounded(radius::FULL)
-        .border_1()
-        .border_color(colors.border)
-        .bg(colors.card)
-        .text_xs()
-        .line_height(px(16.))
-        .cursor_pointer()
-}
-
-fn chip_icon(path: &'static str, size: f32) -> gpui::Svg {
-    svg().path(path).size(px(size)).flex_shrink_0()
-}
-
 fn fade(color: Hsla) -> gpui::Div {
     div()
         .absolute()
@@ -1245,113 +1284,12 @@ fn fade(color: Hsla) -> gpui::Div {
         ))
 }
 
-#[derive(Clone, Copy)]
-enum NowOffset {
-    Above(f32),
-    Ratio(f32),
-}
-
-struct NowIndicatorLayer {
-    scroll: ListState,
-    row: usize,
-    offset: NowOffset,
-    element: Option<gpui::AnyElement>,
-}
-
-impl gpui::Element for NowIndicatorLayer {
-    type RequestLayoutState = ();
-    type PrepaintState = Option<gpui::Bounds<Pixels>>;
-
-    fn id(&self) -> Option<gpui::ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _id: Option<&gpui::GlobalElementId>,
-        _inspector_id: Option<&gpui::InspectorElementId>,
-        window: &mut Window,
-        cx: &mut gpui::App,
-    ) -> (gpui::LayoutId, Self::RequestLayoutState) {
-        let mut style = gpui::Style {
-            position: gpui::Position::Absolute,
-            ..Default::default()
-        };
-        style.inset.top = px(0.).into();
-        style.inset.right = px(0.).into();
-        style.inset.bottom = px(0.).into();
-        style.inset.left = px(0.).into();
-        (window.request_layout(style, [], cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _id: Option<&gpui::GlobalElementId>,
-        _inspector_id: Option<&gpui::InspectorElementId>,
-        bounds: gpui::Bounds<Pixels>,
-        _: &mut Self::RequestLayoutState,
-        window: &mut Window,
-        cx: &mut gpui::App,
-    ) -> Self::PrepaintState {
-        let item_bounds = self.scroll.bounds_for_item(self.row)?;
-        let y = match self.offset {
-            NowOffset::Above(above) => item_bounds.top() + px(above),
-            NowOffset::Ratio(ratio) => item_bounds.top() + item_bounds.size.height * ratio,
-        };
-        let half = px(10.);
-        if y + half < bounds.top() || y - half > bounds.bottom() {
-            return None;
-        }
-        let mut element = self.element.take()?;
-        let indicator_bounds = gpui::Bounds::new(
-            gpui::point(bounds.left(), y - half),
-            gpui::size(bounds.size.width, px(20.)),
-        );
-        window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
-            element.layout_as_root(
-                gpui::size(bounds.size.width.into(), px(20.).into()),
-                window,
-                cx,
-            );
-            element.prepaint_at(indicator_bounds.origin, window, cx);
-        });
-        self.element = Some(element);
-        Some(indicator_bounds)
-    }
-
-    fn paint(
-        &mut self,
-        _id: Option<&gpui::GlobalElementId>,
-        _inspector_id: Option<&gpui::InspectorElementId>,
-        bounds: gpui::Bounds<Pixels>,
-        _: &mut Self::RequestLayoutState,
-        prepaint: &mut Self::PrepaintState,
-        window: &mut Window,
-        cx: &mut gpui::App,
-    ) {
-        if prepaint.is_none() {
-            return;
-        }
-        if let Some(element) = &mut self.element {
-            window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
-                element.paint(window, cx);
-            });
-        }
-    }
-}
-
 impl Render for LibraryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.centre_row(window);
         let colors = theme(window);
         let remaining = self.remaining_scroll();
-        let (chips, bottom_now) = self.chips(colors, cx);
         let sticky = self.sticky_heading(colors);
-        let now_indicator = self.now_indicator(cx);
         div()
             .id("timeline")
             .a11y_group(gpui::Role::List, "Timeline")
@@ -1433,11 +1371,8 @@ impl Render for LibraryView {
                 )
                 .size_full(),
             )
-            .when_some(now_indicator, |view, layer| view.child(layer))
             .when(remaining > px(12.), |view| view.child(fade(colors.card)))
             .when_some(sticky, |view, sticky| view.child(sticky))
-            .when_some(chips, |view, chips| view.child(chips))
-            .when_some(bottom_now, |view, chip| view.child(chip))
             .when_some(self.menu.clone(), |view, menu| {
                 view.child(gpui::deferred(
                     gpui::anchored()
@@ -1665,97 +1600,6 @@ mod tests {
         assert_eq!(selection.ids, HashSet::from([ids[0].clone()]));
     }
 
-    #[gpui::test]
-    fn now_indicator_overlay_extends_unclipped_across_following_heading(
-        cx: &mut gpui::TestAppContext,
-    ) {
-        use chrono::Timelike;
-
-        let now = Utc::now();
-        let tz = if (2..22).contains(&now.hour()) {
-            chrono_tz::UTC
-        } else {
-            chrono_tz::Pacific::Honolulu
-        };
-        let event_start = now + chrono::Duration::minutes(30);
-        let past_at: Arc<str> = (now - chrono::Duration::days(1)).to_rfc3339().into();
-        let events = EventWindow {
-            events: Arc::from([super::timeline::TimelineEvent {
-                id: "ev-future".into(),
-                title: "Future event".into(),
-                start: event_start,
-                end: Some(event_start + chrono::Duration::hours(1)),
-                all_day: false,
-                tracking: "".into(),
-                series: "".into(),
-            }]),
-        };
-        let page = Arc::new(LibraryPage {
-            items: Arc::from([desktop_runtime::SessionSummary {
-                id: SessionId("yesterday-note".into()),
-                title: "Yesterday note".into(),
-                updated_at: past_at.clone(),
-                created_at: past_at,
-                folder_path: "".into(),
-                tag_line: "".into(),
-                event_start: "".into(),
-                event_end: "".into(),
-                has_event: false,
-                has_content: false,
-            }]),
-            offset: 0,
-            has_more: false,
-        });
-        cx.update(crate::ui::theme::UiFonts::init);
-        let (library, cx) = cx.add_window_view(|_, cx| LibraryView::new(cx));
-        cx.simulate_resize(gpui::size(px(280.), px(400.)));
-        library.update(cx, |library, cx| {
-            library.set_clock(false, Some(tz), cx);
-            library.set_events(events, cx);
-            library.set_page(page, cx);
-        });
-        let mut indicator = None;
-        for _ in 0..40 {
-            cx.update(|window, cx| window.draw(cx).clear(cx));
-            cx.run_until_parked();
-            if let Some(bounds) = cx.debug_bounds("timeline-current-time") {
-                indicator = Some(bounds);
-                break;
-            }
-        }
-        let indicator = indicator.expect("now indicator bounds rendered");
-        let (row_bounds, next_bounds) = library.read_with(cx, |library, _| {
-            let now_row = library.timeline.now_row().expect("now row");
-            (
-                library.scroll.bounds_for_item(now_row).unwrap(),
-                library.scroll.bounds_for_item(now_row + 1).unwrap(),
-            )
-        });
-        assert_eq!(indicator.size.height, px(20.));
-        assert_eq!(indicator.top(), row_bounds.top() - px(10.));
-        assert!(indicator.bottom() > next_bounds.top());
-        assert!(cx.debug_bounds("timeline-current-time-badge").is_none());
-
-        let overlap = gpui::point(
-            indicator.center().x,
-            (next_bounds.top() + indicator.bottom()) * 0.5,
-        );
-        cx.simulate_mouse_move(overlap, None, gpui::Modifiers::none());
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        cx.run_until_parked();
-
-        let badge = cx
-            .debug_bounds("timeline-current-time-badge")
-            .expect("hovered now badge bounds rendered");
-        assert!(badge.contains(&overlap));
-        assert!(badge.bottom() > next_bounds.top());
-
-        cx.simulate_mouse_move(gpui::point(px(1.), px(1.)), None, gpui::Modifiers::none());
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        cx.run_until_parked();
-        assert!(cx.debug_bounds("timeline-current-time-badge").is_none());
-    }
-
     #[test]
     fn timeline_headings_tag_resolved_language_without_tagging_user_folders() {
         use chrono::Timelike;
@@ -1819,7 +1663,9 @@ mod tests {
                 all_day: false,
                 tracking: "".into(),
                 series: "".into(),
+                color: "".into(),
             }]),
+            connected: false,
         };
 
         let window = crate::ui::a11y::TestA11yWindow::open(
@@ -1842,7 +1688,12 @@ mod tests {
             Some("es")
         );
         assert_eq!(
-            tree.find(Role::Heading, "Mañana").effective_language(),
+            tree.find(Role::Heading, "Próximos").effective_language(),
+            Some("es")
+        );
+        assert_eq!(
+            tree.find(Role::Heading, "Notas anteriores")
+                .effective_language(),
             Some("es")
         );
         assert_eq!(
@@ -1857,7 +1708,7 @@ mod tests {
             Some("ko")
         );
         assert_eq!(
-            ko_tree.find(Role::Heading, "내일").effective_language(),
+            ko_tree.find(Role::Heading, "예정").effective_language(),
             Some("ko")
         );
 
@@ -1886,10 +1737,24 @@ mod tests {
         );
     }
 
-    #[gpui::test]
-    fn only_events_the_timeline_lists_leave_the_library_non_empty(cx: &mut gpui::TestAppContext) {
-        cx.update(|cx| cx.set_global(crate::i18n::LocaleState::default()));
-        let event = |start: chrono::DateTime<Utc>| EventWindow {
+    fn note(id: &str, at: chrono::DateTime<Utc>) -> desktop_runtime::SessionSummary {
+        let at: Arc<str> = at.to_rfc3339().into();
+        desktop_runtime::SessionSummary {
+            id: SessionId(id.into()),
+            title: id.into(),
+            updated_at: at.clone(),
+            created_at: at,
+            folder_path: "".into(),
+            tag_line: "".into(),
+            event_start: "".into(),
+            event_end: "".into(),
+            has_event: false,
+            has_content: true,
+        }
+    }
+
+    fn standup(start: chrono::DateTime<Utc>, connected: bool) -> EventWindow {
+        EventWindow {
             events: Arc::from([super::timeline::TimelineEvent {
                 id: "ev".into(),
                 title: "Standup".into(),
@@ -1898,16 +1763,42 @@ mod tests {
                 all_day: false,
                 tracking: "".into(),
                 series: "".into(),
+                color: "".into(),
             }]),
+            connected,
+        }
+    }
+
+    #[gpui::test]
+    fn home_shows_its_shortcuts_only_without_past_notes_or_an_upcoming_section(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(|cx| cx.set_global(crate::i18n::LocaleState::default()));
+        let page = |items: Vec<desktop_runtime::SessionSummary>| {
+            Arc::new(LibraryPage {
+                items: items.into(),
+                offset: 0,
+                has_more: false,
+            })
         };
+        let now = Utc::now();
         let library = cx.new(LibraryView::new);
         library.update(cx, |library, cx| {
-            library.set_events(event(Utc::now() + chrono::Duration::days(2)), cx);
+            library.set_events(standup(now + chrono::Duration::days(6), false), cx);
+            library.set_page(
+                page(vec![note("Later", now + chrono::Duration::days(6))]),
+                cx,
+            );
             assert!(
                 library.is_empty(),
-                "an event after tomorrow is left to Calendar, so Home shows its shortcuts"
+                "a meeting and a note past Upcoming's last day are left to Calendar"
             );
-            library.set_events(event(Utc::now() + chrono::Duration::hours(1)), cx);
+            library.set_events(standup(now + chrono::Duration::days(6), true), cx);
+            assert!(
+                !library.is_empty(),
+                "a connected calendar keeps Upcoming, empty or not"
+            );
+            library.set_events(standup(now + chrono::Duration::days(2), false), cx);
             library.set_view(
                 View {
                     grouping: Grouping::Folder,
@@ -1915,8 +1806,55 @@ mod tests {
                 },
                 cx,
             );
+            assert!(!library.is_empty(), "Upcoming ignores the sort");
+            library.set_events(EventWindow::default(), cx);
+            assert!(library.is_empty());
+            library.set_page(
+                page(vec![note("Earlier", now - chrono::Duration::hours(1))]),
+                cx,
+            );
             assert!(!library.is_empty());
         });
+    }
+
+    #[gpui::test]
+    fn keyboard_walks_upcoming_notes_before_past_notes(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::ui::theme::UiFonts::init);
+        cx.update(|cx| cx.set_global(crate::i18n::LocaleState::default()));
+        let now = Utc::now();
+        let mut prep = note("Prep", now - chrono::Duration::days(3));
+        prep.event_start = (now + chrono::Duration::hours(2)).to_rfc3339().into();
+        let page = Arc::new(LibraryPage {
+            items: Arc::from([note("Earlier", now - chrono::Duration::hours(1)), prep]),
+            offset: 0,
+            has_more: false,
+        });
+        let (library, cx) = cx.add_window_view(|_, cx| {
+            let mut library = LibraryView::new(cx);
+            library.set_events(standup(now + chrono::Duration::hours(1), true), cx);
+            library.set_page(page, cx);
+            library
+        });
+        let opened = Arc::new(std::sync::Mutex::new(Vec::<SessionId>::new()));
+        let recorded = opened.clone();
+        let _subscription = cx.update(|_, cx| {
+            cx.subscribe(&library, move |_, event, _| {
+                if let OpenNote::Current(id) = event {
+                    recorded.lock().unwrap().push(id.clone());
+                }
+            })
+        });
+        cx.update(|window, cx| {
+            let focus = library.read(cx).focus.clone();
+            focus.focus(window, cx);
+            window.draw(cx).clear(cx);
+        });
+        cx.simulate_keystrokes("down");
+        cx.simulate_keystrokes("down");
+        assert_eq!(
+            opened.lock().unwrap().as_slice(),
+            [SessionId("Prep".into()), SessionId("Earlier".into())]
+        );
     }
 
     #[gpui::test]

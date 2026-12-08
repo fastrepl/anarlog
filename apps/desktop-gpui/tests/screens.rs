@@ -138,7 +138,7 @@ fn main() {
         return;
     }
     if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("navigation") {
-        navigation(&mut cx, window, &out);
+        navigation(&mut cx, window, &runtime, &out);
         return;
     }
     if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("toasts") {
@@ -319,12 +319,13 @@ fn main() {
 }
 
 /// The navigation sidebar beside Home, a note page with its way back to Home, the custom
-/// sidebars that replace the navigation, and Home in a window too narrow for the sidebar. Only
-/// routes, the sidebar toggle and the window size drive it, so it renders the same under every
-/// platform's titlebar.
+/// sidebars that replace the navigation, Home in a window too narrow for the sidebar, and Home
+/// without a calendar or anything upcoming. Only routes, the sidebar toggle, the window size and
+/// the library drive it, so it renders the same under every platform's titlebar.
 fn navigation(
     cx: &mut HeadlessAppContext,
     window: WindowHandle<ApplicationView>,
+    runtime: &RuntimeHandle,
     out: &std::path::Path,
 ) {
     let toggle_sidebar = |cx: &mut HeadlessAppContext| {
@@ -365,9 +366,19 @@ fn navigation(
     capture(cx, window, out, "nav-home-collapsed");
     toggle_sidebar(cx);
     resize(cx, 640.);
+    // Back at the top: Home revealed the note opened last.
+    home_top(cx, window);
     capture(cx, window, out, "nav-home-narrow");
     resize(cx, WINDOW.0);
     toggle_sidebar(cx);
+    script(
+        runtime,
+        "UPDATE calendars SET enabled = 0;
+        UPDATE events SET deleted_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+        WHERE julianday(COALESCE(NULLIF(ended_at, ''), started_at)) > julianday('now');",
+    );
+    settle(cx);
+    capture(cx, window, out, "nav-home-no-upcoming");
 }
 
 /// UI zoom. Headless windows skip the platform adapter that zooms real windows
@@ -794,21 +805,18 @@ fn toasts(
     out: &std::path::Path,
 ) {
     use desktop_gpui::application::toasts::{self, Toast};
-    open(cx, window, Route::Home);
-    // Home reveals the last opened note; the rows below are counted from the top.
-    scroll(cx, window, 5000.);
-    // "Welcome to Anarlog" in the timeline: Delete Note is its menu's third item.
-    right_click(cx, window, 335., 350.);
+    past_notes(cx, window);
+    // "Welcome to Anarlog" in Past notes: Delete Note is its menu's third item.
+    right_click(cx, window, 335., 207.);
     type_text(cx, window, &["down", "down", "enter"]);
     capture(cx, window, out, "toast-undo");
     pointer(cx, window, 734., 560.);
     capture(cx, window, out, "toast-undo-hover");
     click(cx, window, 597., 558.);
     capture(cx, window, out, "toast-undo-restored");
-    open(cx, window, Route::Home);
-    scroll(cx, window, 5000.);
-    modified_click(cx, window, 335., 296.);
-    modified_click(cx, window, 335., 350.);
+    past_notes(cx, window);
+    modified_click(cx, window, 335., 152.);
+    modified_click(cx, window, 335., 207.);
     type_text(cx, window, &["backspace"]);
     capture(cx, window, out, "delete-confirm");
     type_text(cx, window, &["escape"]);
@@ -852,6 +860,24 @@ fn toasts(
         capture(cx, window, out, name);
         cx.update(|cx| toasts::dismiss(&id, cx));
         pointer(cx, window, 600., 30.);
+    }
+}
+
+/// Home scrolled to the top of Past notes, past the seeded Upcoming card, so its rows sit at
+/// fixed positions whichever note Home revealed.
+fn past_notes(cx: &mut HeadlessAppContext, window: WindowHandle<ApplicationView>) {
+    open(cx, window, Route::Home);
+    home_top(cx, window);
+    for _ in 0..3 {
+        scroll(cx, window, -120.);
+    }
+}
+
+/// Home scrolled back to the top. A scroll stops at the rows drawn so far, so it moves in steps
+/// that each draw more of them.
+fn home_top(cx: &mut HeadlessAppContext, window: WindowHandle<ApplicationView>) {
+    for _ in 0..3 {
+        scroll(cx, window, 5000.);
     }
 }
 
@@ -1047,9 +1073,9 @@ fn locks(
         runtime,
         "UPDATE sessions SET locked = 1 WHERE id = 's-standup'",
     );
-    open(cx, window, Route::Home);
+    past_notes(cx, window);
     capture(cx, window, out, "lock-timeline");
-    right_click(cx, window, 335., 285.);
+    right_click(cx, window, 335., 152.);
     capture(cx, window, out, "lock-context-menu");
     type_text(cx, window, &["escape"]);
     open(cx, window, Route::Session(SessionId("s-sync".into())));
@@ -1784,11 +1810,11 @@ fn timeline_details(
     window: WindowHandle<ApplicationView>,
     out: &std::path::Path,
 ) {
-    open(cx, window, Route::Home);
+    past_notes(cx, window);
     let mut live = LiveMeeting::new(SessionId("s-standup".into()), SessionMode::Active);
     live.amplitude = 0.35;
     set_live(cx, Some(live));
-    pointer(cx, window, 335., 155.);
+    pointer(cx, window, 335., 152.);
     capture(cx, window, out, "timeline-live-hover");
     set_live(cx, None);
 }

@@ -81,16 +81,39 @@ fn sidebar_names_its_controls_and_lists_the_timeline() {
     let rows = timeline.items(Role::Button);
     assert!(
         rows.iter()
-            .any(|row| row.label().contains("Weekly product sync")),
+            .any(|row| row.label().contains("Welcome to Anarlog")),
         "{}",
         timeline.outline()
     );
     assert!(timeline.items(Role::Heading).len() > 1);
+    // Upcoming lists the meeting in progress first, then the next days', above Past notes.
+    timeline.find(Role::Heading, "Upcoming");
+    timeline.find(Role::Heading, "Past notes");
+    let upcoming = timeline.find(Role::List, "Upcoming");
+    let meetings = upcoming.items(Role::Button);
+    assert!(
+        meetings[0].label().starts_with("Platform sync, "),
+        "{}",
+        upcoming.outline()
+    );
+    assert!(
+        meetings
+            .iter()
+            .any(|meeting| meeting.label().starts_with("Partner check-in, ")),
+        "{}",
+        upcoming.outline()
+    );
+    assert!(
+        !meetings
+            .iter()
+            .any(|meeting| meeting.label().contains("Welcome to Anarlog")),
+        "a past note stays out of Upcoming"
+    );
 
     // Opening a note from its row shows the note's title in place of Home, with a way back.
     let row = rows
         .iter()
-        .find(|row| row.label().contains("Weekly product sync"))
+        .find(|row| row.label().contains("Welcome to Anarlog"))
         .unwrap()
         .id;
     app.press(row);
@@ -99,10 +122,48 @@ fn sidebar_names_its_controls_and_lists_the_timeline() {
     assert!(tree.try_find(Role::Navigation, "Workspace").is_none());
     assert_eq!(
         tree.root().items(Role::TextInput)[0].value(),
-        Some("Weekly product sync")
+        Some("Welcome to Anarlog")
     );
     app.press(tree.find(Role::Button, "Home").id);
     app.tree().find(Role::List, "Timeline");
+}
+
+#[test]
+fn a_meeting_in_upcoming_opens_its_note_which_takes_its_place() {
+    let app = Harness::start();
+    let meeting = app
+        .tree()
+        .find(Role::List, "Upcoming")
+        .items(Role::Button)
+        .iter()
+        .find(|meeting| meeting.label().starts_with("Platform sync, "))
+        .unwrap()
+        .id;
+    app.press(meeting);
+    let tree = app.tree();
+    assert_eq!(
+        tree.root()
+            .items(Role::TextInput)
+            .first()
+            .and_then(|title| title.value()),
+        Some("Platform sync"),
+        "{}",
+        tree.outline()
+    );
+    // Its note now stands in for the event, once.
+    app.press(tree.find(Role::Button, "Home").id);
+    let tree = app.tree();
+    let upcoming = tree.find(Role::List, "Upcoming");
+    let meetings = upcoming.items(Role::Button);
+    assert_eq!(
+        meetings
+            .iter()
+            .filter(|meeting| meeting.label().starts_with("Platform sync, "))
+            .count(),
+        1,
+        "{}",
+        upcoming.outline()
+    );
 }
 
 #[test]
@@ -150,7 +211,7 @@ fn opening_a_note_from_home_with_the_right_panel_open_keeps_its_sidebar_hidden()
         .find(Role::List, "Timeline")
         .items(Role::Button)
         .iter()
-        .find(|row| row.label().contains("Weekly product sync"))
+        .find(|row| row.label().contains("Welcome to Anarlog"))
         .unwrap()
         .id;
     app.press(row);

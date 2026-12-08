@@ -317,6 +317,60 @@ fn timeline_events_skip_ignored_declined_and_noted_events() {
 }
 
 #[test]
+fn timeline_events_carry_their_calendar_colour_and_whether_a_calendar_is_connected() {
+    block_on(async {
+        let (_directory, runtime) = start().await;
+        let load = || async {
+            super::timeline::load_events(&runtime, CancellationToken::new())
+                .unwrap()
+                .receive()
+                .await
+                .unwrap()
+        };
+        let empty = load().await;
+        assert!(!empty.connected && empty.events.is_empty());
+        execute(
+            &runtime,
+            "INSERT INTO calendars(id,name,enabled,color) VALUES ('off','Off',0,'#111111')",
+            vec![],
+        )
+        .await;
+        assert!(
+            !load().await.connected,
+            "a disabled calendar is not connected"
+        );
+        execute(
+            &runtime,
+            "INSERT INTO calendars(id,name,enabled,color) VALUES ('work','Work',1,'#3b82f6')",
+            vec![],
+        )
+        .await;
+        let quiet = load().await;
+        assert!(quiet.connected && quiet.events.is_empty());
+        // Four days ahead is past Upcoming's last day, so that day loads in full at any hour.
+        execute(
+            &runtime,
+            "INSERT INTO events(id,title,calendar_id,started_at,ended_at)
+            VALUES ('late','Late','work',strftime('%Y-%m-%dT%H:%M:%SZ','now','+4 days'),
+                strftime('%Y-%m-%dT%H:%M:%SZ','now','+4 days','+1 hours'))",
+            vec![],
+        )
+        .await;
+        let window = load().await;
+        assert!(window.connected);
+        assert_eq!(
+            window
+                .events
+                .iter()
+                .map(|event| (event.id.as_ref(), event.color.as_ref()))
+                .collect::<Vec<_>>(),
+            [("late", "#3b82f6")]
+        );
+        runtime.shutdown().await.unwrap();
+    });
+}
+
+#[test]
 fn note_folder_resolution_follows_moved_and_locked_notes_and_rejects_deleted_notes() {
     block_on(async {
         let (directory, runtime) = start().await;

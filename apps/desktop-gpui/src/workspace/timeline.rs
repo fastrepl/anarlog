@@ -1,6 +1,5 @@
-//! Sidebar timeline model, ported from the shipping `sidebar/timeline`: upcoming calendar
-//! events merge with the session page into date (or folder) buckets, with the current-time
-//! indicator and the upcoming-meeting status.
+//! Home's timeline model: upcoming calendar events and notes by day, then the notes that have
+//! started in date (or folder) buckets, with the upcoming-meeting status.
 
 use std::{cmp::Ordering as CmpOrdering, sync::Arc, time::Duration};
 
@@ -15,6 +14,8 @@ use serde_json::Value;
 use super::mutations::failure;
 
 const UPCOMING_WINDOW_MS: i64 = 5 * 60 * 1000;
+/// Upcoming lists today and the three days after it.
+const UPCOMING_DAYS: u64 = 4;
 
 macro_rules! event_filter {
     () => {
@@ -31,19 +32,24 @@ macro_rules! event_filter {
     };
 }
 
-/// Events the timeline can show: not over yet and starting before the day after tomorrow in
-/// any timezone. Events that already have a note are shown through that note instead.
+/// Events Upcoming can show: not over yet and starting before the end of its last day in any
+/// timezone. Events that already have a note are shown through that note instead. The outer
+/// join always returns a row, so the watch also sees a calendar being connected or removed.
 const EVENT_QUERY: &str = concat!(
-    "SELECT e.id, substr(e.title,1,4096) AS title, e.started_at, e.ended_at, e.is_all_day,
-        e.tracking_id_event AS tracking, e.recurrence_series_id AS series
-    FROM events e WHERE ",
+    "SELECT EXISTS(SELECT 1 FROM calendars WHERE enabled = 1 AND deleted_at IS NULL) AS connected,
+        e.* FROM (SELECT 1) LEFT JOIN (
+    SELECT e.id, substr(e.title,1,4096) AS title, e.started_at, e.ended_at, e.is_all_day,
+        e.tracking_id_event AS tracking, e.recurrence_series_id AS series,
+        COALESCE(c.color,'') AS color
+    FROM events e LEFT JOIN calendars c ON c.id = e.calendar_id AND c.deleted_at IS NULL WHERE ",
     event_filter!(),
     " AND NOT EXISTS(SELECT 1 FROM sessions s WHERE s.deleted_at IS NULL AND (s.event_id = e.id
         OR (e.tracking_id_event <> '' AND s.event_json <> ''
             AND CASE WHEN json_valid(s.event_json) THEN json_extract(s.event_json,'$.tracking_id') END = e.tracking_id_event)))
     AND julianday(COALESCE(NULLIF(e.ended_at,''), e.started_at)) > julianday('now','-1 day')
-    AND julianday(e.started_at) < julianday('now','+3 days')
-    ORDER BY e.started_at, e.id LIMIT 200"
+    AND julianday(e.started_at) < julianday('now','+5 days')
+    ORDER BY e.started_at, e.id LIMIT 200) e ON 1
+    ORDER BY e.started_at, e.id"
 );
 
 #[derive(Clone, Debug, PartialEq)]
@@ -57,23 +63,18 @@ pub struct TimelineEvent {
     pub tracking: Arc<str>,
     /// Recurring series; empty for one-off events.
     pub series: Arc<str>,
+    /// Its calendar's colour; empty when unknown.
+    pub color: Arc<str>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EventWindow {
     pub events: Arc<[TimelineEvent]>,
+    /// An enabled calendar exists, so Home keeps its Upcoming section even when it is empty.
+    pub connected: bool,
 }
 
-impl EventWindow {
-    /// Whether the timeline lists any of these events by date. The query also loads events
-    /// that ended in the last day or start after tomorrow, which Home leaves to Calendar.
-    pub fn lists_any(&self, now: DateTime<Utc>, timezone: Option<Tz>) -> bool {
-        let upper = tomorrow_upper_bound(now, timezone);
-        self.events.iter().any(|event| listed(event, now, upper))
-    }
-}
-
-/// Not over yet and starting before the day after tomorrow.
+/// Not over yet and starting before `upper`.
 fn listed(event: &TimelineEvent, now: DateTime<Utc>, upper: DateTime<Utc>) -> bool {
     event.start < upper && event.end.unwrap_or(event.start) > now
 }
@@ -89,6 +90,11 @@ pub fn load_events(
             .await
             .map_err(failure)?;
         Ok(EventWindow {
+            connected: rows
+                .first()
+                .and_then(|row| row.get("connected"))
+                .and_then(Value::as_i64)
+                == Some(1),
             events: rows.iter().filter_map(event_row).collect(),
         })
     })
@@ -109,6 +115,7 @@ fn event_row(row: &Value) -> Option<TimelineEvent> {
         all_day: row.get("is_all_day").and_then(Value::as_i64) == Some(1),
         tracking: text("tracking").into(),
         series: text("series").into(),
+        color: text("color").into(),
     })
 }
 
@@ -178,7 +185,7 @@ pub enum Precision {
 
 #[cfg(test)]
 pub fn bucket(date: NaiveDate, today: NaiveDate) -> (String, Precision) {
-    let (label, _, precision, _, _) = bucket_for_locale(date, today, crate::i18n::SOURCE_LOCALE);
+    let (label, _, precision) = bucket_for_locale(date, today, crate::i18n::SOURCE_LOCALE);
     (label, precision)
 }
 
@@ -186,10 +193,8 @@ fn bucket_for_locale(
     date: NaiveDate,
     today: NaiveDate,
     locale: &str,
-) -> (String, &'static str, Precision, bool, bool) {
+) -> (String, &'static str, Precision) {
     let days = date.signed_duration_since(today).num_days();
-    let is_today = days == 0;
-    let is_future = days > 0;
     let (label, resolved_locale) = match days {
         0 => {
             let text = crate::i18n::t_resolved_for(locale, "Today");
@@ -242,7 +247,7 @@ fn bucket_for_locale(
                     &[("weeks", weeks_str.as_str())],
                 ),
             };
-            return (label, resolved_locale, Precision::Date, false, is_future);
+            return (label, resolved_locale, Precision::Date);
         }
         _ => {
             let months = ((date.year() - today.year()) * 12 + date.month() as i32
@@ -270,10 +275,10 @@ fn bucket_for_locale(
                     &[("months", months_str.as_str())],
                 ),
             };
-            return (label, resolved_locale, Precision::Date, false, is_future);
+            return (label, resolved_locale, Precision::Date);
         }
     };
-    (label, resolved_locale, Precision::Time, is_today, is_future)
+    (label, resolved_locale, Precision::Time)
 }
 
 /// The item time; date precision (week and month buckets, folder grouping) adds the date and,
@@ -338,54 +343,51 @@ pub struct Item {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Row {
+    /// A section's label: Upcoming or Past notes.
+    Section {
+        label: Arc<str>,
+        locale: &'static str,
+    },
+    /// The Upcoming card.
+    Upcoming,
     Heading {
         label: Arc<str>,
         /// Resolved BCP 47 locale for translated headings (`None` for user-named folders).
         locale: Option<&'static str>,
     },
-    /// `indicator` places the current-time line inside an ongoing item, as a fraction of its
-    /// height from the top.
-    Item { item: usize, indicator: Option<f32> },
-    /// The current-time line between items, with the shipping gaps around it.
-    Now { above: f32, below: f32 },
+    Item {
+        item: usize,
+    },
 }
 
+/// One day of the Upcoming card, with its items in order.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Upcoming {
-    pub item: usize,
-    pub label: String,
-    pub locale: &'static str,
-    /// Time left in the five-minute lead-up; 1 while the meeting is in progress.
-    pub progress: f32,
+pub struct UpcomingDay {
+    pub date: NaiveDate,
+    pub items: Vec<usize>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Timeline {
     pub rows: Vec<Row>,
     pub items: Vec<Item>,
-    pub upcoming: Option<Upcoming>,
+    /// The Upcoming card's days; `None` leaves the section out.
+    pub upcoming: Option<Vec<UpcomingDay>>,
+    /// The meeting in progress, or else one starting within five minutes.
+    pub meeting: Option<usize>,
     pub now: Option<DateTime<Utc>>,
-    today_heading: Option<usize>,
 }
 
 impl Timeline {
-    pub fn now_row(&self) -> Option<usize> {
-        self.rows.iter().position(|row| {
-            matches!(
-                row,
-                Row::Now { .. }
-                    | Row::Item {
-                        indicator: Some(_),
-                        ..
-                    }
-            )
-        })
-    }
-
-    pub fn item_row(&self, item: usize) -> Option<usize> {
-        self.rows
-            .iter()
-            .position(|row| matches!(row, Row::Item { item: found, .. } if *found == item))
+    /// Items in the order Home shows them: Upcoming, then Past notes.
+    pub fn order(&self) -> impl Iterator<Item = usize> + '_ {
+        let upcoming = self.upcoming.iter().flatten();
+        upcoming
+            .flat_map(|day| day.items.iter().copied())
+            .chain(self.rows.iter().filter_map(|row| match row {
+                Row::Item { item } => Some(*item),
+                _ => None,
+            }))
     }
 
     /// The heading of the bucket a row belongs to.
@@ -402,40 +404,22 @@ impl Timeline {
     }
 
     /// Shipping's sticky bucket heading while `row` is the first visible row: the heading's row,
-    /// its label and the row where the next bucket starts and pushes it out. A current-time
-    /// line before a heading leads that next bucket, as in shipping's bucket markup; Today's
-    /// own line after its items stays in Today.
+    /// its label and the row where the next bucket starts and pushes it out.
     pub fn sticky(&self, row: usize) -> Option<(usize, &Arc<str>, Option<usize>)> {
         let (index, label) = self.heading_for(row)?;
         let end = (index + 1..self.rows.len())
-            .find(|next| matches!(self.rows[*next], Row::Heading { .. }))
-            .map(|next| {
-                if Some(index) != self.today_heading
-                    && matches!(self.rows[next - 1], Row::Now { .. })
-                {
-                    next - 1
-                } else {
-                    next
-                }
-            });
+            .find(|next| matches!(self.rows[*next], Row::Heading { .. }));
         end.is_none_or(|end| row < end)
             .then_some((index, label, end))
     }
 
-    /// When the clock next changes what the timeline shows: every second while a meeting is
-    /// about to start, otherwise the next minute or item boundary.
+    /// When the clock next changes what the timeline shows: the next minute, or sooner when an
+    /// item starts, ends or comes within five minutes of starting.
     pub fn next_refresh(&self) -> Duration {
         let Some(now) = self.now else {
             return Duration::from_secs(60);
         };
         let now_ms = now.timestamp_millis();
-        if self
-            .upcoming
-            .as_ref()
-            .is_some_and(|status| status.progress < 1.)
-        {
-            return Duration::from_millis((1000 - now_ms.rem_euclid(1000)).max(1) as u64);
-        }
         let mut next = now_ms - now_ms.rem_euclid(60_000) + 60_000 + 100;
         for item in &self.items {
             let Some(start) = item.start.map(|start| start.timestamp_millis()) else {
@@ -458,8 +442,6 @@ impl Timeline {
 struct Bucket {
     label: Arc<str>,
     locale: Option<&'static str>,
-    is_today: bool,
-    is_future: bool,
     items: Vec<usize>,
 }
 
@@ -547,35 +529,40 @@ pub fn build_for_locale(
     keep_empty: impl Fn(&SessionId) -> bool,
 ) -> Timeline {
     let today = local_time(now, timezone).date_naive();
-    let upper = tomorrow_upper_bound(now, timezone);
-    let date_grouping = view.grouping == Grouping::Date;
+    let upper = day_start(today + chrono::Days::new(UPCOMING_DAYS), timezone);
     let mut items = Vec::new();
+    let mut upcoming = Vec::new();
+    let mut past = Vec::new();
     for (index, session) in sessions.iter().enumerate() {
         if is_empty_past_session(session, now, locale) && !keep_empty(&session.id) {
             continue;
         }
         // Notes created from a calendar event sit at the event's time, like shipping.
         let start = parse_time(session.starts_at());
-        if date_grouping && start.is_some_and(|start| start >= upper) {
-            continue;
-        }
-        items.push(Item {
+        let item = Item {
             source: Source::Session(index),
             start,
             end: parse_time(&session.event_end).filter(|_| !session.event_start.is_empty()),
             precision: Precision::Date,
-        });
+        };
+        if !ahead(&item, now) {
+            past.push(items.len());
+        } else if start.is_some_and(|start| start < upper) {
+            upcoming.push(items.len());
+        } else {
+            continue;
+        }
+        items.push(item);
     }
-    if date_grouping {
-        for (index, event) in events.events.iter().enumerate() {
-            if listed(event, now, upper) {
-                items.push(Item {
-                    source: Source::Event(index),
-                    start: Some(event.start),
-                    end: event.end,
-                    precision: Precision::Time,
-                });
-            }
+    for (index, event) in events.events.iter().enumerate() {
+        if listed(event, now, upper) {
+            upcoming.push(items.len());
+            items.push(Item {
+                source: Source::Event(index),
+                start: Some(event.start),
+                end: event.end,
+                precision: Precision::Time,
+            });
         }
     }
     let title = |item: &Item| -> &str {
@@ -584,7 +571,40 @@ pub fn build_for_locale(
             Source::Event(index) => &events.events[index].title,
         }
     };
-    items.sort_by(|left, right| {
+    let all_day = |item: &Item| match item.source {
+        Source::Event(index) => events.events[index].all_day,
+        Source::Session(_) => false,
+    };
+
+    // A meeting in progress leads Today, then soonest first.
+    let day = |item: &Item| {
+        item.start.map_or(today, |start| {
+            local_time(start, timezone).date_naive().max(today)
+        })
+    };
+    let leads = |item: &Item| item.start.is_some_and(|start| start <= now) && !all_day(item);
+    upcoming.sort_by(|&left, &right| {
+        let (left, right) = (&items[left], &items[right]);
+        day(left)
+            .cmp(&day(right))
+            .then_with(|| leads(right).cmp(&leads(left)))
+            .then_with(|| left.start.cmp(&right.start))
+            .then_with(|| title(left).cmp(title(right)))
+    });
+    let mut days: Vec<UpcomingDay> = Vec::new();
+    for index in upcoming {
+        let date = day(&items[index]);
+        match days.last_mut() {
+            Some(last) if last.date == date => last.items.push(index),
+            _ => days.push(UpcomingDay {
+                date,
+                items: vec![index],
+            }),
+        }
+    }
+
+    past.sort_by(|&left, &right| {
+        let (left, right) = (&items[left], &items[right]);
         let order = left.start.cmp(&right.start);
         let order = match view.ordering {
             Ordering::Newest => order.reverse(),
@@ -592,12 +612,11 @@ pub fn build_for_locale(
         };
         order.then_with(|| title(left).cmp(title(right)))
     });
-
     let mut buckets: Vec<Bucket> = Vec::new();
     match view.grouping {
         Grouping::Date => {
-            for (index, item) in items.iter_mut().enumerate() {
-                let (label, resolved_locale, precision, is_today, is_future) = match item.start {
+            for index in past.iter().copied() {
+                let (label, resolved_locale, precision) = match items[index].start {
                     Some(start) => {
                         bucket_for_locale(local_time(start, timezone).date_naive(), today, locale)
                     }
@@ -605,18 +624,14 @@ pub fn build_for_locale(
                         "Undated".into(),
                         crate::i18n::SOURCE_LOCALE,
                         Precision::Date,
-                        false,
-                        false,
                     ),
                 };
-                item.precision = precision;
+                items[index].precision = precision;
                 match buckets.last_mut() {
                     Some(bucket) if *bucket.label == *label => bucket.items.push(index),
                     _ => buckets.push(Bucket {
                         label: label.into(),
                         locale: Some(resolved_locale),
-                        is_today,
-                        is_future,
                         items: vec![index],
                     }),
                 }
@@ -624,8 +639,8 @@ pub fn build_for_locale(
         }
         Grouping::Folder => {
             let mut folders: Vec<(String, Vec<usize>)> = Vec::new();
-            for (index, item) in items.iter().enumerate() {
-                let Source::Session(session) = item.source else {
+            for index in past.iter().copied() {
+                let Source::Session(session) = items[index].source else {
                     continue;
                 };
                 let key = folder_label(&sessions[session].folder_path);
@@ -657,8 +672,6 @@ pub fn build_for_locale(
                     Bucket {
                         label,
                         locale,
-                        is_today: false,
-                        is_future: false,
                         items,
                     }
                 })
@@ -666,74 +679,46 @@ pub fn build_for_locale(
         }
     }
 
+    let section = |msgid| {
+        let label = crate::i18n::t_resolved_for(locale, msgid);
+        Row::Section {
+            label: label.text.into(),
+            locale: label.locale,
+        }
+    };
+    let upcoming = (events.connected || !days.is_empty()).then_some(days);
     let mut rows = Vec::new();
-    let today_bucket = buckets.iter().position(|bucket| bucket.is_today);
-    let mut today_heading = None;
-    let fallback = (date_grouping && today_bucket.is_none())
-        .then(|| fallback_indicator(&buckets, &items, now, view.ordering))
-        .flatten();
-    for (index, bucket) in buckets.iter().enumerate() {
-        if date_grouping && today_bucket.is_none() && fallback == Some(index) {
-            rows.push(Row::Now {
-                above: if index == 0 { 24. } else { 12. },
-                below: 12.,
-            });
-        }
-        if today_bucket == Some(index) {
-            today_heading = Some(rows.len());
-        }
+    if upcoming.is_some() {
+        rows.extend([section("Upcoming"), Row::Upcoming]);
+    }
+    if !past.is_empty() {
+        rows.push(section("Past notes"));
+    }
+    for bucket in buckets {
         rows.push(Row::Heading {
-            label: bucket.label.clone(),
+            label: bucket.label,
             locale: bucket.locale,
         });
-        let placement = (today_bucket == Some(index))
-            .then(|| today_placement(&bucket.items, &items, now, view.ordering));
-        for (position, &item) in bucket.items.iter().enumerate() {
-            match placement {
-                Some(Placement::Before(at)) if at == position => rows.push(Row::Now {
-                    above: 0.,
-                    below: 0.,
-                }),
-                _ => {}
-            }
-            rows.push(Row::Item {
-                item,
-                indicator: match placement {
-                    Some(Placement::Inside(at, progress)) if at == position => Some(1. - progress),
-                    _ => None,
-                },
-            });
-        }
-        if placement == Some(Placement::After) {
-            rows.push(Row::Now {
-                above: 0.,
-                below: 0.,
-            });
-        }
-    }
-    if date_grouping && today_bucket.is_none() && fallback.is_none() {
-        rows.push(Row::Now {
-            above: 0.,
-            below: 0.,
-        });
+        rows.extend(bucket.items.into_iter().map(|item| Row::Item { item }));
     }
 
-    let upcoming = upcoming(&items, now, locale, |item| match item.source {
-        Source::Event(index) => events.events[index].all_day,
-        Source::Session(_) => false,
-    });
+    let meeting = meeting(&items, now, all_day);
     Timeline {
         rows,
         items,
-        upcoming: upcoming.filter(|_| date_grouping),
+        upcoming,
+        meeting,
         now: Some(now),
-        today_heading,
     }
 }
 
-/// Start of the day after tomorrow, local to the timeline.
-fn tomorrow_upper_bound(now: DateTime<Utc>, timezone: Option<Tz>) -> DateTime<Utc> {
-    let day = local_time(now + chrono::Duration::days(2), timezone).date_naive();
+/// Still to start, or in progress.
+fn ahead(item: &Item, now: DateTime<Utc>) -> bool {
+    item.start.is_some_and(|start| start > now) || item.end.is_some_and(|end| end > now)
+}
+
+/// Start of a local day.
+fn day_start(day: NaiveDate, timezone: Option<Tz>) -> DateTime<Utc> {
     let midnight = day.and_hms_opt(0, 0, 0).unwrap();
     let local = match timezone {
         Some(timezone) => timezone
@@ -748,84 +733,8 @@ fn tomorrow_upper_bound(now: DateTime<Utc>, timezone: Option<Tz>) -> DateTime<Ut
     local.unwrap_or_else(|| midnight.and_utc())
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Placement {
-    Inside(usize, f32),
-    Before(usize),
-    After,
-}
-
-fn today_placement(
-    members: &[usize],
-    items: &[Item],
-    now: DateTime<Utc>,
-    ordering: Ordering,
-) -> Placement {
-    for (position, &item) in members.iter().enumerate() {
-        if let (Some(start), Some(end)) = (items[item].start, items[item].end)
-            && start <= now
-            && now <= end
-            && end > start
-        {
-            let progress =
-                (now - start).num_milliseconds() as f32 / (end - start).num_milliseconds() as f32;
-            return Placement::Inside(position, progress.clamp(0., 1.));
-        }
-    }
-    members
-        .iter()
-        .position(|&item| match items[item].start {
-            None => true,
-            Some(start) => match ordering {
-                Ordering::Oldest => start >= now,
-                Ordering::Newest => start < now,
-            },
-        })
-        .map_or(Placement::After, Placement::Before)
-}
-
-/// The bucket the current-time line precedes when there is no Today bucket; `None` puts it
-/// after the last bucket.
-fn fallback_indicator(
-    buckets: &[Bucket],
-    items: &[Item],
-    now: DateTime<Utc>,
-    ordering: Ordering,
-) -> Option<usize> {
-    if ordering == Ordering::Oldest {
-        return buckets.iter().position(|bucket| {
-            bucket.is_future
-                || bucket
-                    .items
-                    .last()
-                    .and_then(|&item| items[item].start)
-                    .is_some_and(|start| start >= now)
-        });
-    }
-    let mut stale_future = None;
-    for (index, bucket) in buckets.iter().enumerate() {
-        let Some(&first) = bucket.items.first() else {
-            continue;
-        };
-        match items[first].start {
-            Some(start) if start < now => {}
-            _ => continue,
-        }
-        if bucket.is_future {
-            stale_future = Some(index + 1);
-            continue;
-        }
-        return Some(stale_future.unwrap_or(index));
-    }
-    stale_future.filter(|&index| index < buckets.len())
-}
-
-fn upcoming(
-    items: &[Item],
-    now: DateTime<Utc>,
-    locale: &str,
-    all_day: impl Fn(&Item) -> bool,
-) -> Option<Upcoming> {
+/// The meeting in progress that ends first, or else the next one starting within five minutes.
+fn meeting(items: &[Item], now: DateTime<Utc>, all_day: impl Fn(&Item) -> bool) -> Option<usize> {
     let mut active: Option<(usize, DateTime<Utc>)> = None;
     let mut nearest: Option<(usize, i64)> = None;
     for (index, item) in items.iter().enumerate() {
@@ -850,42 +759,9 @@ fn upcoming(
             nearest = Some((index, diff));
         }
     }
-    if let Some((item, _)) = active {
-        let now = crate::i18n::t_resolved_for(locale, "Now");
-        return Some(Upcoming {
-            item,
-            label: now.text.to_owned(),
-            locale: now.locale,
-            progress: 1.,
-        });
-    }
-    let (item, diff) = nearest?;
-    let seconds = (diff / 1000).max(1);
-    let (label, resolved_locale) = if seconds < 60 {
-        let total_seconds = seconds.to_string();
-        crate::i18n::tf_resolved_for(
-            locale,
-            "In {totalSeconds}s",
-            &[("totalSeconds", total_seconds.as_str())],
-        )
-    } else {
-        let minutes = (seconds / 60).to_string();
-        let rem_seconds = (seconds % 60).to_string();
-        crate::i18n::tf_resolved_for(
-            locale,
-            "In {minutes}m {seconds}s",
-            &[
-                ("minutes", minutes.as_str()),
-                ("seconds", rem_seconds.as_str()),
-            ],
-        )
-    };
-    Some(Upcoming {
-        item,
-        label,
-        locale: resolved_locale,
-        progress: (diff as f32 / UPCOMING_WINDOW_MS as f32).clamp(0., 1.),
-    })
+    active
+        .map(|(index, _)| index)
+        .or(nearest.map(|(index, _)| index))
 }
 
 #[cfg(test)]
@@ -921,30 +797,46 @@ mod tests {
             all_day: false,
             tracking: "".into(),
             series: "".into(),
+            color: "".into(),
         }
     }
 
+    fn window(events: Vec<TimelineEvent>) -> EventWindow {
+        EventWindow {
+            events: events.into(),
+            connected: false,
+        }
+    }
+
+    /// Section labels as `##`, Upcoming items as `MM-DD title`, bucket headings as `#`.
     fn labels(
         timeline: &Timeline,
         sessions: &[SessionSummary],
         events: &EventWindow,
     ) -> Vec<String> {
+        let title = |item: usize| match timeline.items[item].source {
+            Source::Session(index) => sessions[index].title.to_string(),
+            Source::Event(index) => events.events[index].title.to_string(),
+        };
         timeline
             .rows
             .iter()
-            .map(|row| match row {
-                Row::Heading { label, .. } => format!("# {label}"),
-                Row::Now { .. } => "now".into(),
-                Row::Item { item, indicator } => {
-                    let title = match timeline.items[*item].source {
-                        Source::Session(index) => sessions[index].title.to_string(),
-                        Source::Event(index) => events.events[index].title.to_string(),
-                    };
-                    match indicator {
-                        Some(_) => format!("{title} (now inside)"),
-                        None => title,
-                    }
-                }
+            .flat_map(|row| match row {
+                Row::Section { label, .. } => vec![format!("## {label}")],
+                Row::Upcoming => match timeline.upcoming.as_deref() {
+                    Some([]) => vec!["(nothing upcoming)".into()],
+                    days => days
+                        .unwrap_or_default()
+                        .iter()
+                        .flat_map(|day| {
+                            day.items.iter().map(|&item| {
+                                format!("{} {}", day.date.format("%m-%d"), title(item))
+                            })
+                        })
+                        .collect(),
+                },
+                Row::Heading { label, .. } => vec![format!("# {label}")],
+                Row::Item { item } => vec![title(*item)],
             })
             .collect()
     }
@@ -952,205 +844,185 @@ mod tests {
     const UTC: Option<Tz> = Some(chrono_tz::UTC);
 
     #[test]
-    fn events_merge_into_tomorrow_and_today_around_the_current_time() {
+    fn upcoming_lists_events_and_future_notes_by_day_and_past_notes_only_started_ones() {
         let now = at("2026-11-16T12:00:00Z");
+        let mut prep = session("c", "Prep notes", "2026-11-10T09:00:00Z", "");
+        prep.event_start = "2026-11-17T08:00:00Z".into();
+        prep.event_end = "2026-11-17T08:30:00Z".into();
+        let mut offsite = session("d", "Offsite notes", "2026-11-10T09:00:00Z", "");
+        offsite.event_start = "2026-11-21T09:00:00Z".into();
         let sessions = [
             session("a", "Morning notes", "2026-11-16T09:00:00Z", ""),
             session("b", "Last week", "2026-11-09T09:00:00Z", ""),
+            prep,
+            offsite,
         ];
-        let events = EventWindow {
-            events: vec![
-                event("Review", "2026-11-16T14:00:00Z", "2026-11-16T15:00:00Z"),
-                event("Standup", "2026-11-17T09:30:00Z", "2026-11-17T09:45:00Z"),
-                event("Planning", "2026-11-18T09:00:00Z", "2026-11-18T10:00:00Z"),
-                event("Finished", "2026-11-16T08:00:00Z", "2026-11-16T09:00:00Z"),
-            ]
-            .into(),
-        };
+        let events = window(vec![
+            event("Review", "2026-11-16T14:00:00Z", "2026-11-16T15:00:00Z"),
+            event("Standup", "2026-11-17T09:30:00Z", "2026-11-17T09:45:00Z"),
+            event("Planning", "2026-11-19T23:00:00Z", "2026-11-19T23:30:00Z"),
+            event("Retro", "2026-11-20T09:00:00Z", "2026-11-20T10:00:00Z"),
+            event("Finished", "2026-11-16T08:00:00Z", "2026-11-16T09:00:00Z"),
+        ]);
         let timeline = build(&sessions, &events, View::default(), now, UTC);
+        // Today and the three days after it, not just through tomorrow; Prep notes stays out
+        // of Past notes until its meeting is over.
         assert_eq!(
             labels(&timeline, &sessions, &events),
             [
-                "# Tomorrow",
-                "Standup",
+                "## Upcoming",
+                "11-16 Review",
+                "11-17 Prep notes",
+                "11-17 Standup",
+                "11-19 Planning",
+                "## Past notes",
                 "# Today",
-                "Review",
-                "now",
                 "Morning notes",
                 "# a week ago",
                 "Last week"
             ]
         );
-        assert_eq!(timeline.upcoming, None);
+        assert_eq!(timeline.meeting, None);
     }
 
     #[test]
-    fn notes_from_calendar_events_sit_at_the_event_time() {
+    fn a_meeting_in_progress_leads_upcoming_then_soonest_first() {
+        let now = at("2026-11-16T12:15:00Z");
+        let mut design = session("a", "Design review notes", "2026-11-16T10:00:00Z", "");
+        design.event_start = "2026-11-16T11:00:00Z".into();
+        design.event_end = "2026-11-16T12:30:00Z".into();
+        let sessions = [design];
+        let mut all_hands = event("All hands", "2026-11-16", "2026-11-17");
+        all_hands.all_day = true;
+        let events = window(vec![
+            all_hands,
+            event("Early", "2026-11-16T09:00:00Z", "2026-11-16T09:30:00Z"),
+            event("Lunch", "2026-11-16T12:30:00Z", "2026-11-16T13:00:00Z"),
+            event("Sync", "2026-11-16T12:00:00Z", "2026-11-16T13:00:00Z"),
+        ]);
+        let timeline = build(&sessions, &events, View::default(), now, UTC);
+        assert_eq!(
+            labels(&timeline, &sessions, &events),
+            [
+                "## Upcoming",
+                "11-16 Design review notes",
+                "11-16 Sync",
+                "11-16 All hands",
+                "11-16 Lunch",
+            ]
+        );
+        // The meeting that ends first marks the sidebar badge.
+        assert_eq!(timeline.meeting, Some(0));
+    }
+
+    #[test]
+    fn meetings_within_five_minutes_mark_the_upcoming_meeting() {
+        let now = at("2026-11-16T11:55:30Z");
+        let events = window(vec![
+            event("Soon", "2026-11-16T11:59:00Z", "2026-11-16T12:30:00Z"),
+            event("Later", "2026-11-16T12:01:00Z", "2026-11-16T12:30:00Z"),
+        ]);
+        let timeline = build(&[], &events, View::default(), now, UTC);
+        assert_eq!(
+            timeline.items[timeline.meeting.unwrap()].start,
+            Some(at("2026-11-16T11:59:00Z"))
+        );
+        // Later comes within five minutes at 11:56.
+        assert_eq!(timeline.next_refresh(), Duration::from_secs(30));
+
+        let quiet = build(&[], &EventWindow::default(), View::default(), now, UTC);
+        assert_eq!(quiet.meeting, None);
+        assert_eq!(quiet.next_refresh(), Duration::from_millis(30_100));
+    }
+
+    #[test]
+    fn upcoming_shows_while_a_calendar_is_connected_or_something_is_upcoming() {
         let now = at("2026-11-16T12:00:00Z");
-        let mut standup = session("a", "Standup notes", "2026-11-10T09:00:00Z", "");
-        standup.event_start = "2026-11-17T09:30:00Z".into();
-        standup.event_end = "2026-11-17T09:45:00Z".into();
-        let mut sync = session("b", "Sync notes", "2026-11-16T08:00:00Z", "");
-        sync.event_start = "2026-11-16T11:30:00Z".into();
-        sync.event_end = "2026-11-16T12:30:00Z".into();
+        let past = [session("a", "Morning notes", "2026-11-16T09:00:00Z", "")];
+        let nothing = EventWindow::default();
+        let connected = EventWindow {
+            connected: true,
+            ..EventWindow::default()
+        };
+
+        let notes_only = build(&past, &nothing, View::default(), now, UTC);
+        assert_eq!(notes_only.upcoming, None);
+        assert_eq!(
+            labels(&notes_only, &past, &nothing),
+            ["## Past notes", "# Today", "Morning notes"]
+        );
+
+        let quiet_calendar = build(&[], &connected, View::default(), now, UTC);
+        assert_eq!(
+            labels(&quiet_calendar, &[], &connected),
+            ["## Upcoming", "(nothing upcoming)"]
+        );
+
+        assert!(
+            build(&[], &nothing, View::default(), now, UTC)
+                .rows
+                .is_empty()
+        );
+
+        let events = window(vec![event(
+            "Standup",
+            "2026-11-18T09:30:00Z",
+            "2026-11-18T09:45:00Z",
+        )]);
+        assert_eq!(
+            labels(
+                &build(&[], &events, View::default(), now, UTC),
+                &[],
+                &events
+            ),
+            ["## Upcoming", "11-18 Standup"]
+        );
+    }
+
+    #[test]
+    fn the_next_bucket_pushes_the_sticky_heading_out() {
+        let now = at("2026-11-16T12:00:00Z");
         let sessions = [
-            standup,
-            sync,
-            session("c", "Plain", "2026-11-16T09:00:00Z", ""),
+            session("a", "Yesterday note", "2026-11-15T09:00:00Z", ""),
+            session("b", "Older", "2026-11-12T09:00:00Z", ""),
         ];
         let events = EventWindow::default();
         let timeline = build(&sessions, &events, View::default(), now, UTC);
         assert_eq!(
             labels(&timeline, &sessions, &events),
             [
-                "# Tomorrow",
-                "Standup notes",
-                "# Today",
-                "Sync notes (now inside)",
-                "Plain"
-            ]
-        );
-    }
-
-    #[test]
-    fn the_current_time_sits_inside_an_ongoing_meeting_and_marks_it_upcoming() {
-        let now = at("2026-11-16T12:15:00Z");
-        let events = EventWindow {
-            events: vec![event(
-                "Sync",
-                "2026-11-16T12:00:00Z",
-                "2026-11-16T13:00:00Z",
-            )]
-            .into(),
-        };
-        let timeline = build(&[], &events, View::default(), now, UTC);
-        assert_eq!(
-            timeline.rows,
-            [
-                Row::Heading {
-                    label: "Today".into(),
-                    locale: Some("en"),
-                },
-                Row::Item {
-                    item: 0,
-                    indicator: Some(0.75)
-                }
-            ]
-        );
-        assert_eq!(
-            timeline.upcoming,
-            Some(Upcoming {
-                item: 0,
-                label: "Now".into(),
-                locale: "en",
-                progress: 1.
-            })
-        );
-    }
-
-    #[test]
-    fn meetings_within_five_minutes_count_down_every_second() {
-        let now = at("2026-11-16T11:55:30Z");
-        let events = EventWindow {
-            events: vec![
-                event("Soon", "2026-11-16T11:59:00Z", "2026-11-16T12:30:00Z"),
-                event("Later", "2026-11-16T12:01:00Z", "2026-11-16T12:30:00Z"),
-            ]
-            .into(),
-        };
-        let timeline = build(&[], &events, View::default(), now, UTC);
-        let upcoming = timeline.upcoming.clone().unwrap();
-        assert_eq!(
-            timeline.items[upcoming.item].start,
-            Some(at("2026-11-16T11:59:00Z"))
-        );
-        assert_eq!(upcoming.label, "In 3m 30s");
-        assert_eq!(timeline.next_refresh(), Duration::from_millis(1000));
-
-        let quiet = build(&[], &EventWindow::default(), View::default(), now, UTC);
-        assert_eq!(quiet.upcoming, None);
-        assert_eq!(quiet.next_refresh(), Duration::from_millis(30_100));
-    }
-
-    #[test]
-    fn without_a_today_bucket_the_line_leads_the_first_past_bucket_and_ends_the_sticky_above() {
-        let now = at("2026-11-16T12:00:00Z");
-        let sessions = [
-            session("a", "Yesterday note", "2026-11-15T09:00:00Z", ""),
-            session("b", "Older", "2026-11-12T09:00:00Z", ""),
-        ];
-        let events = EventWindow {
-            events: vec![event(
-                "Standup",
-                "2026-11-17T09:30:00Z",
-                "2026-11-17T09:45:00Z",
-            )]
-            .into(),
-        };
-        let timeline = build(&sessions, &events, View::default(), now, UTC);
-        assert_eq!(
-            labels(&timeline, &sessions, &events),
-            [
-                "# Tomorrow",
-                "Standup",
-                "now",
+                "## Past notes",
                 "# Yesterday",
                 "Yesterday note",
                 "# 4 days ago",
                 "Older"
             ]
         );
-        assert_eq!(
-            timeline.rows[2],
-            Row::Now {
-                above: 12.,
-                below: 12.
-            }
-        );
-        // Tomorrow's heading is pushed out by the line, which belongs to Yesterday's bucket.
         let sticky = |row| {
             timeline
                 .sticky(row)
                 .map(|(index, label, end)| (index, label.to_string(), end))
         };
-        assert_eq!(sticky(1), Some((0, "Tomorrow".into(), Some(2))));
-        assert_eq!(sticky(2), None);
-        assert_eq!(sticky(4), Some((3, "Yesterday".into(), Some(5))));
-
-        let past_only = build(
-            &sessions[1..],
-            &EventWindow::default(),
-            View::default(),
-            now,
-            UTC,
-        );
-        assert_eq!(
-            past_only.rows[0],
-            Row::Now {
-                above: 24.,
-                below: 12.
-            }
-        );
+        assert_eq!(sticky(0), None);
+        assert_eq!(sticky(2), Some((1, "Yesterday".into(), Some(3))));
+        assert_eq!(sticky(4), Some((3, "4 days ago".into(), None)));
     }
 
     #[test]
-    fn folder_grouping_drops_events_and_sorts_folders_with_unfiled_last() {
+    fn folder_grouping_sorts_past_notes_with_unfiled_last_and_leaves_upcoming_alone() {
         let now = at("2026-11-16T12:00:00Z");
         let sessions = [
             session("a", "Plain", "2026-11-16T09:00:00Z", ""),
             session("b", "Research one", "2026-11-10T09:00:00Z", "research"),
             session("c", "Admin", "2026-11-11T09:00:00Z", "Admin"),
             session("d", "Research two", "2026-11-12T09:00:00Z", "research"),
-            session("e", "Future", "2026-11-20T09:00:00Z", ""),
+            session("e", "Future", "2026-11-18T09:00:00Z", ""),
         ];
-        let events = EventWindow {
-            events: vec![event(
-                "Review",
-                "2026-11-16T14:00:00Z",
-                "2026-11-16T15:00:00Z",
-            )]
-            .into(),
-        };
+        let events = window(vec![event(
+            "Review",
+            "2026-11-16T14:00:00Z",
+            "2026-11-16T15:00:00Z",
+        )]);
         let view = View {
             grouping: Grouping::Folder,
             ordering: Ordering::Oldest,
@@ -1159,6 +1031,10 @@ mod tests {
         assert_eq!(
             labels(&timeline, &sessions, &events),
             [
+                "## Upcoming",
+                "11-16 Review",
+                "11-18 Future",
+                "## Past notes",
                 "# Admin",
                 "Admin",
                 "# research",
@@ -1166,26 +1042,21 @@ mod tests {
                 "Research two",
                 "# No folder",
                 "Plain",
-                "Future"
             ]
         );
     }
 
     #[test]
-    fn oldest_first_reverses_items_and_moves_the_line_before_upcoming_items() {
+    fn oldest_first_orders_only_past_notes() {
         let now = at("2026-11-16T12:00:00Z");
         let sessions = [
             session("a", "Late", "2026-11-16T10:00:00Z", ""),
             session("b", "Early", "2026-11-16T08:00:00Z", ""),
         ];
-        let events = EventWindow {
-            events: vec![event(
-                "Review",
-                "2026-11-16T14:00:00Z",
-                "2026-11-16T15:00:00Z",
-            )]
-            .into(),
-        };
+        let events = window(vec![
+            event("Review", "2026-11-16T14:00:00Z", "2026-11-16T15:00:00Z"),
+            event("Debrief", "2026-11-16T16:00:00Z", "2026-11-16T17:00:00Z"),
+        ]);
         let view = View {
             grouping: Grouping::Date,
             ordering: Ordering::Oldest,
@@ -1193,7 +1064,15 @@ mod tests {
         let timeline = build(&sessions, &events, view, now, UTC);
         assert_eq!(
             labels(&timeline, &sessions, &events),
-            ["# Today", "Early", "Late", "now", "Review"]
+            [
+                "## Upcoming",
+                "11-16 Review",
+                "11-16 Debrief",
+                "## Past notes",
+                "# Today",
+                "Early",
+                "Late"
+            ]
         );
     }
 
@@ -1283,22 +1162,20 @@ mod tests {
     }
 
     #[test]
-    fn localized_timeline_preserves_today_and_future_placement_without_english_prefix_matching() {
+    fn localized_timeline_labels_sections_and_buckets_without_english_prefix_matching() {
         let now = at("2026-11-16T12:00:00Z");
         let sessions = [
             session("a", "Morning notes", "2026-11-16T09:00:00Z", ""),
             session("b", "Last week", "2026-11-09T09:00:00Z", ""),
         ];
-        let events = EventWindow {
-            events: vec![
-                event("Review", "2026-11-16T14:00:00Z", "2026-11-16T15:00:00Z"),
-                event("Standup", "2026-11-17T09:30:00Z", "2026-11-17T09:45:00Z"),
-            ]
-            .into(),
-        };
-        for (locale, expected_tomorrow, expected_today) in
-            [("ko", "# 내일", "# 오늘"), ("es", "# Mañana", "# Hoy")]
-        {
+        let events = window(vec![
+            event("Review", "2026-11-16T14:00:00Z", "2026-11-16T15:00:00Z"),
+            event("Standup", "2026-11-17T09:30:00Z", "2026-11-17T09:45:00Z"),
+        ]);
+        for (locale, upcoming, past, today) in [
+            ("ko", "## 예정", "## 지난 노트", "# 오늘"),
+            ("es", "## Próximos", "## Notas anteriores", "# Hoy"),
+        ] {
             let timeline = build_for_locale(
                 &sessions,
                 &events,
@@ -1308,46 +1185,17 @@ mod tests {
                 locale,
                 |_| false,
             );
-            assert!(timeline.today_heading.is_some());
             assert_eq!(
                 labels(&timeline, &sessions, &events),
                 [
-                    expected_tomorrow,
-                    "Standup",
-                    expected_today,
-                    "Review",
-                    "now",
+                    upcoming,
+                    "11-16 Review",
+                    "11-17 Standup",
+                    past,
+                    today,
                     "Morning notes",
                     "# a week ago",
                     "Last week",
-                ]
-            );
-            // Without a Today bucket, Now still sits between Tomorrow and past buckets.
-            let no_today = build_for_locale(
-                &sessions[1..],
-                &EventWindow {
-                    events: vec![events.events[1].clone()].into(),
-                },
-                View::default(),
-                now,
-                UTC,
-                locale,
-                |_| false,
-            );
-            assert_eq!(
-                labels(
-                    &no_today,
-                    &sessions[1..],
-                    &EventWindow {
-                        events: vec![events.events[1].clone()].into(),
-                    }
-                ),
-                [
-                    expected_tomorrow,
-                    "Standup",
-                    "now",
-                    "# a week ago",
-                    "Last week"
                 ]
             );
         }
@@ -1391,9 +1239,10 @@ mod tests {
         assert_eq!(
             labels(&date_timeline, &sessions, &events),
             [
+                "## Upcoming",
+                "11-16 DEFCON 1",
+                "## Past notes",
                 "# Today",
-                "DEFCON 1",
-                "now",
                 "1:1 Sync",
                 "# Yesterday",
                 "Scratchpad",
@@ -1413,8 +1262,10 @@ mod tests {
         assert_eq!(
             labels(&folder_timeline, &sessions, &events),
             [
+                "## Upcoming",
+                "11-16 DEFCON 1",
+                "## Past notes",
                 "# Work",
-                "DEFCON 1",
                 "1:1 Sync",
                 "# No folder",
                 "Scratchpad"
@@ -1432,11 +1283,10 @@ mod tests {
             crate::i18n::SOURCE_LOCALE,
             |id| id == &active_id,
         );
-        assert!(labels(&kept_while_active, &sessions, &events).contains(&"DEFCON 1".to_owned()));
         assert_eq!(
             labels(&kept_while_active, &sessions, &events)
                 .iter()
-                .filter(|label| label.as_str() == "DEFCON 1")
+                .filter(|label| label.ends_with("DEFCON 1"))
                 .count(),
             2
         );

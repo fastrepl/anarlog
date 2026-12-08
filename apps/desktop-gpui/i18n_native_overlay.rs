@@ -109,6 +109,9 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "나중에 설정에서 변경할 수 있습니다.",
             ),
             ("Home", "홈"),
+            ("Upcoming", "예정"),
+            ("Past notes", "지난 노트"),
+            ("No upcoming events", "예정된 일정 없음"),
         ],
     ),
     (
@@ -218,6 +221,9 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "後から「設定」で変更できます。",
             ),
             ("Home", "ホーム"),
+            ("Upcoming", "今後の予定"),
+            ("Past notes", "過去のノート"),
+            ("No upcoming events", "今後の予定はありません"),
         ],
     ),
     (
@@ -333,6 +339,9 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Puedes cambiarlo más tarde en Ajustes.",
             ),
             ("Home", "Inicio"),
+            ("Upcoming", "Próximos"),
+            ("Past notes", "Notas anteriores"),
+            ("No upcoming events", "No hay eventos próximos"),
         ],
     ),
     (
@@ -448,6 +457,9 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Vous pourrez modifier ce choix plus tard dans Réglages.",
             ),
             ("Home", "Accueil"),
+            ("Upcoming", "À venir"),
+            ("Past notes", "Notes passées"),
+            ("No upcoming events", "Aucun événement à venir"),
         ],
     ),
     (
@@ -560,6 +572,9 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Sie können dies später in den Einstellungen ändern.",
             ),
             ("Home", "Startseite"),
+            ("Upcoming", "Anstehend"),
+            ("Past notes", "Frühere Notizen"),
+            ("No upcoming events", "Keine anstehenden Termine"),
         ],
     ),
     (
@@ -663,6 +678,9 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "您可以稍后在“设置”中更改。",
             ),
             ("Home", "首页"),
+            ("Upcoming", "即将开始"),
+            ("Past notes", "过往笔记"),
+            ("No upcoming events", "没有即将开始的活动"),
         ],
     ),
     (
@@ -778,6 +796,9 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Você pode alterar isso depois em Configurações.",
             ),
             ("Home", "Início"),
+            ("Upcoming", "Próximos"),
+            ("Past notes", "Notas anteriores"),
+            ("No upcoming events", "Nenhum evento próximo"),
         ],
     ),
     (
@@ -893,6 +914,9 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Puoi modificarlo in seguito in Impostazioni.",
             ),
             ("Home", "Home"),
+            ("Upcoming", "In programma"),
+            ("Past notes", "Note passate"),
+            ("No upcoming events", "Nessun evento in programma"),
         ],
     ),
     (
@@ -1005,6 +1029,9 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Это можно изменить позже в разделе Настройки.",
             ),
             ("Home", "Главная"),
+            ("Upcoming", "Предстоящие"),
+            ("Past notes", "Прошлые заметки"),
+            ("No upcoming events", "Нет предстоящих событий"),
         ],
     ),
     (
@@ -1111,6 +1138,9 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "يمكنك تغيير ذلك لاحقًا من الإعدادات.",
             ),
             ("Home", "الرئيسية"),
+            ("Upcoming", "القادمة"),
+            ("Past notes", "الملاحظات السابقة"),
+            ("No upcoming events", "لا توجد أحداث قادمة"),
         ],
     ),
     (
@@ -1223,6 +1253,9 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Je kunt dit later wijzigen in Instellingen.",
             ),
             ("Home", "Home"),
+            ("Upcoming", "Aankomend"),
+            ("Past notes", "Eerdere notities"),
+            ("No upcoming events", "Geen aankomende afspraken"),
         ],
     ),
     (
@@ -1335,6 +1368,9 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Można to później zmienić w Ustawieniach.",
             ),
             ("Home", "Strona główna"),
+            ("Upcoming", "Nadchodzące"),
+            ("Past notes", "Poprzednie notatki"),
+            ("No upcoming events", "Brak nadchodzących wydarzeń"),
         ],
     ),
     (
@@ -1447,6 +1483,9 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Bunu daha sonra Ayarlar'dan değiştirebilirsiniz.",
             ),
             ("Home", "Ana sayfa"),
+            ("Upcoming", "Yaklaşan"),
+            ("Past notes", "Geçmiş notlar"),
+            ("No upcoming events", "Yaklaşan etkinlik yok"),
         ],
     ),
     (
@@ -1562,6 +1601,9 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Bạn có thể thay đổi điều này sau trong Cài đặt.",
             ),
             ("Home", "Trang chủ"),
+            ("Upcoming", "Sắp tới"),
+            ("Past notes", "Ghi chú trước đây"),
+            ("No upcoming events", "Không có sự kiện sắp tới"),
         ],
     ),
     (
@@ -1674,6 +1716,9 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Du kan ändra detta senare under Inställningar.",
             ),
             ("Home", "Hem"),
+            ("Upcoming", "Kommande"),
+            ("Past notes", "Tidigare anteckningar"),
+            ("No upcoming events", "Inga kommande händelser"),
         ],
     ),
     (
@@ -1780,6 +1825,9 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Це можна змінити пізніше в розділі Налаштування.",
             ),
             ("Home", "Головна"),
+            ("Upcoming", "Майбутні"),
+            ("Past notes", "Минулі нотатки"),
+            ("No upcoming events", "Немає майбутніх подій"),
         ],
     ),
     (
@@ -1889,6 +1937,9 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Anda dapat mengubahnya nanti di Pengaturan.",
             ),
             ("Home", "Beranda"),
+            ("Upcoming", "Mendatang"),
+            ("Past notes", "Catatan sebelumnya"),
+            ("No upcoming events", "Tidak ada acara mendatang"),
         ],
     ),
     (
@@ -1995,6 +2046,9 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "คุณเปลี่ยนได้ภายหลังใน การตั้งค่า",
             ),
             ("Home", "หน้าหลัก"),
+            ("Upcoming", "กำลังจะมาถึง"),
+            ("Past notes", "โน้ตที่ผ่านมา"),
+            ("No upcoming events", "ไม่มีกิจกรรมที่กำลังจะมาถึง"),
         ],
     ),
     (
@@ -2098,6 +2152,9 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "आप इसे बाद में सेटिंग्स में बदल सकते हैं।",
             ),
             ("Home", "होम"),
+            ("Upcoming", "आगामी"),
+            ("Past notes", "पिछले नोट्स"),
+            ("No upcoming events", "कोई आगामी इवेंट नहीं"),
         ],
     ),
 ];
