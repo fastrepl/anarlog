@@ -40,6 +40,26 @@ export async function captureServerAnalytics({
   });
 }
 
+export async function captureAnonymousWebEvent(
+  event: Pick<
+    Parameters<typeof sendServerAnalytics>[0],
+    "event" | "properties"
+  >,
+) {
+  if (!env.VITE_POSTHOG_API_KEY || process.env.NODE_ENV !== "production") {
+    return;
+  }
+
+  await sendServerAnalytics({
+    ...event,
+    apiKey: env.VITE_POSTHOG_API_KEY,
+    host: env.VITE_POSTHOG_HOST,
+    appVersion: env.VITE_APP_VERSION ?? "unknown",
+    timestamp: new Date(),
+    surface: "web",
+  });
+}
+
 function readPostHogAnonIdFromRequest() {
   if (!env.VITE_POSTHOG_API_KEY) {
     return null;

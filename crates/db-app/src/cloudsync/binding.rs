@@ -284,6 +284,65 @@ async fn workspace_owns_local_rows(
     Ok(false)
 }
 
+/// Claiming or connecting this library uploads its rows to the given account, so
+/// neither may happen while it holds rows that another account created or synced.
+/// Rows owned by no account, or by an unclaimed binding's local id, may move.
+pub async fn local_library_holds_other_account_rows(
+    pool: &SqlitePool,
+    account_user_id: &str,
+) -> Result<bool, CloudsyncWorkspaceError> {
+    let account_user_id = validated_account_user_id(account_user_id)?;
+    let Some(value_json) =
+        sqlx::query_scalar::<_, String>("SELECT value_json FROM app_settings WHERE id = ?")
+            .bind(CLOUDSYNC_WORKSPACE_BINDING_ID)
+            .fetch_optional(pool)
+            .await?
+    else {
+        return Ok(false);
+    };
+    let binding = parse_binding(&value_json)?;
+    if binding.account_user_id.as_deref() == Some(account_user_id) {
+        return Ok(false);
+    }
+    let connected: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM local_library_connections
+         WHERE account_user_id = ? AND library_workspace_id = ?)",
+    )
+    .bind(account_user_id)
+    .bind(&binding.workspace_id)
+    .fetch_one(pool)
+    .await?;
+    if connected {
+        return Ok(false);
+    }
+    let local_owner = if binding.account_user_id.is_none() {
+        binding.workspace_id.as_str()
+    } else {
+        account_user_id
+    };
+    for (table_name, _) in USER_ID_REFERENCES.iter().filter(|(table_name, column)| {
+        *column == "owner_user_id" && crate::E2EE_DOMAIN_TABLES.contains(table_name)
+    }) {
+        let mut query = QueryBuilder::<Sqlite>::new(format!(
+            "SELECT EXISTS(SELECT 1 FROM {table_name} WHERE workspace_id IN ('', "
+        ));
+        query
+            .push_bind(&binding.workspace_id)
+            .push(") AND owner_user_id NOT IN ('', ")
+            .push_bind(LEGACY_DEFAULT_USER_ID)
+            .push(", ")
+            .push_bind(account_user_id)
+            .push(", ")
+            .push_bind(local_owner)
+            .push("))");
+        let holds_rows: bool = query.build_query_scalar().fetch_one(pool).await?;
+        if holds_rows {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 fn check_workspace_claim_cancellation(
     is_cancelled: &mut impl FnMut() -> bool,
 ) -> Result<(), CloudsyncWorkspaceError> {

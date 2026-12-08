@@ -2,6 +2,7 @@ import { useRouter } from "expo-router";
 import { FlatList, Pressable, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { useAuth } from "@/auth/context";
 import { IconButton } from "@/components/ui/icon-button";
 import {
   ControlSize,
@@ -10,6 +11,7 @@ import {
   Spacing,
   Typography,
 } from "@/constants/theme";
+import { ACCOUNT_SCOPE_CTE, visibleToAccount } from "@/data/account-scope";
 import { useLiveQuery } from "@/db";
 import { formatStorageBytes } from "@/settings/storage";
 import { createStyleHook } from "@/settings/theme-provider";
@@ -17,18 +19,22 @@ import { createStyleHook } from "@/settings/theme-provider";
 export default function RecordingStorageScreen() {
   const styles = useStyles();
   const router = useRouter();
+  const auth = useAuth();
   const recordings = useLiveQuery<
     { id: string; title: string; size_bytes: number; availability: string },
     { id: string; title: string; size_bytes: number; availability: string }[]
   >({
     mapRows: (rows) => rows,
     sql: `
+    WITH ${ACCOUNT_SCOPE_CTE}
     SELECT session.id, session.title, attachment.size_bytes, COALESCE(local.availability, 'absent') AS availability
     FROM session_attachments AS attachment JOIN sessions AS session ON session.id = attachment.session_id
     LEFT JOIN attachment_local_state AS local ON local.attachment_id = attachment.id
     WHERE attachment.source_type = 'session_audio' AND attachment.deleted_at IS NULL AND session.deleted_at IS NULL
+      AND ${visibleToAccount("session")}
     ORDER BY session.created_at DESC, session.id DESC
   `,
+    params: [auth.session?.user.id ?? null],
   });
   return (
     <SafeAreaView style={styles.page}>

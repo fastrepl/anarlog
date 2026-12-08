@@ -201,6 +201,26 @@ fn sanitize_stacktrace(stacktrace: &mut sentry::protocol::Stacktrace) {
     }
 }
 
+fn is_safe_route(value: &str) -> bool {
+    value.starts_with('/')
+        && value.len() <= 128
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"_.:/-{}*".contains(&byte))
+}
+
+/// A field of the tracing event, or of its enclosing span as `span:field`.
+fn tracing_field(event: &Event<'_>, key: &str) -> Option<String> {
+    let Some(Context::Other(fields)) = event.contexts.get("Rust Tracing Fields") else {
+        return None;
+    };
+    match fields.get(key)? {
+        Value::String(value) => Some(value.clone()),
+        Value::Number(value) => Some(value.to_string()),
+        _ => None,
+    }
+}
+
 pub fn sanitize_sentry_event(mut event: Event<'static>) -> Option<Event<'static>> {
     if should_drop_sentry_event(&event) {
         return None;
@@ -211,6 +231,34 @@ pub fn sanitize_sentry_event(mut event: Event<'static>) -> Option<Event<'static>
         .as_deref()
         .filter(|value| is_safe_identifier(value))
         .map(str::to_owned);
+    // The event's own field wins over the one recorded on the request span.
+    let first_field = |keys: &[&str], is_safe: fn(&str) -> bool| {
+        keys.iter()
+            .find_map(|key| tracing_field(&event, key).filter(|value| is_safe(value)))
+    };
+    let cause_tags = [
+        (
+            "error.type",
+            first_field(
+                &["error.type", "http_request:error.type"],
+                is_safe_identifier,
+            ),
+        ),
+        (
+            "http.response.status_code",
+            first_field(
+                &[
+                    "http.response.status_code",
+                    "http_request:http.response.status_code",
+                ],
+                is_safe_identifier,
+            ),
+        ),
+        (
+            "http.route",
+            first_field(&["http_request:http.route"], is_safe_route),
+        ),
+    ];
     event.user = account_user(event.user.take());
     event.request = None;
     event.contexts.clear();
@@ -239,6 +287,11 @@ pub fn sanitize_sentry_event(mut event: Event<'static>) -> Option<Event<'static>
                 | "service.namespace"
         ) && is_safe_identifier(value)
     });
+    for (tag, value) in cause_tags {
+        if let Some(value) = value {
+            event.tags.insert(tag.to_string(), value);
+        }
+    }
 
     if let Some(stacktrace) = &mut event.stacktrace {
         sanitize_stacktrace(stacktrace);
@@ -278,7 +331,17 @@ pub fn sanitize_sentry_event(mut event: Event<'static>) -> Option<Event<'static>
         event
             .tags
             .insert("anarlog.operation".to_string(), grouping_key.clone());
-        event.fingerprint = vec!["server_error".into(), grouping_key.into()].into();
+        let mut fingerprint = vec!["server_error".to_string(), grouping_key];
+        fingerprint.extend(
+            ["error.type", "http.route"]
+                .into_iter()
+                .filter_map(|tag| event.tags.get(tag).cloned()),
+        );
+        event.fingerprint = fingerprint
+            .into_iter()
+            .map(Into::into)
+            .collect::<Vec<_>>()
+            .into();
     }
 
     Some(event)
@@ -528,6 +591,58 @@ mod tests {
                 .map(|value| value.as_ref())
                 .collect::<Vec<_>>(),
             vec!["server_error", "database_write_failed"]
+        );
+    }
+
+    #[test]
+    fn sanitizer_groups_stackless_events_by_error_type_and_route() {
+        let fields = [
+            ("error.type", Value::from("e2ee_witness_unavailable")),
+            ("http_request:error.type", Value::from("502")),
+            (
+                "http_request:http.route",
+                Value::from("/sync/e2ee/witness/{user}"),
+            ),
+            ("http_request:http.response.status_code", Value::from(502)),
+            ("http_request:enduser.id", Value::from("user-1")),
+        ]
+        .into_iter()
+        .map(|(key, value)| (key.to_string(), value))
+        .collect();
+        let event = Event {
+            message: Some("api_error_response".to_string()),
+            contexts: [("Rust Tracing Fields".to_string(), Context::Other(fields))]
+                .into_iter()
+                .collect(),
+            ..Default::default()
+        };
+
+        let sanitized = sanitize_sentry_event(event).unwrap();
+        assert!(sanitized.contexts.is_empty());
+        assert_eq!(
+            sanitized.tags,
+            [
+                ("anarlog.operation", "api_error_response"),
+                ("error.type", "e2ee_witness_unavailable"),
+                ("http.response.status_code", "502"),
+                ("http.route", "/sync/e2ee/witness/{user}"),
+            ]
+            .into_iter()
+            .map(|(key, value)| (key.to_string(), value.to_string()))
+            .collect()
+        );
+        assert_eq!(
+            sanitized
+                .fingerprint
+                .iter()
+                .map(|value| value.as_ref())
+                .collect::<Vec<_>>(),
+            vec![
+                "server_error",
+                "api_error_response",
+                "e2ee_witness_unavailable",
+                "/sync/e2ee/witness/{user}"
+            ]
         );
     }
 }
