@@ -179,6 +179,7 @@ impl ApplicationView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        crate::startup_timing::mark("t_av_begin");
         let storage_channel = storage.channel;
         let storage_root = storage.root.clone();
         let profile = storage.root.clone();
@@ -188,7 +189,9 @@ impl ApplicationView {
         cx.set_global(crate::shipping_store::ShippingStore(shipping_store.clone()));
         // Installed first: the note and transcript views read the live meeting from it.
         let meeting_host = MeetingHost::install(cx);
+        crate::startup_timing::mark("t_av_meeting_host");
         let toasts = toasts::install(cx);
+        crate::startup_timing::mark("t_av_toasts");
         let device_approval = crate::product::cloud::device_approval_view::install(cx);
         let live = meeting_host.live().clone();
         crate::startup_timing::mark("t_av_hosts");

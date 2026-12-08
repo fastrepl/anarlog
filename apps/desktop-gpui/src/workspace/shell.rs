@@ -475,9 +475,26 @@ impl WorkspaceView {
                 }
             },
         );
-        let startup_list = cx
+        let mut startup_list = cx
             .has_global::<StartupNoteList>()
             .then(|| cx.remove_global::<StartupNoteList>());
+        // Usually read before the window opens, so the first frame already lists the notes. The
+        // ready handler still reads the list again; an unchanged page leaves the view alone.
+        let first_page = match startup_list.as_mut().map(|list| list.0.try_recv()) {
+            None | Some(Ok(None)) => None,
+            Some(Ok(Some(Ok(page)))) => {
+                startup_list = None;
+                crate::startup_timing::mark("library_loaded");
+                let page = Arc::new(page);
+                library.update(cx, |library, cx| library.set_page(page.clone(), cx));
+                Some(page)
+            }
+            // The read failed, so the ready handler reads the list itself.
+            Some(_) => {
+                startup_list = None;
+                None
+            }
+        };
         cx.spawn(async move |this, cx| {
             let result = ready.receive().await;
             let _ = this.update(cx, |this, cx| match result {
@@ -520,7 +537,7 @@ impl WorkspaceView {
             navigation,
             sidebar: SidebarState::default(),
             query: startup_query(),
-            page: None,
+            page: first_page,
             generation: Generation::default(),
             cancellation: CancellationToken::new(),
             watch_cancel: CancellationToken::new(),

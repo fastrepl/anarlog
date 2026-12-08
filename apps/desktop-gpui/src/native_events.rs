@@ -381,6 +381,7 @@ impl NativeEvents {
                 None
             }
         };
+        crate::startup_timing::mark("t_ev_tray");
         let sender = self.sender.clone();
         let (dictation, dictation_events) = crate::dictation::shortcut::channel();
         let portal_mode = crate::platform::shortcuts::uses_portal();
@@ -452,6 +453,7 @@ impl NativeEvents {
                 (None, None)
             }
         };
+        crate::startup_timing::mark("t_ev_shortcuts");
         self.install_menu_actions(cx);
         #[cfg(target_os = "macos")]
         self.install_quit_keys();
@@ -463,6 +465,7 @@ impl NativeEvents {
             locale,
         };
         cx.set_menus(app_menus(&initial_menus));
+        crate::startup_timing::mark("t_ev_menus");
         let menus = Rc::new(RefCell::new(Some(initial_menus)));
         let update_menu = Rc::new(RefCell::new(initial_update));
         let locale_subscription = cx.observe_global::<crate::i18n::LocaleState>({

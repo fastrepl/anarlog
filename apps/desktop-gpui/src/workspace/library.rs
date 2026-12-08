@@ -277,7 +277,9 @@ impl LibraryView {
             self.timeline = Timeline::default();
         }
         self.page = page;
+        crate::startup_timing::mark("t_set_page_begin");
         self.rebuild(true, cx);
+        crate::startup_timing::mark("t_set_page_rebuilt");
     }
 
     pub fn set_events(&mut self, events: EventWindow, cx: &mut Context<Self>) {
@@ -1366,6 +1368,9 @@ impl gpui::Element for NowIndicatorLayer {
 
 impl Render for LibraryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !self.page.items.is_empty() {
+            crate::startup_timing::mark("t_library_render");
+        }
         self.centre_row(window);
         let colors = theme(window);
         let (_, remaining) = self.scroll_offset();
