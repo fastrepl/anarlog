@@ -2520,7 +2520,7 @@ mod callback_tests {
         .unwrap();
         ready.receive().await.unwrap();
         let storage: Arc<dyn StorageRuntime> = Arc::new(DirStorage(dir.path().to_path_buf()));
-        for recovered in [false, true] {
+        for (recovered, part_pending) in [(false, false), (true, false), (false, true)] {
             let session = runtime
                 .create_note("Audio only outage".into())
                 .unwrap()
@@ -2537,14 +2537,14 @@ mod callback_tests {
             let state = prepare_listening_state(
                 &runtime,
                 &session,
-                audio_dir,
+                audio_dir.clone(),
                 "cap-audio-only-outage",
                 &activities,
                 false,
                 0,
             )
             .await;
-            {
+            let part = {
                 let mut state = state.lock().unwrap();
                 let active = state.lifecycle.active_mut().unwrap();
                 active.setup = Some(super::super::config::Setup::Provider);
@@ -2557,6 +2557,13 @@ mod callback_tests {
                 active.capture_start = Instant::now()
                     .checked_sub(Duration::from_secs(8 * 60))
                     .unwrap_or_else(Instant::now);
+                audio_dir
+                    .join("audio-recovery")
+                    .join(format!("{}-1000-1000.part", active.repair.started))
+            };
+            if part_pending {
+                std::fs::create_dir_all(part.parent().unwrap()).unwrap();
+                std::fs::write(&part, b"unfinalized-audio").unwrap();
             }
             let (events, _receiver) = mpsc::channel(4);
             let (meeting_runtime, meeting_router) = test_meeting();
@@ -2580,7 +2587,7 @@ mod callback_tests {
                 adapter.emit_error(audio_event("audio_capture_ready"));
             }
 
-            handle_lifecycle(
+            let stopped = handle_lifecycle(
                 &runtime,
                 &state,
                 &meeting_router,
@@ -2592,8 +2599,16 @@ mod callback_tests {
                 },
                 Some("cap-audio-only-outage".into()),
             )
-            .await
-            .unwrap();
+            .await;
+            if part_pending {
+                let error = stopped.unwrap_err();
+                assert!(error.to_string().contains("incomplete"), "{error}");
+                assert_eq!(state.lock().unwrap().lifecycle.phase(), Phase::Failed);
+                assert!(part.exists(), "a pending part stays for recovery");
+                assert_eq!(count_prepared_rows(&runtime, session.0.as_ref()).await.0, 1);
+                continue;
+            }
+            stopped.unwrap();
 
             let lifecycle = &state.lock().unwrap().lifecycle;
             if recovered {
@@ -7072,10 +7087,10 @@ async fn finish_inner(
             .filter(|active| active.capture.capture_id == snapshot.capture_id)
         {
             Some(active) => {
-                let stopped_at = active
-                    .repair_progress
-                    .stopped_at()
-                    .or(active.audio_only_outage_since);
+                // Unfinished parts keep an audio-only capture for recovery, as they do others.
+                let stopped_at = active.repair_progress.stopped_at().or(active
+                    .audio_only_outage_since
+                    .filter(|_| !active.repair_progress.is_incomplete()));
                 if stopped_at.is_some() {
                     active.repair_progress = RepairProgress::Complete;
                 }
