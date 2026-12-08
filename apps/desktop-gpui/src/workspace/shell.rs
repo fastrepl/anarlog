@@ -1633,4 +1633,82 @@ mod tests {
         };
         assert!(!same_page(&page(false), &page(true)));
     }
+
+    fn settle(
+        cx: &mut gpui::VisualTestContext,
+        done: impl Fn(&mut gpui::VisualTestContext) -> bool,
+    ) {
+        for _ in 0..2000 {
+            cx.run_until_parked();
+            if done(cx) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("timed out");
+    }
+
+    /// Upcoming's event watch kept the local date it started on. Once a timezone change moved
+    /// that date back, deleting the new day's all-day event left it on Home.
+    #[gpui::test]
+    fn home_drops_an_event_deleted_after_the_timezone_moved_the_date_back(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        let cx = cx.add_empty_window();
+        let lane = LaneContext {
+            runtime: runtime.clone(),
+        };
+        let workspace =
+            cx.update(|window, cx| cx.new(|cx| WorkspaceView::new(lane, ready, window, cx)));
+        let set_timezone = |timezone: chrono_tz::Tz, cx: &mut gpui::VisualTestContext| {
+            workspace.update(cx, |workspace, cx| {
+                workspace.set_timeline_clock(false, Some(timezone), cx)
+            })
+        };
+        let home_is_empty = |cx: &mut gpui::VisualTestContext| {
+            workspace.read_with(cx, |workspace, cx| workspace.library.read(cx).is_empty())
+        };
+        let execute = |sql: String| {
+            futures::executor::block_on(
+                runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(sql, Vec::new())
+                            .await
+                            .map_err(|error| {
+                                desktop_runtime::ServiceError::Failed(error.to_string().into())
+                            })
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()
+        };
+
+        // UTC+14 and UTC-11 are always on different dates.
+        set_timezone(chrono_tz::Pacific::Kiritimati, cx);
+        settle(cx, |cx| {
+            workspace.read_with(cx, |workspace, _| workspace.events_loaded.is_some())
+        });
+        // Written before the switch, so the restarted watch's first snapshot already has it.
+        let today = chrono::Utc::now()
+            .with_timezone(&chrono_tz::Pacific::Pago_Pago)
+            .date_naive();
+        execute(format!(
+            "INSERT INTO events(id,title,started_at,ended_at,is_all_day) VALUES ('offsite','Offsite','{today}','{}',1)",
+            today + chrono::Days::new(1)
+        ));
+        set_timezone(chrono_tz::Pacific::Pago_Pago, cx);
+        settle(cx, |cx| !home_is_empty(cx));
+        execute("UPDATE events SET deleted_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id = 'offsite'".into());
+        settle(cx, home_is_empty);
+        let _ = futures::executor::block_on(runtime.shutdown());
+    }
 }
