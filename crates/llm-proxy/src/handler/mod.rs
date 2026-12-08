@@ -28,7 +28,7 @@ use crate::limits::{
     LlmAccount, LlmPlan, MeteredCompletion, fallback_cost_usd, restrict_request,
     seconds_until_budget_reset,
 };
-use crate::model::{ANARLOG_MODELS, CharTask, ModelContext, SelectableModel};
+use crate::model::{CharTask, ModelContext, SelectableModel};
 use crate::types::{ChatCompletionRequest, ToolChoice, has_audio_content};
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -37,11 +37,16 @@ pub struct ModelsResponse {
     pub data: Vec<SelectableModel>,
 }
 
-async fn models_handler(account: Option<Extension<LlmAccount>>) -> Json<ModelsResponse> {
+async fn models_handler(
+    State(state): State<AppState>,
+    account: Option<Extension<LlmAccount>>,
+) -> Json<ModelsResponse> {
     let plan = account.map_or(LlmPlan::Free, |Extension(account)| account.plan);
     Json(ModelsResponse {
         object: "list",
-        data: ANARLOG_MODELS
+        data: state
+            .config
+            .models
             .iter()
             .filter(|model| model.id == "Auto" || plan.allows_model(model.id))
             .copied()

@@ -4,7 +4,7 @@ use std::sync::OnceLock;
 use envy::Error as EnvyError;
 use serde::Deserialize;
 
-use crate::service::Service;
+use crate::service::{Region, Service};
 
 fn default_port() -> u16 {
     3001
@@ -48,6 +48,8 @@ struct OptionalLoopsEnv {
 pub struct Env {
     #[serde(default)]
     pub anarlog_service: Service,
+    #[serde(default)]
+    pub anarlog_region: Region,
     #[serde(flatten)]
     pub upstreams: crate::proxy::Env,
     #[serde(default = "default_port")]
@@ -121,6 +123,9 @@ impl RuntimeConfig {
         if env.anarlog_billing_webhooks && service != Service::Billing {
             return Err("Local billing webhooks require the billing role".into());
         }
+        if env.anarlog_region == Region::Eu && service != Service::Ai {
+            return Err("ANARLOG_REGION=eu is only supported by the ai role".into());
+        }
         let nango = if service.includes(Service::Core) {
             resolve_nango(&env.nango)?
         } else {
@@ -151,11 +156,16 @@ impl RuntimeConfig {
                     callback_secret: env.callback_secret.clone(),
                 },
             };
+            // Exa has no EU endpoint without an Enterprise contract, so EU runs without research.
+            let research = match env.anarlog_region {
+                Region::Us => resolve_research(&env.exa_api_key, &env.jina_api_key)?,
+                Region::Eu => None,
+            };
             (
                 Some(llm),
                 Some(stt),
                 resolve_pyannote(&env.pyannote)?,
-                resolve_research(&env.exa_api_key, &env.jina_api_key)?,
+                research,
             )
         } else {
             (None, None, None, None)
@@ -480,6 +490,30 @@ mod tests {
             ("ANARLOG_SQLITECLOUD_MODE", "enabled"),
         ];
         assert!(role_config("core", &[&cleanup[..], &leftover_sqlitecloud[..]].concat()).is_ok());
+    }
+
+    #[test]
+    fn eu_region_runs_only_ai_without_research() {
+        for role in ["sync", "core", "billing", "all"] {
+            assert!(
+                role_config(role, &[("ANARLOG_REGION", "eu")])
+                    .err()
+                    .unwrap()
+                    .contains("only supported by the ai role")
+            );
+        }
+        let config = role_config(
+            "ai",
+            &[
+                ("ANARLOG_REGION", "eu"),
+                ("OPENROUTER_API_KEY", "key"),
+                ("API_BASE_URL", "http://localhost:3001"),
+                ("EXA_API_KEY", "exa"),
+                ("JINA_API_KEY", "jina"),
+            ],
+        )
+        .unwrap();
+        assert!(config.research.is_none());
     }
 
     #[test]

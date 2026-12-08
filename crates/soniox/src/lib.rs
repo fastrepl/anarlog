@@ -113,12 +113,13 @@ struct CreateTranscriptionResponse {
 
 pub async fn create_transcription(
     client: &reqwest::Client,
+    api_base: &str,
     body: &impl Serialize,
     api_key: &str,
 ) -> Result<String, Error> {
     let response = anlg_observability::with_current_trace_context(
         client
-            .post(format!("{API_HOST}/v1/transcriptions"))
+            .post(format!("{api_base}/v1/transcriptions"))
             .header("Authorization", format!("Bearer {api_key}"))
             .json(body),
     )
@@ -155,13 +156,14 @@ pub async fn create_transcription(
 
 pub async fn fetch_transcript(
     client: &reqwest::Client,
+    api_base: &str,
     transcription_id: &str,
     api_key: &str,
 ) -> Result<TranscriptResponse, Error> {
     let response = anlg_observability::with_current_trace_context(
         client
             .get(format!(
-                "{API_HOST}/v1/transcriptions/{transcription_id}/transcript"
+                "{api_base}/v1/transcriptions/{transcription_id}/transcript"
             ))
             .header("Authorization", format!("Bearer {api_key}")),
     )
@@ -189,13 +191,14 @@ pub async fn fetch_transcript(
 
 pub async fn fetch_transcript_raw(
     client: &reqwest::Client,
+    api_base: &str,
     transcription_id: &str,
     api_key: &str,
 ) -> Result<serde_json::Value, Error> {
     let response = anlg_observability::with_current_trace_context(
         client
             .get(format!(
-                "{API_HOST}/v1/transcriptions/{transcription_id}/transcript"
+                "{api_base}/v1/transcriptions/{transcription_id}/transcript"
             ))
             .header("Authorization", format!("Bearer {api_key}")),
     )
@@ -223,6 +226,7 @@ pub async fn fetch_transcript_raw(
 
 pub async fn upload_file(
     client: &reqwest::Client,
+    api_base: &str,
     file_name: &str,
     file_bytes: Vec<u8>,
     api_key: &str,
@@ -231,7 +235,7 @@ pub async fn upload_file(
     let form = reqwest::multipart::Form::new().part("file", part);
 
     let response = client
-        .post(format!("{API_HOST}/v1/files"))
+        .post(format!("{api_base}/v1/files"))
         .header("Authorization", format!("Bearer {api_key}"))
         .multipart(form)
         .send()
@@ -265,11 +269,12 @@ pub async fn upload_file(
 
 pub async fn delete_transcription(
     client: &reqwest::Client,
+    api_base: &str,
     transcription_id: &str,
     api_key: &str,
 ) -> Result<(), Error> {
     let response = client
-        .delete(format!("{API_HOST}/v1/transcriptions/{transcription_id}"))
+        .delete(format!("{api_base}/v1/transcriptions/{transcription_id}"))
         .header("Authorization", format!("Bearer {api_key}"))
         .send()
         .await
@@ -292,11 +297,12 @@ pub async fn delete_transcription(
 
 pub async fn delete_file(
     client: &reqwest::Client,
+    api_base: &str,
     file_id: &str,
     api_key: &str,
 ) -> Result<(), Error> {
     let response = client
-        .delete(format!("{API_HOST}/v1/files/{file_id}"))
+        .delete(format!("{api_base}/v1/files/{file_id}"))
         .header("Authorization", format!("Bearer {api_key}"))
         .send()
         .await
@@ -319,6 +325,7 @@ pub async fn delete_file(
 
 pub async fn wait_for_completion(
     client: &reqwest::Client,
+    api_base: &str,
     transcription_id: &str,
     api_key: &str,
 ) -> Result<(), Error> {
@@ -329,7 +336,7 @@ pub async fn wait_for_completion(
         error_message: Option<String>,
     }
 
-    let url = format!("{API_HOST}/v1/transcriptions/{transcription_id}");
+    let url = format!("{api_base}/v1/transcriptions/{transcription_id}");
 
     for _ in 0..TRANSCRIPTION_MAX_POLLS {
         let response = client
