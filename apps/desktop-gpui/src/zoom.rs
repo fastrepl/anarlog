@@ -221,7 +221,7 @@ pub fn window_size(content: Size<Pixels>, cx: &App) -> Size<Pixels> {
 /// The left gutter that clears the macOS traffic lights. They stay in window points while the
 /// content zooms, so shipping divides the 76px gutter by the factor.
 pub fn window_controls_gutter(cx: &App) -> Pixels {
-    if cfg!(target_os = "macos") || std::env::var_os("ANLG_FAKE_MACOS").is_some() {
+    if cfg!(target_os = "macos") {
         px(76. / factor(cx))
     } else {
         px(8.)
@@ -230,7 +230,7 @@ pub fn window_controls_gutter(cx: &App) -> Pixels {
 
 /// Shipping's sidebar minimum on macOS, which keeps its chrome row beside the traffic lights.
 pub fn sidebar_min_width(cx: &App) -> Pixels {
-    if cfg!(target_os = "macos") || std::env::var_os("ANLG_FAKE_MACOS").is_some() {
+    if cfg!(target_os = "macos") {
         (window_controls_gutter(cx) + px(124.)).max(px(200.))
     } else {
         px(200.)
