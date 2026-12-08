@@ -347,7 +347,9 @@ impl ProviderAdapter for HttpProvider {
                 };
                 let delay = match &result {
                     Ok(response) => retry_delay(response.status(), response.headers(), retries),
-                    Err(error) if error.is_connect() => Some(backoff(retries)),
+                    Err(error) if error.is_connect() && !error.is_timeout() => {
+                        Some(backoff(retries))
+                    }
                     Err(_) => None,
                 };
                 match delay {
