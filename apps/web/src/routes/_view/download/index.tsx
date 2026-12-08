@@ -1,4 +1,3 @@
-import { Icon } from "@iconify-icon/react";
 import { createFileRoute, Link, useHydrated } from "@tanstack/react-router";
 import { useState } from "react";
 import { z } from "zod";
@@ -10,6 +9,7 @@ import {
 } from "@anlg/ui/components/icons";
 import { cn } from "@anlg/utils";
 
+import { Icon } from "@/components/icon";
 import { SiteFooter } from "@/components/site-footer";
 import { useExperiment } from "@/hooks/use-experiment";
 import { useAnalytics } from "@/hooks/use-posthog";

@@ -1,4 +1,3 @@
-import { Icon } from "@iconify-icon/react";
 import { Link } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 
@@ -8,6 +7,7 @@ import { Spinner } from "@anlg/ui/components/ui/spinner";
 import { cn } from "@anlg/utils";
 
 import { AnarlogLogo } from "@/components/anarlog-logo";
+import { Icon } from "@/components/icon";
 import { useAnalytics } from "@/hooks/use-posthog";
 import { useMountEffect } from "@/hooks/useMountEffect";
 import { toAnalyticsToken } from "@/lib/analytics-sanitization";
@@ -16,6 +16,12 @@ import {
   detectDownloadPlatform,
   getOrderedDownloadSections,
 } from "@/lib/download";
+import {
+  simpleIconsAndroid,
+  simpleIconsApple,
+  simpleIconsLinux,
+  simpleIconsWindows,
+} from "@/lib/icons";
 import { getResizedImageUrl } from "@/lib/image-cdn";
 import { runWhenIdle } from "@/lib/run-when-idle";
 import { createTrackedTimers } from "@/lib/tracked-timers";
@@ -485,12 +491,12 @@ function DownloadButton() {
 function getPlatformIcon(platform: DownloadPlatform, size: number) {
   const icon =
     platform === "windows"
-      ? "simple-icons:windows11"
+      ? simpleIconsWindows
       : platform === "linux"
-        ? "simple-icons:linux"
+        ? simpleIconsLinux
         : platform === "android"
-          ? "simple-icons:android"
-          : "simple-icons:apple";
+          ? simpleIconsAndroid
+          : simpleIconsApple;
   return (
     <Icon
       icon={icon}
