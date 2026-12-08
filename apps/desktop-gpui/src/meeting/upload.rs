@@ -521,13 +521,14 @@ pub(crate) async fn mark_session_audio_transcription_complete(
         .await
 }
 
-/// Completes a session's archive, audio recorded without transcription included, if it is still
-/// the version with this sha256. Binds the session twice, then the sha256.
-const MARK_ARCHIVE_TRANSCRIBED: &str = "UPDATE session_attachments SET metadata_json = json_remove(json_set(CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END, '$.transcript_status', 'complete'), '$.untranscribed_audio'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = 'session-audio:' || ? AND session_id = ? AND source_type = 'session_audio' AND source_id = 'primary' AND deleted_at IS NULL AND sha256 = ?";
+/// Completes a session's archive. One holding audio recorded without transcription completes only
+/// if it is still the version with this sha256; any other completes as before. Binds the session
+/// twice, then the sha256.
+const MARK_ARCHIVE_TRANSCRIBED: &str = "UPDATE session_attachments SET metadata_json = json_remove(json_set(CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END, '$.transcript_status', 'complete'), '$.untranscribed_audio'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = 'session-audio:' || ? AND session_id = ? AND source_type = 'session_audio' AND source_id = 'primary' AND deleted_at IS NULL AND (sha256 = ? OR COALESCE(json_extract(CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END, '$.untranscribed_audio'), 0) <> 1)";
 
-/// Marks the whole archive transcribed, including audio recorded without transcription, when
-/// the transcribed bytes are the catalogued version: sync can replace the row or the file with a
-/// newer one holding untranscribed audio. False when a newer version stays to be transcribed.
+/// Marks the whole archive transcribed. Audio recorded without transcription counts only when the
+/// transcribed bytes are the catalogued version: sync can replace the row or the file with a newer
+/// one holding untranscribed audio. False when a newer version stays to be transcribed.
 async fn mark_session_audio_archive_transcribed(
     transaction: &mut sqlx::SqliteConnection,
     session: &str,
@@ -2486,6 +2487,50 @@ mod tests {
             .await;
         assert_eq!(rows[0]["status"], "processing");
         assert_eq!(rows[0]["untranscribed"], 1);
+    }
+
+    #[tokio::test]
+    async fn a_recording_completes_even_if_its_file_cannot_be_hashed_after_transcription() {
+        let fixture = Fixture::new().await;
+        let audio = fixture.audio_directory().join("audio.wav");
+        std::fs::create_dir_all(fixture.audio_directory()).unwrap();
+        std::fs::copy(fixture.wav(), &audio).unwrap();
+        catalog_session_audio_file(
+            &fixture.runtime,
+            audio.clone(),
+            fixture.session.clone(),
+            false,
+        )
+        .await
+        .unwrap();
+        let words = fake(&["Hello", "there."]);
+        let removed = audio.clone();
+        let removing: Transcriber = Arc::new(move |id, path, progress, warn, cancellation| {
+            let transcribed = words(id, path, progress, warn, cancellation);
+            let removed = removed.clone();
+            Box::pin(async move {
+                let output = transcribed.await;
+                std::fs::remove_file(&removed).unwrap();
+                output
+            })
+        });
+
+        transcribe(
+            &fixture.runtime,
+            fixture.session.clone(),
+            audio,
+            removing,
+            quiet(),
+            Arc::new(|_| {}),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+
+        let rows = fixture
+            .rows("SELECT json_extract(metadata_json, '$.transcript_status') AS status FROM session_attachments WHERE session_id = ? AND source_type = 'session_audio'")
+            .await;
+        assert_eq!(rows[0]["status"], "complete");
     }
 
     #[tokio::test]
