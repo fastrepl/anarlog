@@ -1122,24 +1122,24 @@ mod tests {
         );
     }
 
-    fn sanitized_sink() -> (
-        Arc<std::sync::Mutex<Vec<Event<'static>>>>,
-        ::sentry::ClientInitGuard,
-    ) {
-        let captured = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let sink = captured.clone();
-        let guard = ::sentry::init((
-            "https://public@example.ingest.sentry.io/123456",
-            ::sentry::ClientOptions {
-                auto_session_tracking: false,
-                before_send: Some(Arc::new(move |event| {
-                    sink.lock().unwrap().extend(sanitize_sentry_event(event));
-                    None
-                })),
-                ..Default::default()
-            },
-        ));
-        (captured, guard)
+    /// Runs `report` on a hub no other test thread can inherit, and returns what it sent after
+    /// sanitizing, so other tests' events can't reach these assertions.
+    fn capture_sanitized(report: impl FnOnce()) -> Vec<Event<'static>> {
+        let outbox = Arc::new(Outbox::default());
+        let client = ::sentry::Client::from(ClientOptions {
+            dsn: parse_dsn(Some("https://public@example.ingest.sentry.io/123456")),
+            transport: Some(Arc::new(outbox.clone())),
+            before_send: Some(Arc::new(sanitize_sentry_event)),
+            ..Default::default()
+        });
+        ::sentry::Hub::run(
+            Arc::new(::sentry::Hub::new(
+                Some(Arc::new(client)),
+                Default::default(),
+            )),
+            report,
+        );
+        outbox.events()
     }
 
     fn fingerprints(events: &[Event<'static>]) -> Vec<Vec<String>> {
@@ -1165,18 +1165,18 @@ mod tests {
     #[test]
     fn operational_errors_group_by_cause_without_their_text() {
         let _consent = super::super::consent_test_guard();
-        let (captured, _guard) = sanitized_sink();
 
         super::super::set_crash_reporting_enabled(true);
-        for error in [
-            "Provider returned HTTP 503 while transcribing alice@example.com",
-            "Provider connection timed out uploading /Users/alice/Meeting with Bob.m4a",
-        ] {
-            capture_operational_error("transcription", Some("provider"), error, None, None);
-        }
+        let captured = capture_sanitized(|| {
+            for error in [
+                "Provider returned HTTP 503 while transcribing alice@example.com",
+                "Provider connection timed out uploading /Users/alice/Meeting with Bob.m4a",
+            ] {
+                capture_operational_error("transcription", Some("provider"), error, None, None);
+            }
+        });
         super::super::set_crash_reporting_enabled(false);
 
-        let captured = captured.lock().unwrap();
         assert_eq!(
             fingerprints(&captured),
             [
@@ -1218,27 +1218,27 @@ mod tests {
         impl std::error::Error for NamedError {}
 
         let _consent = super::super::consent_test_guard();
-        let (captured, _guard) = sanitized_sink();
 
         super::super::set_crash_reporting_enabled(true);
         let report = |error: &(dyn std::error::Error + 'static)| {
             tracing::error!(target: "sqlx_core::pool::inner", error, "pool error");
         };
-        tracing::subscriber::with_default(
-            tracing_subscriber::registry().with(tracing_layer()),
-            || {
-                report(&PoolTimedOut);
-                report(&NamedError);
-                tracing::error!(
-                    target: "sqlx_core::pool::inner",
-                    error = %"error returned from database: database is locked at /Users/alice/app.db",
-                    "error returned from after_connect"
-                );
-            },
-        );
+        let captured = capture_sanitized(|| {
+            tracing::subscriber::with_default(
+                tracing_subscriber::registry().with(tracing_layer()),
+                || {
+                    report(&PoolTimedOut);
+                    report(&NamedError);
+                    tracing::error!(
+                        target: "sqlx_core::pool::inner",
+                        error = %"error returned from database: database is locked at /Users/alice/app.db",
+                        "error returned from after_connect"
+                    );
+                },
+            );
+        });
         super::super::set_crash_reporting_enabled(false);
 
-        let captured = captured.lock().unwrap();
         let fingerprints = fingerprints(&captured);
         assert_eq!(fingerprints.len(), 3);
         let emit_site = &fingerprints[0][0];
