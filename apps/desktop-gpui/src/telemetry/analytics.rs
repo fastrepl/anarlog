@@ -125,7 +125,7 @@ struct AnalyticsCore {
     session: Mutex<SessionTracker>,
     last_identify: Mutex<Option<String>>,
     pending_identity: Mutex<Option<PendingIdentity>>,
-    last_settings: Mutex<Option<Map<String, Value>>>,
+    last_settings: Mutex<Option<(String, Map<String, Value>)>>,
     pending_settings: Mutex<Option<Map<String, Value>>>,
     runtime: tokio::runtime::Handle,
     enabled: Box<dyn Fn() -> bool + Send + Sync>,
@@ -465,8 +465,9 @@ impl AnalyticsCore {
                     tracing::debug!(%error, "analytics identify delivery failed");
                 }
             });
-            true
         }
+        self.sync_settings_properties_if_pending();
+        true
     }
 
     fn sync_identity(&self) -> bool {
@@ -512,17 +513,18 @@ impl AnalyticsCore {
         if !(self.enabled)() {
             return false;
         }
+        let sent = (self.distinct_id(), map);
         let mut last = self
             .last_settings
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        if last.as_ref() == Some(&map) {
+        if last.as_ref() == Some(&sent) {
             return false;
         }
-        if !self.set_properties(map.clone(), Map::new()) {
+        if !self.set_properties(sent.1.clone(), Map::new()) {
             return false;
         }
-        *last = Some(map);
+        *last = Some(sent);
         true
     }
 
@@ -614,6 +616,7 @@ impl AnalyticsCore {
             .pending_identity
             .lock()
             .unwrap_or_else(|poison| poison.into_inner()) = None;
+        self.sync_settings_properties_if_pending();
     }
 
     fn flush(&self, timeout: Duration) -> bool {
@@ -1084,6 +1087,51 @@ mod tests {
                 ("note_created".to_owned(), "user-1".to_owned(), json!(true)),
                 ("user_signed_out".to_owned(), device, json!(false)),
             ]
+        );
+    }
+
+    #[test]
+    fn settings_reach_every_account_signed_in_during_a_session() {
+        let rt = runtime();
+        let server = rt.block_on(MockServer::start());
+        rt.block_on(async {
+            Mock::given(method("POST"))
+                .and(path("/i/v0/e/"))
+                .respond_with(ResponseTemplate::new(200))
+                .mount(&server)
+                .await;
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(StoreJson::at(dir.path().join("store.json")));
+        let core = AnalyticsCore::new(
+            AnalyticsClientBuilder::default()
+                .with_posthog_endpoint("phc_test", server.uri())
+                .build(),
+            rt.handle().clone(),
+            Some(store),
+            Box::new(|| true),
+        );
+
+        assert!(core.sync_settings_properties(&Snapshot::new()));
+        assert!(!core.sync_settings_properties(&Snapshot::new()));
+        assert!(core.flush(Duration::from_secs(5)));
+        assert!(core.identify("user-1", false, "free", None, None));
+        assert!(core.flush(Duration::from_secs(5)));
+        assert!(core.identify("user-2", false, "free", None, None));
+        assert!(core.flush(Duration::from_secs(5)));
+        assert!(!core.sync_settings_properties(&Snapshot::new()));
+
+        let settings_sent_to: Vec<String> = rt
+            .block_on(server.received_requests())
+            .unwrap()
+            .iter()
+            .map(|request| serde_json::from_slice::<Value>(&request.body).unwrap())
+            .filter(|body| body["event"] == "$set")
+            .map(|body| body["$distinct_id"].as_str().unwrap_or_default().to_owned())
+            .collect();
+        assert_eq!(
+            settings_sent_to,
+            [core.device_id.clone(), "user-1".into(), "user-2".into()]
         );
     }
 
