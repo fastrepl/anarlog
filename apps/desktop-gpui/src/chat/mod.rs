@@ -801,11 +801,11 @@ impl ChatView {
                 }
             }
             Err(error) => {
-                let [failure_stage, error_code, retryable] =
+                let [failure_stage, error_code, retryable, attempt] =
                     crate::telemetry::failure_properties(&error, "response_stream");
                 crate::telemetry::track(
                     "chat_response_failed",
-                    &[failure_stage, error_code, retryable],
+                    &[failure_stage, error_code, retryable, attempt],
                 );
                 crate::telemetry::capture_operational_error(
                     "chat_response",

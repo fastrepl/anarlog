@@ -1371,7 +1371,7 @@ impl Sync {
                             duration_ms,
                             ..
                         }) => {
-                            let [failure_stage, error_code, retryable] =
+                            let [failure_stage, error_code, retryable, attempt] =
                                 crate::telemetry::failure_properties_text(&message, "sync");
                             crate::telemetry::track(
                                 "cloud_sync_failed",
@@ -1381,6 +1381,7 @@ impl Sync {
                                     failure_stage,
                                     error_code,
                                     retryable,
+                                    attempt,
                                 ],
                             );
                         }

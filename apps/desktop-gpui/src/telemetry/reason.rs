@@ -37,18 +37,19 @@ const RETRYABLE_CODES: &[&str] = &[
     "transcription_pending",
 ];
 
-/// The `failure_stage`, `error_code` and `retryable` properties of a failure event. A failure that
-/// asks the person to finish setup reports `failure_stage` `setup` with the unfinished step;
-/// anything else reports `stage` with an enumerated code. Never the error text, which can hold
-/// paths, names or meeting content.
-pub fn failure_properties(error: &ServiceError, stage: &'static str) -> [(&'static str, Value); 3] {
+/// The `failure_stage`, `error_code`, `retryable` and `attempt` properties of a failure event,
+/// sent once per failed action. A failure that asks the person to finish setup reports
+/// `failure_stage` `setup` with the unfinished step; anything else reports `stage` with an
+/// enumerated code. `attempt` is 1: no caller retries an action on its own before reporting it.
+/// Never the error text, which can hold paths, names or meeting content.
+pub fn failure_properties(error: &ServiceError, stage: &'static str) -> [(&'static str, Value); 4] {
     match setup_code(error) {
         Some(code) => failure_code_properties("setup", code),
         None => failure_code_properties(stage, error_code(error)),
     }
 }
 
-pub fn failure_properties_text(message: &str, stage: &'static str) -> [(&'static str, Value); 3] {
+pub fn failure_properties_text(message: &str, stage: &'static str) -> [(&'static str, Value); 4] {
     match setup_code_text(message) {
         Some(code) => failure_code_properties("setup", code),
         None => failure_code_properties(stage, error_code_text(message)),
@@ -58,11 +59,12 @@ pub fn failure_properties_text(message: &str, stage: &'static str) -> [(&'static
 pub fn failure_code_properties(
     stage: &'static str,
     error_code: &'static str,
-) -> [(&'static str, Value); 3] {
+) -> [(&'static str, Value); 4] {
     [
         ("failure_stage", json!(stage)),
         ("error_code", json!(error_code)),
         ("retryable", json!(RETRYABLE_CODES.contains(&error_code))),
+        ("attempt", json!(1)),
     ]
 }
 
@@ -102,6 +104,7 @@ fn error_code_text(message: &str) -> &'static str {
         return match status {
             401 | 403 => "provider_auth",
             402 => "provider_account",
+            404 => "model_not_found",
             408 => "timeout",
             429 => "rate_limited",
             500..=599 => "provider_unavailable",
@@ -147,6 +150,10 @@ const MARKERS: &[(&str, &[&str])] = &[
     ),
     ("empty_output", &["returned no content"]),
     (
+        "output_truncated",
+        &["output limit", "stopped before completing"],
+    ),
+    (
         "bad_response",
         &[
             "malformed",
@@ -155,7 +162,6 @@ const MARKERS: &[(&str, &[&str])] = &[
             "invalid utf-8",
             "unexpected tool call",
             "reported a stream error",
-            "output limit",
             "stream limit",
             "incomplete provider tool call",
         ],
@@ -188,6 +194,11 @@ const MARKERS: &[(&str, &[&str])] = &[
     ),
     ("permission_denied", &["permission"]),
     ("recovery_key_unavailable", &["recovery key"]),
+    (
+        "keyring_unavailable",
+        &["credential storage", "keychain", "keyring"],
+    ),
+    ("reauth_required", &["reconnect"]),
     (
         "storage",
         &[
@@ -243,6 +254,19 @@ mod tests {
                 "empty_output",
             ),
             ("Malformed provider event.", "bad_response"),
+            ("Provider returned HTTP 404.", "model_not_found"),
+            (
+                "Provider response exceeded its output limit.",
+                "output_truncated",
+            ),
+            (
+                "Secure credential storage is locked or unavailable. Unlock it and retry",
+                "keyring_unavailable",
+            ),
+            (
+                "Reconnect ChatGPT to resume summaries and chat.",
+                "reauth_required",
+            ),
             ("another recording is already active", "already_recording"),
             (
                 "this recording belongs to another account",
@@ -298,6 +322,7 @@ mod tests {
                 ("failure_stage", json!("setup")),
                 ("error_code", json!("plan_lapsed")),
                 ("retryable", json!(false)),
+                ("attempt", json!(1)),
             ]
         );
         assert_eq!(
@@ -313,6 +338,7 @@ mod tests {
                 ("failure_stage", json!("generation")),
                 ("error_code", json!("busy")),
                 ("retryable", json!(true)),
+                ("attempt", json!(1)),
             ]
         );
         assert_eq!(
