@@ -2454,13 +2454,29 @@ export type GoogleListCalendarsErrors = {
      */
     401: unknown;
     /**
+     * Calendar provider denied access to the calendar
+     */
+    403: unknown;
+    /**
+     * Calendar is no longer available from the provider
+     */
+    404: unknown;
+    /**
      * Calendar connection requires reconnect
      */
     424: unknown;
     /**
+     * Calendar provider is rate limiting requests
+     */
+    429: unknown;
+    /**
      * Internal server error
      */
     500: unknown;
+    /**
+     * Calendar provider is unavailable
+     */
+    502: unknown;
 };
 
 export type GoogleListCalendarsResponses = {
@@ -2485,13 +2501,29 @@ export type GoogleListEventsErrors = {
      */
     401: unknown;
     /**
+     * Calendar provider denied access to the calendar
+     */
+    403: unknown;
+    /**
+     * Calendar is no longer available from the provider
+     */
+    404: unknown;
+    /**
      * Calendar connection requires reconnect
      */
     424: unknown;
     /**
+     * Calendar provider is rate limiting requests
+     */
+    429: unknown;
+    /**
      * Internal server error
      */
     500: unknown;
+    /**
+     * Calendar provider is unavailable
+     */
+    502: unknown;
 };
 
 export type GoogleListEventsResponses = {
@@ -2516,13 +2548,29 @@ export type OutlookListCalendarsErrors = {
      */
     401: unknown;
     /**
+     * Calendar provider denied access to the calendar
+     */
+    403: unknown;
+    /**
+     * Calendar is no longer available from the provider
+     */
+    404: unknown;
+    /**
      * Calendar connection requires reconnect or mailbox is unavailable
      */
     424: unknown;
     /**
+     * Calendar provider is rate limiting requests
+     */
+    429: unknown;
+    /**
      * Internal server error
      */
     500: unknown;
+    /**
+     * Calendar provider is unavailable
+     */
+    502: unknown;
 };
 
 export type OutlookListCalendarsResponses = {
@@ -2547,13 +2595,29 @@ export type OutlookListEventsErrors = {
      */
     401: unknown;
     /**
+     * Calendar provider denied access to the calendar
+     */
+    403: unknown;
+    /**
+     * Calendar is no longer available from the provider
+     */
+    404: unknown;
+    /**
      * Calendar connection requires reconnect or mailbox is unavailable
      */
     424: unknown;
     /**
+     * Calendar provider is rate limiting requests
+     */
+    429: unknown;
+    /**
      * Internal server error
      */
     500: unknown;
+    /**
+     * Calendar provider is unavailable
+     */
+    502: unknown;
 };
 
 export type OutlookListEventsResponses = {
