@@ -89,7 +89,9 @@ function startErrorReporting() {
 
 let initialized = false;
 export async function initializeErrorReporting() {
-  await loadPrivacyPreferences();
+  // An unreadable saved choice keeps reporting off; the listener below
+  // starts it once a later read succeeds.
+  await loadPrivacyPreferences().catch(() => {});
   if (initialized || !env.sentryDsn || __DEV__) return;
   initialized = true;
   let enabled = getPrivacyPreferences().errorReports;

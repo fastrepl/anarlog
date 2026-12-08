@@ -440,7 +440,7 @@ impl NotePicker {
     }
 
     fn key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if self.input.read(cx).buffer.marked.is_some() {
+        if self.input.read(cx).buffer.marked.is_some() || event.prefer_character_input {
             return;
         }
         let modifiers = event.keystroke.modifiers;

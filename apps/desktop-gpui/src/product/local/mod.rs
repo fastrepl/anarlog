@@ -12,6 +12,7 @@ mod tests;
 mod transcript;
 pub mod view;
 pub mod webhooks;
+pub mod whisper;
 
 use std::{path::PathBuf, sync::Arc};
 
@@ -224,6 +225,7 @@ impl LocalServices {
                         &model,
                         anlg_local_model::LocalModel::Soniqo(_)
                             | anlg_local_model::LocalModel::AppleSpeech(_)
+                            | anlg_local_model::LocalModel::Whisper(_)
                     );
                     let selected = match &model {
                         anlg_local_model::LocalModel::Soniqo(_) => {
@@ -235,6 +237,9 @@ impl LocalServices {
                                 stt_provider.as_str(),
                                 "apple_speech" | "apple-speech" | "anarlog" | "hyprnote"
                             ) && stt_model == id
+                        }
+                        anlg_local_model::LocalModel::Whisper(_) => {
+                            stt_provider == "local_file" && stt_model == id
                         }
                         anlg_local_model::LocalModel::GgufLlm(_) => {
                             llm_provider == "local" && llm_model == id

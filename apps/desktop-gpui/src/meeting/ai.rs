@@ -15,6 +15,10 @@ use tokio::sync::{mpsc, oneshot, watch};
 use super::model::{MAX_TEXT, failure};
 use super::store::{statement, string};
 
+mod condense;
+
+const WELCOME_TRACKING_ID: &str = "anarlog-onboarding-demo-v1";
+
 #[allow(clippy::large_enum_variant)]
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
@@ -210,6 +214,12 @@ pub trait ProviderAdapter: Send + Sync {
         &self,
         request: Request,
     ) -> BoxFuture<'static, Result<BoxStream<'static, Result<ProviderEvent>>>>;
+
+    /// Tokens one request may use, prompt and reply together, when that's small enough for a
+    /// meeting transcript to overflow it.
+    fn context_window(&self) -> Option<usize> {
+        None
+    }
 }
 
 pub type ProviderResolver =
@@ -464,14 +474,31 @@ impl AiServices {
         let system =
             anlg_template_app::render(anlg_template_app::Template::EnhanceSystem(context.system))
                 .map_err(failure)?;
-        let user = anlg_template_app::render(anlg_template_app::Template::EnhanceUser(Box::new(
-            context.user,
-        )))
+        let mut user = anlg_template_app::render(anlg_template_app::Template::EnhanceUser(
+            Box::new(context.user.clone()),
+        ))
         .map_err(failure)?;
         if system.len() + user.len() > MAX_TEXT {
             return Err(failure(
                 "Summary context exceeds the bounded provider input.",
             ));
+        }
+        let provider = tokio::select! {
+            _ = cancellation.cancelled() => return Err(ServiceError::Cancelled),
+            result = (self.resolve)(base.session_id.clone()) => result?,
+        };
+        if let Some(window) = provider.context_window()
+            && !condense::fits(&system, &user, window)
+        {
+            user = condense::fit(
+                provider.as_ref(),
+                &system,
+                context.user,
+                window,
+                &base.session_id,
+                &cancellation,
+            )
+            .await?;
         }
         let request = Request {
             session: base.session_id.clone(),
@@ -490,10 +517,6 @@ impl AiServices {
             tools_allowed: false,
             structured: None,
             cancellation: cancellation.clone(),
-        };
-        let provider = tokio::select! {
-            _ = cancellation.cancelled() => return Err(ServiceError::Cancelled),
-            result = (self.resolve)(base.session_id.clone()) => result?,
         };
         let stream = tokio::select! {
             _ = cancellation.cancelled() => return Err(ServiceError::Cancelled),
@@ -520,11 +543,51 @@ impl AiServices {
         if cancellation.is_cancelled() {
             return Err(ServiceError::Cancelled);
         }
-        self.runtime
+        let session = base.session_id.clone();
+        let saved = self
+            .runtime
             .save_document(SaveDocument { base, body })?
+            .receive()
+            .await?;
+        if crate::telemetry::telemetry_enabled()
+            && let Some(event) = meeting_note_completion_event(&self.runtime, session).await
+        {
+            crate::telemetry::track(event, &[]);
+        }
+        Ok(saved)
+    }
+}
+
+/// Same names as 1.x so the onboarding funnel keeps the welcome demo's note out of real meetings.
+/// None when the session can't be read, so an unknown note is never counted as a real meeting.
+pub(super) async fn meeting_note_completion_event(
+    runtime: &RuntimeHandle,
+    session: SessionId,
+) -> Option<&'static str> {
+    let welcome = async {
+        runtime
+            .read(CancellationToken::new(), move |services| async move {
+                let rows = services
+                    .executor
+                    .execute(
+                        "SELECT CASE WHEN json_valid(event_json) THEN json_extract(event_json, '$.tracking_id') END = ? AS welcome FROM sessions WHERE id = ?".into(),
+                        vec![json!(WELCOME_TRACKING_ID), json!(session)],
+                    )
+                    .await
+                    .map_err(failure)?;
+                Ok(rows.first().map(|row| row["welcome"] == json!(1)))
+            })?
             .receive()
             .await
     }
+    .await
+    .ok()
+    .flatten()?;
+    Some(if welcome {
+        "welcome_meeting_note_completed"
+    } else {
+        "meeting_note_completed"
+    })
 }
 
 /// A generated summary as the editor's document, with an empty paragraph before each heading
@@ -630,12 +693,17 @@ pub fn record_enhancement_result(
         }
         Err(ServiceError::Cancelled | ServiceError::Busy) => {}
         Err(error) => {
+            let [failure_stage, error_code, retryable, attempt] =
+                crate::telemetry::failure_properties(error, "generation");
             crate::telemetry::track(
                 "enhancement_failed",
                 &[
                     ("is_auto", json!(is_auto)),
                     ("llm_provider", json!(provider)),
-                    ("failure_stage", json!("generation")),
+                    failure_stage,
+                    error_code,
+                    retryable,
+                    attempt,
                 ],
             );
             crate::telemetry::capture_operational_error(
