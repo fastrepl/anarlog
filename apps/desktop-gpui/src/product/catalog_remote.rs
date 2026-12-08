@@ -267,9 +267,11 @@ impl Remote {
         let checked = meta
             .as_ref()
             .map(|meta| UNIX_EPOCH + Duration::from_secs(meta.checked_at));
-        if checked.is_some_and(|checked| {
-            now.duration_since(checked)
-                .is_ok_and(|age| age < CHECK_INTERVAL)
+        // A check stamped in the future, after the clock moved back, still counts unless it is
+        // more than a day ahead and so can't be trusted.
+        if checked.is_some_and(|checked| match now.duration_since(checked) {
+            Ok(age) => age < CHECK_INTERVAL,
+            Err(ahead) => ahead.duration() < CHECK_INTERVAL,
         }) {
             return false;
         }
@@ -631,5 +633,24 @@ mod tests {
         assert_eq!(requests(&server).await, 1);
         assert!(!remote.refresh_if_due(true, at(DAY)).await);
         assert_eq!(requests(&server).await, 2);
+    }
+
+    #[tokio::test]
+    async fn a_clock_moved_back_does_not_allow_another_check() {
+        let server = MockServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(500))
+            .mount(&server)
+            .await;
+        let remote = remote(&server, dir.path(), Duration::from_secs(5));
+
+        assert!(!remote.refresh_if_due(true, at(DAY)).await);
+        assert!(
+            !remote
+                .refresh_if_due(true, at(DAY - Duration::from_secs(1)))
+                .await
+        );
+        assert_eq!(requests(&server).await, 1);
     }
 }
