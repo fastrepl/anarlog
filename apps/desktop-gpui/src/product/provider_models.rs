@@ -13,6 +13,8 @@ const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 
 pub const GOOGLE_VERTEX_AI_MODELS: &[&str] = &[
     "google/gemini-3.8-flash",
+    "google/gemini-4-hydrogen",
+    "google/gemini-4-neon",
     "google/gemini-3.7-flash",
     "google/gemini-3.6-flash",
     "google/gemini-3.5-flash-lite",
@@ -39,8 +41,8 @@ pub const CLOUDFLARE_WORKERS_AI_MODELS: &[&str] = &[
 const CHATGPT_CODEX_CLIENT_VERSION: &str = "0.145.0";
 
 const CLAUDE_SUBSCRIPTION_FALLBACK_MODELS: &[&str] =
-    &["claude-sonnet-5", "claude-opus-5", "claude-haiku-4-5"];
-const GROK_SUBSCRIPTION_FALLBACK_MODELS: &[&str] = &["grok-4.6", "grok-4.5", "grok-4.3"];
+    &["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"];
+const GROK_SUBSCRIPTION_FALLBACK_MODELS: &[&str] = &["grok-4.7", "grok-4.6", "grok-4.5"];
 const COPILOT_SUBSCRIPTION_FALLBACK_MODELS: &[&str] =
     &["gpt-5.5", "claude-sonnet-5", "gemini-3.6-flash"];
 const KIMI_CODE_FALLBACK_MODELS: &[&str] = &["kimi-for-coding"];
