@@ -18,6 +18,7 @@ import {
 } from "@/components/shared-note-document";
 import { useMountEffect } from "@/hooks/useMountEffect";
 import { capturePrivateRouteEvent } from "@/lib/private-route-analytics";
+import { SharedNoteFooter } from "@/lib/shared-note-footer";
 import {
   createSharedNoteParticipantPresentation,
   findFeaturedSharedNoteAudio,
@@ -146,6 +147,7 @@ export function SharedNoteViewer({
         </div>
       </article>
       {collaboration}
+      <SharedNoteFooter buttonClassName={sharedPrimaryButtonClassName} />
     </SharedNoteShell>
   );
 }
