@@ -6,9 +6,9 @@ import { setupRouterSsrQueryIntegration } from "@tanstack/react-router-ssr-query
 import { ErrorPage } from "./components/error-page";
 import { env } from "./env";
 import { isTelemetryPrivateLocation } from "./lib/auth-route-privacy";
-import { getCookieConsent } from "./lib/cookie-consent";
 import {
   createErrorEventFilter,
+  sendOnlyWithAnalyticsConsent,
   startWithAnalyticsConsent,
 } from "./lib/error-reporting";
 import { prepareShareRoutePrivacy } from "./lib/share-route-privacy";
@@ -46,8 +46,10 @@ export function getRouter() {
             : undefined,
           sendDefaultPii: false,
           tracePropagationTargets: [],
-          beforeSend: (event) =>
-            getCookieConsent().analytics ? filterErrorEvent(event) : null,
+          transport: (
+            options: Parameters<typeof Sentry.makeFetchTransport>[0],
+          ) => sendOnlyWithAnalyticsConsent(Sentry.makeFetchTransport(options)),
+          beforeSend: filterErrorEvent,
           beforeSendTransaction: (event) =>
             isTelemetryPrivateLocation(
               window.location.pathname,

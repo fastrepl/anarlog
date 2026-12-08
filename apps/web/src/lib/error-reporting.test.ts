@@ -6,6 +6,7 @@ import {
   createErrorEventFilter,
   operationalErrorMetadata,
   sanitizeErrorEvent,
+  sendOnlyWithAnalyticsConsent,
   startWithAnalyticsConsent,
 } from "./error-reporting.ts";
 
@@ -273,6 +274,42 @@ test("browser Sentry starts only with analytics consent and withdrawal stops it 
   refreshCookieConsent();
   assert.deepEqual(calls, ["start", "stop after 0 reloads"]);
   assert.equal(reloads, 1);
+});
+
+test("the browser transport drops envelopes once the cookie withdraws analytics, before any sync", async (t) => {
+  let cookie = `anlg_cookie_consent=${encodeURIComponent(
+    JSON.stringify({ categories: ["necessary", "analytics"] }),
+  )}`;
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "document");
+  Object.defineProperty(globalThis, "document", {
+    configurable: true,
+    value: Object.defineProperty({}, "cookie", { get: () => cookie }),
+  });
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, "document", previous);
+    else Reflect.deleteProperty(globalThis, "document");
+  });
+
+  const sent: unknown[] = [];
+  const transport = sendOnlyWithAnalyticsConsent({
+    send: async (envelope) => {
+      sent.push(envelope);
+      return {};
+    },
+    flush: async () => true,
+  });
+  const error = [{}, [[{ type: "event" }, {}]]] as const;
+  const session = [{}, [[{ type: "session" }, {}]]] as const;
+
+  await transport.send(error as never);
+  assert.equal(sent.length, 1);
+
+  cookie = `anlg_cookie_consent=${encodeURIComponent(
+    JSON.stringify({ categories: ["necessary"] }),
+  )}`;
+  await transport.send(error as never);
+  await transport.send(session as never);
+  assert.equal(sent.length, 1);
 });
 
 test("reports one grouped signal for repeated stackless promise rejections", () => {

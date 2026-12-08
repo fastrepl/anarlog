@@ -4,7 +4,7 @@ import type { ErrorEvent, SeverityLevel } from "@sentry/tanstackstart-react";
 import { isUserError, isUserErrorEvent } from "@anlg/user-error";
 
 import {
-  getCookieConsent,
+  readCookieConsent,
   subscribeCookieConsentChange,
 } from "./cookie-consent.ts";
 
@@ -242,7 +242,7 @@ export function startWithAnalyticsConsent(start: () => void, stop: () => void) {
     start();
   };
 
-  if (getCookieConsent().analytics) startOnce();
+  if (readCookieConsent().analytics) startOnce();
   return subscribeCookieConsentChange(({ next }) => {
     if (next.analytics) startOnce();
     else if (started) {
@@ -250,6 +250,22 @@ export function startWithAnalyticsConsent(start: () => void, stop: () => void) {
       window.location.reload();
     }
   });
+}
+
+type BrowserTransport = ReturnType<typeof Sentry.makeFetchTransport>;
+
+// Another tab can reject cookies before this tab hears about it, so every
+// envelope (errors and sessions) rechecks the cookie and GPC itself.
+export function sendOnlyWithAnalyticsConsent(
+  transport: BrowserTransport,
+): BrowserTransport {
+  return {
+    ...transport,
+    send: (envelope) =>
+      readCookieConsent().analytics
+        ? transport.send(envelope)
+        : Promise.resolve({}),
+  };
 }
 
 export function setErrorReportingUser(_userId: string | null) {
