@@ -1546,6 +1546,13 @@ impl ProviderView {
                 (self.kind == ProviderKind::Stt && !is_local_stt_provider(self.kind, provider))
                     .then(|| provider_catalog::default_stt_model(provider))
                     .flatten()
+                    .filter(|model| {
+                        !super::catalog_remote::effective().is_retired(
+                            super::catalog_remote::Kind::Stt,
+                            provider,
+                            model,
+                        )
+                    })
                     .map(str::to_owned)
             })
             .unwrap_or_default()

@@ -123,7 +123,9 @@ fn catalog_kind(kind: ProviderKind) -> catalog_remote::Kind {
     }
 }
 
-/// `provider`'s models in the model catalog, or the built-in list when the catalog has none.
+/// `provider`'s models in the model catalog, or the built-in list when the catalog has none. A
+/// built-in model the catalog has retired is left out, so retiring the last one doesn't bring it
+/// back.
 fn fallback_models_in(
     catalog: &catalog_remote::Catalog,
     kind: ProviderKind,
@@ -150,7 +152,7 @@ fn fallback_models_in(
             })
             .collect()
     };
-    match (kind, provider) {
+    let builtin: Vec<ModelEntry> = match (kind, provider) {
         (ProviderKind::Llm, "anarlog") => provider_catalog::ANARLOG_LLM_MODELS
             .iter()
             .map(|(id, label)| ModelEntry {
@@ -176,7 +178,11 @@ fn fallback_models_in(
             })
             .collect(),
         _ => Vec::new(),
-    }
+    };
+    builtin
+        .into_iter()
+        .filter(|entry| !catalog.is_retired(catalog_kind(kind), provider, &entry.id))
+        .collect()
 }
 
 pub async fn fetch_models(
@@ -2619,5 +2625,27 @@ mod tests {
             .map(|entry| entry.id)
             .collect();
         assert_eq!(ids, ["flux-general-en", "flux-general-multi"]);
+    }
+
+    #[test]
+    fn retiring_the_last_listed_model_does_not_restore_it_from_the_builtin_list() {
+        let mut retired = catalog_model(
+            "deepgram/nova-3",
+            "stt",
+            "Nova 3",
+            json!("nova-3-general"),
+            false,
+        );
+        retired["retired"] = json!({ "since": "2026-12-01" });
+        let catalog = deepgram_catalog(vec![retired]);
+
+        let ids: Vec<String> = fallback_models_in(&catalog, ProviderKind::Stt, "deepgram")
+            .into_iter()
+            .map(|entry| entry.id)
+            .collect();
+        assert_eq!(
+            ids,
+            ["flux-general-multi", "flux-general-en", "nova-3-medical"]
+        );
     }
 }

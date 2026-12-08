@@ -81,6 +81,22 @@ struct ProviderDefaults {
 }
 
 impl Catalog {
+    /// Whether `provider` serves `id` only as a retired model.
+    pub fn is_retired(&self, kind: Kind, provider: &str, id: &str) -> bool {
+        let routed: Vec<&Model> = self
+            .models
+            .iter()
+            .filter(|model| {
+                model.kind == kind
+                    && model
+                        .route_ids
+                        .get(provider)
+                        .is_some_and(|route| route.as_deref() == Some(id))
+            })
+            .collect();
+        !routed.is_empty() && routed.iter().all(|model| model.retired.is_some())
+    }
+
     /// `provider`'s models of `kind` listed for Anarlog and not retired, as `(native id, label)`:
     /// the one preselected for the provider first, the rest in catalog order.
     pub fn models(&self, kind: Kind, provider: &str) -> Vec<(&str, &str)> {
