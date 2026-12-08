@@ -373,4 +373,47 @@ mod tests {
         assert_eq!(runtime.block_on(preview.finish()), None);
         assert_eq!(receiver.try_recv(), Ok(Update::PreviewUnavailable));
     }
+
+    #[test]
+    #[allow(
+        clippy::result_large_err,
+        reason = "Tungstenite requires an unboxed HTTP response in handshake callbacks"
+    )]
+    fn hosted_preview_handshake_omits_device_fingerprint() {
+        use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let socket = runtime
+            .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+            .unwrap();
+        let address = socket.local_addr().unwrap();
+        let preview = Preview::start(
+            runtime.handle(),
+            PreviewConfig {
+                provider: "anarlog".into(),
+                base_url: format!("http://{address}/stt"),
+                api_key: "hosted-token".into(),
+                params: ListenParams::default(),
+            },
+            std::sync::Arc::new(|_| {}),
+        );
+        let headers = runtime.block_on(async move {
+            let (stream, _) = socket.accept().await.unwrap();
+            let mut headers = None;
+            tokio_tungstenite::accept_hdr_async(stream, |request: &Request, response: Response| {
+                headers = Some(request.headers().clone());
+                Ok(response)
+            })
+            .await
+            .unwrap();
+            headers.unwrap()
+        });
+        drop(preview);
+
+        assert_eq!(headers["authorization"], "Bearer hosted-token");
+        assert!(!headers.contains_key("x-device-fingerprint"));
+    }
 }
