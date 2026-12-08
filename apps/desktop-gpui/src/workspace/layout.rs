@@ -537,6 +537,18 @@ impl Render for WorkspaceView {
                     ))
                 },
             )
+            .when_some(
+                self.short_recordings
+                    .current()
+                    .filter(|_| self.confirm_delete.is_none())
+                    .cloned(),
+                |view, prompt| {
+                    view.child(super::resource_list::modal(
+                        window,
+                        self.short_recording_dialog(&prompt, window, cx),
+                    ))
+                },
+            )
             // Deferred so the dialog's backdrop also covers application toasts, like shipping's.
             .when(self.picker_open, |view| {
                 view.child(gpui::deferred(self.picker.clone()))

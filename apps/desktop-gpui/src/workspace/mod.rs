@@ -30,6 +30,7 @@ pub mod resource_list;
 mod search;
 pub(crate) mod series_template_picker;
 mod shell;
+mod short_recording;
 mod sidebar;
 pub mod task;
 pub mod templates;

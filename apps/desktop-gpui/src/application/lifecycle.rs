@@ -4053,7 +4053,8 @@ mod tests {
         assert!(!finalized_sent.load(Ordering::SeqCst));
 
         // Stop the real capture: finalization persists the Finalize transcript before transitioning
-        // to Idle, then native_tick triggers auto-summary which reads that finalized transcript.
+        // to Idle. The recording lasted seconds, so it first asks whether to keep it; keeping it
+        // triggers the auto-summary, which reads that finalized transcript.
         let mut stop_rx = capture.stop().unwrap();
         wait_until(cx, |cx| {
             fixture.app_entity.update(cx, |app, cx| app.native_tick(cx));
@@ -4069,6 +4070,28 @@ mod tests {
                 "capture failed while finalizing: {:?}",
                 update.error
             );
+            cx.read(|cx| {
+                fixture
+                    .app_entity
+                    .read(cx)
+                    .workspace
+                    .read(cx)
+                    .short_recording_open()
+            })
+        });
+        assert!(
+            transcribed_events.lock().unwrap().is_empty(),
+            "a short recording's summary waits until the user keeps it"
+        );
+        assert_eq!(provider_calls.load(Ordering::SeqCst), 0);
+        fixture.app_entity.update(cx, |app, cx| {
+            app.workspace.update(cx, |workspace, cx| {
+                workspace.answer_short_recording(false, cx)
+            })
+        });
+        wait_until(cx, |cx| {
+            cx.executor().advance_clock(Duration::from_millis(5));
+            fixture.app_entity.update(cx, |app, cx| app.native_tick(cx));
             started_rx.try_recv().ok().flatten().is_some()
         });
         assert!(finalized_sent.load(Ordering::SeqCst));
