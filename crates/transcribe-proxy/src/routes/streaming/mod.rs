@@ -29,7 +29,7 @@ use crate::session_gate::SessionPermit;
 
 use super::AppState;
 
-use anlg_analytics::{AuthenticatedUserId, DeviceFingerprint};
+use anlg_analytics::{AnalyticsOptOut, AuthenticatedUserId};
 
 pub enum ProxyBuildError {
     SessionInitFailed(String),
@@ -51,8 +51,8 @@ pub fn parse_param<T: std::str::FromStr>(params: &QueryParams, key: &str, defaul
 
 #[derive(Clone)]
 pub struct AnalyticsContext {
-    pub fingerprint: Option<String>,
     pub user_id: Option<String>,
+    pub opted_out: bool,
 }
 
 pub struct DrainPermit(SessionPermit);
@@ -87,20 +87,20 @@ pub fn build_on_close_callback(
     provider: Provider,
     analytics_ctx: &AnalyticsContext,
 ) -> Option<OnCloseCallback> {
+    if analytics_ctx.opted_out {
+        return None;
+    }
     let analytics = config.analytics.as_ref()?.clone();
     let provider_name = format!("{:?}", provider).to_lowercase();
-    let fingerprint = analytics_ctx.fingerprint.clone();
     let user_id = analytics_ctx.user_id.clone();
 
     Some(Arc::new(move |duration| {
         let analytics = analytics.clone();
         let provider_name = provider_name.clone();
-        let fingerprint = fingerprint.clone();
         let user_id = user_id.clone();
         Box::pin(async move {
             analytics
                 .report_stt(crate::analytics::SttEvent {
-                    fingerprint,
                     user_id,
                     provider: provider_name,
                     duration,
@@ -117,18 +117,12 @@ where
     type Rejection = std::convert::Infallible;
 
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
-        let fingerprint = parts
-            .extensions
-            .get::<DeviceFingerprint>()
-            .map(|id| id.0.clone());
         let user_id = parts
             .extensions
             .get::<AuthenticatedUserId>()
             .map(|id| id.0.clone());
-        Ok(AnalyticsContext {
-            fingerprint,
-            user_id,
-        })
+        let opted_out = parts.extensions.get::<AnalyticsOptOut>().is_some();
+        Ok(AnalyticsContext { user_id, opted_out })
     }
 }
 
@@ -689,4 +683,29 @@ pub async fn handler(
         .handle_upgrade_with_guard(ws, permit)
         .await
         .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stt_sessions_with_usage_data_off_report_no_analytics() {
+        let supabase = anlg_api_env::SupabaseEnv {
+            supabase_url: String::new(),
+            supabase_anon_key: String::new(),
+            supabase_service_role_key: String::new(),
+        };
+        let config = crate::config::SttProxyConfig::new(&crate::Env::default(), &supabase)
+            .with_analytics(Arc::new(
+                anlg_analytics::AnalyticsClientBuilder::default().build(),
+            ));
+        let context = |opted_out| AnalyticsContext {
+            user_id: Some("user-1".to_string()),
+            opted_out,
+        };
+
+        assert!(build_on_close_callback(&config, Provider::Deepgram, &context(false)).is_some());
+        assert!(build_on_close_callback(&config, Provider::Deepgram, &context(true)).is_none());
+    }
 }

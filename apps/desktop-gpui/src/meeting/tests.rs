@@ -240,6 +240,18 @@ async fn canonical_provider_settings_cloud_admission_and_local_paths() {
         .setting("current_stt_model", json!("local-file"))
         .await;
     assert!(services.capture(fixture.session.clone()).await.is_err());
+    // A downloaded Whisper model needs no file of the person's own.
+    fixture
+        .setting("current_stt_model", json!("whisper-small"))
+        .await;
+    let downloaded = services.capture(fixture.session.clone()).await.unwrap();
+    assert!(matches!(
+        downloaded.params.effective_transcription_mode(),
+        anlg_listener_core::TranscriptionMode::Batch
+    ));
+    fixture
+        .setting("current_stt_model", json!("local-file"))
+        .await;
     fixture
         .setting("local_stt_model_path", json!("/fixture/model.bin"))
         .await;
@@ -357,6 +369,34 @@ async fn canonical_context_http_stream_and_tool_approval_persist() {
         .unwrap();
     drop(chat);
     drop(views);
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn a_saved_summary_completes_the_meeting_note_or_the_welcome_demo() {
+    let fixture = Fixture::new().await;
+    assert_eq!(
+        super::ai::meeting_note_completion_event(&fixture.runtime, fixture.session.clone()).await,
+        Some("meeting_note_completed")
+    );
+    fixture
+        .sql(
+            "UPDATE sessions SET event_json = ? WHERE id = ?",
+            vec![
+                json!(json!({ "tracking_id": "anarlog-onboarding-demo-v1" }).to_string()),
+                json!(fixture.session),
+            ],
+        )
+        .await;
+    assert_eq!(
+        super::ai::meeting_note_completion_event(&fixture.runtime, fixture.session.clone()).await,
+        Some("welcome_meeting_note_completed")
+    );
+    assert_eq!(
+        super::ai::meeting_note_completion_event(&fixture.runtime, SessionId("missing".into()))
+            .await,
+        None
+    );
     fixture.close().await;
 }
 
@@ -3072,6 +3112,98 @@ async fn interrupted_mock_capture_recovers_through_configured_batch_provider() {
             .is_empty()
     );
     fixture.close().await;
+}
+
+#[tokio::test]
+async fn batch_capture_saves_its_recording_when_a_chunk_has_no_speech() {
+    use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
+
+    let _lock = super::capture::CAPTURE_TEST_LOCK.lock().await;
+    for (transcript, saved) in [("", true), ("hello", false)] {
+        let fixture = Fixture::new().await;
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "metadata": {},
+                "results": {"channels": [{"alternatives": [{"transcript": transcript, "confidence": 1.0, "words": []}]}]},
+            })))
+            .mount(&server)
+            .await;
+        fixture
+            .setting("current_stt_provider", json!("deepgram"))
+            .await;
+        fixture.setting("current_stt_model", json!("nova-3")).await;
+        fixture.setting("spoken_languages", json!("[\"en\"]")).await;
+        fixture
+            .setting(
+                "ai_provider:stt:deepgram",
+                json!({"base_url": server.uri()}),
+            )
+            .await;
+        let services = fixture.providers(&server.uri());
+        let start = services.start_resolver();
+        let capture = super::capture::CaptureService::spawn(
+            fixture.runtime.clone(),
+            Arc::new(anlg_audio_mock::MockAudio::new(1)),
+            Arc::new(FixtureStorage(fixture.directory.clone())),
+            Arc::new(move |session| {
+                let start = start.clone();
+                Box::pin(async move {
+                    let mut config = start(session).await?;
+                    config.params.transcription_mode = anlg_listener_core::TranscriptionMode::Batch;
+                    Ok(config)
+                })
+            }),
+        )
+        .unwrap();
+        capture
+            .start(fixture.session.clone())
+            .unwrap()
+            .await
+            .unwrap()
+            .unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            while capture.take_update(0).amplitude == (0, 0) {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .unwrap();
+        capture.stop().unwrap().await.unwrap().unwrap();
+        let phase = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            loop {
+                let phase = capture.take_update(0).phase;
+                if matches!(
+                    phase,
+                    super::capture::Phase::Idle | super::capture::Phase::Failed
+                ) {
+                    break phase;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            phase == super::capture::Phase::Idle,
+            saved,
+            "{transcript:?}"
+        );
+        assert!(!server.received_requests().await.unwrap().is_empty());
+        assert_eq!(
+            fixture
+                .sql(
+                    "SELECT id FROM app_settings WHERE id LIKE 'capture_lifecycle_pending:%'",
+                    vec![]
+                )
+                .await
+                .is_empty(),
+            saved,
+            "{transcript:?}"
+        );
+        drop(capture);
+        fixture.close().await;
+    }
 }
 
 impl Fixture {
@@ -7245,10 +7377,13 @@ async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
         });
     }
 
-    // 1. Anarlog Pro Cloud STT
+    // 1. Anarlog Pro Cloud STT, including a choice saved without its model
     fixture
         .setting("current_stt_provider", json!("anarlog"))
         .await;
+    fixture.setting("current_stt_model", json!("")).await;
+    let capture = services.capture(fixture.session.clone()).await.unwrap();
+    assert_eq!(capture.params.base_url, format!("{}/stt", server.url));
     fixture.setting("current_stt_model", json!("cloud")).await;
     let capture = services.capture(fixture.session.clone()).await.unwrap();
     assert_eq!(capture.params.base_url, format!("{}/stt", server.url));

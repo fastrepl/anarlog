@@ -170,6 +170,7 @@ pub(super) async fn prepare_anarlog_batch_upload(
     if !is_wav {
         return Err(crate::BatchFailure::DirectRequestFailed {
             provider: AdapterKind::Anarlog.to_string(),
+            kind: crate::BatchFailureKind::InputTooLarge,
             message:
                 "This recording is too large for cloud transcription. Convert it to MP3 and try again."
                     .to_string(),
@@ -179,12 +180,13 @@ pub(super) async fn prepare_anarlog_batch_upload(
 
     let temp_dir =
         super::super::upload::temporary_audio_directory(file_path).map_err(|_error| {
-            tracing::error!(
+            tracing::warn!(
                 error.type = "temp_dir_create_failed",
                 "large_batch_audio_temp_dir_failed"
             );
             crate::BatchFailure::DirectRequestFailed {
                 provider: AdapterKind::Anarlog.to_string(),
+                kind: crate::BatchFailureKind::Internal,
                 message: "Anarlog couldn't prepare this large recording for transcription."
                     .to_string(),
             }
@@ -195,23 +197,25 @@ pub(super) async fn prepare_anarlog_batch_upload(
     tokio::task::spawn_blocking(move || anlg_mp3::encode_wav(&encode_source, &encode_target))
         .await
         .map_err(|_error| {
-            tracing::error!(
+            tracing::warn!(
                 error.type = "local_task_join_failed",
                 "large_batch_audio_encode_task_failed"
             );
             crate::BatchFailure::DirectRequestFailed {
                 provider: AdapterKind::Anarlog.to_string(),
+                kind: crate::BatchFailureKind::Internal,
                 message: "Anarlog couldn't prepare this large recording for transcription."
                     .to_string(),
             }
         })?
         .map_err(|_error| {
-            tracing::error!(
+            tracing::warn!(
                 error.type = "audio_encode_failed",
                 "large_batch_audio_encode_failed"
             );
             crate::BatchFailure::DirectRequestFailed {
                 provider: AdapterKind::Anarlog.to_string(),
+                kind: crate::BatchFailureKind::Internal,
                 message: "Anarlog couldn't prepare this large recording for transcription."
                     .to_string(),
             }
@@ -221,6 +225,7 @@ pub(super) async fn prepare_anarlog_batch_upload(
     if encoded_size > max_bytes {
         return Err(crate::BatchFailure::DirectRequestFailed {
             provider: AdapterKind::Anarlog.to_string(),
+            kind: crate::BatchFailureKind::InputTooLarge,
             message:
                 "This recording is too large for cloud transcription. Split it into smaller files and try again."
                     .to_string(),
@@ -303,17 +308,19 @@ pub(super) async fn run_channel_split_batch<A: BatchSttAdapter>(
             log_batch_failure("channel_split", &message);
             return Err(crate::BatchFailure::DirectRequestFailed {
                 provider: provider.to_string(),
+                kind: crate::BatchFailureKind::AudioUnreadable,
                 message: format_user_friendly_error(&message),
             }
             .into());
         }
         Err(_) => {
-            tracing::error!(
+            tracing::warn!(
                 error.type = "channel_split_task_join_failed",
                 "channel_split_task_join_failed"
             );
             return Err(crate::BatchFailure::DirectRequestFailed {
                 provider: provider.to_string(),
+                kind: crate::BatchFailureKind::Internal,
                 message: "Could not split the recording into channels.".to_string(),
             }
             .into());
@@ -326,6 +333,7 @@ pub(super) async fn run_channel_split_batch<A: BatchSttAdapter>(
         if runtime.is_cancelled() {
             return Err(crate::BatchFailure::DirectRequestFailed {
                 provider: provider.to_string(),
+                kind: crate::BatchFailureKind::Cancelled,
                 message: super::local::LOCAL_BATCH_CANCELLED.to_string(),
             }
             .into());
@@ -563,12 +571,13 @@ pub(super) async fn run_direct_batch_with_timeout<A: BatchSttAdapter>(
                 log_batch_failure("direct_batch_transcription", &raw_error);
                 return Err(crate::BatchFailure::DirectRequestFailed {
                     provider: provider.to_string(),
+                    kind: (&err).into(),
                     message,
                 }
                 .into());
             }
             Err(_) => {
-                tracing::error!(
+                tracing::warn!(
                     timeout_seconds = timeout.as_secs(),
                     "batch transcription timed out"
                 );

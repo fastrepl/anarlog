@@ -27,6 +27,7 @@ pub(super) async fn run(
     if uploads.channels.is_empty() || uploads.channels[0].is_empty() {
         return Err(crate::BatchFailure::DirectRequestFailed {
             provider: "google_cloud".to_string(),
+            kind: crate::BatchFailureKind::AudioUnreadable,
             message: "This recording has no audio to transcribe.".to_string(),
         }
         .into());
@@ -72,6 +73,7 @@ pub(super) async fn run(
 fn preparation_failed() -> crate::BatchFailure {
     crate::BatchFailure::DirectRequestFailed {
         provider: "google_cloud".to_string(),
+        kind: crate::BatchFailureKind::Internal,
         message: "Anarlog couldn't prepare this recording for transcription.".to_string(),
     }
 }

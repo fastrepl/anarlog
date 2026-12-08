@@ -17,6 +17,8 @@ use super::store::{statement, string};
 
 mod condense;
 
+const WELCOME_TRACKING_ID: &str = "anarlog-onboarding-demo-v1";
+
 #[allow(clippy::large_enum_variant)]
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
@@ -541,11 +543,51 @@ impl AiServices {
         if cancellation.is_cancelled() {
             return Err(ServiceError::Cancelled);
         }
-        self.runtime
+        let session = base.session_id.clone();
+        let saved = self
+            .runtime
             .save_document(SaveDocument { base, body })?
+            .receive()
+            .await?;
+        if crate::telemetry::telemetry_enabled()
+            && let Some(event) = meeting_note_completion_event(&self.runtime, session).await
+        {
+            crate::telemetry::track(event, &[]);
+        }
+        Ok(saved)
+    }
+}
+
+/// Same names as 1.x so the onboarding funnel keeps the welcome demo's note out of real meetings.
+/// None when the session can't be read, so an unknown note is never counted as a real meeting.
+pub(super) async fn meeting_note_completion_event(
+    runtime: &RuntimeHandle,
+    session: SessionId,
+) -> Option<&'static str> {
+    let welcome = async {
+        runtime
+            .read(CancellationToken::new(), move |services| async move {
+                let rows = services
+                    .executor
+                    .execute(
+                        "SELECT CASE WHEN json_valid(event_json) THEN json_extract(event_json, '$.tracking_id') END = ? AS welcome FROM sessions WHERE id = ?".into(),
+                        vec![json!(WELCOME_TRACKING_ID), json!(session)],
+                    )
+                    .await
+                    .map_err(failure)?;
+                Ok(rows.first().map(|row| row["welcome"] == json!(1)))
+            })?
             .receive()
             .await
     }
+    .await
+    .ok()
+    .flatten()?;
+    Some(if welcome {
+        "welcome_meeting_note_completed"
+    } else {
+        "meeting_note_completed"
+    })
 }
 
 /// A generated summary as the editor's document, with an empty paragraph before each heading

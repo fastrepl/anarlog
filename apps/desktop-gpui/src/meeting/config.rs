@@ -196,7 +196,10 @@ impl ProviderServices {
         batch: bool,
     ) -> Result<Connection> {
         let provider = preferences.text(&format!("current_{}_provider", kind.key()));
-        let model = preferences.text(&format!("current_{}_model", kind.key()));
+        let mut model = preferences.text(&format!("current_{}_model", kind.key()));
+        if matches!(kind, ProviderKind::Stt) {
+            model = crate::product::provider_catalog::stt_model(&provider, &model).into();
+        }
         if provider.is_empty() || model.is_empty() {
             return Err(failure(NO_PROVIDER));
         }
@@ -213,7 +216,7 @@ impl ProviderServices {
             && is_local(&connection.provider, &connection.model)
             || matches!(kind, ProviderKind::Llm) && connection.provider == "local";
         if local {
-            let file = if connection.provider == "local_file" || connection.model == "local-file" {
+            let file = if connection.model == "local-file" {
                 let path = preferences.text("local_stt_model_path");
                 if path.is_empty() {
                     return Err(failure(NO_LOCAL_MODEL_FILE));

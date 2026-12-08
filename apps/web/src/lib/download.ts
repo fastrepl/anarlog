@@ -1,3 +1,9 @@
+import {
+  simpleIconsApple,
+  simpleIconsLinux,
+  simpleIconsWindows,
+} from "./icons/index.ts";
+
 const latestStableDownloadUrl =
   "https://desktop.anarlog.so/download/latest/platform";
 
@@ -18,9 +24,9 @@ export const windowsStoreDownloadUrl =
   "https://apps.microsoft.com/detail/XPDLN196NKSW10";
 
 export const platformIcons = {
-  macOS: "simple-icons:apple",
-  Windows: "simple-icons:windows",
-  Linux: "simple-icons:linux",
+  macOS: simpleIconsApple,
+  Windows: simpleIconsWindows,
+  Linux: simpleIconsLinux,
 } as const;
 
 export const desktopDownloadSections = [
