@@ -400,6 +400,23 @@ fn onboarding_steps_have_headings_and_named_actions() {
         assert!(!tree.root().items(Role::Heading).is_empty(), "{step:?}");
     }
     app.tree().find(Role::Button, "Open Anarlog");
+    // Skipped calendar and import steps don't claim a connected calendar or imported history.
+    preview(
+        Step::Final,
+        State {
+            enabled_calendars: 0,
+            ..granted.clone()
+        },
+    );
+    app.settle();
+    let done = app.tree();
+    for claim in ["Calendar connected", "Meeting history imported"] {
+        assert!(
+            done.try_find(Role::Heading, claim).is_none(),
+            "{}",
+            done.outline()
+        );
+    }
     // A freshly connected account's calendars start disabled; onboarding lists them to enable.
     preview(
         Step::Calendar,
