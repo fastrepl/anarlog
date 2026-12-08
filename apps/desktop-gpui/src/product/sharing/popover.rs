@@ -141,10 +141,9 @@ pub struct SharePopover {
     recap_failed: bool,
     /// Counts lookups and resets, so only the latest lookup's answer is kept.
     recap_generation: u64,
-    /// The stored `share_recap_footer` preference behind the footer switch, once read.
+    /// The stored `share_recap_footer` preference behind the footer switch, once read. Send
+    /// waits for it, so a recap never carries a footer the sender turned off.
     recap_footer: Option<Setting>,
-    /// The preference was read, or can't be, so Send knows which footer it sends.
-    recap_footer_loaded: bool,
     recap_footer_saving: bool,
     _recap_footer_watch: Task<()>,
     paywall_viewed: bool,
@@ -228,7 +227,6 @@ impl SharePopover {
             recap_failed: false,
             recap_generation: 0,
             recap_footer: None,
-            recap_footer_loaded: false,
             recap_footer_saving: false,
             _recap_footer_watch: recap_footer_watch,
             paywall_viewed: false,
@@ -496,9 +494,8 @@ impl SharePopover {
                             let applied = this.update(cx, |this, cx| {
                                 if setting.is_some() {
                                     this.recap_footer = setting;
+                                    cx.notify();
                                 }
-                                this.recap_footer_loaded = true;
-                                cx.notify();
                             });
                             if applied.is_err() {
                                 let _ = watch.unsubscribe().await;
@@ -511,23 +508,9 @@ impl SharePopover {
                     }
                     let _ = watch.unsubscribe().await;
                 }
-                // Send goes ahead with the last choice read, or the default, while it retries.
-                if this
-                    .update(cx, |this, cx| {
-                        this.recap_footer_loaded = true;
-                        cx.notify();
-                    })
-                    .is_err()
-                {
-                    return;
-                }
                 cx.background_executor().timer(pause).await;
                 pause = (pause * 2).min(MAX_RETRY);
             }
-            let _ = this.update(cx, |this, cx| {
-                this.recap_footer_loaded = true;
-                cx.notify();
-            });
         })
     }
 
@@ -536,14 +519,23 @@ impl SharePopover {
             return;
         };
         let footer = !base.value.as_bool().unwrap_or(true);
-        let reply = settings::save(&self.runtime, RECAP_FOOTER.into(), base, json!(footer));
+        let reply = settings::save(
+            &self.runtime,
+            RECAP_FOOTER.into(),
+            base.clone(),
+            json!(footer),
+        );
         self.recap_footer_saving = true;
         cx.spawn(async move |this, cx| {
             let saved = async { reply?.receive().await }.await;
             let _ = this.update(cx, |this, cx| {
                 this.recap_footer_saving = false;
                 match saved {
-                    Ok(setting) => this.recap_footer = Some(setting),
+                    // A read the watch applied meanwhile holds this save or a newer change.
+                    Ok(setting) if this.recap_footer.as_ref() == Some(&base) => {
+                        this.recap_footer = Some(setting)
+                    }
+                    Ok(_) => {}
                     Err(_) => {
                         this.error = Some(i18n::t_shared("Could not update this setting.", cx))
                     }
@@ -783,15 +775,14 @@ impl SharePopover {
             cx.notify();
             return;
         }
-        if !self.recap_footer_loaded || self.recap_footer_saving {
+        let Some(footer) = self.recap_footer.as_ref() else {
+            return;
+        };
+        if self.recap_footer_saving {
             return;
         }
+        let footer = footer.value.as_bool().unwrap_or(true);
         let recipients = self.email.emails("");
-        let footer = self
-            .recap_footer
-            .as_ref()
-            .and_then(|setting| setting.value.as_bool())
-            .unwrap_or(true);
         self.run(
             Pending::Email,
             ShareCommand::EmailRecap { recipients, footer },
@@ -2198,7 +2189,7 @@ impl SharePopover {
                         &self.email,
                         disabled,
                         self.recap_answered
-                            && self.recap_footer_loaded
+                            && self.recap_footer.is_some()
                             && !self.recap_footer_saving,
                         self.pending == Some(Pending::Email),
                         "Send",
@@ -3309,8 +3300,8 @@ mod tests {
         );
     }
 
-    /// A footer watch whose first read failed never read again, so recaps kept the footer the
-    /// account had turned off until that preference changed once more.
+    /// A footer watch whose first read failed let Send use the default and never read again, so
+    /// recaps carried the footer the account had turned off until that preference changed.
     #[gpui::test]
     fn recap_footer_choice_is_read_again_after_a_failed_read(cx: &mut gpui::TestAppContext) {
         let (_fixture, popover, cx) = open_email(cx, ("restricted", None), &[]);
@@ -3336,19 +3327,24 @@ mod tests {
             .unwrap()
         };
 
-        // The popover opens again while settings reads fail.
+        // The popover opens again while settings reads fail, and Send waits for the choice.
         alter("ALTER TABLE managed_app_settings RENAME TO managed_app_settings_hidden");
         let (reopened, cx) = cx.add_window_view(|window, cx| {
             SharePopover::new(SessionId("s-recap".into()), runtime.clone(), window, cx)
         });
-        settle(cx, |cx| {
-            reopened.read_with(cx, |p, _| p.recap_footer_loaded)
+        settle(cx, |cx| reopened.read_with(cx, |p, _| !p.loading));
+        reopened.update(cx, |p, cx| {
+            p.mode = Mode::Email;
+            p.email.commit(LEE);
+            cx.notify();
         });
-        assert_eq!(
-            footer(&reopened, cx),
-            None,
-            "Send goes ahead with the default footer while reads fail"
+        settle(cx, |cx| answered(&reopened, cx, &[LEE]));
+        reopened.update(cx, |p, cx| p.submit_email(cx));
+        assert!(
+            reopened.read_with(cx, |p, _| p.pending.is_none()),
+            "nothing is sent with an unread footer choice"
         );
+        assert_eq!(footer(&reopened, cx), None);
 
         // Reads recover with the preference unchanged, and later recaps leave the footer off.
         alter("ALTER TABLE managed_app_settings_hidden RENAME TO managed_app_settings");
