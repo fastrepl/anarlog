@@ -1194,7 +1194,11 @@ fn screen(job: Option<&Job>, live: Option<&LiveMeeting>, has_words: bool, audio:
     }
     let visible = has_words || live.is_some_and(|live| !live.segments.is_empty());
     let active = live.is_some_and(|live| live.mode == SessionMode::Active);
-    if active && let Some(CaptureMode::SetupRequired(setup)) = live.map(|live| live.capture) {
+    // Finalizing a recording without transcription only saves its audio.
+    if let Some(live) = live
+        && live.mode != SessionMode::Inactive
+        && let CaptureMode::SetupRequired(setup) = live.capture
+    {
         return Screen::SetupRequired(setup);
     }
     if active && live.is_some_and(|live| live.capture == CaptureMode::RecordOnly) {
@@ -3963,6 +3967,13 @@ mod tests {
             screen(None, Some(&live), false, false),
             Screen::SetupRequired(crate::meeting::config::Setup::Provider)
         );
+        live.mode = SessionMode::Finalizing;
+        assert_eq!(
+            screen(None, Some(&live), false, false),
+            Screen::SetupRequired(crate::meeting::config::Setup::Provider),
+            "finalizing saves the audio rather than a transcript"
+        );
+        live.mode = SessionMode::Active;
         live.capture = CaptureMode::FallbackRecordOnly;
         live.paused = Some("paused".into());
         assert_eq!(
