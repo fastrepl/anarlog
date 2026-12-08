@@ -112,6 +112,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Upcoming", "예정"),
             ("Past notes", "지난 노트"),
             ("No upcoming events", "예정된 일정 없음"),
+            (
+                "Audio stopped {0} into the recording",
+                "녹음 {0} 지점에서 오디오가 멈췄습니다",
+            ),
+            (
+                "The rest of the meeting wasn't recorded. The note keeps what was captured.",
+                "회의의 나머지 부분은 녹음되지 않았습니다. 노트에는 녹음된 내용이 남아 있습니다.",
+            ),
         ],
     ),
     (
@@ -224,6 +232,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Upcoming", "今後の予定"),
             ("Past notes", "過去のノート"),
             ("No upcoming events", "今後の予定はありません"),
+            (
+                "Audio stopped {0} into the recording",
+                "録音の {0} の時点で音声が止まりました",
+            ),
+            (
+                "The rest of the meeting wasn't recorded. The note keeps what was captured.",
+                "会議の残りの部分は録音されていません。ノートには録音できた内容が残っています。",
+            ),
         ],
     ),
     (
@@ -342,6 +358,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Upcoming", "Próximos"),
             ("Past notes", "Notas anteriores"),
             ("No upcoming events", "No hay eventos próximos"),
+            (
+                "Audio stopped {0} into the recording",
+                "El audio se detuvo a los {0} de la grabación",
+            ),
+            (
+                "The rest of the meeting wasn't recorded. The note keeps what was captured.",
+                "El resto de la reunión no se grabó. La nota conserva lo que se capturó.",
+            ),
         ],
     ),
     (
@@ -460,6 +484,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Upcoming", "À venir"),
             ("Past notes", "Notes passées"),
             ("No upcoming events", "Aucun événement à venir"),
+            (
+                "Audio stopped {0} into the recording",
+                "L'audio s'est arrêté à {0} de l'enregistrement",
+            ),
+            (
+                "The rest of the meeting wasn't recorded. The note keeps what was captured.",
+                "La suite de la réunion n'a pas été enregistrée. La note conserve ce qui a été capturé.",
+            ),
         ],
     ),
     (
@@ -575,6 +607,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Upcoming", "Anstehend"),
             ("Past notes", "Frühere Notizen"),
             ("No upcoming events", "Keine anstehenden Termine"),
+            (
+                "Audio stopped {0} into the recording",
+                "Audio nach {0} der Aufnahme unterbrochen",
+            ),
+            (
+                "The rest of the meeting wasn't recorded. The note keeps what was captured.",
+                "Der Rest des Meetings wurde nicht aufgenommen. Die Notiz behält, was aufgenommen wurde.",
+            ),
         ],
     ),
     (
@@ -681,6 +721,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Upcoming", "即将开始"),
             ("Past notes", "过往笔记"),
             ("No upcoming events", "没有即将开始的活动"),
+            (
+                "Audio stopped {0} into the recording",
+                "录音进行到 {0} 时音频中断",
+            ),
+            (
+                "The rest of the meeting wasn't recorded. The note keeps what was captured.",
+                "会议的其余部分未被录制。笔记保留了已录制的内容。",
+            ),
         ],
     ),
     (
@@ -799,6 +847,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Upcoming", "Próximos"),
             ("Past notes", "Notas anteriores"),
             ("No upcoming events", "Nenhum evento próximo"),
+            (
+                "Audio stopped {0} into the recording",
+                "O áudio parou aos {0} da gravação",
+            ),
+            (
+                "The rest of the meeting wasn't recorded. The note keeps what was captured.",
+                "O restante da reunião não foi gravado. A nota mantém o que foi capturado.",
+            ),
         ],
     ),
     (
@@ -917,6 +973,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Upcoming", "In programma"),
             ("Past notes", "Note passate"),
             ("No upcoming events", "Nessun evento in programma"),
+            (
+                "Audio stopped {0} into the recording",
+                "L'audio si è interrotto a {0} della registrazione",
+            ),
+            (
+                "The rest of the meeting wasn't recorded. The note keeps what was captured.",
+                "Il resto della riunione non è stato registrato. La nota conserva ciò che è stato acquisito.",
+            ),
         ],
     ),
     (
@@ -1032,6 +1096,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Upcoming", "Предстоящие"),
             ("Past notes", "Прошлые заметки"),
             ("No upcoming events", "Нет предстоящих событий"),
+            (
+                "Audio stopped {0} into the recording",
+                "Звук прервался на {0} записи",
+            ),
+            (
+                "The rest of the meeting wasn't recorded. The note keeps what was captured.",
+                "Остальная часть встречи не записана. В заметке сохранено то, что удалось записать.",
+            ),
         ],
     ),
     (
@@ -1141,6 +1213,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Upcoming", "القادمة"),
             ("Past notes", "الملاحظات السابقة"),
             ("No upcoming events", "لا توجد أحداث قادمة"),
+            (
+                "Audio stopped {0} into the recording",
+                "توقف الصوت عند {0} من التسجيل",
+            ),
+            (
+                "The rest of the meeting wasn't recorded. The note keeps what was captured.",
+                "لم يُسجَّل باقي الاجتماع. تحتفظ الملاحظة بما تم تسجيله.",
+            ),
         ],
     ),
     (
@@ -1256,6 +1336,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Upcoming", "Aankomend"),
             ("Past notes", "Eerdere notities"),
             ("No upcoming events", "Geen aankomende afspraken"),
+            (
+                "Audio stopped {0} into the recording",
+                "Audio stopte na {0} van de opname",
+            ),
+            (
+                "The rest of the meeting wasn't recorded. The note keeps what was captured.",
+                "De rest van de vergadering is niet opgenomen. De notitie bewaart wat is vastgelegd.",
+            ),
         ],
     ),
     (
@@ -1371,6 +1459,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Upcoming", "Nadchodzące"),
             ("Past notes", "Poprzednie notatki"),
             ("No upcoming events", "Brak nadchodzących wydarzeń"),
+            (
+                "Audio stopped {0} into the recording",
+                "Dźwięk urwał się po {0} nagrania",
+            ),
+            (
+                "The rest of the meeting wasn't recorded. The note keeps what was captured.",
+                "Reszta spotkania nie została nagrana. Notatka zachowuje to, co udało się nagrać.",
+            ),
         ],
     ),
     (
@@ -1486,6 +1582,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Upcoming", "Yaklaşan"),
             ("Past notes", "Geçmiş notlar"),
             ("No upcoming events", "Yaklaşan etkinlik yok"),
+            (
+                "Audio stopped {0} into the recording",
+                "Ses, kaydın {0} noktasında durdu",
+            ),
+            (
+                "The rest of the meeting wasn't recorded. The note keeps what was captured.",
+                "Toplantının geri kalanı kaydedilmedi. Not, kaydedilenleri korur.",
+            ),
         ],
     ),
     (
@@ -1604,6 +1708,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Upcoming", "Sắp tới"),
             ("Past notes", "Ghi chú trước đây"),
             ("No upcoming events", "Không có sự kiện sắp tới"),
+            (
+                "Audio stopped {0} into the recording",
+                "Âm thanh dừng ở {0} của bản ghi",
+            ),
+            (
+                "The rest of the meeting wasn't recorded. The note keeps what was captured.",
+                "Phần còn lại của cuộc họp không được ghi. Ghi chú vẫn giữ những gì đã ghi được.",
+            ),
         ],
     ),
     (
@@ -1719,6 +1831,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Upcoming", "Kommande"),
             ("Past notes", "Tidigare anteckningar"),
             ("No upcoming events", "Inga kommande händelser"),
+            (
+                "Audio stopped {0} into the recording",
+                "Ljudet slutade efter {0} av inspelningen",
+            ),
+            (
+                "The rest of the meeting wasn't recorded. The note keeps what was captured.",
+                "Resten av mötet spelades inte in. Anteckningen behåller det som spelades in.",
+            ),
         ],
     ),
     (
@@ -1828,6 +1948,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Upcoming", "Майбутні"),
             ("Past notes", "Минулі нотатки"),
             ("No upcoming events", "Немає майбутніх подій"),
+            (
+                "Audio stopped {0} into the recording",
+                "Звук перервався на {0} запису",
+            ),
+            (
+                "The rest of the meeting wasn't recorded. The note keeps what was captured.",
+                "Решту зустрічі не записано. У нотатці збережено те, що вдалося записати.",
+            ),
         ],
     ),
     (
@@ -1940,6 +2068,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Upcoming", "Mendatang"),
             ("Past notes", "Catatan sebelumnya"),
             ("No upcoming events", "Tidak ada acara mendatang"),
+            (
+                "Audio stopped {0} into the recording",
+                "Audio berhenti pada {0} rekaman",
+            ),
+            (
+                "The rest of the meeting wasn't recorded. The note keeps what was captured.",
+                "Sisa rapat tidak terekam. Catatan menyimpan apa yang sudah terekam.",
+            ),
         ],
     ),
     (
@@ -2049,6 +2185,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Upcoming", "กำลังจะมาถึง"),
             ("Past notes", "โน้ตที่ผ่านมา"),
             ("No upcoming events", "ไม่มีกิจกรรมที่กำลังจะมาถึง"),
+            (
+                "Audio stopped {0} into the recording",
+                "เสียงหยุดที่ {0} ของการบันทึก",
+            ),
+            (
+                "The rest of the meeting wasn't recorded. The note keeps what was captured.",
+                "ส่วนที่เหลือของการประชุมไม่ได้ถูกบันทึก โน้ตยังเก็บสิ่งที่บันทึกไว้ได้",
+            ),
         ],
     ),
     (
@@ -2155,6 +2299,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Upcoming", "आगामी"),
             ("Past notes", "पिछले नोट्स"),
             ("No upcoming events", "कोई आगामी इवेंट नहीं"),
+            (
+                "Audio stopped {0} into the recording",
+                "रिकॉर्डिंग के {0} पर ऑडियो रुक गया",
+            ),
+            (
+                "The rest of the meeting wasn't recorded. The note keeps what was captured.",
+                "मीटिंग का बाकी हिस्सा रिकॉर्ड नहीं हुआ। नोट में जो रिकॉर्ड हुआ वह सुरक्षित है।",
+            ),
         ],
     ),
 ];

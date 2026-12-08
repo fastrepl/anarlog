@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   consumeDesktopAuthHandoff,
+  isAdminPathname,
   isTelemetryPrivateLocation,
   prepareAuthRoutePrivacy,
 } from "./auth-route-privacy.ts";
@@ -23,6 +24,23 @@ test("keeps auth, callback, recovery, and share routes telemetry private", () =>
   ]) {
     assert.equal(isTelemetryPrivateLocation(pathname), true);
   }
+
+  for (const pathname of [
+    "/RESET-PASSWORD/",
+    "/Reset-Password",
+    "/reset%2Dpassword//",
+    "/APP/Account/",
+    "/Share/Link/example/",
+    "/T/example",
+    "//reset-password/",
+    "/callback//auth/",
+    "/%73hare/public/%/",
+  ]) {
+    assert.equal(isTelemetryPrivateLocation(pathname), true, pathname);
+  }
+  assert.equal(isTelemetryPrivateLocation("/app%2Faccount/"), false);
+
+  assert.equal(isAdminPathname("/Admin/media/"), true);
 
   assert.equal(isTelemetryPrivateLocation("/blog/auth/"), false);
   assert.equal(isTelemetryPrivateLocation("/application/"), false);

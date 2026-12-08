@@ -23,6 +23,7 @@ import {
   assertAiDataSharingConsent,
   getPrivacyPreferences,
   subscribePrivacyPreferences,
+  usageDataHeaders,
 } from "@/settings/privacy-store";
 import { resolveProvider } from "@/settings/providers";
 import { isSubscriptionProvider } from "@/settings/providers-model";
@@ -163,7 +164,14 @@ async function runSummary(
     task: "enhance" | "title",
   ) {
     const recipient = await assertAiDataSharingConsent("llm", provider);
-    const request = summaryRequest(provider, system, source, env.apiUrl, task);
+    const request = summaryRequest(
+      provider,
+      system,
+      source,
+      env.apiUrl,
+      task,
+      await usageDataHeaders(),
+    );
     const controller = new AbortController();
     let revoked = false;
     const abortIfRevoked = () => {

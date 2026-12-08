@@ -2,7 +2,7 @@ use std::path::Path;
 
 use futures_util::StreamExt;
 use reqwest::{StatusCode, header};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 
 use crate::{Error, ResolvedRelease, Result, UpdateChecker, verify_signature};
 
@@ -29,12 +29,14 @@ impl UpdateChecker {
             tokio::fs::File::create(&partial).await?;
             tokio::fs::write(&identity, &release.signature).await?;
         }
+        // Windows refuses set_len on append-only handles, so seek to the end instead.
         let mut file = tokio::fs::OpenOptions::new()
             .create(true)
-            .append(true)
+            .write(true)
+            .truncate(false)
             .open(&partial)
             .await?;
-        let mut offset = file.metadata().await?.len();
+        let mut offset = file.seek(std::io::SeekFrom::End(0)).await?;
         let mut headers = self.config.headers.clone();
         headers
             .entry(header::ACCEPT)
@@ -77,6 +79,7 @@ impl UpdateChecker {
                     return Ok(());
                 }
                 file.set_len(0).await?;
+                file.rewind().await?;
                 offset = 0;
                 expected_total = None;
                 continue;
@@ -85,6 +88,7 @@ impl UpdateChecker {
             let (total, response_end) = match response.status() {
                 StatusCode::OK => {
                     file.set_len(0).await?;
+                    file.rewind().await?;
                     offset = 0;
                     let total = response.content_length().or(expected_total);
                     (total, total)

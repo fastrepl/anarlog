@@ -10,7 +10,7 @@ mod recovery;
 pub use binding::{
     CLOUDSYNC_WORKSPACE_BINDING_ID, bind_cloudsync_account, claim_cloudsync_workspace,
     claim_cloudsync_workspace_cancellable, cloudsync_workspace_is_claimed_by,
-    ensure_cloudsync_workspace_binding,
+    ensure_cloudsync_workspace_binding, local_library_holds_other_account_rows,
 };
 pub use library::{connect_local_library, local_library_remote_workspace};
 pub use projection::{

@@ -352,7 +352,7 @@ pub(super) async fn apply_local_diarization(
             );
         }
         Err(_error) => {
-            tracing::error!(
+            tracing::warn!(
                 error.type = "local_task_join_failed",
                 "local_diarization_task_join_failed"
             );

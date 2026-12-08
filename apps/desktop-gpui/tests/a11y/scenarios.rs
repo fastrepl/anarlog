@@ -545,7 +545,7 @@ fn every_page_names_its_controls() {
 
 #[test]
 fn onboarding_steps_have_headings_and_named_actions() {
-    use desktop_gpui::product::onboarding::{Access, OnboardingPreview, State, Step};
+    use desktop_gpui::product::onboarding::{Access, OnDevice, OnboardingPreview, State, Step};
 
     let app = Harness::start();
     let preview = |step, state: State| {
@@ -588,6 +588,41 @@ fn onboarding_steps_have_headings_and_named_actions() {
         assert!(!tree.root().items(Role::Heading).is_empty(), "{step:?}");
     }
     app.tree().find(Role::Button, "Open Anarlog");
+    // Skipped calendar and import steps say so instead of claiming a connected calendar or imported history.
+    preview(
+        Step::Final,
+        State {
+            enabled_calendars: 0,
+            ..granted.clone()
+        },
+    );
+    app.settle();
+    let done = app.tree();
+    for claim in ["Calendar connected", "Meeting history imported"] {
+        assert!(
+            done.try_find(Role::Heading, claim).is_none(),
+            "{}",
+            done.outline()
+        );
+    }
+    let skipped = done
+        .root()
+        .items(Role::Heading)
+        .into_iter()
+        .filter(|heading| heading.label() == "Skipped")
+        .count();
+    assert_eq!(skipped, 3, "{}", done.outline());
+    preview(
+        Step::Final,
+        State {
+            imported: Some("Meetings imported".into()),
+            ..granted.clone()
+        },
+    );
+    app.settle();
+    let done = app.tree();
+    done.find(Role::Heading, "Calendar connected");
+    done.find(Role::Heading, "Meeting history imported");
     // A freshly connected account's calendars start disabled; onboarding lists them to enable.
     preview(
         Step::Calendar,
@@ -630,6 +665,27 @@ fn onboarding_steps_have_headings_and_named_actions() {
         "{}",
         tree.outline()
     );
+    // Where Apple Speech and Apple Intelligence run, the account step offers them instead of an
+    // account, and once chosen the step says so rather than "Skipped".
+    preview(
+        Step::Login,
+        State {
+            on_device: Some(OnDevice::Offered),
+            ..State::default()
+        },
+    );
+    app.settle();
+    app.tree().find(Role::Button, "Use on-device AI");
+    preview(
+        Step::Calendar,
+        State {
+            on_device: Some(OnDevice::Chosen),
+            skipped_login: true,
+            ..State::default()
+        },
+    );
+    app.settle();
+    app.tree().find(Role::Heading, "Using on-device AI");
 }
 
 #[test]

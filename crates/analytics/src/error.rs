@@ -4,6 +4,8 @@ use serde::{Serialize, ser::Serializer};
 pub enum Error {
     #[error("posthog error: {0}")]
     PosthogError(String),
+    #[error("analytics consent is not given")]
+    NoConsent,
 }
 
 impl From<posthog_rs::Error> for Error {

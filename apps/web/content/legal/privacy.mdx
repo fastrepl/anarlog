@@ -1,5 +1,5 @@
 ---
-date: "2026-12-03"
+date: "2026-12-08"
 title: "Privacy Policy"
 summary: "What we collect, what stays on your device, and the choices you have."
 ---
@@ -31,6 +31,7 @@ Cloud features — cloud transcription, AI summaries, Cloud Sync, sharing, and t
 - **Device information.** Device type, operating system, browser type, IP address, and a stable device identifier.
 - **Log data.** Access times, pages viewed, and technical diagnostics like latency, status codes, and errors.
 - **Website analytics.** On our websites, if you accept analytics cookies: page views, clicks and scrolling, referrers, rough location from your IP address, and browser details — including masked session replays collected by our website analytics providers (PostHog, Google Analytics, and Microsoft Clarity).
+- **Anonymous page counts.** On our marketing website, until you answer the cookie banner and after you accept analytics cookies, your browser tells our server the path of each page you open, whether it's the first page in that tab, and which of those two cases applies. When you answer the banner, it sends your answer once. If you reject analytics cookies, nothing more is sent after that answer. Our server passes only these values to PostHog as anonymous counts: nothing is stored on your device, and no visitor identifier, IP address, or browser details are attached, so a count can't be linked to you or to your other page views. If your browser sends Global Privacy Control, we don't count your visit at all.
 - **Company-level visitor identification.** On our marketing website, if configured and only if you accept marketing cookies, an optional company-level visitor identification script matches your IP address to the organization it belongs to, so we can see which companies visit pages like pricing or security. We use this to identify companies, not individual people, and we don't combine it with your account.
 - **Service telemetry.** Pseudonymous identifiers, app version, and cloud usage metadata (transcription minutes, AI token counts, latency, which provider and model served a request). We use this to run the service, bill correctly, improve the product, and prevent abuse.
 - **Error and crash reports.** Error events with messages and content stripped out, sanitized diagnostics, and crash reports. On a small sample of desktop sessions we record a masked session replay — all text hidden, all media blocked — to diagnose issues. These replays only happen while `Share usage data` is on (see Section 9.4).
@@ -112,7 +113,7 @@ We share information with providers who do work on our behalf:
 - **Hosting, infrastructure, and sync storage** (e.g., Fly.io, Netlify, Supabase, Render, Amazon Web Services, Cloudflare) for running the service, storing data and end-to-end encrypted Cloud Sync records securely, and delivering downloads
 - **Integrations** (e.g., Nango) for encrypted OAuth credential storage, token refresh, and the proxy that retrieves connected-account data
 - **Payments** (e.g., Stripe)
-- **Analytics** (PostHog, Google Analytics, Microsoft Clarity) for understanding how people use Anarlog, including website session replay
+- **Analytics** (PostHog, Google Analytics, Microsoft Clarity) for understanding how people use Anarlog, including website session replay and anonymous page counts
 - **Company-level visitor identification** (an optional marketing analytics and visitor identification script, active only when configured and with your marketing consent) for identifying which organizations visit our marketing website
 - **Error monitoring and observability** (e.g., Sentry, Honeycomb) for finding and fixing issues
 - **Speech-to-text** (Soniox, Deepgram, AssemblyAI, Gladia, ElevenLabs, Fireworks AI, OpenAI, Mistral, and Alibaba Cloud) for cloud transcription of audio recordings; a request may be routed to any of these providers for reliability and language support
@@ -163,7 +164,7 @@ Delete your account yourself from the Account page in the web app (`anarlog.so/a
 ### 9.4 Analytics controls
 
 - **In the desktop app:** turn off `Share usage data` in Settings. That stops product analytics events and desktop session replay. Error and crash reporting stays on so we can keep the app reliable — reports are sanitized as described in Section 3.2.
-- **On our websites:** analytics, session replay, tracing, and marketing tools load only after you accept them in the cookie banner. Change your choice at any time from `Cookie settings` in the site footer. We treat a Global Privacy Control (GPC) signal as a rejection of all non-essential tracking.
+- **On our websites:** analytics, session replay, tracing, and marketing tools load only after you accept them in the cookie banner. Change your choice at any time from `Cookie settings` in the site footer. Rejecting analytics also stops the anonymous page counts described in Section 3.2 once your answer has been counted. We treat a Global Privacy Control (GPC) signal as a rejection of all non-essential tracking, including those counts.
 
 ### 9.5 Connected account controls
 
@@ -181,7 +182,7 @@ Our websites group cookies and similar technologies into three categories:
 - **Analytics:** PostHog, Google Analytics, and Microsoft Clarity, as described in Section 3.2. Off until you accept them.
 - **Marketing:** Google Ads conversion measurement and an optional company-level visitor identification script (when configured), as described in Section 3.2. Off until you accept them.
 
-Our marketing website asks for your choice in a cookie banner, where accepting and rejecting are equally easy. The web app, sign-in, and authorization pages don't show the banner and don't load analytics or marketing tools. Change your choice at any time from `Cookie settings` in the site footer, limit cookies through your browser settings, or turn on Global Privacy Control.
+Our marketing website asks for your choice in a cookie banner, where accepting and rejecting are equally easy. The web app, sign-in, and authorization pages don't show the banner and don't load analytics or marketing tools. Change your choice at any time from `Cookie settings` in the site footer, limit cookies through your browser settings, or turn on Global Privacy Control. The anonymous page counts described in Section 3.2 use no cookies and store nothing on your device. They run until you answer the banner and continue only if you accept analytics cookies; Global Privacy Control turns them off entirely.
 
 ## 10. Your regional rights
 
