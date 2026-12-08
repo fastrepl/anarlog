@@ -740,8 +740,12 @@ impl PreferencesView {
     }
 
     /// Shipping's `CameraWatermarkSettings` (`apps/desktop/src/settings/general/camera-watermark.tsx`),
-    /// shown beneath Audio in Meetings settings when Anarlog Camera is bundled on macOS.
-    fn camera_section(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// shown in Meetings' Advanced group when Anarlog Camera is bundled on macOS.
+    pub(super) fn camera_section(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         if !self.camera_section_visible() {
             return None;
         }
@@ -1289,13 +1293,7 @@ impl Render for PreferencesView {
         let page = match self.section {
             "app" => self.general(window, cx),
             "notifications" => self.notifications(window, cx),
-            "meetings" => div()
-                .flex()
-                .flex_col()
-                .gap(px(32.))
-                .child(self.meetings(window, cx))
-                .children(self.camera_section(window, cx))
-                .into_any_element(),
+            "meetings" => self.meetings(window, cx),
             "privacy" => self.privacy(window, cx),
             "dictation" => self.dictation(window, cx),
             "dictionary" => self.dictionary(window, cx),

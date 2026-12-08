@@ -824,13 +824,17 @@ fn modified_click(
     );
 }
 
-/// Microphone detection under Notifications, scrolled into view, then the excluded-apps search.
+/// Microphone detection's settings in Meetings' Advanced group, which searching for them
+/// opens, scrolled into view, then the excluded-apps search.
 fn detection(
     cx: &mut HeadlessAppContext,
     window: WindowHandle<ApplicationView>,
     out: &std::path::Path,
 ) {
-    open(cx, window, Route::Settings("notifications".into()));
+    open(cx, window, Route::Settings("meetings".into()));
+    click(cx, window, 100., 105.);
+    type_text(cx, window, &["d", "e", "t", "e", "c", "t", "i", "o", "n"]);
+    type_text(cx, window, &["escape"]);
     input(
         cx,
         window,
@@ -842,9 +846,9 @@ fn detection(
             source: ScrollSource::Pointer,
         })],
     );
-    capture(cx, window, out, "settings-notifications-detection");
-    click(cx, window, 570., 406.);
-    capture(cx, window, out, "settings-notifications-exclude");
+    capture(cx, window, out, "settings-meetings-detection");
+    click(cx, window, 600., 540.);
+    capture(cx, window, out, "settings-meetings-exclude");
     type_text(cx, window, &["escape"]);
 }
 
