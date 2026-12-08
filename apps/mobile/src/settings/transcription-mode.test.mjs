@@ -113,6 +113,14 @@ test("mobile model modes classify every preset remote model consistently with de
   assert.equal(supportsLiveTranscription("soniox", "stt-async-v6"), false);
   assert.equal(supportsLiveTranscription("soniox", "stt-async-v5"), false);
   assert.equal(
+    supportsLiveTranscription("mistral", "voxtral-small-transcribe-3"),
+    false,
+  );
+  assert.equal(
+    supportsLiveTranscription("mistral", "voxtral-mini-transcribe-latest"),
+    false,
+  );
+  assert.equal(
     supportsLiveTranscription("openai", "gpt-4o-mini-transcribe-2025-12-15"),
     false,
   );
