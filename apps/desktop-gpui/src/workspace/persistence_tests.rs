@@ -248,6 +248,19 @@ async fn execute(runtime: &RuntimeHandle, sql: &str, params: Vec<Value>) -> Vec<
         .unwrap()
 }
 
+/// Upcoming's events for a viewer in this machine's timezone.
+async fn upcoming_events(runtime: &RuntimeHandle) -> super::timeline::EventWindow {
+    super::timeline::load_events(
+        runtime,
+        CancellationToken::new(),
+        chrono::Local::now().date_naive(),
+    )
+    .unwrap()
+    .receive()
+    .await
+    .unwrap()
+}
+
 async fn start() -> (tempfile::TempDir, RuntimeHandle) {
     let directory = tempfile::tempdir().unwrap();
     let (runtime, ready) = RuntimeHandle::start(Profile {
@@ -301,15 +314,7 @@ fn timeline_events_skip_ignored_declined_and_noted_events() {
             vec![json!(r#"[{"tracking_id":"b"},"legacy"]"#)],
         )
         .await;
-        let window = super::timeline::load_events(
-            &runtime,
-            CancellationToken::new(),
-            chrono::Utc::now().date_naive(),
-        )
-        .unwrap()
-        .receive()
-        .await
-        .unwrap();
+        let window = upcoming_events(&runtime).await;
         let ids = window
             .events
             .iter()
@@ -324,17 +329,7 @@ fn timeline_events_skip_ignored_declined_and_noted_events() {
 fn timeline_events_carry_their_calendar_colour_and_whether_a_calendar_is_connected() {
     block_on(async {
         let (_directory, runtime) = start().await;
-        let load = || async {
-            super::timeline::load_events(
-                &runtime,
-                CancellationToken::new(),
-                chrono::Utc::now().date_naive(),
-            )
-            .unwrap()
-            .receive()
-            .await
-            .unwrap()
-        };
+        let load = || upcoming_events(&runtime);
         let empty = load().await;
         assert!(!empty.connected && empty.events.is_empty());
         execute(
@@ -5632,18 +5627,7 @@ fn deleting_an_event_or_its_series_hides_it_from_the_timeline() {
             )
             .await;
         }
-        let events = || async {
-            super::timeline::load_events(
-                &runtime,
-                CancellationToken::new(),
-                chrono::Utc::now().date_naive(),
-            )
-            .unwrap()
-            .receive()
-            .await
-            .unwrap()
-            .events
-        };
+        let events = || async { upcoming_events(&runtime).await.events };
         let first = events().await;
         assert_eq!(
             (first[0].tracking.as_ref(), first[1].series.as_ref()),
