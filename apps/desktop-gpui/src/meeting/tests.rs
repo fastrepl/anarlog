@@ -373,6 +373,34 @@ async fn canonical_context_http_stream_and_tool_approval_persist() {
 }
 
 #[tokio::test]
+async fn a_saved_summary_completes_the_meeting_note_or_the_welcome_demo() {
+    let fixture = Fixture::new().await;
+    assert_eq!(
+        super::ai::meeting_note_completion_event(&fixture.runtime, fixture.session.clone()).await,
+        Some("meeting_note_completed")
+    );
+    fixture
+        .sql(
+            "UPDATE sessions SET event_json = ? WHERE id = ?",
+            vec![
+                json!(json!({ "tracking_id": "anarlog-onboarding-demo-v1" }).to_string()),
+                json!(fixture.session),
+            ],
+        )
+        .await;
+    assert_eq!(
+        super::ai::meeting_note_completion_event(&fixture.runtime, fixture.session.clone()).await,
+        Some("welcome_meeting_note_completed")
+    );
+    assert_eq!(
+        super::ai::meeting_note_completion_event(&fixture.runtime, SessionId("missing".into()))
+            .await,
+        None
+    );
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn context_preview_preserves_rows_and_summary_preparation_reuses_its_document() {
     let fixture = Fixture::new().await;
     let resolver = super::context::resolver(fixture.runtime.clone());
