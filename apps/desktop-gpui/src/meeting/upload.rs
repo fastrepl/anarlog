@@ -469,6 +469,8 @@ async fn catalog_session_audio_metadata(
 
 /// Shipping's `markSessionAudioTranscriptionComplete`: marks the catalogued `session_audio` row's
 /// `metadata_json.transcript_status` as `'complete'` once live or batch transcription finishes.
+/// A capture transcribes only its own part of the archive, so an archive holding audio recorded
+/// without transcription stays `processing` until the whole archive is transcribed.
 pub(crate) async fn mark_session_audio_transcription_complete(
     runtime: &RuntimeHandle,
     session: SessionId,
@@ -481,14 +483,64 @@ pub(crate) async fn mark_session_audio_transcription_complete(
                 .begin_with("BEGIN IMMEDIATE")
                 .await
                 .map_err(failure)?;
-            anlg_db_app::mark_session_audio_transcription_complete(&mut transaction, &session.0)
+            let untranscribed: bool = sqlx::query_scalar(HAS_UNTRANSCRIBED_AUDIO)
+                .bind(session.0.as_ref())
+                .fetch_one(&mut *transaction)
                 .await
                 .map_err(failure)?;
+            if !untranscribed {
+                anlg_db_app::mark_session_audio_transcription_complete(
+                    &mut transaction,
+                    &session.0,
+                )
+                .await
+                .map_err(failure)?;
+            }
             transaction.commit().await.map_err(failure)
         })?
         .receive()
         .await
 }
+
+/// Records that the archive holds audio recorded without transcription.
+pub(crate) async fn mark_session_audio_untranscribed(
+    runtime: &RuntimeHandle,
+    session: SessionId,
+) -> Result<()> {
+    runtime
+        .submit(move |services| async move {
+            sqlx::query(
+                "UPDATE session_attachments SET metadata_json = json_set(CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END, '$.untranscribed_audio', json('true')) WHERE id = 'session-audio:' || ? AND source_type = 'session_audio' AND source_id = 'primary' AND deleted_at IS NULL",
+            )
+            .bind(session.0.as_ref())
+            .execute(services.db.pool())
+            .await
+            .map(|_| ())
+            .map_err(failure)
+        })?
+        .receive()
+        .await
+}
+
+/// Marks the whole archive transcribed, including audio recorded without transcription.
+async fn mark_session_audio_archive_transcribed(
+    transaction: &mut sqlx::SqliteConnection,
+    session: &str,
+) -> Result<()> {
+    anlg_db_app::mark_session_audio_transcription_complete(transaction, session)
+        .await
+        .map_err(failure)?;
+    sqlx::query(
+        "UPDATE session_attachments SET metadata_json = json_remove(metadata_json, '$.untranscribed_audio') WHERE id = 'session-audio:' || ? AND json_valid(metadata_json)",
+    )
+    .bind(session)
+    .execute(transaction)
+    .await
+    .map(|_| ())
+    .map_err(failure)
+}
+
+const HAS_UNTRANSCRIBED_AUDIO: &str = "SELECT EXISTS (SELECT 1 FROM session_attachments WHERE id = 'session-audio:' || ? AND deleted_at IS NULL AND json_valid(metadata_json) AND json_extract(metadata_json, '$.untranscribed_audio') = 1)";
 
 /// Resolves the specific primary audio version (`sha256`) targeted for eviction on this device,
 /// preferring the on-disk recording's hash so an empty or stale sweep never overwrites an earlier
@@ -836,9 +888,7 @@ async fn save_whole_session(
             .await
             .map_err(failure)?;
     }
-    anlg_db_app::mark_session_audio_transcription_complete(&mut transaction, &session)
-        .await
-        .map_err(failure)?;
+    mark_session_audio_archive_transcribed(&mut transaction, &session).await?;
     transaction.commit().await.map_err(failure)?;
     Ok(true)
 }

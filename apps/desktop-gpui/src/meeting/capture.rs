@@ -2449,6 +2449,98 @@ mod callback_tests {
     }
 
     #[tokio::test]
+    async fn a_later_capture_in_the_note_keeps_earlier_untranscribed_audio_processing() {
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: dir.path().join("audio-only-then-live.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let session = runtime
+            .create_note("Audio only, then live".into())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+            .summary
+            .id;
+        let session_id = session.0.to_string();
+        let storage: Arc<dyn StorageRuntime> = Arc::new(DirStorage(dir.path().to_path_buf()));
+        let audio_dir = session_directory(&storage.vault_base().unwrap(), &session).unwrap();
+        std::fs::create_dir_all(&audio_dir).unwrap();
+        let audio_file = audio_dir.join("audio.wav");
+        let (_meeting_runtime, meeting_router) = test_meeting();
+        let activities = Activities::default();
+        for (capture_id, setup, archive) in [
+            (
+                "cap-audio-only",
+                Some(super::super::config::Setup::Provider),
+                b"RIFF-first-part".as_slice(),
+            ),
+            ("cap-live", None, b"RIFF-first-part-then-second".as_slice()),
+        ] {
+            std::fs::write(&audio_file, archive).unwrap();
+            let state = prepare_listening_state(
+                &runtime,
+                &session,
+                audio_dir.clone(),
+                capture_id,
+                &activities,
+                false,
+                0,
+            )
+            .await;
+            if setup.is_some() {
+                let mut state = state.lock().unwrap();
+                let active = state.lifecycle.active_mut().unwrap();
+                active.setup = setup;
+                active.apply_active_event(
+                    TranscriptionMode::Batch,
+                    TranscriptionMode::Batch,
+                    None,
+                    true,
+                );
+            }
+            handle_lifecycle(
+                &runtime,
+                &state,
+                &meeting_router,
+                &storage,
+                SessionLifecycleEvent::Inactive {
+                    session_id: session_id.clone(),
+                    audio_path: Some(audio_file.to_string_lossy().into_owned()),
+                    error: None,
+                },
+                Some(capture_id.into()),
+            )
+            .await
+            .unwrap();
+        }
+        let query_id = session_id.clone();
+        let status: String = runtime
+            .submit(move |services| async move {
+                sqlx::query_scalar(
+                    "SELECT json_extract(metadata_json, '$.transcript_status')
+                     FROM session_attachments
+                     WHERE session_id = ? AND source_type = 'session_audio' AND deleted_at IS NULL",
+                )
+                .bind(&query_id)
+                .fetch_one(services.db.pool())
+                .await
+                .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert_eq!(
+            status, "processing",
+            "the live capture transcribed only its own part of the archive"
+        );
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
     async fn live_capture_finalization_catalogs_retained_audio_marks_transcription_complete_and_deletes_cleanly()
      {
         let dir = tempfile::tempdir().unwrap();
@@ -6559,10 +6651,9 @@ async fn finish_inner(
     // current retained archive or settled a pending retained attempt that owned it — never merely
     // because an older (for example, discarded) archive on disk was preserved.
     // Audio recorded without transcription stays `processing`, so retention keeps it until then.
-    if (validated_audio.is_some() || settles_retained_inherited)
-        && !unresolved
-        && snapshot.transcribed
-    {
+    if !snapshot.transcribed {
+        super::upload::mark_session_audio_untranscribed(runtime, session.clone()).await?;
+    } else if (validated_audio.is_some() || settles_retained_inherited) && !unresolved {
         super::upload::mark_session_audio_transcription_complete(runtime, session.clone()).await?;
     }
     let transcript = snapshot.transcript.clone();
