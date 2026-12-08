@@ -46,6 +46,7 @@ pub struct ModelService {
     runtime: Arc<DownloadRuntime>,
     resources: EngineResources,
     running: tokio::sync::Mutex<[Option<RunningModel>; 2]>,
+    whisper: super::whisper::Engine,
     capture_active: Arc<dyn Fn() -> bool + Send + Sync>,
 }
 
@@ -77,6 +78,7 @@ impl ModelService {
             runtime,
             resources,
             running: tokio::sync::Mutex::new([None, None]),
+            whisper: super::whisper::Engine::default(),
             capture_active: Arc::new(|| false),
         }
     }
@@ -90,14 +92,17 @@ impl ModelService {
     }
 
     pub fn is_in_process_busy(&self, model: &LocalModel) -> bool {
-        matches!(model, LocalModel::Soniqo(_) | LocalModel::AppleSpeech(_))
-            && (self.capture_active)()
+        matches!(
+            model,
+            LocalModel::Soniqo(_) | LocalModel::AppleSpeech(_) | LocalModel::Whisper(_)
+        ) && (self.capture_active)()
     }
 
     pub fn registry() -> Vec<LocalModel> {
         anlg_local_stt_core::SUPPORTED_MODELS
             .iter()
             .cloned()
+            .chain(super::whisper::MODELS.map(LocalModel::Whisper))
             .chain(
                 anlg_local_llm_core::SUPPORTED_MODELS
                     .iter()
@@ -138,6 +143,9 @@ impl ModelService {
 
     /// Why `model` can't run here: the platform, or an engine this build doesn't include.
     pub fn unavailable(&self, model: &LocalModel) -> Option<&'static str> {
+        if let LocalModel::Whisper(_) = model {
+            return super::whisper::unavailable();
+        }
         if !model.is_available_on_current_platform() {
             return Some(UNAVAILABLE_ON_PLATFORM);
         }
@@ -150,6 +158,11 @@ impl ModelService {
     }
 
     fn ensure_available(&self, model: &LocalModel) -> Result<()> {
+        if let (LocalModel::Whisper(_), Some(reason)) = (model, self.unavailable(model)) {
+            return Err(failure(format!(
+                "On-device Whisper can't run on this computer: {reason} Choose a cloud transcription provider instead"
+            )));
+        }
         match self.unavailable(model) {
             Some(UNAVAILABLE_ON_PLATFORM) => Err(failure(
                 "This model requires Apple Silicon; choose a cloud transcription provider on this platform",
@@ -360,6 +373,13 @@ impl ModelService {
                 stop_running(running).await?;
                 return Ok(anlg_transcribe_speechanalyzer::LOCAL_BASE_URL.into());
             }
+            LocalModel::Whisper(_) => {
+                stop_running(running).await?;
+                return self
+                    .whisper
+                    .start(&model.install_path(&self.runtime.directory))
+                    .await;
+            }
             _ => {}
         }
         if let Some(current) = running.as_ref() {
@@ -369,7 +389,7 @@ impl ModelService {
             return Err(failure("Stop the active model before starting another"));
         }
         let (url, child) = match &model {
-            LocalModel::Soniqo(_) | LocalModel::AppleSpeech(_) => {
+            LocalModel::Soniqo(_) | LocalModel::AppleSpeech(_) | LocalModel::Whisper(_) => {
                 unreachable!("in-process engines return before child startup")
             }
             LocalModel::Am(am) => {
@@ -451,11 +471,6 @@ impl ModelService {
                 }
                 (format!("{base}/v1"), Some(child))
             }
-            LocalModel::Whisper(_) => {
-                return Err(failure(
-                    "The shipping selectable registry does not include Whisper CPP",
-                ));
-            }
         };
         if cancel.is_cancelled() {
             return Err(ServiceError::Cancelled);
@@ -466,6 +481,11 @@ impl ModelService {
             child,
         });
         Ok(url)
+    }
+
+    /// The base URL of a whisper.cpp server for the chosen BYO-model file at `path`.
+    pub async fn start_file(&self, path: &std::path::Path) -> Result<String> {
+        self.whisper.start(path).await
     }
 
     pub async fn stop(&self) -> Result<()> {

@@ -402,8 +402,11 @@ impl Snapshot {
         {
             return Err(failure("Enter a provider ID and model name."));
         }
-        if matches!(provider, "local" | "local_file") {
+        if provider == "local" {
             return Err(failure("Start local models using Manage local models."));
+        }
+        if provider == "local_file" && model == "local-file" {
+            return Err(failure("Choose a .bin model"));
         }
         let key = format!("ai_provider:{}:{provider}", kind.key());
         let config = self.provider_config(kind, provider, &key, base, has_api_key, false)?;
@@ -490,6 +493,19 @@ impl Snapshot {
         Ok(config)
     }
 
+    /// Shipping's BYO-model choice: the provider, its single model and the checked file, saved
+    /// together.
+    fn local_file_statements(&self, path: &str) -> Vec<TransactionStatement> {
+        [
+            ("current_stt_provider", json!("local_file")),
+            ("current_stt_model", json!("local-file")),
+            ("local_stt_model_path", json!(path)),
+        ]
+        .into_iter()
+        .map(|(key, value)| self.upsert(key.into(), value))
+        .collect()
+    }
+
     fn upsert(&self, key: String, value: Value) -> TransactionStatement {
         compare_and_set(&key, &value, self.values.get(&key).map(String::as_str))
     }
@@ -565,7 +581,7 @@ fn folded(kind: ProviderKind, id: &str) -> bool {
 }
 
 fn is_local_stt_provider(kind: ProviderKind, provider: &str) -> bool {
-    kind == ProviderKind::Stt && matches!(provider, "soniqo" | "apple_speech")
+    kind == ProviderKind::Stt && matches!(provider, "soniqo" | "apple_speech" | "local_file")
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -993,7 +1009,7 @@ impl ProviderView {
         let reply = self.services.runtime.service(move |_| async move {
             let snapshot = runtime
                 .read(CancellationToken::new(), |services| async move {
-                    let rows = services.executor.execute("SELECT id,value_json FROM app_settings WHERE (id LIKE 'ai_provider:%' OR id IN ('legacy_settings_document','current_stt_provider','current_stt_model','current_llm_provider','current_llm_model','current_llm_reasoning_effort')) AND length(CAST(value_json AS BLOB)) <= 524288 LIMIT 256".into(), vec![]).await.map_err(failure)?;
+                    let rows = services.executor.execute("SELECT id,value_json FROM app_settings WHERE (id LIKE 'ai_provider:%' OR id IN ('legacy_settings_document','current_stt_provider','current_stt_model','local_stt_model_path','current_llm_provider','current_llm_model','current_llm_reasoning_effort')) AND length(CAST(value_json AS BLOB)) <= 524288 LIMIT 256".into(), vec![]).await.map_err(failure)?;
                     let mut values = BTreeMap::new();
                     let mut parsed = BTreeMap::new();
                     let mut legacy = Value::Null;
@@ -1251,7 +1267,9 @@ impl ProviderView {
                 Some(_) => Some("Requires macOS 26 or later.".into()),
                 None => Some("Checking on-device availability…".into()),
             },
-            (ProviderKind::Stt, "local_file") => Some("Not available in this build.".into()),
+            (ProviderKind::Stt, "local_file") => {
+                super::local::whisper::unavailable().map(str::to_owned)
+            }
             (ProviderKind::Llm, "apple_foundation") => match &self.on_device {
                 Some(status) => status.apple_foundation_unavailable.clone(),
                 None => Some("Checking Apple Intelligence availability…".into()),
@@ -1282,6 +1300,15 @@ impl ProviderView {
             return;
         }
         let model = self.next_model(provider, cx);
+        // Without a downloaded model, Whisper uses the user's own file, as 1.4's BYO-model did.
+        if self.kind == ProviderKind::Stt && provider == "local_file" && model == "local-file" {
+            match self.model_file_path() {
+                path if path.is_empty() => self.choose_model_file(cx),
+                path => self.use_model_file(path.into(), cx),
+            }
+            cx.notify();
+            return;
+        }
         if is_local_stt_provider(self.kind, provider) && model.is_empty() {
             self.status =
                 "Download a model in Manage local models before selecting this provider.".into();
@@ -1322,6 +1349,104 @@ impl ProviderView {
                 .insert((self.kind, provider.to_owned()), false);
             self.status = "Enter a model and press Return to use this provider.".into();
         }
+        cx.notify();
+    }
+
+    fn model_file_path(&self) -> String {
+        self.snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.choice("local_stt_model_path"))
+            .unwrap_or_default()
+    }
+
+    /// Shipping's BYO-model picker: a whisper.cpp model file chosen in the file dialog.
+    fn choose_model_file(&mut self, cx: &mut Context<Self>) {
+        let title = crate::i18n::t("Choose a transcription model", cx);
+        let filter = crate::i18n::t("whisper.cpp models", cx);
+        let current = std::path::PathBuf::from(self.model_file_path());
+        cx.spawn(async move |this, cx| {
+            let file = crate::platform::os::dialog(|| {
+                let dialog = crate::platform::os::file_dialog()
+                    .set_title(title)
+                    .add_filter(filter, &["bin", "gguf"]);
+                match current.parent().filter(|folder| folder.is_dir()) {
+                    Some(folder) => dialog.set_directory(folder),
+                    None => dialog,
+                }
+                .pick_file()
+            })
+            .await;
+            if let Some(file) = file {
+                let _ = this.update(cx, |this, cx| {
+                    this.use_model_file(file.path().to_owned(), cx)
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Checks the file and starts whisper.cpp on it before saving it as the BYO-model choice,
+    /// so a file that can't load is never saved.
+    fn use_model_file(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
+        if self.operation.is_some() || self.busy(cx) {
+            self.status =
+                "Wait for the current change to finish, then choose the model again.".into();
+            cx.notify();
+            return;
+        }
+        let Some(snapshot) = self.snapshot.clone() else {
+            return;
+        };
+        let local = self.services.local.clone();
+        let runtime = self.services.runtime.clone();
+        let reply = self.services.runtime.service(move |_| async move {
+            let file = super::local::whisper::inspect(&path)?;
+            local(crate::meeting::config::LocalRequest {
+                model: "local-file".into(),
+                file: Some(file.path.clone()),
+                batch: true,
+            })
+            .await?;
+            let statements = snapshot.local_file_statements(&file.path.to_string_lossy());
+            runtime
+                .submit(move |services| async move {
+                    services
+                        .executor
+                        .execute_transaction(statements)
+                        .await
+                        .map_err(failure)?;
+                    Ok(())
+                })?
+                .receive()
+                .await
+        });
+        self.operation = Some(Operation::Saving);
+        cx.spawn(async move |this, cx| {
+            let result = match reply {
+                Ok(reply) => reply.receive().await,
+                Err(error) => Err(error),
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.operation = None;
+                match result {
+                    Ok(()) => {
+                        this.draft = None;
+                        this.dirty_choice = false;
+                        this.status = "Model file saved. Meetings are transcribed on this device after recording.".into();
+                        this.reload(ReloadRestore::PreserveDirtyCard, cx);
+                    }
+                    Err(error) => {
+                        this.status = format!(
+                            "{}: {error}",
+                            crate::i18n::t("Could not use the selected model", cx)
+                        );
+                        this.drain_pending_work(cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
         cx.notify();
     }
 
@@ -1591,6 +1716,7 @@ impl ProviderView {
                         {
                             Some(SharedString::from(crate::i18n::t("Upgrade to use", cx)))
                         } else if is_local_stt_provider(self.kind, provider)
+                            && entry.id != "local-file"
                             && !self.is_local_model_installed(&entry.id)
                         {
                             Some(SharedString::from("Download in Manage local models"))
@@ -3507,6 +3633,7 @@ impl ProviderView {
                             let unavailable = self.provider_unavailable_reason(self.kind, info);
                             let needs_download = unavailable.is_none()
                                 && is_local_stt_provider(self.kind, info.id)
+                                && info.id != "local_file"
                                 && !provider_catalog::stt_models(info.id)
                                     .iter()
                                     .any(|model| self.is_local_model_installed(model));
@@ -3994,9 +4121,16 @@ impl ProviderView {
             .iter()
             .find(|(id, ..)| id == &current)
             .map(|(id, label, _)| (id.clone(), label.clone()));
-        let display = selected
-            .as_ref()
-            .map(|(_, label)| label.clone())
+        let own_file =
+            (self.kind == ProviderKind::Stt && provider == "local_file" && current == "local-file")
+                .then(|| {
+                    std::path::Path::new(&self.model_file_path())
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                })
+                .flatten();
+        let display = own_file
+            .or_else(|| selected.as_ref().map(|(_, label)| label.clone()))
             .or_else(|| {
                 (!current.trim().is_empty()).then(|| match self.kind {
                     ProviderKind::Stt => provider_catalog::stt_model_label(&current).to_owned(),
@@ -4044,6 +4178,14 @@ impl ProviderView {
                             view.on_click(cx.listener(move |this, _, _, cx| {
                                 let provider = this.provider();
                                 this.model_menu = false;
+                                if this.kind == ProviderKind::Stt
+                                    && provider == "local_file"
+                                    && click_model == "local-file"
+                                {
+                                    this.choose_model_file(cx);
+                                    cx.notify();
+                                    return;
+                                }
                                 this.manual_model = false;
                                 this.saved_from_catalog.insert((this.kind, provider), true);
                                 this.model.update(cx, |input, cx| {
@@ -4373,7 +4515,7 @@ impl Render for ProviderView {
                     )
                     .when(
                         self.kind == ProviderKind::Stt
-                            && matches!(provider.as_str(), "soniqo" | "apple_speech"),
+                            && matches!(provider.as_str(), "soniqo" | "apple_speech" | "local_file"),
                         |view| {
                             view.child(controls::description(
                                 "Download or remove on-device transcription models in Manage local models.",
@@ -4632,6 +4774,91 @@ mod tests {
         fn shutdown(self) {
             futures::executor::block_on(self.runtime.shutdown()).unwrap();
         }
+    }
+
+    #[gpui::test]
+    fn whisper_saves_a_downloaded_model_or_a_file_whisper_cpp_loaded(cx: &mut TestAppContext) {
+        let mut fixture = fixture(cx);
+        let started = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = started.clone();
+        fixture.services.local = Arc::new(move |request| {
+            let file = request.file.clone().unwrap();
+            seen.lock().unwrap().push(file.clone());
+            Box::pin(async move {
+                if file.ends_with("broken.bin") {
+                    Err(failure(
+                        "Could not load the whisper.cpp model: invalid model data",
+                    ))
+                } else {
+                    Ok("http://127.0.0.1:1/v1".into())
+                }
+            })
+        });
+        let services = fixture.services.clone();
+        fixture.view = cx.new(|cx| ProviderView::new(services, cx));
+        fixture.settle(cx);
+
+        if crate::product::local::whisper::unavailable().is_none() {
+            fixture.set_on_device(
+                crate::meeting::config::OnDeviceStatus {
+                    soniqo_available: true,
+                    apple_speech_available: true,
+                    installed_stt_models: ["whisper-small".to_owned()].into_iter().collect(),
+                    apple_foundation_unavailable: None,
+                },
+                cx,
+            );
+            fixture.pick("local_file", cx);
+            assert_eq!(
+                fixture.setting("current_stt_provider").as_deref(),
+                Some("local_file")
+            );
+            assert_eq!(
+                fixture.setting("current_stt_model").as_deref(),
+                Some("whisper-small")
+            );
+        }
+
+        let directory = tempfile::tempdir().unwrap();
+        let broken = directory.path().join("broken.bin");
+        let model = directory.path().join("ggml-small.bin");
+        std::fs::write(&broken, b"ggml").unwrap();
+        std::fs::write(&model, b"ggml").unwrap();
+        fixture
+            .view
+            .update(cx, |view, cx| view.use_model_file(broken.clone(), cx));
+        fixture.settle(cx);
+        assert_eq!(fixture.setting("local_stt_model_path"), None);
+        fixture.view.read_with(cx, |view, _| {
+            assert!(
+                view.status.contains("invalid model data"),
+                "{}",
+                view.status
+            );
+        });
+
+        fixture
+            .view
+            .update(cx, |view, cx| view.use_model_file(model.clone(), cx));
+        fixture.settle(cx);
+        let model = std::fs::canonicalize(&model).unwrap();
+        assert_eq!(
+            fixture.setting("current_stt_provider").as_deref(),
+            Some("local_file")
+        );
+        assert_eq!(
+            fixture.setting("current_stt_model").as_deref(),
+            Some("local-file")
+        );
+        assert_eq!(
+            fixture.setting("local_stt_model_path"),
+            Some(model.to_string_lossy().into_owned())
+        );
+        assert_eq!(started.lock().unwrap().last(), Some(&model));
+        fixture.view.read_with(cx, |view, cx| {
+            assert_eq!(view.model.read(cx).buffer.text, "local-file");
+        });
+        fixture.shutdown();
     }
 
     #[gpui::test]
