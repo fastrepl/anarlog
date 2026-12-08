@@ -5,7 +5,10 @@ use owhisper_interface::batch::{Alternatives, Channel, Response as BatchResponse
 use reqwest::multipart::Form;
 
 use crate::adapter::http::{ensure_success, streaming_file_part};
-use crate::adapter::{BatchFuture, BatchSttAdapter, ClientWithMiddleware, append_path_if_missing};
+use crate::adapter::{
+    BatchFuture, BatchSttAdapter, ClientWithMiddleware, MIXED_CAPTURE_CHANNEL,
+    append_path_if_missing,
+};
 use crate::error::Error;
 
 use super::{DEFAULT_MODEL, FishAudioAdapter};
@@ -188,7 +191,7 @@ fn build_batch_response(response: FishAudioResponse) -> BatchResponse {
                 start: segment.start,
                 end: segment.end,
                 confidence: 1.0,
-                channel: 0,
+                channel: MIXED_CAPTURE_CHANNEL,
                 speaker: speaker_at(segment.start),
                 punctuated_word: Some(text.to_string()),
             })
@@ -294,6 +297,12 @@ mod tests {
 
         let alternative = &response.results.channels[0].alternatives[0];
         assert_eq!(alternative.transcript, "Hello there. Hi, Fish.");
+        assert!(
+            alternative
+                .words
+                .iter()
+                .all(|word| word.channel == MIXED_CAPTURE_CHANNEL)
+        );
         let words: Vec<_> = alternative
             .words
             .iter()
