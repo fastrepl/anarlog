@@ -1077,6 +1077,21 @@ mod tests {
             cx.run_until_parked();
             assert_eq!(pane.read_with(cx, |pane, _| pane.active.id), hub);
             assert!(!navigation::in_sidebar(navigation::page(link)));
+            // Your info sits above the account links and grows once its profile read lands.
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while !pane.read_with(cx, |pane, cx| {
+                pane.profile
+                    .as_ref()
+                    .is_none_or(|(_, card)| card.read(cx).loaded_for_test())
+            }) {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "timed out waiting for Your info"
+                );
+                cx.run_until_parked();
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            cx.update(|window, cx| window.draw(cx).clear(cx));
 
             let button = cx
                 .debug_bounds(selector)
