@@ -104,6 +104,7 @@ fn error_code_text(message: &str) -> &'static str {
         return match status {
             401 | 403 => "provider_auth",
             402 => "provider_account",
+            404 => "model_not_found",
             408 => "timeout",
             429 => "rate_limited",
             500..=599 => "provider_unavailable",
@@ -147,13 +148,16 @@ const MARKERS: &[(&str, &[&str])] = &[
     ),
     ("empty_output", &["returned no content"]),
     (
+        "output_truncated",
+        &["output limit", "stopped before completing"],
+    ),
+    (
         "bad_response",
         &[
             "malformed",
             "invalid utf-8",
             "unexpected tool call",
             "reported a stream error",
-            "output limit",
             "stream limit",
             "incomplete provider tool call",
         ],
@@ -177,6 +181,11 @@ const MARKERS: &[(&str, &[&str])] = &[
     ),
     ("permission_denied", &["permission"]),
     ("recovery_key_unavailable", &["recovery key"]),
+    (
+        "keyring_unavailable",
+        &["credential storage", "keychain", "keyring"],
+    ),
+    ("reauth_required", &["reconnect"]),
     (
         "storage",
         &[
@@ -229,6 +238,19 @@ mod tests {
                 "empty_output",
             ),
             ("Malformed provider event.", "bad_response"),
+            ("Provider returned HTTP 404.", "model_not_found"),
+            (
+                "Provider response exceeded its output limit.",
+                "output_truncated",
+            ),
+            (
+                "Secure credential storage is locked or unavailable. Unlock it and retry",
+                "keyring_unavailable",
+            ),
+            (
+                "Reconnect ChatGPT to resume summaries and chat.",
+                "reauth_required",
+            ),
             ("another recording is already active", "already_recording"),
             (
                 "this recording belongs to another account",
