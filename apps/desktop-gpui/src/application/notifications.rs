@@ -601,7 +601,10 @@ impl ApplicationView {
             signed_in,
             stt: (
                 choice(&snapshot, "current_stt_provider"),
-                choice(&snapshot, "current_stt_model"),
+                crate::product::provider_catalog::stt_model(
+                    choice(&snapshot, "current_stt_provider"),
+                    choice(&snapshot, "current_stt_model"),
+                ),
             ),
             llm: (
                 choice(&snapshot, "current_llm_provider"),

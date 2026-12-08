@@ -5138,8 +5138,13 @@ mod tests {
 
     #[gpui::test]
     fn picking_anarlog_saves_its_hosted_model(cx: &mut TestAppContext) {
-        set_paid(cx);
         let fixture = fixture(cx);
+        // Picked while the hosted model is locked, it was saved with no model, which no start
+        // could use even after the plan began.
+        fixture.pick("anarlog", cx);
+        assert_eq!(fixture.setting("current_stt_model").unwrap(), "cloud");
+        fixture.pick("deepgram", cx);
+        set_paid(cx);
         fixture.pick("anarlog", cx);
         assert_eq!(fixture.setting("current_stt_model").unwrap(), "cloud");
         fixture

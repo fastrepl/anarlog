@@ -196,7 +196,10 @@ impl ProviderServices {
         batch: bool,
     ) -> Result<Connection> {
         let provider = preferences.text(&format!("current_{}_provider", kind.key()));
-        let model = preferences.text(&format!("current_{}_model", kind.key()));
+        let mut model = preferences.text(&format!("current_{}_model", kind.key()));
+        if matches!(kind, ProviderKind::Stt) {
+            model = crate::product::provider_catalog::stt_model(&provider, &model).into();
+        }
         if provider.is_empty() || model.is_empty() {
             return Err(failure("Choose a provider and model in settings."));
         }

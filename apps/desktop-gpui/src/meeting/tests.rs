@@ -7058,10 +7058,13 @@ async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
         });
     }
 
-    // 1. Anarlog Pro Cloud STT
+    // 1. Anarlog Pro Cloud STT, including a choice saved without its model
     fixture
         .setting("current_stt_provider", json!("anarlog"))
         .await;
+    fixture.setting("current_stt_model", json!("")).await;
+    let capture = services.capture(fixture.session.clone()).await.unwrap();
+    assert_eq!(capture.params.base_url, format!("{}/stt", server.url));
     fixture.setting("current_stt_model", json!("cloud")).await;
     let capture = services.capture(fixture.session.clone()).await.unwrap();
     assert_eq!(capture.params.base_url, format!("{}/stt", server.url));
