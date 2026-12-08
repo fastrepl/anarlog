@@ -102,16 +102,16 @@ function Clip({ src }: { src: string }) {
   const ytMatch = src.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/)([^&]+)/);
   if (!ytMatch) return null;
   return (
-    <div className="not-prose my-6 aspect-video w-full overflow-hidden rounded-md border border-neutral-200">
+    <div className="not-prose my-6 w-full overflow-hidden rounded-md border border-neutral-200">
       {consent.analytics || loadRequested ? (
         <iframe
           src={`https://www.youtube-nocookie.com/embed/${ytMatch[1]}`}
           title="YouTube video"
-          className="h-full w-full"
+          className="block aspect-video w-full"
           allowFullScreen
         />
       ) : (
-        <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-stone-50 p-6 text-center">
+        <div className="flex aspect-video w-full flex-col items-center justify-center gap-3 bg-stone-50 p-6 text-center">
           <p className="max-w-sm text-sm text-neutral-600">
             This video is hosted on YouTube. Loading it connects to YouTube,
             which receives your IP address and browser details.
