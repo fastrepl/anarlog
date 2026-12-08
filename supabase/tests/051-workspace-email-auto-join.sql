@@ -69,6 +69,13 @@ select results_eq(
 );
 select tests.clear_authentication();
 reset role;
+select tests.authenticate_as('join_owner');
+select results_eq(
+  $$ select enabled, verified from public.get_workspace_email_auto_join((select workspace_id from email_join_state where name = 'main')) $$,
+  $$ values (false, true) $$,
+  'The owner sees that the domain is verified before auto-join is on'
+);
+reset role;
 
 -- A verified domain on Team only powers auto-join: capture, Require SSO and SCIM stay Enterprise-only.
 select tests.create_supabase_user('join_captured', 'captured@auto-join-company.test');

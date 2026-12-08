@@ -931,7 +931,7 @@ impl TeamsView {
     }
 
     fn set_auto_join(&mut self, enabled: bool, cx: &mut Context<Self>) {
-        let Some(panel) = &mut self.panel else {
+        let Some(panel) = self.panel.as_mut().filter(|panel| panel.busy.is_none()) else {
             return;
         };
         panel.auto_join_error = None;
@@ -2155,9 +2155,11 @@ impl TeamsView {
             let setting = panel.auto_join.as_ref().and_then(|value| value.as_ref().ok());
             let domain = setting.and_then(|setting| setting.domain.clone());
             let enabled = setting.is_some_and(|setting| setting.enabled);
-            let verified = setting.is_some_and(|setting| setting.verified);
+            let unverified = domain
+                .clone()
+                .filter(|_| setting.and_then(|setting| setting.verified) == Some(false));
             let detail: Option<SharedString> = match (&domain, &panel.auto_join) {
-                (Some(domain), _) if verified => Some(
+                (Some(domain), _) if unverified.is_none() => Some(
                     i18n::tf(
                         "People with a verified @{domain} email join this team when they sign in. Billing starts when they join and is prorated for the remaining billing period.",
                         &[("domain", domain.as_ref())],
@@ -2188,9 +2190,8 @@ impl TeamsView {
                 _ => None,
             };
             let allowed = setting.is_some()
-                && busy != Some(Busy::AutoJoin)
-                && ((domain.is_some() && verified) || enabled);
-            let unverified = domain.clone().filter(|_| !verified);
+                && busy.is_none()
+                && ((domain.is_some() && unverified.is_none()) || enabled);
             let claim = panel
                 .auto_join_claim
                 .clone()
@@ -2221,7 +2222,9 @@ impl TeamsView {
                     .a11y_disabled_language(!allowed, auto_join_label.locale),
                     colors,
                 ))
-                .when(unverified.is_some(), |view| {
+                // On Enterprise a verified domain also brings new sign-ups into the team, so
+                // Enterprise verifies under Admin, which says so.
+                .when(unverified.is_some() && !caps.sso, |view| {
                     let idle = busy.is_none();
                     view.child(
                         div().flex().child(
