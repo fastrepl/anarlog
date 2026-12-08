@@ -1523,29 +1523,45 @@ fn launch_with_lock_setting(lock: desktop_runtime::Result<bool>) -> (Harness, cr
     })
 }
 
+/// Whether any node names or holds the title of a note in the library.
 #[cfg(debug_assertions)]
-fn shows_a_note(tree: &crate::tree::Tree) -> bool {
+fn shows_a_note(app: &Harness, tree: &crate::tree::Tree) -> bool {
+    let rows = futures::executor::block_on(
+        app.runtime
+            .read_rows(
+                "SELECT title FROM sessions WHERE deleted_at IS NULL AND title <> ''".into(),
+                vec![],
+            )
+            .unwrap()
+            .receive(),
+    )
+    .unwrap();
+    let titles = rows
+        .iter()
+        .filter_map(|row| row["title"].as_str())
+        .collect::<Vec<_>>();
+    assert!(titles.contains(&"Weekly product sync"));
     tree.all().iter().any(|node| {
-        node.label().contains("Weekly product sync")
-            || node
-                .value()
-                .is_some_and(|value| value.contains("Weekly product sync"))
+        titles.iter().any(|title| {
+            node.label().contains(title) || node.value().is_some_and(|value| value.contains(title))
+        })
     })
 }
 
 #[cfg(debug_assertions)]
 #[test]
 fn the_first_frame_lists_the_notes_when_the_lock_is_off() {
-    let (_app, tree) = launch_with_lock_setting(Ok(false));
-    assert!(shows_a_note(&tree), "{}", tree.outline());
+    let (app, tree) = launch_with_lock_setting(Ok(false));
+    assert!(shows_a_note(&app, &tree), "{}", tree.outline());
 }
 
 #[cfg(debug_assertions)]
 #[test]
 fn the_first_frame_shows_the_lock_screen_and_no_notes_when_the_lock_is_on() {
-    let (_app, tree) = launch_with_lock_setting(Ok(true));
+    let (app, tree) = launch_with_lock_setting(Ok(true));
     tree.find(Role::Heading, "Anarlog is Locked");
-    assert!(!shows_a_note(&tree), "{}", tree.outline());
+    assert!(tree.root().try_find(Role::List, "Timeline").is_none());
+    assert!(!shows_a_note(&app, &tree), "{}", tree.outline());
 }
 
 /// Fails closed: a lock setting the launch could not read hides the notes until the watch
@@ -1555,7 +1571,8 @@ fn the_first_frame_shows_the_lock_screen_and_no_notes_when_the_lock_is_on() {
 fn an_unread_lock_setting_keeps_the_first_frame_blank() {
     let (app, tree) =
         launch_with_lock_setting(Err(desktop_runtime::ServiceError::Failed("unread".into())));
-    assert!(!shows_a_note(&tree), "{}", tree.outline());
+    assert!(tree.root().try_find(Role::List, "Timeline").is_none());
+    assert!(!shows_a_note(&app, &tree), "{}", tree.outline());
     app.settle();
-    assert!(shows_a_note(&app.tree()), "{}", app.tree().outline());
+    assert!(shows_a_note(&app, &app.tree()), "{}", app.tree().outline());
 }
