@@ -139,6 +139,9 @@ enum IncidentKind {
     Transcription,
     /// Audio storage or channel/stream incident whose coverage must reach the incident timestamp.
     AudioBoundary,
+    /// Recorded audio that failed to be stored: an `AudioBoundary` that an outage ending the
+    /// recording doesn't waive.
+    AudioStorage,
     /// Total audio-source outage (`audio_capture_unavailable` or all channels unavailable), which
     /// remains unresolved until capture resumes AND audio through the outage is repaired. One that
     /// never resumes ends the recording where the audio stopped.
@@ -156,6 +159,9 @@ enum RepairProgress {
         require_boundary_coverage: bool,
         /// When an audio outage that hasn't recovered began, in capture milliseconds.
         source_outage_since: Option<u64>,
+        /// How far repair must reach for audio storage failures, even once an outage ends the
+        /// recording.
+        storage_through_ms: u64,
         unfinalized_parts_remain: bool,
     },
 }
@@ -174,6 +180,7 @@ impl RepairProgress {
                 repaired_since_incident: false,
                 require_boundary_coverage: false,
                 source_outage_since: None,
+                storage_through_ms: 0,
                 unfinalized_parts_remain: false,
             };
         }
@@ -182,7 +189,7 @@ impl RepairProgress {
     fn record_incident(&mut self, elapsed_ms: u64, kind: IncidentKind) {
         let require_boundary = matches!(
             kind,
-            IncidentKind::AudioBoundary | IncidentKind::SourceOutage
+            IncidentKind::AudioBoundary | IncidentKind::AudioStorage | IncidentKind::SourceOutage
         );
         let source_outage = kind == IncidentKind::SourceOutage;
         match self {
@@ -194,6 +201,11 @@ impl RepairProgress {
                     repaired_since_incident: false,
                     require_boundary_coverage: require_boundary,
                     source_outage_since: source_outage.then_some(elapsed_ms),
+                    storage_through_ms: if kind == IncidentKind::AudioStorage {
+                        elapsed_ms
+                    } else {
+                        0
+                    },
                     unfinalized_parts_remain: false,
                 };
             }
@@ -203,12 +215,16 @@ impl RepairProgress {
                 repaired_since_incident,
                 require_boundary_coverage,
                 source_outage_since,
+                storage_through_ms,
                 ..
             } => {
                 *through_ms = (*through_ms).max(elapsed_ms);
                 *incident_observed = true;
                 *repaired_since_incident = false;
                 *require_boundary_coverage |= require_boundary;
+                if kind == IncidentKind::AudioStorage && source_outage_since.is_none() {
+                    *storage_through_ms = (*storage_through_ms).max(elapsed_ms);
+                }
                 if source_outage {
                     source_outage_since.get_or_insert(elapsed_ms);
                 }
@@ -227,14 +243,17 @@ impl RepairProgress {
     }
 
     /// After a finalizing pass repaired every recorded chunk, an audio outage that never recovered
-    /// leaves nothing to recover: the capture millisecond it began.
+    /// leaves nothing to recover unless audio also failed to be stored before it: the capture
+    /// millisecond it began.
     fn stopped_at(&self) -> Option<u64> {
         match self {
             Self::Pending {
-                source_outage_since,
+                source_outage_since: Some(since),
+                storage_through_ms,
+                recovered_through_ms,
                 unfinalized_parts_remain: false,
                 ..
-            } => *source_outage_since,
+            } if recovered_through_ms >= storage_through_ms => Some(*since),
             _ => None,
         }
     }
@@ -249,6 +268,7 @@ impl RepairProgress {
                     repaired_since_incident: false,
                     require_boundary_coverage: false,
                     source_outage_since: None,
+                    storage_through_ms: 0,
                     unfinalized_parts_remain: true,
                 };
             }
@@ -291,6 +311,7 @@ impl RepairProgress {
             require_boundary_coverage,
             source_outage_since,
             unfinalized_parts_remain: parts_remain,
+            ..
         } = self
         else {
             return false;
@@ -914,7 +935,9 @@ impl ListenerRuntime for Adapter {
                 let storage_failed = audio && error.starts_with("audio_storage_");
                 active.audio_interrupted |= audio && !storage_failed;
                 active.error = Some(failure(error));
-                let kind = if audio {
+                let kind = if storage_failed {
+                    IncidentKind::AudioStorage
+                } else if audio {
                     IncidentKind::AudioBoundary
                 } else {
                     IncidentKind::Transcription
@@ -3859,6 +3882,31 @@ mod callback_tests {
 
         server_task.abort();
         runtime.shutdown().await.unwrap();
+    }
+
+    #[test]
+    fn unrecovered_audio_source_outage_still_needs_repair_through_an_earlier_storage_failure() {
+        for (kind, recovered_through_ms, stopped_at) in [
+            (IncidentKind::AudioStorage, 10_000, None),
+            (IncidentKind::AudioStorage, 20_000, Some(30_000)),
+            (IncidentKind::AudioBoundary, 10_000, Some(30_000)),
+        ] {
+            let mut progress = RepairProgress::Complete;
+            progress.record_incident(20_000, kind);
+            progress.record_incident(30_000, IncidentKind::SourceOutage);
+            assert!(!progress.finish_pass(
+                RepairPass::Finalizing,
+                recovered_through_ms,
+                true,
+                false,
+                false
+            ));
+            assert_eq!(
+                progress.stopped_at(),
+                stopped_at,
+                "{kind:?} {recovered_through_ms}"
+            );
+        }
     }
 
     #[tokio::test]
