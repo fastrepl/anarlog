@@ -810,35 +810,7 @@ impl ApplicationView {
                         self.open_shared(request_id, true, cx)
                     }
                     Ok(desktop_runtime::deeplink::DeepLink::OnboardingComplete) => {
-                        let Some(services) = self.services.clone() else {
-                            return;
-                        };
-                        let Some(session) = services.capture.take_update(u64::MAX).session else {
-                            return;
-                        };
-                        let active = session.clone();
-                        let reply = self.runtime.read(desktop_runtime::CancellationToken::new(), move |services| async move {
-                        let rows = services.executor.execute("SELECT id FROM sessions WHERE id=? AND deleted_at IS NULL AND CASE WHEN json_valid(event_json) THEN json_extract(event_json,'$.tracking_id') END='anarlog-onboarding-demo-v1'".into(), vec![serde_json::json!(session.0)]).await.map_err(|error| ServiceError::Failed(error.to_string().into()))?;
-                        Ok(!rows.is_empty())
-                    });
-                        cx.spawn(async move |this, cx| {
-                            let result: desktop_runtime::Result<()> = async {
-                                if reply?.receive().await? && services.capture.is_active(&active) {
-                                    services
-                                        .capture
-                                        .stop()?
-                                        .await
-                                        .map_err(|_| ServiceError::Closed)??;
-                                }
-                                Ok(())
-                            }
-                            .await;
-                            if let Err(error) = result {
-                                let _ =
-                                    this.update(cx, |this, cx| this.status(&error.to_string(), cx));
-                            }
-                        })
-                        .detach();
+                        self.stop_welcome_demo(cx)
                     }
                     Ok(desktop_runtime::deeplink::DeepLink::Integration(callback)) => {
                         let Some(native) = &self.native else {
@@ -1831,6 +1803,73 @@ impl ApplicationView {
         }
     }
 
+    /// Shipping's welcome note "Join & record": once its recording starts, the prerecorded demo
+    /// meeting opens and its end stops the recording, so the note goes on to its summary.
+    fn join_welcome_demo(&mut self, session: SessionId, cx: &mut Context<Self>) {
+        let runtime = self.runtime.clone();
+        cx.spawn(async move |this, cx| {
+            let result: desktop_runtime::Result<()> = async {
+                if !crate::product::onboarding::demo::is_welcome(&runtime, session).await? {
+                    return Ok(());
+                }
+                let (bound, port) = futures::channel::oneshot::channel();
+                let ended = runtime.service(move |services| {
+                    crate::product::onboarding::demo::wait_for_end(
+                        bound,
+                        services.shutdown_requested,
+                    )
+                })?;
+                let Ok(port) = port.await else {
+                    return ended.receive().await.map(|_| ());
+                };
+                this.update(cx, |_, cx| {
+                    cx.open_url(&crate::product::onboarding::demo::link(port))
+                })
+                .map_err(|_| ServiceError::Closed)?;
+                if ended.receive().await? {
+                    this.update(cx, |this, cx| this.stop_welcome_demo(cx))
+                        .map_err(|_| ServiceError::Closed)?;
+                }
+                Ok(())
+            }
+            .await;
+            if let Err(error) = result {
+                let _ = this.update(cx, |this, cx| this.status(&error.to_string(), cx));
+            }
+        })
+        .detach();
+    }
+
+    /// The demo video ended: stop listening if the welcome note is still the one recording.
+    fn stop_welcome_demo(&mut self, cx: &mut Context<Self>) {
+        let Some(services) = self.services.clone() else {
+            return;
+        };
+        let Some(session) = services.capture.take_update(u64::MAX).session else {
+            return;
+        };
+        let runtime = self.runtime.clone();
+        cx.spawn(async move |this, cx| {
+            let result: desktop_runtime::Result<()> = async {
+                if crate::product::onboarding::demo::is_welcome(&runtime, session.clone()).await?
+                    && services.capture.is_active(&session)
+                {
+                    services
+                        .capture
+                        .stop()?
+                        .await
+                        .map_err(|_| ServiceError::Closed)??;
+                }
+                Ok(())
+            }
+            .await;
+            if let Err(error) = result {
+                let _ = this.update(cx, |this, cx| this.status(&error.to_string(), cx));
+            }
+        })
+        .detach();
+    }
+
     /// Live recording markers and the floating bar follow the live meeting.
     fn live_changed(&mut self, cx: &mut Context<Self>) {
         for (session, active) in self.meeting_host.recording_changes(cx) {
@@ -1867,11 +1906,22 @@ impl ApplicationView {
             MeetingIntent::Open(_) => None,
         };
         if let Some(reply) = reply {
-            cx.spawn(async move |this, cx| {
-                if let Err(error) = host::acknowledged(reply).await {
-                    let _ = this.update(cx, |this, cx| this.status(&error.to_string(), cx));
-                }
-            })
+            let started = match &intent {
+                MeetingIntent::Start { session_id } => Some(session_id.clone()),
+                _ => None,
+            };
+            cx.spawn(
+                async move |this, cx| match host::acknowledged(reply).await {
+                    Ok(()) => {
+                        if let Some(session) = started {
+                            let _ = this.update(cx, |this, cx| this.join_welcome_demo(session, cx));
+                        }
+                    }
+                    Err(error) => {
+                        let _ = this.update(cx, |this, cx| this.status(&error.to_string(), cx));
+                    }
+                },
+            )
             .detach();
             return;
         }
