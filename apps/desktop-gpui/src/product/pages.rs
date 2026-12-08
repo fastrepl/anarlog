@@ -43,7 +43,7 @@ fn setting_row(
 fn locked_setting_row(
     title: i18n::LocalizedText,
     detail: Option<SharedString>,
-    lock: Option<SharedString>,
+    lock: Option<i18n::LocalizedText>,
     fixed: bool,
     control: impl IntoElement,
     colors: &Theme,

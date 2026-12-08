@@ -359,9 +359,13 @@ impl PreferencesView {
     }
 
     /// The note a row shows when `key` is managed.
-    pub(super) fn lock_note(&self, key: &str, cx: &gpui::App) -> Option<SharedString> {
+    pub(super) fn lock_note(
+        &self,
+        key: &str,
+        cx: &gpui::App,
+    ) -> Option<crate::i18n::LocalizedText> {
         self.managed(key)
-            .then(|| crate::i18n::t_shared("Set by your IT administrator", cx))
+            .then(|| crate::i18n::t_resolved("Set by your IT administrator", cx))
     }
 
     /// The page notice shown when any of `keys` is managed.
@@ -1370,7 +1374,7 @@ mod tests {
             assert!(!view.writable("automatic_updates"));
             assert!(view.lock_note("automatic_updates", cx).is_some());
             assert!(view.writable("autostart"));
-            assert_eq!(view.lock_note("autostart", cx), None);
+            assert!(view.lock_note("autostart", cx).is_none());
         });
         drop(view);
         futures::executor::block_on(runtime.shutdown()).unwrap();
