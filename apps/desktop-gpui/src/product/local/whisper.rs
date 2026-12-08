@@ -101,11 +101,13 @@ pub fn inspect(path: &Path) -> Result<ModelFile> {
     })
 }
 
-/// The whisper.cpp server for one model file, started on first use and kept for that file.
+/// A whisper.cpp server per model file, started on first use. Choosing another file keeps the
+/// earlier file's server, so a batch that already resolved its URL can still reach it; an idle
+/// server holds no model.
 #[derive(Default)]
 pub struct Engine {
     #[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
-    server: tokio::sync::Mutex<Option<Server>>,
+    servers: tokio::sync::Mutex<std::collections::HashMap<PathBuf, Server>>,
 }
 
 impl Engine {
@@ -127,14 +129,11 @@ impl Engine {
 
     #[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
     async fn serve(&self, path: PathBuf) -> Result<String> {
-        let mut server = self.server.lock().await;
-        if let Some(running) = server
-            .as_ref()
-            .filter(|running| running.path == path && !running.task.is_finished())
-        {
+        let mut servers = self.servers.lock().await;
+        servers.retain(|_, running| !running.task.is_finished());
+        if let Some(running) = servers.get(&path) {
             return Ok(running.url.clone());
         }
-        server.take();
         let probe = path.to_string_lossy().into_owned();
         tokio::task::spawn_blocking(move || {
             anlg_whisper_local::LoadedWhisper::builder()
@@ -164,19 +163,20 @@ impl Engine {
                 tracing::warn!(%error, "whisper_server_failed");
             }
         });
-        *server = Some(Server {
+        servers.insert(
             path,
-            url: url.clone(),
-            shutdown: Some(shutdown),
-            task,
-        });
+            Server {
+                url: url.clone(),
+                shutdown: Some(shutdown),
+                task,
+            },
+        );
         Ok(url)
     }
 }
 
 #[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
 struct Server {
-    path: PathBuf,
     url: String,
     shutdown: Option<tokio::sync::oneshot::Sender<()>>,
     task: tokio::task::JoinHandle<()>,
