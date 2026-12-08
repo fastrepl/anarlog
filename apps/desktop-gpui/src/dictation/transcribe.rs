@@ -204,15 +204,15 @@ pub(crate) async fn target(services: &ProviderServices, request: &Request) -> Re
         }),
         None => None,
     };
-    // An on-device model that only needs downloading must not send the audio to Pro cloud.
-    if setup == Some(Setup::Model)
-        && is_local(&provider, &model)
-        && languages_supported
+    // Without a provider choice, or for an on-device model that only needs downloading, the
+    // audio must not go to Pro cloud.
+    if let Some(setup @ (Setup::Provider | Setup::Model)) = setup
+        && (setup == Setup::Provider || is_local(&provider, &model) && languages_supported)
         && fallback
             .as_ref()
             .is_some_and(|fallback| matches!(fallback.provider, BatchProvider::Anarlog))
     {
-        return Err(Setup::Model.into());
+        return Err(setup.into());
     }
     choose(
         Selected {

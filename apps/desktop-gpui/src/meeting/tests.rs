@@ -4064,6 +4064,24 @@ async fn transcription_keeps_the_main_language_with_additional_ones() {
 }
 
 #[tokio::test]
+async fn transcribe_now_without_a_provider_choice_does_not_upload_to_pro_cloud() {
+    let fixture = Fixture::new().await;
+    let services = fixture.providers("http://cloud.invalid");
+    let request = crate::dictation::transcribe::Request {
+        preferences: super::config::preferences(&fixture.runtime).await.unwrap(),
+    };
+    let error = crate::dictation::transcribe::target(&services, &request)
+        .await
+        .map(|target| target.provider)
+        .unwrap_err();
+    assert_eq!(
+        super::config::Setup::of(&error),
+        Some(super::config::Setup::Provider)
+    );
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn dictation_keeps_an_undownloaded_on_device_model_off_pro_cloud() {
     use super::config::Setup;
 
