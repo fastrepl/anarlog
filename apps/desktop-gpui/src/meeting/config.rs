@@ -459,21 +459,47 @@ impl ProviderServices {
 
     /// The first installed on-device engine, in the provider list's order, so a recording
     /// whose chosen transcription needs setup still gets transcribed without leaving the device.
+    /// An engine counts only when the model and language it will run are already downloaded.
     async fn ready_on_device(&self, preferences: &Preferences, batch: bool) -> Option<Connection> {
         let installed = (self.on_device)().await.installed_stt_models;
         for provider in crate::product::provider_catalog::STT {
             for model in crate::product::provider_catalog::stt_models(provider.id) {
-                if is_local(provider.id, model)
-                    && installed.contains(*model)
-                    && let Ok(connection) = self
-                        .connect(
-                            preferences,
-                            ProviderKind::Stt,
-                            provider.id.into(),
-                            (*model).into(),
-                            batch,
-                        )
-                        .await
+                // Soniqo's batch path runs its batch model, whose assets are downloaded separately.
+                let model = match model.parse::<anlg_transcribe_soniqo::SoniqoModel>() {
+                    Ok(soniqo) if batch && provider.id == "soniqo" => soniqo.batch_model().as_str(),
+                    _ => *model,
+                };
+                if !is_local(provider.id, model) || !installed.contains(model) {
+                    continue;
+                }
+                // Apple Speech runs the meeting's language, which may differ from the one
+                // Settings downloaded.
+                if provider.id == "apple_speech" {
+                    let Ok(languages) = preferences.languages() else {
+                        continue;
+                    };
+                    let downloaded = tokio::task::spawn_blocking(move || {
+                        anlg_transcribe_speechanalyzer::resolve_session_locale(&languages)
+                            .is_some_and(|locale| {
+                                anlg_transcribe_speechanalyzer::is_model_downloaded(&locale)
+                                    .unwrap_or(false)
+                            })
+                    })
+                    .await
+                    .unwrap_or(false);
+                    if !downloaded {
+                        continue;
+                    }
+                }
+                if let Ok(connection) = self
+                    .connect(
+                        preferences,
+                        ProviderKind::Stt,
+                        provider.id.into(),
+                        model.into(),
+                        batch,
+                    )
+                    .await
                 {
                     return Some(connection);
                 }

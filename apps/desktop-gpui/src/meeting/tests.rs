@@ -287,6 +287,13 @@ async fn start_needing_transcription_setup_uses_a_ready_on_device_engine_or_name
         fallback.params.base_url,
         anlg_transcribe_soniqo::LOCAL_BASE_URL
     );
+    let batch = services
+        .batch(fixture.session.clone(), "/fixture/audio.wav".into())
+        .await;
+    assert_eq!(
+        Setup::of(&batch.expect_err("batch runs Soniqo's batch model, which isn't downloaded")),
+        Some(Setup::Provider)
+    );
 
     fixture
         .setting("current_stt_provider", json!("anarlog"))
