@@ -107,7 +107,7 @@ export const TRANSCRIPTION_PROVIDERS = [
     id: "mistral",
     name: "Mistral",
     baseUrl: "https://api.mistral.ai/v1",
-    model: "voxtral-mini-2602",
+    model: "voxtral-mini-transcribe-3-0",
   },
   {
     id: "revai",
@@ -167,7 +167,7 @@ export const TRANSCRIPTION_PROVIDERS = [
     id: "cohere",
     name: "Cohere",
     baseUrl: "https://api.cohere.com/v2",
-    model: "cohere-transcribe-03-2026",
+    model: "cohere-transcribe-2.0",
   },
   {
     id: "wisprflow",
