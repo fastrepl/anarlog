@@ -9,6 +9,7 @@ use std::{
 use anlg_local_model::LocalModel;
 use anlg_model_downloader::{DownloadStatus, ModelDownloadManager, ModelDownloaderRuntime};
 use desktop_runtime::{CancellationToken, Result, ServiceError};
+use futures::future::BoxFuture;
 use tokio::process::{Child, Command};
 
 use super::failure;
@@ -52,7 +53,11 @@ pub struct ModelService {
     running: tokio::sync::Mutex<[Option<RunningModel>; 2]>,
     whisper: super::whisper::Engine,
     capture_active: Arc<dyn Fn() -> bool + Send + Sync>,
+    meeting_languages: MeetingLanguages,
 }
+
+type MeetingLanguages =
+    Arc<dyn Fn() -> BoxFuture<'static, Result<Vec<anlg_language::Language>>> + Send + Sync>;
 
 struct RunningModel {
     model: LocalModel,
@@ -84,6 +89,7 @@ impl ModelService {
             running: tokio::sync::Mutex::new([None, None]),
             whisper: super::whisper::Engine::default(),
             capture_active: Arc::new(|| false),
+            meeting_languages: Arc::new(|| Box::pin(async { Ok(Vec::new()) })),
         }
     }
 
@@ -93,6 +99,25 @@ impl ModelService {
     ) -> Self {
         self.capture_active = capture_active;
         self
+    }
+
+    pub fn with_meeting_languages(mut self, meeting_languages: MeetingLanguages) -> Self {
+        self.meeting_languages = meeting_languages;
+        self
+    }
+
+    /// Runs `work` against the Apple Speech locale meetings transcribe in.
+    async fn with_apple_speech_locale<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&str) -> anlg_transcribe_speechanalyzer::Result<T> + Send + 'static,
+    ) -> Result<anlg_transcribe_speechanalyzer::Result<T>> {
+        let languages = (self.meeting_languages)().await?;
+        tokio::task::spawn_blocking(move || {
+            let preferred = anlg_transcribe_speechanalyzer::preferred_locales()?;
+            work(&apple_speech_locale(&preferred, &languages)?)
+        })
+        .await
+        .map_err(failure)
     }
 
     pub fn is_in_process_busy(&self, model: &LocalModel) -> bool {
@@ -203,13 +228,9 @@ impl ModelService {
                 state.status == "ready"
             }
             LocalModel::AppleSpeech(_) if model.is_available_on_current_platform() => {
-                match tokio::task::spawn_blocking(|| {
-                    anlg_transcribe_speechanalyzer::settings_locale().and_then(|locale| {
-                        anlg_transcribe_speechanalyzer::model_download_state(&locale)
-                    })
-                })
-                .await
-                .map_err(failure)?
+                match self
+                    .with_apple_speech_locale(anlg_transcribe_speechanalyzer::model_download_state)
+                    .await?
                 {
                     Ok(state) => {
                         native_progress =
@@ -264,14 +285,10 @@ impl ModelService {
             .await
             .map_err(failure)?
             .map_err(failure),
-            LocalModel::AppleSpeech(_) => tokio::task::spawn_blocking(|| {
-                anlg_transcribe_speechanalyzer::settings_locale().and_then(|locale| {
-                    anlg_transcribe_speechanalyzer::start_model_download(&locale)
-                })
-            })
-            .await
-            .map_err(failure)?
-            .map_err(failure),
+            LocalModel::AppleSpeech(_) => self
+                .with_apple_speech_locale(anlg_transcribe_speechanalyzer::start_model_download)
+                .await?
+                .map_err(failure),
             _ => self.downloader.download(&model).await.map_err(failure),
         }
     }
@@ -289,13 +306,10 @@ impl ModelService {
                     .map_err(failure)?
                     .map_err(failure)
             }
-            LocalModel::AppleSpeech(_) => tokio::task::spawn_blocking(|| {
-                anlg_transcribe_speechanalyzer::settings_locale()
-                    .and_then(|locale| anlg_transcribe_speechanalyzer::release_locale(&locale))
-            })
-            .await
-            .map_err(failure)?
-            .map_err(failure),
+            LocalModel::AppleSpeech(_) => self
+                .with_apple_speech_locale(anlg_transcribe_speechanalyzer::release_locale)
+                .await?
+                .map_err(failure),
             _ => self
                 .downloader
                 .cancel_download(&model)
@@ -502,6 +516,17 @@ impl ModelService {
     pub async fn stop_kind(&self, model: &LocalModel) -> Result<()> {
         stop_running(&mut self.running.lock().await[model_slot(model)]).await
     }
+}
+
+/// Live and batch transcription run in `resolve_session_locale(meeting languages)`, so
+/// readiness, download and release must check that locale, not the primary System Settings
+/// language, or a German Mac recording English checks the German asset.
+pub(crate) fn apple_speech_locale(
+    preferred: &[String],
+    meeting_languages: &[anlg_language::Language],
+) -> anlg_transcribe_speechanalyzer::Result<String> {
+    anlg_transcribe_speechanalyzer::session_locale(preferred, meeting_languages)
+        .ok_or(anlg_transcribe_speechanalyzer::Error::NoSupportedSystemLanguage)
 }
 
 fn model_slot(model: &LocalModel) -> usize {

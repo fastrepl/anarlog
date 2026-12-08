@@ -3732,6 +3732,28 @@ async fn transcription_keeps_the_main_language_with_additional_ones() {
     fixture.close().await;
 }
 
+#[tokio::test]
+async fn apple_speech_readiness_targets_the_meeting_language_not_the_primary_locale() {
+    let fixture = Fixture::new().await;
+    fixture.setting("ai_language", json!("en")).await;
+    let preferences = super::config::preferences(&fixture.runtime).await.unwrap();
+    let german_primary = ["de-DE".to_owned(), "en-US".to_owned()];
+    assert_eq!(
+        crate::product::local::models::apple_speech_locale(
+            &german_primary,
+            &preferences.languages().unwrap(),
+        )
+        .unwrap(),
+        "en-US"
+    );
+    let korean: anlg_language::Language = "ko".parse().unwrap();
+    assert!(matches!(
+        crate::product::local::models::apple_speech_locale(&german_primary, &[korean]),
+        Err(anlg_transcribe_speechanalyzer::Error::NoSupportedSystemLanguage)
+    ));
+    fixture.close().await;
+}
+
 /// A tenth of a second of silence; recovery chunks keep their `.mp3` name, decoders probe content.
 fn silent_chunk(path: &std::path::Path) {
     let spec = hound::WavSpec {
