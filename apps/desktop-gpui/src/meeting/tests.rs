@@ -288,19 +288,17 @@ async fn start_needing_transcription_setup_uses_on_device_or_records_audio_only(
         Some(Setup::Provider)
     );
     // "Transcribe now" before setup names the same fix where no on-device engine stands in.
-    if !cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        let mut signed_out = services.clone();
-        signed_out.cloud =
-            Arc::new(|| Box::pin(async { Err(ServiceError::Failed(SIGN_IN_FOR_AI.into())) }));
-        let request = crate::dictation::transcribe::Request {
-            preferences: super::config::preferences(&fixture.runtime).await.unwrap(),
-        };
-        let error = crate::dictation::transcribe::target(&signed_out, &request)
-            .await
-            .err()
-            .unwrap();
-        assert_eq!(Setup::of(&error), Some(Setup::Provider));
-    }
+    let mut signed_out = services.clone();
+    signed_out.cloud =
+        Arc::new(|| Box::pin(async { Err(ServiceError::Failed(SIGN_IN_FOR_AI.into())) }));
+    let request = crate::dictation::transcribe::Request {
+        preferences: super::config::preferences(&fixture.runtime).await.unwrap(),
+    };
+    let error = crate::dictation::transcribe::target(&signed_out, &request)
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(Setup::of(&error), Some(Setup::Provider));
     fixture.setting("audio_retention", json!("none")).await;
     assert_eq!(
         Setup::of(
