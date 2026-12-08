@@ -8,6 +8,26 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "ko",
         &[
+            (
+                "Transcription isn't set up. Choose a provider in Settings.",
+                "전사가 설정되지 않았습니다. 설정에서 제공업체를 선택하세요.",
+            ),
+            (
+                "Anarlog transcription needs you to sign in. Sign in, or choose another provider in Settings.",
+                "Anarlog 전사를 사용하려면 로그인해야 합니다. 로그인하거나 설정에서 다른 제공업체를 선택하세요.",
+            ),
+            (
+                "Anarlog transcription needs an active plan or trial. Choose on-device transcription or your own API key in Settings.",
+                "Anarlog 전사를 사용하려면 활성 플랜이나 체험판이 필요합니다. 설정에서 온디바이스 전사나 본인의 API 키를 선택하세요.",
+            ),
+            (
+                "Your transcription provider needs an API key. Add it in Settings.",
+                "전사 제공업체에 API 키가 필요합니다. 설정에서 추가하세요.",
+            ),
+            (
+                "Your on-device transcription model isn't downloaded yet. Download it in Settings.",
+                "온디바이스 전사 모델이 아직 다운로드되지 않았습니다. 설정에서 다운로드하세요.",
+            ),
             ("Recording without a transcript", "전사본 없는 녹음"),
             (
                 "Recording saved without a transcript",
@@ -135,6 +155,26 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "ja",
         &[
+            (
+                "Transcription isn't set up. Choose a provider in Settings.",
+                "文字起こしが設定されていません。「設定」でプロバイダーを選んでください。",
+            ),
+            (
+                "Anarlog transcription needs you to sign in. Sign in, or choose another provider in Settings.",
+                "Anarlogの文字起こしにはサインインが必要です。サインインするか、「設定」で別のプロバイダーを選んでください。",
+            ),
+            (
+                "Anarlog transcription needs an active plan or trial. Choose on-device transcription or your own API key in Settings.",
+                "Anarlogの文字起こしには有効なプランまたはトライアルが必要です。「設定」でオンデバイスの文字起こしか、ご自身のAPIキーを選んでください。",
+            ),
+            (
+                "Your transcription provider needs an API key. Add it in Settings.",
+                "文字起こしプロバイダーにAPIキーが必要です。「設定」で追加してください。",
+            ),
+            (
+                "Your on-device transcription model isn't downloaded yet. Download it in Settings.",
+                "オンデバイスの文字起こしモデルがまだダウンロードされていません。「設定」でダウンロードしてください。",
+            ),
             ("Recording without a transcript", "文字起こしのない録音"),
             (
                 "Recording saved without a transcript",
@@ -265,6 +305,26 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "es",
         &[
+            (
+                "Transcription isn't set up. Choose a provider in Settings.",
+                "La transcripción no está configurada. Elige un proveedor en Ajustes.",
+            ),
+            (
+                "Anarlog transcription needs you to sign in. Sign in, or choose another provider in Settings.",
+                "La transcripción de Anarlog requiere que inicies sesión. Inicia sesión o elige otro proveedor en Ajustes.",
+            ),
+            (
+                "Anarlog transcription needs an active plan or trial. Choose on-device transcription or your own API key in Settings.",
+                "La transcripción de Anarlog requiere un plan activo o una prueba. Elige la transcripción en el dispositivo o tu propia clave de API en Ajustes.",
+            ),
+            (
+                "Your transcription provider needs an API key. Add it in Settings.",
+                "Tu proveedor de transcripción necesita una clave de API. Agrégala en Ajustes.",
+            ),
+            (
+                "Your on-device transcription model isn't downloaded yet. Download it in Settings.",
+                "Tu modelo de transcripción en el dispositivo aún no se ha descargado. Descárgalo en Ajustes.",
+            ),
             (
                 "Recording without a transcript",
                 "Grabación sin transcripción",
@@ -405,6 +465,26 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
         "fr",
         &[
             (
+                "Transcription isn't set up. Choose a provider in Settings.",
+                "La transcription n'est pas configurée. Choisissez un fournisseur dans les Réglages.",
+            ),
+            (
+                "Anarlog transcription needs you to sign in. Sign in, or choose another provider in Settings.",
+                "La transcription Anarlog nécessite que vous vous connectiez. Connectez-vous ou choisissez un autre fournisseur dans les Réglages.",
+            ),
+            (
+                "Anarlog transcription needs an active plan or trial. Choose on-device transcription or your own API key in Settings.",
+                "La transcription Anarlog nécessite un forfait actif ou un essai. Choisissez la transcription sur l'appareil ou votre propre clé API dans les Réglages.",
+            ),
+            (
+                "Your transcription provider needs an API key. Add it in Settings.",
+                "Votre fournisseur de transcription a besoin d'une clé API. Ajoutez-la dans les Réglages.",
+            ),
+            (
+                "Your on-device transcription model isn't downloaded yet. Download it in Settings.",
+                "Votre modèle de transcription sur l'appareil n'est pas encore téléchargé. Téléchargez-le dans les Réglages.",
+            ),
+            (
                 "Recording without a transcript",
                 "Enregistrement sans transcription",
             ),
@@ -543,6 +623,26 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "de",
         &[
+            (
+                "Transcription isn't set up. Choose a provider in Settings.",
+                "Die Transkription ist nicht eingerichtet. Wählen Sie in den Einstellungen einen Anbieter aus.",
+            ),
+            (
+                "Anarlog transcription needs you to sign in. Sign in, or choose another provider in Settings.",
+                "Für die Anarlog-Transkription müssen Sie sich anmelden. Melden Sie sich an oder wählen Sie in den Einstellungen einen anderen Anbieter aus.",
+            ),
+            (
+                "Anarlog transcription needs an active plan or trial. Choose on-device transcription or your own API key in Settings.",
+                "Die Anarlog-Transkription erfordert einen aktiven Tarif oder eine Testversion. Wählen Sie in den Einstellungen die Transkription auf dem Gerät oder Ihren eigenen API-Schlüssel aus.",
+            ),
+            (
+                "Your transcription provider needs an API key. Add it in Settings.",
+                "Ihr Transkriptionsanbieter benötigt einen API-Schlüssel. Fügen Sie ihn in den Einstellungen hinzu.",
+            ),
+            (
+                "Your on-device transcription model isn't downloaded yet. Download it in Settings.",
+                "Ihr Transkriptionsmodell auf dem Gerät ist noch nicht heruntergeladen. Laden Sie es in den Einstellungen herunter.",
+            ),
             ("Recording without a transcript", "Aufnahme ohne Transkript"),
             (
                 "Recording saved without a transcript",
@@ -676,6 +776,26 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "zh",
         &[
+            (
+                "Transcription isn't set up. Choose a provider in Settings.",
+                "尚未设置转录。请在设置中选择提供商。",
+            ),
+            (
+                "Anarlog transcription needs you to sign in. Sign in, or choose another provider in Settings.",
+                "使用 Anarlog 转录需要登录。请登录，或在设置中选择其他提供商。",
+            ),
+            (
+                "Anarlog transcription needs an active plan or trial. Choose on-device transcription or your own API key in Settings.",
+                "使用 Anarlog 转录需要有效的套餐或试用。请在设置中选择设备端转录或你自己的 API 密钥。",
+            ),
+            (
+                "Your transcription provider needs an API key. Add it in Settings.",
+                "你的转录提供商需要 API 密钥。请在设置中添加。",
+            ),
+            (
+                "Your on-device transcription model isn't downloaded yet. Download it in Settings.",
+                "你的设备端转录模型尚未下载。请在设置中下载。",
+            ),
             ("Recording without a transcript", "无转录的录音"),
             (
                 "Recording saved without a transcript",
@@ -800,6 +920,26 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "pt",
         &[
+            (
+                "Transcription isn't set up. Choose a provider in Settings.",
+                "A transcrição não está configurada. Escolha um provedor em Configurações.",
+            ),
+            (
+                "Anarlog transcription needs you to sign in. Sign in, or choose another provider in Settings.",
+                "A transcrição do Anarlog exige que você entre na sua conta. Entre ou escolha outro provedor em Configurações.",
+            ),
+            (
+                "Anarlog transcription needs an active plan or trial. Choose on-device transcription or your own API key in Settings.",
+                "A transcrição do Anarlog exige um plano ativo ou um período de teste. Escolha a transcrição no dispositivo ou sua própria chave de API em Configurações.",
+            ),
+            (
+                "Your transcription provider needs an API key. Add it in Settings.",
+                "Seu provedor de transcrição precisa de uma chave de API. Adicione-a em Configurações.",
+            ),
+            (
+                "Your on-device transcription model isn't downloaded yet. Download it in Settings.",
+                "Seu modelo de transcrição no dispositivo ainda não foi baixado. Baixe-o em Configurações.",
+            ),
             ("Recording without a transcript", "Gravação sem transcrição"),
             (
                 "Recording saved without a transcript",
@@ -936,6 +1076,26 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "it",
         &[
+            (
+                "Transcription isn't set up. Choose a provider in Settings.",
+                "La trascrizione non è configurata. Scegli un provider nelle Impostazioni.",
+            ),
+            (
+                "Anarlog transcription needs you to sign in. Sign in, or choose another provider in Settings.",
+                "La trascrizione di Anarlog richiede l'accesso. Accedi o scegli un altro provider nelle Impostazioni.",
+            ),
+            (
+                "Anarlog transcription needs an active plan or trial. Choose on-device transcription or your own API key in Settings.",
+                "La trascrizione di Anarlog richiede un piano attivo o una prova. Scegli la trascrizione sul dispositivo o la tua chiave API nelle Impostazioni.",
+            ),
+            (
+                "Your transcription provider needs an API key. Add it in Settings.",
+                "Il tuo provider di trascrizione richiede una chiave API. Aggiungila nelle Impostazioni.",
+            ),
+            (
+                "Your on-device transcription model isn't downloaded yet. Download it in Settings.",
+                "Il modello di trascrizione sul dispositivo non è ancora stato scaricato. Scaricalo nelle Impostazioni.",
+            ),
             (
                 "Recording without a transcript",
                 "Registrazione senza trascrizione",
@@ -1075,6 +1235,26 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "ru",
         &[
+            (
+                "Transcription isn't set up. Choose a provider in Settings.",
+                "Расшифровка не настроена. Выберите провайдера в настройках.",
+            ),
+            (
+                "Anarlog transcription needs you to sign in. Sign in, or choose another provider in Settings.",
+                "Для расшифровки Anarlog нужно войти в аккаунт. Войдите или выберите другого провайдера в настройках.",
+            ),
+            (
+                "Anarlog transcription needs an active plan or trial. Choose on-device transcription or your own API key in Settings.",
+                "Для расшифровки Anarlog нужен активный тариф или пробный период. Выберите расшифровку на устройстве или собственный API-ключ в настройках.",
+            ),
+            (
+                "Your transcription provider needs an API key. Add it in Settings.",
+                "Вашему провайдеру расшифровки нужен API-ключ. Добавьте его в настройках.",
+            ),
+            (
+                "Your on-device transcription model isn't downloaded yet. Download it in Settings.",
+                "Модель расшифровки на устройстве ещё не загружена. Загрузите её в настройках.",
+            ),
             ("Recording without a transcript", "Запись без расшифровки"),
             (
                 "Recording saved without a transcript",
@@ -1208,6 +1388,26 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "ar",
         &[
+            (
+                "Transcription isn't set up. Choose a provider in Settings.",
+                "لم يتم إعداد النسخ النصي. اختر مزوّدًا من الإعدادات.",
+            ),
+            (
+                "Anarlog transcription needs you to sign in. Sign in, or choose another provider in Settings.",
+                "يتطلب النسخ النصي من Anarlog تسجيل الدخول. سجّل الدخول، أو اختر مزوّدًا آخر من الإعدادات.",
+            ),
+            (
+                "Anarlog transcription needs an active plan or trial. Choose on-device transcription or your own API key in Settings.",
+                "يتطلب النسخ النصي من Anarlog خطة نشطة أو فترة تجريبية. اختر النسخ النصي على الجهاز أو مفتاح API الخاص بك من الإعدادات.",
+            ),
+            (
+                "Your transcription provider needs an API key. Add it in Settings.",
+                "يحتاج مزوّد النسخ النصي إلى مفتاح API. أضفه من الإعدادات.",
+            ),
+            (
+                "Your on-device transcription model isn't downloaded yet. Download it in Settings.",
+                "لم يتم تنزيل نموذج النسخ النصي على الجهاز بعد. نزّله من الإعدادات.",
+            ),
             ("Recording without a transcript", "تسجيل بدون نص منسوخ"),
             (
                 "Recording saved without a transcript",
@@ -1335,6 +1535,26 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "nl",
         &[
+            (
+                "Transcription isn't set up. Choose a provider in Settings.",
+                "Transcriptie is niet ingesteld. Kies een provider in Instellingen.",
+            ),
+            (
+                "Anarlog transcription needs you to sign in. Sign in, or choose another provider in Settings.",
+                "Voor Anarlog-transcriptie moet je inloggen. Log in of kies een andere provider in Instellingen.",
+            ),
+            (
+                "Anarlog transcription needs an active plan or trial. Choose on-device transcription or your own API key in Settings.",
+                "Voor Anarlog-transcriptie is een actief abonnement of proefperiode nodig. Kies transcriptie op het apparaat of je eigen API-sleutel in Instellingen.",
+            ),
+            (
+                "Your transcription provider needs an API key. Add it in Settings.",
+                "Je transcriptieprovider heeft een API-sleutel nodig. Voeg die toe in Instellingen.",
+            ),
+            (
+                "Your on-device transcription model isn't downloaded yet. Download it in Settings.",
+                "Je transcriptiemodel op het apparaat is nog niet gedownload. Download het in Instellingen.",
+            ),
             ("Recording without a transcript", "Opname zonder transcript"),
             (
                 "Recording saved without a transcript",
@@ -1468,6 +1688,26 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "pl",
         &[
+            (
+                "Transcription isn't set up. Choose a provider in Settings.",
+                "Transkrypcja nie jest skonfigurowana. Wybierz dostawcę w Ustawieniach.",
+            ),
+            (
+                "Anarlog transcription needs you to sign in. Sign in, or choose another provider in Settings.",
+                "Transkrypcja Anarlog wymaga zalogowania. Zaloguj się lub wybierz innego dostawcę w Ustawieniach.",
+            ),
+            (
+                "Anarlog transcription needs an active plan or trial. Choose on-device transcription or your own API key in Settings.",
+                "Transkrypcja Anarlog wymaga aktywnego planu lub okresu próbnego. Wybierz transkrypcję na urządzeniu lub własny klucz API w Ustawieniach.",
+            ),
+            (
+                "Your transcription provider needs an API key. Add it in Settings.",
+                "Twój dostawca transkrypcji wymaga klucza API. Dodaj go w Ustawieniach.",
+            ),
+            (
+                "Your on-device transcription model isn't downloaded yet. Download it in Settings.",
+                "Model transkrypcji na urządzeniu nie został jeszcze pobrany. Pobierz go w Ustawieniach.",
+            ),
             (
                 "Recording without a transcript",
                 "Nagranie bez transkrypcji",
@@ -1605,6 +1845,26 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
         "tr",
         &[
             (
+                "Transcription isn't set up. Choose a provider in Settings.",
+                "Yazıya dökme ayarlanmadı. Ayarlar'dan bir sağlayıcı seçin.",
+            ),
+            (
+                "Anarlog transcription needs you to sign in. Sign in, or choose another provider in Settings.",
+                "Anarlog ile yazıya dökme için oturum açmanız gerekir. Oturum açın veya Ayarlar'dan başka bir sağlayıcı seçin.",
+            ),
+            (
+                "Anarlog transcription needs an active plan or trial. Choose on-device transcription or your own API key in Settings.",
+                "Anarlog ile yazıya dökme için etkin bir plan veya deneme sürümü gerekir. Ayarlar'dan cihaz üzerinde yazıya dökmeyi veya kendi API anahtarınızı seçin.",
+            ),
+            (
+                "Your transcription provider needs an API key. Add it in Settings.",
+                "Yazıya dökme sağlayıcınız bir API anahtarı gerektiriyor. Ayarlar'dan ekleyin.",
+            ),
+            (
+                "Your on-device transcription model isn't downloaded yet. Download it in Settings.",
+                "Cihaz üzerindeki yazıya dökme modeliniz henüz indirilmedi. Ayarlar'dan indirin.",
+            ),
+            (
                 "Recording without a transcript",
                 "Transkripti olmayan kayıt",
             ),
@@ -1740,6 +2000,26 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "vi",
         &[
+            (
+                "Transcription isn't set up. Choose a provider in Settings.",
+                "Chưa thiết lập chép lời. Hãy chọn nhà cung cấp trong Cài đặt.",
+            ),
+            (
+                "Anarlog transcription needs you to sign in. Sign in, or choose another provider in Settings.",
+                "Chép lời của Anarlog yêu cầu bạn đăng nhập. Hãy đăng nhập hoặc chọn nhà cung cấp khác trong Cài đặt.",
+            ),
+            (
+                "Anarlog transcription needs an active plan or trial. Choose on-device transcription or your own API key in Settings.",
+                "Chép lời của Anarlog cần gói đang hoạt động hoặc bản dùng thử. Hãy chọn chép lời trên thiết bị hoặc khóa API của riêng bạn trong Cài đặt.",
+            ),
+            (
+                "Your transcription provider needs an API key. Add it in Settings.",
+                "Nhà cung cấp chép lời của bạn cần khóa API. Hãy thêm khóa trong Cài đặt.",
+            ),
+            (
+                "Your on-device transcription model isn't downloaded yet. Download it in Settings.",
+                "Mô hình chép lời trên thiết bị chưa được tải xuống. Hãy tải xuống trong Cài đặt.",
+            ),
             (
                 "Recording without a transcript",
                 "Bản ghi âm chưa có bản chép lời",
@@ -1880,6 +2160,26 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
         "sv",
         &[
             (
+                "Transcription isn't set up. Choose a provider in Settings.",
+                "Transkription är inte konfigurerad. Välj en leverantör i Inställningar.",
+            ),
+            (
+                "Anarlog transcription needs you to sign in. Sign in, or choose another provider in Settings.",
+                "Anarlogs transkription kräver att du loggar in. Logga in eller välj en annan leverantör i Inställningar.",
+            ),
+            (
+                "Anarlog transcription needs an active plan or trial. Choose on-device transcription or your own API key in Settings.",
+                "Anarlogs transkription kräver en aktiv plan eller provperiod. Välj transkription på enheten eller din egen API-nyckel i Inställningar.",
+            ),
+            (
+                "Your transcription provider needs an API key. Add it in Settings.",
+                "Din transkriptionsleverantör behöver en API-nyckel. Lägg till den i Inställningar.",
+            ),
+            (
+                "Your on-device transcription model isn't downloaded yet. Download it in Settings.",
+                "Din transkriptionsmodell på enheten har inte laddats ned än. Ladda ned den i Inställningar.",
+            ),
+            (
                 "Recording without a transcript",
                 "Inspelning utan transkription",
             ),
@@ -2015,6 +2315,26 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "uk",
         &[
+            (
+                "Transcription isn't set up. Choose a provider in Settings.",
+                "Розшифровку не налаштовано. Виберіть постачальника в налаштуваннях.",
+            ),
+            (
+                "Anarlog transcription needs you to sign in. Sign in, or choose another provider in Settings.",
+                "Для розшифровки Anarlog потрібно увійти. Увійдіть або виберіть іншого постачальника в налаштуваннях.",
+            ),
+            (
+                "Anarlog transcription needs an active plan or trial. Choose on-device transcription or your own API key in Settings.",
+                "Для розшифровки Anarlog потрібен активний план або пробний період. Виберіть розшифровку на пристрої або власний ключ API в налаштуваннях.",
+            ),
+            (
+                "Your transcription provider needs an API key. Add it in Settings.",
+                "Вашому постачальнику розшифровки потрібен ключ API. Додайте його в налаштуваннях.",
+            ),
+            (
+                "Your on-device transcription model isn't downloaded yet. Download it in Settings.",
+                "Модель розшифровки на пристрої ще не завантажено. Завантажте її в налаштуваннях.",
+            ),
             ("Recording without a transcript", "Запис без розшифровки"),
             (
                 "Recording saved without a transcript",
@@ -2142,6 +2462,26 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "id",
         &[
+            (
+                "Transcription isn't set up. Choose a provider in Settings.",
+                "Transkripsi belum disiapkan. Pilih penyedia di Pengaturan.",
+            ),
+            (
+                "Anarlog transcription needs you to sign in. Sign in, or choose another provider in Settings.",
+                "Transkripsi Anarlog mengharuskan Anda masuk. Masuk, atau pilih penyedia lain di Pengaturan.",
+            ),
+            (
+                "Anarlog transcription needs an active plan or trial. Choose on-device transcription or your own API key in Settings.",
+                "Transkripsi Anarlog memerlukan paket aktif atau uji coba. Pilih transkripsi di perangkat atau kunci API Anda sendiri di Pengaturan.",
+            ),
+            (
+                "Your transcription provider needs an API key. Add it in Settings.",
+                "Penyedia transkripsi Anda memerlukan kunci API. Tambahkan di Pengaturan.",
+            ),
+            (
+                "Your on-device transcription model isn't downloaded yet. Download it in Settings.",
+                "Model transkripsi di perangkat Anda belum diunduh. Unduh di Pengaturan.",
+            ),
             ("Recording without a transcript", "Rekaman tanpa transkrip"),
             (
                 "Recording saved without a transcript",
@@ -2273,6 +2613,26 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
         "th",
         &[
             (
+                "Transcription isn't set up. Choose a provider in Settings.",
+                "ยังไม่ได้ตั้งค่าการถอดเสียง เลือกผู้ให้บริการในการตั้งค่า",
+            ),
+            (
+                "Anarlog transcription needs you to sign in. Sign in, or choose another provider in Settings.",
+                "การถอดเสียงของ Anarlog ต้องให้คุณลงชื่อเข้าใช้ ลงชื่อเข้าใช้ หรือเลือกผู้ให้บริการอื่นในการตั้งค่า",
+            ),
+            (
+                "Anarlog transcription needs an active plan or trial. Choose on-device transcription or your own API key in Settings.",
+                "การถอดเสียงของ Anarlog ต้องมีแพ็กเกจที่ใช้งานอยู่หรือช่วงทดลองใช้ เลือกการถอดเสียงบนอุปกรณ์หรือคีย์ API ของคุณเองในการตั้งค่า",
+            ),
+            (
+                "Your transcription provider needs an API key. Add it in Settings.",
+                "ผู้ให้บริการถอดเสียงของคุณต้องใช้คีย์ API เพิ่มคีย์ในการตั้งค่า",
+            ),
+            (
+                "Your on-device transcription model isn't downloaded yet. Download it in Settings.",
+                "ยังไม่ได้ดาวน์โหลดโมเดลถอดเสียงบนอุปกรณ์ ดาวน์โหลดได้ในการตั้งค่า",
+            ),
+            (
                 "Recording without a transcript",
                 "การบันทึกเสียงที่ไม่มีข้อความถอดเสียง",
             ),
@@ -2402,6 +2762,26 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "hi",
         &[
+            (
+                "Transcription isn't set up. Choose a provider in Settings.",
+                "ट्रांसक्रिप्शन सेट अप नहीं है। सेटिंग्स में कोई प्रदाता चुनें।",
+            ),
+            (
+                "Anarlog transcription needs you to sign in. Sign in, or choose another provider in Settings.",
+                "Anarlog ट्रांसक्रिप्शन के लिए आपको साइन इन करना होगा। साइन इन करें, या सेटिंग्स में कोई दूसरा प्रदाता चुनें।",
+            ),
+            (
+                "Anarlog transcription needs an active plan or trial. Choose on-device transcription or your own API key in Settings.",
+                "Anarlog ट्रांसक्रिप्शन के लिए सक्रिय प्लान या ट्रायल चाहिए। सेटिंग्स में डिवाइस पर ट्रांसक्रिप्शन या अपनी API कुंजी चुनें।",
+            ),
+            (
+                "Your transcription provider needs an API key. Add it in Settings.",
+                "आपके ट्रांसक्रिप्शन प्रदाता को API कुंजी चाहिए। इसे सेटिंग्स में जोड़ें।",
+            ),
+            (
+                "Your on-device transcription model isn't downloaded yet. Download it in Settings.",
+                "आपका डिवाइस पर चलने वाला ट्रांसक्रिप्शन मॉडल अभी डाउनलोड नहीं हुआ है। इसे सेटिंग्स में डाउनलोड करें।",
+            ),
             (
                 "Recording without a transcript",
                 "ट्रांसक्रिप्ट के बिना रिकॉर्डिंग",
