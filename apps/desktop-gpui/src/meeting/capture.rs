@@ -2743,7 +2743,7 @@ mod callback_tests {
             recovery: None,
             setup: Some(super::super::config::Setup::Provider),
         };
-        prepare(
+        let prepared = prepare(
             &runtime,
             &session,
             uuid::Uuid::new_v4().to_string().into(),
@@ -2752,10 +2752,15 @@ mod callback_tests {
         )
         .await
         .unwrap();
+        let chunk = audio_dir
+            .join("audio-recovery")
+            .join(format!("{}-0-1000-0.mp3", prepared.started));
+        std::fs::create_dir_all(chunk.parent().unwrap()).unwrap();
+        std::fs::write(&chunk, b"chunk").unwrap();
 
         let resolver: RecoveryResolver =
             Arc::new(|_, _| Box::pin(async { Err(failure("transcription isn't set up")) }));
-        super::super::recovery::recover_startup(
+        let reports = super::super::recovery::recover_startup(
             &runtime,
             storage.vault_base().unwrap(),
             Activities::default(),
@@ -2763,12 +2768,16 @@ mod callback_tests {
         )
         .await
         .unwrap();
+        assert!(reports.iter().all(|report| report.result.is_ok()));
+        assert!(!chunk.exists());
+        assert_eq!(count_prepared_rows(&runtime, session.0.as_ref()).await.0, 0);
 
         let query_id = session.0.to_string();
-        let status: String = runtime
+        let (status, untranscribed): (String, i64) = runtime
             .submit(move |services| async move {
-                sqlx::query_scalar(
-                    "SELECT json_extract(metadata_json, '$.transcript_status')
+                sqlx::query_as(
+                    "SELECT json_extract(metadata_json, '$.transcript_status'),
+                            json_extract(metadata_json, '$.untranscribed_audio')
                      FROM session_attachments
                      WHERE session_id = ? AND source_type = 'session_audio' AND deleted_at IS NULL",
                 )
@@ -2781,7 +2790,102 @@ mod callback_tests {
             .receive()
             .await
             .unwrap();
-        assert_eq!(status, "processing");
+        assert_eq!((status.as_str(), untranscribed), ("processing", 1));
+        let expired = super::super::retention::cleanup(
+            &runtime,
+            storage.vault_base().unwrap(),
+            Activities::default(),
+            Retention::Days(1),
+            i64::MAX,
+        )
+        .await
+        .unwrap();
+        assert!(expired.is_empty());
+        assert!(audio_dir.join("audio.wav").exists());
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn discarding_an_interrupted_audio_only_capture_keeps_its_archive_flagged() {
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: dir.path().join("audio-only-discard.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let session = runtime
+            .create_note("Audio only, discarded".into())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+            .summary
+            .id;
+        let storage: Arc<dyn StorageRuntime> = Arc::new(DirStorage(dir.path().to_path_buf()));
+        let vault = storage.vault_base().unwrap();
+        let audio_dir = session_directory(&vault, &session).unwrap();
+        std::fs::create_dir_all(&audio_dir).unwrap();
+        std::fs::write(audio_dir.join("audio.wav"), b"RIFF-audio-only-recording").unwrap();
+        let config = CaptureConfig {
+            params: SessionParams {
+                session_id: session.0.to_string(),
+                retain_audio: Some(true),
+                languages: Vec::new(),
+                onboarding: false,
+                transcription_mode: TranscriptionMode::Batch,
+                model: String::new(),
+                base_url: String::new(),
+                api_key: String::new(),
+                keywords: Vec::new(),
+                mic_device: None,
+                participant_human_ids: Vec::new(),
+                self_human_id: None,
+                speaker_assignments: Vec::new(),
+                capture_started_at_ms: None,
+                preserve_existing_archive: false,
+            },
+            provider: String::new(),
+            retention: Retention::Forever,
+            memo: String::new(),
+            recovery: None,
+            setup: Some(super::super::config::Setup::Provider),
+        };
+        let transcript: Arc<str> = uuid::Uuid::new_v4().to_string().into();
+        prepare(&runtime, &session, transcript.clone(), &config, 0)
+            .await
+            .unwrap();
+
+        super::super::recovery::discard(
+            &runtime,
+            &vault,
+            session.clone(),
+            transcript,
+            true,
+            Activities::default(),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(count_prepared_rows(&runtime, session.0.as_ref()).await.0, 0);
+        let query_id = session.0.to_string();
+        let flagged: i64 = runtime
+            .submit(move |services| async move {
+                sqlx::query_scalar(
+                    "SELECT json_extract(metadata_json, '$.untranscribed_audio')
+                     FROM session_attachments
+                     WHERE session_id = ? AND source_type = 'session_audio' AND deleted_at IS NULL",
+                )
+                .bind(&query_id)
+                .fetch_one(services.db.pool())
+                .await
+                .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert_eq!(flagged, 1);
+        assert!(audio_dir.join("audio.wav").exists());
         runtime.shutdown().await.unwrap();
     }
 

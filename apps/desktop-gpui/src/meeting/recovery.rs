@@ -865,6 +865,9 @@ async fn recover_marker_row(
         let recovery = Recovery::default();
         let earliest_ms = earliest.max(0) as u64;
         let mut failed_chunks = HashSet::new();
+        // Audio recorded without transcription needs no provider: its chunks go once the archive
+        // holding them is cataloged.
+        let mut audio_only_chunks = Vec::new();
         let mut deferred_error: Option<ServiceError> = None;
         let mut cursor: Option<(u64, u64)> = None;
         loop {
@@ -884,6 +887,11 @@ async fn recover_marker_row(
                 match resolve_chunk_target(&chunk, &primary, &inherited) {
                     Some(target) if deleted_targets.contains(&target.transcript) => {
                         release(&directory, chunk.id).await?;
+                    }
+                    Some(target)
+                        if audio_only && retained && target.transcript == primary.transcript =>
+                    {
+                        audio_only_chunks.push(chunk.id);
                     }
                     Some(target) if target.transcript == primary.transcript => {
                         if !prepared.contains(&target.transcript) {
@@ -1030,47 +1038,31 @@ async fn recover_marker_row(
                     .iter()
                     .any(|target| target.retained && !deleted_targets.contains(&target.transcript));
             if settles_retained_archive {
-                let audio_dir = directory.clone();
-                let vault_for_audio = vault.to_path_buf();
-                let session_for_audio = session.clone();
-                let validated_audio = match tokio::task::spawn_blocking(move || {
-                    let Some(raw_path) = anlg_fs_sync_core::audio::path(&audio_dir) else {
-                        return Ok(None);
-                    };
-                    super::retention::validate_session_audio_path(
-                        &vault_for_audio,
-                        &session_for_audio,
-                        &raw_path,
-                    )
-                    .map(Some)
-                })
-                .await
-                .map_err(failure)?
-                {
-                    Ok(validated) => validated,
-                    Err(validation_error) => {
-                        tracing::warn!(
-                            session_id = %session.0,
-                            %validation_error,
-                            "ignoring invalid or symlinked recovered audio path"
-                        );
-                        None
-                    }
-                };
-                if let Some(validated_path) = validated_audio
-                    && let Err(catalog_error) = super::upload::catalog_session_audio_file(
-                        runtime,
-                        validated_path,
-                        session.clone(),
-                        audio_only,
-                    )
-                    .await
-                {
+                let cataloged =
+                    catalog_retained_archive(runtime, vault, &session, &directory, audio_only)
+                        .await;
+                if let Err(catalog_error) = &cataloged {
                     tracing::warn!(
                         session_id = %session.0,
                         %catalog_error,
                         "failed to catalog recovered audio"
                     );
+                }
+                if audio_only {
+                    // Until its archive is cataloged, the chunks are this audio's only copy.
+                    match cataloged {
+                        Ok(true) => {
+                            for chunk in std::mem::take(&mut audio_only_chunks) {
+                                release(&directory, chunk).await?;
+                            }
+                        }
+                        Ok(false) if audio_only_chunks.is_empty() => {}
+                        _ => {
+                            return Err(failure(
+                                "Audio from the interrupted recording is kept until it can be saved.",
+                            ));
+                        }
+                    }
                 }
                 // Settle any existing `processing` primary audio catalog row even when the local
                 // recording is absent or ignored, so completed transcript recovery never leaves a
@@ -1138,6 +1130,57 @@ async fn recover_marker_row(
         retained,
         result,
     }))
+}
+
+/// Catalogs a session's retained archive, flagged when it holds audio recorded without
+/// transcription. False when there is no valid archive.
+async fn catalog_retained_archive(
+    runtime: &RuntimeHandle,
+    vault: &Path,
+    session: &SessionId,
+    directory: &Path,
+    untranscribed: bool,
+) -> Result<bool> {
+    let (audio_dir, vault_for_audio, session_for_audio) = (
+        directory.to_path_buf(),
+        vault.to_path_buf(),
+        session.clone(),
+    );
+    let validated_audio = match tokio::task::spawn_blocking(move || {
+        let Some(raw_path) = anlg_fs_sync_core::audio::path(&audio_dir) else {
+            return Ok(None);
+        };
+        super::retention::validate_session_audio_path(
+            &vault_for_audio,
+            &session_for_audio,
+            &raw_path,
+        )
+        .map(Some)
+    })
+    .await
+    .map_err(failure)?
+    {
+        Ok(validated) => validated,
+        Err(validation_error) => {
+            tracing::warn!(
+                session_id = %session.0,
+                %validation_error,
+                "ignoring invalid or symlinked recovered audio path"
+            );
+            None
+        }
+    };
+    let Some(validated_path) = validated_audio else {
+        return Ok(false);
+    };
+    super::upload::catalog_session_audio_file(
+        runtime,
+        validated_path,
+        session.clone(),
+        untranscribed,
+    )
+    .await?;
+    Ok(true)
 }
 
 /// Cleans up an orphaned recovery marker whose note or transcript was deleted/replaced.
@@ -1656,6 +1699,11 @@ pub async fn discard(
                 .await;
             }
             let keep_archive = retained || marker.preserve_existing_archive;
+            // A kept archive of audio recorded without transcription stays flagged, so
+            // retention never expires it.
+            if marker.audio_only && keep_archive {
+                catalog_retained_archive(runtime, vault, &session, &directory, true).await?;
+            }
             discard_all_session_recovery_files(runtime, &session, directory, keep_archive).await?;
             // Only a discarded retained attempt may mark a `processing` primary attachment
             // `discarded`; `preserve_existing_archive` alone can protect an untranscribed upload.
@@ -1779,6 +1827,9 @@ pub async fn discard(
         && transcript_is_ended(runtime, &session, &marker.primary.transcript).await?
         && !has_any_recovery_audio(&directory).await?
     {
+        if marker.audio_only && keep_archive {
+            catalog_retained_archive(runtime, vault, &session, &directory, true).await?;
+        }
         discard_all_session_recovery_files(runtime, &session, directory, keep_archive).await?;
         return finalize_marker(
             runtime,
