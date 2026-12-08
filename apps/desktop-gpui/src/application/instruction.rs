@@ -478,10 +478,15 @@ impl super::ApplicationView {
     pub fn main_window_hidden(&mut self, cx: &mut Context<Self>) {
         self.instruction.update(cx, |card, cx| card.dismiss(cx));
         if let Some(product) = &self.product {
-            product.update(cx, |product, cx| {
-                product.cancel_shortcut_capture(cx);
-                product.set_main_window_hidden(true, cx);
-            });
+            product.update(cx, |product, cx| product.cancel_shortcut_capture(cx));
+        }
+    }
+
+    /// Model list checks run only while the main window is shown and active.
+    pub(super) fn sync_product_window_hidden(&self, cx: &mut Context<Self>) {
+        let hidden = !self.main_window_active;
+        if let Some(product) = &self.product {
+            product.update(cx, |product, cx| product.set_main_window_hidden(hidden, cx));
         }
     }
 

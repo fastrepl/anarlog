@@ -759,8 +759,9 @@ impl Drop for ProviderView {
 }
 
 impl ProviderView {
-    /// The Transcription and Intelligence pages are no longer shown, so a model list check that
-    /// hasn't started is dropped.
+    /// The Transcription and Intelligence pages are no longer shown: a pending model list check
+    /// is dropped and one in flight is abandoned, though an abandoned request still counts as the
+    /// day's check.
     pub fn hide(&mut self) {
         self.model_lists_open.cancel();
     }

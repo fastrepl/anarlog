@@ -234,15 +234,10 @@ impl ApplicationView {
                     this.main_window_active = active;
                     if active {
                         this.floating_pinned_session = None;
+                    } else if let Some(product) = &this.product {
+                        product.update(cx, |product, cx| product.cancel_shortcut_capture(cx));
                     }
-                    if let Some(product) = &this.product {
-                        product.update(cx, |product, cx| {
-                            if !active {
-                                product.cancel_shortcut_capture(cx);
-                            }
-                            product.set_main_window_hidden(!active, cx);
-                        });
-                    }
+                    this.sync_product_window_hidden(cx);
                     this.sync_floating_bar(cx);
                 }
             }),
@@ -2100,6 +2095,7 @@ impl ApplicationView {
             }),
         ];
         self.product = Some(product);
+        self.sync_product_window_hidden(cx);
         cx.notify();
     }
 
