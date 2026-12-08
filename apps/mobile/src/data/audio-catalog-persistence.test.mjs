@@ -131,6 +131,11 @@ const hooks = registerHooks({
         url: new URL("./audio-catalog.ts", import.meta.url).href,
         shortCircuit: true,
       };
+    if (specifier === "@/data/account-scope")
+      return {
+        url: new URL("./account-scope.ts", import.meta.url).href,
+        shortCircuit: true,
+      };
     if (specifier === "@/audio/audio-file-readers")
       return {
         url: new URL("../audio/audio-file-readers.ts", import.meta.url).href,
@@ -156,6 +161,10 @@ for (const name of [
   "20260717140000_attachment_local_state.sql",
   "20260717150000_attachment_transfer_jobs.sql",
   "20260717170000_attachment_cloud_sync_intent.sql",
+  "20260717120000_e2ee_replica.sql",
+  "20260723120000_e2ee_dirty_rows.sql",
+  "20260909140000_e2ee_edit_conflicts.sql",
+  "20260916043000_local_library_connections.sql",
 ]) {
   db.exec(
     readFileSync(

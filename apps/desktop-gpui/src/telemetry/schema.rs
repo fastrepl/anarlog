@@ -8,7 +8,6 @@ pub(super) const SCHEMA_VERSION: u32 = 2;
 /// Added by the analytics client to every event.
 pub(super) const COMMON: &[&str] = &[
     "$session_id",
-    "$set",
     "analytics_schema_version",
     "app_identifier",
     "app_shell",
@@ -148,7 +147,7 @@ pub(super) const EVENTS: &[(&str, &[&str])] = &[
     ),
     ("notification_timed_out", &["source_type"]),
     ("onboarding_completed", &[]),
-    ("onboarding_login_skipped", &[]),
+    ("onboarding_login_skipped", &["choice"]),
     ("onboarding_step_completed", &["step", "platform"]),
     ("onboarding_step_skipped", &["step", "platform"]),
     ("onboarding_step_viewed", &["step", "platform"]),
@@ -232,7 +231,7 @@ pub(super) const EVENTS: &[(&str, &[&str])] = &[
             "setup_reason",
         ],
     ),
-    ("settings_changed", &[]),
+    ("settings_changed", crate::product::GENERAL_SETTINGS_KEYS),
     ("share_created", &["entry_point"]),
     ("share_invitation_sent", &["capability", "delivery_method"]),
     ("share_link_copied", &["entry_point"]),
@@ -276,7 +275,7 @@ pub(super) const EVENTS: &[(&str, &[&str])] = &[
     ("trial_offer_switch_to_work_email", &[]),
     (
         "trial_payment_method_clicked",
-        &["days_remaining", "reminder_threshold"],
+        &["days_remaining", "reminder_threshold", "source"],
     ),
     (
         "trial_payment_reminder_shown",

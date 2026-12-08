@@ -1,8 +1,9 @@
-use anlg_analytics::{AnalyticsClient, DeviceFingerprint, ToAnalyticsPayload};
+use anlg_analytics::{AnalyticsClient, AnalyticsOptOut, ToAnalyticsPayload};
 use anlg_api_auth::AuthContext;
 use axum::{
     Extension,
     extract::{Query, State},
+    http::HeaderMap,
     response::{IntoResponse, Response},
 };
 use serde::Deserialize;
@@ -28,25 +29,29 @@ use crate::trial::{Interval, StartTrialQuery, StartTrialResponse, TrialOffer, Tr
 )]
 #[tracing::instrument(
     name = "subscription.start_trial",
-    skip(state, query, auth, device_fingerprint),
+    skip(state, query, auth, headers, analytics_opt_out),
     fields(anarlog.subsystem = "subscription")
 )]
 pub async fn start_trial(
     State(state): State<AppState>,
     Query(query): Query<StartTrialQuery>,
     Extension(auth): Extension<AuthContext>,
-    device_fingerprint: Option<Extension<DeviceFingerprint>>,
+    headers: HeaderMap,
+    analytics_opt_out: Option<Extension<AnalyticsOptOut>>,
 ) -> Response {
     let user_id = &auth.claims.sub;
-    let device_fingerprint =
-        device_fingerprint.map(|Extension(DeviceFingerprint(fingerprint))| fingerprint);
+    let analytics = state
+        .config
+        .analytics
+        .as_deref()
+        .filter(|_| analytics_opt_out.is_none());
+    let device_fingerprint = super::device_fingerprint(&headers);
 
     let source = if device_fingerprint.is_some() {
         "desktop"
     } else {
         "web"
     };
-    let distinct_id = device_fingerprint.as_deref().unwrap_or(user_id);
 
     #[derive(Deserialize)]
     struct TrialReservation {
@@ -69,8 +74,7 @@ pub async fn start_trial(
         Ok(v) => v,
         Err(e) => {
             return emit_and_respond(
-                state.config.analytics.as_deref(),
-                distinct_id,
+                analytics,
                 user_id,
                 source,
                 TrialOutcome::RpcError(e.to_string()),
@@ -83,14 +87,7 @@ pub async fn start_trial(
         || chrono::DateTime::parse_from_rfc3339(&reservations[0].reserved_until).is_err()
         || uuid::Uuid::parse_str(&reservations[0].reservation_id).is_err()
     {
-        return emit_and_respond(
-            state.config.analytics.as_deref(),
-            distinct_id,
-            user_id,
-            source,
-            TrialOutcome::NotEligible,
-        )
-        .await;
+        return emit_and_respond(analytics, user_id, source, TrialOutcome::NotEligible).await;
     }
     let reservation = reservations.pop().expect("reservation count was checked");
 
@@ -100,8 +97,7 @@ pub async fn start_trial(
             Ok(None) => {
                 release_trial_reservation(&state, user_id, &reservation.reservation_id).await;
                 return emit_and_respond(
-                    state.config.analytics.as_deref(),
-                    distinct_id,
+                    analytics,
                     user_id,
                     source,
                     TrialOutcome::CustomerError("customer not found".to_string()),
@@ -111,8 +107,7 @@ pub async fn start_trial(
             Err(e) => {
                 release_trial_reservation(&state, user_id, &reservation.reservation_id).await;
                 return emit_and_respond(
-                    state.config.analytics.as_deref(),
-                    distinct_id,
+                    analytics,
                     user_id,
                     source,
                     TrialOutcome::CustomerError(e.to_string()),
@@ -124,20 +119,12 @@ pub async fn start_trial(
     match customer_has_subscription_history(&state.stripe, &customer_id).await {
         Ok(true) => {
             release_trial_reservation(&state, user_id, &reservation.reservation_id).await;
-            return emit_and_respond(
-                state.config.analytics.as_deref(),
-                distinct_id,
-                user_id,
-                source,
-                TrialOutcome::NotEligible,
-            )
-            .await;
+            return emit_and_respond(analytics, user_id, source, TrialOutcome::NotEligible).await;
         }
         Err(e) => {
             release_trial_reservation(&state, user_id, &reservation.reservation_id).await;
             return emit_and_respond(
-                state.config.analytics.as_deref(),
-                distinct_id,
+                analytics,
                 user_id,
                 source,
                 TrialOutcome::StripeError(e.to_string()),
@@ -156,8 +143,7 @@ pub async fn start_trial(
         Err(e) => {
             release_trial_reservation(&state, user_id, &reservation.reservation_id).await;
             return emit_and_respond(
-                state.config.analytics.as_deref(),
-                distinct_id,
+                analytics,
                 user_id,
                 source,
                 TrialOutcome::RpcError(e.to_string()),
@@ -175,8 +161,7 @@ pub async fn start_trial(
         Err(e) => {
             release_trial_reservation(&state, user_id, &reservation.reservation_id).await;
             return emit_and_respond(
-                state.config.analytics.as_deref(),
-                distinct_id,
+                analytics,
                 user_id,
                 source,
                 TrialOutcome::StripeError(e.to_string()),
@@ -205,14 +190,7 @@ pub async fn start_trial(
         }
     };
 
-    emit_and_respond(
-        state.config.analytics.as_deref(),
-        distinct_id,
-        user_id,
-        source,
-        outcome,
-    )
-    .await
+    emit_and_respond(analytics, user_id, source, outcome).await
 }
 
 async fn release_trial_reservation(state: &AppState, user_id: &str, reservation_id: &str) {
@@ -227,7 +205,6 @@ async fn release_trial_reservation(state: &AppState, user_id: &str, reservation_
 
 async fn emit_and_respond<O>(
     analytics: Option<&AnalyticsClient>,
-    distinct_id: &str,
     user_id: &str,
     source: &str,
     outcome: O,
@@ -242,11 +219,7 @@ where
             .groups
             .get_or_insert_default()
             .insert("account".to_string(), user_id.to_string());
-        if distinct_id != user_id {
-            payload.props.insert("user_id".to_string(), user_id.into());
-        }
-
-        if let Err(e) = analytics.event(distinct_id, payload).await {
+        if let Err(e) = analytics.event(user_id, payload).await {
             tracing::warn!("analytics event error: {e}");
         }
         if let Some(props) = outcome.to_analytics_properties()
@@ -256,4 +229,112 @@ where
         }
     }
     outcome.into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use anlg_analytics::{AnalyticsClientBuilder, AnalyticsOptOut};
+    use anlg_api_auth::{AuthContext, Claims};
+    use anlg_api_env::{LoopsEnv, StripeEnv, SupabaseEnv};
+    use axum::{
+        Extension,
+        body::Body,
+        http::{Method, Request, StatusCode},
+    };
+    use serde_json::{Value, json};
+    use tower::ServiceExt;
+    use wiremock::{
+        Mock, MockServer, ResponseTemplate,
+        matchers::{method, path},
+    };
+
+    use crate::{SubscriptionConfig, billing_router};
+
+    const USER_ID: &str = "00000000-0000-4000-8000-000000000501";
+
+    async fn start_trial_events(usage_data_off: bool) -> Vec<Value> {
+        let supabase = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/rest/v1/rpc/reserve_pro_trial"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+            .mount(&supabase)
+            .await;
+        let posthog = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&posthog)
+            .await;
+        let analytics = AnalyticsClientBuilder::default()
+            .with_posthog_endpoint("test-key", posthog.uri())
+            .build();
+        let config = SubscriptionConfig::new(
+            &SupabaseEnv {
+                supabase_url: supabase.uri(),
+                supabase_anon_key: "anon-key".to_string(),
+                supabase_service_role_key: "service-role-key".to_string(),
+            },
+            &StripeEnv {
+                stripe_secret_key: "sk_test_fake".to_string(),
+                stripe_monthly_price_id: "price_monthly".to_string(),
+                stripe_yearly_price_id: "price_yearly".to_string(),
+            },
+            &LoopsEnv {
+                loops_key: "loops-key".to_string(),
+            },
+        )
+        .with_analytics(Arc::new(analytics));
+
+        let mut router = billing_router(config).layer(Extension(AuthContext {
+            token: "user-token".to_string(),
+            claims: Claims {
+                sub: USER_ID.to_string(),
+                email: None,
+                entitlements: Vec::new(),
+                subscription_status: None,
+                trial_end: None,
+                has_payment_method: None,
+                referral_extension: None,
+            },
+        }));
+        if usage_data_off {
+            router = router.layer(Extension(AnalyticsOptOut));
+        }
+        let response = router
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/start-trial")
+                    .header("x-device-fingerprint", "device-fingerprint")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::OK);
+        posthog
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .map(|request| serde_json::from_slice(&request.body).unwrap())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn desktop_trial_events_are_keyed_on_the_account_not_the_device() {
+        let events = start_trial_events(false).await;
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0]["event"], "trial_skipped");
+        assert_eq!(events[0]["$distinct_id"], USER_ID);
+        assert_eq!(events[0]["properties"]["source"], "desktop");
+        assert_eq!(events[0]["properties"]["$groups"]["account"], USER_ID);
+    }
+
+    #[tokio::test]
+    async fn trial_starts_with_usage_data_off_send_no_analytics() {
+        assert!(start_trial_events(true).await.is_empty());
+    }
 }

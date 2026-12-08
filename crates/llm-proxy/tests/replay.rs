@@ -45,6 +45,30 @@ mod basic {
     }
 
     #[tokio::test]
+    async fn requests_with_usage_data_off_send_no_analytics() {
+        let harness = TestHarness::new().await;
+        harness
+            .mount_json_response(completion_response(
+                "gen-test-123",
+                "openai/gpt-4.1-nano",
+                "hello",
+            ))
+            .await;
+
+        let response = router(harness.config())
+            .layer(axum::Extension(llm_proxy::AnalyticsOptOut))
+            .oneshot(build_request(simple_message(
+                "Say 'hello' and nothing else.",
+            )))
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::OK);
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert!(harness.analytics.captured_events().is_empty());
+    }
+
+    #[tokio::test]
     async fn streaming() {
         let harness = TestHarness::new().await;
         harness

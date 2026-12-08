@@ -10,7 +10,6 @@ import {
   SettingsPage,
   SettingsRow,
 } from "@/settings/components";
-import { ConnectLibraryRow } from "@/settings/connect-library-row";
 import { FieldGroup } from "@/settings/field-group";
 import { Button, Switch, Text } from "@/settings/fields";
 import { formatStorageBytes, useRecordingStorage } from "@/settings/storage";
@@ -180,7 +179,6 @@ export default function SyncSettings() {
             onPress={() => router.push("/settings/account")}
           />
         )}
-        <ConnectLibraryRow phase={snapshot.phase} />
         <SettingsError error={optIn.error || sync.error || refresh.error} />
       </FieldGroup.Section>
       <SyncLog />

@@ -6,8 +6,8 @@ Events go to PostHog only while "Share usage data" is on. Nothing here carries t
 
 ## Identity
 
-- Signed in: events and `$set` use the account's user id (Supabase `auth.users.id`) as `distinct_id`. `$identify` links the device id as `$anon_distinct_id` and sets the person properties below.
-- Signed out: events use the device id.
+- Signed in: events and `$set` use the account's user id (Supabase `auth.users.id`) as `distinct_id` as soon as the local sign-in is known. `$identify` sets the person properties below, and links the install id as `$anon_distinct_id` only when that id isn't linked to another account.
+- Signed out: events use a random install id kept in app data, never derived from the machine. Signing out, including from the CLI while the app is closed, replaces it, so later signed-out events don't join the previous account.
 - `account` group: keyed by the user id, with `plan`, `created_at` and `trial_end_date`.
 
 ## Properties on every event
@@ -23,7 +23,7 @@ Events go to PostHog only while "Share usage data" is on. Nothing here carries t
 
 ## Person properties
 
-`is_signed_up`, `is_internal`, `plan` (`free`, `lite`, `trial`, `pro`, `enterprise`), `account_created_date`, `trial_end_date`, `has_configured_ai`, `app_version`, `app_shell`, `platform`, `os_version`, `spoken_languages`, `current_stt_provider`, `current_stt_model`, `current_llm_provider`, `current_llm_model`.
+`is_signed_up`, `is_internal`, `plan` (`free`, `lite`, `trial`, `pro`, `enterprise`), `account_created_date`, `trial_end_date`, `has_configured_ai`, `app_version`, `app_shell`, `platform`, `os_version`, `spoken_languages`, `current_stt_provider`, `current_stt_model`, `current_llm_provider`, `current_llm_model`. The analytics client builds `$set` itself; an event can't carry its own.
 
 ## Failure properties
 
@@ -44,7 +44,8 @@ Every failure event (`session_start_failed`, `recording_failed`, `transcription_
 | `app_first_opened` | `first_open_marker` | First launch of a new install |
 | `app_started`, `app_opened`, `show_main_window`, `app_exit_requested` | | App lifecycle |
 | `onboarding_step_viewed`, `onboarding_step_completed`, `onboarding_step_skipped` | `step`, `platform` | Onboarding |
-| `onboarding_completed`, `onboarding_login_skipped` | | Onboarding |
+| `onboarding_completed` | | Onboarding |
+| `onboarding_login_skipped` | `choice`: `skip`, or `on_device` when on-device AI (Apple Speech and Apple Intelligence) was picked instead of an account | Account step left signed out |
 | `auth_started` | `entry_point`, `method` | Sign-in begins |
 | `auth_failed` | `entry_point`, `method`, failure properties | Sign-in fails |
 | `user_signed_in` | `download_token` (once, consented website download only) | Sign-in completes |
@@ -94,13 +95,14 @@ Every failure event (`session_start_failed`, `recording_failed`, `transcription_
 | `notification_dismissed`, `notification_timed_out` | `source_type` | Notification closed |
 | `collapsed_confirm`, `expanded_accept`, `option_selected`, `dismiss`, `collapsed_timeout`, `footer_action` | | 1.x notification names, sent alongside `notification_*` |
 | `tab_opened` | `view` | Tab opened |
-| `settings_changed` | | Settings saved |
+| `settings_changed` | `autostart`, `automatic_updates`, `auto_join_scheduled_meetings`, `auto_start_scheduled_meetings`, `auto_stop_meetings`, `floating_bar_enabled`, `show_app_in_dock`, `show_tray_icon`, `notification_detect`, `consent_auto_send_chat`, `capture_meeting_chat`, `capture_shared_screens` (each on or off) | A general setting saved |
 | `paywall_viewed` | `entry_point`, `feature` | Paywall shown |
 | `upgrade_clicked`, `trial_checkout_started` | `plan`, `period`, `source` | Checkout |
 | `trial_flow_skipped` | `reason` | Trial offer skipped |
 | `trial_flow_client_error` | failure properties | Trial flow failed in the app |
 | `trial_offer_kept_personal_email`, `trial_offer_switch_to_work_email` | | Trial offer choice |
-| `trial_payment_reminder_shown`, `trial_payment_method_clicked` | `days_remaining`, `reminder_threshold` | Trial reminders |
+| `trial_payment_reminder_shown` | `days_remaining`, `reminder_threshold` | Trial reminder shown |
+| `trial_payment_method_clicked` | `days_remaining`, `reminder_threshold`, `source` (`settings` from the account view) | Add payment method clicked |
 | `referral_page_viewed`, `referral_link_copied` | `surface` | Referrals |
 | `referral_nudge_shown`, `referral_nudge_clicked` | `surface`, `reminder_threshold` | Referrals |
 | `update_failed` | failure properties | Update download or install failed |
@@ -115,11 +117,12 @@ Version 2 starts with the release that ships this schema. Compare across it with
 | No `is_internal` | `is_internal` on every event and person |
 | Failure events without a cause (`recording_failed` had no properties) | `failure_stage`, `error_code`, `retryable`, `attempt` (and `sentry_event_id`) on every failure event |
 | `trial_flow_client_error.stage` | `trial_flow_client_error.failure_stage` |
-| `transcription_failed.error_code` always `unknown` for batch provider failures | Real `error_code` |
+| `transcription_failed.error_code` always `unknown`, and no `provider`, for batch provider failures | Real `error_code` and `provider` |
 | Setup failures reported under their pipeline stage | `failure_stage: setup` |
 | `cloud_sync_failed` on every background retry (every 5 s) | Once per failure streak, plus every manual sync failure |
 | `meeting_note_completed`, `welcome_meeting_note_completed`, `participant_assigned`, `contact_created` (speaker picker) missing | Sent again with the 1.x properties |
 | No `update_failed` | `update_failed` |
 | No `first_summary_viewed` | `first_summary_viewed` |
 | `session_started` without `transcription_mode` | `transcription_mode` |
+| `onboarding_login_skipped` without properties | `choice`: `skip` or `on_device` |
 | Unlisted events and properties sent | Dropped by the client |

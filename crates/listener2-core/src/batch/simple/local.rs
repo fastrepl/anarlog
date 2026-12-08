@@ -214,6 +214,7 @@ pub(in crate::batch) async fn run_apple_speech_batch(
         )
         .ok_or_else(|| crate::BatchFailure::DirectRequestFailed {
             provider: "apple-speech".to_string(),
+            kind: crate::BatchFailureKind::Unsupported,
             message:
                 "Add this language in System Settings > General > Language & Region to transcribe it with Apple Speech."
                     .to_string(),
@@ -239,6 +240,7 @@ pub(in crate::batch) async fn run_apple_speech_batch(
         .await
         .map_err(|e| crate::BatchFailure::DirectRequestFailed {
             provider: "apple-speech".to_string(),
+            kind: crate::BatchFailureKind::Internal,
             message: format!("Apple Speech transcription task failed: {e}"),
         })?
         .map_err(|e| {
@@ -246,6 +248,7 @@ pub(in crate::batch) async fn run_apple_speech_batch(
             log_batch_failure("apple_speech_batch", &e);
             crate::BatchFailure::DirectRequestFailed {
                 provider: "apple-speech".to_string(),
+                kind: crate::BatchFailureKind::Other,
                 message,
             }
         })?;
@@ -316,11 +319,13 @@ pub(in crate::batch) async fn run_soniqo_batch(
             .as_deref()
             .ok_or_else(|| crate::BatchFailure::DirectRequestFailed {
                 provider: "soniqo".to_string(),
+                kind: crate::BatchFailureKind::ModelUnavailable,
                 message: "Missing Soniqo model.".to_string(),
             })?
             .parse::<anlg_transcribe_soniqo::SoniqoModel>()
             .map_err(|e| crate::BatchFailure::DirectRequestFailed {
                 provider: "soniqo".to_string(),
+                kind: crate::BatchFailureKind::ModelUnavailable,
                 message: e.to_string(),
             })?
             .batch_model();
@@ -368,7 +373,7 @@ pub(in crate::batch) async fn run_soniqo_batch(
         })
         .await
         .map_err(|_e| {
-            tracing::error!(
+            tracing::warn!(
                 anarlog.stt.provider.name = "soniqo",
                 anarlog.stt.model = %model,
                 error.type = "local_task_join_failed",
@@ -376,6 +381,7 @@ pub(in crate::batch) async fn run_soniqo_batch(
             );
             crate::BatchFailure::DirectRequestFailed {
                 provider: "soniqo".to_string(),
+                kind: crate::BatchFailureKind::Internal,
                 message: "Soniqo transcription task failed.".to_string(),
             }
         })?
@@ -384,6 +390,7 @@ pub(in crate::batch) async fn run_soniqo_batch(
             log_batch_failure("soniqo_batch", &e);
             crate::BatchFailure::DirectRequestFailed {
                 provider: "soniqo".to_string(),
+                kind: crate::BatchFailureKind::Other,
                 message,
             }
         })?;

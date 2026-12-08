@@ -28,11 +28,16 @@ export class AuthSessionOperations {
   private readonly storage: AuthStorage;
   private readonly storageKey: string;
   private readonly onStateChange: (state: AuthSessionState) => void;
+  private readonly removeDeviceKeys: (
+    accountUserId: string,
+    options: { recovery: boolean },
+  ) => Promise<void>;
   private readonly onSignOutStarted: () => void;
   private readonly onNeedsStartupRestore: () => void;
   private readonly onSetSessionError: (error: unknown) => void;
   private readonly onSignOutError: (error: unknown) => void;
   private readonly onStorageClearError: (error: unknown) => void;
+  private readonly onDeviceKeyRemovalError: (error: unknown) => void;
 
   constructor(dependencies: {
     machine: AuthSessionMachine;
@@ -40,25 +45,33 @@ export class AuthSessionOperations {
     storage: AuthStorage;
     storageKey: string;
     onStateChange: (state: AuthSessionState) => void;
+    removeDeviceKeys: (
+      accountUserId: string,
+      options: { recovery: boolean },
+    ) => Promise<void>;
     onSignOutStarted: () => void;
     onNeedsStartupRestore: () => void;
     onSetSessionError: (error: unknown) => void;
     onSignOutError: (error: unknown) => void;
     onStorageClearError: (error: unknown) => void;
+    onDeviceKeyRemovalError: (error: unknown) => void;
   }) {
     this.machine = dependencies.machine;
     this.client = dependencies.client;
     this.storage = dependencies.storage;
     this.storageKey = dependencies.storageKey;
     this.onStateChange = dependencies.onStateChange;
+    this.removeDeviceKeys = dependencies.removeDeviceKeys;
     this.onSignOutStarted = dependencies.onSignOutStarted;
     this.onNeedsStartupRestore = dependencies.onNeedsStartupRestore;
     this.onSetSessionError = dependencies.onSetSessionError;
     this.onSignOutError = dependencies.onSignOutError;
     this.onStorageClearError = dependencies.onStorageClearError;
+    this.onDeviceKeyRemovalError = dependencies.onDeviceKeyRemovalError;
   }
 
-  signOut(): Promise<void> {
+  signOut({ removeRecoveryKey = false } = {}): Promise<void> {
+    const accountUserId = this.machine.getState().session?.user.id;
     const signedOut = this.machine.beginSignOut();
     this.onStateChange(signedOut.state);
     this.onSignOutStarted();
@@ -66,6 +79,13 @@ export class AuthSessionOperations {
     let task!: Promise<void>;
     task = this.enqueueStorageOperation(async () => {
       try {
+        if (accountUserId) {
+          await this.removeDeviceKeys(accountUserId, {
+            recovery: removeRecoveryKey,
+          }).catch((error: unknown) => {
+            this.onDeviceKeyRemovalError(error);
+          });
+        }
         const { error } = await this.client.auth
           .signOut({ scope: "local" })
           .catch((error: unknown) => ({ error }));

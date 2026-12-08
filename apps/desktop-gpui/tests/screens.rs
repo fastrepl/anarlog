@@ -3628,7 +3628,7 @@ fn teams_and_sync(
     );
     fake.set(
         &format!("get_workspace_email_auto_join:{northwind}"),
-        serde_json::json!([{"domain": "northwind.example", "enabled": true}]),
+        serde_json::json!([{"domain": "northwind.example", "enabled": true, "verified": true}]),
     );
     let now = chrono::Utc::now();
     let ago = |minutes: i64| (now - chrono::Duration::minutes(minutes)).to_rfc3339();
@@ -3750,6 +3750,50 @@ fn teams_and_sync(
     click(cx, window, TEAMS_DOMAIN.2.0, TEAMS_DOMAIN.2.1);
     capture(cx, window, out, "settings-team-domain-verified");
 
+    // On Pro, automatic joining waits for the owner's email domain to be verified.
+    let access = format!("get_workspace_access:{northwind}");
+    let auto_join = format!("get_workspace_email_auto_join:{northwind}");
+    fake.set(
+        &access,
+        serde_json::json!([{"workspace_role": "owner", "workspace_tier": "team", "used_seats": 3, "seat_limit": 10,
+            "capabilities": ["team.shared_notes", "team.shared_resources", "team.manage_workspace", "team.manage_members"]}]),
+    );
+    let tiers = |northwind_tier| {
+        vec![
+            seat(northwind, "Northwind", northwind_tier),
+            seat(contoso, "Contoso Design", WorkspaceTier::Team),
+        ]
+    };
+    cx.update(|cx| account::set(account(pro(), tiers(WorkspaceTier::Team)), cx));
+    fake.set(&verify, claim("unverified"));
+    for (name, enabled) in [("unverified", false), ("paused", true)] {
+        fake.set(
+            &auto_join,
+            serde_json::json!([{"domain": "northwind.example", "enabled": enabled, "verified": false}]),
+        );
+        team(cx);
+        capture(cx, window, out, &format!("settings-team-auto-join-{name}"));
+    }
+    click(
+        cx,
+        window,
+        TEAMS_AUTO_JOIN_VERIFY.0,
+        TEAMS_AUTO_JOIN_VERIFY.1,
+    );
+    scroll_content(cx, window, -280.);
+    capture(cx, window, out, "settings-team-auto-join-record");
+    fake.set(
+        &access,
+        serde_json::json!([{"workspace_role": "owner", "workspace_tier": "enterprise", "used_seats": 3, "seat_limit": 10,
+            "capabilities": ["team.manage_workspace", "team.manage_members", "team.manage_policies", "team.view_usage",
+                "team.custom_subdomain", "enterprise.sso", "enterprise.scim", "enterprise.retention"]}]),
+    );
+    fake.set(
+        &auto_join,
+        serde_json::json!([{"domain": "northwind.example", "enabled": true, "verified": true}]),
+    );
+    cx.update(|cx| account::set(account(pro(), tiers(WorkspaceTier::Enterprise)), cx));
+
     // Another workspace where the viewer is a member: read-only roles and Leave.
     team(cx);
     click(cx, window, TEAMS_CONTOSO_TAB.0, TEAMS_CONTOSO_TAB.1);
@@ -3830,6 +3874,8 @@ const TEAMS_CLICKS: [(&str, f32, Point, Option<Point>); 6] = [
     ("cancel-invitation", 560., (853., 232.), Some((773., 304.))),
 ];
 const TEAMS_CONTOSO_TAB: Point = (435., 110.);
+/// The Verify domain button under automatic joining on an unverified domain.
+const TEAMS_AUTO_JOIN_VERIFY: Point = (281., 542.);
 /// Scroll, then the email domain field and its Verify domain button.
 const TEAMS_DOMAIN: (f32, Point, Point) = (1120., (387., 165.), (281., 205.));
 /// Sync interactions from the synced page: capture name and click.

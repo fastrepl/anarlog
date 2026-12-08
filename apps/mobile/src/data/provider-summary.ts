@@ -13,6 +13,7 @@ export function summaryRequest(
   source: string,
   apiUrl: string,
   task: "enhance" | "title" = "enhance",
+  usageDataHeaders: Record<string, string> = {},
 ) {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
@@ -87,6 +88,7 @@ export function summaryRequest(
   if (provider.provider === "anarlog") {
     baseUrl = `${apiUrl}/llm`;
     headers["x-char-task"] = task;
+    Object.assign(headers, usageDataHeaders);
   }
   return {
     url: `${baseUrl}/chat/completions`,

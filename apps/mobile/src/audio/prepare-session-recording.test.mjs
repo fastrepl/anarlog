@@ -98,6 +98,7 @@ const mocks = {
   "react-native": `export const Platform = { OS: 'ios' }; export const AppState = { currentState: 'active' };`,
   "../../modules/speech-transcriber": `export default null;`,
   "@/auth/billing": `export class ProRequiredError extends Error {}`,
+  "@/auth/client": `export const supabase = null;`,
   "@/attachment-sync/upload-runner": `export function requestMobileAttachmentUploads() {}`,
   "@/attachment-sync/upload-store": `export function requeueMobileAttachmentUpload() {}`,
   "@/lib/ids": `import { randomUUID } from 'node:crypto';
@@ -171,6 +172,10 @@ for (const name of [
   "20260717140000_attachment_local_state.sql",
   "20260717150000_attachment_transfer_jobs.sql",
   "20260717170000_attachment_cloud_sync_intent.sql",
+  "20260717120000_e2ee_replica.sql",
+  "20260723120000_e2ee_dirty_rows.sql",
+  "20260909140000_e2ee_edit_conflicts.sql",
+  "20260916043000_local_library_connections.sql",
 ]) {
   db.exec(
     readFileSync(

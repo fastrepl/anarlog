@@ -13,13 +13,14 @@ use gpui::{
 
 use super::OnboardingView;
 use crate::i18n;
+use crate::product::onboarding::OnDevice;
 use crate::ui::a11y::Accessible;
 use crate::{
     product::{
         controls::{dropdown, icon, menu_panel, switch},
         onboarding::{
             Access, PRO_TRIAL_DAYS, Permission, Section, Step, TrialPhase, login_completed_title,
-            section,
+            optional_completed_title, section,
         },
     },
     ui::theme::{Theme, radius, system_font, theme},
@@ -502,26 +503,58 @@ impl OnboardingView {
     fn login(&self, colors: &Theme, cx: &mut Context<Self>) -> AnyElement {
         if !self.state.signed_in {
             let get_started = i18n::t_resolved("Get started", cx);
+            let on_device = self
+                .state
+                .on_device
+                .filter(|state| *state != OnDevice::Chosen);
             return div()
                 .flex()
                 .flex_col()
                 .items_start()
                 .gap_4()
                 .child(
-                    primary_button("onboarding-sign-in", colors)
-                        .a11y_button(get_started.text)
-                        .a11y_language(get_started.locale)
-                        .py_2()
-                        .when(self.state.signing_in, |button| {
-                            button.opacity(0.7).child(spinner(
-                                "onboarding-sign-in-spinner",
-                                14.,
-                                colors.primary_foreground,
-                            ))
-                        })
-                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.sign_in(cx)))
-                        .child(get_started.text),
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            primary_button("onboarding-sign-in", colors)
+                                .a11y_button(get_started.text)
+                                .a11y_language(get_started.locale)
+                                .py_2()
+                                .when(self.state.signing_in, |button| {
+                                    button.opacity(0.7).child(spinner(
+                                        "onboarding-sign-in-spinner",
+                                        14.,
+                                        colors.primary_foreground,
+                                    ))
+                                })
+                                .on_click(
+                                    cx.listener(|this, _: &ClickEvent, _, cx| this.sign_in(cx)),
+                                )
+                                .child(get_started.text),
+                        )
+                        .when_some(on_device, |row, state| {
+                            row.child(self.on_device_button(state, colors, cx))
+                        }),
                 )
+                .when(on_device.is_some(), |column| {
+                    column.child(
+                        text(12., 16.)
+                            .text_color(colors.muted_foreground)
+                            .child(i18n::t(
+                                "On-device AI uses Apple Speech and Apple Intelligence on this Mac, with no account.",
+                                cx,
+                            )),
+                    )
+                })
+                .when(on_device == Some(OnDevice::Failed), |column| {
+                    column.child(
+                        text(12., 16.)
+                            .text_color(rgb(RED_600))
+                            .child(i18n::t("Couldn't set up on-device AI. Please try again.", cx)),
+                    )
+                })
                 .when(self.state.switch_failed, |column| {
                     column.child(
                         text(12., 16.)
@@ -651,6 +684,47 @@ impl OnboardingView {
             })
             .child(step_row("trial-phase", status, i18n::t(label, cx), colors))
             .into_any_element()
+    }
+
+    fn on_device_button(
+        &self,
+        state: OnDevice,
+        colors: &Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let preparing = matches!(state, OnDevice::Preparing(_));
+        let (label, locale) = match state {
+            OnDevice::Preparing(Some(percent)) => i18n::tf_resolved(
+                "Downloading Apple Speech {percent}%",
+                &[("percent", &percent.to_string())],
+                cx,
+            ),
+            OnDevice::Preparing(None) => {
+                let label = i18n::t_resolved("Setting up on-device AI…", cx);
+                (label.text.to_string(), label.locale)
+            }
+            _ => {
+                let label = i18n::t_resolved("Use on-device AI", cx);
+                (label.text.to_string(), label.locale)
+            }
+        };
+        secondary_button("onboarding-use-on-device", colors)
+            .a11y_button(label.clone())
+            .a11y_disabled_language(preparing, locale)
+            .flex()
+            .items_center()
+            .gap_2()
+            .when(preparing, |button| {
+                button.opacity(0.7).child(spinner(
+                    "onboarding-on-device-spinner",
+                    14.,
+                    colors.foreground,
+                ))
+            })
+            .when(!preparing, |button| {
+                button.on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.use_on_device(cx)))
+            })
+            .child(label)
     }
 
     fn calendar(&self, colors: &Theme, cx: &mut Context<Self>) -> AnyElement {
@@ -1471,6 +1545,10 @@ impl Render for OnboardingView {
             },
             cx,
         );
+        let login_description = i18n::t(
+            "New accounts start with a free Pro trial for transcripts and summaries.",
+            cx,
+        );
         let calendar_description = i18n::t(
             "Anarlog will sync your calendar to get meeting reminders",
             cx,
@@ -1497,11 +1575,15 @@ impl Render for OnboardingView {
                 Step::Login,
                 Heading {
                     title: "Create account",
-                    completed: login_completed_title(
-                        self.state.signed_in,
-                        self.state.skipped_login,
-                    ),
-                    description: None,
+                    completed: if !self.state.signed_in
+                        && self.state.on_device == Some(OnDevice::Chosen)
+                    {
+                        "Using on-device AI"
+                    } else {
+                        login_completed_title(self.state.signed_in, self.state.skipped_login)
+                    },
+                    description: (!self.state.signed_in)
+                        .then(|| login_description.into_any_element()),
                     skippable: true,
                 },
                 &colors,
@@ -1512,7 +1594,10 @@ impl Render for OnboardingView {
                 Step::Calendar,
                 Heading {
                     title: "Connect calendar",
-                    completed: "Calendar connected",
+                    completed: optional_completed_title(
+                        self.state.enabled_calendars > 0,
+                        "Calendar connected",
+                    ),
                     description: Some(calendar_description.into_any_element()),
                     skippable: true,
                 },
@@ -1524,7 +1609,10 @@ impl Render for OnboardingView {
                 Step::Imports,
                 Heading {
                     title: "Bring your meeting history",
-                    completed: "Meeting history imported",
+                    completed: optional_completed_title(
+                        self.state.imported.is_some(),
+                        "Meeting history imported",
+                    ),
                     description: Some(imports_description.into_any_element()),
                     skippable: true,
                 },

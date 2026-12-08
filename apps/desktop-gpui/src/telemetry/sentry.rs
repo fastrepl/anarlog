@@ -86,8 +86,14 @@ where
             return EventFilter::Ignore;
         }
         match *metadata.level() {
-            tracing::Level::ERROR => EventFilter::Event,
-            tracing::Level::WARN | tracing::Level::INFO => EventFilter::Breadcrumb,
+            // sqlx logs every retry of a failed `after_connect` at ERROR; the CloudSync
+            // initializer reports its own failure once.
+            tracing::Level::ERROR if !metadata.target().starts_with("sqlx_core::pool") => {
+                EventFilter::Event
+            }
+            tracing::Level::ERROR | tracing::Level::WARN | tracing::Level::INFO => {
+                EventFilter::Breadcrumb
+            }
             _ => EventFilter::Ignore,
         }
     })
@@ -680,6 +686,48 @@ mod tests {
         assert!(text.contains("[HOME]/notes/secret"));
         assert!(!text.contains("alice@example.com"));
         assert!(!text.contains("insufficient_quota"));
+    }
+
+    #[test]
+    fn sqlx_after_connect_retries_are_breadcrumbs_not_events() {
+        use tracing_subscriber::layer::SubscriberExt;
+
+        let captured = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = captured.clone();
+        let client = ::sentry::Client::from(::sentry::apply_defaults(::sentry::ClientOptions {
+            dsn: parse_dsn(Some("https://public@example.ingest.sentry.io/123456")),
+            before_send: Some(Arc::new(move |event| {
+                sink.lock().unwrap().push(event);
+                None
+            })),
+            ..Default::default()
+        }));
+        let hub = Arc::new(::sentry::Hub::new(
+            Some(Arc::new(client)),
+            Arc::new(::sentry::Scope::default()),
+        ));
+        let subscriber = tracing_subscriber::registry().with(tracing_layer());
+        ::sentry::Hub::run(hub, || {
+            tracing::subscriber::with_default(subscriber, || {
+                for _ in 0..3 {
+                    tracing::error!(
+                        target: "sqlx_core::pool::inner",
+                        "error returned from after_connect"
+                    );
+                }
+                tracing::error!(target: "desktop_gpui::product", "native failure");
+            });
+        });
+
+        let captured = captured.lock().unwrap();
+        assert_eq!(captured.len(), 1);
+        assert_eq!(captured[0].logger.as_deref(), Some("desktop_gpui::product"));
+        let categories = captured[0]
+            .breadcrumbs
+            .iter()
+            .map(|breadcrumb| breadcrumb.category.as_deref())
+            .collect::<Vec<_>>();
+        assert_eq!(categories, [Some("sqlx_core::pool::inner"); 3]);
     }
 
     #[test]
