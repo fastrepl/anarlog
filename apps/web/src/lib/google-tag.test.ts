@@ -485,8 +485,12 @@ test("while a tag script loads, it flags the addresses it must not see", (t) => 
   }
 });
 
-test("a download conversion made while Google Ads loads waits for it, and is dropped if the address no longer allows it", (t) => {
-  for (const movedTo of [undefined, "/invite/0123456789abcdef01234567/"]) {
+test("a download conversion made while Google Ads loads waits for it, and is dropped once the visitor has moved on", (t) => {
+  for (const movedTo of [
+    undefined,
+    "/invite/0123456789abcdef01234567/",
+    "/pricing/?gclid=CLICK2",
+  ]) {
     const win = installDom(
       t,
       "https://anarlog.so/download/?gclid=CLICK1",
@@ -510,8 +514,8 @@ test("a download conversion made while Google Ads loads waits for it, and is dro
     loadTagScripts();
 
     if (movedTo) {
-      assert.deepEqual(tagCommands(win), []);
-      assert.equal(navigated, true);
+      assert.equal(conversion(), undefined, movedTo);
+      assert.equal(navigated, true, movedTo);
       continue;
     }
     assert.deepEqual(

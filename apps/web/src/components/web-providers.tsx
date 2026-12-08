@@ -69,31 +69,23 @@ function GoogleTagScript({
     }
 
     configureGoogleTag({ analyticsEnabled, marketingEnabled });
-    // Going to an address a still-loading tag must not see loads that page in
-    // full instead, so the tag's script never runs there.
-    const unblock = router.history.block({
-      blockerFn: ({ nextLocation, action }) => {
-        if (!loadingGoogleTagForbids(nextLocation.href)) return false;
-        if (action === "PUSH") {
-          window.location.assign(nextLocation.href);
-          return true;
-        }
-        if (action === "REPLACE") {
-          window.location.replace(nextLocation.href);
-          return true;
-        }
-        // Back and forward have already changed the address.
+    // A tag script still loading runs Google's diagnostics against whatever
+    // address the page has once it arrives. When a link, a redirect, or back
+    // and forward takes the page to an address that tag must not see, stop the
+    // script and load that address in full instead.
+    const unwatch = router.history.subscribe(({ location }) => {
+      if (!loadingGoogleTagForbids(location.href)) return;
+      // The history change has only queued the address update; leave after it.
+      queueMicrotask(() => {
         window.stop();
-        window.location.reload();
-        return false;
-      },
-      enableBeforeUnload: false,
+        window.location.replace(location.href);
+      });
     });
     const unsubscribe = router.subscribe("onResolved", () =>
       updateGoogleTagRoute({ analyticsEnabled, marketingEnabled }),
     );
     return () => {
-      unblock();
+      unwatch();
       unsubscribe();
     };
   });

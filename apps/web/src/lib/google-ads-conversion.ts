@@ -21,8 +21,11 @@ export function reportDownloadConversion(
     return;
   }
   if (onComplete) timeout = setTimeout(finish, 1000);
+  const clickedAt = currentPage();
   whenGoogleAdsReady(() => {
-    if (googleAdsBlocked()) {
+    // A conversion that waited for Ads counts only on the page it was made on,
+    // so a later click id can't take its credit.
+    if (googleAdsBlocked() || currentPage() !== clickedAt) {
       finish();
       return;
     }
@@ -37,4 +40,9 @@ export function reportDownloadConversion(
       finish();
     }
   });
+}
+
+function currentPage() {
+  if (typeof window === "undefined") return undefined;
+  return `${window.location.pathname}${window.location.search}`;
 }
