@@ -53,22 +53,21 @@ pub const PAGES: &[Page] = &[
     page_entry(
         "account",
         "App",
-        "Account",
+        "Account and billing",
         "product/UserIcon.svg",
         &[
+            "Account",
             "Your info",
             "Connected accounts",
             "Manage sign-in methods",
             "Sign out",
+            "Billing",
+            "Your plan",
+            "Manage billing",
+            "Add payment method",
+            "Invite friends",
+            "Your insights",
         ],
-        false,
-    ),
-    page_entry(
-        "billing",
-        "App",
-        "Billing",
-        "product/CreditCardIcon.svg",
-        &["Your plan", "Manage billing", "Add payment method"],
         false,
     ),
     page_entry(
@@ -311,6 +310,12 @@ pub const PAGES: &[Page] = &[
     ),
 ];
 
+/// Invite friends and Insights open from Account and billing rather than the settings sidebar;
+/// Cmd-K still lists them.
+pub fn in_sidebar(page: Page) -> bool {
+    !matches!(page.id, "referrals" | "insights")
+}
+
 /// Pages that open a workspace view instead of a settings page.
 pub fn opens_workspace(page: Page) -> bool {
     matches!(
@@ -328,6 +333,7 @@ pub fn page(id: &str) -> Page {
         "personalization" => "dictionary",
         "audio" => "meetings",
         "stats" => "insights",
+        "billing" => "account",
         id => id,
     };
     PAGES
@@ -380,6 +386,7 @@ mod tests {
             ("personalization", "dictionary"),
             ("audio", "meetings"),
             ("stats", "insights"),
+            ("billing", "account"),
         ] {
             assert_eq!(page(alias), page(canonical));
         }

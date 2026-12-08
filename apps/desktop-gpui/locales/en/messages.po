@@ -295,6 +295,10 @@ msgstr "Accessibility"
 msgid "Account"
 msgstr "Account"
 
+#: src/product/account_view.rs
+msgid "Account and billing"
+msgstr "Account and billing"
+
 #: src/settings/team/index.tsx
 msgid "Acme"
 msgstr "Acme"
