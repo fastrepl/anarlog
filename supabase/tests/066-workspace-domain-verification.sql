@@ -1,5 +1,5 @@
 begin;
-select plan(34);
+select plan(35);
 
 select tests.create_supabase_user('domain_owner', 'owner@acme.test');
 select tests.create_supabase_user('domain_rival', 'owner@rival.test');
@@ -219,6 +219,14 @@ select throws_ok(
   'A verified domain with Require SSO blocks non-SSO sign-in'
 );
 
+select tests.authenticate_as_hyprnote_pro('domain_owner');
+select * from public.create_workspace_invitation(
+  (select workspace_id from domain_test_state where name = 'acme'),
+  'late@acme.test'
+);
+select tests.clear_authentication();
+reset role;
+
 select tests.create_supabase_user('domain_signup_verified', 'late@acme.test');
 
 select is(
@@ -246,6 +254,17 @@ select is(
   ),
   1::bigint,
   'A verified domain enrolls new sign-ups once their email is confirmed'
+);
+
+select ok(
+  (
+    select accepted_at is not null
+      and invitee_user_id = tests.get_supabase_uid('domain_signup_verified')
+    from public.workspace_invitations
+    where workspace_id = (select workspace_id from domain_test_state where name = 'acme')
+      and invitee_email = 'late@acme.test'
+  ),
+  'Domain enrollment accepts the sign-up''s pending invitation'
 );
 
 select tests.create_supabase_user('domain_guest', 'guest@acme.test');

@@ -165,6 +165,14 @@ BEGIN
   )
   ON CONFLICT DO NOTHING;
 
+  -- Email auto-join, which runs after this trigger, skips existing members.
+  IF FOUND THEN
+    UPDATE public.workspace_invitations
+    SET accepted_at = now(), invitee_user_id = NEW.id, updated_at = now()
+    WHERE workspace_id = v_workspace_id AND invitee_email = lower(btrim(NEW.email))
+      AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > now();
+  END IF;
+
   RETURN NEW;
 END;
 $$;
