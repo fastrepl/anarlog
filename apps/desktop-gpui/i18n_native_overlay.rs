@@ -1413,14 +1413,14 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Recording saved without a transcript",
                 "حُفظ التسجيل بدون نص منسوخ",
             ),
-            ("Transcribe now", "انسخ الآن"),
+            ("Transcribe now", "حوّل إلى نص الآن"),
             (
                 "Transcribe this audio, or upload a transcript file.",
-                "انسخ هذا الصوت نصيًا، أو ارفع ملف نص منسوخ.",
+                "حوّل هذا الصوت إلى نص، أو ارفع ملف نص منسوخ.",
             ),
             (
                 "{0} The audio is saved, so you can transcribe it after the meeting.",
-                "{0} الصوت محفوظ، لذا يمكنك نسخه نصيًا بعد الاجتماع.",
+                "{0} الصوت محفوظ، لذا يمكنك تحويله إلى نص بعد الاجتماع.",
             ),
             ("About Anarlog", "حول Anarlog"),
             ("Check for Updates", "التحقق من التحديثات"),
