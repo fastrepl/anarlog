@@ -15,6 +15,23 @@ const DEFAULT_API_BASE: &str = "https://openrouter.ai/api/v1";
 const DEFAULT_MODEL: &str = "openai/gpt-transcribe";
 const TRANSCRIPTION_PATH: &str = "audio/transcriptions";
 
+/// Ids OpenRouter no longer serves, with the same provider's successor, so a
+/// saved selection keeps transcribing instead of failing upstream.
+const RETIRED_MODELS: &[(&str, &str)] = &[
+    ("x-ai/grok-stt-1.0", "x-ai/grok-stt-2.0"),
+    (
+        "qwen/qwen3-asr-flash-2026-02-10",
+        "qwen/qwen-audio-3.1-asr-flash",
+    ),
+];
+
+fn current_model(model: &str) -> &str {
+    RETIRED_MODELS
+        .iter()
+        .find(|(retired, _)| *retired == model)
+        .map_or(model, |(_, successor)| successor)
+}
+
 // App attribution per https://openrouter.ai/docs/app-attribution
 const APP_REFERER: &str = "https://anarlog.so";
 const APP_TITLE: &str = "Anarlog";
@@ -65,7 +82,14 @@ impl BatchSttAdapter for OpenRouterAdapter {
     ) -> BatchFuture<'a> {
         let path = file_path.as_ref().to_path_buf();
         Box::pin(async move {
-            let model = openai_compatible_batch::resolve_model(params, DEFAULT_MODEL);
+            let model = current_model(openai_compatible_batch::resolve_model(
+                params,
+                DEFAULT_MODEL,
+            ));
+            let params = &ListenParams {
+                model: Some(model.to_string()),
+                ..params.clone()
+            };
 
             match provider_options_for_model(model, params) {
                 Some(request) => {
@@ -279,6 +303,33 @@ mod tests {
             .and_then(|value| value.to_str().ok())
             .unwrap_or_default()
             .to_string()
+    }
+
+    #[tokio::test]
+    async fn saved_retired_models_are_sent_as_their_successor() {
+        for (saved, sent) in [
+            ("x-ai/grok-stt-1.0", "x-ai/grok-stt-2.0"),
+            (
+                "qwen/qwen3-asr-flash-2026-02-10",
+                "qwen/qwen-audio-3.1-asr-flash",
+            ),
+            ("fish-audio/transcribe-1", "fish-audio/transcribe-1"),
+        ] {
+            let params = ListenParams {
+                model: Some(saved.to_string()),
+                ..Default::default()
+            };
+
+            let (request, _) =
+                transcribe_with(&params, serde_json::json!({"text": "Hello."})).await;
+
+            let body = String::from_utf8_lossy(&request.body);
+            assert!(
+                body.contains(&format!("\r\n\r\n{sent}\r\n")),
+                "saved: {saved}"
+            );
+            assert!(saved == sent || !body.contains(saved), "saved: {saved}");
+        }
     }
 
     #[tokio::test]
