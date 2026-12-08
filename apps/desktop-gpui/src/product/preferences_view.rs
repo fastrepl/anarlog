@@ -472,7 +472,7 @@ impl PreferencesView {
                     Err(error) => {
                         this.desired.remove(&key);
                         if key == "lock_app" {
-                            crate::application::lock::turn_on_failed(cx);
+                            crate::application::lock::save_failed(&value, cx);
                         }
                         if key == "ai_language" {
                             crate::i18n::set_locale(&this.text("ai_language"), cx);
