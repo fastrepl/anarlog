@@ -154,16 +154,30 @@ export function isAdminPathname(pathname: string) {
   return canonicalPath(pathname).startsWith("/admin");
 }
 
-// The router matches paths percent-decoded, case-insensitively and without
-// trailing slashes, so /RESET-PASSWORD/ renders the reset page. Compare the
-// same way, or such an address would count as public.
+// The router matches paths percent-decoded (each valid escape, even next to
+// a malformed one; %2F stays data), case-insensitively, with repeated slashes
+// collapsed and without trailing slashes, so /RESET-PASSWORD/ or
+// //reset-password/ render the reset page. Compare the same way, or such an
+// address would count as public.
 function canonicalPath(pathname: string) {
-  let path = pathname;
-  try {
-    path = decodeURI(pathname);
-  } catch {}
-  path = path.toLowerCase();
+  const path = decodePath(pathname)
+    .toLowerCase()
+    .replace(/\/{2,}/g, "/");
   return path.length > 1 ? path.replace(/\/+$/, "") : path;
+}
+
+function decodePath(pathname: string) {
+  try {
+    return decodeURI(pathname);
+  } catch {
+    return pathname.replace(/%[0-9a-f]{2}/gi, (escape) => {
+      try {
+        return decodeURI(escape);
+      } catch {
+        return escape;
+      }
+    });
+  }
 }
 
 function hasSearchKey(search: SearchValue, key: string) {
