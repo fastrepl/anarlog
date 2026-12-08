@@ -1,5 +1,6 @@
 const SAFE_IDENTIFIER_RE = /^[a-zA-Z0-9_.:/-]{1,128}$/;
 const SAFE_STACK_FUNCTION_RE = /^[a-zA-Z0-9_$.[\]<>-]{1,128}$/;
+const DEPLOYED_SOURCE_RE = /^\/(?!Users\/|home\/)[\w./@+[\]-]{1,256}\.m?js$/;
 const SAFE_TAGS = new Set([
   "anarlog.error.stage",
   "anarlog.operation",
@@ -15,6 +16,12 @@ function safeIdentifier(value) {
   return typeof value === "string" && SAFE_IDENTIFIER_RE.test(value)
     ? value
     : undefined;
+}
+
+// A deployed bundle's path holds no request or user data, and Sentry needs it to match the frame
+// to the source map uploaded under the bundle's debug ID. Home directories only appear in local runs.
+function isDeployedSource(value) {
+  return typeof value === "string" && DEPLOYED_SOURCE_RE.test(value);
 }
 
 function safeStackFunction(value) {
@@ -49,7 +56,9 @@ export function sanitizeServerErrorEvent(event) {
         sanitized.stacktrace.frames = sanitized.stacktrace.frames?.map(
           (frame) => ({
             colno: frame.colno,
-            filename: "source",
+            filename: isDeployedSource(frame.filename)
+              ? frame.filename
+              : "source",
             function: safeStackFunction(frame.function),
             in_app: frame.in_app,
             lineno: frame.lineno,
@@ -70,6 +79,12 @@ export function sanitizeServerErrorEvent(event) {
       }
       return sanitized;
     });
+  }
+  if (event.debug_meta?.images) {
+    event.debug_meta.images = event.debug_meta.images.filter(
+      (image) =>
+        image.type === "sourcemap" && isDeployedSource(image.code_file),
+    );
   }
   event.breadcrumbs = event.breadcrumbs?.map((breadcrumb) => ({
     category: breadcrumb.category,

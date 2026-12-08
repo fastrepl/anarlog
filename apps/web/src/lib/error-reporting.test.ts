@@ -64,8 +64,28 @@ test("removes private error content while preserving exception diagnostics", () 
                 lineno: 42,
                 vars: { transcript: "private transcript" },
               },
+              {
+                filename: "https://anarlog.so/assets/index-CZFQysld.js",
+                function: "render",
+                lineno: 1,
+                colno: 512,
+              },
             ],
           },
+        },
+      ],
+    },
+    debug_meta: {
+      images: [
+        {
+          type: "sourcemap",
+          code_file: "https://anarlog.so/assets/index-CZFQysld.js",
+          debug_id: "64a8ba5a-6799-5465-8c8b-6b4417379ca2",
+        },
+        {
+          type: "sourcemap",
+          code_file: "https://anarlog.so/app?token=secret",
+          debug_id: "11111111-2222-4333-8444-555555555555",
         },
       ],
     },
@@ -100,8 +120,22 @@ test("removes private error content while preserving exception diagnostics", () 
             in_app: undefined,
             lineno: 42,
           },
+          {
+            colno: 512,
+            filename: "https://anarlog.so/assets/index-CZFQysld.js",
+            function: "render",
+            in_app: undefined,
+            lineno: 1,
+          },
         ],
       },
+    },
+  ]);
+  assert.deepEqual(event.debug_meta?.images, [
+    {
+      type: "sourcemap",
+      code_file: "https://anarlog.so/assets/index-CZFQysld.js",
+      debug_id: "64a8ba5a-6799-5465-8c8b-6b4417379ca2",
     },
   ]);
 });
