@@ -353,6 +353,8 @@ fn every_page_names_its_controls() {
         app.open(Route::Settings(page.into()));
         assert_named(&app.tree(), page);
     }
+    app.open(Route::Settings("account".into()));
+    app.tree().find(Role::Button, "Your insights, Open");
 }
 
 #[test]

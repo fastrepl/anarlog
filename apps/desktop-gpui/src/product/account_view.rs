@@ -816,7 +816,6 @@ impl ProductPane {
             .children(error)
     }
 
-    /// Invite friends and Your insights, which open from here instead of the settings sidebar.
     /// Rows that open pages kept out of the settings sidebar.
     fn page_links(
         &self,
@@ -832,8 +831,10 @@ impl ProductPane {
             .gap_4()
             .child(section(crate::i18n::t_resolved(heading, cx), None, colors))
             .children(links.iter().map(|&(id, title)| {
+                let title = crate::i18n::t_resolved(title, cx);
+                let name = format!("{}, {}", title.text, open.text);
                 container(
-                    crate::i18n::t_resolved(title, cx),
+                    title,
                     None,
                     Some(
                         crate::i18n::locale_scope(
@@ -848,6 +849,7 @@ impl ProductPane {
                                     this.select_page(super::navigation::page(id), cx)
                                 }))),
                             )
+                            .a11y_button(name)
                             .debug_selector(move || format!("page-link-{id}")),
                         )
                         .into_any_element(),
