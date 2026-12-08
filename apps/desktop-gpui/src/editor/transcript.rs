@@ -1194,8 +1194,10 @@ fn screen(job: Option<&Job>, live: Option<&LiveMeeting>, has_words: bool, audio:
     }
     let visible = has_words || live.is_some_and(|live| !live.segments.is_empty());
     let active = live.is_some_and(|live| live.mode == SessionMode::Active);
-    // Finalizing a recording without transcription only saves its audio.
-    if let Some(live) = live
+    // Finalizing a recording without transcription only saves its audio. Words the note already
+    // has stay in view; the recording's own notice says it has no transcript.
+    if !visible
+        && let Some(live) = live
         && live.mode != SessionMode::Inactive
         && let CaptureMode::SetupRequired(setup) = live.capture
     {
@@ -3959,6 +3961,11 @@ mod tests {
         assert_eq!(
             screen(None, Some(&live), false, false),
             Screen::SetupRequired(crate::meeting::config::Setup::Provider)
+        );
+        assert_eq!(
+            screen(None, Some(&live), true, false),
+            Screen::Ready,
+            "a note's existing words stay in view"
         );
         live.mode = SessionMode::Finalizing;
         assert_eq!(
