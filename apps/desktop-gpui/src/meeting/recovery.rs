@@ -139,6 +139,8 @@ pub(super) struct CaptureTarget {
     /// approximate legacy timestamp heuristics must never assign unrelated chunks to it.
     pub(super) exact_chunk_stamp: bool,
     pub(super) allow_legacy_pre_start: bool,
+    /// True when this attempt recorded without transcription, so its audio needs no provider.
+    pub(super) audio_only: bool,
 }
 
 impl CaptureTarget {
@@ -157,7 +159,8 @@ struct ParsedMarker {
     inherited: Vec<CaptureTarget>,
     retained: bool,
     preserve_existing_archive: bool,
-    audio_only: bool,
+    /// The archive holds audio recorded without transcription, by this or an earlier attempt.
+    untranscribed: bool,
     earliest: i64,
 }
 
@@ -182,6 +185,9 @@ pub(super) fn target_marker(target: &CaptureTarget) -> serde_json::Value {
     });
     if target.exact_chunk_stamp {
         marker["exactChunkStamp"] = json!(true);
+    }
+    if target.audio_only {
+        marker["audioOnly"] = json!(true);
     }
     marker
 }
@@ -211,6 +217,11 @@ fn marker_timestamp(value: &serde_json::Value) -> Option<i64> {
 pub(super) fn parse_target(value: &serde_json::Value) -> Option<CaptureTarget> {
     let raw_transcript = value["transcriptId"].as_str().filter(|id| !id.is_empty())?;
     let started = marker_timestamp(&value["startedAt"])?;
+    // Older markers have no audioOnly; a present non-boolean can't say whether to transcribe.
+    let audio_only = match value.get("audioOnly") {
+        Some(value) => value.as_bool()?,
+        None => false,
+    };
     Some(CaptureTarget {
         transcript: raw_transcript.to_owned().into(),
         started,
@@ -225,6 +236,7 @@ pub(super) fn parse_target(value: &serde_json::Value) -> Option<CaptureTarget> {
         retained: value["retainAudio"].as_bool().unwrap_or(true),
         exact_chunk_stamp: value["exactChunkStamp"].as_bool().unwrap_or(false),
         allow_legacy_pre_start: value["legacyPreStartWindow"].as_bool().unwrap_or(false),
+        audio_only,
     })
 }
 
@@ -258,11 +270,12 @@ fn parse_marker_row(row: &serde_json::Value) -> Result<ParsedMarker> {
         .ok_or_else(|| failure("Invalid interrupted capture marker; original marker preserved."))?;
     let retained = marker["retainAudio"].as_bool().unwrap_or(true);
     let preserve_existing_archive = marker["preserveExistingArchive"].as_bool().unwrap_or(false);
-    // Older markers have no audioOnly; a present non-boolean can't say whether to keep the audio.
-    let audio_only = match marker.get("audioOnly") {
-        Some(value) => value
-            .as_bool()
-            .ok_or_else(|| failure("Invalid audio-only flag; original marker preserved."))?,
+    // Older markers have no untranscribedAudio; a present non-boolean can't say whether to keep
+    // the audio.
+    let untranscribed = match marker.get("untranscribedAudio") {
+        Some(value) => value.as_bool().ok_or_else(|| {
+            failure("Invalid untranscribed audio flag; original marker preserved.")
+        })?,
         None => false,
     };
     let inherited_array = marker["inheritedCaptures"].as_array();
@@ -284,7 +297,7 @@ fn parse_marker_row(row: &serde_json::Value) -> Result<ParsedMarker> {
         inherited,
         retained,
         preserve_existing_archive,
-        audio_only,
+        untranscribed,
         earliest,
     })
 }
@@ -724,7 +737,7 @@ async fn recover_marker_row(
         primary,
         inherited,
         retained,
-        audio_only,
+        untranscribed,
         earliest,
         ..
     } = parsed;
@@ -888,9 +901,7 @@ async fn recover_marker_row(
                     Some(target) if deleted_targets.contains(&target.transcript) => {
                         release(&directory, chunk.id).await?;
                     }
-                    Some(target)
-                        if audio_only && retained && target.transcript == primary.transcript =>
-                    {
+                    Some(target) if target.audio_only && target.retained => {
                         audio_only_chunks.push(chunk.id);
                     }
                     Some(target) if target.transcript == primary.transcript => {
@@ -1039,7 +1050,7 @@ async fn recover_marker_row(
                     .any(|target| target.retained && !deleted_targets.contains(&target.transcript));
             if settles_retained_archive {
                 let cataloged =
-                    catalog_retained_archive(runtime, vault, &session, &directory, audio_only)
+                    catalog_retained_archive(runtime, vault, &session, &directory, untranscribed)
                         .await;
                 if let Err(catalog_error) = &cataloged {
                     tracing::warn!(
@@ -1048,7 +1059,7 @@ async fn recover_marker_row(
                         "failed to catalog recovered audio"
                     );
                 }
-                if audio_only {
+                if untranscribed || !audio_only_chunks.is_empty() {
                     // Until its archive is cataloged, the chunks are this audio's only copy.
                     match cataloged {
                         Ok(true) => {
@@ -1069,6 +1080,11 @@ async fn recover_marker_row(
                 // previously cataloged row stuck in `processing`.
                 super::upload::mark_session_audio_transcription_complete(runtime, session.clone())
                     .await?;
+            }
+            if !audio_only_chunks.is_empty() {
+                return Err(failure(
+                    "Audio from the interrupted recording is kept until it can be saved.",
+                ));
             }
         }
         let extra_transcripts: Vec<Arc<str>> = prepared
@@ -1293,7 +1309,7 @@ fn recovery_marker(
     inherited: &[CaptureTarget],
     retained: bool,
     preserve_existing_archive: bool,
-    audio_only: bool,
+    untranscribed: bool,
 ) -> serde_json::Value {
     let mut marker = json!({
         "version": 1,
@@ -1314,7 +1330,10 @@ fn recovery_marker(
     if preserve_existing_archive {
         marker["preserveExistingArchive"] = json!(true);
     }
-    if audio_only {
+    if untranscribed {
+        marker["untranscribedAudio"] = json!(true);
+    }
+    if target.audio_only {
         marker["audioOnly"] = json!(true);
     }
     if target.exact_chunk_stamp {
@@ -1701,7 +1720,7 @@ pub async fn discard(
             let keep_archive = retained || marker.preserve_existing_archive;
             // A kept archive of audio recorded without transcription stays flagged, so
             // retention never expires it.
-            if marker.audio_only && keep_archive {
+            if marker.untranscribed && keep_archive {
                 catalog_retained_archive(runtime, vault, &session, &directory, true).await?;
             }
             discard_all_session_recovery_files(runtime, &session, directory, keep_archive).await?;
@@ -1767,7 +1786,7 @@ pub async fn discard(
             &remaining,
             promoted.retained,
             preserve_archive,
-            marker.audio_only,
+            marker.untranscribed,
         );
         return replace_marker(
             runtime,
@@ -1827,7 +1846,7 @@ pub async fn discard(
         && transcript_is_ended(runtime, &session, &marker.primary.transcript).await?
         && !has_any_recovery_audio(&directory).await?
     {
-        if marker.audio_only && keep_archive {
+        if marker.untranscribed && keep_archive {
             catalog_retained_archive(runtime, vault, &session, &directory, true).await?;
         }
         discard_all_session_recovery_files(runtime, &session, directory, keep_archive).await?;
@@ -1852,7 +1871,7 @@ pub async fn discard(
         &remaining,
         marker.retained,
         preserve_archive,
-        marker.audio_only,
+        marker.untranscribed,
     );
     replace_marker(
         runtime,

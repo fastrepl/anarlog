@@ -4576,6 +4576,7 @@ mod callback_tests {
             retained: false,
             exact_chunk_stamp: true,
             allow_legacy_pre_start: false,
+            audio_only: false,
         };
         let (repair, primary, earlier) = {
             let mut guard = state.lock().unwrap();
@@ -6388,6 +6389,7 @@ async fn start(
                         retained: config.retention != Retention::Never,
                         exact_chunk_stamp: true,
                         allow_legacy_pre_start: false,
+                        audio_only: false,
                     };
                     tokio::spawn(async move {
                         let capturing = inherited_state
@@ -6581,7 +6583,7 @@ pub(super) async fn prepare_at(
             .map_err(failure)?;
         let mut previous_marker = None;
         let mut previous_preserve = false;
-        let mut previous_audio_only = false;
+        let mut previous_untranscribed = false;
         let mut inherited_entries = Vec::new();
         if let Some(pending) = pending.first() {
             let raw = string(pending, "value_json")?;
@@ -6592,7 +6594,7 @@ pub(super) async fn prepare_at(
             previous_preserve = previous["preserveExistingArchive"]
                 .as_bool()
                 .unwrap_or(false);
-            previous_audio_only = previous["audioOnly"].as_bool().unwrap_or(false);
+            previous_untranscribed = previous["untranscribedAudio"].as_bool().unwrap_or(false);
             if previous
                 .get("inheritedCaptures")
                 .is_some_and(|value| !value.is_null() && !value.is_array())
@@ -6649,10 +6651,13 @@ pub(super) async fn prepare_at(
         if existing_archive_preserved {
             marker["preserveExistingArchive"] = json!(true);
         }
+        if audio_only {
+            marker["audioOnly"] = json!(true);
+        }
         // Recovery keeps an archive holding audio recorded without transcription out of
         // retention even when the capture stopped before cataloging it.
-        if audio_only || previous_audio_only {
-            marker["audioOnly"] = json!(true);
+        if audio_only || previous_untranscribed {
+            marker["untranscribedAudio"] = json!(true);
         }
         if !inherited_markers.is_empty() {
             marker["inheritedCaptures"] = json!(inherited_markers);
@@ -7403,6 +7408,7 @@ async fn inherited_chunks_remain(repair: &RepairContext, transcript: &Arc<str>) 
         retained: true,
         exact_chunk_stamp: true,
         allow_legacy_pre_start: false,
+        audio_only: false,
     };
     has_inherited_recovery_audio(
         &repair.directory,
@@ -7488,6 +7494,7 @@ async fn repair_current_once(
             retained: true,
             exact_chunk_stamp: true,
             allow_legacy_pre_start: false,
+            audio_only: false,
         };
         let mut cursor: Option<(u64, u64)> = None;
         loop {
@@ -7716,6 +7723,7 @@ async fn release_chunks(shared: &Arc<Mutex<State>>, settled: bool) -> Result<()>
         retained: true,
         exact_chunk_stamp: true,
         allow_legacy_pre_start: false,
+        audio_only: false,
     };
     release_attempt_chunks(
         &repair.directory,

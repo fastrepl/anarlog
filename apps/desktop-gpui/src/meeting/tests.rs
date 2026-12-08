@@ -889,6 +889,7 @@ async fn retrying_capture_prepare_replaces_the_lifecycle_marker() {
         retained: true,
         exact_chunk_stamp: true,
         allow_legacy_pre_start: false,
+        audio_only: false,
     };
     let inherited = marker["inheritedCaptures"]
         .as_array()
@@ -998,6 +999,7 @@ async fn retrying_after_a_backward_clock_keeps_the_earlier_pending_target() {
         retained: true,
         exact_chunk_stamp: true,
         allow_legacy_pre_start: false,
+        audio_only: false,
     };
     let targets = marker["inheritedCaptures"]
         .as_array()
@@ -1229,6 +1231,7 @@ async fn backdated_retry_keeps_earlier_chunk_with_distinct_recorder_timestamp() 
         retained: true,
         exact_chunk_stamp: true,
         allow_legacy_pre_start: false,
+        audio_only: false,
     };
     let inherited = vec![super::recovery::CaptureTarget {
         transcript: a.into(),
@@ -1241,6 +1244,7 @@ async fn backdated_retry_keeps_earlier_chunk_with_distinct_recorder_timestamp() 
         retained: true,
         exact_chunk_stamp: false,
         allow_legacy_pre_start: true,
+        audio_only: false,
     }];
     // The earlier chunk must resolve to the inherited attempt, not the backdated retry.
     super::capture::release_attempt_chunks(&directory, &primary, &inherited, i64::MAX, true)
@@ -1280,6 +1284,7 @@ async fn release_attempt_chunks_releases_current_past_a_full_page_of_inherited()
         retained: true,
         exact_chunk_stamp: true,
         allow_legacy_pre_start: false,
+        audio_only: false,
     };
     let inherited = vec![super::recovery::CaptureTarget {
         transcript: uuid::Uuid::new_v4().to_string().into(),
@@ -1292,6 +1297,7 @@ async fn release_attempt_chunks_releases_current_past_a_full_page_of_inherited()
         retained: true,
         exact_chunk_stamp: false,
         allow_legacy_pre_start: true,
+        audio_only: false,
     }];
     super::capture::release_attempt_chunks(&directory, &primary, &inherited, i64::MAX, true)
         .await
@@ -1755,6 +1761,7 @@ async fn same_millisecond_retry_assigns_distinct_chunk_stamp_and_preserves_earli
         retained: true,
         exact_chunk_stamp: true,
         allow_legacy_pre_start: false,
+        audio_only: false,
     };
     super::capture::release_attempt_chunks(
         &directory,
@@ -4420,6 +4427,93 @@ async fn dont_save_startup_recovery_transcribes_every_chunk_page_before_deleting
             .iter()
             .any(|word| word.start_ms >= 129_000)
     );
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn recovery_transcribes_a_configured_attempt_after_an_audio_only_one() {
+    let fixture = Fixture::new().await;
+    let server = provider_fixture().await;
+    fixture
+        .setting("current_stt_provider", json!("deepgram"))
+        .await;
+    fixture.setting("current_stt_model", json!("nova-3")).await;
+    fixture.setting("spoken_languages", json!("[\"en\"]")).await;
+    fixture
+        .setting("ai_provider:stt:deepgram", json!({"base_url":server.url}))
+        .await;
+    let directory =
+        super::retention::session_directory(&fixture.directory, &fixture.session).unwrap();
+    let chunks = directory.join("audio-recovery");
+    std::fs::create_dir_all(&chunks).unwrap();
+    silent_chunk(&directory.join("audio.wav"));
+    silent_chunk(&chunks.join("500-0-1000-0.mp3"));
+    silent_chunk(&chunks.join("1000-0-1000-0.mp3"));
+    // An audio-only attempt is still pending when a configured attempt is interrupted.
+    let marker = json!({
+        "version": 1, "sessionId": fixture.session, "transcriptId": fixture.transcript,
+        "retainAudio": true, "startedAt": 1000, "exactChunkStamp": true,
+        "untranscribedAudio": true,
+        "inheritedCaptures": [{
+            "transcriptId": "audio-only-earlier", "startedAt": 500, "retainAudio": true,
+            "exactChunkStamp": true, "audioOnly": true,
+        }],
+    });
+    fixture
+        .setting(
+            &format!("capture_lifecycle_pending:{}", fixture.session.0),
+            marker,
+        )
+        .await;
+    let transcribed = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let recovery = fixture.providers(&server.url).recovery_resolver();
+    let seen = transcribed.clone();
+    let resolver: super::recovery::RecoveryResolver = Arc::new(move |session, path| {
+        seen.lock().unwrap().push(path.clone());
+        recovery(session, path)
+    });
+
+    let reports = super::recovery::recover_startup(
+        &fixture.runtime,
+        fixture.directory.clone(),
+        Activities::default(),
+        resolver,
+    )
+    .await
+    .unwrap();
+
+    assert!(reports[0].result.is_ok(), "{:?}", reports[0].result);
+    let transcribed = transcribed.lock().unwrap().clone();
+    assert!(!transcribed.is_empty());
+    assert!(
+        transcribed.iter().all(|path| path
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("1000-")),
+        "{transcribed:?}"
+    );
+    assert!(
+        !fixture
+            .store
+            .snapshot(fixture.transcript.clone())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+            .words
+            .is_empty()
+    );
+    let rows = fixture
+        .sql(
+            "SELECT json_extract(metadata_json, '$.transcript_status') AS status,
+                    json_extract(metadata_json, '$.untranscribed_audio') AS untranscribed
+             FROM session_attachments WHERE session_id = ? AND source_type = 'session_audio'",
+            vec![json!(fixture.session)],
+        )
+        .await;
+    assert_eq!(rows[0]["status"], "processing");
+    assert_eq!(rows[0]["untranscribed"], 1);
     fixture.close().await;
 }
 
@@ -8356,6 +8450,7 @@ fn resolve_chunk_target_prefers_started_capture_before_tolerance() {
         retained: true,
         exact_chunk_stamp: true,
         allow_legacy_pre_start: false,
+        audio_only: false,
     };
     let inherited = vec![
         super::recovery::CaptureTarget {
@@ -8369,6 +8464,7 @@ fn resolve_chunk_target_prefers_started_capture_before_tolerance() {
             retained: true,
             exact_chunk_stamp: false,
             allow_legacy_pre_start: true,
+            audio_only: false,
         },
         super::recovery::CaptureTarget {
             transcript: "newer".into(),
@@ -8381,6 +8477,7 @@ fn resolve_chunk_target_prefers_started_capture_before_tolerance() {
             retained: true,
             exact_chunk_stamp: false,
             allow_legacy_pre_start: true,
+            audio_only: false,
         },
     ];
     let target = super::recovery::resolve_chunk_target(&chunk, &primary, &inherited).unwrap();
@@ -8407,6 +8504,7 @@ fn resolve_chunk_target_prefers_started_capture_before_tolerance() {
         retained: true,
         exact_chunk_stamp: true,
         allow_legacy_pre_start: false,
+        audio_only: false,
     };
     let target =
         super::recovery::resolve_chunk_target(&legacy_pre_start, &backdated_retry, &inherited[..1])
@@ -8434,6 +8532,7 @@ fn resolve_chunk_target_prefers_started_capture_before_tolerance() {
         retained: true,
         exact_chunk_stamp: false,
         allow_legacy_pre_start: false,
+        audio_only: false,
     };
     let target =
         super::recovery::resolve_chunk_target(&legacy_post_start, &legacy_primary, &[]).unwrap();
