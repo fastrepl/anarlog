@@ -1733,11 +1733,11 @@ pub fn audio_drop_target(
             }
         })
         .child(content)
-        .when(over, |view| view.child(drop_overlay(colors)))
+        .when(over, |view| view.child(drop_overlay(colors, cx)))
 }
 
 /// The overlay's dashed frame over an 18px dot grid, and its centered card.
-fn drop_overlay(colors: Theme) -> impl IntoElement {
+fn drop_overlay(colors: Theme, cx: &App) -> impl IntoElement {
     let formats = AUDIO_EXTENSIONS.map(str::to_uppercase);
     let (last, rest) = formats.split_last().unwrap_or((&formats[0], &[]));
     div()
@@ -1812,14 +1812,15 @@ fn drop_overlay(colors: Theme) -> impl IntoElement {
                             div()
                                 .text_sm()
                                 .font_weight(MEDIUM)
-                                .child("Drop to upload and transcribe audio"),
+                                .child(crate::i18n::t("Drop to upload and transcribe audio", cx)),
                         )
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(colors.muted_foreground)
-                                .child(format!("{}, or {last} audio", rest.join(", "))),
-                        ),
+                        .child(div().text_xs().text_color(colors.muted_foreground).child(
+                            crate::i18n::tf(
+                                "{formats}, or {last} audio",
+                                &[("formats", &rest.join(", ")), ("last", last)],
+                                cx,
+                            ),
+                        )),
                 ),
         )
 }
