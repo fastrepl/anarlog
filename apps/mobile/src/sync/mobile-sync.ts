@@ -244,6 +244,16 @@ export function suspendMobileSync(): void {
   controller.suspend();
 }
 
+// Matches desktop sign-out: the enrollment key always goes, the recovery key
+// only when asked, since this device may hold its only copy.
+export async function removeMobileSyncDeviceKeys(
+  accountUserId: string,
+  { recovery }: { recovery: boolean },
+): Promise<void> {
+  await deleteSecret(enrollmentKeyStorageKey(accountUserId));
+  if (recovery) await deleteSecret(recoveryKeyStorageKey(accountUserId));
+}
+
 export function retryMobileSync(): void {
   controller.retry();
 }

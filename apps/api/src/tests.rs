@@ -1431,3 +1431,110 @@ async fn sync_live_session_gate_adapter_shares_api_session_gate() {
         .await
         .unwrap();
 }
+
+async fn serve_observed(router: Router, env: &'static Env) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let app = observe_requests(router, env);
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    format!("http://{address}")
+}
+
+#[test]
+fn each_failed_request_is_reported_once_by_the_service_that_failed_it() {
+    use tracing_subscriber::prelude::*;
+
+    let env: &'static Env = Box::leak(Box::new(deserialize_api_env([])));
+    let events = sentry::test::with_captured_events_options(
+        || {
+            let subscriber = tracing_subscriber::registry().with(observability::sentry_layer());
+            tracing::subscriber::with_default(subscriber, || {
+                tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap()
+                    .block_on(async {
+                        let origin = Router::new()
+                            .route(
+                                "/reported",
+                                get(|| async {
+                                    anlg_api_error::error_response(
+                                        StatusCode::INTERNAL_SERVER_ERROR,
+                                        "test_failure",
+                                        "failed",
+                                    )
+                                }),
+                            )
+                            .route("/unreported", get(|| async { StatusCode::BAD_GATEWAY }))
+                            .route(
+                                "/replayed",
+                                get(|| async { proxy::draining_replay_response() }),
+                            )
+                            .merge(subsystem_health_app(
+                                false,
+                                true,
+                                true,
+                                anlg_transcribe_proxy::SessionGate::new(),
+                            ));
+                        let origin = serve_observed(origin, env).await;
+                        let gateway = proxy::route(
+                            Router::new()
+                                .route("/{*path}", get(|| async { StatusCode::IM_A_TEAPOT })),
+                            &Some(origin),
+                            &anlg_transcribe_proxy::SessionGate::new(),
+                            "test-signing-key",
+                        );
+                        let gateway = serve_observed(gateway, env).await;
+
+                        for (path, status) in [
+                            ("/reported", StatusCode::INTERNAL_SERVER_ERROR),
+                            ("/unreported", StatusCode::BAD_GATEWAY),
+                            ("/replayed", StatusCode::SERVICE_UNAVAILABLE),
+                            ("/health/sync", StatusCode::SERVICE_UNAVAILABLE),
+                        ] {
+                            let response = reqwest::get(format!("{gateway}{path}")).await.unwrap();
+                            assert_eq!(response.status(), status, "{path}");
+                            response.bytes().await.unwrap();
+                        }
+                    });
+            });
+        },
+        sentry::ClientOptions {
+            traces_sample_rate: 1.0,
+            before_send: Some(Arc::new(anlg_user_error::sanitize_sentry_event)),
+            ..Default::default()
+        },
+    );
+
+    let reports = events
+        .iter()
+        .map(|event| {
+            (
+                event.message.as_deref().unwrap_or_default(),
+                event.tags.get("error.type").map(String::as_str),
+                event.tags.get("http.route").map(String::as_str),
+                event
+                    .tags
+                    .get("http.response.status_code")
+                    .map(String::as_str),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        reports,
+        vec![
+            (
+                "api_error_response",
+                Some("test_failure"),
+                Some("/reported"),
+                Some("500"),
+            ),
+            (
+                "http_request_failed",
+                Some("502"),
+                Some("/unreported"),
+                Some("502"),
+            ),
+        ]
+    );
+}

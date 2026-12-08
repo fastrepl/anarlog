@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { useRouterState } from "@tanstack/react-router";
 import { useRef, useSyncExternalStore } from "react";
 
 import { CookieConsentBanner } from "@/components/cookie-consent-banner";
@@ -24,6 +25,7 @@ import {
   disableGoogleTag,
   updateGoogleTagConsent,
 } from "@/lib/google-tag";
+import { countAnonymousPageview } from "@/lib/page-count-beacon";
 import { runWhenIdle } from "@/lib/run-when-idle";
 import { PostHogProvider } from "@/providers/posthog";
 import { bootstrapBrowserTelemetry, stopBrowserTelemetry } from "@/telemetry";
@@ -176,6 +178,7 @@ export function WebProviders({
       <QueryClientProvider client={queryClient}>
         {children}
         {telemetryEnabled && <CookieConsentBanner />}
+        {telemetryEnabled && <AnonymousPageCounter />}
         <ConsentWithdrawalGuard telemetryEnabled={telemetryEnabled} />
         <BrowserTelemetryRouteGuard
           key={analyticsEnabled ? "enabled" : "disabled"}
@@ -199,6 +202,22 @@ export function WebProviders({
       </QueryClientProvider>
     </PostHogProvider>
   );
+}
+
+function AnonymousPageCounter() {
+  const pathname = useRouterState({
+    select: (state) => state.location.pathname,
+  });
+
+  return <AnonymousPageview key={pathname} pathname={pathname} />;
+}
+
+function AnonymousPageview({ pathname }: { pathname: string }) {
+  useMountEffect(() => {
+    countAnonymousPageview(pathname);
+  });
+
+  return null;
 }
 
 function ConsentWithdrawalGuard({

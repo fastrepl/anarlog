@@ -11,15 +11,22 @@ const now = "2026-09-07T12:00:00.000Z";
 let db;
 beforeEach(() => {
   db = new DatabaseSync(":memory:");
-  db.exec(
-    readFileSync(
-      new URL(
-        "../../../../crates/db-app/migrations/20260710223922_canonical_data_model.sql",
-        import.meta.url,
+  for (const name of [
+    "20260710223922_canonical_data_model.sql",
+    "20260717120000_e2ee_replica.sql",
+    "20260723120000_e2ee_dirty_rows.sql",
+    "20260909140000_e2ee_edit_conflicts.sql",
+    "20260916043000_local_library_connections.sql",
+  ])
+    db.exec(
+      readFileSync(
+        new URL(
+          `../../../../crates/db-app/migrations/${name}`,
+          import.meta.url,
+        ),
+        "utf8",
       ),
-      "utf8",
-    ),
-  );
+    );
 });
 afterEach(() => db.close());
 
@@ -28,7 +35,8 @@ function insert(id, createdAt, event = "", deletedAt = null) {
     "INSERT INTO sessions (id, title, created_at, event_json, deleted_at) VALUES (?, ?, ?, ?, ?)",
   ).run(id, id, createdAt, event, deletedAt);
 }
-const query = (limit, at = now) => db.prepare(TIMELINE_SQL).all(at, limit + 1);
+const query = (limit, at = now, account = null) =>
+  db.prepare(TIMELINE_SQL).all(account, at, limit + 1);
 const ids = (rows) => rows.map((row) => row.id);
 
 test("a large library crosses the bridge only as a bounded window with one lookahead row", () => {
@@ -144,6 +152,56 @@ test("only card metadata and active tags are returned", () => {
     "id",
     "tags_json",
     "title",
+  ]);
+});
+
+test("another account's notes stay hidden until it signs in again while notes tied to no account stay visible", () => {
+  const library = "local-library";
+  const bind = (account) =>
+    db
+      .prepare(
+        "INSERT INTO app_settings (id, value_json) VALUES ('cloudsync_workspace_binding', ?) ON CONFLICT(id) DO UPDATE SET value_json = excluded.value_json",
+      )
+      .run(
+        JSON.stringify({
+          workspace_id: account ?? library,
+          account_user_id: account,
+        }),
+      );
+  const note = (id, workspace, owner) =>
+    db
+      .prepare(
+        "INSERT INTO sessions (id, workspace_id, owner_user_id, created_at) VALUES (?, ?, ?, ?)",
+      )
+      .run(id, workspace, owner, now);
+  const visible = (account) => ids(query(40, now, account)).sort();
+
+  bind(null);
+  note("signed-out", library, library);
+  note("legacy", library, "00000000-0000-0000-0000-000000000000");
+  note("from-a", library, "user-a");
+  assert.deepEqual(visible("user-b"), ["legacy", "signed-out"]);
+  assert.deepEqual(visible("user-a"), ["from-a", "legacy", "signed-out"]);
+  assert.deepEqual(visible(null), ["from-a", "legacy", "signed-out"]);
+
+  bind("user-a");
+  db.prepare(
+    "UPDATE sessions SET workspace_id = 'user-a', owner_user_id = CASE WHEN owner_user_id IN (?, '00000000-0000-0000-0000-000000000000') THEN 'user-a' ELSE owner_user_id END",
+  ).run(library);
+  note("synced-a", "user-a", "desktop-library");
+  note("from-b", "user-a", "user-b");
+  assert.deepEqual(visible("user-b"), ["from-b"]);
+  assert.ok(visible("user-a").includes("synced-a"));
+
+  db.exec(
+    "INSERT INTO local_library_connections (account_user_id, library_workspace_id, active) VALUES ('user-a', 'user-a', 0), ('user-b', 'user-a', 1)",
+  );
+  assert.deepEqual(visible("user-b"), [
+    "from-a",
+    "from-b",
+    "legacy",
+    "signed-out",
+    "synced-a",
   ]);
 });
 
