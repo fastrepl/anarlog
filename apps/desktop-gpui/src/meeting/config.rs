@@ -198,7 +198,7 @@ impl ProviderServices {
         let provider = preferences.text(&format!("current_{}_provider", kind.key()));
         let model = preferences.text(&format!("current_{}_model", kind.key()));
         if provider.is_empty() || model.is_empty() {
-            return Err(failure("Choose a provider and model in settings."));
+            return Err(failure(NO_PROVIDER));
         }
         let config = preferences.provider(kind, &provider);
         let mut connection = Connection {
@@ -216,7 +216,7 @@ impl ProviderServices {
             let file = if connection.provider == "local_file" || connection.model == "local-file" {
                 let path = preferences.text("local_stt_model_path");
                 if path.is_empty() {
-                    return Err(failure("Choose a local transcription model file."));
+                    return Err(failure(NO_LOCAL_MODEL_FILE));
                 }
                 Some(PathBuf::from(path))
             } else {
@@ -239,10 +239,10 @@ impl ProviderServices {
         if connection.provider == "anarlog" || connection.provider == "hyprnote" {
             let access = (self.cloud)().await?;
             if access.access_token.is_empty() {
-                return Err(failure("Sign in to use Anarlog AI."));
+                return Err(failure(SIGNED_OUT_CLOUD));
             }
             if !access.is_paid {
-                return Err(failure("Anarlog AI requires an active paid plan or trial."));
+                return Err(failure(PLAN_LAPSED));
             }
             // Hosted credentials only travel to the configured first-party API.
             connection.base_url = format!("{}/{}", self.api_url.trim_end_matches('/'), kind.key());
@@ -261,7 +261,7 @@ impl ProviderServices {
                     ProviderKind::Stt => stt_base(&connection.provider),
                     ProviderKind::Llm => super::provider::default_base(&connection.provider),
                 }
-                .ok_or_else(|| failure("Configure this provider's base URL."))?;
+                .ok_or_else(|| failure(MISSING_BASE_URL))?;
             }
             connection.api_key = (self.secret)(kind, connection.provider.clone())
                 .await?
@@ -277,7 +277,7 @@ impl ProviderServices {
                             "ollama" | "lmstudio" | "custom" | "apple_foundation"
                         )))
             {
-                return Err(failure("Save this provider's API key in secure settings."));
+                return Err(failure(MISSING_API_KEY));
             }
         }
         let url = reqwest::Url::parse(&connection.base_url)
@@ -313,9 +313,7 @@ impl ProviderServices {
         let retention = Retention::from_setting(preferences.value("audio_retention"))?;
         let languages = preferences.languages()?;
         if connection.provider == "nvidia" && languages.len() > 1 {
-            return Err(ServiceError::Unsupported(
-                "NVIDIA Speech NIM live transcription supports at most one spoken language.".into(),
-            ));
+            return Err(ServiceError::Unsupported(NVIDIA_ONE_LANGUAGE.into()));
         }
         let mut base_url = connection.base_url;
         if connection.provider == "nvidia"
@@ -418,6 +416,16 @@ impl ProviderServices {
         })?.receive().await
     }
 }
+
+pub(crate) const NO_PROVIDER: &str = "Choose a provider and model in settings.";
+pub(crate) const NO_LOCAL_MODEL_FILE: &str = "Choose a local transcription model file.";
+pub(crate) const SIGNED_OUT_CLOUD: &str = "Sign in to use Anarlog AI.";
+pub(crate) const PLAN_LAPSED: &str = "Anarlog AI requires an active paid plan or trial.";
+pub(crate) const MISSING_BASE_URL: &str = "Configure this provider's base URL.";
+pub(crate) const MISSING_API_KEY: &str = "Save this provider's API key in secure settings.";
+pub(crate) const NVIDIA_ONE_LANGUAGE: &str =
+    "NVIDIA Speech NIM live transcription supports at most one spoken language.";
+pub(crate) const NEEDS_SAVED_AUDIO: &str = "This provider needs saved audio for batch transcription. Choose a live provider for Don’t save.";
 
 pub(crate) fn normalize_keywords(values: &mut Vec<String>) {
     let mut seen = std::collections::HashSet::new();
