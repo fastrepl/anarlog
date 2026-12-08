@@ -1,0 +1,128 @@
+name: diag_windows_bridge
+on:
+  push:
+    branches: [diag/windows-bridge-verify]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ANARLOG_DISABLE_SENTRY: "1"
+    steps:
+      - name: Block telemetry and write helpers
+        run: |
+          $hosts = "$env:SystemRoot\System32\drivers\etc\hosts"
+          $block = @('us.i.posthog.com','us.posthog.com','app.posthog.com','eu.i.posthog.com','i.posthog.com','us-assets.i.posthog.com','eu-assets.i.posthog.com')
+          Add-Content -Path $hosts -Value ("`r`n" + (($block | ForEach-Object { "0.0.0.0 $_" }) -join "`r`n"))
+          ipconfig /flushdns | Out-Null
+          foreach ($h in $block) { try { $a = [System.Net.Dns]::GetHostAddresses($h) | Select-Object -First 1; Write-Host "$h -> $a" } catch { Write-Host "$h -> unresolvable" } }
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\out", "$env:RUNNER_TEMP\dl" | Out-Null
+          @'
+          function Dump-State($label) {
+            Write-Host "================ STATE: $label  $(Get-Date -Format o)"
+            $dir = Join-Path $env:LOCALAPPDATA 'Anarlog'
+            if (Test-Path $dir) {
+              Get-ChildItem $dir -Force | Select-Object Name, Length, LastWriteTime | Format-Table -AutoSize | Out-String -Width 220 | Write-Host
+              $exe = Join-Path $dir 'anarlog.exe'
+              if (Test-Path $exe) { $i = Get-Item $exe; Write-Host "anarlog.exe sha256=$((Get-FileHash $exe).Hash) size=$($i.Length) mtime=$($i.LastWriteTime) FileVersion=$($i.VersionInfo.FileVersion) ProductVersion=$($i.VersionInfo.ProductVersion)" }
+            } else { Write-Host "missing $dir" }
+            foreach ($d in @("$env:ProgramFiles\Anarlog", "$env:LOCALAPPDATA\Programs\Anarlog")) { if (Test-Path $d) { Write-Host "also exists: $d" } }
+            Write-Host "-- uninstall entries"
+            foreach ($root in 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall','HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall','HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall') {
+              Get-ChildItem $root -ErrorAction SilentlyContinue | ForEach-Object {
+                $p = Get-ItemProperty $_.PSPath
+                if ("$($p.DisplayName) $($_.PSChildName)" -match 'anarlog|hyprnote') { Write-Host "$($_.Name): DisplayName=$($p.DisplayName) DisplayVersion=$($p.DisplayVersion) InstallLocation=$($p.InstallLocation) UninstallString=$($p.UninstallString)" }
+              }
+            }
+            Write-Host "-- vendor keys"
+            foreach ($k in 'HKCU:\Software\Fastrepl\Anarlog','HKCU:\Software\hyprnote\Anarlog','HKCU:\Software\com.hyprnote.stable') { if (Test-Path $k) { Write-Host "$k = $((Get-ItemProperty $k).'(default)')" } }
+            Write-Host "-- Run key"
+            (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -ErrorAction SilentlyContinue).PSObject.Properties | Where-Object { $_.Name -notmatch '^PS' } | ForEach-Object { Write-Host "$($_.Name) = $($_.Value)" }
+            Write-Host "-- shortcuts"
+            $sh = New-Object -ComObject WScript.Shell
+            foreach ($d in @([Environment]::GetFolderPath('Programs'), [Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Startup'), [Environment]::GetFolderPath('CommonPrograms'), [Environment]::GetFolderPath('CommonDesktopDirectory'))) {
+              Get-ChildItem $d -Recurse -Filter *.lnk -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'anarlog|hyprnote' } | ForEach-Object { $l = $sh.CreateShortcut($_.FullName); Write-Host "$($_.FullName) -> $($l.TargetPath) $($l.Arguments)" }
+            }
+            Write-Host "-- processes"
+            Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'anarlog|setup|installer|nsis|Au_' } | ForEach-Object { Write-Host "pid=$($_.ProcessId) ppid=$($_.ParentProcessId) $($_.Name) created=$($_.CreationDate) cmd=$($_.CommandLine)" }
+            Write-Host "-- temp updater dirs"
+            Get-ChildItem $env:TEMP -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'anarlog|Anarlog' } | ForEach-Object { Write-Host "$($_.FullName) $($_.LastWriteTime)"; if ($_.PSIsContainer) { Get-ChildItem $_.FullName -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "   $($_.Name) $($_.Length)" } } }
+          }
+          function Shot($name) {
+            try {
+              Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+              $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+              $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+              $g = [System.Drawing.Graphics]::FromImage($bmp)
+              $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+              $bmp.Save("$env:RUNNER_TEMP\out\$name.png")
+            } catch { Write-Host "screenshot failed: $_" }
+          }
+          function Expected-Hash($setup, $label) {
+            $o = "$env:RUNNER_TEMP\x-$label"
+            & 7z x $setup "-o$o" anarlog.exe -y | Out-Null
+            $h = (Get-FileHash "$o\anarlog.exe").Hash
+            Write-Host "expected $label anarlog.exe sha256=$h"
+            return $h
+          }
+          function Dump-Logs {
+            foreach ($d in @("$env:APPDATA\com.hyprnote.stable", "$env:LOCALAPPDATA\com.hyprnote.stable", "$env:APPDATA\anarlog", "$env:APPDATA\hyprnote", "$env:LOCALAPPDATA\anarlog")) {
+              if (-not (Test-Path $d)) { continue }
+              Write-Host "== logs under $d"
+              Get-ChildItem $d -Recurse -Include *.log, *.log.* -ErrorAction SilentlyContinue | ForEach-Object {
+                Write-Host "--- $($_.FullName) ($($_.Length) bytes)"
+                Get-Content $_.FullName -ErrorAction SilentlyContinue | Select-String -Pattern 'updat|install|nsis|relaunch|restart|error|panic' | Select-Object -Last 120 | ForEach-Object { Write-Host $_.Line }
+                Copy-Item $_.FullName "$env:RUNNER_TEMP\out\" -ErrorAction SilentlyContinue
+              }
+            }
+          }
+          '@ | Set-Content "$env:RUNNER_TEMP\helpers.ps1"
+      - name: Download installers
+        run: |
+          gh release download desktop_v1.4.36 -R fastrepl/anarlog -p anarlog-windows-x86_64-setup.exe -O "$env:RUNNER_TEMP\dl\setup-1.4.36.exe"
+          gh release download desktop_v2.0.10 -R fastrepl/anarlog -p anarlog-windows-x86_64-setup.exe -O "$env:RUNNER_TEMP\dl\setup-2.0.10.exe"
+          Get-ChildItem "$env:RUNNER_TEMP\dl" | ForEach-Object { $s = Get-AuthenticodeSignature $_.FullName; Write-Host "$($_.Name) $($_.Length) $($s.Status) $($s.SignerCertificate.Subject)" }
+          [System.Environment]::OSVersion | Out-String | Write-Host
+          $r = Invoke-WebRequest 'https://desktop.anarlog.so/update/windows-x86_64-nsis/1.4.36?channel=stable' -MaximumRedirection 0 -SkipHttpErrorCheck
+          Write-Host "feed: $($r.StatusCode) -> $($r.Headers.Location)"
+      - name: Bridge 1.4.36 -> 2.0.10 through 1.4.36's own updater
+        run: |
+          . "$env:RUNNER_TEMP\helpers.ps1"
+          $want = Expected-Hash "$env:RUNNER_TEMP\dl\setup-2.0.10.exe" '2.0.10'
+          $p = Start-Process "$env:RUNNER_TEMP\dl\setup-1.4.36.exe" -ArgumentList '/S' -PassThru -Wait
+          Write-Host "1.4.36 setup exit=$($p.ExitCode)"
+          Start-Sleep 5
+          Get-Process anarlog -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          Dump-State 'after 1.4.36 silent install'
+          $exe = "$env:LOCALAPPDATA\Anarlog\anarlog.exe"
+          $before = (Get-FileHash $exe).Hash
+          Start-Process $exe
+          $done = $false
+          for ($i = 1; $i -le 60; $i++) {
+            Start-Sleep 10
+            $now = if (Test-Path $exe) { (Get-FileHash $exe -ErrorAction SilentlyContinue).Hash } else { 'missing' }
+            $procs = Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'anarlog|setup|installer' } | ForEach-Object { "$($_.ProcessId):$($_.Name)" }
+            Write-Host "t=$($i*10)s exe_changed=$($now -ne $before) is_2010=$($now -eq $want) procs=$($procs -join ',')"
+            if ($i % 6 -eq 0) { Shot "bridge-t$($i*10)" }
+            if ($now -eq $want -and (Get-Process anarlog -ErrorAction SilentlyContinue)) { if ($done) { break }; $done = $true }
+          }
+          Shot 'bridge-end'
+          Dump-State 'bridge end'
+          Dump-Logs
+          $final = if (Test-Path $exe) { (Get-FileHash $exe).Hash } else { 'missing' }
+          $failed = [bool](Get-ChildItem "$env:RUNNER_TEMP\out" -Include *.log, *.log.* -Recurse -ErrorAction SilentlyContinue | Select-String -Pattern 'download_failed' -Quiet)
+          $running = [bool](Get-Process anarlog -ErrorAction SilentlyContinue)
+          Write-Host "BRIDGE RESULT: upgraded_to_2010=$($final -eq $want) app_running=$running download_failed_logged=$failed"
+          if ($final -ne $want) { exit 1 }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: diag-windows-bridge-real
+          path: ${{ runner.temp }}/out/
+          if-no-files-found: ignore
+          retention-days: 7
