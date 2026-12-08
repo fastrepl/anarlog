@@ -2,22 +2,28 @@ export async function enrollInTrial({
   apiUrl,
   accessToken,
   appVersion,
+  usageDataHeaders,
   signal,
   request = fetch,
 }: {
   apiUrl: string;
   accessToken: string;
   appVersion?: string;
+  usageDataHeaders?: () => Promise<Record<string, string>>;
   signal: AbortSignal;
   request?: typeof fetch;
 }): Promise<boolean> {
-  const headers: Record<string, string> = {
+  // Read consent per request so an opt-out after the eligibility check applies.
+  const headers = async () => ({
+    ...(await usageDataHeaders?.()),
     Authorization: `Bearer ${accessToken}`,
-  };
-  if (appVersion) headers["x-anarlog-client-version"] = `mobile@${appVersion}`;
+    ...(appVersion
+      ? { "x-anarlog-client-version": `mobile@${appVersion}` }
+      : {}),
+  });
   const base = apiUrl.replace(/\/+$/, "");
   const eligibility = await request(`${base}/subscription/can-start-trial`, {
-    headers,
+    headers: await headers(),
     signal,
     redirect: "error",
   });
@@ -36,7 +42,7 @@ export async function enrollInTrial({
 
   const response = await request(
     `${base}/subscription/start-trial?interval=monthly`,
-    { method: "POST", headers, signal, redirect: "error" },
+    { method: "POST", headers: await headers(), signal, redirect: "error" },
   );
   if (!response.ok) throw new Error("Could not start your Pro trial.");
   const result = await response.json();

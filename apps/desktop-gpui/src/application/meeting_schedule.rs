@@ -875,7 +875,7 @@ impl ApplicationView {
             let reply = host::start(&services, session);
             cx.spawn(async move |this, cx| {
                 if let Err(error) = host::acknowledged(reply).await {
-                    let _ = this.update(cx, |this, cx| this.status(&error.to_string(), cx));
+                    let _ = this.update(cx, |this, cx| this.capture_failed(&error, cx));
                 }
             })
             .detach();

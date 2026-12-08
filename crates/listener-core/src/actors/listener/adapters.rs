@@ -573,6 +573,7 @@ async fn spawn_rx_task_single_with_adapter<A: RealtimeSttAdapter>(
         .params(build_listen_params(&args))
         .connect_policy(desktop_connect_policy())
         .extra_header(DEVICE_FINGERPRINT_HEADER, anlg_host::fingerprint())
+        .request_headers(anlg_host::usage_data_headers)
         .build_single()
         .await
         .map_err(|error| client_build_error(&args, error))?;
@@ -624,6 +625,7 @@ async fn spawn_rx_task_dual_with_adapter<A: RealtimeSttAdapter>(
         .params(build_listen_params(&args))
         .connect_policy(desktop_connect_policy())
         .extra_header(DEVICE_FINGERPRINT_HEADER, anlg_host::fingerprint())
+        .request_headers(anlg_host::usage_data_headers)
         .build_dual()
         .await
         .map_err(|error| client_build_error(&args, error))?;
@@ -827,6 +829,7 @@ mod tests {
         let error = anlg_ws_client::Error::ConnectRetriesExhausted {
             attempts: 3,
             last_error: "HTTP 503 Service Unavailable".to_string(),
+            status_code: Some(503),
             retry_after_secs: None,
         };
         assert!(matches!(

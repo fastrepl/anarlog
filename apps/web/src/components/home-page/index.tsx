@@ -1,9 +1,10 @@
-import { Icon } from "@iconify-icon/react";
 import { Link } from "@tanstack/react-router";
 
 import { ArrowRight } from "@anlg/ui/components/icons";
 
+import { Icon } from "@/components/icon";
 import { SiteFooter } from "@/components/site-footer";
+import { simpleIconsGithub } from "@/lib/icons";
 import { getResizedImageSrcSet, getResizedImageUrl } from "@/lib/image-cdn";
 import { MANIFESTO_SIGNERS } from "@/lib/team";
 
@@ -182,7 +183,7 @@ function OpenSourceSection({
           className="mt-6 inline-flex items-center gap-2 rounded-full border border-neutral-300 bg-white px-5 py-3 text-sm font-medium text-neutral-900 transition-colors hover:border-neutral-900 hover:bg-neutral-900 hover:text-white"
         >
           <Icon
-            icon="simple-icons:github"
+            icon={simpleIconsGithub}
             width={18}
             height={18}
             className="shrink-0"

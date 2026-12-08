@@ -10,7 +10,8 @@ use owhisper_interface::batch::Response;
 
 use super::preview::PreviewConfig;
 use crate::meeting::config::{
-    Preferences, ProviderKind, ProviderServices, batch_provider, is_local, normalize_keywords,
+    Preferences, ProviderKind, ProviderServices, Setup, batch_provider, is_local,
+    normalize_keywords,
 };
 
 fn failed(message: impl Into<String>) -> ServiceError {
@@ -146,29 +147,44 @@ pub(crate) async fn target(services: &ProviderServices, request: &Request) -> Re
     } else {
         model.clone()
     };
-    let unavailable_here = is_local(&provider, &model) && !LOCAL_AVAILABLE;
+    let unavailable_here = if provider == "local_file" || model == "local-file" {
+        crate::product::local::whisper::unavailable().is_some()
+    } else {
+        is_local(&provider, &model) && !LOCAL_AVAILABLE
+    };
     let batch = batch_provider(&provider, &model).ok();
+    let mut not_downloaded = None;
     let target = match (&batch, unavailable_here) {
-        (Some(batch), false) => services
-            .connection(preferences, ProviderKind::Stt, true)
-            .await
-            .ok()
-            .map(|connection| Target {
-                provider: batch.clone(),
-                model: connection.model,
-                base_url: connection.base_url,
-                api_key: connection.api_key,
-                replaced: None,
-            }),
+        (Some(batch), false) => {
+            match services
+                .connection(preferences, ProviderKind::Stt, true)
+                .await
+            {
+                Ok(connection) => Some(Target {
+                    provider: batch.clone(),
+                    model: connection.model,
+                    base_url: connection.base_url,
+                    api_key: connection.api_key,
+                    replaced: None,
+                }),
+                Err(error)
+                    if is_local(&provider, &model) && Setup::of(&error) == Some(Setup::Model) =>
+                {
+                    not_downloaded = Some(error);
+                    None
+                }
+                Err(_) => None,
+            }
+        }
         _ => None,
     };
-    let supported = target.is_some()
-        && anlg_listener2_core::is_supported_languages_batch(
-            language_provider(&provider),
-            Some(&model),
-            &request.languages(),
-        )
-        .unwrap_or(true);
+    let languages_supported = anlg_listener2_core::is_supported_languages_batch(
+        language_provider(&provider),
+        Some(&model),
+        &request.languages(),
+    )
+    .unwrap_or(true);
+    let supported = target.is_some() && languages_supported;
     let cloud = (services.cloud)()
         .await
         .ok()
@@ -190,6 +206,15 @@ pub(crate) async fn target(services: &ProviderServices, request: &Request) -> Re
         }),
         None => None,
     };
+    // An on-device model that only needs downloading must not send the audio to Pro cloud.
+    if let Some(error) = not_downloaded
+        && languages_supported
+        && fallback
+            .as_ref()
+            .is_some_and(|fallback| matches!(fallback.provider, BatchProvider::Anarlog))
+    {
+        return Err(error);
+    }
     choose(
         Selected {
             target,
@@ -218,6 +243,7 @@ pub async fn transcribe(
     cancellation: CancellationToken,
 ) -> Result<String> {
     let target = target(services, request).await?;
+    let provider = target.provider.to_string();
     let params = BatchParams {
         session_id: owner.into(),
         provider: target.provider,
@@ -238,7 +264,20 @@ pub async fn transcribe(
     let output = tokio::select! {
         _ = cancellation.cancelled() => return Err(ServiceError::Cancelled),
         result = run_batch(Arc::new(Batch(cancellation.clone())), params) => {
-            result.map_err(|error| failed(error.to_string()))?
+            result.map_err(|error| {
+                if cancellation.is_cancelled() {
+                    return ServiceError::Cancelled;
+                }
+                let message = error.to_string();
+                crate::telemetry::capture_operational_error_with_code(
+                    "dictation",
+                    Some("provider"),
+                    &message,
+                    Some(&provider),
+                    Some(error.kind().as_str()),
+                );
+                failed(message)
+            })?
         }
     };
     Ok(text(&output.response))

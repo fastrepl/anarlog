@@ -19,6 +19,7 @@ const ANALYTICS_STORE_SCOPE: &str = "analytics";
 const LEGACY_ALIAS_STORE_KEY: &str = "LegacyDistinctIdAliased";
 const FIRST_OPENED_STORE_KEY: &str = "AppFirstOpened";
 const DEVICE_ID_STORE_KEY: &str = "DeviceId";
+const DEVICE_LINK_STORE_KEY: &str = "DeviceLink";
 /// Signed-in accounts on these domains belong to the team; only the resulting flag is sent.
 const INTERNAL_EMAIL_DOMAINS: &[&str] = &["fastrepl.com", "hyprnote.com", "anarlog.so"];
 
@@ -106,32 +107,72 @@ impl Drop for InFlightGuard {
 }
 
 #[derive(Clone)]
-struct PendingIdentity {
+struct Account {
     user_id: String,
     internal: bool,
+    /// What identify sets on the account's person, known once the account is loaded.
+    profile: Option<Profile>,
+    /// The install id whose signed-out history identify joins to the account, set only when the
+    /// account signed in on an id no other account may own.
+    alias: Option<String>,
+}
+
+#[derive(Clone)]
+struct Profile {
     plan: String,
     trial_end: Option<i64>,
     created_at: Option<String>,
 }
+
+/// The account an identify linked the install id to, kept in app data so a sign-out or account
+/// switch made while the app was closed, such as from the CLI, still retires the id.
+#[derive(Clone, PartialEq)]
+enum DeviceLink {
+    Unlinked,
+    Account(String),
+    /// The saved link couldn't be read, so the id may belong to any account.
+    Unknown,
+}
+
+/// Who events are sent as. Each event reads it once, so its distinct id and account group agree.
+struct Identity {
+    /// A random id kept in app data, so signed-out events identify an install, never the machine.
+    device_id: String,
+    link: DeviceLink,
+    account: Option<Account>,
+}
+
+impl Identity {
+    /// The signed-in account's user id, so events join the account's person even on devices whose
+    /// own person can no longer merge into it; this install's random id while signed out.
+    fn distinct_id(&self) -> String {
+        self.account
+            .as_ref()
+            .map_or_else(|| self.device_id.clone(), |account| account.user_id.clone())
+    }
+}
+
+/// A distinct id and the settings sent to it.
+type SentSettings = (String, Map<String, Value>);
 
 struct AnalyticsCore {
     client: AnalyticsClient,
     permits: Arc<Semaphore>,
     in_flight: InFlightTracker,
     legacy_aliased_at_startup: bool,
-    /// A random id kept in app data, so signed-out events identify an install, never the machine.
-    device_id: String,
+    store: Option<Arc<StoreJson>>,
+    identity: Mutex<Identity>,
     internal_build: bool,
     first_open_recorded: Arc<AtomicBool>,
     first_open_claimed: Arc<AtomicBool>,
-    groups: Mutex<HashMap<String, String>>,
     session: Mutex<SessionTracker>,
-    last_identify: Mutex<Option<String>>,
-    pending_identity: Mutex<Option<PendingIdentity>>,
-    last_settings: Mutex<Option<(String, Map<String, Value>)>>,
+    last_identify: Arc<Mutex<Option<String>>>,
+    last_settings: Arc<Mutex<Option<SentSettings>>>,
     pending_settings: Mutex<Option<Map<String, Value>>>,
+    /// Set once startup has restored the saved sign-in or found none; settings wait for it.
+    identity_restored: AtomicBool,
     runtime: tokio::runtime::Handle,
-    enabled: Box<dyn Fn() -> bool + Send + Sync>,
+    enabled: Arc<dyn Fn() -> bool + Send + Sync>,
 }
 
 struct AnalyticsHolder {
@@ -159,7 +200,7 @@ pub(super) fn init(channel: Option<Channel>, shipping_store: Option<Arc<StoreJso
         builder = builder.with_posthog(key);
     }
     let mut core = AnalyticsCore::new(
-        builder.build(),
+        builder,
         runtime.handle().clone(),
         shipping_store,
         Box::new(super::telemetry_enabled),
@@ -176,20 +217,40 @@ pub(super) fn init(channel: Option<Channel>, shipping_store: Option<Arc<StoreJso
 /// This install's analytics id, kept in app data and created on first use; without a store, a
 /// fresh id for this run.
 fn device_id(store: Option<&StoreJson>) -> String {
-    let Some(store) = store else {
-        return uuid::Uuid::new_v4().to_string();
-    };
-    if let Ok(Some(Value::String(id))) = store.get(ANALYTICS_STORE_SCOPE, DEVICE_ID_STORE_KEY)
+    if let Some(store) = store
+        && let Ok(Some(Value::String(id))) = store.get(ANALYTICS_STORE_SCOPE, DEVICE_ID_STORE_KEY)
         && uuid::Uuid::parse_str(&id).is_ok()
     {
         return id;
     }
+    new_device_id(store)
+}
+
+fn device_link(store: Option<&StoreJson>, device_id: &str) -> DeviceLink {
+    let Some(store) = store else {
+        return DeviceLink::Unlinked;
+    };
+    match store.get(ANALYTICS_STORE_SCOPE, DEVICE_LINK_STORE_KEY) {
+        Ok(None) => DeviceLink::Unlinked,
+        Ok(Some(link)) => match (link["device_id"].as_str(), link["user_id"].as_str()) {
+            (Some(linked), _) if linked != device_id => DeviceLink::Unlinked,
+            (Some(_), Some(user_id)) => DeviceLink::Account(user_id.to_owned()),
+            _ => DeviceLink::Unknown,
+        },
+        Err(_) => DeviceLink::Unknown,
+    }
+}
+
+/// A fresh install id, kept in app data so later runs use it too.
+fn new_device_id(store: Option<&StoreJson>) -> String {
     let id = uuid::Uuid::new_v4().to_string();
-    if let Err(error) = store.set(
-        ANALYTICS_STORE_SCOPE,
-        DEVICE_ID_STORE_KEY,
-        Value::String(id.clone()),
-    ) {
+    if let Some(store) = store
+        && let Err(error) = store.set(
+            ANALYTICS_STORE_SCOPE,
+            DEVICE_ID_STORE_KEY,
+            Value::String(id.clone()),
+        )
+    {
         tracing::debug!(%error, "failed to persist the analytics device id");
     }
     id
@@ -212,12 +273,16 @@ pub(super) fn session_id() -> Option<String> {
 }
 
 impl AnalyticsCore {
+    /// The client checks `enabled` again before each request, so a call that sends several stops
+    /// as soon as usage data is turned off.
     fn new(
-        client: AnalyticsClient,
+        client: AnalyticsClientBuilder,
         runtime: tokio::runtime::Handle,
         shipping_store: Option<Arc<StoreJson>>,
         enabled: Box<dyn Fn() -> bool + Send + Sync>,
     ) -> Self {
+        let enabled: Arc<dyn Fn() -> bool + Send + Sync> = Arc::from(enabled);
+        let consent = enabled.clone();
         let legacy_aliased_at_startup = shipping_store.as_ref().is_some_and(|store| {
             store
                 .get(ANALYTICS_STORE_SCOPE, LEGACY_ALIAS_STORE_KEY)
@@ -226,49 +291,58 @@ impl AnalyticsCore {
                 == Some(Value::Bool(true))
         });
         Self {
-            client,
+            client: client.with_consent(move || consent()).build(),
             permits: Arc::new(Semaphore::new(MAX_CONCURRENT_EVENTS)),
             in_flight: InFlightTracker::new(),
             legacy_aliased_at_startup,
-            device_id: device_id(shipping_store.as_deref()),
+            identity: Mutex::new({
+                let device_id = device_id(shipping_store.as_deref());
+                Identity {
+                    link: device_link(shipping_store.as_deref(), &device_id),
+                    device_id,
+                    account: None,
+                }
+            }),
+            store: shipping_store,
             internal_build: false,
             first_open_recorded: Arc::new(AtomicBool::new(false)),
             first_open_claimed: Arc::new(AtomicBool::new(false)),
-            groups: Mutex::new(HashMap::new()),
             session: Mutex::new(SessionTracker::new(SystemTime::now())),
-            last_identify: Mutex::new(None),
-            pending_identity: Mutex::new(None),
-            last_settings: Mutex::new(None),
+            last_identify: Arc::default(),
+            last_settings: Arc::default(),
             pending_settings: Mutex::new(None),
+            identity_restored: AtomicBool::new(false),
             runtime,
             enabled,
         }
     }
 
-    /// The signed-in account's user id, so events join the account's person even on devices whose
-    /// own person can no longer merge into it; this install's random id while signed out.
-    fn distinct_id(&self) -> String {
-        self.pending_identity
+    /// Like PostHog's reset: later signed-out events and settings don't join the person the old
+    /// id was linked to.
+    fn replace_device_id(&self, identity: &mut Identity) {
+        identity.device_id = new_device_id(self.store.as_deref());
+        identity.link = DeviceLink::Unlinked;
+    }
+
+    /// Who to send as now, read once so an event's distinct id and account group agree. A
+    /// signed-out send never uses an id an identify linked to an account.
+    fn sender(&self) -> (String, Option<Account>) {
+        let mut identity = self
+            .identity
             .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .as_ref()
-            .map_or_else(
-                || self.device_id.clone(),
-                |identity| identity.user_id.clone(),
-            )
+            .unwrap_or_else(|poison| poison.into_inner());
+        if identity.account.is_none() && identity.link != DeviceLink::Unlinked {
+            self.replace_device_id(&mut identity);
+        }
+        (identity.distinct_id(), identity.account.clone())
     }
 
-    fn is_internal(&self) -> bool {
-        self.internal_build
-            || self
-                .pending_identity
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner())
-                .as_ref()
-                .is_some_and(|identity| identity.internal)
+    fn distinct_id(&self) -> String {
+        self.sender().0
     }
 
-    fn enrich(&self, payload: &mut AnalyticsPayload) {
+    /// Adds the shared properties and returns the distinct id to send the event as.
+    fn enrich(&self, payload: &mut AnalyticsPayload) -> String {
         let app_version = crate::platform::package::VERSION;
         let app_id = crate::platform::package::AppIds::current().app_user_model_id;
         let session_id = self
@@ -276,21 +350,17 @@ impl AnalyticsCore {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .session_id(SystemTime::now());
-        let groups = self
-            .groups
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .clone();
+        let (distinct_id, account) = self.sender();
 
         payload
             .props
             .insert("$session_id".into(), session_id.into());
-        for (group_type, group_key) in groups {
+        if let Some(account) = &account {
             payload
                 .groups
                 .get_or_insert_default()
-                .entry(group_type)
-                .or_insert(group_key);
+                .entry("account".into())
+                .or_insert_with(|| account.user_id.clone());
         }
         payload
             .props
@@ -307,11 +377,10 @@ impl AnalyticsCore {
         payload
             .props
             .entry("analytics_schema_version".into())
-            .or_insert(1.into());
-        payload
-            .props
-            .entry("is_internal".into())
-            .or_insert(self.is_internal().into());
+            .or_insert(super::schema::SCHEMA_VERSION.into());
+        payload.props.entry("is_internal".into()).or_insert(
+            (self.internal_build || account.is_some_and(|account| account.internal)).into(),
+        );
         payload
             .props
             .entry("app_identifier".into())
@@ -340,24 +409,32 @@ impl AnalyticsCore {
                 "os_version": anlg_host::os_version(),
             })
         });
+        distinct_id
     }
 
     fn track(&self, event: String, props: &[(&str, Value)]) -> bool {
         if !(self.enabled)() {
             return false;
         }
+        let Some(allowed) = super::schema::allowed(&event) else {
+            tracing::warn!(event, "dropped an analytics event missing from the schema");
+            return false;
+        };
         let Ok(permit) = self.permits.clone().try_acquire_owned() else {
             return false;
         };
         let guard = self.in_flight.acquire();
         let mut builder = AnalyticsPayload::builder(event);
         for (key, value) in props {
-            builder = builder.with(*key, value.clone());
+            if allowed.contains(key) || super::schema::COMMON.contains(key) {
+                builder = builder.with(*key, value.clone());
+            } else {
+                tracing::warn!(key, "dropped an analytics property missing from the schema");
+            }
         }
         let mut payload = builder.build();
-        self.enrich(&mut payload);
+        let distinct_id = self.enrich(&mut payload);
         let client = self.client.clone();
-        let distinct_id = self.distinct_id();
         self.runtime.spawn(async move {
             let _permit = permit;
             let _guard = guard;
@@ -369,6 +446,16 @@ impl AnalyticsCore {
     }
 
     fn set_properties(&self, set: Map<String, Value>, set_once: Map<String, Value>) -> bool {
+        self.send_properties(self.distinct_id(), set, set_once, || {})
+    }
+
+    fn send_properties(
+        &self,
+        distinct_id: String,
+        set: Map<String, Value>,
+        set_once: Map<String, Value>,
+        failed: impl FnOnce() + Send + 'static,
+    ) -> bool {
         if !(self.enabled)() {
             return false;
         }
@@ -380,22 +467,68 @@ impl AnalyticsCore {
         };
         let guard = self.in_flight.acquire();
         let mut builder = PropertiesPayload::builder();
-        for (key, value) in set {
+        let person = |key: &String| super::schema::PERSON.contains(&key.as_str());
+        for (key, value) in set.into_iter().filter(|(key, _)| person(key)) {
             builder = builder.set(key, value);
         }
-        for (key, value) in set_once {
+        for (key, value) in set_once.into_iter().filter(|(key, _)| person(key)) {
             builder = builder.set_once(key, value);
         }
         let payload = builder.build();
         let client = self.client.clone();
-        let distinct_id = self.distinct_id();
         self.runtime.spawn(async move {
             let _permit = permit;
             let _guard = guard;
             if let Err(error) = client.set_properties(distinct_id, payload).await {
+                failed();
                 tracing::debug!(%error, "analytics properties delivery failed");
             }
         });
+        true
+    }
+
+    /// Follows the local sign-in, so events carry the account as soon as it is known, before its
+    /// plan loads. Leaving an account, or signing in to one the install id may not belong to,
+    /// first replaces the id.
+    fn set_account(&self, user_id: Option<&str>, internal: bool) -> bool {
+        let user_id = user_id.filter(|id| !id.is_empty());
+        {
+            let mut identity = self
+                .identity
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            let current = identity
+                .account
+                .as_ref()
+                .map(|account| account.user_id.as_str());
+            if current == user_id {
+                if let Some(account) = &mut identity.account {
+                    account.internal = internal;
+                }
+                return false;
+            }
+            let linked_elsewhere = user_id.is_some_and(|user_id| match &identity.link {
+                DeviceLink::Unlinked => false,
+                DeviceLink::Account(owner) => owner != user_id,
+                DeviceLink::Unknown => true,
+            });
+            let replaced = identity.account.is_some() || linked_elsewhere;
+            if replaced {
+                self.replace_device_id(&mut identity);
+            }
+            let alias = (!replaced).then(|| identity.device_id.clone());
+            identity.account = user_id.map(|user_id| Account {
+                user_id: user_id.to_owned(),
+                internal,
+                profile: None,
+                alias,
+            });
+        }
+        *self
+            .last_identify
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = None;
+        self.sync_settings_properties_if_pending();
         true
     }
 
@@ -410,101 +543,157 @@ impl AnalyticsCore {
         if user_id.is_empty() {
             return false;
         }
-        let created_at = created_at
-            .map(str::trim)
-            .filter(|ts| !ts.is_empty())
-            .map(str::to_owned);
-        *self
-            .pending_identity
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner()) = Some(PendingIdentity {
-            user_id: user_id.to_owned(),
-            internal,
-            plan: plan.to_owned(),
-            trial_end,
-            created_at: created_at.clone(),
-        });
+        self.set_account(Some(user_id), internal);
+        {
+            let mut identity = self
+                .identity
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            let Some(account) = identity
+                .account
+                .as_mut()
+                .filter(|account| account.user_id == user_id)
+            else {
+                return false;
+            };
+            account.profile = Some(Profile {
+                plan: plan.to_owned(),
+                trial_end,
+                created_at: created_at
+                    .map(str::trim)
+                    .filter(|ts| !ts.is_empty())
+                    .map(str::to_owned),
+            });
+        }
+        self.sync_identity()
+    }
+
+    /// Sends the loaded account's properties once per change. The install id is sent as the alias
+    /// that joins its earlier signed-out events to the account only once its link to this account
+    /// is saved, so a failed write never leaves an alias the next launch can't see.
+    fn sync_identity(&self) -> bool {
         if !(self.enabled)() {
             return false;
         }
+        let Some(account) = self
+            .identity
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .account
+            .clone()
+        else {
+            return false;
+        };
+        let Some(Profile {
+            plan,
+            trial_end,
+            created_at,
+        }) = account.profile
+        else {
+            return false;
+        };
+        let user_id = account.user_id;
+        let internal = self.internal_build || account.internal;
         let app_version = crate::platform::package::VERSION;
         let signature =
             format!("{user_id}:{internal}:{plan}:{trial_end:?}:{created_at:?}:{app_version}");
-        {
-            let mut last = self
-                .last_identify
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner());
-            if last.as_deref() == Some(signature.as_str()) {
-                return false;
-            }
-            let Ok(permit) = self.permits.clone().try_acquire_owned() else {
-                return false;
-            };
-            let guard = self.in_flight.acquire();
-            *last = Some(signature);
-            self.groups
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner())
-                .insert("account".into(), user_id.into());
-
-            let trial_end_date = trial_end
-                .and_then(|ts| chrono::DateTime::from_timestamp(ts, 0))
-                .map(|dt| dt.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
-            let mut set_props = PropertiesPayload::builder()
-                .set("is_signed_up", true)
-                .set("is_internal", self.is_internal())
-                .set("app_version", app_version)
-                .set("app_shell", "gpui")
-                .set("platform", std::env::consts::OS)
-                .set("os_version", anlg_host::os_version())
-                .set("plan", plan);
-            let mut group_props = HashMap::from([("plan".to_owned(), json!(plan))]);
-            if let Some(date) = created_at {
-                set_props = set_props.set("account_created_date", date.clone());
-                group_props.insert("created_at".into(), json!(date));
-            }
-            if let Some(date) = trial_end_date {
-                set_props = set_props.set("trial_end_date", date.clone());
-                group_props.insert("trial_end_date".into(), json!(date));
-            }
-            let mut payload = set_props.build();
-            payload.group = Some(AnalyticsGroup {
-                r#type: "account".into(),
-                key: user_id.into(),
-                properties: group_props,
-            });
-            let client = self.client.clone();
-            let user_id = user_id.to_owned();
-            let device_id = self.device_id.clone();
-            self.runtime.spawn(async move {
-                let _permit = permit;
-                let _guard = guard;
-                if let Err(error) = client.identify(user_id, device_id, payload).await {
-                    tracing::debug!(%error, "analytics identify delivery failed");
-                }
-            });
-        }
-        self.sync_settings_properties_if_pending();
-        true
-    }
-
-    fn sync_identity(&self) -> bool {
-        let pending = self
-            .pending_identity
+        let mut last = self
+            .last_identify
             .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .clone();
-        let Some(pending) = pending else {
+            .unwrap_or_else(|poison| poison.into_inner());
+        if last.as_deref() == Some(signature.as_str()) {
+            return false;
+        }
+        let Ok(permit) = self.permits.clone().try_acquire_owned() else {
             return false;
         };
-        self.identify(
-            &pending.user_id,
-            pending.internal,
-            &pending.plan,
-            pending.trial_end,
-            pending.created_at.as_deref(),
-        )
+        let guard = self.in_flight.acquire();
+        *last = Some(signature.clone());
+        let alias = account.alias.filter(|alias| {
+            let mut identity = self
+                .identity
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            if identity.device_id != *alias {
+                return false;
+            }
+            match &identity.link {
+                DeviceLink::Account(owner) => *owner == user_id,
+                DeviceLink::Unlinked => {
+                    // If replacing the stored id failed, it may be one an earlier identify linked.
+                    // Saving this id first keeps the link describing the id on disk.
+                    let saved = self.store.as_ref().is_none_or(|store| {
+                        store
+                            .set(
+                                ANALYTICS_STORE_SCOPE,
+                                DEVICE_ID_STORE_KEY,
+                                Value::String(alias.clone()),
+                            )
+                            .and_then(|()| {
+                                store.set(
+                                    ANALYTICS_STORE_SCOPE,
+                                    DEVICE_LINK_STORE_KEY,
+                                    json!({ "device_id": alias, "user_id": user_id }),
+                                )
+                            })
+                            .inspect_err(|error| {
+                                tracing::debug!(%error, "failed to persist the analytics device link");
+                            })
+                            .is_ok()
+                    });
+                    if saved {
+                        identity.link = DeviceLink::Account(user_id.clone());
+                    }
+                    saved
+                }
+                DeviceLink::Unknown => false,
+            }
+        });
+
+        let trial_end_date = trial_end
+            .and_then(|ts| chrono::DateTime::from_timestamp(ts, 0))
+            .map(|dt| dt.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+        let mut set_props = PropertiesPayload::builder()
+            .set("is_signed_up", true)
+            .set("is_internal", internal)
+            .set("app_version", app_version)
+            .set("app_shell", "gpui")
+            .set("platform", std::env::consts::OS)
+            .set("os_version", anlg_host::os_version())
+            .set("plan", plan.as_str());
+        let mut group_props = HashMap::from([("plan".to_owned(), json!(plan))]);
+        if let Some(date) = created_at {
+            set_props = set_props.set("account_created_date", date.clone());
+            group_props.insert("created_at".into(), json!(date));
+        }
+        if let Some(date) = trial_end_date {
+            set_props = set_props.set("trial_end_date", date.clone());
+            group_props.insert("trial_end_date".into(), json!(date));
+        }
+        let payload = identify_payload(
+            set_props.build(),
+            AnalyticsGroup {
+                r#type: "account".into(),
+                key: user_id.clone(),
+                properties: group_props,
+            },
+        );
+        let client = self.client.clone();
+        let last_identify = self.last_identify.clone();
+        self.runtime.spawn(async move {
+            let _permit = permit;
+            let _guard = guard;
+            if let Err(error) = client.identify(user_id, alias, payload).await {
+                let mut last = last_identify
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner());
+                if last.as_deref() == Some(signature.as_str()) {
+                    *last = None;
+                }
+                tracing::debug!(%error, "analytics identify delivery failed");
+            }
+        });
+        true
     }
 
     fn sync_settings_properties(&self, snapshot: &Snapshot) -> bool {
@@ -528,8 +717,15 @@ impl AnalyticsCore {
         self.send_settings_properties(map)
     }
 
+    /// Startup has restored the saved sign-in or found none. Settings wait for it, so they reach
+    /// the person the session belongs to rather than whoever this install id was last linked to.
+    fn restore_identity_finished(&self) -> bool {
+        self.identity_restored.store(true, Ordering::Release);
+        self.sync_settings_properties_if_pending()
+    }
+
     fn send_settings_properties(&self, map: Map<String, Value>) -> bool {
-        if !(self.enabled)() {
+        if !(self.enabled)() || !self.identity_restored.load(Ordering::Acquire) {
             return false;
         }
         let sent = (self.distinct_id(), map);
@@ -540,7 +736,17 @@ impl AnalyticsCore {
         if last.as_ref() == Some(&sent) {
             return false;
         }
-        if !self.set_properties(sent.1.clone(), Map::new()) {
+        let last_settings = self.last_settings.clone();
+        let failed_sent = sent.clone();
+        let failed = move || {
+            let mut last = last_settings
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            if last.as_ref() == Some(&failed_sent) {
+                *last = None;
+            }
+        };
+        if !self.send_properties(sent.0.clone(), sent.1.clone(), Map::new(), failed) {
             return false;
         }
         *last = Some(sent);
@@ -589,12 +795,11 @@ impl AnalyticsCore {
         let mut builder = AnalyticsPayload::builder("app_first_opened");
         builder = builder.with("first_open_marker", json!("local_install"));
         let mut payload = builder.build();
-        self.enrich(&mut payload);
+        let distinct_id = self.enrich(&mut payload);
         let client = self.client.clone();
         let store = store.clone();
         let recorded = self.first_open_recorded.clone();
         let claimed = self.first_open_claimed.clone();
-        let distinct_id = self.distinct_id();
         self.runtime.spawn(async move {
             let _permit = permit;
             let _guard = guard;
@@ -623,24 +828,21 @@ impl AnalyticsCore {
     }
 
     fn clear_identity(&self) {
-        self.groups
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .clear();
-        *self
-            .last_identify
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner()) = None;
-        *self
-            .pending_identity
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner()) = None;
-        self.sync_settings_properties_if_pending();
+        self.set_account(None, false);
     }
 
     fn flush(&self, timeout: Duration) -> bool {
         self.in_flight.wait_idle(timeout)
     }
+}
+
+/// `$identify` sets only the person properties the schema lists, and names the account group.
+fn identify_payload(mut person: PropertiesPayload, group: AnalyticsGroup) -> PropertiesPayload {
+    person
+        .set
+        .retain(|key, _| super::schema::PERSON.contains(&key.as_str()));
+    person.group = Some(group);
+    person
 }
 
 fn settings_properties_map(snapshot: &Snapshot) -> Map<String, Value> {
@@ -697,6 +899,13 @@ pub(super) fn set_properties(set: Map<String, Value>, set_once: Map<String, Valu
     }
 }
 
+pub(super) fn set_account(user_id: Option<&str>, email: Option<&str>) {
+    if let Some(holder) = ANALYTICS.get() {
+        let internal = email.is_some_and(is_internal_email);
+        let _ = holder.core.set_account(user_id, internal);
+    }
+}
+
 pub(super) fn identify(
     user_id: &str,
     email: Option<&str>,
@@ -735,6 +944,12 @@ pub(super) fn sync_settings_properties(snapshot: &Snapshot) {
 pub(super) fn sync_settings_properties_if_pending() {
     if let Some(holder) = ANALYTICS.get() {
         let _ = holder.core.sync_settings_properties_if_pending();
+    }
+}
+
+pub(super) fn restore_identity_finished() {
+    if let Some(holder) = ANALYTICS.get() {
+        let _ = holder.core.restore_identity_finished();
     }
 }
 
@@ -794,9 +1009,8 @@ mod tests {
                 .mount(&server)
                 .await;
         });
-        let client = AnalyticsClientBuilder::default()
-            .with_posthog_endpoint("phc_test", server.uri())
-            .build();
+        let client =
+            AnalyticsClientBuilder::default().with_posthog_endpoint("phc_test", server.uri());
         let enabled = Arc::new(AtomicBool::new(false));
         let toggle = enabled.clone();
         let core = AnalyticsCore::new(
@@ -807,7 +1021,6 @@ mod tests {
         );
         assert!(!core.track("app_opened".into(), &[]));
         assert!(!core.identify("user-1", false, "pro", None, Some("2026-01-01T00:00:00Z")));
-        assert!(core.groups.lock().unwrap().is_empty());
         assert!(core.last_identify.lock().unwrap().is_none());
         assert_eq!(core.permits.available_permits(), MAX_CONCURRENT_EVENTS);
         assert_eq!(rt.block_on(server.received_requests()).unwrap().len(), 0);
@@ -815,14 +1028,6 @@ mod tests {
         enabled.store(true, Ordering::SeqCst);
         assert!(core.sync_identity());
         assert!(core.flush(Duration::from_secs(5)));
-        assert_eq!(
-            core.groups
-                .lock()
-                .unwrap()
-                .get("account")
-                .map(String::as_str),
-            Some("user-1")
-        );
         assert!(core.last_identify.lock().unwrap().is_some());
         assert!(!core.sync_identity());
 
@@ -830,12 +1035,19 @@ mod tests {
         assert_eq!(requests.len(), 2);
         let identify_body: Value = serde_json::from_slice(&requests[0].body).unwrap();
         assert_eq!(identify_body["event"], "$identify");
+        for key in ["is_signed_up", "is_internal", "plan", "app_version"] {
+            assert!(
+                identify_body["properties"]["$set"].get(key).is_some(),
+                "{key}"
+            );
+        }
         assert_eq!(
             identify_body["properties"]["$set"]["account_created_date"],
             "2026-01-01T00:00:00Z"
         );
         let group_body: Value = serde_json::from_slice(&requests[1].body).unwrap();
         assert_eq!(group_body["event"], "$groupidentify");
+        assert_eq!(group_body["properties"]["$group_key"], "user-1");
         assert_eq!(
             group_body["properties"]["$group_set"]["created_at"],
             "2026-01-01T00:00:00Z"
@@ -843,8 +1055,59 @@ mod tests {
 
         core.clear_identity();
         assert!(!core.sync_identity());
-        assert!(core.groups.lock().unwrap().is_empty());
+        assert_ne!(core.distinct_id(), "user-1");
         assert!(core.last_identify.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn identify_drops_person_properties_missing_from_the_schema() {
+        let payload = identify_payload(
+            PropertiesPayload::builder()
+                .set("plan", "pro")
+                .set("favorite_color", "blue")
+                .build(),
+            AnalyticsGroup {
+                r#type: "account".into(),
+                key: "user-1".into(),
+                properties: HashMap::new(),
+            },
+        );
+        assert_eq!(payload.set.get("plan"), Some(&json!("pro")));
+        assert!(!payload.set.contains_key("favorite_color"));
+    }
+
+    #[test]
+    fn an_event_cannot_set_person_properties_of_its_own() {
+        let rt = runtime();
+        let server = rt.block_on(MockServer::start());
+        rt.block_on(async {
+            Mock::given(method("POST"))
+                .and(path("/i/v0/e/"))
+                .respond_with(ResponseTemplate::new(200))
+                .mount(&server)
+                .await;
+        });
+        let client =
+            AnalyticsClientBuilder::default().with_posthog_endpoint("phc_test", server.uri());
+        let core = AnalyticsCore::new(client, rt.handle().clone(), None, Box::new(|| true));
+        assert!(core.track(
+            "app_opened".into(),
+            &[(
+                "$set",
+                serde_json::json!({ "email": "someone@example.com" })
+            )],
+        ));
+        assert!(core.flush(Duration::from_secs(5)));
+
+        let event = rt
+            .block_on(server.received_requests())
+            .unwrap()
+            .iter()
+            .map(|request| serde_json::from_slice::<Value>(&request.body).unwrap())
+            .find(|body| body["event"] == "app_opened")
+            .unwrap();
+        assert!(event["properties"]["$set"].get("email").is_none());
+        assert_eq!(event["properties"]["$set"]["app_shell"], "gpui");
     }
 
     #[test]
@@ -859,9 +1122,8 @@ mod tests {
                 .mount(&server)
                 .await;
         });
-        let client = AnalyticsClientBuilder::default()
-            .with_posthog_endpoint("phc_test", server.uri())
-            .build();
+        let client =
+            AnalyticsClientBuilder::default().with_posthog_endpoint("phc_test", server.uri());
         let core = AnalyticsCore::new(
             client,
             rt.handle().clone(),
@@ -884,7 +1146,8 @@ mod tests {
             let snapshot =
                 crate::product::settings::decode(&watch.snapshots.borrow().rows).unwrap();
             super::super::apply_consent(&snapshot);
-            assert!(core.track("before_opt_out".into(), &[]));
+            assert!(core.track("app_opened".into(), &[]));
+            assert!(core.flush(Duration::from_secs(5)));
 
             let saved = crate::product::settings::save(
                 &settings,
@@ -893,9 +1156,9 @@ mod tests {
                 json!(false),
             )
             .unwrap();
-            assert!(!core.track("right_after_opt_out".into(), &[]));
+            assert!(!core.track("show_main_window".into(), &[]));
             assert_eq!(saved.receive().await.unwrap().value, json!(false));
-            assert!(!core.track("after_opt_out_is_stored".into(), &[]));
+            assert!(!core.track("app_exit_requested".into(), &[]));
             watch.unsubscribe().await.unwrap();
             settings.shutdown().await.unwrap();
         });
@@ -909,7 +1172,7 @@ mod tests {
                 body["event"].as_str().unwrap_or_default().to_owned()
             })
             .collect();
-        assert_eq!(events, ["before_opt_out"]);
+        assert_eq!(events, ["app_opened"]);
     }
 
     #[test]
@@ -926,15 +1189,15 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(StoreJson::at(dir.path().join("store.json")));
-        let client = AnalyticsClientBuilder::default()
-            .with_posthog_endpoint("phc_test", server.uri())
-            .build();
+        let client =
+            AnalyticsClientBuilder::default().with_posthog_endpoint("phc_test", server.uri());
         let core = AnalyticsCore::new(
             client,
             rt.handle().clone(),
             Some(store.clone()),
             Box::new(|| true),
         );
+        core.restore_identity_finished();
 
         assert!(core.track_first_open_if_needed(Some(&store)));
         assert!(!core.track_first_open_if_needed(Some(&store)));
@@ -1033,7 +1296,7 @@ mod tests {
         let store = Arc::new(StoreJson::at(dir.path().join("store.json")));
         let core = |store: Option<Arc<StoreJson>>| {
             AnalyticsCore::new(
-                AnalyticsClientBuilder::default().build(),
+                AnalyticsClientBuilder::default(),
                 rt.handle().clone(),
                 store,
                 Box::new(|| true),
@@ -1061,13 +1324,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(StoreJson::at(dir.path().join("store.json")));
         let core = AnalyticsCore::new(
-            AnalyticsClientBuilder::default()
-                .with_posthog_endpoint("phc_test", server.uri())
-                .build(),
+            AnalyticsClientBuilder::default().with_posthog_endpoint("phc_test", server.uri()),
             rt.handle().clone(),
-            Some(store),
+            Some(store.clone()),
             Box::new(|| true),
         );
+        let device = core.distinct_id();
 
         assert!(core.track("app_started".into(), &[]));
         assert!(core.flush(Duration::from_secs(5)));
@@ -1079,8 +1341,16 @@ mod tests {
         assert!(core.track("user_signed_out".into(), &[]));
         assert!(core.flush(Duration::from_secs(5)));
 
-        let device = core.device_id.clone();
-        let sent: Vec<(String, String, Value)> = rt
+        let signed_out = core.distinct_id();
+        assert_ne!(signed_out, device);
+        let restarted = AnalyticsCore::new(
+            AnalyticsClientBuilder::default(),
+            rt.handle().clone(),
+            Some(store),
+            Box::new(|| true),
+        );
+        assert_eq!(restarted.distinct_id(), signed_out);
+        let sent: Vec<(String, String, Value, Value)> = rt
             .block_on(server.received_requests())
             .unwrap()
             .iter()
@@ -1090,21 +1360,43 @@ mod tests {
                     body["event"].as_str().unwrap_or_default().to_owned(),
                     body["$distinct_id"].as_str().unwrap_or_default().to_owned(),
                     body["properties"]["is_internal"].clone(),
+                    body["properties"]["$anon_distinct_id"].clone(),
                 )
             })
             .collect();
         assert_eq!(
             sent,
             [
-                ("app_started".to_owned(), device.clone(), json!(false)),
-                ("$identify".to_owned(), "user-1".to_owned(), Value::Null),
+                (
+                    "app_started".to_owned(),
+                    device.clone(),
+                    json!(false),
+                    Value::Null
+                ),
+                (
+                    "$identify".to_owned(),
+                    "user-1".to_owned(),
+                    Value::Null,
+                    json!(device)
+                ),
                 (
                     "$groupidentify".to_owned(),
                     "user-1".to_owned(),
+                    Value::Null,
                     Value::Null
                 ),
-                ("note_created".to_owned(), "user-1".to_owned(), json!(true)),
-                ("user_signed_out".to_owned(), device, json!(false)),
+                (
+                    "note_created".to_owned(),
+                    "user-1".to_owned(),
+                    json!(true),
+                    Value::Null
+                ),
+                (
+                    "user_signed_out".to_owned(),
+                    signed_out,
+                    json!(false),
+                    Value::Null
+                ),
             ]
         );
     }
@@ -1123,13 +1415,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(StoreJson::at(dir.path().join("store.json")));
         let core = AnalyticsCore::new(
-            AnalyticsClientBuilder::default()
-                .with_posthog_endpoint("phc_test", server.uri())
-                .build(),
+            AnalyticsClientBuilder::default().with_posthog_endpoint("phc_test", server.uri()),
             rt.handle().clone(),
             Some(store),
             Box::new(|| true),
         );
+        core.restore_identity_finished();
+        let device = core.distinct_id();
 
         assert!(core.sync_settings_properties(&Snapshot::new()));
         assert!(!core.sync_settings_properties(&Snapshot::new()));
@@ -1139,7 +1431,12 @@ mod tests {
         assert!(core.identify("user-2", false, "free", None, None));
         assert!(core.flush(Duration::from_secs(5)));
         assert!(!core.sync_settings_properties(&Snapshot::new()));
+        core.clear_identity();
+        assert!(core.flush(Duration::from_secs(5)));
+        assert!(!core.sync_settings_properties(&Snapshot::new()));
 
+        let signed_out = core.distinct_id();
+        assert_ne!(signed_out, device);
         let settings_sent_to: Vec<String> = rt
             .block_on(server.received_requests())
             .unwrap()
@@ -1150,8 +1447,472 @@ mod tests {
             .collect();
         assert_eq!(
             settings_sent_to,
-            [core.device_id.clone(), "user-1".into(), "user-2".into()]
+            [device, "user-1".into(), "user-2".into(), signed_out]
         );
+    }
+
+    #[test]
+    fn events_before_the_account_loads_are_sent_as_the_signed_in_account() {
+        let rt = runtime();
+        let server = rt.block_on(MockServer::start());
+        rt.block_on(async {
+            Mock::given(method("POST"))
+                .and(path("/i/v0/e/"))
+                .respond_with(ResponseTemplate::new(200))
+                .mount(&server)
+                .await;
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(StoreJson::at(dir.path().join("store.json")));
+        let launch = || {
+            AnalyticsCore::new(
+                AnalyticsClientBuilder::default().with_posthog_endpoint("phc_test", server.uri()),
+                rt.handle().clone(),
+                Some(store.clone()),
+                Box::new(|| true),
+            )
+        };
+
+        let signing_in = launch();
+        let device = signing_in.distinct_id();
+        assert!(signing_in.track("auth_started".into(), &[]));
+        assert!(signing_in.flush(Duration::from_secs(5)));
+        signing_in.set_account(Some("user-1"), true);
+        assert!(signing_in.track("user_signed_in".into(), &[]));
+        assert!(signing_in.flush(Duration::from_secs(5)));
+        assert!(signing_in.identify("user-1", true, "pro", None, None));
+        assert!(signing_in.flush(Duration::from_secs(5)));
+
+        let restored = launch();
+        restored.set_account(Some("user-1"), true);
+        assert!(restored.track("app_started".into(), &[]));
+        assert!(restored.flush(Duration::from_secs(5)));
+
+        let bodies: Vec<Value> = rt
+            .block_on(server.received_requests())
+            .unwrap()
+            .iter()
+            .map(|request| serde_json::from_slice(&request.body).unwrap())
+            .collect();
+        let events: Vec<(String, String, Value, Value)> = bodies
+            .iter()
+            .filter(|body| !body["event"].as_str().unwrap_or_default().starts_with('$'))
+            .map(|body| {
+                (
+                    body["event"].as_str().unwrap_or_default().to_owned(),
+                    body["$distinct_id"].as_str().unwrap_or_default().to_owned(),
+                    body["properties"]["$groups"]["account"].clone(),
+                    body["properties"]["is_internal"].clone(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            events,
+            [
+                (
+                    "auth_started".to_owned(),
+                    device.clone(),
+                    Value::Null,
+                    json!(false)
+                ),
+                (
+                    "user_signed_in".to_owned(),
+                    "user-1".to_owned(),
+                    json!("user-1"),
+                    json!(true)
+                ),
+                (
+                    "app_started".to_owned(),
+                    "user-1".to_owned(),
+                    json!("user-1"),
+                    json!(true)
+                ),
+            ]
+        );
+        let identify = bodies
+            .iter()
+            .find(|body| body["event"] == "$identify")
+            .unwrap();
+        assert_eq!(identify["properties"]["$anon_distinct_id"], json!(device));
+    }
+
+    #[test]
+    fn turning_usage_data_off_during_identify_stops_its_next_request() {
+        let rt = runtime();
+        let server = rt.block_on(MockServer::start());
+        rt.block_on(async {
+            Mock::given(method("POST"))
+                .and(path("/i/v0/e/"))
+                .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_millis(500)))
+                .mount(&server)
+                .await;
+        });
+        let enabled = Arc::new(AtomicBool::new(true));
+        let toggle = enabled.clone();
+        let core = AnalyticsCore::new(
+            AnalyticsClientBuilder::default().with_posthog_endpoint("phc_test", server.uri()),
+            rt.handle().clone(),
+            None,
+            Box::new(move || toggle.load(Ordering::SeqCst)),
+        );
+
+        assert!(core.identify("user-1", false, "pro", None, None));
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while rt.block_on(server.received_requests()).unwrap().is_empty() {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        enabled.store(false, Ordering::SeqCst);
+        assert!(core.flush(Duration::from_secs(5)));
+
+        let events: Vec<String> = rt
+            .block_on(server.received_requests())
+            .unwrap()
+            .iter()
+            .map(|request| {
+                let body: Value = serde_json::from_slice(&request.body).unwrap();
+                body["event"].as_str().unwrap_or_default().to_owned()
+            })
+            .collect();
+        assert_eq!(events, ["$identify"]);
+
+        enabled.store(true, Ordering::SeqCst);
+        assert!(core.sync_identity());
+        assert!(core.flush(Duration::from_secs(5)));
+        let events: Vec<String> = rt
+            .block_on(server.received_requests())
+            .unwrap()
+            .iter()
+            .map(|request| {
+                let body: Value = serde_json::from_slice(&request.body).unwrap();
+                body["event"].as_str().unwrap_or_default().to_owned()
+            })
+            .collect();
+        assert_eq!(events, ["$identify", "$identify", "$groupidentify"]);
+    }
+
+    #[test]
+    fn an_account_switch_while_sending_is_saturated_keeps_events_on_one_account() {
+        let rt = runtime();
+        let server = rt.block_on(MockServer::start());
+        rt.block_on(async {
+            Mock::given(method("POST"))
+                .and(path("/i/v0/e/"))
+                .respond_with(ResponseTemplate::new(200))
+                .mount(&server)
+                .await;
+        });
+        let core = AnalyticsCore::new(
+            AnalyticsClientBuilder::default().with_posthog_endpoint("phc_test", server.uri()),
+            rt.handle().clone(),
+            None,
+            Box::new(|| true),
+        );
+
+        assert!(core.identify("user-1", false, "pro", None, None));
+        assert!(core.flush(Duration::from_secs(5)));
+        let saturated = core
+            .permits
+            .clone()
+            .try_acquire_many_owned(MAX_CONCURRENT_EVENTS as u32)
+            .unwrap();
+        assert!(!core.identify("user-2", false, "pro", None, None));
+        drop(saturated);
+        assert!(core.track("note_created".into(), &[]));
+        assert!(core.flush(Duration::from_secs(5)));
+
+        let note = rt
+            .block_on(server.received_requests())
+            .unwrap()
+            .iter()
+            .map(|request| serde_json::from_slice::<Value>(&request.body).unwrap())
+            .find(|body| body["event"] == "note_created")
+            .unwrap();
+        assert_eq!(note["$distinct_id"], "user-2");
+        assert_eq!(note["properties"]["$groups"]["account"], "user-2");
+    }
+
+    #[test]
+    fn a_sign_out_while_the_app_was_closed_retires_the_linked_install_id() {
+        let rt = runtime();
+        let server = rt.block_on(MockServer::start());
+        rt.block_on(async {
+            Mock::given(method("POST"))
+                .and(path("/i/v0/e/"))
+                .respond_with(ResponseTemplate::new(200))
+                .mount(&server)
+                .await;
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(StoreJson::at(dir.path().join("store.json")));
+        let launch = || {
+            AnalyticsCore::new(
+                AnalyticsClientBuilder::default().with_posthog_endpoint("phc_test", server.uri()),
+                rt.handle().clone(),
+                Some(store.clone()),
+                Box::new(|| true),
+            )
+        };
+
+        let signed_in = launch();
+        let linked = signed_in.distinct_id();
+        signed_in.restore_identity_finished();
+        signed_in.set_account(Some("user-1"), false);
+        assert!(signed_in.identify("user-1", false, "pro", None, None));
+        assert!(signed_in.flush(Duration::from_secs(5)));
+
+        let signed_out = launch();
+        signed_out.restore_identity_finished();
+        assert!(signed_out.sync_settings_properties(&Snapshot::new()));
+        assert!(signed_out.flush(Duration::from_secs(5)));
+        assert!(signed_out.track("app_started".into(), &[]));
+        assert!(signed_out.flush(Duration::from_secs(5)));
+        let fresh = signed_out.distinct_id();
+        assert_ne!(fresh, linked);
+        assert_eq!(launch().distinct_id(), fresh);
+
+        let sent: Vec<(String, String)> = rt
+            .block_on(server.received_requests())
+            .unwrap()
+            .iter()
+            .map(|request| {
+                let body: Value = serde_json::from_slice(&request.body).unwrap();
+                (
+                    body["event"].as_str().unwrap_or_default().to_owned(),
+                    body["$distinct_id"].as_str().unwrap_or_default().to_owned(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            sent,
+            [
+                ("$identify".to_owned(), "user-1".to_owned()),
+                ("$groupidentify".to_owned(), "user-1".to_owned()),
+                ("$set".to_owned(), fresh.clone()),
+                ("app_started".to_owned(), fresh),
+            ]
+        );
+    }
+
+    #[test]
+    fn startup_settings_wait_for_the_restored_sign_in() {
+        let rt = runtime();
+        let server = rt.block_on(MockServer::start());
+        rt.block_on(async {
+            Mock::given(method("POST"))
+                .and(path("/i/v0/e/"))
+                .respond_with(ResponseTemplate::new(200))
+                .mount(&server)
+                .await;
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(StoreJson::at(dir.path().join("store.json")));
+        let launch = || {
+            AnalyticsCore::new(
+                AnalyticsClientBuilder::default().with_posthog_endpoint("phc_test", server.uri()),
+                rt.handle().clone(),
+                Some(store.clone()),
+                Box::new(|| true),
+            )
+        };
+
+        let as_a = launch();
+        let device = as_a.distinct_id();
+        as_a.restore_identity_finished();
+        assert!(as_a.identify("user-a", false, "pro", None, None));
+        assert!(as_a.flush(Duration::from_secs(5)));
+
+        let as_b = launch();
+        assert!(!as_b.sync_settings_properties(&Snapshot::new()));
+        as_b.set_account(Some("user-b"), false);
+        assert!(as_b.restore_identity_finished());
+        assert!(as_b.flush(Duration::from_secs(5)));
+        assert!(as_b.identify("user-b", false, "pro", None, None));
+        assert!(as_b.flush(Duration::from_secs(5)));
+
+        let sent: Vec<(String, String, Value)> = rt
+            .block_on(server.received_requests())
+            .unwrap()
+            .iter()
+            .map(|request| {
+                let body: Value = serde_json::from_slice(&request.body).unwrap();
+                (
+                    body["event"].as_str().unwrap_or_default().to_owned(),
+                    body["$distinct_id"].as_str().unwrap_or_default().to_owned(),
+                    body["properties"]["$anon_distinct_id"].clone(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            sent,
+            [
+                ("$identify".to_owned(), "user-a".to_owned(), json!(device)),
+                (
+                    "$groupidentify".to_owned(),
+                    "user-a".to_owned(),
+                    Value::Null
+                ),
+                ("$set".to_owned(), "user-b".to_owned(), Value::Null),
+                ("$identify".to_owned(), "user-b".to_owned(), Value::Null),
+                (
+                    "$groupidentify".to_owned(),
+                    "user-b".to_owned(),
+                    Value::Null
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_install_id_whose_link_is_not_saved_or_readable_is_never_an_alias() {
+        let rt = runtime();
+        let server = rt.block_on(MockServer::start());
+        rt.block_on(async {
+            Mock::given(method("POST"))
+                .and(path("/i/v0/e/"))
+                .respond_with(ResponseTemplate::new(200))
+                .mount(&server)
+                .await;
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let store_path = dir.path().join("store.json");
+        let store = Arc::new(StoreJson::at(store_path.clone()));
+        let launch = || {
+            AnalyticsCore::new(
+                AnalyticsClientBuilder::default().with_posthog_endpoint("phc_test", server.uri()),
+                rt.handle().clone(),
+                Some(store.clone()),
+                Box::new(|| true),
+            )
+        };
+
+        let unsaved = launch();
+        let device = unsaved.distinct_id();
+        unsaved.restore_identity_finished();
+        let saved_store = std::fs::read(&store_path).unwrap();
+        std::fs::remove_file(&store_path).unwrap();
+        std::fs::create_dir(&store_path).unwrap();
+        assert!(unsaved.identify("user-1", false, "pro", None, None));
+        assert!(unsaved.flush(Duration::from_secs(5)));
+        std::fs::remove_dir(&store_path).unwrap();
+        std::fs::write(&store_path, saved_store).unwrap();
+
+        let restarted = launch();
+        restarted.restore_identity_finished();
+        assert!(restarted.track("app_started".into(), &[]));
+        assert!(restarted.flush(Duration::from_secs(5)));
+
+        store
+            .set(
+                ANALYTICS_STORE_SCOPE,
+                DEVICE_LINK_STORE_KEY,
+                json!("unreadable"),
+            )
+            .unwrap();
+        let signed_out = launch();
+        signed_out.restore_identity_finished();
+        assert!(signed_out.track("app_opened".into(), &[]));
+        assert!(signed_out.flush(Duration::from_secs(5)));
+        let fresh = signed_out.distinct_id();
+        assert_ne!(fresh, device);
+        let signed_in = launch();
+        assert!(signed_in.identify("user-1", false, "pro", None, None));
+        assert!(signed_in.flush(Duration::from_secs(5)));
+
+        let sent: Vec<(String, String, Value)> = rt
+            .block_on(server.received_requests())
+            .unwrap()
+            .iter()
+            .map(|request| {
+                let body: Value = serde_json::from_slice(&request.body).unwrap();
+                (
+                    body["event"].as_str().unwrap_or_default().to_owned(),
+                    body["$distinct_id"].as_str().unwrap_or_default().to_owned(),
+                    body["properties"]["$anon_distinct_id"].clone(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            sent,
+            [
+                ("$identify".to_owned(), "user-1".to_owned(), Value::Null),
+                (
+                    "$groupidentify".to_owned(),
+                    "user-1".to_owned(),
+                    Value::Null
+                ),
+                ("app_started".to_owned(), device, Value::Null),
+                ("app_opened".to_owned(), fresh, Value::Null),
+                ("$identify".to_owned(), "user-1".to_owned(), Value::Null),
+                (
+                    "$groupidentify".to_owned(),
+                    "user-1".to_owned(),
+                    Value::Null
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_link_saved_after_a_failed_install_id_write_never_revives_the_old_id() {
+        let rt = runtime();
+        let server = rt.block_on(MockServer::start());
+        rt.block_on(async {
+            Mock::given(method("POST"))
+                .and(path("/i/v0/e/"))
+                .respond_with(ResponseTemplate::new(200))
+                .mount(&server)
+                .await;
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let store_path = dir.path().join("store.json");
+        let store = Arc::new(StoreJson::at(store_path.clone()));
+        let launch = || {
+            AnalyticsCore::new(
+                AnalyticsClientBuilder::default().with_posthog_endpoint("phc_test", server.uri()),
+                rt.handle().clone(),
+                Some(store.clone()),
+                Box::new(|| true),
+            )
+        };
+
+        let session = launch();
+        let linked_to_a = session.distinct_id();
+        session.restore_identity_finished();
+        assert!(session.identify("user-a", false, "pro", None, None));
+        assert!(session.flush(Duration::from_secs(5)));
+        let saved_store = std::fs::read(&store_path).unwrap();
+        std::fs::remove_file(&store_path).unwrap();
+        std::fs::create_dir(&store_path).unwrap();
+        session.clear_identity();
+        std::fs::remove_dir(&store_path).unwrap();
+        std::fs::write(&store_path, saved_store).unwrap();
+        assert!(session.identify("user-b", false, "pro", None, None));
+        assert!(session.flush(Duration::from_secs(5)));
+
+        let signed_out = launch();
+        signed_out.restore_identity_finished();
+        assert!(signed_out.track("app_started".into(), &[]));
+        assert!(signed_out.flush(Duration::from_secs(5)));
+
+        let sent: Vec<(String, String)> = rt
+            .block_on(server.received_requests())
+            .unwrap()
+            .iter()
+            .map(|request| {
+                let body: Value = serde_json::from_slice(&request.body).unwrap();
+                (
+                    body["event"].as_str().unwrap_or_default().to_owned(),
+                    body["$distinct_id"].as_str().unwrap_or_default().to_owned(),
+                )
+            })
+            .collect();
+        assert!(sent.contains(&("$identify".to_owned(), "user-b".to_owned())));
+        let app_started = sent
+            .iter()
+            .find(|(event, _)| event == "app_started")
+            .unwrap();
+        assert_ne!(app_started.1, linked_to_a);
     }
 
     #[test]
@@ -1174,9 +1935,8 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(StoreJson::at(dir.path().join("store.json")));
-        let client = AnalyticsClientBuilder::default()
-            .with_posthog_endpoint("phc_test", server.uri())
-            .build();
+        let client =
+            AnalyticsClientBuilder::default().with_posthog_endpoint("phc_test", server.uri());
         let core = AnalyticsCore::new(
             client,
             rt.handle().clone(),
@@ -1214,9 +1974,7 @@ mod tests {
             )
             .unwrap();
         let legacy_core = AnalyticsCore::new(
-            AnalyticsClientBuilder::default()
-                .with_posthog_endpoint("phc_test", server.uri())
-                .build(),
+            AnalyticsClientBuilder::default().with_posthog_endpoint("phc_test", server.uri()),
             rt.handle().clone(),
             Some(legacy_store.clone()),
             Box::new(|| true),

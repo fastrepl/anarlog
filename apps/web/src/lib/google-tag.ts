@@ -31,6 +31,16 @@ function getGoogleTagState(win: Window): GoogleTagState {
   return state;
 }
 
+// Google Analytics otherwise reports the full referring address, which can
+// carry a search, a profile or a token. Send only the referring site.
+function referringSite(referrer: string) {
+  try {
+    return referrer ? new URL(referrer).origin : "";
+  } catch {
+    return "";
+  }
+}
+
 export function buildGoogleConsentState(consent: ConsentState) {
   const analyticsConsent = consent.analytics ? "granted" : "denied";
   const adsConsent = consent.marketing ? "granted" : "denied";
@@ -38,7 +48,8 @@ export function buildGoogleConsentState(consent: ConsentState) {
     analytics_storage: analyticsConsent,
     ad_storage: adsConsent,
     ad_user_data: adsConsent,
-    ad_personalization: adsConsent,
+    // Marketing consent covers conversion measurement, never ad personalization.
+    ad_personalization: "denied",
   } as const;
 }
 
@@ -105,13 +116,16 @@ export function configureGoogleTag({
   setGoogleAnalyticsDisabled(!analyticsEnabled);
 
   if (analyticsEnabled && !state.analyticsConfigured) {
+    const pageReferrer = referringSite(document.referrer);
     gtag("config", GOOGLE_ANALYTICS_ID, {
       send_page_view: false,
+      page_referrer: pageReferrer,
     });
     gtag("event", "page_view", {
       send_to: GOOGLE_ANALYTICS_ID,
       page_location: `${window.location.origin}${window.location.pathname}`,
       page_path: window.location.pathname,
+      page_referrer: pageReferrer,
     });
     state.analyticsConfigured = true;
   }

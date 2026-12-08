@@ -27,7 +27,7 @@ use super::{
 };
 use crate::ui::a11y::Accessible;
 
-const GENERAL_SETTINGS_KEYS: &[&str] = &[
+pub(crate) const GENERAL_SETTINGS_KEYS: &[&str] = &[
     "autostart",
     "automatic_updates",
     "auto_join_scheduled_meetings",

@@ -93,7 +93,6 @@ pub(super) async fn handle_stream_response(
                 accumulator.output_tokens as i64,
             );
             let event = GenerationEvent {
-                fingerprint: analytics_ctx.fingerprint,
                 user_id: analytics_ctx.user_id,
                 generation_id,
                 model: accumulator.model.unwrap_or_default(),
@@ -105,7 +104,7 @@ pub(super) async fn handle_stream_response(
                 provider_name: provider.name().to_string(),
                 base_url: provider.base_url().to_string(),
             };
-            settle(&state, spender.as_ref(), event).await;
+            settle(&state, spender.as_ref(), event, analytics_ctx.opted_out).await;
         }
         drop(spender);
         if upstream_failed {
