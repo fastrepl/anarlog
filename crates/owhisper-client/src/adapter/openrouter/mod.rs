@@ -131,7 +131,7 @@ fn provider_options_for_model(
                 needs_verbose_json: false,
             })
         }
-        "microsoft/mai-transcribe-2" => {
+        "microsoft/mai-transcribe-2" | "microsoft/mai-transcribe-2.5" => {
             let mut options = serde_json::Map::new();
             options.insert(
                 "azure".to_string(),
@@ -142,16 +142,16 @@ fn provider_options_for_model(
                 needs_verbose_json: true,
             })
         }
-        "x-ai/grok-stt-1.0"
+        "x-ai/grok-stt-2.0"
             if params.num_speakers.is_some()
                 || params.min_speakers.is_some()
                 || params.max_speakers.is_some() =>
         {
             // Mirrors the direct xAI adapter's own gating and field name
-            // (crates/owhisper-client/src/adapter/xai/batch.rs), since xAI's
-            // API has no public docs to independently confirm the field
-            // against; only enable it once we know how many speakers to
-            // expect.
+            // (crates/owhisper-client/src/adapter/xai/batch.rs), which xAI
+            // documents as `diarize` at
+            // https://docs.grok.com/developers/model-capabilities/audio/speech-to-text;
+            // only enable it once we know how many speakers to expect.
             let mut options = serde_json::Map::new();
             options.insert("xai".to_string(), serde_json::json!({ "diarize": true }));
             Some(ProviderOptionsRequest {
@@ -289,7 +289,7 @@ mod tests {
             // Keywords do not reroute models outside the known-capable list.
             "google/chirp-3",
             // xAI only switches to the JSON path on an explicit speaker hint.
-            "x-ai/grok-stt-1.0",
+            "x-ai/grok-stt-2.0",
             // Regression guard: this model rejects
             // response_format=verbose_json outright (confirmed via a live
             // 400 from OpenRouter), so it must never be routed through the
@@ -373,7 +373,12 @@ mod tests {
                 &["azure", "diarization", "enabled"][..],
             ),
             (
-                "x-ai/grok-stt-1.0",
+                "microsoft/mai-transcribe-2.5",
+                ListenParams::default(),
+                &["azure", "diarization", "enabled"][..],
+            ),
+            (
+                "x-ai/grok-stt-2.0",
                 ListenParams {
                     num_speakers: Some(2),
                     ..Default::default()
@@ -392,7 +397,8 @@ mod tests {
                 ..params_extra
             };
 
-            let response_json = if model == "microsoft/mai-transcribe-2" {
+            let is_azure = model.starts_with("microsoft/mai-transcribe-");
+            let response_json = if is_azure {
                 serde_json::json!({
                     "text": "Hello there. Hi, how are you?",
                     "segments": [
@@ -444,7 +450,7 @@ mod tests {
             // exactly one speaker and collapses every diarized label back
             // into one there.
             assert_eq!(words[0].channel, crate::adapter::MIXED_CAPTURE_CHANNEL);
-            if model != "microsoft/mai-transcribe-2" {
+            if !is_azure {
                 assert_eq!(words[1].speaker, Some(1));
             } else {
                 assert_eq!(words[1].speaker, Some(0));
