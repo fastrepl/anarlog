@@ -22,7 +22,7 @@ update auth.users set email_confirmed_at = null
 where id = tests.get_supabase_uid('join_unverified');
 
 create temporary table email_join_state (name text primary key, workspace_id uuid);
-grant all on email_join_state to authenticated;
+grant all on email_join_state to authenticated, service_role;
 select tests.authenticate_as('join_owner');
 insert into email_join_state
 select 'main', workspace_id from public.create_workspace('Email join team');
@@ -38,17 +38,71 @@ select throws_ok(
 );
 reset role;
 select tests.enable_workspace_plan((select workspace_id from email_join_state where name = 'main'), 'team', 3);
-insert into public.workspace_verified_domains (workspace_id, domain, status)
-select workspace_id, 'auto-join-company.test', 'pending_review' from email_join_state where name = 'main';
 select tests.authenticate_as('join_owner');
+select results_eq(
+  $$ select domain, status from public.claim_workspace_domain((select workspace_id from email_join_state where name = 'main'), 'auto-join-company.test') $$,
+  $$ values ('auto-join-company.test'::text, 'unverified'::text) $$,
+  'The owner of a Team workspace can claim the company email domain'
+);
 select throws_ok(
   $$ select public.set_workspace_email_auto_join((select workspace_id from email_join_state where name = 'main'), true) $$,
   '22023', 'verify the email domain before enabling email auto-join',
   'Auto-join cannot be enabled before the workspace proves it owns the domain'
 );
+select results_eq(
+  $$ select domain, enabled, verified from public.get_workspace_email_auto_join((select workspace_id from email_join_state where name = 'main')) $$,
+  $$ values ('auto-join-company.test'::text, false, false) $$,
+  'The owner sees that the domain is not verified yet'
+);
 reset role;
-update public.workspace_verified_domains set status = 'verified', verified_at = now()
-where workspace_id = (select workspace_id from email_join_state where name = 'main');
+select tests.authenticate_as_service_role();
+select results_eq(
+  $$
+    select status from public.mark_workspace_domain_verified(
+      (select workspace_id from email_join_state where name = 'main'),
+      'auto-join-company.test',
+      (select verification_token from public.workspace_verified_domains where workspace_id = (select workspace_id from email_join_state where name = 'main'))
+    )
+  $$,
+  $$ values ('verified'::text) $$,
+  'A Team workspace verifies its domain once the TXT record is found'
+);
+select tests.clear_authentication();
+reset role;
+
+-- A verified domain on Team only powers auto-join: capture, Require SSO and SCIM stay Enterprise-only.
+select tests.create_supabase_user('join_captured', 'captured@auto-join-company.test');
+update auth.users set email_confirmed_at = now() where id = tests.get_supabase_uid('join_captured');
+select is((select count(*) from public.workspace_memberships where workspace_id = (select workspace_id from email_join_state where name = 'main') and user_id = tests.get_supabase_uid('join_captured')), 0::bigint, 'A Team workspace''s verified domain does not enroll sign-ups by itself');
+insert into public.workspace_policies (workspace_id, require_sso)
+select workspace_id, true from email_join_state where name = 'main'
+on conflict (workspace_id) do update set require_sso = true;
+select is(public.email_requires_sso('captured@auto-join-company.test'), false, 'Require SSO does not apply to a Team workspace''s verified domain');
+update public.workspace_policies set require_sso = false where workspace_id = (select workspace_id from email_join_state where name = 'main');
+select tests.authenticate_as('join_owner');
+select throws_ok(
+  $$ select * from public.set_workspace_policy((select workspace_id from email_join_state where name = 'main'), array['restricted', 'workspace']::text[], 'restricted', null, true, true, true) $$,
+  '42501', 'workspace capability required: team.manage_policies',
+  'A Team workspace cannot turn on Require SSO'
+);
+select throws_ok(
+  $$ select public.rotate_workspace_scim_token((select workspace_id from email_join_state where name = 'main'), 'auto-join-company.test', 'scim-token-team-0123456789abcdef0123456789') $$,
+  '42501', 'workspace capability required: enterprise.scim',
+  'A Team workspace cannot install a SCIM token'
+);
+reset role;
+insert into public.workspace_identity_providers (workspace_id, domain, scim_token_hash)
+select workspace_id, 'auto-join-company.test', extensions.digest('scim-token-team-0123456789abcdef0123456789', 'sha256')
+from email_join_state where name = 'main';
+select tests.authenticate_as_service_role();
+select throws_ok(
+  $$ select * from public.scim_apply_user('scim-token-team-0123456789abcdef0123456789', 'captured@auto-join-company.test', true) $$,
+  '42501', 'invalid scim token',
+  'SCIM does not act for a Team workspace with a verified domain'
+);
+select tests.clear_authentication();
+reset role;
+
 select tests.authenticate_as('join_owner');
 select lives_ok(
   $$ select public.set_workspace_email_auto_join((select workspace_id from email_join_state where name = 'main'), true) $$,
@@ -168,6 +222,13 @@ update auth.users set email_confirmed_at = now() where id = tests.get_supabase_u
 select is((select count(*) from public.workspace_memberships where workspace_id = (select workspace_id from email_join_state where name = 'main') and user_id = tests.get_supabase_uid('join_new')), 1::bigint, 'A new signup joins after its email is verified');
 
 delete from public.workspace_verified_domains where workspace_id = (select workspace_id from email_join_state where name = 'main');
+select tests.authenticate_as('join_owner');
+select results_eq(
+  $$ select enabled, verified from public.get_workspace_email_auto_join((select workspace_id from email_join_state where name = 'main')) $$,
+  $$ values (true, false) $$,
+  'The owner sees an auto-join setting whose domain is no longer verified'
+);
+reset role;
 select tests.create_supabase_user('join_unproven', 'unproven@auto-join-company.test');
 update auth.users set email_confirmed_at = now(), last_sign_in_at = now() where id = tests.get_supabase_uid('join_unproven');
 select is((select count(*) from public.workspace_memberships where workspace_id = (select workspace_id from email_join_state where name = 'main') and user_id = tests.get_supabase_uid('join_unproven')), 0::bigint, 'An auto-join setting on a domain the workspace has not verified adds nobody');
