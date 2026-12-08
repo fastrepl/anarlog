@@ -189,9 +189,12 @@ pub fn provider_transcriber(services: ProviderServices) -> Transcriber {
                     });
                     let output = tokio::select! {
                         _ = cancellation.cancelled() => return Err(ServiceError::Cancelled),
-                        result = run_batch(batch, params) => result.map_err(|error| {
-                            kind = Some(error.kind());
-                            failure(error)
+                        result = run_batch(batch, params) => result.map_err(|error| match error.kind() {
+                            BatchFailureKind::Cancelled => ServiceError::Cancelled,
+                            failed => {
+                                kind = Some(failed);
+                                failure(error)
+                            }
                         })?,
                     };
                     Ok::<_, ServiceError>(Transcription {

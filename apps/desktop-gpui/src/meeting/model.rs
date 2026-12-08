@@ -34,9 +34,12 @@ impl From<ServiceError> for TranscriptionError {
 
 impl From<anlg_listener2_core::Error> for TranscriptionError {
     fn from(error: anlg_listener2_core::Error) -> Self {
-        Self {
-            kind: Some(error.kind()),
-            error: failure(error),
+        match error.kind() {
+            BatchFailureKind::Cancelled => ServiceError::Cancelled.into(),
+            kind => Self {
+                kind: Some(kind),
+                error: failure(error),
+            },
         }
     }
 }

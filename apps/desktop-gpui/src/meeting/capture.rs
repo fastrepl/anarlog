@@ -3775,6 +3775,24 @@ mod callback_tests {
         );
     }
 
+    #[test]
+    fn a_batch_stopped_by_cancellation_is_a_cancellation_not_a_failure() {
+        let cancelled = anlg_listener2_core::Error::from(
+            anlg_listener2_core::BatchFailure::DirectRequestFailed {
+                provider: "deepgram".into(),
+                kind: BatchFailureKind::Cancelled,
+                message: "cancelled".into(),
+            },
+        );
+        assert!(matches!(
+            TranscriptionError::from(cancelled),
+            TranscriptionError {
+                error: ServiceError::Cancelled,
+                kind: None
+            }
+        ));
+    }
+
     #[tokio::test]
     #[allow(clippy::await_holding_lock)]
     async fn a_failed_inherited_repair_sends_one_report_tagged_with_its_kind() {
