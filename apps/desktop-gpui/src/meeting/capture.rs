@@ -5387,6 +5387,10 @@ async fn start(
         };
         let stt_provider = config.provider.clone();
         let stt_model = config.params.model.clone();
+        let transcription_mode = match config.params.transcription_mode {
+            anlg_listener_core::TranscriptionMode::Live => "live",
+            anlg_listener_core::TranscriptionMode::Batch => "batch",
+        };
         if config.params.session_id != session.0.as_ref() {
             let error = ServiceError::Conflict;
             report_start_failure("capture_start", None, &error, Some(stt_provider.as_ref()));
@@ -5724,6 +5728,7 @@ async fn start(
                         ("has_calendar_event", json!(has_calendar_event)),
                         ("stt_provider", json!(stt_provider.as_str())),
                         ("stt_model", json!(stt_model)),
+                        ("transcription_mode", json!(transcription_mode)),
                     ],
                 );
                 Ok(())

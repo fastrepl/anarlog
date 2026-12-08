@@ -314,6 +314,19 @@ async fn start_needing_transcription_setup_uses_on_device_or_records_audio_only(
     );
     fixture.setting("audio_retention", json!("oneMonth")).await;
 
+    fixture
+        .setting("current_stt_provider", json!("deepgram"))
+        .await;
+    fixture.setting("current_stt_model", json!("nova-3")).await;
+    let secret = services.secret.clone();
+    services.secret = Arc::new(|_, _| Box::pin(async { Ok(None) }));
+    assert_eq!(
+        audio_only(services.capture(fixture.session.clone()).await.unwrap()),
+        Some(Setup::ApiKey)
+    );
+    services.secret = secret;
+    fixture.setting("current_stt_provider", json!("")).await;
+    fixture.setting("current_stt_model", json!("")).await;
     services.local = Arc::new(|request| {
         Box::pin(async move {
             assert_eq!(request.model, "soniqo-parakeet-streaming");
@@ -562,6 +575,34 @@ async fn canonical_context_http_stream_and_tool_approval_persist() {
         .unwrap();
     drop(chat);
     drop(views);
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn a_saved_summary_completes_the_meeting_note_or_the_welcome_demo() {
+    let fixture = Fixture::new().await;
+    assert_eq!(
+        super::ai::meeting_note_completion_event(&fixture.runtime, fixture.session.clone()).await,
+        Some("meeting_note_completed")
+    );
+    fixture
+        .sql(
+            "UPDATE sessions SET event_json = ? WHERE id = ?",
+            vec![
+                json!(json!({ "tracking_id": "anarlog-onboarding-demo-v1" }).to_string()),
+                json!(fixture.session),
+            ],
+        )
+        .await;
+    assert_eq!(
+        super::ai::meeting_note_completion_event(&fixture.runtime, fixture.session.clone()).await,
+        Some("welcome_meeting_note_completed")
+    );
+    assert_eq!(
+        super::ai::meeting_note_completion_event(&fixture.runtime, SessionId("missing".into()))
+            .await,
+        None
+    );
     fixture.close().await;
 }
 
@@ -3284,6 +3325,98 @@ async fn interrupted_mock_capture_recovers_through_configured_batch_provider() {
     fixture.close().await;
 }
 
+#[tokio::test]
+async fn batch_capture_saves_its_recording_when_a_chunk_has_no_speech() {
+    use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
+
+    let _lock = super::capture::CAPTURE_TEST_LOCK.lock().await;
+    for (transcript, saved) in [("", true), ("hello", false)] {
+        let fixture = Fixture::new().await;
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "metadata": {},
+                "results": {"channels": [{"alternatives": [{"transcript": transcript, "confidence": 1.0, "words": []}]}]},
+            })))
+            .mount(&server)
+            .await;
+        fixture
+            .setting("current_stt_provider", json!("deepgram"))
+            .await;
+        fixture.setting("current_stt_model", json!("nova-3")).await;
+        fixture.setting("spoken_languages", json!("[\"en\"]")).await;
+        fixture
+            .setting(
+                "ai_provider:stt:deepgram",
+                json!({"base_url": server.uri()}),
+            )
+            .await;
+        let services = fixture.providers(&server.uri());
+        let start = services.start_resolver();
+        let capture = super::capture::CaptureService::spawn(
+            fixture.runtime.clone(),
+            Arc::new(anlg_audio_mock::MockAudio::new(1)),
+            Arc::new(FixtureStorage(fixture.directory.clone())),
+            Arc::new(move |session| {
+                let start = start.clone();
+                Box::pin(async move {
+                    let mut config = start(session).await?;
+                    config.params.transcription_mode = anlg_listener_core::TranscriptionMode::Batch;
+                    Ok(config)
+                })
+            }),
+        )
+        .unwrap();
+        capture
+            .start(fixture.session.clone())
+            .unwrap()
+            .await
+            .unwrap()
+            .unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            while capture.take_update(0).amplitude == (0, 0) {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .unwrap();
+        capture.stop().unwrap().await.unwrap().unwrap();
+        let phase = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            loop {
+                let phase = capture.take_update(0).phase;
+                if matches!(
+                    phase,
+                    super::capture::Phase::Idle | super::capture::Phase::Failed
+                ) {
+                    break phase;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            phase == super::capture::Phase::Idle,
+            saved,
+            "{transcript:?}"
+        );
+        assert!(!server.received_requests().await.unwrap().is_empty());
+        assert_eq!(
+            fixture
+                .sql(
+                    "SELECT id FROM app_settings WHERE id LIKE 'capture_lifecycle_pending:%'",
+                    vec![]
+                )
+                .await
+                .is_empty(),
+            saved,
+            "{transcript:?}"
+        );
+        drop(capture);
+        fixture.close().await;
+    }
+}
+
 impl Fixture {
     async fn new() -> Self {
         let tempdir = tempfile::tempdir().unwrap();
@@ -3927,6 +4060,61 @@ async fn transcription_keeps_the_main_language_with_additional_ones() {
             .collect::<Vec<_>>(),
         ["ko", "en"]
     );
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn dictation_keeps_an_undownloaded_on_device_model_off_pro_cloud() {
+    use super::config::Setup;
+
+    let fixture = Fixture::new().await;
+    fixture
+        .setting("current_stt_provider", json!("anarlog"))
+        .await;
+    fixture
+        .setting("current_stt_model", json!("local-file"))
+        .await;
+    fixture
+        .setting("local_stt_model_path", json!("/models/ggml-base.bin"))
+        .await;
+    let mut services = fixture.providers("http://cloud.invalid");
+    services.local = Arc::new(|_| {
+        Box::pin(async {
+            Err(crate::product::local::failure(
+                crate::product::local::models::MODEL_NOT_DOWNLOADED,
+            ))
+        })
+    });
+    let request = crate::dictation::transcribe::Request {
+        preferences: super::config::preferences(&fixture.runtime).await.unwrap(),
+    };
+    let error = crate::dictation::transcribe::target(&services, &request)
+        .await
+        .map(|target| target.provider)
+        .unwrap_err();
+    assert_eq!(Setup::of(&error), Some(Setup::Model));
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn apple_speech_readiness_targets_the_meeting_language_not_the_primary_locale() {
+    let fixture = Fixture::new().await;
+    fixture.setting("ai_language", json!("en")).await;
+    let preferences = super::config::preferences(&fixture.runtime).await.unwrap();
+    let german_primary = ["de-DE".to_owned(), "en-US".to_owned()];
+    assert_eq!(
+        crate::product::local::models::apple_speech_locale(
+            &german_primary,
+            &preferences.languages().unwrap(),
+        )
+        .unwrap(),
+        "en-US"
+    );
+    let korean: anlg_language::Language = "ko".parse().unwrap();
+    assert!(matches!(
+        crate::product::local::models::apple_speech_locale(&german_primary, &[korean]),
+        Err(anlg_transcribe_speechanalyzer::Error::NoSupportedSystemLanguage)
+    ));
     fixture.close().await;
 }
 

@@ -1,13 +1,18 @@
 import { PostHog } from "posthog-node";
 import Stripe from "stripe";
+import { z } from "zod";
 
-import { getBillingAnalyticsPayload } from "./analytics-payload";
+import {
+  getBillingAnalyticsPayload,
+  getDeclineClass,
+} from "./analytics-payload";
 import {
   getCustomerId,
   getStripeCustomer,
   getUserIdFromCustomer,
 } from "./billing-bridge";
 import { env } from "./env";
+import { captureOperationalError } from "./error-reporting";
 import { sendReferralOutcome } from "./referral-analytics";
 
 const posthog = env.POSTHOG_API_KEY
@@ -17,6 +22,8 @@ const posthog = env.POSTHOG_API_KEY
       flushInterval: 0,
     })
   : null;
+
+const accountId = z.uuid();
 
 export async function captureBillingEvent(event: Stripe.Event) {
   if (!posthog) {
@@ -39,9 +46,17 @@ export async function captureBillingEvent(event: Stripe.Event) {
   }
 
   const userId = getUserIdFromCustomer(customer);
-  if (!userId) {
+  if (!userId || !accountId.safeParse(userId).success) {
     return;
   }
+
+  const properties =
+    event.type === "invoice.payment_failed"
+      ? {
+          ...payload.properties,
+          decline_class: await getFailedInvoiceDeclineClass(event.data.object),
+        }
+      : payload.properties;
 
   posthog.capture({
     distinctId: userId,
@@ -51,7 +66,7 @@ export async function captureBillingEvent(event: Stripe.Event) {
     },
     timestamp: new Date(event.created * 1000),
     properties: {
-      ...payload.properties,
+      ...properties,
       $insert_id: `stripe-event:${event.id}`,
       source: "stripe",
       surface: "stripe",
@@ -60,6 +75,25 @@ export async function captureBillingEvent(event: Stripe.Event) {
     },
   });
   await posthog.flush();
+}
+
+async function getFailedInvoiceDeclineClass(eventInvoice: Stripe.Invoice) {
+  try {
+    const { stripe } = await import("./integration/stripe");
+    // The webhook awaits this optional lookup before acknowledging Stripe.
+    const invoice = await stripe.invoices.retrieve(
+      eventInvoice.id,
+      { expand: ["payments.data.payment.payment_intent"] },
+      { timeout: 1_000, maxNetworkRetries: 0 },
+    );
+    return getDeclineClass(invoice, eventInvoice.attempt_count);
+  } catch (error) {
+    captureOperationalError(error, {
+      operation: "billing_analytics_decline_lookup",
+      level: "warning",
+    });
+    return "unknown";
+  }
 }
 
 export async function captureTrialEndingEmailSent({

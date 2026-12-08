@@ -71,12 +71,7 @@ export function preferencesFromStoredValue(stored: string | null) {
 
 export function loadPrivacyPreferences(): Promise<void> {
   loading ??= (async () => {
-    let stored: string | null = null;
-    try {
-      stored = await AsyncStorage.getItem(STORAGE_KEY);
-    } catch {
-      stored = null;
-    }
+    const stored = await AsyncStorage.getItem(STORAGE_KEY);
     const { corrupt, ...preferences } = preferencesFromStoredValue(stored);
     if (corrupt) {
       try {
@@ -87,11 +82,13 @@ export function loadPrivacyPreferences(): Promise<void> {
     }
     publish({ ready: true, ...preferences });
   })().catch((error) => {
+    // A failed read must not look like a first install: keep sharing off
+    // until a later call reads the saved choices.
     loading = undefined;
     publish({
       ready: true,
-      analytics: true,
-      errorReports: true,
+      analytics: false,
+      errorReports: false,
       appLock: false,
       aiConsentedRecipients: [],
     });
@@ -99,6 +96,13 @@ export function loadPrivacyPreferences(): Promise<void> {
   });
   return loading;
 }
+
+// Tells Anarlog's API to skip its analytics. Send only to env.apiUrl.
+export async function usageDataHeaders(): Promise<Record<string, string>> {
+  await loadPrivacyPreferences().catch(() => {});
+  return snapshot.analytics ? {} : { "x-anarlog-usage-data": "off" };
+}
+
 let saving = Promise.resolve();
 function updatePrivacyPreferences(
   updater: (current: typeof snapshot) => typeof snapshot,

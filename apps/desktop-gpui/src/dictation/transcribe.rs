@@ -176,13 +176,13 @@ pub(crate) async fn target(services: &ProviderServices, request: &Request) -> Re
         }
         _ => None,
     };
-    let supported = target.is_some()
-        && anlg_listener2_core::is_supported_languages_batch(
-            language_provider(&provider),
-            Some(&model),
-            &request.languages(),
-        )
-        .unwrap_or(true);
+    let languages_supported = anlg_listener2_core::is_supported_languages_batch(
+        language_provider(&provider),
+        Some(&model),
+        &request.languages(),
+    )
+    .unwrap_or(true);
+    let supported = target.is_some() && languages_supported;
     let cloud = (services.cloud)()
         .await
         .ok()
@@ -204,6 +204,16 @@ pub(crate) async fn target(services: &ProviderServices, request: &Request) -> Re
         }),
         None => None,
     };
+    // An on-device model that only needs downloading must not send the audio to Pro cloud.
+    if setup == Some(Setup::Model)
+        && is_local(&provider, &model)
+        && languages_supported
+        && fallback
+            .as_ref()
+            .is_some_and(|fallback| matches!(fallback.provider, BatchProvider::Anarlog))
+    {
+        return Err(Setup::Model.into());
+    }
     choose(
         Selected {
             target,
