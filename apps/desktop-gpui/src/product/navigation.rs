@@ -45,6 +45,7 @@ pub const PAGES: &[Page] = &[
             "Timezone",
             "Week starts on",
             "Storage",
+            "Data location",
             "Export location",
         ],
         false,
@@ -311,7 +312,13 @@ pub const PAGES: &[Page] = &[
 /// Search terms of the rows each page keeps under its collapsed Advanced group.
 const ADVANCED: &[(&str, &[&str])] = &[(
     "app",
-    &["Timezone", "Week starts on", "Storage", "Export location"],
+    &[
+        "Timezone",
+        "Week starts on",
+        "Storage",
+        "Data location",
+        "Export location",
+    ],
 )];
 
 /// Pages that open a workspace view instead of a settings page.
@@ -350,14 +357,18 @@ pub fn matches(page: Page, query: &str, locale: &str) -> bool {
     )
 }
 
-/// Whether a non-empty `query` names rows `page` keeps under Advanced, so the group should
-/// open to show them.
+/// Whether `query` finds `page` and one of its words names a row the page keeps under
+/// Advanced, so the group should open to show it.
 pub fn opens_advanced(page: Page, query: &str, locale: &str) -> bool {
-    !query.trim().is_empty()
+    matches(page, query, locale)
         && ADVANCED
             .iter()
             .find(|(id, _)| *id == page.id)
-            .is_some_and(|(_, terms)| matches_terms(terms.iter(), query, locale))
+            .is_some_and(|(_, terms)| {
+                query
+                    .split_whitespace()
+                    .any(|word| matches_terms(terms.iter(), word, locale))
+            })
 }
 
 fn matches_terms<'a>(
@@ -432,7 +443,22 @@ mod tests {
     fn search_naming_an_advanced_row_opens_advanced() {
         let general = page("app");
         assert!(opens_advanced(general, "week", crate::i18n::SOURCE_LOCALE));
+        assert!(opens_advanced(
+            general,
+            "general week",
+            crate::i18n::SOURCE_LOCALE
+        ));
+        assert!(opens_advanced(
+            general,
+            "data location",
+            crate::i18n::SOURCE_LOCALE
+        ));
         assert!(!opens_advanced(general, "tray", crate::i18n::SOURCE_LOCALE));
+        assert!(!opens_advanced(
+            general,
+            "general",
+            crate::i18n::SOURCE_LOCALE
+        ));
         assert!(!opens_advanced(general, " ", crate::i18n::SOURCE_LOCALE));
     }
 
