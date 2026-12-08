@@ -264,6 +264,170 @@ async fn canonical_provider_settings_cloud_admission_and_local_paths() {
     fixture.close().await;
 }
 
+/// FAS-282: Record failed with a bare "Choose a provider" toast when no transcription was set
+/// up or Anarlog's was unusable (signed out, lapsed plan), even with an on-device engine ready.
+#[tokio::test]
+async fn start_needing_transcription_setup_uses_a_ready_on_device_engine_or_names_the_fix() {
+    use super::config::{CloudAccess, OnDeviceStatus, SIGN_IN_FOR_AI, Setup};
+
+    let fixture = Fixture::new().await;
+    let mut services = fixture.providers("http://127.0.0.1:4321");
+    let setup = |result: desktop_runtime::Result<super::capture::CaptureConfig>| {
+        Setup::of(&result.err().expect("start should need setup"))
+    };
+    assert_eq!(
+        setup(services.capture(fixture.session.clone()).await),
+        Some(Setup::Provider)
+    );
+    fixture
+        .setting("current_stt_provider", json!("deepgram"))
+        .await;
+    fixture.setting("current_stt_model", json!("nova-3")).await;
+    let secret = services.secret.clone();
+    services.secret = Arc::new(|_, _| Box::pin(async { Ok(None) }));
+    assert_eq!(
+        setup(services.capture(fixture.session.clone()).await),
+        Some(Setup::ApiKey)
+    );
+    services.secret = secret;
+    fixture.setting("current_stt_provider", json!("")).await;
+    fixture.setting("current_stt_model", json!("")).await;
+    services.local = Arc::new(|request| {
+        Box::pin(async move {
+            assert_eq!(request.model, "soniqo-parakeet-streaming");
+            Ok(anlg_transcribe_soniqo::LOCAL_BASE_URL.into())
+        })
+    });
+    services.on_device = Arc::new(|| {
+        Box::pin(async {
+            OnDeviceStatus {
+                installed_stt_models: ["soniqo-parakeet-streaming".to_owned()].into(),
+                ..Default::default()
+            }
+        })
+    });
+    let fallback = services.capture(fixture.session.clone()).await.unwrap();
+    assert_eq!(fallback.provider, "soniqo");
+    assert_eq!(
+        fallback.params.base_url,
+        anlg_transcribe_soniqo::LOCAL_BASE_URL
+    );
+    let batch = services
+        .batch(fixture.session.clone(), "/fixture/audio.wav".into())
+        .await;
+    assert_eq!(
+        Setup::of(&batch.expect_err("batch runs Soniqo's batch model, which isn't downloaded")),
+        Some(Setup::Provider)
+    );
+    fixture.setting("spoken_languages", json!("[\"ja\"]")).await;
+    assert_eq!(
+        setup(services.capture(fixture.session.clone()).await),
+        Some(Setup::Provider),
+        "Parakeet can't transcribe a Japanese meeting"
+    );
+    let local = services.local.clone();
+    let on_device = services.on_device.clone();
+    services.local = Arc::new(|_| Box::pin(async { Ok("http://127.0.0.1:4322".into()) }));
+    services.on_device = Arc::new(|| {
+        Box::pin(async {
+            OnDeviceStatus {
+                installed_stt_models: [
+                    "soniqo-parakeet-streaming".to_owned(),
+                    "whisper-small-en".to_owned(),
+                    "whisper-large-turbo".to_owned(),
+                ]
+                .into(),
+                ..Default::default()
+            }
+        })
+    });
+    assert_eq!(
+        services
+            .capture(fixture.session.clone())
+            .await
+            .unwrap()
+            .params
+            .model,
+        "whisper-large-turbo",
+        "an English-only Whisper model can't transcribe a Japanese meeting"
+    );
+    services.local = local;
+    services.on_device = on_device;
+    fixture.setting("spoken_languages", json!("")).await;
+
+    fixture
+        .setting("current_stt_provider", json!("anarlog"))
+        .await;
+    fixture.setting("current_stt_model", json!("cloud")).await;
+    services.cloud = Arc::new(|| {
+        Box::pin(async {
+            Ok(CloudAccess {
+                access_token: "fixture".into(),
+                user_id: "owner".into(),
+                is_paid: false,
+            })
+        })
+    });
+    assert_eq!(
+        services
+            .capture(fixture.session.clone())
+            .await
+            .unwrap()
+            .provider,
+        "soniqo"
+    );
+    services.cloud = Arc::new(|| Box::pin(async { Err(ServiceError::Failed("offline".into())) }));
+    assert!(
+        Setup::of(
+            &services
+                .capture(fixture.session.clone())
+                .await
+                .err()
+                .unwrap()
+        )
+        .is_none(),
+        "a transient error is not a setup step and keeps its cause"
+    );
+
+    services.on_device = Arc::new(|| Box::pin(async { Default::default() }));
+    services.cloud =
+        Arc::new(|| Box::pin(async { Err(ServiceError::Failed(SIGN_IN_FOR_AI.into())) }));
+    assert_eq!(
+        setup(services.capture(fixture.session.clone()).await),
+        Some(Setup::SignIn)
+    );
+    services.cloud = Arc::new(|| {
+        Box::pin(async {
+            Ok(CloudAccess {
+                access_token: "fixture".into(),
+                user_id: "owner".into(),
+                is_paid: false,
+            })
+        })
+    });
+    assert_eq!(
+        setup(services.capture(fixture.session.clone()).await),
+        Some(Setup::Plan)
+    );
+    services.local =
+        Arc::new(|_| Box::pin(async { Ok(anlg_transcribe_soniqo::LOCAL_BASE_URL.into()) }));
+    services.on_device = Arc::new(|| {
+        Box::pin(async {
+            OnDeviceStatus {
+                installed_stt_models: ["soniqo-parakeet-batch".to_owned()].into(),
+                ..Default::default()
+            }
+        })
+    });
+    fixture.setting("audio_retention", json!("none")).await;
+    assert_eq!(
+        setup(services.capture(fixture.session.clone()).await),
+        Some(Setup::Plan),
+        "without saved audio, a batch-only engine can't record"
+    );
+    fixture.close().await;
+}
+
 #[tokio::test]
 async fn canonical_context_http_stream_and_tool_approval_persist() {
     let fixture = Fixture::new().await;
@@ -3854,6 +4018,8 @@ async fn transcription_keeps_the_main_language_with_additional_ones() {
 
 #[tokio::test]
 async fn dictation_keeps_an_undownloaded_on_device_model_off_pro_cloud() {
+    use super::config::Setup;
+
     let fixture = Fixture::new().await;
     fixture
         .setting("current_stt_provider", json!("anarlog"))
@@ -3879,11 +4045,7 @@ async fn dictation_keeps_an_undownloaded_on_device_model_off_pro_cloud() {
         .await
         .map(|target| target.provider)
         .unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        crate::product::local::failure(crate::product::local::models::MODEL_NOT_DOWNLOADED)
-            .to_string()
-    );
+    assert_eq!(Setup::of(&error), Some(Setup::Model));
     fixture.close().await;
 }
 
@@ -7828,7 +7990,13 @@ async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
             else {
                 panic!("expected model service rejection for uninstalled {model_id}");
             };
-            let expected_error = expected_error.to_string();
+            // A model that isn't downloaded yet names its fix when recording starts.
+            let expected_error = match expected_error.to_string() {
+                error if error == crate::product::local::models::MODEL_NOT_DOWNLOADED => {
+                    super::config::Setup::Model.message().to_owned()
+                }
+                error => error,
+            };
             let Err(capture_error) = services.capture(fixture.session.clone()).await else {
                 panic!("expected local capture error for uninstalled {model_id}");
             };

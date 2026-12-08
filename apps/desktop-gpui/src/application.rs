@@ -1960,7 +1960,7 @@ impl ApplicationView {
                         }
                     }
                     Err(error) => {
-                        let _ = this.update(cx, |this, cx| this.status(&error.to_string(), cx));
+                        let _ = this.update(cx, |this, cx| this.capture_failed(&error, cx));
                     }
                 },
             )
@@ -1990,7 +1990,7 @@ impl ApplicationView {
                 MeetingEvent::OpenSession(id) => this
                     .workspace
                     .update(cx, |workspace, cx| workspace.open_session(id.clone(), cx)),
-                MeetingEvent::Failed(error) => this.status(&error.to_string(), cx),
+                MeetingEvent::Failed(error) => this.capture_failed(error, cx),
             }
         }));
         self.meeting = Some(meeting);

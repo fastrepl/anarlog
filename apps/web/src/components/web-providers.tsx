@@ -5,7 +5,10 @@ import { useRef, useSyncExternalStore } from "react";
 import { CookieConsentBanner } from "@/components/cookie-consent-banner";
 import { env } from "@/env";
 import { useMountEffect } from "@/hooks/useMountEffect";
-import { isTelemetryPrivateLocation } from "@/lib/auth-route-privacy";
+import {
+  isAdminPathname,
+  isTelemetryPrivateLocation,
+} from "@/lib/auth-route-privacy";
 import {
   createClarityFallback,
   disableClarity,
@@ -55,7 +58,7 @@ function GoogleTagScript({
       typeof document === "undefined" ||
       import.meta.env.DEV ||
       hasGlobalPrivacyControl() ||
-      window.location.pathname.startsWith("/admin") ||
+      isAdminPathname(window.location.pathname) ||
       isTelemetryPrivateLocation(
         window.location.pathname,
         window.location.search,
@@ -79,7 +82,7 @@ function MicrosoftClarityScript() {
       typeof document === "undefined" ||
       import.meta.env.DEV ||
       hasGlobalPrivacyControl() ||
-      window.location.pathname.startsWith("/admin") ||
+      isAdminPathname(window.location.pathname) ||
       isTelemetryPrivateLocation(
         window.location.pathname,
         window.location.search,
