@@ -31,7 +31,9 @@ pub fn set_telemetry_enabled(enabled: bool) {
 }
 
 pub fn set_crash_reporting_enabled(enabled: bool) {
-    CRASH_REPORTING_ENABLED.store(enabled, Ordering::SeqCst);
+    if CRASH_REPORTING_ENABLED.swap(enabled, Ordering::SeqCst) && !enabled {
+        sentry::end_session();
+    }
 }
 
 /// Called as a consent setting is written. Turning a consent off applies at once, before the
@@ -261,6 +263,28 @@ pub fn capture_operational_error(
     status_code: Option<u16>,
 ) {
     sentry::capture_operational_error(operation, stage, error, provider, status_code);
+}
+
+/// Ends the release-health session and sends queued reports, waiting up to `timeout`.
+pub fn close_sentry(timeout: Duration) {
+    sentry::close(timeout);
+}
+
+/// Captures a Sentry event for a failure also reported to PostHog, while crash reporting is on,
+/// and returns its id for the event's `sentry_event_id` property. Takes codes, never error text.
+pub fn report_failure(event: &str, failure_stage: &str, error_code: &str) -> Option<String> {
+    sentry::report_failure(event, failure_stage, error_code)
+}
+
+/// The PostHog distinct id once analytics has started: the account while signed in, else this
+/// install's device id.
+pub(crate) fn analytics_distinct_id() -> Option<String> {
+    analytics::distinct_id()
+}
+
+/// The PostHog `$session_id` still in progress, if any.
+pub(crate) fn analytics_session_id() -> Option<String> {
+    analytics::session_id()
 }
 
 pub fn track(event: impl Into<String>, props: &[(&str, Value)]) {

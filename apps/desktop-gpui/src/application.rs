@@ -2795,6 +2795,7 @@ fn quit_drained(cx: &mut gpui::App) {
         );
         tracing::error!(%error, "the app could not relaunch");
     }
+    crate::telemetry::close_sentry(Duration::from_secs(2));
     cx.quit();
 }
 

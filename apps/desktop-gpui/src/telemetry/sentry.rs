@@ -1,10 +1,13 @@
 use std::io::{self, Write};
 use std::sync::{Arc, LazyLock};
+use std::time::Duration;
 
 use anlg_desktop_identity::Channel;
 use regex::Regex;
 use sentry::integrations::tracing::EventFilter;
-use sentry::protocol::{Context, Event, Stacktrace, Value};
+use sentry::protocol::{Context, Event, Stacktrace, User, Value};
+use sentry::transports::DefaultTransportFactory;
+use sentry::{ClientOptions, Envelope, SessionMode, Transport, TransportFactory};
 use tracing_subscriber::fmt::MakeWriter;
 
 static EMAIL_REGEX: LazyLock<Regex> = LazyLock::new(|| {
@@ -50,31 +53,122 @@ pub(super) fn init(channel: Option<Channel>) -> Option<::sentry::ClientInitGuard
         return None;
     }
     let dsn = parse_dsn(option_env!("SENTRY_DSN"))?;
-    let release = format!("anarlog-desktop@{}", crate::platform::package::VERSION);
-    let client = ::sentry::init((
+    Some(start(dsn, channel, Arc::new(DefaultTransportFactory)))
+}
+
+fn start(
+    dsn: ::sentry::types::Dsn,
+    channel: Channel,
+    transport: Arc<dyn TransportFactory>,
+) -> ::sentry::ClientInitGuard {
+    ::sentry::configure_scope(|scope| {
+        scope.set_tag("service.namespace", "anarlog");
+        scope.set_tag("service.name", "desktop");
+        scope.set_tag("anarlog.surface", "desktop-gpui");
+        scope.set_tag("release_channel", channel.name());
+        scope.set_user(posthog_ids().map(|(distinct_id, _)| posthog_user(distinct_id)));
+    });
+    ::sentry::init((
         dsn,
-        ::sentry::ClientOptions {
-            release: Some(release.into()),
+        ClientOptions {
+            release: Some(format!("anarlog-desktop@{}", crate::platform::package::VERSION).into()),
+            environment: Some(channel.name().into()),
             traces_sample_rate: 0.0,
-            auto_session_tracking: false,
+            auto_session_tracking: super::crash_reporting_enabled(),
+            session_mode: SessionMode::Application,
+            transport: Some(Arc::new(
+                move |options: &ClientOptions| -> Arc<dyn Transport> {
+                    Arc::new(ConsentGate(transport.create_transport(options)))
+                },
+            )),
             before_send: Some(Arc::new(|event| {
                 super::crash_reporting_enabled()
                     .then(|| sanitize_sentry_event(event))
                     .flatten()
+                    .map(with_posthog_identity)
             })),
             before_breadcrumb: Some(Arc::new(|breadcrumb| {
                 super::crash_reporting_enabled().then_some(breadcrumb)
             })),
             ..Default::default()
         },
-    ));
-    ::sentry::configure_scope(|scope| {
-        scope.set_tag("service.namespace", "anarlog");
-        scope.set_tag("service.name", "desktop");
-        scope.set_tag("anarlog.surface", "desktop-gpui");
-        scope.set_tag("release_channel", channel.name());
-    });
-    Some(client)
+    ))
+}
+
+/// Holds back everything Sentry sends, release-health sessions included, which `before_send`
+/// never sees, while crash reporting is off.
+struct ConsentGate(Arc<dyn Transport>);
+
+impl Transport for ConsentGate {
+    fn send_envelope(&self, envelope: Envelope) {
+        if super::crash_reporting_enabled() {
+            self.0.send_envelope(envelope);
+        }
+    }
+
+    fn flush(&self, timeout: Duration) -> bool {
+        self.0.flush(timeout)
+    }
+
+    fn shutdown(&self, timeout: Duration) -> bool {
+        self.0.shutdown(timeout)
+    }
+}
+
+/// The PostHog distinct and session ids, only while usage data is shared and analytics has
+/// started: no hardware id stands in before then.
+fn posthog_ids() -> Option<(String, Option<String>)> {
+    if !super::telemetry_enabled() {
+        return None;
+    }
+    Some((
+        super::analytics_distinct_id()?,
+        super::analytics_session_id(),
+    ))
+}
+
+/// The PostHog distinct id is the only user field a report carries.
+fn posthog_user(distinct_id: String) -> User {
+    User {
+        id: Some(distinct_id),
+        ..Default::default()
+    }
+}
+
+/// Runs after sanitizing, so it reads the current PostHog ids, which change on sign-in, sign-out
+/// and session rotation, rather than whatever a thread's scope copied earlier.
+fn with_posthog_identity(event: Event<'static>) -> Event<'static> {
+    link_posthog_identity(event, posthog_ids())
+}
+
+fn link_posthog_identity(
+    mut event: Event<'static>,
+    ids: Option<(String, Option<String>)>,
+) -> Event<'static> {
+    event.user = None;
+    if let Some((distinct_id, session_id)) = ids {
+        event.user = Some(posthog_user(distinct_id.clone()));
+        event.tags.insert("posthog_distinct_id".into(), distinct_id);
+        if let Some(session_id) = session_id {
+            event.tags.insert("posthog_session_id".into(), session_id);
+        }
+    }
+    event
+}
+
+/// Stops release-health tracking once crash reporting is turned off. Turning it back on resumes
+/// tracking at the next launch: a session started mid-run would miss errors on threads whose hub
+/// copied the scope before it started.
+pub(super) fn end_session() {
+    ::sentry::end_session();
+}
+
+/// Ends the session and sends what is queued, for quits that exit before `main` drops the guard.
+pub(super) fn close(timeout: Duration) {
+    ::sentry::end_session();
+    if let Some(client) = ::sentry::Hub::current().client() {
+        client.flush(Some(timeout));
+    }
 }
 
 pub(super) fn tracing_layer<S>() -> impl tracing_subscriber::Layer<S>
@@ -402,6 +496,28 @@ pub(super) fn capture_operational_error(
     );
 }
 
+/// Captures a Sentry event for a failure that is also reported to PostHog and returns its id in
+/// Sentry's 32-hex form. Only identifier-like codes are sent, never error text.
+pub(super) fn report_failure(event: &str, failure_stage: &str, error_code: &str) -> Option<String> {
+    if !super::crash_reporting_enabled() {
+        return None;
+    }
+    let event = safe_identifier(event)?;
+    let id = ::sentry::with_scope(
+        |scope| {
+            scope.set_tag("anarlog.operation", event);
+            if let Some(stage) = safe_identifier(failure_stage) {
+                scope.set_tag("anarlog.error.stage", stage);
+            }
+            if let Some(code) = safe_identifier(error_code) {
+                scope.set_tag("error.code", code);
+            }
+        },
+        || ::sentry::capture_message(event, ::sentry::Level::Error),
+    );
+    (!id.is_nil()).then(|| id.simple().to_string())
+}
+
 pub struct RedactingWriter<W: Write> {
     inner: W,
     buffer: Vec<u8>,
@@ -478,7 +594,9 @@ pub(super) fn redacting_stderr() -> RedactingStderr {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ::sentry::protocol::{Breadcrumb, Exception, Frame, LogEntry, OsContext, Request, User};
+    use ::sentry::protocol::{
+        Breadcrumb, EnvelopeItem, Exception, Frame, LogEntry, OsContext, Request, SessionStatus,
+    };
     use serde_json::json;
 
     #[test]
@@ -813,5 +931,165 @@ mod tests {
             *captured.lock().unwrap(),
             [Some("before_opt_out".to_owned())]
         );
+    }
+
+    #[derive(Default)]
+    struct Outbox(std::sync::Mutex<Vec<Envelope>>);
+
+    impl Transport for Outbox {
+        fn send_envelope(&self, envelope: Envelope) {
+            self.0.lock().unwrap().push(envelope);
+        }
+    }
+
+    impl Outbox {
+        fn launch(self: &Arc<Self>) -> ::sentry::ClientInitGuard {
+            start(
+                "https://public@example.ingest.sentry.io/123456"
+                    .parse()
+                    .unwrap(),
+                Channel::Stable,
+                Arc::new(self.clone()),
+            )
+        }
+
+        fn events(&self) -> Vec<Event<'static>> {
+            self.0
+                .lock()
+                .unwrap()
+                .iter()
+                .filter_map(|envelope| envelope.event().cloned())
+                .collect()
+        }
+
+        fn is_empty(&self) -> bool {
+            self.0.lock().unwrap().is_empty()
+        }
+    }
+
+    #[test]
+    fn release_health_sessions_leave_the_device_only_while_crash_reporting_is_on() {
+        let _consent = super::super::consent_test_guard();
+        super::super::set_telemetry_enabled(false);
+
+        super::super::set_crash_reporting_enabled(true);
+        let tracked = Arc::new(Outbox::default());
+        drop(tracked.launch());
+        let sessions = tracked
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .flat_map(|envelope| envelope.items().cloned().collect::<Vec<_>>())
+            .filter_map(|item| match item {
+                EnvelopeItem::SessionUpdate(session) => Some(session),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(
+            sessions[0].attributes.release,
+            format!("anarlog-desktop@{}", crate::platform::package::VERSION)
+        );
+        assert_eq!(
+            sessions[0].attributes.environment.as_deref(),
+            Some("stable")
+        );
+        assert_eq!(sessions[0].status, SessionStatus::Exited);
+
+        super::super::set_crash_reporting_enabled(false);
+        let off_at_launch = Arc::new(Outbox::default());
+        let guard = off_at_launch.launch();
+        ::sentry::capture_message("cloud_sync_manual", ::sentry::Level::Error);
+        drop(guard);
+        assert!(off_at_launch.is_empty());
+
+        super::super::set_crash_reporting_enabled(true);
+        let revoked = Arc::new(Outbox::default());
+        let guard = revoked.launch();
+        super::super::consent_saving("crash_reporting_consent", &json!(false));
+        drop(guard);
+        assert!(revoked.is_empty());
+    }
+
+    #[test]
+    fn crash_reports_carry_only_posthog_ids_and_only_while_usage_data_is_shared() {
+        let stale = || Event {
+            user: Some(User {
+                id: Some("stale".into()),
+                email: Some("alice@example.com".into()),
+                username: Some("alice".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let linked = link_posthog_identity(
+            stale(),
+            Some(("device-id".into(), Some("session-id".into()))),
+        );
+        assert_eq!(linked.user, Some(posthog_user("device-id".into())));
+        assert_eq!(
+            linked.tags.get("posthog_distinct_id").map(String::as_str),
+            Some("device-id")
+        );
+        assert_eq!(
+            linked.tags.get("posthog_session_id").map(String::as_str),
+            Some("session-id")
+        );
+        let unlinked = link_posthog_identity(stale(), None);
+        assert_eq!(unlinked.user, None);
+        assert!(unlinked.tags.is_empty());
+
+        let _consent = super::super::consent_test_guard();
+        super::super::set_crash_reporting_enabled(true);
+        super::super::set_telemetry_enabled(true);
+        let outbox = Arc::new(Outbox::default());
+        let _guard = outbox.launch();
+        ::sentry::configure_scope(|scope| scope.set_user(stale().user));
+        ::sentry::capture_message("cloud_sync_manual", ::sentry::Level::Error);
+        super::super::set_telemetry_enabled(false);
+        ::sentry::capture_message("cloud_sync_manual", ::sentry::Level::Error);
+        super::super::set_crash_reporting_enabled(false);
+
+        let events = outbox.events();
+        assert_eq!(events.len(), 2);
+        assert!(events.iter().all(|event| event.user.is_none()));
+        assert!(
+            !serde_json::to_string(&events)
+                .unwrap()
+                .contains(&anlg_host::fingerprint()),
+            "a hardware id stood in for the PostHog id before analytics started"
+        );
+    }
+
+    #[test]
+    fn report_failure_returns_the_sent_event_id_only_with_crash_consent() {
+        let _consent = super::super::consent_test_guard();
+        super::super::set_telemetry_enabled(false);
+        super::super::set_crash_reporting_enabled(true);
+        let outbox = Arc::new(Outbox::default());
+        let _guard = outbox.launch();
+
+        let id = report_failure(
+            "recording_failed",
+            "/Users/alice/mic.wav",
+            "permission_denied",
+        )
+        .unwrap();
+        super::super::set_crash_reporting_enabled(false);
+        assert_eq!(
+            report_failure("recording_failed", "start", "permission_denied"),
+            None
+        );
+
+        let events = outbox.events();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].event_id.simple().to_string(), id);
+        assert_eq!(events[0].message.as_deref(), Some("recording_failed"));
+        assert_eq!(
+            events[0].tags.get("error.code").map(String::as_str),
+            Some("permission_denied")
+        );
+        assert!(!events[0].tags.contains_key("anarlog.error.stage"));
     }
 }
