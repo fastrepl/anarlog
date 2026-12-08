@@ -110,7 +110,7 @@ Find the take's tempo and its first downbeat (bar 0) from a low-frequency onset 
 - **Ending:** one bar before the final chord, to the end. It plays after the last word: a bar of the thinned pulse, the chord, then the ring-out.
 
 ```sh
-python3 $SK/scripts/music.py cut take.wav music <bpm> <downbeat> -2 <bed> <lastBar-1>-
+python3 "$SK"/scripts/music.py cut take.wav music <bpm> <downbeat> -2 <bed> <lastBar-1>-
 ```
 
 This writes `music/opening.wav`, `music/bed.wav` and `music/ending.wav`. Cut again only if the take changes; then upload and update [Getting the music](#getting-the-music).
@@ -120,7 +120,7 @@ This writes `music/opening.wav`, `music/bed.wav` and `music/ending.wav`. Cut aga
 Planned at 96 BPM with the final chord at bar 24, the cut is:
 
 ```sh
-python3 $SK/scripts/music.py cut take.wav music 96 <downbeat> -2 4-12 23-
+python3 "$SK"/scripts/music.py cut take.wav music 96 <downbeat> -2 4-12 23-
 ```
 
 Measure `<downbeat>` and the real tempo from the take, and move the bar ranges to where its Verse A and final chord actually fall.
@@ -128,8 +128,8 @@ Measure `<downbeat>` and the real tempo from the take, and move the bar ranges t
 ## Laying it under a film
 
 ```sh
-python3 $SK/scripts/music.py bed music <NARRATION_AT> <endAt> music.wav
-MUSIC=music.wav bash $SK/scripts/mux.sh frames film.mp4 narration-1.mp3 <NARRATION_AT>
+python3 "$SK"/scripts/music.py bed music <NARRATION_AT> <endAt> music.wav
+MUSIC=music.wav bash "$SK"/scripts/mux.sh frames film.mp4 narration-1.mp3 <NARRATION_AT>
 ```
 
 - **`endAt`** is about 0.15s after the narration's last word, in film time. Take it from the last stretch `voice-lines.py` prints.
