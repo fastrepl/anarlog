@@ -65,6 +65,12 @@ let accountUserId: string | null | undefined;
 let accountChanges = 0;
 let lifecycleStarted = false;
 
+// Only UUIDs become distinct ids, so a corrupted value such as an email
+// never reaches PostHog or Sentry.
+function validId(value: unknown) {
+  return typeof value === "string" && UUID_PATTERN.test(value) ? value : null;
+}
+
 function newSession(): AnalyticsSession {
   return { id: randomUUID(), lastEventAt: Date.now() };
 }
@@ -89,27 +95,26 @@ async function loadIdentity(): Promise<AnalyticsIdentity> {
   if (stored) {
     try {
       const record = JSON.parse(stored);
-      if (typeof record?.anonymousId === "string") {
+      const anonymousId = validId(record?.anonymousId);
+      if (anonymousId) {
         return {
           ...unreadable,
-          anonymousId: record.anonymousId,
+          anonymousId,
           linkedUserId:
             typeof record.linkedUserId === "string"
               ? record.linkedUserId
               : null,
-          accountUserId:
-            typeof record.accountUserId === "string"
-              ? record.accountUserId
-              : null,
+          accountUserId: validId(record.accountUserId),
         };
       }
     } catch {}
     return unreadable;
   }
-  if (legacyAnonymousId) {
+  const legacyId = validId(legacyAnonymousId);
+  if (legacyId) {
     return {
       ...unreadable,
-      anonymousId: legacyAnonymousId,
+      anonymousId: legacyId,
       linkedUserId: null,
     };
   }
@@ -314,7 +319,8 @@ export function screenAnalytics(pathname: string) {
   });
 }
 
-export function identifyAnalytics(userId: string | null) {
+export function identifyAnalytics(id: string | null) {
+  const userId = validId(id);
   if (userId === accountUserId) return;
   accountUserId = userId;
   accountChanges++;

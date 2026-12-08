@@ -64,6 +64,8 @@ const Sentry = await import("@sentry/react-native");
 const PRIVACY_KEY = "anarlog:device-privacy";
 const IDENTITY_KEY = "anarlog:analytics:identity";
 const SHARING_ON = JSON.stringify({ analytics: true, errorReports: true });
+const UUID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 async function launch(name) {
   globalThis.__DEV__ = false;
@@ -170,4 +172,32 @@ test("a report in flight drops its user when analytics are turned off or the acc
     release();
     assert.equal((await sending).user, undefined, step);
   }
+});
+
+test("a stored or restored id that is not a UUID never reaches PostHog or Sentry", async () => {
+  const email = "person@example.com";
+  fixture.storage.set(PRIVACY_KEY, SHARING_ON);
+  fixture.storage.set(
+    IDENTITY_KEY,
+    JSON.stringify({
+      anonymousId: email,
+      linkedUserId: null,
+      accountUserId: email,
+    }),
+  );
+  const app = await launch("invalid-ids");
+
+  app.captureAnalytics("invalid_before_restore");
+  app.identifyAnalytics(email);
+  app.captureAnalytics("invalid_after_restore");
+  await sentEvent("invalid_before_restore");
+  const after = await sentEvent("invalid_after_restore");
+  const event = await report();
+
+  assert.match(after.distinct_id, UUID);
+  assert.deepEqual(event.user, { id: after.distinct_id });
+  assert.doesNotMatch(
+    JSON.stringify([fixture.analytics, event]),
+    /example\.com/,
+  );
 });
