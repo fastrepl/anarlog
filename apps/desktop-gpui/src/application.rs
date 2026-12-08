@@ -501,15 +501,16 @@ impl ApplicationView {
                     crate::telemetry::sync_settings_properties(&snapshot);
                 }
             }
-            crate::telemetry::track("app_started", &[]);
-            crate::telemetry::track("app_opened", &[]);
-            crate::telemetry::track_first_open_if_needed(telemetry_store.as_ref());
             if let Some(mirror) = shipping_webview {
                 crate::shipping_webview::import(&mirror, &profile);
             }
+            // Native services restore the saved sign-in, which startup events are sent as.
             let native =
-                NativeServices::new(startup_runtime.clone(), storage, effects.clone(), host)
-                    .await?;
+                NativeServices::new(startup_runtime.clone(), storage, effects.clone(), host).await;
+            crate::telemetry::track("app_started", &[]);
+            crate::telemetry::track("app_opened", &[]);
+            crate::telemetry::track_first_open_if_needed(telemetry_store.as_ref());
+            let native = native?;
             let storage = Arc::new(ProfileStorage {
                 root: profile,
                 vault: vault.clone(),

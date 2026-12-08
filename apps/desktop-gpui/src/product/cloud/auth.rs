@@ -337,6 +337,10 @@ impl Auth {
         state.cancel = CancellationToken::new();
         let generation = self.identity.borrow().generation + 1;
         let user = session.and_then(|session| session.user.as_ref());
+        crate::telemetry::set_account(
+            user.map(|user| user.id.as_str()),
+            user.and_then(|user| user.email.as_deref()),
+        );
         self.identity.send_replace(Identity {
             account_id: user.map(|user| user.id.as_str().into()),
             email: user.and_then(|user| user.email.as_deref()).map(Into::into),

@@ -271,6 +271,12 @@ pub fn set_properties(set: Map<String, Value>, set_once: Map<String, Value>) {
     analytics::set_properties(set, set_once);
 }
 
+/// Attributes analytics to the locally signed-in account as soon as it is known, before the
+/// account and its plan load. Only whether the email is on a team domain is kept.
+pub fn set_account(user_id: Option<&str>, email: Option<&str>) {
+    analytics::set_account(user_id, email);
+}
+
 pub fn identify(
     user_id: &str,
     email: Option<&str>,
