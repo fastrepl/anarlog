@@ -114,6 +114,7 @@ pub(crate) async fn connect_with_retry(
             Err(crate::Error::connect_retries_exhausted(
                 attempts,
                 error.to_string(),
+                error.status_code(),
                 retry_after_secs,
             ))
         }

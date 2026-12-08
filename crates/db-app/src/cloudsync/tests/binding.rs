@@ -723,3 +723,55 @@ async fn repeated_claim_allows_shared_workspace_rows() {
             .unwrap();
     assert_eq!(workspace_id, "workspace-b");
 }
+
+#[tokio::test]
+async fn another_accounts_rows_keep_the_library_from_moving_to_a_new_account() {
+    let db = test_db().await;
+    let local_workspace = ensure_cloudsync_workspace_binding(db.pool()).await.unwrap();
+    sqlx::query(
+        "INSERT INTO sessions (id, workspace_id, owner_user_id)
+         VALUES ('signed-out', ?1, ?1), ('legacy', ?1, '00000000-0000-0000-0000-000000000000')",
+    )
+    .bind(&local_workspace)
+    .execute(db.pool())
+    .await
+    .unwrap();
+    assert!(
+        !local_library_holds_other_account_rows(db.pool(), "user-b")
+            .await
+            .unwrap()
+    );
+
+    sqlx::query(
+        "INSERT INTO sessions (id, workspace_id, owner_user_id, deleted_at)
+         VALUES ('from-a', ?, 'user-a', '2026-12-01T00:00:00Z')",
+    )
+    .bind(&local_workspace)
+    .execute(db.pool())
+    .await
+    .unwrap();
+    assert!(
+        local_library_holds_other_account_rows(db.pool(), "user-b")
+            .await
+            .unwrap()
+    );
+    assert!(
+        !local_library_holds_other_account_rows(db.pool(), "user-a")
+            .await
+            .unwrap()
+    );
+
+    claim_cloudsync_workspace(db.pool(), "user-a")
+        .await
+        .unwrap();
+    assert!(
+        local_library_holds_other_account_rows(db.pool(), "user-b")
+            .await
+            .unwrap()
+    );
+    assert!(
+        !local_library_holds_other_account_rows(db.pool(), "user-a")
+            .await
+            .unwrap()
+    );
+}

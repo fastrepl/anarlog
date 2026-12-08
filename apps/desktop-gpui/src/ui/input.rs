@@ -674,7 +674,7 @@ impl TextInput {
     }
 
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.buffer.marked.is_some() {
+        if self.buffer.marked.is_some() || event.prefer_character_input {
             return;
         }
         let modifiers = event.keystroke.modifiers;

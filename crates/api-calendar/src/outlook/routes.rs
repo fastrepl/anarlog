@@ -34,8 +34,12 @@ pub struct OutlookListEventsRequest {
     responses(
         (status = 200, description = "Outlook calendars fetched", body = ListCalendarsResponse),
         (status = 401, description = "Unauthorized"),
+        (status = 403, description = "Calendar provider denied access to the calendar"),
+        (status = 404, description = "Calendar is no longer available from the provider"),
         (status = 424, description = "Calendar connection requires reconnect or mailbox is unavailable"),
+        (status = 429, description = "Calendar provider is rate limiting requests"),
         (status = 500, description = "Internal server error"),
+        (status = 502, description = "Calendar provider is unavailable"),
     ),
     tag = "calendar",
 )]
@@ -76,8 +80,12 @@ pub async fn list_calendars(
     responses(
         (status = 200, description = "Outlook events fetched", body = ListEventsResponse),
         (status = 401, description = "Unauthorized"),
+        (status = 403, description = "Calendar provider denied access to the calendar"),
+        (status = 404, description = "Calendar is no longer available from the provider"),
         (status = 424, description = "Calendar connection requires reconnect or mailbox is unavailable"),
+        (status = 429, description = "Calendar provider is rate limiting requests"),
         (status = 500, description = "Internal server error"),
+        (status = 502, description = "Calendar provider is unavailable"),
     ),
     tag = "calendar",
 )]

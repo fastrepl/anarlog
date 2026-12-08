@@ -14,7 +14,7 @@ use futures::future::BoxFuture;
 use serde_json::json;
 use tokio::sync::Mutex;
 
-use super::model::{Interval, MAX_TEXT, MAX_WORDS, Word, failure};
+use super::model::{Interval, MAX_TEXT, MAX_WORDS, TranscriptionError, Word, failure};
 use super::retention::{Activities, session_directory};
 use super::store::TranscriptStore;
 use super::store::{statement, string};
@@ -935,6 +935,7 @@ async fn recover_marker_row(
                                     resolver,
                                 )
                                 .await
+                                .map_err(ServiceError::from)
                         }
                         .await;
                         if target_deleted {
@@ -2070,7 +2071,7 @@ impl Recovery {
         chunk: RecoveryAudioChunk,
         gaps: Vec<Interval>,
         resolver: &RecoveryResolver,
-    ) -> Result<()> {
+    ) -> std::result::Result<(), TranscriptionError> {
         let _guard = self.serial.lock().await;
         let generation = self.generation.load(Ordering::Acquire);
         self.check(generation)?;
@@ -2080,17 +2081,17 @@ impl Recovery {
         let before = snapshot.words;
         let path = PathBuf::from(&chunk.path);
         let params = tokio::select! {
-            _ = self.cancellation.cancelled() => return Err(ServiceError::Cancelled),
+            _ = self.cancellation.cancelled() => return Err(ServiceError::Cancelled.into()),
             result = resolver(session.clone(), path.clone()) => result?,
         };
         if params.session_id != session.0.as_ref()
             || std::path::Path::new(&params.file_path) != path
         {
-            return Err(ServiceError::Conflict);
+            return Err(ServiceError::Conflict.into());
         }
         let output = tokio::select! {
-            _ = self.cancellation.cancelled() => return Err(ServiceError::Cancelled),
-            result = run_batch(Arc::new(BatchAdapter(self.cancellation.clone())), params) => result.map_err(failure)?,
+            _ = self.cancellation.cancelled() => return Err(ServiceError::Cancelled.into()),
+            result = run_batch(Arc::new(BatchAdapter(self.cancellation.clone())), params) => result?,
         };
         self.check(generation)?;
         let mut words = Vec::new();
@@ -2108,14 +2109,15 @@ impl Recovery {
                     || word.start < 0.
                     || word.end < word.start
                 {
-                    return Err(failure("Provider returned invalid recovery timestamps."));
+                    return Err(failure("Provider returned invalid recovery timestamps.").into());
                 }
                 let text = format!("{} ", word.punctuated_word.unwrap_or(word.word));
                 text_bytes += text.len();
                 if words.len() >= MAX_WORDS || text_bytes > MAX_TEXT {
                     return Err(failure(
                         "Recovery transcript exceeds safe bounds; chunk retained.",
-                    ));
+                    )
+                    .into());
                 }
                 let id = uuid::Uuid::new_v4().to_string();
                 if let Some(speaker) = word.speaker {
@@ -2138,9 +2140,9 @@ impl Recovery {
         // Text without word timings can't be placed in the transcript, so the chunk stays for a
         // retry rather than being released as silence.
         if words.is_empty() && spoken {
-            return Err(failure(
-                "Recovery provider returned no words; chunk retained for retry.",
-            ));
+            return Err(
+                failure("Recovery provider returned no words; chunk retained for retry.").into(),
+            );
         }
         // A chunk without speech has nothing to repair and is released, as 1.x did.
         if !words.is_empty() {
@@ -2155,7 +2157,7 @@ impl Recovery {
             .parent()
             .and_then(|path| path.parent())
             .ok_or_else(|| failure("Invalid recovery chunk path."))?;
-        release(directory, chunk.id).await
+        release(directory, chunk.id).await.map_err(Into::into)
     }
 
     fn check(&self, generation: u64) -> Result<()> {
