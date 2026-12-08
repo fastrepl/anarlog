@@ -44,7 +44,8 @@ Every failure event (`session_start_failed`, `recording_failed`, `transcription_
 | `app_first_opened` | `first_open_marker` | First launch of a new install |
 | `app_started`, `app_opened`, `show_main_window`, `app_exit_requested` | | App lifecycle |
 | `onboarding_step_viewed`, `onboarding_step_completed`, `onboarding_step_skipped` | `step`, `platform` | Onboarding |
-| `onboarding_completed`, `onboarding_login_skipped` | | Onboarding |
+| `onboarding_completed` | | Onboarding |
+| `onboarding_login_skipped` | `choice`: `skip`, or `on_device` when on-device AI (Apple Speech and Apple Intelligence) was picked instead of an account | Account step left signed out |
 | `auth_started` | `entry_point`, `method` | Sign-in begins |
 | `auth_failed` | `entry_point`, `method`, failure properties | Sign-in fails |
 | `user_signed_in` | `download_token` (once, consented website download only) | Sign-in completes |
@@ -120,4 +121,5 @@ Version 2 starts with the release that ships this schema. Compare across it with
 | `meeting_note_completed`, `welcome_meeting_note_completed`, `participant_assigned`, `contact_created` (speaker picker) missing | Sent again with the 1.x properties |
 | No `update_failed` | `update_failed` |
 | `session_started` without `transcription_mode` | `transcription_mode` |
+| `onboarding_login_skipped` without properties | `choice`: `skip` or `on_device` |
 | Unlisted events and properties sent | Dropped by the client |

@@ -147,7 +147,7 @@ pub(super) const EVENTS: &[(&str, &[&str])] = &[
     ),
     ("notification_timed_out", &["source_type"]),
     ("onboarding_completed", &[]),
-    ("onboarding_login_skipped", &[]),
+    ("onboarding_login_skipped", &["choice"]),
     ("onboarding_step_completed", &["step", "platform"]),
     ("onboarding_step_skipped", &["step", "platform"]),
     ("onboarding_step_viewed", &["step", "platform"]),
