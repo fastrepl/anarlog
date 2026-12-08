@@ -564,7 +564,7 @@ impl OnboardingView {
                 this.state.signing_in = false;
                 if let Err(error) = result {
                     if !matches!(error, ServiceError::Cancelled) {
-                        let [failure_stage, error_code, retryable] =
+                        let [failure_stage, error_code, retryable, attempt] =
                             crate::telemetry::failure_properties(&error, "open_browser");
                         crate::telemetry::track(
                             "auth_failed",
@@ -574,6 +574,7 @@ impl OnboardingView {
                                 failure_stage,
                                 error_code,
                                 retryable,
+                                attempt,
                             ],
                         );
                     }
@@ -615,11 +616,11 @@ impl OnboardingView {
                 }
                 Err(error) => {
                     if !matches!(error, ServiceError::Cancelled) {
-                        let [failure_stage, error_code, retryable] =
+                        let [failure_stage, error_code, retryable, attempt] =
                             crate::telemetry::failure_properties(&error, "decision");
                         crate::telemetry::track(
                             "trial_flow_client_error",
-                            &[failure_stage, error_code, retryable],
+                            &[failure_stage, error_code, retryable, attempt],
                         );
                         crate::telemetry::capture_operational_error(
                             "onboarding_trial",
@@ -695,11 +696,11 @@ impl OnboardingView {
                 Ok(TrialStartOutcome::NotEligible) => TrialPhase::NotEligible,
                 Err(error) => {
                     if !matches!(error, ServiceError::Cancelled) {
-                        let [failure_stage, error_code, retryable] =
+                        let [failure_stage, error_code, retryable, attempt] =
                             crate::telemetry::failure_properties(&error, "start_trial");
                         crate::telemetry::track(
                             "trial_flow_client_error",
-                            &[failure_stage, error_code, retryable],
+                            &[failure_stage, error_code, retryable, attempt],
                         );
                         crate::telemetry::capture_operational_error(
                             "onboarding_trial",

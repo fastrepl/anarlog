@@ -469,7 +469,7 @@ impl SyncView {
                     );
                 }
                 Err(error) => {
-                    let [failure_stage, error_code, retryable] =
+                    let [failure_stage, error_code, retryable, attempt] =
                         crate::telemetry::failure_properties_text(&error, "preference");
                     crate::telemetry::track(
                         "cloud_sync_failed",
@@ -481,6 +481,7 @@ impl SyncView {
                             failure_stage,
                             error_code,
                             retryable,
+                            attempt,
                         ],
                     );
                     crate::telemetry::capture_operational_error(
@@ -1017,7 +1018,7 @@ impl SyncView {
                                     |this, result, _| match result {
                                         Ok(_) => {}
                                         Err(error) => {
-                                            let [failure_stage, error_code, retryable] =
+                                            let [failure_stage, error_code, retryable, attempt] =
                                                 crate::telemetry::failure_properties_text(
                                                     &error, "sync",
                                                 );
@@ -1028,6 +1029,7 @@ impl SyncView {
                                                     failure_stage,
                                                     error_code,
                                                     retryable,
+                                                    attempt,
                                                 ],
                                             );
                                             crate::telemetry::capture_operational_error(

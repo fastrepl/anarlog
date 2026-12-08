@@ -630,7 +630,7 @@ pub fn record_enhancement_result(
         }
         Err(ServiceError::Cancelled | ServiceError::Busy) => {}
         Err(error) => {
-            let [failure_stage, error_code, retryable] =
+            let [failure_stage, error_code, retryable, attempt] =
                 crate::telemetry::failure_properties(error, "generation");
             crate::telemetry::track(
                 "enhancement_failed",
@@ -640,6 +640,7 @@ pub fn record_enhancement_result(
                     failure_stage,
                     error_code,
                     retryable,
+                    attempt,
                 ],
             );
             crate::telemetry::capture_operational_error(

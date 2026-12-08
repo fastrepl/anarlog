@@ -439,7 +439,7 @@ impl ProductPane {
                         if action == Action::SignIn
                             && !matches!(error, desktop_runtime::ServiceError::Cancelled)
                         {
-                            let [failure_stage, error_code, retryable] =
+                            let [failure_stage, error_code, retryable, attempt] =
                                 crate::telemetry::failure_properties(&error, "open_browser");
                             crate::telemetry::track(
                                 "auth_failed",
@@ -449,6 +449,7 @@ impl ProductPane {
                                     failure_stage,
                                     error_code,
                                     retryable,
+                                    attempt,
                                 ],
                             );
                         }

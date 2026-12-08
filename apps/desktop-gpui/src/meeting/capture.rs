@@ -5889,7 +5889,7 @@ fn emit_capture_finish_events(
             } else {
                 "live"
             };
-            let [failure_stage, error_code, retryable] =
+            let [failure_stage, error_code, retryable, attempt] =
                 crate::telemetry::failure_properties_text(message, stage);
             crate::telemetry::track(
                 "transcription_failed",
@@ -5899,6 +5899,7 @@ fn emit_capture_finish_events(
                     failure_stage,
                     error_code,
                     retryable,
+                    attempt,
                 ],
             );
             crate::telemetry::capture_operational_error(

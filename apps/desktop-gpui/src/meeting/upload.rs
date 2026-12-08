@@ -614,7 +614,7 @@ pub async fn transcribe(
             Ok(output) => output,
             Err(error) => {
                 if !matches!(error, ServiceError::Cancelled) {
-                    let [failure_stage, error_code, retryable] =
+                    let [failure_stage, error_code, retryable, attempt] =
                         crate::telemetry::failure_properties(&error, "provider");
                     crate::telemetry::track(
                         "transcription_failed",
@@ -623,6 +623,7 @@ pub async fn transcribe(
                             failure_stage,
                             error_code,
                             retryable,
+                            attempt,
                         ],
                     );
                     crate::telemetry::capture_operational_error(
@@ -650,6 +651,7 @@ pub async fn transcribe(
                 ("provider", json!(provider_for_event)),
                 ("error_code", json!("empty_transcript")),
                 ("retryable", json!(false)),
+                ("attempt", json!(1)),
             ],
         );
         return Err(failure(EMPTY_TRANSCRIPT));
@@ -673,7 +675,7 @@ pub async fn transcribe(
         Ok(saved) => saved,
         Err(error) => {
             if !matches!(error, ServiceError::Cancelled) {
-                let [failure_stage, error_code, retryable] =
+                let [failure_stage, error_code, retryable, attempt] =
                     crate::telemetry::failure_properties(&error, "persist");
                 crate::telemetry::track(
                     "transcription_failed",
@@ -683,6 +685,7 @@ pub async fn transcribe(
                         failure_stage,
                         error_code,
                         retryable,
+                        attempt,
                     ],
                 );
                 crate::telemetry::capture_operational_error(
@@ -705,6 +708,7 @@ pub async fn transcribe(
                 ("provider", json!(provider_for_event)),
                 ("error_code", json!("truncated_replacement")),
                 ("retryable", json!(false)),
+                ("attempt", json!(1)),
             ],
         );
         return Err(failure(INCOMPLETE_TRANSCRIPT));
