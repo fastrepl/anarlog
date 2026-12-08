@@ -76,7 +76,7 @@ impl<A: BatchSttAdapter> BatchClientBuilder<A> {
     }
 
     pub fn build(self) -> BatchClient<A> {
-        BatchClient::new_with_headers(
+        BatchClient::with_request_headers(
             self.api_base.expect("api_base is required"),
             self.api_key.unwrap_or_default(),
             self.params.unwrap_or_default(),
@@ -119,10 +119,19 @@ impl<A: BatchSttAdapter> BatchClient<A> {
     }
 
     pub fn new(api_base: String, api_key: String, params: ListenParams) -> Self {
-        Self::new_with_headers(api_base, api_key, params, Vec::new(), None)
+        Self::new_with_headers(api_base, api_key, params, Vec::new())
     }
 
-    pub(crate) fn new_with_headers(
+    pub fn new_with_headers(
+        api_base: String,
+        api_key: String,
+        params: ListenParams,
+        extra_headers: Vec<(String, String)>,
+    ) -> Self {
+        Self::with_request_headers(api_base, api_key, params, extra_headers, None)
+    }
+
+    fn with_request_headers(
         api_base: String,
         api_key: String,
         params: ListenParams,
@@ -167,7 +176,7 @@ impl<A: crate::RealtimeSttAdapter + BatchSttAdapter> ListenClientBuilder<A> {
     pub fn build_batch(self) -> BatchClient<A> {
         let params = self.normalized_params();
         let api_base = self.api_base.expect("api_base is required");
-        BatchClient::new_with_headers(
+        BatchClient::with_request_headers(
             api_base,
             self.api_key.unwrap_or_default(),
             params,
