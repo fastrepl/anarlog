@@ -124,6 +124,12 @@ pub fn resolve_transcription_mode(
         return TranscriptionMode::Batch;
     }
 
+    if adapter_kind == AdapterKind::Mistral
+        && owhisper_client::MistralAdapter::is_voxtral_3_file_model(model)
+    {
+        return TranscriptionMode::Batch;
+    }
+
     if adapter_kind == AdapterKind::GoogleGenerativeAi
         && !owhisper_client::GoogleGenerativeAiAdapter::is_live_model(model)
     {
@@ -311,6 +317,22 @@ mod tests {
                 vec![anlg_language::ISO639::Ko.into()],
                 TranscriptionMode::Batch,
                 "assemblyai universal-3-5-pro-realtime falls back to batch for korean",
+            ),
+            (
+                "https://api.mistral.ai/v1",
+                "voxtral-small-transcribe-3-0",
+                TranscriptionMode::Live,
+                vec![],
+                TranscriptionMode::Batch,
+                "mistral voxtral small transcribe 3 forced to batch",
+            ),
+            (
+                "https://api.mistral.ai/v1",
+                "voxtral-mini-transcribe-realtime-3-0",
+                TranscriptionMode::Live,
+                vec![],
+                TranscriptionMode::Live,
+                "mistral voxtral realtime 3 stays live",
             ),
             (
                 "https://api.elevenlabs.io/v1",
