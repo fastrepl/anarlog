@@ -1,11 +1,11 @@
 name: diag_startup_timing_macos
 on:
   push:
-    branches: [diag/startup-timing-macos4]
+    branches: [diag/startup-timing-macos5]
 permissions:
   contents: read
 concurrency:
-  group: diag-startup-timing-macos4
+  group: diag-startup-timing-macos5
   cancel-in-progress: true
 jobs:
   macos:
@@ -55,14 +55,14 @@ jobs:
             mkdir -p "out/$name"
             ditto "${apps[0]}" "out/$name/$(basename "${apps[0]}")"
           }
-          build candidate4 origin/diag/timing-candidate4 2.0.11
+          build candidate5 origin/diag/timing-candidate5 2.0.11
           git checkout --force "$GITHUB_SHA"
           tar -C out -czf anarlog-startup-timing.tar.gz .
           shasum -a 256 anarlog-startup-timing.tar.gz
           ls -la anarlog-startup-timing.tar.gz
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: anarlog-startup-timing-macos-silicon-candidate4
+          name: anarlog-startup-timing-macos-silicon-candidate5
           path: anarlog-startup-timing.tar.gz
           if-no-files-found: error
           retention-days: 5
