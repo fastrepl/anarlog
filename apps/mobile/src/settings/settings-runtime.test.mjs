@@ -1173,13 +1173,12 @@ test("invalid autosaved edits preserve the last working provider configuration",
 test("corrupt privacy JSON does not enable app lock", async () => {
   const { preferencesFromStoredValue } = await import("./privacy-store.ts");
   assert.deepEqual(preferencesFromStoredValue("{not-json"), {
-    analytics: true,
-    errorReports: true,
+    analytics: false,
+    errorReports: false,
     appLock: false,
     aiConsentedRecipients: [],
-    corrupt: true,
   });
-  assert.equal(preferencesFromStoredValue(null).corrupt, false);
+  assert.equal(preferencesFromStoredValue(null).analytics, true);
   assert.equal(preferencesFromStoredValue('{"appLock":true}').appLock, true);
 });
 

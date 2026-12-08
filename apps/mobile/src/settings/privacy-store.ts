@@ -43,44 +43,37 @@ function publish(value: typeof snapshot) {
   listeners.forEach((listener) => listener());
 }
 export function preferencesFromStoredValue(stored: string | null) {
+  let value: unknown = {};
   try {
-    const value: unknown = stored ? JSON.parse(stored) : {};
-    const preferences =
-      value && typeof value === "object"
-        ? (value as Record<string, unknown>)
-        : {};
-    return {
-      analytics: preferences.analytics !== false,
-      errorReports: preferences.errorReports !== false,
-      appLock: preferences.appLock === true,
-      aiConsentedRecipients: normalizeConsentedRecipients(
-        preferences.aiConsentedRecipients,
-      ),
-      corrupt: false,
-    };
+    if (stored) value = JSON.parse(stored);
   } catch {
+    value = null;
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    // A record that can't be read may hold an earlier opt-out, so usage data
+    // stays off until the user chooses again.
     return {
-      analytics: true,
-      errorReports: true,
+      analytics: false,
+      errorReports: false,
       appLock: false,
       aiConsentedRecipients: [] as string[],
-      corrupt: true,
     };
   }
+  const preferences = value as Record<string, unknown>;
+  return {
+    analytics: preferences.analytics !== false,
+    errorReports: preferences.errorReports !== false,
+    appLock: preferences.appLock === true,
+    aiConsentedRecipients: normalizeConsentedRecipients(
+      preferences.aiConsentedRecipients,
+    ),
+  };
 }
 
 export function loadPrivacyPreferences(): Promise<void> {
   loading ??= (async () => {
     const stored = await AsyncStorage.getItem(STORAGE_KEY);
-    const { corrupt, ...preferences } = preferencesFromStoredValue(stored);
-    if (corrupt) {
-      try {
-        await AsyncStorage.removeItem(STORAGE_KEY);
-      } catch {
-        // Notes must still open if cleanup fails.
-      }
-    }
-    publish({ ready: true, ...preferences });
+    publish({ ready: true, ...preferencesFromStoredValue(stored) });
   })().catch((error) => {
     // A failed read must not look like a first install: keep sharing off
     // until a later call reads the saved choices.

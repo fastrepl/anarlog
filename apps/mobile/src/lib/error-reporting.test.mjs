@@ -267,3 +267,17 @@ test("error reports keep only Expo's bundle names as file names in every stack a
   ]);
   assert.doesNotMatch(JSON.stringify(event), /board-review|Containers/);
 });
+
+test("a malformed privacy record keeps error reports and analytics off on every launch", async () => {
+  for (const [index, record] of ['{"analytics":false,', "null"].entries()) {
+    fixture.storage.set(PRIVACY_KEY, record);
+    for (const restart of [1, 2]) {
+      const app = await launch(`malformed-privacy-${index}-${restart}`);
+      app.identifyAnalytics(null);
+      app.captureAnalytics("malformed_privacy_opened");
+      assert.equal(await report(), null);
+      await new Promise(setImmediate);
+      assert.deepEqual(fixture.analytics, []);
+    }
+  }
+});
