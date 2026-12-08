@@ -56,6 +56,8 @@ pub const PAGES: &[Page] = &[
             "App icon",
             "Storage",
             "Export location",
+            "About",
+            "What's new",
         ],
         false,
     ),
@@ -314,6 +316,12 @@ const ADVANCED: &[(&str, &[&str])] = &[(
         "Export location",
     ],
 )];
+
+/// Release notes open from General's About section rather than the settings sidebar; Cmd-K
+/// still lists them.
+pub fn in_sidebar(page: Page) -> bool {
+    page.id != "changelog"
+}
 
 /// Pages that open a workspace view instead of a settings page.
 pub fn opens_workspace(page: Page) -> bool {

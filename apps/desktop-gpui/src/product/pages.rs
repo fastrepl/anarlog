@@ -315,6 +315,28 @@ impl PreferencesView {
                         .child(self.export_location(&colors, cx))
                     }),
             )
+            .child({
+                let whats_new = i18n::t_resolved("What's new", cx);
+                div()
+                    .child(section_title(i18n::t_resolved("About", cx)).mb_4())
+                    .child(controls::setting_row(
+                        format!("Anarlog {}", crate::platform::package::VERSION),
+                        None,
+                        false,
+                        controls::outline_button(
+                            "settings-whats-new",
+                            whats_new.text,
+                            true,
+                            &colors,
+                            Some(Box::new(cx.listener(|_, _, _, cx| {
+                                cx.emit(super::OpenSettingsPage("changelog"))
+                            }))),
+                        )
+                        .a11y_language(whats_new.locale)
+                        .debug_selector(|| "settings-whats-new".into()),
+                        &colors,
+                    ))
+            })
             .into_any_element()
     }
 

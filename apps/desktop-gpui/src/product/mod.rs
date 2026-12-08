@@ -599,6 +599,7 @@ impl ProductPane {
         for page in navigation::PAGES
             .iter()
             .copied()
+            .filter(|page| navigation::in_sidebar(*page))
             .filter(|page| navigation::matches(*page, &query, locale))
         {
             match groups.last_mut() {
@@ -747,9 +748,6 @@ impl ProductPane {
                         let page_label = crate::i18n::t_resolved(page.label, cx);
                         div()
                             .id(page.id)
-                            .when(page.id == "changelog", |view| {
-                                view.debug_selector(|| "settings-release-notes".into())
-                            })
                             .a11y_row(
                                 if locked {
                                     format!("{}, {}", page_label.text, requires_pro.text)
@@ -983,9 +981,7 @@ mod tests {
     use super::*;
 
     #[gpui::test]
-    fn sidebar_release_notes_button_opens_changelog_instead_of_general_page(
-        cx: &mut TestAppContext,
-    ) {
+    fn about_whats_new_opens_changelog_from_general(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
         cx.update(crate::ui::theme::UiFonts::init);
         let directory = tempfile::tempdir().unwrap();
@@ -1012,33 +1008,22 @@ mod tests {
                 recorded.lock().unwrap().push(*section);
             })
         });
-        cx.simulate_resize(gpui::size(px(900.), px(640.)));
+        cx.simulate_resize(gpui::size(px(900.), px(1600.)));
         cx.update(|window, cx| window.draw(cx).clear(cx));
         cx.run_until_parked();
+        // Wait for the stored settings to load so General renders its sections.
+        for _ in 0..400 {
+            if cx.debug_bounds("settings-whats-new").is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+        }
 
-        assert!(!navigation::matches(
-            navigation::page("app"),
-            "Show release notes",
-            crate::i18n::SOURCE_LOCALE,
-        ));
-        // Inside the scrollable Advanced section (not sticky at the bottom of the 640px viewport).
-        let below_fold = cx
-            .debug_bounds("settings-release-notes")
-            .expect("sidebar release notes row");
-        assert!(
-            below_fold.top() > px(640.),
-            "release notes should scroll with Advanced instead of staying sticky"
-        );
-        pane.update(cx, |pane, cx| {
-            pane.search
-                .update(cx, |search, cx| search.set_text("Release notes".into(), cx));
-            cx.notify();
-        });
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        cx.run_until_parked();
         let button = cx
-            .debug_bounds("settings-release-notes")
-            .expect("filtered release notes row");
+            .debug_bounds("settings-whats-new")
+            .expect("About's What's new button");
         cx.simulate_click(button.center(), Modifiers::none());
         cx.run_until_parked();
         assert_eq!(*opened.lock().unwrap(), vec!["changelog"]);
