@@ -102,12 +102,6 @@ export const subprocessors = [
       "Ad clicks and desktop download conversions, only after a visitor accepts marketing cookies; never used for ad personalization",
   },
   {
-    name: "GitHub (GitHub Pages)",
-    purpose: "Model list updates for the desktop app",
-    receives:
-      "The app's IP address when it checks for an updated model list, with no identifiers",
-  },
-  {
     name: "Sentry, Honeycomb",
     purpose: "Error monitoring and observability",
     receives:
