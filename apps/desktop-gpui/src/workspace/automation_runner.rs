@@ -1,8 +1,8 @@
 use std::{
     collections::HashSet,
     io::Write,
-    path::PathBuf,
-    sync::{Arc, Mutex, OnceLock},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, OnceLock, PoisonError},
     time::Duration,
 };
 
@@ -2004,6 +2004,9 @@ fn write_export(step: &Value, export: &MeetingExport) -> Result<String> {
     let short_id = id.chars().take(8).collect::<String>();
     let short_id = include("include_id_suffix").then_some(short_id.as_str());
     let directory = PathBuf::from(directory);
+    // The starter and a workflow can export the same note at the same time.
+    static EXPORTING: Mutex<()> = Mutex::new(());
+    let _exporting = EXPORTING.lock().unwrap_or_else(PoisonError::into_inner);
     std::fs::create_dir_all(&directory).map_err(failure)?;
     let path = directory.join(markdown_file_name(stem, short_id));
     let exists = match std::fs::read_to_string(&path) {
@@ -2013,11 +2016,11 @@ fn write_export(step: &Value, export: &MeetingExport) -> Result<String> {
         Err(error) => return Err(failure(error)),
     };
     // The exporter keeps no record of earlier paths, so this note's file under the old name is
-    // found by recomputing that name and checking the ID it holds.
-    let legacy = Some(directory.join(legacy_markdown_file_name(stem, short_id))).filter(|legacy| {
-        *legacy != path
-            && std::fs::read_to_string(legacy).is_ok_and(|content| is_export_of(&content, id))
-    });
+    // found by recomputing that name. Only plain IDs are looked up, so it is one file name.
+    let legacy = short_id
+        .is_none_or(|short_id| sanitize_file_name(short_id, "") == short_id)
+        .then(|| directory.join(legacy_markdown_file_name(stem, short_id)))
+        .filter(|legacy| *legacy != path && is_export_file(legacy, id));
     let mut temporary = tempfile::Builder::new()
         .prefix(".anlg-export-")
         .tempfile_in(&directory)
@@ -2038,8 +2041,10 @@ fn write_export(step: &Value, export: &MeetingExport) -> Result<String> {
     } else {
         temporary.persist_noclobber(&path).map_err(failure)?;
     }
+    // Checked again in case a sync client replaced the file while the export was written.
     if let Some(legacy) = legacy
-        && let Err(error) = std::fs::remove_file(legacy)
+        && is_export_file(&legacy, id)
+        && let Err(error) = std::fs::remove_file(&legacy)
         && error.kind() != std::io::ErrorKind::NotFound
     {
         return Err(failure(error));
@@ -2056,17 +2061,34 @@ fn is_export_of(content: &str, id: &str) -> bool {
             .is_some_and(|line| line.starts_with("- Date: "))
 }
 
+/// Whether `path` is a regular file, not a link, that starts with this note's export header.
+fn is_export_file(path: &Path, id: &str) -> bool {
+    let marker = format!("- ID: `{id}`");
+    std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file())
+        && std::fs::read_to_string(path).is_ok_and(|content| {
+            let mut lines = content.lines();
+            lines.next().is_some_and(|line| line.starts_with("# "))
+                && lines.next() == Some("")
+                && lines.next() == Some(marker.as_str())
+                && lines
+                    .next()
+                    .is_some_and(|line| line.starts_with("- Date: "))
+        })
+}
+
+/// Sanitizes before cutting at 180 bytes, like earlier versions, so a name differs from its
+/// legacy name only where `[ ] # ^` or the ID brackets were.
 fn markdown_file_name(stem: &str, short_id: Option<&str>) -> String {
-    let mut stem = stem.to_owned();
-    while stem.len() > 180 {
-        stem.pop();
+    let mut safe = sanitize_file_name(stem, "Untitled meeting");
+    while safe.len() > 180 {
+        safe.pop();
     }
-    let mut safe = sanitize_file_name(stem.trim_start_matches([' ', '.']), "Untitled meeting");
+    let mut safe = sanitize_file_name(safe.trim_start_matches([' ', '.']), "Untitled meeting");
     if is_windows_device_name(&safe) {
         safe.insert(0, '_');
     }
     match short_id {
-        Some(short_id) => format!("{safe} ({short_id}).md"),
+        Some(short_id) => format!("{safe} ({}).md", sanitize_file_name(short_id, "_")),
         None => format!("{safe}.md"),
     }
 }
@@ -2194,6 +2216,9 @@ mod tests {
     #[test]
     fn markdown_export_file_names_keep_obsidian_wikilinks_working() {
         let directory = tempfile::tempdir().unwrap();
+        // A control character just before the 180-byte cut is replaced before cutting, as before.
+        let long = format!("{}\u{85}z", "a".repeat(178));
+        let long_name = format!("{}_z.md", "a".repeat(178));
         for (title, options, expected) in [
             // The starter passes no options, so every name used to end in " [0193a1b2]".
             (
@@ -2226,15 +2251,23 @@ mod tests {
                 json!({"filename": "{title}", "include_id_suffix": false}),
                 "Untitled meeting.md",
             ),
+            (
+                long.as_str(),
+                json!({"filename": "{title}", "include_id_suffix": false}),
+                long_name.as_str(),
+            ),
         ] {
             let step = json!({"type": "markdown_export", "directory": directory.path(), "options": options});
             let path = write_export(&step, &note(NOTE_ID, title)).unwrap();
-            assert_eq!(
-                std::path::Path::new(&path).file_name().unwrap(),
-                expected,
-                "{title}"
-            );
+            assert_eq!(Path::new(&path).file_name().unwrap(), expected, "{title}");
         }
+        // Imported notes can carry any ID.
+        let step = json!({"type": "markdown_export", "directory": directory.path()});
+        let path = write_export(&step, &note("ref#20/6-import", "Weekly sync")).unwrap();
+        assert_eq!(
+            Path::new(&path).file_name().unwrap(),
+            "2026-12-08 Weekly sync (ref_20_6).md"
+        );
     }
 
     #[test]
@@ -2245,9 +2278,10 @@ mod tests {
         let legacy = directory
             .path()
             .join("2026-12-08 Weekly sync [0193a1b2].md");
-        std::fs::write(&legacy, "My own notes\n").unwrap();
+        let quoted = format!("From the export:\n\n- ID: `{NOTE_ID}`\n- Date: 2026-12-08\n");
+        std::fs::write(&legacy, &quoted).unwrap();
         write_export(&step, &export).unwrap();
-        assert_eq!(std::fs::read_to_string(&legacy).unwrap(), "My own notes\n");
+        assert_eq!(std::fs::read_to_string(&legacy).unwrap(), quoted);
 
         std::fs::write(&legacy, format!("{}\n", export.to_markdown())).unwrap();
         write_export(&step, &export).unwrap();
@@ -2255,6 +2289,15 @@ mod tests {
             file_names(directory.path()),
             ["2026-12-08 Weekly sync (0193a1b2).md"]
         );
+        #[cfg(unix)]
+        {
+            let current = directory
+                .path()
+                .join("2026-12-08 Weekly sync (0193a1b2).md");
+            std::os::unix::fs::symlink(current, &legacy).unwrap();
+            write_export(&step, &export).unwrap();
+            assert!(legacy.symlink_metadata().unwrap().is_symlink());
+        }
 
         let step = json!({
             "type": "markdown_export",
