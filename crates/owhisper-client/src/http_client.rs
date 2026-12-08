@@ -63,7 +63,7 @@ fn redirect_policy(
         return reqwest::redirect::Policy::default();
     }
     reqwest::redirect::Policy::custom(move |attempt| {
-        if attempt.previous().len() >= 10 {
+        if proxy_headers && attempt.previous().len() >= 10 {
             return attempt.error("too many redirects");
         }
         let next = attempt.url();
@@ -86,7 +86,7 @@ fn redirect_policy(
         if leaves_proxy || touches_request_headers_scope {
             attempt.error("redirect to non-proxy destination blocked")
         } else {
-            attempt.follow()
+            reqwest::redirect::Policy::default().redirect(attempt)
         }
     })
 }

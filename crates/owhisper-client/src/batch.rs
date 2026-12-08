@@ -607,6 +607,86 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn request_headers_scope_keeps_the_default_redirect_limit_outside_it() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let api = MockServer::start().await;
+        let byok = MockServer::start().await;
+        let hops = 10;
+        for hop in 0..hops {
+            let from = if hop == 0 {
+                "/v1/listen".to_string()
+            } else {
+                format!("/hop/{hop}")
+            };
+            Mock::given(path(from.as_str()))
+                .respond_with(
+                    ResponseTemplate::new(303)
+                        .insert_header("Location", format!("/hop/{}", hop + 1).as_str()),
+                )
+                .mount(&byok)
+                .await;
+        }
+        Mock::given(method("GET"))
+            .and(path(format!("/hop/{hops}").as_str()))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "metadata": {},
+                "results": { "channels": [] }
+            })))
+            .mount(&byok)
+            .await;
+
+        let first_party = url::Url::parse(&api.uri()).unwrap().origin();
+        let shared = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        BatchClient::<DeepgramAdapter>::builder()
+            .api_base(format!("{}/v1", byok.uri()))
+            .api_key("test-key")
+            .request_headers(usage_data_off_unless(shared, first_party))
+            .build()
+            .transcribe_file(anlg_data::english_1::AUDIO_PATH)
+            .await
+            .expect("an out-of-scope chain of ten redirects should be followed");
+    }
+
+    #[tokio::test]
+    async fn request_headers_scope_refuses_a_redirect_into_it() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let api = MockServer::start().await;
+        let byok = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/listen"))
+            .respond_with(
+                ResponseTemplate::new(303)
+                    .insert_header("Location", format!("{}/v1/result", api.uri()).as_str()),
+            )
+            .mount(&byok)
+            .await;
+        Mock::given(path("/v1/result"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "metadata": {},
+                "results": { "channels": [] }
+            })))
+            .mount(&api)
+            .await;
+
+        let first_party = url::Url::parse(&api.uri()).unwrap().origin();
+        let shared = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let result = BatchClient::<DeepgramAdapter>::builder()
+            .api_base(format!("{}/v1", byok.uri()))
+            .api_key("test-key")
+            .request_headers(usage_data_off_unless(shared, first_party))
+            .build()
+            .transcribe_file(anlg_data::english_1::AUDIO_PATH)
+            .await;
+
+        assert!(result.is_err());
+        assert!(api.received_requests().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
     async fn keyless_deepgram_batch_upload_omits_authorization_header() {
         use wiremock::matchers::{header, header_exists, method, path};
         use wiremock::{Mock, MockServer, ResponseTemplate};
