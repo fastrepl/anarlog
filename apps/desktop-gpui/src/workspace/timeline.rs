@@ -501,17 +501,7 @@ pub fn is_empty_past_session_fields(
     now: DateTime<Utc>,
     locale: &str,
 ) -> bool {
-    if activity.has_content {
-        return false;
-    }
-    let title = activity.title.trim();
-    let empty_title = activity.has_event
-        || title.is_empty()
-        || title.eq_ignore_ascii_case("untitled note")
-        || title.eq_ignore_ascii_case("untitled")
-        || title == crate::i18n::t_for(locale, "Untitled Note")
-        || title == crate::i18n::t_for(locale, "Untitled");
-    if !empty_title {
+    if !is_untouched(&activity, locale) {
         return false;
     }
     let start = if activity.event_start.is_empty() {
@@ -523,19 +513,29 @@ pub fn is_empty_past_session_fields(
     end.or(start).is_some_and(|until| until <= now)
 }
 
-pub fn is_empty_past_session(session: &SessionSummary, now: DateTime<Utc>, locale: &str) -> bool {
-    is_empty_past_session_fields(
-        SessionActivity {
-            title: &session.title,
-            created_at: &session.created_at,
-            event_start: &session.event_start,
-            event_end: &session.event_end,
-            has_event: session.has_event,
-            has_content: session.has_content,
-        },
-        now,
-        locale,
-    )
+/// Whether a session holds nothing but its event's title or a default one.
+fn is_untouched(activity: &SessionActivity<'_>, locale: &str) -> bool {
+    if activity.has_content {
+        return false;
+    }
+    let title = activity.title.trim();
+    activity.has_event
+        || title.is_empty()
+        || title.eq_ignore_ascii_case("untitled note")
+        || title.eq_ignore_ascii_case("untitled")
+        || title == crate::i18n::t_for(locale, "Untitled Note")
+        || title == crate::i18n::t_for(locale, "Untitled")
+}
+
+fn activity(session: &SessionSummary) -> SessionActivity<'_> {
+    SessionActivity {
+        title: &session.title,
+        created_at: &session.created_at,
+        event_start: &session.event_start,
+        event_end: &session.event_end,
+        has_event: session.has_event,
+        has_content: session.has_content,
+    }
 }
 
 #[cfg(test)]
@@ -591,15 +591,12 @@ pub fn build_for_locale(
     let mut upcoming = Vec::new();
     let mut past = Vec::new();
     for (index, session) in sessions.iter().enumerate() {
-        if is_empty_past_session(session, now, locale) && !keep_empty(&session.id) {
-            continue;
-        }
         // Notes created from a calendar event sit at the event's time, like shipping.
         let all_day = session.event_all_day;
-        let (start, end) = match all_day
+        let span = all_day
             .then(|| all_day_span(&session.event_start, &session.event_end))
-            .flatten()
-        {
+            .flatten();
+        let (start, end) = match span {
             Some((start, end)) => (Some(start), Some(end)),
             None => (
                 parse_time(session.starts_at()),
@@ -612,6 +609,14 @@ pub fn build_for_locale(
             end,
             precision: Precision::Date,
         };
+        // An all-day note's last day ends at midnight here, as Upcoming reads it.
+        let empty_past = match span {
+            Some(_) => !ahead(&item, true) && is_untouched(&activity(session), locale),
+            None => is_empty_past_session_fields(activity(session), now, locale),
+        };
+        if empty_past && !keep_empty(&session.id) {
+            continue;
+        }
         if !ahead(&item, all_day) {
             past.push(items.len());
         } else if soon(&item, all_day) {
@@ -1010,6 +1015,36 @@ mod tests {
             labels(&timeline, &sessions, &events),
             ["## Upcoming", "12-10 Holiday", "12-11 Retreat notes"]
         );
+    }
+
+    /// Empty notes from all-day events were judged past by their bounds as UTC instants: west of
+    /// UTC one left during its own day, and one with Outlook's offsetless bounds never left.
+    #[test]
+    fn empty_all_day_notes_leave_once_their_last_day_ends_here() {
+        let los_angeles = Some(chrono_tz::America::Los_Angeles);
+        let sessions = [
+            ("a", "Holiday", "2026-12-10", "2026-12-11"),
+            ("b", "Offsite", "2026-12-10T00:00:00", "2026-12-11T00:00:00"),
+        ]
+        .map(|(id, title, start, end)| {
+            let mut note = session(id, title, "2026-12-01T10:00:00Z", "");
+            note.has_event = true;
+            note.event_all_day = true;
+            note.event_start = start.into();
+            note.event_end = end.into();
+            note
+        });
+        let events = window(vec![]);
+        let shown = |now: &str| {
+            let timeline = build(&sessions, &events, View::default(), at(now), los_angeles);
+            labels(&timeline, &sessions, &events)
+        };
+        // The last second of December 10 in Los Angeles, then its midnight.
+        assert_eq!(
+            shown("2026-12-11T07:59:59Z"),
+            ["## Upcoming", "12-10 Holiday", "12-10 Offsite"]
+        );
+        assert_eq!(shown("2026-12-11T08:00:00Z"), Vec::<String>::new());
     }
 
     fn events_after(statements: &[&'static str]) -> Vec<String> {
