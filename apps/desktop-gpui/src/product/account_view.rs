@@ -541,7 +541,15 @@ impl ProductPane {
                     .child(self.account(&account, colors, cx))
                     .child(self.billing(&account, colors, cx))
                     .children(profile)
-                    .child(self.more_links(colors, cx))
+                    .child(self.page_links(
+                        "More",
+                        &[
+                            ("referrals", "Invite friends"),
+                            ("insights", "Your insights"),
+                        ],
+                        colors,
+                        cx,
+                    ))
             }
             "team" if !signed_in => {
                 page(crate::i18n::t_resolved("Teams", cx)).child(text_sm(colors, true).child(
@@ -556,6 +564,19 @@ impl ProductPane {
                 sync_preview(colors, cx),
                 cx.listener(|this, _, _, cx| this.notify_plan_required(cx)),
             )),
+            "developers" => page(crate::i18n::t_resolved("Integrations", cx))
+                .child(self.page_links(
+                    "Connected apps",
+                    &[
+                        ("calendar", "Calendars"),
+                        ("crm", "CRM"),
+                        ("imports", "Import notes"),
+                        ("automations", "Automations"),
+                    ],
+                    colors,
+                    cx,
+                ))
+                .children(self.service.clone()),
             "referrals" => self.referrals(&account, colors, cx),
             "crm" => {
                 let view = self
@@ -796,42 +817,43 @@ impl ProductPane {
     }
 
     /// Invite friends and Your insights, which open from here instead of the settings sidebar.
-    fn more_links(&self, colors: &Theme, cx: &mut Context<Self>) -> Div {
+    /// Rows that open pages kept out of the settings sidebar.
+    fn page_links(
+        &self,
+        heading: &'static str,
+        links: &[(&'static str, &'static str)],
+        colors: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let open = crate::i18n::t_resolved("Open", cx);
         div()
             .flex()
             .flex_col()
             .gap_4()
-            .child(section(crate::i18n::t_resolved("More", cx), None, colors))
-            .children(
-                [
-                    ("referrals", "Invite friends"),
-                    ("insights", "Your insights"),
-                ]
-                .map(|(id, title)| {
-                    container(
-                        crate::i18n::t_resolved(title, cx),
-                        None,
-                        Some(
-                            crate::i18n::locale_scope(
-                                SharedString::from(format!("locale:account-open-{id}")),
-                                open.locale,
-                                controls::outline_button(
-                                    SharedString::from(format!("account-open-{id}")),
-                                    open.text,
-                                    true,
-                                    colors,
-                                    Some(Box::new(cx.listener(move |this, _, _, cx| {
-                                        this.select_page(super::navigation::page(id), cx)
-                                    }))),
-                                )
-                                .debug_selector(move || format!("account-open-{id}")),
+            .child(section(crate::i18n::t_resolved(heading, cx), None, colors))
+            .children(links.iter().map(|&(id, title)| {
+                container(
+                    crate::i18n::t_resolved(title, cx),
+                    None,
+                    Some(
+                        crate::i18n::locale_scope(
+                            SharedString::from(format!("locale:page-link-{id}")),
+                            open.locale,
+                            controls::outline_button(
+                                SharedString::from(format!("page-link-{id}")),
+                                open.text,
+                                true,
+                                colors,
+                                Some(Box::new(cx.listener(move |this, _, _, cx| {
+                                    this.select_page(super::navigation::page(id), cx)
+                                }))),
                             )
-                            .into_any_element(),
-                        ),
-                    )
-                }),
-            )
+                            .debug_selector(move || format!("page-link-{id}")),
+                        )
+                        .into_any_element(),
+                    ),
+                )
+            }))
     }
 
     /// `DestructiveConfirmationDialog` for signing out, drawn over the whole pane.

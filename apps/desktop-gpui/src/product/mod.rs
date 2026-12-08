@@ -824,8 +824,10 @@ impl ProductPane {
             return div().child(view);
         }
         let surface = self.service.as_ref().map(|view| view.read(cx).surface);
-        if matches!(surface, None | Some(Surface::Teams | Surface::CloudSync))
-            && let Some(page) = self.account_page(colors, cx)
+        if matches!(
+            surface,
+            None | Some(Surface::Teams | Surface::CloudSync | Surface::Developers)
+        ) && let Some(page) = self.account_page(colors, cx)
         {
             return page;
         }
@@ -837,7 +839,7 @@ impl ProductPane {
             cx,
         );
         // These surfaces lay out their own title row, like shipping's pages.
-        let titled = matches!(surface, Some(Surface::Permissions | Surface::Developers))
+        let titled = matches!(surface, Some(Surface::Permissions))
             || self
                 .service
                 .as_ref()
@@ -1036,7 +1038,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn billing_opens_account_and_billing_which_links_to_insights(cx: &mut TestAppContext) {
+    fn hub_pages_open_the_pages_kept_out_of_the_sidebar(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
         cx.update(crate::ui::theme::UiFonts::init);
         let directory = tempfile::tempdir().unwrap();
@@ -1046,29 +1048,45 @@ mod tests {
         .unwrap();
         futures::executor::block_on(ready.receive()).unwrap();
 
-        let (pane, cx) = cx.add_window_view(|window, cx| {
-            ProductPane::new(
-                LaneContext {
-                    runtime: runtime.clone(),
-                },
+        for (route, hub, link, selector) in [
+            (
                 ProductRoute::Billing,
-                window,
-                cx,
-            )
-        });
-        cx.simulate_resize(gpui::size(px(900.), px(4000.)));
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        cx.run_until_parked();
-        assert_eq!(pane.read_with(cx, |pane, _| pane.active.id), "account");
+                "account",
+                "insights",
+                "page-link-insights",
+            ),
+            (
+                ProductRoute::Integrations,
+                "developers",
+                "crm",
+                "page-link-crm",
+            ),
+        ] {
+            let (pane, cx) = cx.add_window_view(|window, cx| {
+                ProductPane::new(
+                    LaneContext {
+                        runtime: runtime.clone(),
+                    },
+                    route,
+                    window,
+                    cx,
+                )
+            });
+            cx.simulate_resize(gpui::size(px(900.), px(4000.)));
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+            assert_eq!(pane.read_with(cx, |pane, _| pane.active.id), hub);
+            assert!(!navigation::in_sidebar(navigation::page(link)));
 
-        let button = cx
-            .debug_bounds("account-open-insights")
-            .expect("Account and billing's Your insights row");
-        cx.simulate_click(button.center(), Modifiers::none());
-        cx.run_until_parked();
-        assert_eq!(pane.read_with(cx, |pane, _| pane.active.id), "insights");
+            let button = cx
+                .debug_bounds(selector)
+                .unwrap_or_else(|| panic!("{hub} links to {link}"));
+            cx.simulate_click(button.center(), Modifiers::none());
+            cx.run_until_parked();
+            assert_eq!(pane.read_with(cx, |pane, _| pane.active.id), link);
+            drop(pane);
+        }
 
-        drop(pane);
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 }

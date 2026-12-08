@@ -287,9 +287,16 @@ pub const PAGES: &[Page] = &[
     page_entry(
         "developers",
         "Advanced",
-        "Developers",
+        "Integrations",
         "product/CodeIcon.svg",
         &[
+            "Connected apps",
+            "Calendars",
+            "CRM",
+            "Import notes",
+            "Imports",
+            "Automations",
+            "Developers",
             "CLI & MCP",
             "Anarlog CLI",
             "MCP server",
@@ -310,10 +317,13 @@ pub const PAGES: &[Page] = &[
     ),
 ];
 
-/// Invite friends and Insights open from Account and billing rather than the settings sidebar;
-/// Cmd-K still lists them.
+/// These open from Account and billing or Integrations rather than the settings sidebar; Cmd-K
+/// still lists them.
 pub fn in_sidebar(page: Page) -> bool {
-    !matches!(page.id, "referrals" | "insights")
+    !matches!(
+        page.id,
+        "referrals" | "insights" | "imports" | "crm" | "automations"
+    )
 }
 
 /// Pages that open a workspace view instead of a settings page.
