@@ -2003,7 +2003,7 @@ fn write_export(step: &Value, export: &MeetingExport) -> Result<String> {
     let id = &export.meeting.id;
     let short_id = id.chars().take(8).collect::<String>();
     let short_id = include("include_id_suffix").then_some(short_id.as_str());
-    let header = format!("# {title}\n\n- ID: `{id}`\n- Date: ");
+    let header = format!("# {title}\n\n- ID: `{id}`\n- Date:");
     let directory = PathBuf::from(directory);
     // The starter and a workflow can export the same note at the same time.
     static EXPORTING: Mutex<()> = Mutex::new(());
@@ -2018,13 +2018,12 @@ fn write_export(step: &Value, export: &MeetingExport) -> Result<String> {
         .filter(|legacy| *legacy != path)
         .and_then(|legacy| Some((export_permissions(&legacy, id, &header)?, legacy)));
     let exists = match std::fs::read_to_string(&path) {
-        // Replacing an old export takes the same proof from a file already at the new name.
-        Ok(content)
-            if is_export_of(&content, id)
-                && (legacy.is_none() || export_permissions(&path, id, &header).is_some()) =>
-        {
-            true
+        Ok(_) if legacy.is_some() => {
+            return Err(failure(
+                "Both the old and the new export filename exist; remove one",
+            ));
         }
+        Ok(content) if is_export_of(&content, id) => true,
         Ok(_) => return Err(failure("Export filename belongs to another file")),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
         Err(error) => return Err(failure(error)),
@@ -2341,7 +2340,7 @@ mod tests {
         write_export(&step, &export).unwrap();
         assert_eq!(std::fs::read_to_string(&legacy).unwrap(), quoted);
         // What a sync client puts at the old name before the final check goes back in place.
-        let header = format!("# Weekly sync\n\n- ID: `{NOTE_ID}`\n- Date: ");
+        let header = format!("# Weekly sync\n\n- ID: `{NOTE_ID}`\n- Date:");
         remove_legacy_export(directory.path(), &legacy, NOTE_ID, &header).unwrap();
         assert_eq!(std::fs::read_to_string(&legacy).unwrap(), quoted);
         assert!(
@@ -2382,7 +2381,7 @@ mod tests {
             "directory": directory.path(),
             "options": {"include_id_suffix": false},
         });
-        // An old export doesn't move over a file at the new name that only quotes the note.
+        // With the old export and any file at the new name both present, neither is touched.
         let old = directory.path().join("2026-12-08 Plan #1.md");
         let new = directory.path().join("2026-12-08 Plan _1.md");
         let plan = note(NOTE_ID, "Plan #1");
