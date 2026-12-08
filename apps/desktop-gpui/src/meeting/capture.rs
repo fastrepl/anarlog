@@ -3847,6 +3847,8 @@ mod callback_tests {
                 .map(String::as_str),
             Some("inherited_repair")
         );
+        // The repair runs on the current provider settings, not the earlier capture's provider.
+        assert_eq!(reports[0].tags.get("anarlog.stt.provider.name"), None);
         assert_eq!(
             reports[0].tags.get("error.code").map(String::as_str),
             Some("provider_unavailable")
@@ -6788,7 +6790,7 @@ async fn repair_inherited_once(
                         "transcription",
                         Some("inherited_repair"),
                         &error.to_string(),
-                        Some(&target.provider),
+                        None,
                         kind.map(BatchFailureKind::as_str),
                     );
                     failed_targets.insert(target.transcript.clone());
