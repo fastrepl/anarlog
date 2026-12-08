@@ -2,7 +2,7 @@ use std::{sync::Arc, time::Duration};
 
 use anlg_transcribe_proxy::{SessionGate, SessionPermit};
 use axum::{
-    Router,
+    Extension, Router,
     body::{Body, Bytes},
     extract::{Request, State},
     http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header},
@@ -374,7 +374,13 @@ async fn forward(State(proxy): State<Arc<Proxy>>, mut request: Request, _next: N
         (response.bytes_stream(), permit),
         |(mut stream, permit)| async move { stream.next().await.map(|item| (item, (stream, permit))) },
     );
-    (status, headers, Body::from_stream(stream)).into_response()
+    (
+        status,
+        headers,
+        Extension(crate::NoFailureReport),
+        Body::from_stream(stream),
+    )
+        .into_response()
 }
 
 pub mod client_ip;
