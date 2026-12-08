@@ -128,8 +128,9 @@ impl ProductPane {
                 .inline()
                 .label("Search settings")
         });
-        let subscription = cx.subscribe(&search, |_, _, event, cx| {
+        let subscription = cx.subscribe(&search, |this, _, event, cx| {
             if matches!(event, InputEvent::Changed | InputEvent::Rejected) {
+                this.open_matching_advanced(cx);
                 cx.notify();
             }
         });
@@ -447,6 +448,19 @@ impl ProductPane {
         }
         self.active = page;
         self.show_surface(surface, cx);
+        self.open_matching_advanced(cx);
+    }
+
+    /// Expands the open page's Advanced group when the settings search names a row in it.
+    fn open_matching_advanced(&mut self, cx: &mut Context<Self>) {
+        let query = self.search.read(cx).buffer.text.clone();
+        let page = self.active;
+        if !navigation::opens_advanced(page, &query, crate::i18n::current_locale(cx)) {
+            return;
+        }
+        if let Some(view) = &self.preferences {
+            view.update(cx, |view, cx| view.open_advanced(page.id, cx));
+        }
     }
 }
 

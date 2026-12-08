@@ -308,6 +308,12 @@ pub const PAGES: &[Page] = &[
     ),
 ];
 
+/// Search terms of the rows each page keeps under its collapsed Advanced group.
+const ADVANCED: &[(&str, &[&str])] = &[(
+    "app",
+    &["Timezone", "Week starts on", "Storage", "Export location"],
+)];
+
 /// Pages that open a workspace view instead of a settings page.
 pub fn opens_workspace(page: Page) -> bool {
     matches!(
@@ -337,13 +343,35 @@ pub fn page(id: &str) -> Page {
 /// Every whitespace-separated query term must appear in the English or localized
 /// group, label, or search terms for `locale`.
 pub fn matches(page: Page, query: &str, locale: &str) -> bool {
+    matches_terms(
+        [page.group, page.label].iter().chain(page.terms),
+        query,
+        locale,
+    )
+}
+
+/// Whether a non-empty `query` names rows `page` keeps under Advanced, so the group should
+/// open to show them.
+pub fn opens_advanced(page: Page, query: &str, locale: &str) -> bool {
+    !query.trim().is_empty()
+        && ADVANCED
+            .iter()
+            .find(|(id, _)| *id == page.id)
+            .is_some_and(|(_, terms)| matches_terms(terms.iter(), query, locale))
+}
+
+fn matches_terms<'a>(
+    entries: impl Iterator<Item = &'a &'static str>,
+    query: &str,
+    locale: &str,
+) -> bool {
     let query = query.trim().to_lowercase();
     if query.is_empty() {
         return true;
     }
     let locale = crate::i18n::resolve_display_locale(locale);
-    let mut parts: Vec<&str> = Vec::with_capacity((2 + page.terms.len()) * 2);
-    for &entry in [page.group, page.label].iter().chain(page.terms) {
+    let mut parts: Vec<&str> = Vec::new();
+    for &entry in entries {
         parts.push(entry);
         let translated = crate::i18n::t_static(locale, entry);
         if translated != entry {
@@ -398,6 +426,14 @@ mod tests {
         );
         assert!(found("no such setting").is_empty());
         assert_eq!(found("").len(), PAGES.len());
+    }
+
+    #[test]
+    fn search_naming_an_advanced_row_opens_advanced() {
+        let general = page("app");
+        assert!(opens_advanced(general, "week", crate::i18n::SOURCE_LOCALE));
+        assert!(!opens_advanced(general, "tray", crate::i18n::SOURCE_LOCALE));
+        assert!(!opens_advanced(general, " ", crate::i18n::SOURCE_LOCALE));
     }
 
     #[test]
