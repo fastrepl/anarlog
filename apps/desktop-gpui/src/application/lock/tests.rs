@@ -1363,3 +1363,51 @@ fn permanent_unlock_keeps_discard_toast_across_app_relock() {
     access::close(&permanent_session.0);
     access::close(&revealed_session.0);
 }
+
+/// A stored `lock_app` this build cannot read, such as one a newer version wrote, decoded as
+/// the default and turned the lock off.
+#[test]
+fn an_unreadable_lock_value_keeps_the_app_locked() {
+    let row = |id: &str, value: &str| serde_json::json!({ "id": id, "value_json": value, "oversized": 0, "source_rank": 0 });
+    let legacy = |value: &str| row("legacy_settings_document", value);
+    assert!(lock_setting(&[row("lock_app", r#"{"enabled":false}"#)]));
+    assert!(lock_setting(&[legacy(r#"{"general":{"lock_app":"no"}}"#)]));
+    assert!(lock_setting(&[legacy("{")]));
+    assert!(!lock_setting(&[row("lock_app", "false"), legacy("{")]));
+    assert!(!lock_setting(&[legacy(r#"{"general":{}}"#)]));
+}
+
+/// An unread setting opened the gate when device auth was unavailable, and a runtime that
+/// closed before the read counted the setting as off.
+#[gpui::test]
+fn an_unread_lock_setting_keeps_the_gate_closed_after_the_runtime_closes(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        cx.set_global(AppLock::default());
+        set_enabled(None, cx);
+        assert!(is_gated(cx));
+    });
+}
+
+/// A library that never opened has no notes to hide, and its startup error must not stay
+/// behind a blank gate.
+#[gpui::test]
+fn a_library_that_never_opens_leaves_its_startup_error_visible(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, _ready) = RuntimeHandle::start(desktop_runtime::Profile {
+        database: directory.path().to_path_buf(),
+    })
+    .unwrap();
+    cx.update(|cx| {
+        cx.set_global(AppLock::default());
+        watch(&runtime, cx);
+    });
+    for _ in 0..400 {
+        cx.run_until_parked();
+        if !cx.read(is_gated) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(!cx.read(is_gated));
+}

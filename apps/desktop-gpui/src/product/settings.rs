@@ -10,8 +10,8 @@ use serde_json::{Value, json};
 #[path = "settings_tests.rs"]
 mod tests;
 
-const LEGACY_SETTINGS: &str = "legacy_settings_document";
-const LEGACY_MAIN: &str = "legacy_main_values_document";
+pub const LEGACY_SETTINGS: &str = "legacy_settings_document";
+pub const LEGACY_MAIN: &str = "legacy_main_values_document";
 const BINDING: &str = "cloudsync_workspace_binding";
 pub const MAX_VALUE_BYTES: usize = 512 * 1024;
 /// Synced preference rows this device wrote or received from its own workspace.
