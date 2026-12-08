@@ -1,0 +1,146 @@
+---
+meta_title: "Anarlog vs Otter: Local Desktop Notes vs a Hosted Workspace"
+display_title: "Anarlog vs Otter"
+meta_description: "Compare Anarlog 2.0 and Otter on bots vs desktop capture, local vs hosted records, pricing, and privacy. Checked against public pages as of Dec 2026."
+author: "Anarlog Team"
+featured: false
+category: "Comparisons"
+date: "2026-12-08"
+---
+
+Anarlog is the better fit when you want bot-free desktop capture, a local SQLite meeting record, and on-device or bring-your-own-key transcription. Otter is the better fit when a notetaker must join Zoom, Google Meet, or Microsoft Teams without you, and when the team already works in a shared Otter workspace. Otter also offers bot-free desktop capture, but that path still produces a hosted Otter conversation rather than a local-only archive.
+
+We make Anarlog, an open-source local-first meeting notetaker (formerly Hyprnote). Otter details below were checked against Otter's public pricing, privacy, security, and help pages on Dec 8, 2026. Recheck the linked page before you buy or sign a BAA. This is not a head-to-head accuracy test.
+
+## Anarlog vs Otter at a glance
+
+| Decision | Anarlog | Otter |
+| --- | --- | --- |
+| Capture | Desktop mic and system audio. No meeting bot. | Otter Notetaker (visible guest), Mac/Windows desktop app, Chrome extension, or mobile. |
+| Can it attend without you? | No. | Yes, with Notetaker on a connected calendar, for Zoom, Google Meet, and Microsoft Teams. |
+| Where the record lives | Local SQLite on the device. Markdown is an export format. | Otter workspace. Audio, transcript, and notes are hosted. |
+| Transcription | On-device on Apple Silicon, a provider you or IT choose (BYOK), or optional Anarlog Cloud. | Cloud processing. Desktop and offline capture still upload for transcription. |
+| Audio after the meeting | Configurable local retention, lockable by IT. | Recordings are stored for playback. Basic exports include MP3. |
+| Model training | Fastrepl does not train on meetings. A hosted or BYOK provider follows that provider's policy. | Otter trains proprietary AI on de-identified audio and on transcriptions that may contain personal information. AI service providers are not allowed to train. |
+| Open source | Desktop client is MIT-licensed on GitHub. | No open-source license on Otter's pricing or privacy-security pages. |
+| Platforms | macOS 15+. Windows and Linux desktop builds are in beta. Mobile is in beta. | Web, iOS, Android, desktop on macOS 13+ and Windows 10+. |
+| Compliance badges | None claimed. No SOC 2, ISO 27001, or HIPAA. | SOC 2 Type 2. HIPAA as an Enterprise add-on with a BAA. GDPR and CCPA statements on the privacy and security page. |
+| Listed price (Dec 2026) | Free local/BYOK. Pro $14/person/month or $140/person/year. | Basic free (300 minutes/month). Pro $16.99/user/month monthly. Business $30/user/month monthly. Enterprise custom. |
+
+Sources: Anarlog [security](/security/), [pricing](/pricing/), [data and privacy](https://docs.anarlog.so/data-and-privacy), [install](https://docs.anarlog.so/desktop-installation), and [help](https://docs.anarlog.so/help). Otter [pricing](https://otter.ai/pricing), [privacy policy](https://otter.ai/privacy-policy), [privacy and security](https://otter.ai/privacy-security), [Notetaker overview](https://help.otter.ai/hc/en-us/articles/4425393298327-Otter-Notetaker-Overview), and [desktop app](https://help.otter.ai/hc/en-us/articles/35973988280215-Otter-Desktop-App-Mac-Windows), checked Dec 8, 2026.
+
+## How capture works
+
+Otter is not a bot-only product. It has three recording paths that you should evaluate separately.
+
+**Otter Notetaker** joins Zoom, Google Meet, and Microsoft Teams as a guest. The display name is typically `[Your Name]'s Notetaker (Otter.ai)`. Otter states that Notetaker [cannot join anonymously](https://help.otter.ai/hc/en-us/articles/4425393298327-Otter-Notetaker-Overview). You can send it when you are absent. It leaves after 12 minutes of silence, or after 5 minutes of silence past the scheduled end. Guest participants must be allowed or it cannot join.
+
+<Image src="anarlog/blog/library/products/otter/notetaker/2026-07-17-notetaker-overview.png" alt="Otter Notetaker joining a calendar meeting as a visible guest and producing a transcript" />
+
+*Otter's official Notetaker overview shows the calendar, visible guest, and transcript workflow. Source: [Otter](https://help.otter.ai/hc/en-us/articles/4425393298327-Otter-Notetaker-Overview).*
+
+**Otter Desktop** (macOS 13.0+ and Windows 10+) records from the computer [without Notetaker joining](https://help.otter.ai/hc/en-us/articles/35973988280215-Otter-Desktop-App-Mac-Windows). That is bot-free capture. It is not on-device transcription. Otter's [offline recording guide](https://help.otter.ai/hc/en-us/articles/44008744581271-Record-with-Otter-offline-or-without-an-internet-connection) says live transcription pauses without a network, then the app uploads when connectivity returns.
+
+**Otter's Chrome extension** can add Notetaker to browser Zoom or Google Meet, or [record on the device instead](https://help.otter.ai/hc/en-us/articles/1500001857021-Otter-Chrome-extension) for Google Meet. "Add AI Notetaker" still sends a visible participant.
+
+Anarlog has one capture model: [microphone and system audio on the desktop, no meeting bot](https://docs.anarlog.so/help). It cannot attend a call when the computer is away. That is the product, not a setting.
+
+Anarlog 2.0 rebuilt the desktop UI in Rust on GPUI. Against Anarlog 1.4.35 on macOS, we measured cold launch at 4,404.8 ms to 248.7 ms and idle memory at 985.1 MiB to 52.2 MiB. Those numbers are not a comparison with Otter. The current stable download is 2.0.9. The 2.0.9 notes include a macOS crash fix when Apple Speech live transcription starts. If you tried 2.0 around early December 2026 and hit a recording crash, install the current stable build. Sources: [Rebuilding Anarlog in GPUI](/blog/rebuilding-anarlog-in-gpui/) and [desktop 2.0.9](/changelog/desktop/2.0.9/).
+
+## Where audio and transcripts go
+
+**Otter** stores conversations in its service. The [privacy policy](https://otter.ai/privacy-policy) (effective June 16, 2026) lists Amazon Web Services, based in the United States, among cloud storage providers. The [privacy and security page](https://otter.ai/privacy-security) says data is stored on AWS S3 with AES-256 server-side encryption. Deleted conversations go to Trash and are removed from Trash after 30 days, or sooner if you empty Trash.
+
+Otter's privacy policy, as of Dec 2026, says it trains proprietary AI on de-identified audio recordings and on transcriptions, which may contain personal information. The [privacy and security FAQ](https://otter.ai/privacy-security) says that training is automatic, that audio is not manually reviewed for that training, and that no customer data is used to train AI service providers' models. Where Otter has a Business or enterprise service agreement, the policy says Otter processes personal information on behalf of that customer. Check the agreement that applies to your workspace rather than assuming every plan has identical terms.
+
+**Anarlog** keeps notes, local transcripts, and recordings you choose to keep on the computer. Hosted transcription, Intelligence, calendars, Cloud Sync, sharing, and Cloud API each have their own data path. Optional Anarlog Cloud [currently runs in the United States](/security/). Fastrepl [does not train on meetings](/security/). We do not claim SOC 2, ISO 27001, or HIPAA.
+
+IT can deploy `managed_settings.json` beside `app.db` to lock Cloud Sync off, pin STT and LLM providers, and set audio retention. Malformed policy fails closed. Source: [Managed deployment and MDM](https://docs.anarlog.so/enterprise/managed-deployment). Desktop 2.0.8 [asks people it places in the EU, EEA, Switzerland, or the UK](/changelog/desktop/2.0.8/) where meetings should be processed before a Pro trial switches to Anarlog Cloud (US).
+
+If the requirement is "no US-hosted meeting audio," Otter's default workspace does not meet it. Anarlog meets it only in a local or BYOK configuration you actually enable, not because the installer is local-first.
+
+## Pricing, limits, and exports as of Dec 2026
+
+Recheck [otter.ai/pricing](https://otter.ai/pricing) at checkout. Otter advertises annual discounts and first-time promotions.
+
+| Plan | Listed USD (Dec 2026) | Limits that change a trial |
+| --- | --- | --- |
+| Otter Basic | Free | 300 transcription minutes/month, 30 minutes per conversation, 3 lifetime file imports, 25 most recent conversations (older ones archived, not deleted), TXT and MP3 export. |
+| Otter Pro | $16.99/user/month monthly; lower with annual billing | 1,200 minutes/month, 90 minutes per conversation, 10 monthly imports, DOCX/PDF/SRT export. |
+| Otter Business | $30/user/month monthly; lower with annual billing | Unlimited in-app recordings, 4 hours per conversation, bulk export. Imported-file minutes are a separate cap. |
+| Otter Enterprise | Custom | SSO and SCIM (Otter lists a 100-user minimum license), HIPAA add-on, API. |
+| Anarlog Free | $0 | No app minute cap for local/BYOK. Provider charges can apply. |
+| Anarlog Pro | $14/person/month or $140/person/year | Hosted AI, Cloud Sync, sharing, automations. |
+
+Sources: [Otter pricing](https://otter.ai/pricing), [Basic plan limits](https://help.otter.ai/hc/en-us/articles/360047538094-Conversation-import-and-app-limits-on-the-Basic-free-plan), [plan-change / archive behavior](https://help.otter.ai/hc/en-us/articles/26011568967447-What-happens-to-my-conversations-if-I-cancel-downgrade-or-change-my-Otter-plan), [export conversations](https://help.otter.ai/hc/en-us/articles/360047733634-Export-conversations), and [Anarlog pricing](/pricing/). Annual Pro and Business rates on Otter's page have moved with promotions; do not treat a screenshot as a quote.
+
+Otter's pricing page, as of Dec 2026, lists transcription in 17 languages: English (US and UK), French, Spanish, Japanese, Mandarin Chinese (Simplified), German, Italian, Cantonese, Korean, Portuguese (Brazil), Russian, Indonesian, Malay, Dutch, Turkish, Vietnamese, and Polish. Anarlog coverage follows the model you select. Built-in Soniqo on Apple Silicon covers 25 European languages. Source: [Anarlog help](https://docs.anarlog.so/help).
+
+Otter documents [2FA for all plans](https://otter.ai/privacy-security). Anarlog Cloud Sync uses per-device approval and a recovery key as of [desktop 2.0.8](/changelog/desktop/2.0.8/).
+
+## What Anarlog does not offer
+
+- **No unattended notetaker.** Otter Notetaker can join a scheduled call when you cannot. Anarlog cannot.
+- **No hosted searchable archive as the default.** Otter's product is a shared conversation workspace with playback, channels, and AI Chat across meetings. Anarlog's product is a local database. Optional Cloud Sync is end-to-end encrypted and is not a team archive unless you also share notes.
+- **No SOC 2, ISO 27001, or HIPAA.** Otter publishes a SOC 2 Type 2 report and an Enterprise HIPAA add-on that requires a signed BAA. Otter's HIPAA help article says customers must also restrict public and link-based sharing when PHI is in scope. Source: [HIPAA | Otter.ai](https://help.otter.ai/hc/en-us/articles/33975072019991-HIPAA-Otter-ai), as of Dec 2026.
+- **No certified EU Anarlog Cloud.** Optional Cloud runs in the US. EU teams that cannot send meeting content to US-hosted AI should stay local or pin a contracted EU/BYOK endpoint.
+- **Built-in on-device speech is Apple Silicon only.** Windows, Linux, and Intel Macs need a local Deepgram-compatible server, Anarlog Cloud, or another configured provider.
+- **Windows and Linux desktop are still documented as beta.** Otter's desktop app documents macOS 13+ and Windows 10+.
+- **Mobile is in beta.** Otter ships iOS and Android apps on its plans.
+- **2.0 is new.** The GPUI rebuild shipped in late November 2026. 2.0.9 (Dec 6, 2026) includes a macOS Apple Speech recording crash fix. Trial the current stable build on your hardware.
+
+Recent shipped notes: [2.0.7](/changelog/desktop/2.0.7/) (automation starters, additional STT providers), [2.0.8](/changelog/desktop/2.0.8/) (new-device sync approval, EU processing prompt, domain SSO), [2.0.9](/changelog/desktop/2.0.9/) (macOS recording crash fix).
+
+## When Otter is the better fit
+
+Choose Otter when:
+
+- A visible Notetaker must attend Zoom, Google Meet, or Teams while you are away, or join more than one meeting at a time (plan limits apply).
+- The team already searches, comments, and shares inside Otter, and changing that archive would cost more than it saves.
+- You need recording playback, slide or screenshot capture, and a hosted transcript others can open in a browser.
+- You need Otter's SOC 2 Type 2 report and, on Enterprise, a HIPAA BAA.
+- You want 2FA, activity logs, and workspace admin controls that Otter documents on Business and Enterprise.
+- Live captions and a shared conversation for people who will never install a desktop notetaker matter more than a local SQLite file.
+
+Stay with Otter if unattended attendance and a central workspace are the job. A local app cannot do that job.
+
+## When Anarlog is the better fit
+
+Choose Anarlog when:
+
+- The meeting should not show an extra participant, and the durable record should stay on the device.
+- You need on-device transcription on Apple Silicon, or a speech/LLM endpoint your security team already approves.
+- IT must lock Cloud Sync off, pin providers, and set audio retention with fail-closed `managed_settings.json`.
+- You want to audit the desktop client. The MIT-licensed source is on [GitHub](https://github.com/fastrepl/anarlog).
+- You are an EU or North American team that restricts cloud notetakers and can run local or BYOK paths instead of Otter's hosted workspace.
+- You need to import an existing audio, SRT, or VTT file into a local note. Otter file imports are plan-capped.
+
+Bot-free Otter desktop capture does not make Otter local-first. If the requirement is "no vendor-hosted transcript," Anarlog's local configuration is the closer match. If the requirement is "someone takes notes when I skip the call," Otter is the closer match.
+
+## Frequently asked questions
+
+### Does Otter still use a meeting bot?
+
+Yes, as one option. Otter Notetaker still joins as a visible guest. Otter also documents bot-free desktop recording and a Chrome extension path that can record in the browser. Source: [Notetaker overview](https://help.otter.ai/hc/en-us/articles/4425393298327-Otter-Notetaker-Overview) and [desktop app](https://help.otter.ai/hc/en-us/articles/35973988280215-Otter-Desktop-App-Mac-Windows), as of Dec 2026.
+
+### Does Otter transcribe on the device?
+
+Otter does not document on-device transcription as the default processing path. Desktop and offline recording still upload audio for Otter to process. Source: [offline recording](https://help.otter.ai/hc/en-us/articles/44008744581271-Record-with-Otter-offline-or-without-an-internet-connection). Anarlog can transcribe on-device on Apple Silicon, or send audio only to a provider you select.
+
+### Does Otter train on my recordings?
+
+Otter's [privacy policy](https://otter.ai/privacy-policy), as of Dec 2026, says it trains proprietary AI on de-identified audio and on transcriptions that may contain personal information. The [privacy and security page](https://otter.ai/privacy-security) says AI service providers do not train on Otter customer data. Business and enterprise agreements can change who is the controller. Read the terms that apply to your account.
+
+### Is Otter HIPAA compliant?
+
+Otter documents HIPAA as an Enterprise add-on that requires a signed BAA before PHI is in the product. It is not the default on Basic, Pro, or Business. Source: [HIPAA | Otter.ai](https://help.otter.ai/hc/en-us/articles/33975072019991-HIPAA-Otter-ai), as of Dec 2026. Anarlog does not claim HIPAA.
+
+### Can Anarlog join a meeting without me?
+
+No. Anarlog captures from the computer that is in the meeting. If unattended attendance is required, Otter Notetaker is the documented fit.
+
+### Which is better for privacy?
+
+That depends on the data path you actually enable. Anarlog can keep audio and text on the device, or send them to a provider you choose. Otter's default is a hosted workspace with optional bot join. A bot-free Otter recording is still an Otter conversation. Review retention, training, sharing, and subprocessors on the current Otter policy, and review Anarlog's [security](/security/) page for what Fastrepl does and does not claim.
+
+If the constraint is local ownership and a choice of AI provider, [download Anarlog](/download). If the constraint is unattended attendance and a shared archive, use Otter and verify the current plan on otter.ai/pricing.
