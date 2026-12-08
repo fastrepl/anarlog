@@ -186,9 +186,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } else if (!next) {
       reportedUndecodableUserIdRef.current = null;
     }
-    if (userId !== identifiedUserIdRef.current) {
+    if (userId && userId !== identifiedUserIdRef.current) {
       identifiedUserIdRef.current = userId;
       identifyAnalytics(userId);
+    } else if (!userId) {
+      identifiedUserIdRef.current = null;
     }
   }, []);
 
