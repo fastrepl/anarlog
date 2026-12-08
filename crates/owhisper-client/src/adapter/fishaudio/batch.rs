@@ -273,11 +273,8 @@ fn turn_index(turns: &[FishAudioSpeakerTurn], segment: &FishAudioSegment) -> Opt
 }
 
 /// Segment text drops punctuation and can normalize numbers (`35` for `3.5`),
-/// so the turn text is what gets displayed. Segments are located in the turn
-/// text in order, and each one displays the text from the previous match
-/// through its own, keeping its timing. A turn that can't be aligned keeps
-/// segment timings when it splits into one token per segment, and otherwise
-/// spreads its tokens across the turn's span.
+/// so each word displays its slice of the turn text while keeping its own
+/// segment timing. A turn without segments becomes one word over its span.
 fn turn_words(
     text: &str,
     speaker: Option<usize>,
@@ -293,77 +290,115 @@ fn turn_words(
         speaker,
         punctuated_word: Some(display.to_string()),
     };
-    if let Some(displays) = align_segments(text, segments) {
-        return displays
-            .iter()
-            .zip(segments)
-            .map(|(display, segment)| {
-                word(segment.text.trim(), display, segment.start, segment.end)
-            })
-            .collect();
+    let text = text.trim();
+    if segments.is_empty() {
+        return if text.is_empty() {
+            Vec::new()
+        } else {
+            vec![word(text, text, span.0, span.1)]
+        };
     }
-    let tokens: Vec<_> = text.split_whitespace().collect();
-    if tokens.len() == segments.len() {
-        return tokens
-            .iter()
-            .zip(segments)
-            .map(|(token, segment)| word(segment.text.trim(), token, segment.start, segment.end))
-            .collect();
-    }
-    let (start, end) = match (segments.first(), segments.last()) {
-        (Some(first), Some(last)) => (first.start, last.end),
-        _ => span,
-    };
-    let step = (end - start) / tokens.len() as f64;
-    tokens
+    segment_displays(text, segments)
         .iter()
-        .enumerate()
-        .map(|(index, token)| {
-            let start = start + step * index as f64;
-            word(token, token, start, start + step)
-        })
+        .zip(segments)
+        .map(|(display, segment)| word(segment.text.trim(), display, segment.start, segment.end))
         .collect()
 }
 
-/// Splits `text` into one display string per segment, or `None` when a segment
-/// isn't found in order. Matching ignores whitespace and letter case; text
-/// after the last match goes to the last segment.
-fn align_segments(text: &str, segments: &[&FishAudioSegment]) -> Option<Vec<String>> {
+/// Maps each segment to its slice of `text`. Segments are found in order,
+/// ignoring whitespace and case, and a matched segment's slice runs from its
+/// match to the next segment's start, so trailing punctuation stays with it.
+/// A run of unmatched segments shares the text between its neighbours' matches,
+/// split on whitespace when the counts agree and otherwise shown as raw text.
+fn segment_displays(text: &str, segments: &[&FishAudioSegment]) -> Vec<String> {
     let chars: Vec<(usize, char)> = text.char_indices().collect();
-    let byte = |index: usize| chars.get(index).map_or(text.len(), |&(byte, _)| byte);
-    let same = |a: char, b: char| a == b || a.to_lowercase().eq(b.to_lowercase());
-    let mut displays = Vec::with_capacity(segments.len());
+    let slice = |start: usize, end: usize| {
+        let byte = |index: usize| chars.get(index).map_or(text.len(), |&(byte, _)| byte);
+        if start < end {
+            text[byte(start)..byte(end)].trim()
+        } else {
+            ""
+        }
+    };
+
     let mut cursor = 0;
-    for segment in segments {
-        let needle: Vec<char> = segment
-            .text
-            .chars()
-            .filter(|c| !c.is_whitespace())
-            .collect();
-        let end = (cursor..chars.len()).find_map(|start| {
-            let mut position = start;
-            for &expected in &needle {
-                while position < chars.len()
-                    && position > start
-                    && chars[position].1.is_whitespace()
-                {
-                    position += 1;
+    let matches: Vec<_> = segments
+        .iter()
+        .map(|segment| {
+            let found = find_in_order(&chars, cursor, &segment.text);
+            if let Some((_, end)) = found {
+                cursor = end;
+            }
+            found
+        })
+        .collect();
+
+    let mut starts: Vec<usize> = Vec::with_capacity(segments.len());
+    for (index, found) in matches.iter().enumerate() {
+        let start = match (index, found) {
+            (0, _) => 0,
+            (_, Some((start, _))) => *start,
+            (_, None) => match matches[index - 1] {
+                Some((_, mut end)) => {
+                    while chars
+                        .get(end)
+                        .is_some_and(|&(_, c)| !c.is_alphanumeric() && !c.is_whitespace())
+                    {
+                        end += 1;
+                    }
+                    end
                 }
-                if position >= chars.len() || !same(chars[position].1, expected) {
-                    return None;
-                }
+                None => starts[index - 1],
+            },
+        };
+        starts.push(start);
+    }
+    let start_of = |index: usize| starts.get(index).copied().unwrap_or(chars.len());
+
+    let mut displays = Vec::with_capacity(segments.len());
+    let mut index = 0;
+    while index < segments.len() {
+        if matches[index].is_some() {
+            displays.push(slice(start_of(index), start_of(index + 1)).to_string());
+            index += 1;
+            continue;
+        }
+        let run_end = (index..segments.len())
+            .find(|&next| matches[next].is_some())
+            .unwrap_or(segments.len());
+        let run = &segments[index..run_end];
+        let gap = slice(start_of(index), start_of(run_end));
+        let tokens: Vec<_> = gap.split_whitespace().collect();
+        if run.len() == 1 && !gap.is_empty() {
+            displays.push(gap.to_string());
+        } else if tokens.len() == run.len() {
+            displays.extend(tokens.iter().map(|token| token.to_string()));
+        } else {
+            displays.extend(run.iter().map(|segment| segment.text.trim().to_string()));
+        }
+        index = run_end;
+    }
+    displays
+}
+
+/// Finds `needle` in `chars` at or after `from`, ignoring whitespace inside the
+/// match and letter case, and returns the matched char range.
+fn find_in_order(chars: &[(usize, char)], from: usize, needle: &str) -> Option<(usize, usize)> {
+    let needle: Vec<char> = needle.chars().filter(|c| !c.is_whitespace()).collect();
+    let same = |a: char, b: char| a == b || a.to_lowercase().eq(b.to_lowercase());
+    (from..chars.len()).find_map(|start| {
+        let mut position = start;
+        for (offset, &expected) in needle.iter().enumerate() {
+            while offset > 0 && chars.get(position).is_some_and(|&(_, c)| c.is_whitespace()) {
                 position += 1;
             }
-            Some(position)
-        })?;
-        displays.push(text[byte(cursor)..byte(end)].trim().to_string());
-        cursor = end;
-    }
-    let rest = text[byte(cursor)..].trim();
-    if !rest.is_empty() {
-        displays.last_mut()?.push_str(rest);
-    }
-    Some(displays)
+            if !chars.get(position).is_some_and(|&(_, c)| same(c, expected)) {
+                return None;
+            }
+            position += 1;
+        }
+        Some((start, position))
+    })
 }
 
 /// Pro models mark speaker changes inline as `<|speaker:N|>`.
@@ -581,6 +616,64 @@ mod tests {
         assert_eq!(
             words,
             [("今日", 0.0, 1.0), ("は", 1.0, 1.2), ("晴れ。", 4.0, 5.0)]
+        );
+    }
+
+    fn displays(text: &str, segments: serde_json::Value) -> Vec<(String, f64, f64)> {
+        let response: FishAudioResponse = serde_json::from_value(serde_json::json!({
+            "text": text,
+            "segments": segments,
+            "speaker_turns": [
+                { "speaker": "speaker:0", "text": text, "start": 0.0, "end": 10.0 }
+            ]
+        }))
+        .unwrap();
+        build_batch_response(response).results.channels[0].alternatives[0]
+            .words
+            .iter()
+            .map(|word| (word.punctuated_word.clone().unwrap(), word.start, word.end))
+            .collect()
+    }
+
+    #[test]
+    fn keeps_aligning_a_turn_past_an_unmatched_segment() {
+        let words = displays(
+            "今日は3.5度。",
+            serde_json::json!([
+                { "text": "今日", "start": 0.0, "end": 1.0 },
+                { "text": "は", "start": 1.0, "end": 1.2 },
+                { "text": "35", "start": 3.0, "end": 4.0 },
+                { "text": "度", "start": 4.0, "end": 5.2 }
+            ]),
+        );
+
+        assert_eq!(
+            words,
+            [
+                ("今日".to_string(), 0.0, 1.0),
+                ("は".to_string(), 1.0, 1.2),
+                ("3.5".to_string(), 3.0, 4.0),
+                ("度。".to_string(), 4.0, 5.2)
+            ]
+        );
+    }
+
+    #[test]
+    fn attaches_punctuation_to_the_preceding_word() {
+        let words = displays(
+            "Stop. Go.",
+            serde_json::json!([
+                { "text": "Stop", "start": 0.0, "end": 0.4 },
+                { "text": "Go", "start": 0.8, "end": 1.0 }
+            ]),
+        );
+
+        assert_eq!(
+            words,
+            [
+                ("Stop.".to_string(), 0.0, 0.4),
+                ("Go.".to_string(), 0.8, 1.0)
+            ]
         );
     }
 
