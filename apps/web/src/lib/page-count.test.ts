@@ -1,3 +1,8 @@
+import {
+  createRootRoute,
+  createRoute,
+  createRouter,
+} from "@tanstack/react-router";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -6,6 +11,25 @@ import { sendServerAnalytics } from "./server-analytics-capture.ts";
 
 const BROWSER_USER_AGENT =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+const rootRoute = createRootRoute();
+const pricingRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "pricing",
+});
+const router = createRouter({
+  routeTree: rootRoute.addChildren([
+    pricingRoute.addChildren([
+      createRoute({ getParentRoute: () => pricingRoute, path: "/" }),
+    ]),
+    createRoute({ getParentRoute: () => rootRoute, path: "blog/$slug" }),
+    createRoute({ getParentRoute: () => rootRoute, path: "invite/$code" }),
+    createRoute({ getParentRoute: () => rootRoute, path: "share/$shareId" }),
+  ]),
+  trailingSlash: "always",
+});
+const matchRoute = async (pathname: string) =>
+  router.getMatchedRoutes(pathname)[2]?.fullPath;
 
 function pageCountRequest(body: unknown, headers: Record<string, string> = {}) {
   return new Request("https://anarlog.so/api/page-count", {
@@ -61,6 +85,7 @@ test("page counts reach PostHog with no identifier, IP address, or unlisted fiel
     const response = await handlePageCountRequest(
       pageCountRequest(body, requestIdentity),
       capture,
+      matchRoute,
     );
     assert.equal(response.status, 204);
   }
@@ -119,17 +144,31 @@ test("page counts drop GPC, rejected, bot, private-route, and query-string reque
     [pageCountRequest({ ...pageview, pathname: "/?code=secret" }), 400],
     [pageCountRequest("not json"), 400],
   ] as const) {
-    const response = await handlePageCountRequest(request, capture);
+    const response = await handlePageCountRequest(request, capture, matchRoute);
     assert.equal(response.status, status);
   }
   assert.deepEqual(captured, []);
 });
 
-test("page counts never forward an identifier from the address", async () => {
-  const captured: { properties: Record<string, unknown> }[] = [];
-  const capture = async (event: { properties: Record<string, unknown> }) => {
-    captured.push(event);
+test("page counts record only the template of a known route, never a value from the address", async () => {
+  const sent: { properties: Record<string, unknown> }[] = [];
+  const fetcher: typeof fetch = async (_url, init) => {
+    sent.push(JSON.parse(String(init?.body)));
+    return Response.json({ status: 1 });
   };
+  const capture = (event: {
+    event: string;
+    properties: Record<string, unknown>;
+  }) =>
+    sendServerAnalytics({
+      ...event,
+      apiKey: "test-api-key",
+      host: "https://posthog.example.test",
+      appVersion: "1.0.0",
+      timestamp: new Date("2026-12-08T00:00:00.000Z"),
+      surface: "web",
+      fetcher,
+    });
   const pageview = {
     type: "pageview",
     analytics_consent: "pending",
@@ -137,17 +176,27 @@ test("page counts never forward an identifier from the address", async () => {
   };
 
   for (const pathname of [
-    "/invite/$code/",
+    "/invite/$code",
     "/invite/0123456789abcdef01234567/",
+    "/blog/example-person-27/",
+    "/alice-example/",
+    undefined,
   ]) {
     const response = await handlePageCountRequest(
       pageCountRequest({ ...pageview, pathname }),
       capture,
+      matchRoute,
     );
     assert.equal(response.status, 204);
   }
   assert.deepEqual(
-    captured.map((event) => event.properties.$pathname),
-    ["/invite/$code/", "/invite/:id/"],
+    sent.map(({ properties }) => [properties.$pathname, properties.landing]),
+    [
+      ["/invite/:code", true],
+      ["/invite/:code", true],
+      ["/blog/:slug", true],
+      [undefined, true],
+      [undefined, true],
+    ],
   );
 });

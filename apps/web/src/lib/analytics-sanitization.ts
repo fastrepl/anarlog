@@ -294,7 +294,7 @@ function isIdentifierPathSegment(decoded: string) {
   return decoded.length > 32 && !SLUG_SEGMENT_PATTERN.test(decoded);
 }
 
-export function normalizePath(pathname: string) {
+function normalizePath(pathname: string) {
   return pathname
     .split("/")
     .map((segment) => {

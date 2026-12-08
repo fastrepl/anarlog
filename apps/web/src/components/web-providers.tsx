@@ -205,23 +205,30 @@ export function WebProviders({
 }
 
 // Counts the route template (/invite/$code), never the address, so no code or
-// id from a URL enters the pre-consent count. Unmatched pages aren't counted.
+// id from a URL enters the pre-consent count. Privacy is judged on the rendered
+// match, not the incoming location, so leaving a private page never counts it.
+// Unmatched pages count without a route.
 function AnonymousPageCounter() {
   const matchId = useRouterState({
-    select: (state) => state.matches.at(-1)?.id,
+    select: (state) => {
+      const leaf = state.matches.at(-1);
+      return leaf && !isTelemetryPrivateLocation(leaf.pathname, leaf.search)
+        ? leaf.id
+        : null;
+    },
   });
   const route = useRouterState({
     select: (state) => {
       const leaf = state.matches.at(-1);
-      return leaf && leaf.routeId !== rootRouteId ? leaf.fullPath : null;
+      return leaf && leaf.routeId !== rootRouteId ? leaf.fullPath : undefined;
     },
   });
 
-  if (!route) return null;
+  if (!matchId) return null;
   return <AnonymousPageview key={matchId} route={route} />;
 }
 
-function AnonymousPageview({ route }: { route: string }) {
+function AnonymousPageview({ route }: { route: string | undefined }) {
   useMountEffect(() => {
     countAnonymousPageview(route);
   });
