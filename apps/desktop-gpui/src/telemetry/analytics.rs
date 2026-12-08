@@ -1747,7 +1747,8 @@ mod tests {
                 .await;
         });
         let dir = tempfile::tempdir().unwrap();
-        let store = Arc::new(StoreJson::at(dir.path().join("store.json")));
+        let store_path = dir.path().join("store.json");
+        let store = Arc::new(StoreJson::at(store_path.clone()));
         let launch = || {
             AnalyticsCore::new(
                 AnalyticsClientBuilder::default().with_posthog_endpoint("phc_test", server.uri()),
@@ -1756,19 +1757,17 @@ mod tests {
                 Box::new(|| true),
             )
         };
-        let set_read_only = |read_only| {
-            let mut permissions = std::fs::metadata(dir.path()).unwrap().permissions();
-            permissions.set_readonly(read_only);
-            std::fs::set_permissions(dir.path(), permissions).unwrap();
-        };
 
         let unsaved = launch();
         let device = unsaved.distinct_id();
         unsaved.restore_identity_finished();
-        set_read_only(true);
+        let saved_store = std::fs::read(&store_path).unwrap();
+        std::fs::remove_file(&store_path).unwrap();
+        std::fs::create_dir(&store_path).unwrap();
         assert!(unsaved.identify("user-1", false, "pro", None, None));
         assert!(unsaved.flush(Duration::from_secs(5)));
-        set_read_only(false);
+        std::fs::remove_dir(&store_path).unwrap();
+        std::fs::write(&store_path, saved_store).unwrap();
 
         let restarted = launch();
         restarted.restore_identity_finished();
