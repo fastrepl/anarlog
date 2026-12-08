@@ -258,7 +258,13 @@ fn parse_marker_row(row: &serde_json::Value) -> Result<ParsedMarker> {
         .ok_or_else(|| failure("Invalid interrupted capture marker; original marker preserved."))?;
     let retained = marker["retainAudio"].as_bool().unwrap_or(true);
     let preserve_existing_archive = marker["preserveExistingArchive"].as_bool().unwrap_or(false);
-    let audio_only = marker["audioOnly"].as_bool().unwrap_or(false);
+    // Older markers have no audioOnly; a present non-boolean can't say whether to keep the audio.
+    let audio_only = match marker.get("audioOnly") {
+        Some(value) => value
+            .as_bool()
+            .ok_or_else(|| failure("Invalid audio-only flag; original marker preserved."))?,
+        None => false,
+    };
     let inherited_array = marker["inheritedCaptures"].as_array();
     let inherited: Vec<CaptureTarget> = inherited_array
         .into_iter()

@@ -4496,6 +4496,20 @@ async fn startup_recovery_skips_malformed_marker_without_blocking_valid_captures
             }),
         )
         .await;
+    let malformed_audio_only_key = "capture_lifecycle_pending:0001-malformed-audio-only";
+    fixture
+        .setting(
+            malformed_audio_only_key,
+            json!({
+                "version": 1,
+                "sessionId": "0001-malformed-audio-only",
+                "transcriptId": "audio-only-transcript",
+                "retainAudio": true,
+                "startedAt": 1000,
+                "audioOnly": "yes",
+            }),
+        )
+        .await;
     fixture
         .setting(
             &format!("capture_lifecycle_pending:{}", fixture.session.0),
@@ -4524,12 +4538,17 @@ async fn startup_recovery_skips_malformed_marker_without_blocking_valid_captures
 
     let remaining = fixture
         .sql(
-            "SELECT id FROM app_settings WHERE id GLOB 'capture_lifecycle_pending:*'",
+            "SELECT id FROM app_settings WHERE id GLOB 'capture_lifecycle_pending:*' ORDER BY id",
             vec![],
         )
         .await;
-    assert_eq!(remaining.len(), 1);
-    assert_eq!(remaining[0]["id"], json!(malformed_key));
+    assert_eq!(
+        remaining,
+        vec![
+            json!({"id": malformed_key}),
+            json!({"id": malformed_audio_only_key})
+        ]
+    );
     fixture.close().await;
 }
 
