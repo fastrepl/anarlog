@@ -52,6 +52,9 @@ enum Dialog {
 /// The selected folder's fields.
 struct Editor {
     path: Arc<str>,
+    /// Assigned when the editor is built or retargeted; replies issued for an earlier
+    /// generation are dropped, since its path may now hold another folder.
+    generation: u64,
     /// The folder's catalog id when it has one, so only its own rename moves this editor and its
     /// text saves to no other folder.
     id: Option<Arc<str>>,
@@ -70,6 +73,7 @@ pub struct FoldersView {
     route: Option<Arc<str>>,
     search: Entity<TextInput>,
     editor: Option<Editor>,
+    editor_generation: u64,
     dialog: Option<Dialog>,
     picker: Option<(Entity<IconPicker>, Subscription)>,
     /// Icons chosen but not yet read back, so the change shows immediately.
@@ -125,6 +129,7 @@ impl FoldersView {
             route: None,
             search,
             editor: None,
+            editor_generation: 0,
             dialog: None,
             picker: None,
             icon_overrides: std::collections::HashMap::new(),
@@ -281,13 +286,15 @@ impl FoldersView {
         else {
             return;
         };
+        self.editor_generation += 1;
+        let generation = self.editor_generation;
+        editor.generation = generation;
         editor.path = path.clone();
         editor.name.update(cx, |input, cx| {
             input.set_text(folders::display_name(&path).into(), cx)
         });
-        // Reads still in flight for the old path are dropped when they arrive.
-        self.load_instructions(path.clone(), cx);
-        self.refresh_materials(path, cx);
+        self.load_instructions(path.clone(), generation, cx);
+        self.refresh_materials(path, generation, cx);
     }
 
     fn leave_route(&mut self, cx: &mut Context<Self>) {
@@ -315,9 +322,15 @@ impl FoldersView {
             return;
         }
         let path = editor.path.clone();
+        let generation = editor.generation;
         let picker = cx.new(|cx| IconPicker::new(self.icon(&path), cx));
         let subscription = cx.subscribe(&picker, move |this, _, event, cx| match event {
             IconPickerEvent::Changed { icon, close } => {
+                if this.editor_at(generation).is_none() {
+                    this.picker = None;
+                    cx.notify();
+                    return;
+                }
                 this.icon_overrides.insert(path.clone(), icon.clone());
                 let reply =
                     folders::update(&this.runtime, path.clone(), Update::Icon(icon.clone()));
@@ -375,8 +388,11 @@ impl FoldersView {
                 this.commit_name(cx);
             }
         })];
+        self.editor_generation += 1;
+        let generation = self.editor_generation;
         let editor = Editor {
             path: path.clone(),
+            generation,
             id: self.library.ids.get(&path).cloned(),
             name,
             instructions,
@@ -384,17 +400,24 @@ impl FoldersView {
             materials: Vec::new(),
             _subscriptions: subscriptions,
         };
-        self.load_instructions(path.clone(), cx);
-        self.refresh_materials(path, cx);
+        self.load_instructions(path.clone(), generation, cx);
+        self.refresh_materials(path, generation, cx);
         editor
     }
 
-    fn load_instructions(&mut self, path: Arc<str>, cx: &mut Context<Self>) {
-        let reply = folders::instructions(&self.runtime, path.clone());
+    /// The editor a reply was issued for, unless another has replaced or retargeted it since.
+    fn editor_at(&mut self, generation: u64) -> Option<&mut Editor> {
+        self.editor
+            .as_mut()
+            .filter(|editor| editor.generation == generation)
+    }
+
+    fn load_instructions(&mut self, path: Arc<str>, generation: u64, cx: &mut Context<Self>) {
+        let reply = folders::instructions(&self.runtime, path);
         self.run(
             reply,
             move |this, text, cx| {
-                if let Some(editor) = this.editor.as_mut().filter(|editor| editor.path == path) {
+                if let Some(editor) = this.editor_at(generation) {
                     // Text typed before the first read arrives is kept; it saves on blur.
                     let typed = editor.instructions.read(cx).buffer.text.as_str();
                     if typed.is_empty() && editor.saved_instructions.is_empty() {
@@ -411,12 +434,12 @@ impl FoldersView {
         );
     }
 
-    fn refresh_materials(&mut self, path: Arc<str>, cx: &mut Context<Self>) {
-        let reply = folders::materials(&self.runtime, path.clone());
+    fn refresh_materials(&mut self, path: Arc<str>, generation: u64, cx: &mut Context<Self>) {
+        let reply = folders::materials(&self.runtime, path);
         self.run(
             reply,
             move |this, materials, _| {
-                if let Some(editor) = this.editor.as_mut().filter(|editor| editor.path == path) {
+                if let Some(editor) = this.editor_at(generation) {
                     editor.materials = materials;
                 }
             },
@@ -447,6 +470,7 @@ impl FoldersView {
     fn commit_name(&mut self, cx: &mut Context<Self>) {
         let Some(editor) = &self.editor else { return };
         let path = editor.path.clone();
+        let generation = editor.generation;
         let current = folders::display_name(&path).to_owned();
         let draft = editor.name.read(cx).buffer.text.trim().to_owned();
         let parent = path.rsplit_once('/').map(|(parent, _)| parent);
@@ -473,11 +497,13 @@ impl FoldersView {
                 this.busy = false;
                 match result {
                     Ok(path) => {
-                        this.editor = None;
-                        this.select(path, cx);
+                        if this.editor_at(generation).is_some() {
+                            this.editor = None;
+                            this.select(path, cx);
+                        }
                     }
                     Err(_) => {
-                        if let Some(editor) = &this.editor {
+                        if let Some(editor) = this.editor_at(generation) {
                             editor
                                 .name
                                 .update(cx, |input, cx| input.set_text(current, cx));
@@ -517,6 +543,7 @@ impl FoldersView {
             return;
         }
         let path = editor.path.clone();
+        let generation = editor.generation;
         let picker = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -544,8 +571,8 @@ impl FoldersView {
                 if let Err(error) = result {
                     this.message = error.to_string();
                 }
-                if let Some(path) = this.editor.as_ref().map(|editor| editor.path.clone()) {
-                    this.refresh_materials(path, cx);
+                if this.editor_at(generation).is_some() {
+                    this.refresh_materials(path, generation, cx);
                 }
                 cx.notify();
             });
@@ -559,6 +586,7 @@ impl FoldersView {
             return;
         }
         let path = editor.path.clone();
+        let generation = editor.generation;
         self.busy = true;
         let reply =
             folders::material_command(&self.runtime, path.clone(), MaterialCommand::Remove(id));
@@ -566,7 +594,9 @@ impl FoldersView {
             reply,
             move |this, (), cx| {
                 this.busy = false;
-                this.refresh_materials(path, cx);
+                if this.editor_at(generation).is_some() {
+                    this.refresh_materials(path, generation, cx);
+                }
             },
             cx,
         );
@@ -635,6 +665,11 @@ impl FoldersView {
             return;
         }
         let path = path.clone();
+        let generation = self
+            .editor
+            .as_ref()
+            .filter(|editor| editor.path == path)
+            .map(|editor| editor.generation);
         self.busy = true;
         let reply = folders::delete(&self.runtime, path.clone());
         self.run(
@@ -645,7 +680,9 @@ impl FoldersView {
                 if this.selected.as_ref() == Some(&path) {
                     this.selected = None;
                 }
-                this.editor = None;
+                if generation.is_some_and(|generation| this.editor_at(generation).is_some()) {
+                    this.editor = None;
+                }
                 this.sync_editor(cx);
             },
             cx,
@@ -1652,6 +1689,124 @@ mod tests {
                 vec!["Brief.pdf".into()]
             ))
         );
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// Replies found their editor by path, so a read issued for a folder that was then replaced
+    /// at the same path filled the replacement's editor with the old folder's context.
+    #[gpui::test]
+    fn a_replaced_folders_late_reply_never_fills_its_replacements_editor(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        block_on(
+            folders::create(&runtime, "Clients".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let stored = Update::Instructions("Old context".into());
+        block_on(
+            folders::update(&runtime, "Clients".into(), stored)
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let execute = |sql: &'static str| {
+            block_on(
+                runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(sql.into(), vec![])
+                            .await
+                            .map_err(super::super::mutations::failure)
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()
+        };
+        execute(
+            "INSERT INTO folder_attachments (id, folder_path, filename)
+             VALUES ('old', 'Clients', 'Old.pdf')",
+        );
+        let library = || {
+            let rows = block_on(
+                runtime
+                    .read(CancellationToken::new(), |services| async move {
+                        services
+                            .executor
+                            .execute(folders::LIBRARY_SQL.into(), vec![])
+                            .await
+                            .map_err(super::super::mutations::failure)
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap();
+            folders::decode_library(&rows)
+        };
+        let view = cx.new(|cx| FoldersView::new(runtime.clone(), cx));
+        view.update(cx, |view, cx| {
+            view.apply_library(library(), cx);
+            view.select("Clients".into(), cx);
+        });
+        // The database runs jobs in order, so the old editor's reads finish before the swap.
+        execute("UPDATE folders SET deleted_at = '2026-12-08T00:00:00Z' WHERE path = 'Clients'");
+        execute("UPDATE folder_attachments SET deleted_at = '2026-12-08T00:00:00Z'");
+        execute(
+            "INSERT INTO folders (id, path, instructions)
+             VALUES ('replacement', 'Clients', 'New context')",
+        );
+        execute(
+            "INSERT INTO folder_attachments (id, folder_path, filename)
+             VALUES ('new', 'Clients', 'New.pdf')",
+        );
+        let replaced = library();
+        // Hold the database so the old replies arrive after the replacement's editor is built
+        // but before its own reads.
+        let (release, held) = futures::channel::oneshot::channel::<()>();
+        let hold = runtime
+            .submit(|_| async move {
+                let _ = held.await;
+                Ok(())
+            })
+            .unwrap();
+        view.update(cx, |view, cx| view.apply_library(replaced, cx));
+        cx.run_until_parked();
+        release.send(()).unwrap();
+        block_on(hold.receive()).unwrap();
+        settle(
+            cx,
+            &runtime,
+            &view,
+            "the replacement's context and materials load",
+            |view| {
+                view.editor.as_ref().is_some_and(|editor| {
+                    &*editor.saved_instructions == "New context" && !editor.materials.is_empty()
+                })
+            },
+        );
+        let shown = view.read_with(cx, |view, cx| {
+            view.editor.as_ref().map(|editor| {
+                (
+                    editor.instructions.read(cx).buffer.text.to_string(),
+                    editor
+                        .materials
+                        .iter()
+                        .map(|material| material.name.to_string())
+                        .collect::<Vec<_>>(),
+                )
+            })
+        });
+        assert_eq!(shown, Some(("New context".into(), vec!["New.pdf".into()])));
         block_on(runtime.shutdown()).unwrap();
     }
 
