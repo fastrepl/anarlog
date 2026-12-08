@@ -1663,10 +1663,11 @@ test("signed-in analytics join the account and sign-out starts a fresh anonymous
   }
 });
 
-test("switching accounts without signing out does not reuse the previous account's anonymous id or session", async () => {
+const launchAnalytics = (launch) =>
+  import(new URL(`../lib/analytics.ts?launch=${launch}`, import.meta.url).href);
+
+async function withRecordedAnalytics(run) {
   globalThis.__DEV__ = false;
-  const { captureAnalytics, identifyAnalytics } =
-    await import("../lib/analytics.ts");
   const { setPrivacyPreference } = await import("./privacy-store.ts");
   await setPrivacyPreference("analytics", true);
   const originalFetch = globalThis.fetch;
@@ -1675,75 +1676,114 @@ test("switching accounts without signing out does not reuse the previous account
     sent.push(JSON.parse(options.body));
     return new Response(null, { status: 200 });
   };
-  const sentIdentify = async (userId) => {
+  const sentEvent = async (event, distinctId) => {
     for (let attempt = 0; attempt < 100; attempt++) {
-      const event = sent.find(
+      const match = sent.find(
         (candidate) =>
-          candidate.event === "$identify" &&
-          candidate.properties.distinct_id === userId,
+          candidate.event === event &&
+          (distinctId === undefined ||
+            candidate.properties.distinct_id === distinctId),
       );
-      if (event) return event.properties;
+      if (match) return match.properties;
       await new Promise(setImmediate);
     }
-    assert.fail(`$identify for ${userId} was not sent`);
+    assert.fail(`${event} was not sent`);
   };
   try {
+    await run(sentEvent);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
+
+async function signInOnLaunch(launch, sentEvent, userId) {
+  const analytics = await launchAnalytics(launch);
+  analytics.captureAnalytics(`${launch}_opened`);
+  analytics.identifyAnalytics(userId);
+  const identify = await sentEvent("$identify", userId);
+  assert.ok(identify.$anon_distinct_id);
+  return identify;
+}
+
+test("switching accounts without signing out does not reuse the previous account's anonymous id or session", () =>
+  withRecordedAnalytics(async (sentEvent) => {
+    const { captureAnalytics, identifyAnalytics } =
+      await launchAnalytics("switch");
+    captureAnalytics("before_sign_in");
     identifyAnalytics("account-a");
     identifyAnalytics("account-b");
     captureAnalytics("after_switch");
-    const first = await sentIdentify("account-a");
-    const second = await sentIdentify("account-b");
-    assert.ok(second.$anon_distinct_id);
+    const beforeSignIn = await sentEvent("before_sign_in");
+    const first = await sentEvent("$identify", "account-a");
+    const second = await sentEvent("$identify", "account-b");
+    const afterSwitch = await sentEvent("after_switch");
+
+    assert.equal(first.$anon_distinct_id, beforeSignIn.distinct_id);
     assert.notEqual(second.$anon_distinct_id, first.$anon_distinct_id);
     assert.notEqual(second.$session_id, first.$session_id);
-    const afterSwitch = sent.find(
-      (candidate) => candidate.event === "after_switch",
-    ).properties;
     assert.equal(afterSwitch.distinct_id, "account-b");
     assert.equal(afterSwitch.$session_id, second.$session_id);
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
-});
+  }));
 
-test("an app restart does not reuse the anonymous id another account was linked to", async () => {
-  globalThis.__DEV__ = false;
-  const { setPrivacyPreference } = await import("./privacy-store.ts");
-  await setPrivacyPreference("analytics", true);
-  const originalFetch = globalThis.fetch;
-  const sent = [];
-  globalThis.fetch = async (_url, options) => {
-    sent.push(JSON.parse(options.body));
-    return new Response(null, { status: 200 });
-  };
-  const launchApp = (launch) =>
-    import(
-      new URL(`../lib/analytics.ts?launch=${launch}`, import.meta.url).href
+test("a signed-out launch never sends events under the anonymous id linked to the previous account", () =>
+  withRecordedAnalytics(async (sentEvent) => {
+    const previous = await signInOnLaunch(
+      "signed-out-first",
+      sentEvent,
+      "signed-out-account",
     );
-  const sentIdentify = async (userId) => {
-    for (let attempt = 0; attempt < 100; attempt++) {
-      const event = sent.find(
-        (candidate) =>
-          candidate.event === "$identify" &&
-          candidate.properties.distinct_id === userId,
-      );
-      if (event) return event.properties;
-      await new Promise(setImmediate);
-    }
-    assert.fail(`$identify for ${userId} was not sent`);
-  };
-  try {
-    (await launchApp("first")).identifyAnalytics("restart-account-a");
-    const first = await sentIdentify("restart-account-a");
 
-    (await launchApp("second")).identifyAnalytics("restart-account-b");
-    const second = await sentIdentify("restart-account-b");
-    assert.ok(second.$anon_distinct_id);
-    assert.notEqual(second.$anon_distinct_id, first.$anon_distinct_id);
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
-});
+    const { captureAnalytics } = await launchAnalytics("signed-out-second");
+    captureAnalytics("signed_out_launch");
+    const signedOut = await sentEvent("signed_out_launch");
+
+    assert.notEqual(signedOut.distinct_id, previous.$anon_distinct_id);
+    assert.notEqual(signedOut.distinct_id, "signed-out-account");
+  }));
+
+test("signing into another account after a restart keeps its first events on its own identity and session", () =>
+  withRecordedAnalytics(async (sentEvent) => {
+    const previous = await signInOnLaunch(
+      "handoff-first",
+      sentEvent,
+      "handoff-account-a",
+    );
+
+    const { captureAnalytics, identifyAnalytics } =
+      await launchAnalytics("handoff-second");
+    identifyAnalytics("handoff-account-b");
+    captureAnalytics("user_signed_in");
+    const identify = await sentEvent("$identify", "handoff-account-b");
+    const signedIn = await sentEvent("user_signed_in");
+
+    assert.notEqual(identify.$anon_distinct_id, previous.$anon_distinct_id);
+    assert.equal(signedIn.distinct_id, "handoff-account-b");
+    assert.equal(signedIn.$session_id, identify.$session_id);
+  }));
+
+test("an anonymous id is linked to an account only after that link is saved", () =>
+  withRecordedAnalytics(async (sentEvent) => {
+    const first = await launchAnalytics("unsaved-first");
+    first.captureAnalytics("unsaved_first_opened");
+    const anonymousId = (await sentEvent("unsaved_first_opened")).distinct_id;
+    fixture.storage.set = () => {
+      throw new Error("storage unavailable");
+    };
+    let unsaved;
+    try {
+      first.identifyAnalytics("unsaved-account-a");
+      unsaved = await sentEvent("$identify", "unsaved-account-a");
+    } finally {
+      delete fixture.storage.set;
+    }
+
+    const second = await launchAnalytics("unsaved-second");
+    second.identifyAnalytics("unsaved-account-b");
+    const saved = await sentEvent("$identify", "unsaved-account-b");
+
+    assert.equal(unsaved.$anon_distinct_id, undefined);
+    assert.equal(saved.$anon_distinct_id, anonymousId);
+  }));
 
 test("first-run usage data opt-out stops analytics and error reports in one write", async () => {
   globalThis.__DEV__ = false;

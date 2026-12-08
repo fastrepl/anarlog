@@ -14,7 +14,7 @@ type AnalyticsValue = null | boolean | number | string | string[] | number[];
 
 const FIRST_OPEN_KEY = "anarlog:analytics:first-opened";
 const DISTINCT_ID_KEY = "anarlog:analytics:distinct-id";
-const LINKED_ACCOUNT_KEY = "anarlog:analytics:linked-account";
+const IDENTITY_KEY = "anarlog:analytics:identity";
 const SESSION_TIMEOUT_MS = 30 * 60 * 1_000;
 const appVersion = Constants.expoConfig?.version ?? "unknown";
 const enabled = Boolean(env.posthogApiKey) && !__DEV__;
@@ -45,61 +45,125 @@ const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const SAFE_EVENT_NAME_PATTERN = /^[a-z0-9_$.-]+$/i;
 
-type AnonymousIdentity = { id: string; linkedUserId: string | null };
+type AnalyticsSession = { id: string; lastEventAt: number };
+type AnalyticsIdentity = {
+  accountUserId: string | null;
+  anonymousId: string;
+  // The account the anonymous id may have been linked to: null when it was
+  // never linked, undefined when the stored record could not be read.
+  linkedUserId: string | null | undefined;
+  session: AnalyticsSession;
+};
+type EventIdentity = {
+  distinctId: string;
+  sessionId: string;
+  anonDistinctId?: string;
+};
 
-let anonymousIdentity: Promise<AnonymousIdentity> | null = null;
+let identity: Promise<AnalyticsIdentity> | null = null;
 let accountUserId: string | null = null;
-let sessionId = randomUUID();
-let lastEventAt = Date.now();
 let lifecycleStarted = false;
 
-function loadAnonymousIdentity() {
-  anonymousIdentity ??= (async () => {
-    const [id, link] = await Promise.all([
-      AsyncStorage.getItem(DISTINCT_ID_KEY).catch(() => null),
-      AsyncStorage.getItem(LINKED_ACCOUNT_KEY).catch(() => null),
+function newSession(): AnalyticsSession {
+  return { id: randomUUID(), lastEventAt: Date.now() };
+}
+
+async function loadIdentity(): Promise<AnalyticsIdentity> {
+  const unreadable = {
+    accountUserId: null,
+    anonymousId: randomUUID(),
+    linkedUserId: undefined,
+    session: newSession(),
+  };
+  let stored: string | null;
+  let legacyAnonymousId: string | null;
+  try {
+    [stored, legacyAnonymousId] = await Promise.all([
+      AsyncStorage.getItem(IDENTITY_KEY),
+      AsyncStorage.getItem(DISTINCT_ID_KEY),
     ]);
-    if (!id) return startAnonymousIdentity();
-    const [linkedId, linkedUserId] = link?.split(" ") ?? [];
-    return {
-      id,
-      linkedUserId: linkedId === id ? (linkedUserId ?? null) : null,
-    };
-  })();
-  return anonymousIdentity;
-}
-
-function updateAnonymousIdentity(
-  update: (identity: AnonymousIdentity) => AnonymousIdentity,
-) {
-  anonymousIdentity = loadAnonymousIdentity().then(update);
-  return anonymousIdentity;
-}
-
-async function getAnonymousId() {
-  return (await loadAnonymousIdentity()).id;
-}
-
-function startAnonymousIdentity(): AnonymousIdentity {
-  const id = randomUUID();
-  void AsyncStorage.setItem(DISTINCT_ID_KEY, id).catch(() => {});
-  void AsyncStorage.removeItem(LINKED_ACCOUNT_KEY).catch(() => {});
-  return { id, linkedUserId: null };
-}
-
-function startSession() {
-  sessionId = randomUUID();
-  lastEventAt = Date.now();
-  return sessionId;
-}
-
-function currentSessionId() {
-  const now = Date.now();
-  if (now - lastEventAt >= SESSION_TIMEOUT_MS) {
-    sessionId = randomUUID();
+  } catch {
+    return unreadable;
   }
-  lastEventAt = now;
-  return sessionId;
+  if (stored) {
+    try {
+      const record = JSON.parse(stored);
+      if (typeof record?.anonymousId === "string") {
+        return {
+          ...unreadable,
+          anonymousId: record.anonymousId,
+          linkedUserId:
+            typeof record.linkedUserId === "string"
+              ? record.linkedUserId
+              : null,
+        };
+      }
+    } catch {}
+    return unreadable;
+  }
+  if (legacyAnonymousId) {
+    return {
+      ...unreadable,
+      anonymousId: legacyAnonymousId,
+      linkedUserId: null,
+    };
+  }
+  return startAnonymousIdentity(null);
+}
+
+async function saveIdentity(anonymousId: string, linkedUserId: string | null) {
+  try {
+    await AsyncStorage.setItem(
+      IDENTITY_KEY,
+      JSON.stringify({ anonymousId, linkedUserId }),
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function startAnonymousIdentity(
+  accountUserId: string | null,
+): Promise<AnalyticsIdentity> {
+  const anonymousId = randomUUID();
+  await saveIdentity(anonymousId, null);
+  return {
+    accountUserId,
+    anonymousId,
+    linkedUserId: null,
+    session: newSession(),
+  };
+}
+
+function updateIdentity(
+  update: (
+    current: AnalyticsIdentity,
+  ) => AnalyticsIdentity | Promise<AnalyticsIdentity>,
+) {
+  identity = (identity ?? loadIdentity()).then(update);
+  return identity;
+}
+
+function eventIdentity(current: AnalyticsIdentity): EventIdentity {
+  const now = Date.now();
+  if (now - current.session.lastEventAt >= SESSION_TIMEOUT_MS) {
+    current.session.id = randomUUID();
+  }
+  current.session.lastEventAt = now;
+  return {
+    distinctId: current.accountUserId ?? current.anonymousId,
+    sessionId: current.session.id,
+  };
+}
+
+async function captureIdentity() {
+  const current = await updateIdentity((current) =>
+    current.accountUserId === null && current.linkedUserId !== null
+      ? startAnonymousIdentity(null)
+      : current,
+  );
+  return eventIdentity(current);
 }
 
 function sanitizeAnalyticsProperties(properties: Record<string, unknown>) {
@@ -151,13 +215,11 @@ function sanitizeAnalyticsEventName(event: string) {
 async function sendAnalytics(
   event: string,
   properties: Record<string, unknown> = {},
-  identity: {
-    distinctId?: string;
-    anonDistinctId?: string;
-    sessionId?: string;
-  } = {},
+  resolveIdentity: () => Promise<EventIdentity> = captureIdentity,
 ) {
   if (!enabled || !getPrivacyPreferences().analytics) return;
+
+  const pendingIdentity = resolveIdentity();
 
   const controller = new AbortController();
   const unsubscribe = subscribePrivacyPreferences(() => {
@@ -165,8 +227,7 @@ async function sendAnalytics(
   });
   const timeout = setTimeout(() => controller.abort(), 1_000);
   try {
-    const resolvedDistinctId =
-      identity.distinctId ?? accountUserId ?? (await getAnonymousId());
+    const { distinctId, sessionId, anonDistinctId } = await pendingIdentity;
     await fetch(`${env.posthogHost.replace(/\/+$/, "")}/capture/`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -176,11 +237,9 @@ async function sendAnalytics(
         event: sanitizeAnalyticsEventName(event),
         properties: {
           ...sanitizeAnalyticsProperties(properties),
-          distinct_id: resolvedDistinctId,
-          ...(identity.anonDistinctId
-            ? { $anon_distinct_id: identity.anonDistinctId }
-            : {}),
-          $session_id: identity.sessionId ?? currentSessionId(),
+          distinct_id: distinctId,
+          ...(anonDistinctId ? { $anon_distinct_id: anonDistinctId } : {}),
+          $session_id: sessionId,
           surface: "mobile",
           build_variant: env.appVariant,
           analytics_schema_version: 1,
@@ -226,37 +285,35 @@ export function screenAnalytics(pathname: string) {
 
 export function identifyAnalytics(userId: string | null) {
   if (userId === accountUserId) return;
-  if (userId && accountUserId) resetAnalytics();
   accountUserId = userId;
-  if (!userId) return;
+  if (!userId) {
+    void updateIdentity((current) => ({ ...current, accountUserId: null }));
+    return;
+  }
 
-  let identifySessionId = currentSessionId();
-  void updateAnonymousIdentity((identity) => {
-    if (identity.linkedUserId === userId) return identity;
-    if (identity.linkedUserId) {
-      identity = startAnonymousIdentity();
-      // A later sign-out or account switch already owns the current session.
-      identifySessionId =
-        accountUserId === userId ? startSession() : randomUUID();
+  let anonDistinctId: string | undefined;
+  const identified = updateIdentity(async (current) => {
+    if (current.accountUserId === null && current.linkedUserId === userId) {
+      return { ...current, accountUserId: userId };
     }
-    void AsyncStorage.setItem(
-      LINKED_ACCOUNT_KEY,
-      `${identity.id} ${userId}`,
-    ).catch(() => {});
-    return { id: identity.id, linkedUserId: userId };
-  }).then(({ id }) =>
-    sendAnalytics(
-      "$identify",
-      {},
-      { distinctId: userId, anonDistinctId: id, sessionId: identifySessionId },
-    ),
-  );
+    if (current.accountUserId !== null || current.linkedUserId !== null) {
+      return startAnonymousIdentity(userId);
+    }
+    if (!(await saveIdentity(current.anonymousId, userId))) {
+      return { ...current, accountUserId: userId };
+    }
+    anonDistinctId = current.anonymousId;
+    return { ...current, accountUserId: userId, linkedUserId: userId };
+  });
+  void sendAnalytics("$identify", {}, async () => ({
+    ...eventIdentity(await identified),
+    anonDistinctId,
+  }));
 }
 
 export function resetAnalytics() {
   accountUserId = null;
-  startSession();
-  void updateAnonymousIdentity(startAnonymousIdentity);
+  void updateIdentity(() => startAnonymousIdentity(null));
 }
 
 let initialization: Promise<void> | null = null;
@@ -266,7 +323,6 @@ export function initializeAnalytics() {
     await loadPrivacyPreferences();
     if (!enabled) return;
 
-    await getAnonymousId();
     await sendAnalytics("app_started");
     await sendAnalytics("$app_opened");
 
