@@ -2,16 +2,19 @@ export async function enrollInTrial({
   apiUrl,
   accessToken,
   appVersion,
+  usageDataHeaders,
   signal,
   request = fetch,
 }: {
   apiUrl: string;
   accessToken: string;
   appVersion?: string;
+  usageDataHeaders?: Record<string, string>;
   signal: AbortSignal;
   request?: typeof fetch;
 }): Promise<boolean> {
   const headers: Record<string, string> = {
+    ...usageDataHeaders,
     Authorization: `Bearer ${accessToken}`,
   };
   if (appVersion) headers["x-anarlog-client-version"] = `mobile@${appVersion}`;

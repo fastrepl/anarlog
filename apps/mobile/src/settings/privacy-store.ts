@@ -99,6 +99,13 @@ export function loadPrivacyPreferences(): Promise<void> {
   });
   return loading;
 }
+
+// Tells Anarlog's API to skip its analytics. Send only to env.apiUrl.
+export async function usageDataHeaders(): Promise<Record<string, string>> {
+  await loadPrivacyPreferences().catch(() => {});
+  return snapshot.analytics ? {} : { "x-anarlog-usage-data": "off" };
+}
+
 let saving = Promise.resolve();
 function updatePrivacyPreferences(
   updater: (current: typeof snapshot) => typeof snapshot,
