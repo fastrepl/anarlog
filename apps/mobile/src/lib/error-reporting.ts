@@ -9,7 +9,10 @@ import { Platform } from "react-native";
 
 import { isUserError, isUserErrorEvent } from "@anlg/user-error";
 
-import { analyticsDistinctId } from "@/lib/analytics";
+import {
+  analyticsDistinctId,
+  analyticsIdentityGeneration,
+} from "@/lib/analytics";
 import { env } from "@/lib/env";
 import {
   normalizeOperationalError,
@@ -26,6 +29,7 @@ import {
 
 type ErrorContextValue = null | boolean | number | string;
 const capturedErrors = new WeakSet<object>();
+const IDENTITY_GENERATION = "anarlogIdentityGeneration";
 
 export function sanitizeErrorEvent(event: ErrorEvent): ErrorEvent {
   return sanitizeMobileErrorEvent(
@@ -33,8 +37,8 @@ export function sanitizeErrorEvent(event: ErrorEvent): ErrorEvent {
   ) as unknown as ErrorEvent;
 }
 
-async function withErrorReportingUser(event: ErrorEvent) {
-  const id = await analyticsDistinctId();
+async function withErrorReportingUser(event: ErrorEvent, generation: unknown) {
+  const id = await analyticsDistinctId(generation);
   if (id) event.user = { id };
   return event;
 }
@@ -58,10 +62,30 @@ function startErrorReporting() {
     dist: appDist(),
     sendDefaultPii: false,
     attachStacktrace: true,
-    beforeSend: (event) =>
+    beforeSend: (event, hint) =>
       !getPrivacyPreferences().errorReports || isUserErrorEvent(event)
         ? null
-        : withErrorReportingUser(sanitizeErrorEvent(event)),
+        : withErrorReportingUser(
+            sanitizeErrorEvent(event),
+            hint.data?.[IDENTITY_GENERATION],
+          ),
+    integrations: [
+      {
+        // Notes the identity an error was captured under. This runs
+        // synchronously at capture, before the SDK's async event processors,
+        // so beforeSend can tell whether the account changed in between. The
+        // hint never leaves the device.
+        name: "AnarlogIdentityGeneration",
+        preprocessEvent: (_event, hint) => {
+          if (hint) {
+            hint.data = {
+              ...hint.data,
+              [IDENTITY_GENERATION]: analyticsIdentityGeneration(),
+            };
+          }
+        },
+      },
+    ],
     beforeBreadcrumb: (breadcrumb) =>
       sanitizeBreadcrumb(breadcrumb as Breadcrumb),
     // The native SDKs send their own reports without beforeSend, so those

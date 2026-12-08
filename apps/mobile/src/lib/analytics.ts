@@ -184,20 +184,29 @@ async function captureIdentity() {
   return eventIdentity(await currentIdentity());
 }
 
+// Changes whenever the account changes. Undefined while no identity may be
+// attached: analytics off, PostHog not configured, or auth restore not yet
+// reported, since the saved account may be stale.
+export function analyticsIdentityGeneration() {
+  return enabled &&
+    accountUserId !== undefined &&
+    getPrivacyPreferences().analytics
+    ? accountChanges
+    : undefined;
+}
+
 // The distinct id events would use now, without sending an event or touching
-// the session. Nothing until auth restore reports the account, since the
-// saved one may be stale.
-export async function analyticsDistinctId() {
+// the session, while the identity is still the one `generation` was taken
+// under.
+export async function analyticsDistinctId(generation: unknown) {
   if (
-    !enabled ||
-    accountUserId === undefined ||
-    !getPrivacyPreferences().analytics
+    generation === undefined ||
+    generation !== analyticsIdentityGeneration()
   ) {
     return undefined;
   }
-  const changes = accountChanges;
   const current = await currentIdentity();
-  return changes === accountChanges && getPrivacyPreferences().analytics
+  return generation === analyticsIdentityGeneration()
     ? (current.accountUserId ?? current.anonymousId)
     : undefined;
 }

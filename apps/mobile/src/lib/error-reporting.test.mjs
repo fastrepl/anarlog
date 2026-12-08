@@ -1,16 +1,26 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { registerHooks } from "node:module";
+import { createRequire, registerHooks } from "node:module";
 import { test } from "node:test";
+import { pathToFileURL } from "node:url";
 
 const sourceRoot = new URL("../", import.meta.url);
+// The Sentry core client that @sentry/react-native runs on.
+const sentryCoreUrl = pathToFileURL(
+  createRequire(
+    createRequire(new URL("../../package.json", import.meta.url)).resolve(
+      "@sentry/react-native",
+    ),
+  ).resolve("@sentry/core"),
+).href;
 const fixture = (globalThis.errorReportingFixture = {
   storage: new Map(),
   readError: null,
   starts: 0,
   analytics: [],
   heldReads: new Map(),
+  envelopes: [],
 });
 const mocks = {
   "@react-native-async-storage/async-storage": `const f = globalThis.errorReportingFixture;
@@ -23,12 +33,25 @@ const mocks = {
       setItem: async (key, value) => { f.storage.set(key, value); },
       removeItem: async (key) => { f.storage.delete(key); },
     };`,
-  "@sentry/react-native": `const f = globalThis.errorReportingFixture;
-    let client = null;
-    export function init(options) { f.starts++; client = { getOptions: () => options }; }
-    export function getClient() { return client; }
-    export async function close() { client = null; }`,
-  "@/lib/env": `export const env = { sentryDsn: 'synthetic-dsn', appVariant: 'stable', posthogApiKey: 'synthetic-analytics-key', posthogHost: 'https://analytics.test' };`,
+  "@sentry/react-native": `import * as core from ${JSON.stringify(sentryCoreUrl)};
+    const f = globalThis.errorReportingFixture;
+    export const { getClient, withScope, captureException, captureEvent, addBreadcrumb, setUser } = core;
+    export function init(options) {
+      f.starts++;
+      const client = new core.ServerRuntimeClient({
+        ...options,
+        integrations: core.getIntegrationsToSetup(options),
+        stackParser: core.createStackParser(core.nodeStackLineParser()),
+        transport: (transportOptions) => core.createTransport(transportOptions, async ({ body }) => {
+          f.envelopes.push(body);
+          return { statusCode: 200 };
+        }),
+      });
+      core.setCurrentClient(client);
+      client.init();
+    }
+    export async function close() { await core.getClient()?.close(); }`,
+  "@/lib/env": `export const env = { sentryDsn: 'https://synthetic@sentry.test/1', appVariant: 'stable', posthogApiKey: 'synthetic-analytics-key', posthogHost: 'https://analytics.test' };`,
   "expo-constants": `export default { expoConfig: { version: 'test' } };`,
   "react-native": `export const Platform = { OS: 'ios' }; export const AppState = { currentState: 'active', addEventListener: () => ({ remove() {} }) };`,
   "expo-crypto": `export { randomUUID } from 'node:crypto';`,
@@ -61,6 +84,7 @@ globalThis.fetch = async (_url, options) => {
   return new Response(null, { status: 200 });
 };
 const Sentry = await import("@sentry/react-native");
+const { parseEnvelope } = await import(sentryCoreUrl);
 const PRIVACY_KEY = "anarlog:device-privacy";
 const IDENTITY_KEY = "anarlog:analytics:identity";
 const SHARING_ON = JSON.stringify({ analytics: true, errorReports: true });
@@ -82,13 +106,14 @@ async function launch(name) {
   return { ...analytics, ...privacy };
 }
 
-async function report(
-  event = {
-    exception: { values: [{ type: "Error", value: "Synthetic failure" }] },
-  },
-) {
-  const options = Sentry.getClient()?.getOptions();
-  return options ? options.beforeSend(event) : null;
+// Captures through the Sentry client and returns the event its transport sent.
+async function report(event) {
+  fixture.envelopes.length = 0;
+  if (event) Sentry.captureEvent(event);
+  else Sentry.captureException(new Error("Synthetic failure"));
+  await Sentry.getClient()?.flush(2_000);
+  const items = fixture.envelopes.flatMap((body) => parseEnvelope(body)[1]);
+  return items.find(([header]) => header.type === "event")?.[1] ?? null;
 }
 
 async function sentEvent(event) {
@@ -280,4 +305,30 @@ test("a malformed privacy record keeps error reports and analytics off on every 
       assert.deepEqual(fixture.analytics, []);
     }
   }
+});
+
+test("an error captured under one account never goes out with the next account's id", async () => {
+  const [accountA, accountB] = [randomUUID(), randomUUID()];
+  fixture.storage.set(PRIVACY_KEY, SHARING_ON);
+  const app = await launch("captured-under-a");
+  app.identifyAnalytics(accountA);
+  app.captureAnalytics("captured_under_a");
+  assert.equal((await sentEvent("captured_under_a")).distinct_id, accountA);
+  let release;
+  const processing = new Promise((resolve) => (release = resolve));
+  Sentry.getClient().addEventProcessor(async (event) => {
+    await processing;
+    return event;
+  });
+
+  const sending = report();
+  app.identifyAnalytics(accountB);
+  release();
+  const event = await sending;
+
+  assert.equal(event.user, undefined);
+  assert.doesNotMatch(
+    fixture.envelopes.join("\n"),
+    new RegExp(`${accountA}|${accountB}`),
+  );
 });
