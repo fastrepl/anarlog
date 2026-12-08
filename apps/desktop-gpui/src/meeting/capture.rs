@@ -2964,6 +2964,72 @@ mod callback_tests {
     }
 
     #[tokio::test]
+    async fn a_failed_repair_while_recording_is_not_rerun_every_few_seconds() {
+        let _lock = CAPTURE_TEST_LOCK.lock().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: dir.path().join("repair-loop.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let session = SessionId(format!("s-repair-loop-{}", uuid::Uuid::new_v4()).into());
+        let session_dir = dir.path().join("session");
+        let chunks_dir = session_dir.join("audio-recovery");
+        std::fs::create_dir_all(&chunks_dir).unwrap();
+        let activities = Activities::default();
+        let state = prepare_listening_state(
+            &runtime,
+            &session,
+            session_dir,
+            "cap-repair-loop",
+            &activities,
+            true,
+            0,
+        )
+        .await;
+        let attempts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = attempts.clone();
+        let resolver: RecoveryResolver = Arc::new(move |_, _| {
+            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Box::pin(async { Err(failure("whisper.cpp: invalid base URL")) })
+        });
+        let (transcript, started) = {
+            let mut guard = state.lock().unwrap();
+            let active = guard.lifecycle.active_mut().unwrap();
+            active.repair.resolver = Some(resolver);
+            (active.transcript.clone(), active.repair.started)
+        };
+        let spec = hound::WavSpec {
+            channels: 2,
+            sample_rate: 16_000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut writer =
+            hound::WavWriter::create(chunks_dir.join(format!("{started}-0-1000-0.mp3")), spec)
+                .unwrap();
+        for _ in 0..3_200 {
+            writer.write_sample(0_i16).unwrap();
+        }
+        writer.finalize().unwrap();
+
+        let repair = tokio::spawn(repair_while_capturing(
+            runtime.clone(),
+            state.clone(),
+            transcript,
+            Duration::from_millis(10),
+        ));
+        tokio::time::timeout(Duration::from_secs(5), repair)
+            .await
+            .expect("a failed pass ends the background repair")
+            .unwrap();
+        assert_eq!(attempts.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let guard = state.lock().unwrap();
+        let error = guard.lifecycle.active().unwrap().error.as_ref().unwrap();
+        assert!(error.to_string().contains("invalid base URL"), "{error}");
+    }
+
+    #[tokio::test]
     async fn zero_chunk_stop_and_exact_or_late_incident_repair_clear_incomplete() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -4747,11 +4813,21 @@ impl CaptureService {
     }
 }
 
-fn report_start_failure(stage: &'static str, error: &ServiceError, provider: Option<&str>) {
+/// `error_code` names the failed step where the call site knows it better than the error does.
+fn report_start_failure(
+    stage: &'static str,
+    error_code: Option<&'static str>,
+    error: &ServiceError,
+    provider: Option<&str>,
+) {
     if matches!(error, ServiceError::Cancelled | ServiceError::Busy) {
         return;
     }
-    crate::telemetry::track("session_start_failed", &[("failure_stage", json!(stage))]);
+    let properties = match error_code {
+        Some(error_code) => crate::telemetry::failure_code_properties(stage, error_code),
+        None => crate::telemetry::failure_properties(error, stage),
+    };
+    crate::telemetry::track("session_start_failed", &properties);
     crate::telemetry::capture_operational_error(
         "session_start",
         Some(stage),
@@ -4909,7 +4985,7 @@ async fn start(
         let mut config = match resolver(session.clone()).await {
             Ok(config) => config,
             Err(error) => {
-                report_start_failure("capture_start", &error, None);
+                report_start_failure("capture_start", None, &error, None);
                 return Err(error);
             }
         };
@@ -4921,14 +4997,14 @@ async fn start(
         };
         if config.params.session_id != session.0.as_ref() {
             let error = ServiceError::Conflict;
-            report_start_failure("capture_start", &error, Some(stt_provider.as_ref()));
+            report_start_failure("capture_start", None, &error, Some(stt_provider.as_ref()));
             return Err(error);
         }
         if config.retention == Retention::Never
             && config.params.transcription_mode == anlg_listener_core::TranscriptionMode::Batch
         {
-            let error = ServiceError::Unsupported("This provider needs saved audio for batch transcription. Choose a live provider for Don’t save.".into());
-            report_start_failure("capture_start", &error, Some(stt_provider.as_ref()));
+            let error = ServiceError::Unsupported(super::config::NEEDS_SAVED_AUDIO.into());
+            report_start_failure("capture_start", None, &error, Some(stt_provider.as_ref()));
             return Err(error);
         }
         config.params.retain_audio = Some(config.retention != Retention::Never);
@@ -4936,7 +5012,7 @@ async fn start(
         let activity = match activities.acquire(session.clone()) {
             Ok(activity) => activity,
             Err(error) => {
-                report_start_failure("capture_start", &error, Some(stt_provider.as_ref()));
+                report_start_failure("capture_start", None, &error, Some(stt_provider.as_ref()));
                 return Err(error);
             }
         };
@@ -4947,7 +5023,12 @@ async fn start(
         {
             Ok(directory) => directory,
             Err(error) => {
-                report_start_failure("capture_start", &error, Some(stt_provider.as_ref()));
+                report_start_failure(
+                    "capture_start",
+                    Some("storage"),
+                    &error,
+                    Some(stt_provider.as_ref()),
+                );
                 return Err(error);
             }
         };
@@ -4990,13 +5071,18 @@ async fn start(
             {
                 Ok(result) => result,
                 Err(error) => {
-                    report_start_failure("capture_start", &error, Some(stt_provider.as_ref()));
+                    report_start_failure(
+                        "capture_start",
+                        Some("storage"),
+                        &error,
+                        Some(stt_provider.as_ref()),
+                    );
                     return Err(error);
                 }
             };
         config.params.preserve_existing_archive |= existing_retained_archive;
         if let Err(error) = drain_pending_prepared_cleanups(runtime, shared, &session).await {
-            report_start_failure("recovery_marker", &error, Some(stt_provider.as_ref()));
+            report_start_failure("recovery_marker", None, &error, Some(stt_provider.as_ref()));
             return Err(error);
         }
         let capture_guard = match begin_capture(
@@ -5008,7 +5094,7 @@ async fn start(
         ) {
             Ok(capture) => CaptureGuard::new(meeting_router, capture),
             Err(error) => {
-                report_start_failure("capture_start", &error, Some(stt_provider.as_ref()));
+                report_start_failure("capture_start", None, &error, Some(stt_provider.as_ref()));
                 return Err(error);
             }
         };
@@ -5024,7 +5110,7 @@ async fn start(
         {
             Ok(prepared) => prepared,
             Err(error) => {
-                report_start_failure("recovery_marker", &error, Some(stt_provider.as_ref()));
+                report_start_failure("recovery_marker", None, &error, Some(stt_provider.as_ref()));
                 return Err(error);
             }
         };
@@ -5063,7 +5149,12 @@ async fn start(
             drop(capture_guard);
             cleanup_prepared_start(runtime, shared, &session, &transcript, previous_marker).await;
             let error = failure(MeetingError::AccountMismatch);
-            report_start_failure("capture_start", &error, Some(stt_provider.as_ref()));
+            report_start_failure(
+                "capture_start",
+                Some("account_changed"),
+                &error,
+                Some(stt_provider.as_ref()),
+            );
             return Err(error);
         }
         let group = match shared
@@ -5076,7 +5167,7 @@ async fn start(
                 drop(capture_guard);
                 cleanup_prepared_start(runtime, shared, &session, &transcript, previous_marker)
                     .await;
-                report_start_failure("capture_start", &error, Some(stt_provider.as_ref()));
+                report_start_failure("capture_start", None, &error, Some(stt_provider.as_ref()));
                 return Err(error);
             }
         };
@@ -5086,7 +5177,7 @@ async fn start(
                 drop(capture_guard);
                 cleanup_prepared_start(runtime, shared, &session, &transcript, previous_marker)
                     .await;
-                report_start_failure("recovery_marker", &error, Some(stt_provider.as_ref()));
+                report_start_failure("recovery_marker", None, &error, Some(stt_provider.as_ref()));
                 return Err(error);
             }
         };
@@ -5095,7 +5186,12 @@ async fn start(
             drop(capture_guard);
             cleanup_prepared_start(runtime, shared, &session, &transcript, previous_marker).await;
             let error = failure(MeetingError::AccountMismatch);
-            report_start_failure("capture_start", &error, Some(stt_provider.as_ref()));
+            report_start_failure(
+                "capture_start",
+                Some("account_changed"),
+                &error,
+                Some(stt_provider.as_ref()),
+            );
             return Err(error);
         }
         let capture_identity = capture_guard.disarm();
@@ -5145,7 +5241,12 @@ async fn start(
         {
             Ok(response) => response,
             Err(error) => {
-                report_start_failure("capture_start", &error, Some(stt_provider.as_ref()));
+                report_start_failure(
+                    "capture_start",
+                    Some("recorder_unreachable"),
+                    &error,
+                    Some(stt_provider.as_ref()),
+                );
                 return Err(error);
             }
         };
@@ -5164,54 +5265,26 @@ async fn start(
                         )
                         .await;
                 });
-                report_start_failure("capture_start", &error, Some(stt_provider.as_ref()));
+                report_start_failure(
+                    "capture_start",
+                    Some("recorder_timeout"),
+                    &error,
+                    Some(stt_provider.as_ref()),
+                );
                 return Err(error);
             }
         };
         match result {
             Ok(()) => {
-                let background_state = shared.clone();
-                let background_runtime = runtime.clone();
-                let capture = transcript.clone();
-                tokio::spawn(async move {
-                    loop {
-                        tokio::time::sleep(Duration::from_secs(5)).await;
-                        {
-                            let state = background_state
-                                .lock()
-                                .unwrap_or_else(|poison| poison.into_inner());
-                            if !state.lifecycle.is_active_transcript(&capture) {
-                                break;
-                            }
-                        }
-                        let result = match repair_current_once(
-                            &background_runtime,
-                            &background_state,
-                            RepairPass::DuringCapture,
-                        )
-                        .await
-                        {
-                            Ok(()) => release_chunks(&background_state, false).await,
-                            error => error,
-                        };
-                        if let Err(error) = result
-                            && !matches!(error, ServiceError::Cancelled)
-                        {
-                            let mut state = background_state
-                                .lock()
-                                .unwrap_or_else(|poison| poison.into_inner());
-                            if let Some(active) = state.lifecycle.active_mut()
-                                && active.transcript == capture
-                            {
-                                active.error = Some(error);
-                                state.revision += 1;
-                            }
-                        }
-                    }
-                });
+                tokio::spawn(repair_while_capturing(
+                    runtime.clone(),
+                    shared.clone(),
+                    transcript.clone(),
+                    Duration::from_secs(5),
+                ));
                 // Process inherited chunks on an independent, cancellable task that never holds the
                 // current attempt's repair lock or the capture worker. Stop cancels it immediately and
-                // leaves any remaining inherited chunks in the marker for startup recovery.
+                // leaves any remaining or failed inherited chunks in the marker for startup recovery.
                 if !repair_context.inherited.is_empty() && repair_context.resolver.is_some() {
                     let inherited_runtime = runtime.clone();
                     let inherited_state = shared.clone();
@@ -5230,36 +5303,24 @@ async fn start(
                         allow_legacy_pre_start: false,
                     };
                     tokio::spawn(async move {
-                        loop {
-                            {
-                                let state = inherited_state
-                                    .lock()
-                                    .unwrap_or_else(|poison| poison.into_inner());
-                                if !state.lifecycle.is_capturing_transcript(&inherited_capture) {
-                                    break;
-                                }
-                            }
-                            if repair_context
+                        let capturing = inherited_state
+                            .lock()
+                            .unwrap_or_else(|poison| poison.into_inner())
+                            .lifecycle
+                            .is_capturing_transcript(&inherited_capture);
+                        if capturing
+                            && !repair_context
                                 .inherited_recovery
                                 .cancellation
                                 .is_cancelled()
-                            {
-                                break;
-                            }
-                            if !repair_inherited_once(
+                        {
+                            repair_inherited_once(
                                 &inherited_runtime,
                                 &inherited_session,
                                 &repair_context,
                                 &inherited_primary,
                             )
-                            .await
-                            {
-                                break;
-                            }
-                            tokio::select! {
-                                _ = repair_context.inherited_recovery.cancellation.cancelled() => break,
-                                _ = tokio::time::sleep(Duration::from_secs(5)) => {}
-                            }
+                            .await;
                         }
                     });
                 }
@@ -5295,19 +5356,39 @@ async fn start(
                     .account()
                     .filter(|id| !id.is_empty())
                     .unwrap_or_else(|| LOCAL_ACCOUNT.to_string());
-                let error = if current_account != account_id {
-                    failure(MeetingError::AccountMismatch)
+                let (reason, error) = if current_account != account_id {
+                    ("account_changed", failure(MeetingError::AccountMismatch))
                 } else {
-                    failure("Capture ended before starting.")
+                    ("capture_ended", failure("Capture ended before starting."))
                 };
-                report_start_failure("capture_rejected", &error, Some(stt_provider.as_ref()));
+                report_start_failure(
+                    "capture_rejected",
+                    Some(reason),
+                    &error,
+                    Some(stt_provider.as_ref()),
+                );
                 Err(error)
             }
             Err(error) => {
+                let reason = match error {
+                    anlg_listener_core::StartSessionError::SessionAlreadyRunning => {
+                        "already_recording"
+                    }
+                    anlg_listener_core::StartSessionError::FailedToResolveSessionsDir => "storage",
+                    anlg_listener_core::StartSessionError::FailedToStartSession => {
+                        "recorder_start_failed"
+                    }
+                    anlg_listener_core::StartSessionError::CaptureEnded => "capture_ended",
+                };
                 let error = failure(format!(
                     "Capture failed: {error:?}; recovery marker retained."
                 ));
-                report_start_failure("capture_rejected", &error, Some(stt_provider.as_ref()));
+                report_start_failure(
+                    "capture_rejected",
+                    Some(reason),
+                    &error,
+                    Some(stt_provider.as_ref()),
+                );
                 Err(error)
             }
         }
@@ -5834,12 +5915,17 @@ fn emit_capture_finish_events(
             } else {
                 "live"
             };
+            let [failure_stage, error_code, retryable, attempt] =
+                crate::telemetry::failure_properties_text(message, stage);
             crate::telemetry::track(
                 "transcription_failed",
                 &[
                     ("mode", json!(mode)),
-                    ("failure_stage", json!(stage)),
                     ("provider", json!(provider)),
+                    failure_stage,
+                    error_code,
+                    retryable,
+                    attempt,
                 ],
             );
             crate::telemetry::capture_operational_error(
@@ -6322,33 +6408,70 @@ async fn repair_current_once(
     Ok(())
 }
 
+/// Repairs and releases recovery chunks every `interval` while `capture` records. A failed pass
+/// ends it: rerunning the same chunk fails the same way for the rest of the recording, so the error
+/// stays on the capture and the finalizing pass at stop transcribes what remains once.
+async fn repair_while_capturing(
+    runtime: RuntimeHandle,
+    shared: Arc<Mutex<State>>,
+    capture: Arc<str>,
+    interval: Duration,
+) {
+    loop {
+        tokio::time::sleep(interval).await;
+        if !shared
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .lifecycle
+            .is_active_transcript(&capture)
+        {
+            return;
+        }
+        let result = match repair_current_once(&runtime, &shared, RepairPass::DuringCapture).await {
+            Ok(()) => release_chunks(&shared, false).await,
+            error => error,
+        };
+        match result {
+            Ok(()) | Err(ServiceError::Cancelled) => {}
+            Err(error) => {
+                let mut state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
+                if let Some(active) = state.lifecycle.active_mut()
+                    && active.transcript == capture
+                {
+                    active.error = Some(error);
+                    state.revision += 1;
+                }
+                return;
+            }
+        }
+    }
+}
+
 /// Best-effort, cancellable background repair for inherited targets while a retry is recording.
-/// Returns `true` when unresolved inherited chunks failed and should be retried later; returns
-/// `false` once cancelled or once no inherited chunks remain.
+/// Chunks it cannot transcribe stay in the marker for startup recovery.
 async fn repair_inherited_once(
     runtime: &RuntimeHandle,
     session: &SessionId,
     repair: &RepairContext,
     primary: &CaptureTarget,
-) -> bool {
+) {
     let Some(resolver) = repair.resolver.clone() else {
-        return false;
+        return;
     };
     let cancellation = repair.inherited_recovery.cancellation.clone();
     let store = TranscriptStore(runtime.clone());
     let mut prepared = HashSet::new();
     let mut failed_targets = HashSet::new();
     let mut cursor: Option<(u64, u64)> = None;
-    let mut any_failed = false;
     loop {
         if cancellation.is_cancelled() {
-            return false;
+            return;
         }
         let chunks = tokio::select! {
-            _ = cancellation.cancelled() => return false,
+            _ = cancellation.cancelled() => return,
             result = Recovery::chunks_after(repair.directory.clone(), cursor) => match result {
                 Ok(chunks) => chunks,
-                Err(_) => return true,
+                Err(_) => return,
             },
         };
         if chunks.is_empty() {
@@ -6356,7 +6479,7 @@ async fn repair_inherited_once(
         }
         for chunk in chunks {
             if cancellation.is_cancelled() {
-                return false;
+                return;
             }
             cursor = Some((chunk.capture_started_at, chunk.start_ms));
             if chunk.capture_started_at < repair.earliest {
@@ -6369,17 +6492,15 @@ async fn repair_inherited_once(
                 continue;
             }
             if failed_targets.contains(&target.transcript) {
-                any_failed = true;
                 continue;
             }
             if !prepared.contains(&target.transcript) {
                 let ready = tokio::select! {
-                    _ = cancellation.cancelled() => return false,
+                    _ = cancellation.cancelled() => return,
                     result = ensure_transcript_ready(runtime, &store, session, target) => result,
                 };
                 if ready.is_err() {
                     failed_targets.insert(target.transcript.clone());
-                    any_failed = true;
                     continue;
                 }
                 prepared.insert(target.transcript.clone());
@@ -6398,15 +6519,13 @@ async fn repair_inherited_once(
                 .await
             {
                 Ok(()) => {}
-                Err(ServiceError::Cancelled) => return false,
+                Err(ServiceError::Cancelled) => return,
                 Err(_) => {
                     failed_targets.insert(target.transcript.clone());
-                    any_failed = true;
                 }
             }
         }
     }
-    any_failed
 }
 
 /// Shipping's `createCaptureAudioRecovery`: a complete capture releases each recovery chunk once
