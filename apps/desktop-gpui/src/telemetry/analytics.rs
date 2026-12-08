@@ -335,9 +335,18 @@ impl AnalyticsCore {
             .unwrap_or_else(|poison| poison.into_inner())
             .session_id(SystemTime::now());
         let (distinct_id, account) = self.sender();
-        // Absent until the account's plan loads, or until startup finds no saved sign-in.
+        // Absent until the account's plan loads, or until startup finds no saved sign-in. A trial
+        // that has since ended is left out until the account refreshes, as billing no longer
+        // counts it.
+        let now = crate::product::account::now();
         let plan = match &account {
-            Some(account) => account.profile.as_ref().map(|profile| profile.plan.clone()),
+            Some(account) => account
+                .profile
+                .as_ref()
+                .filter(|profile| {
+                    profile.plan != "trial" || profile.trial_end.is_none_or(|end| end > now)
+                })
+                .map(|profile| profile.plan.clone()),
             None => self
                 .identity_restored
                 .load(Ordering::Acquire)
@@ -1149,6 +1158,11 @@ mod tests {
         open();
         assert!(core.track("upgrade_clicked".into(), &[("target_plan", json!("pro"))]));
         assert!(core.flush(Duration::from_secs(5)));
+        let now = crate::product::account::now();
+        assert!(core.identify("user-1", false, "trial", Some(now + 86_400), None));
+        open();
+        assert!(core.identify("user-1", false, "trial", Some(now - 1), None));
+        open();
 
         let events: Vec<Value> = rt
             .block_on(server.received_requests())
@@ -1164,7 +1178,7 @@ mod tests {
                 .collect()
         };
         let opened = properties("app_opened");
-        assert_eq!(opened.len(), 4);
+        assert_eq!(opened.len(), 6);
         let first = &opened[0];
         assert_eq!(first["build_channel"], "nightly");
         assert_eq!(first["os_version"], anlg_host::os_version());
@@ -1184,6 +1198,11 @@ mod tests {
             "no plan before the account loads"
         );
         assert_eq!(opened[3]["plan"], "free");
+        assert_eq!(opened[4]["plan"], "trial");
+        assert!(
+            opened[5].get("plan").is_none(),
+            "an ended trial isn't reported as a trial"
+        );
         let upgrade = &properties("upgrade_clicked")[0];
         assert_eq!(upgrade["plan"], "free", "the current plan");
         assert_eq!(upgrade["target_plan"], "pro", "the plan being bought");

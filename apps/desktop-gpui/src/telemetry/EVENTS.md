@@ -24,7 +24,7 @@ Events go to PostHog only while "Share usage data" is on. Nothing here carries t
 | `cpu_class` | `apple_m1`, `apple_m2`, ... by Apple silicon generation (Pro, Max and Ultra count as their generation), `apple_other`, `intel`, `amd`, `arm_other`, `other`; never the CPU's name |
 | `ram_gb_bucket` | Installed memory rounded to the nearest common size: `8_or_less`, `16` (16 and 18 GB), `24`, `32` (32 and 36 GB), `48_64`, `96_plus`, `unknown` |
 | `locale` | System locale as language and region (`en-US`, `ko-KR`; `pt` when it has no region), `unknown` when unset |
-| `plan` | Account plan (`free`, `lite`, `trial`, `pro`, `enterprise`) or `signed_out`; absent until the account has loaded |
+| `plan` | Account plan (`free`, `lite`, `trial`, `pro`, `enterprise`) or `signed_out`; absent until the account has loaded, and after a trial ends until the account refreshes |
 | `$session_id` | PostHog session; rotates after 30 minutes idle or 24 hours |
 
 ## Person properties
