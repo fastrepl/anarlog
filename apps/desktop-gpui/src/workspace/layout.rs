@@ -319,7 +319,9 @@ impl Render for WorkspaceView {
                 .flex_shrink_0()
                 .flex()
                 .flex_col()
-                .child(self.navigation(&route, window, cx))
+                .when(self.sidebar.expanded, |sidebar| {
+                    sidebar.child(self.navigation(&route, window, cx))
+                })
         };
         let surface = div()
             .flex_1()
