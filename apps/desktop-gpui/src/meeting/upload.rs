@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use anlg_listener2_core::{BatchEvent, BatchParams, BatchRuntime, run_batch};
+use anlg_listener2_core::{BatchEvent, BatchFailureKind, BatchParams, BatchRuntime, run_batch};
 use anlg_transcript::{
     BatchRefinementOutcome, BatchRefinementRequest, BatchRefinementSource,
     BatchTranscriptPromotion, StoredLiveTranscriptDelta, StoredSpeakerHint, StoredTranscriptWord,
@@ -28,7 +28,7 @@ use owhisper_interface::batch::Response;
 use serde_json::{Value, json};
 
 use super::config::{self, ProviderServices, normalize_keywords};
-use super::model::{Retention, failure};
+use super::model::{Retention, TranscriptionError, failure};
 use super::playback::Command;
 use super::retention::{Activities, session_directory};
 use super::{MeetingServices, store::statement};
@@ -92,7 +92,7 @@ pub type Transcriber = Arc<
             Progress,
             Warn,
             CancellationToken,
-        ) -> BoxFuture<'static, Result<Transcription>>
+        ) -> BoxFuture<'static, std::result::Result<Transcription, TranscriptionError>>
         + Send
         + Sync,
 >;
@@ -145,7 +145,7 @@ pub fn provider_transcriber(services: ProviderServices) -> Transcriber {
               progress: Progress,
               warn: Warn,
               cancellation: CancellationToken|
-              -> BoxFuture<'static, Result<Transcription>> {
+              -> BoxFuture<'static, std::result::Result<Transcription, TranscriptionError>> {
             let services = services.clone();
             Box::pin(async move {
                 let request = crate::dictation::transcribe::Request {
@@ -184,8 +184,8 @@ pub fn provider_transcriber(services: ProviderServices) -> Transcriber {
                     progress,
                 });
                 let output = tokio::select! {
-                    _ = cancellation.cancelled() => return Err(ServiceError::Cancelled),
-                    result = run_batch(batch, params) => result.map_err(failure)?,
+                    _ = cancellation.cancelled() => return Err(ServiceError::Cancelled.into()),
+                    result = run_batch(batch, params) => result?,
                 };
                 Ok(Transcription {
                     response: output.response,
@@ -612,7 +612,7 @@ pub async fn transcribe(
     let output =
         match transcriber(session.clone(), audio, progress, warn, cancellation.clone()).await {
             Ok(output) => output,
-            Err(error) => {
+            Err(TranscriptionError { error, kind }) => {
                 if !matches!(error, ServiceError::Cancelled) {
                     crate::telemetry::track(
                         "transcription_failed",
@@ -622,12 +622,12 @@ pub async fn transcribe(
                             ("error_code", json!("unknown")),
                         ],
                     );
-                    crate::telemetry::capture_operational_error(
+                    crate::telemetry::capture_operational_error_with_code(
                         "transcription",
                         Some("provider"),
                         &error.to_string(),
                         None,
-                        None,
+                        kind.map(BatchFailureKind::as_str),
                     );
                 }
                 return Err(error);
@@ -1929,7 +1929,7 @@ mod tests {
                   progress: Progress,
                   _: Warn,
                   _: CancellationToken|
-                  -> BoxFuture<'static, Result<Transcription>> {
+                  -> BoxFuture<'static, std::result::Result<Transcription, TranscriptionError>> {
                 let response = Response {
                     metadata: json!({}),
                     results: Results {
@@ -2019,7 +2019,7 @@ mod tests {
              _: Progress,
              _: Warn,
              _: CancellationToken|
-             -> BoxFuture<'static, Result<Transcription>> {
+             -> BoxFuture<'static, std::result::Result<Transcription, TranscriptionError>> {
                 Box::pin(async {
                     Ok(Transcription {
                         response: Response {

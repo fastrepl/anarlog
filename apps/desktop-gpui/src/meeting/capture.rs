@@ -12,6 +12,7 @@ use anlg_listener_core::{
     SessionLifecycleEvent, SessionProgressEvent, TranscriptionMode,
     actors::{RootActor, RootArgs, RootMsg, SessionParams, recorder::DELETE_ON_STOP},
 };
+use anlg_listener2_core::BatchFailureKind;
 use anlg_storage::StorageRuntime;
 use anlg_transcription_core::meeting::{MeetingAudioRouter, MeetingError, MeetingRuntime};
 use desktop_runtime::{Result, RuntimeHandle, ServiceError, SessionId};
@@ -20,7 +21,7 @@ use ractor::{Actor, ActorRef};
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 
-use super::model::{Retention, failure};
+use super::model::{Retention, TranscriptionError, failure};
 use super::persistence::{PersistenceGroup, PersistenceLease, PersistenceRetirer};
 use super::recovery::{
     CaptureTarget, Recovery, RecoveryResolver, chunk_interval, delete_transcribed,
@@ -3529,6 +3530,167 @@ mod callback_tests {
     }
 
     #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn a_failed_finalizing_repair_sends_one_report_tagged_with_its_kind() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let _lock = CAPTURE_TEST_LOCK.lock().await;
+        let _consent = crate::telemetry::consent_test_guard();
+        let reports = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = reports.clone();
+        let _sentry = ::sentry::init((
+            "https://public@example.ingest.sentry.io/123456",
+            ::sentry::ClientOptions {
+                before_send: Some(Arc::new(move |event| {
+                    sink.lock().unwrap().push(event);
+                    None
+                })),
+                ..Default::default()
+            },
+        ));
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: dir.path().join("finalizing-failure.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let server_url = format!("http://{}", listener.local_addr().unwrap());
+        let server_task = tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut request = Vec::new();
+                let mut buffer = [0; 4096];
+                loop {
+                    let count = stream.read(&mut buffer).await.unwrap();
+                    request.extend_from_slice(&buffer[..count]);
+                    let text = String::from_utf8_lossy(&request).to_ascii_lowercase();
+                    let complete = text.find("\r\n\r\n").is_some_and(|end| {
+                        let length = text[..end]
+                            .lines()
+                            .find_map(|line| line.strip_prefix("content-length:"))
+                            .map_or(0, |value| value.trim().parse::<usize>().unwrap());
+                        request.len() >= end + 4 + length
+                    });
+                    if count == 0 || complete {
+                        break;
+                    }
+                }
+                stream
+                    .write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    .await
+                    .unwrap();
+            }
+        });
+
+        let storage: Arc<dyn StorageRuntime> = Arc::new(DirStorage(dir.path().to_path_buf()));
+        let (_meeting_runtime, meeting_router) = test_meeting();
+        let activities = Activities::default();
+        let session = SessionId(format!("s-fin-fail-{}", uuid::Uuid::new_v4()).into());
+        let session_dir = session_directory(&storage.vault_base().unwrap(), &session).unwrap();
+        let chunks = session_dir.join("audio-recovery");
+        std::fs::create_dir_all(&chunks).unwrap();
+        let state = prepare_listening_state(
+            &runtime,
+            &session,
+            session_dir,
+            "cap-fin-fail",
+            &activities,
+            false,
+            0,
+        )
+        .await;
+        let resolver: RecoveryResolver = Arc::new(move |session, path| {
+            let base_url = server_url.clone();
+            Box::pin(async move {
+                Ok(anlg_listener2_core::BatchParams {
+                    session_id: session.0.to_string(),
+                    provider: anlg_listener2_core::BatchProvider::Deepgram,
+                    file_path: path.to_string_lossy().into_owned(),
+                    model: Some("nova-3".into()),
+                    base_url,
+                    api_key: "fixture-key".into(),
+                    languages: Vec::new(),
+                    keywords: Vec::new(),
+                    num_speakers: None,
+                    min_speakers: None,
+                    max_speakers: None,
+                    known_speakers: Vec::new(),
+                })
+            })
+        });
+        let started = {
+            let mut guard = state.lock().unwrap();
+            let active = guard.lifecycle.active_mut().unwrap();
+            active.repair.resolver = Some(resolver);
+            active.repair.started
+        };
+        let mut writer = hound::WavWriter::create(
+            chunks.join(format!("{started}-0-1000-0.mp3")),
+            hound::WavSpec {
+                channels: 1,
+                sample_rate: 16_000,
+                bits_per_sample: 16,
+                sample_format: hound::SampleFormat::Int,
+            },
+        )
+        .unwrap();
+        for _ in 0..3_200 {
+            writer.write_sample(0_i16).unwrap();
+        }
+        writer.finalize().unwrap();
+
+        crate::telemetry::set_crash_reporting_enabled(true);
+        for event in [
+            SessionLifecycleEvent::Finalizing {
+                session_id: session.0.to_string(),
+            },
+            SessionLifecycleEvent::Active {
+                session_id: session.0.to_string(),
+                requested_transcription_mode: TranscriptionMode::Live,
+                current_transcription_mode: TranscriptionMode::Batch,
+                error: Some(DegradedError::ConnectionTimeout),
+            },
+        ] {
+            handle_lifecycle(
+                &runtime,
+                &state,
+                &meeting_router,
+                &storage,
+                event,
+                Some("cap-fin-fail".into()),
+            )
+            .await
+            .unwrap();
+        }
+        let finished = handle_lifecycle(
+            &runtime,
+            &state,
+            &meeting_router,
+            &storage,
+            SessionLifecycleEvent::Inactive {
+                session_id: session.0.to_string(),
+                audio_path: None,
+                error: None,
+            },
+            Some("cap-fin-fail".into()),
+        )
+        .await;
+        crate::telemetry::set_crash_reporting_enabled(false);
+        server_task.abort();
+        runtime.shutdown().await.unwrap();
+
+        assert!(finished.is_err());
+        let reports = std::mem::take(&mut *reports.lock().unwrap());
+        assert_eq!(reports.len(), 1);
+        assert_eq!(reports[0].message.as_deref(), Some("transcription"));
+        assert_eq!(
+            reports[0].tags.get("error.code").map(String::as_str),
+            Some("provider_unavailable")
+        );
+    }
+
+    #[tokio::test]
     async fn zero_chunk_stop_after_capture_outage_preserves_failure_and_recovery_marker() {
         let _lock = CAPTURE_TEST_LOCK.lock().await;
         let dir = tempfile::tempdir().unwrap();
@@ -5188,7 +5350,7 @@ async fn start(
                         .await
                         {
                             Ok(()) => release_chunks(&background_state, false).await,
-                            error => error,
+                            Err(failed) => Err(failed.error),
                         };
                         if let Err(error) = result
                             && !matches!(error, ServiceError::Cancelled)
@@ -5800,7 +5962,7 @@ fn emit_capture_finish_events(
     provider: &str,
     batch: bool,
     live_active: bool,
-    error: Option<(&'static str, &str)>,
+    error: Option<(&'static str, &str, Option<BatchFailureKind>)>,
 ) {
     crate::telemetry::track(
         "session_completed",
@@ -5821,7 +5983,7 @@ fn emit_capture_finish_events(
                 crate::telemetry::track("transcription_completed", &[("mode", json!("live"))]);
             }
         }
-        Some((stage, message)) => {
+        Some((stage, message, kind)) => {
             let mode = if stage == "batch_repair" {
                 "post_capture"
             } else if batch {
@@ -5837,12 +5999,12 @@ fn emit_capture_finish_events(
                     ("provider", json!(provider)),
                 ],
             );
-            crate::telemetry::capture_operational_error(
+            crate::telemetry::capture_operational_error_with_code(
                 "transcription",
                 Some(stage),
                 message,
                 Some(provider),
-                None,
+                kind.map(BatchFailureKind::as_str),
             );
         }
     }
@@ -5960,11 +6122,13 @@ async fn finish_inner(
             snapshot.provider.as_ref(),
             snapshot.batch,
             snapshot.live_active,
-            Some(("persist", &error)),
+            Some(("persist", &error, None)),
         );
         return Err(failure(error));
     }
-    if let Err(error) = repair_current_once(runtime, shared, RepairPass::Finalizing).await {
+    if let Err(TranscriptionError { error, kind }) =
+        repair_current_once(runtime, shared, RepairPass::Finalizing).await
+    {
         if !matches!(error, ServiceError::Cancelled) {
             let stage = if snapshot.batch {
                 "provider"
@@ -5977,7 +6141,7 @@ async fn finish_inner(
                 snapshot.provider.as_ref(),
                 snapshot.batch,
                 snapshot.live_active,
-                Some((stage, &error.to_string())),
+                Some((stage, &error.to_string(), kind)),
             );
         }
         return Err(error);
@@ -6001,7 +6165,7 @@ async fn finish_inner(
             snapshot.provider.as_ref(),
             snapshot.batch,
             snapshot.live_active,
-            Some(("persist", error)),
+            Some(("persist", error, None)),
         );
         return Err(failure(error));
     }
@@ -6049,7 +6213,7 @@ async fn finish_inner(
                 snapshot.provider.as_ref(),
                 snapshot.batch,
                 snapshot.live_active,
-                Some(("persist", error)),
+                Some(("persist", error, None)),
             );
             return Err(failure(error));
         }
@@ -6182,7 +6346,7 @@ async fn repair_current_once(
     runtime: &RuntimeHandle,
     shared: &Arc<Mutex<State>>,
     pass: RepairPass,
-) -> Result<()> {
+) -> std::result::Result<(), TranscriptionError> {
     let (capture_id, repair, session, transcript, persistence) = {
         let mut state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
         let stalled = state.lifecycle.is_stalled();
@@ -6199,7 +6363,8 @@ async fn repair_current_once(
         if needs_repair && active.repair.resolver.is_none() {
             return Err(failure(
                 "Transcript is incomplete and this provider has no batch recovery adapter.",
-            ));
+            )
+            .into());
         }
         (
             active.capture.capture_id.clone(),
@@ -6235,7 +6400,8 @@ async fn repair_current_once(
         let Some(resolver) = resolver else {
             return Err(failure(
                 "Transcript is incomplete and this provider has no batch recovery adapter.",
-            ));
+            )
+            .into());
         };
         let store = TranscriptStore(runtime.clone());
         let primary = CaptureTarget {
@@ -6393,7 +6559,10 @@ async fn repair_inherited_once(
                 .await
             {
                 Ok(()) => {}
-                Err(ServiceError::Cancelled) => return false,
+                Err(TranscriptionError {
+                    error: ServiceError::Cancelled,
+                    ..
+                }) => return false,
                 Err(_) => {
                     failed_targets.insert(target.transcript.clone());
                     any_failed = true;

@@ -19,6 +19,7 @@ use desktop_gpui::{
     meeting::{
         floating::{FloatingBar, container_size, shows_expand},
         live::{CaptureMode, LiveMeeting, LiveState, SessionMode},
+        model,
         upload::{Progress, Transcriber, TranscriberGlobal, Transcription, Warn},
     },
     ui::theme::UiFonts,
@@ -2246,7 +2247,7 @@ fn transcript_files(
             Box::pin(async move {
                 progress(0.42);
                 cancellation.cancelled().await;
-                Err(ServiceError::Cancelled)
+                Err(ServiceError::Cancelled.into())
             })
         },
     );
@@ -2257,9 +2258,7 @@ fn transcript_files(
     let failing: Transcriber = Arc::new(
         |_: SessionId, _: PathBuf, _: Progress, _: Warn, _: CancellationToken| -> Pending {
             Box::pin(async {
-                Err(ServiceError::Failed(
-                    "Deepgram rejected the API key (401).".into(),
-                ))
+                Err(ServiceError::Failed("Deepgram rejected the API key (401).".into()).into())
             })
         },
     );
@@ -2309,7 +2308,8 @@ fn transcript_files(
     click(cx, window, 340., 23.);
 }
 
-type Pending = futures::future::BoxFuture<'static, desktop_runtime::Result<Transcription>>;
+type Pending =
+    futures::future::BoxFuture<'static, Result<Transcription, model::TranscriptionError>>;
 
 /// The empty transcript's Re-transcribe and the batching screen's Stop transcription.
 const RETRANSCRIBE: (f32, f32) = (495., 422.);

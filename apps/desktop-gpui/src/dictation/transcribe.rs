@@ -218,6 +218,7 @@ pub async fn transcribe(
     cancellation: CancellationToken,
 ) -> Result<String> {
     let target = target(services, request).await?;
+    let provider = target.provider.to_string();
     let params = BatchParams {
         session_id: owner.into(),
         provider: target.provider,
@@ -238,7 +239,17 @@ pub async fn transcribe(
     let output = tokio::select! {
         _ = cancellation.cancelled() => return Err(ServiceError::Cancelled),
         result = run_batch(Arc::new(Batch(cancellation.clone())), params) => {
-            result.map_err(|error| failed(error.to_string()))?
+            result.map_err(|error| {
+                let message = error.to_string();
+                crate::telemetry::capture_operational_error_with_code(
+                    "dictation",
+                    Some("provider"),
+                    &message,
+                    Some(&provider),
+                    Some(error.kind().as_str()),
+                );
+                failed(message)
+            })?
         }
     };
     Ok(text(&output.response))
