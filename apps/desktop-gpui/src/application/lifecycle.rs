@@ -346,6 +346,7 @@ pub(super) struct Lifecycle {
     recording_title: Option<(SessionId, Option<Arc<str>>)>,
     title_task: Option<Task<()>>,
     schedule_task: Option<Task<()>>,
+    update_task: Option<Task<()>>,
     update: UpdateMenu,
     checking: bool,
     installing: bool,
@@ -367,6 +368,7 @@ impl Lifecycle {
             recording_title: None,
             title_task: None,
             schedule_task: None,
+            update_task: None,
             update: UpdateMenu::default(),
             checking: false,
             installing: false,
@@ -404,6 +406,12 @@ impl ApplicationView {
         self.capture_phase().is_some_and(|(phase, ..)| {
             matches!(phase, Phase::Loading | Phase::Listening | Phase::Finalizing)
         })
+    }
+
+    /// The capture phase the Dock's recording badge follows.
+    pub fn dock_phase(&self) -> Phase {
+        self.capture_phase()
+            .map_or(Phase::Idle, |(phase, ..)| phase)
     }
 
     pub fn tray_model(&self) -> TrayModel {
@@ -809,8 +817,11 @@ impl ApplicationView {
     }
 
     /// Like shipping's updater, a build with a feed runs [`update_pass`] at startup and every
-    /// 30 minutes.
+    /// 30 minutes. Starts once, whether or not native services start.
     pub(super) fn watch_updates(&mut self, cx: &mut Context<Self>) {
+        if self.lifecycle.update_task.is_some() {
+            return;
+        }
         let updater = match updater(cx) {
             Ok(updater) => updater,
             Err(error) => {
@@ -818,14 +829,13 @@ impl ApplicationView {
                 return;
             }
         };
-        cx.spawn(async move |this, cx| {
+        self.lifecycle.update_task = Some(cx.spawn(async move |this, cx| {
             let mut install_at_open = true;
             while let Some(next) = update_pass(&this, &updater, install_at_open, cx).await {
                 install_at_open = next;
                 cx.background_executor().timer(UPDATE_CHECK_INTERVAL).await;
             }
-        })
-        .detach();
+        }));
     }
 
     /// Shipping's "Check for Updates" item (`tray_check_update.rs`) and its dialogs.
@@ -3359,6 +3369,16 @@ mod tests {
                 })
                 .unwrap();
             assert!(retry_focused, "keyboard users land on Retry");
+            // Automatic updates still apply, so a build that can't start can update itself.
+            wait_until(cx, |cx| {
+                cx.executor().advance_clock(Duration::from_millis(5));
+                cx.read(|cx| app.read(cx).notifications.automatic_updates().is_some())
+            });
+            retry_shown(main_window, cx);
+            assert!(
+                !cx.read(|cx| crate::application::toasts::is_showing("missing-stt", cx)),
+                "setup nudges don't bury the startup error"
+            );
             let _ = cx
                 .update(|cx| cx.update_window(main_window, |_, window, _| window.remove_window()));
             let _ = futures::executor::block_on(runtime.shutdown());
