@@ -195,7 +195,7 @@ fn configured_stt(provider: &str, model: &str) -> bool {
         }
         "soniqo" => model.starts_with("soniqo-"),
         "apple_speech" => model == "apple-speech",
-        "local_file" => model == "local-file",
+        "local_file" => model == "local-file" || model.starts_with("whisper-"),
         _ => true,
     }
 }

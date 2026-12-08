@@ -8,6 +8,7 @@ use std::{
 };
 
 mod bgm;
+pub mod demo;
 mod view;
 
 pub use view::{OnboardingPreview, OnboardingView, State};
