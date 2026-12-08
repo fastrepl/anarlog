@@ -82,12 +82,13 @@ async function launch(name) {
   return { ...analytics, ...privacy };
 }
 
-async function report() {
-  const options = Sentry.getClient()?.getOptions();
-  if (!options) return null;
-  return options.beforeSend({
+async function report(
+  event = {
     exception: { values: [{ type: "Error", value: "Synthetic failure" }] },
-  });
+  },
+) {
+  const options = Sentry.getClient()?.getOptions();
+  return options ? options.beforeSend(event) : null;
 }
 
 async function sentEvent(event) {
@@ -200,4 +201,69 @@ test("a stored or restored id that is not a UUID never reaches PostHog or Sentry
     JSON.stringify([fixture.analytics, event]),
     /example\.com/,
   );
+});
+
+test("error reports keep only Expo's bundle names as file names in every stack and debug image", async () => {
+  fixture.storage.set(PRIVACY_KEY, SHARING_ON);
+  await launch("file-names");
+  const devicePath =
+    "/private/var/mobile/Containers/Data/Application/0A1B/Documents/board-review.m4a";
+  const frames = () => [
+    { filename: "app:///main.jsbundle", function: "saveNote", lineno: 1 },
+    {
+      filename: "app:///index.android.bundle",
+      function: "loadNote",
+      lineno: 2,
+    },
+    { filename: "app:///board-review.pdf", lineno: 3 },
+    { filename: devicePath, abs_path: devicePath, lineno: 4 },
+  ];
+  const debugId = randomUUID();
+  const event = await report({
+    exception: {
+      values: [
+        {
+          type: "Error",
+          value: "Synthetic failure",
+          stacktrace: { frames: frames() },
+        },
+      ],
+    },
+    threads: { values: [{ id: 1, stacktrace: { frames: frames() } }] },
+    debug_meta: {
+      images: [
+        {
+          type: "sourcemap",
+          code_file: "app:///main.jsbundle",
+          debug_id: debugId,
+        },
+        {
+          type: "sourcemap",
+          code_file: "app:///board-review.pdf",
+          debug_id: randomUUID(),
+        },
+        { type: "sourcemap", code_file: devicePath, debug_id: randomUUID() },
+        {
+          type: "sourcemap",
+          code_file: "app:///index.android.bundle",
+          debug_id: devicePath,
+        },
+      ],
+    },
+  });
+
+  const filenames = ({ stacktrace }) =>
+    stacktrace.frames.map((frame) => frame.filename);
+  const bundles = [
+    "app:///main.jsbundle",
+    "app:///index.android.bundle",
+    "source",
+    "source",
+  ];
+  assert.deepEqual(filenames(event.exception.values[0]), bundles);
+  assert.deepEqual(filenames(event.threads.values[0]), bundles);
+  assert.deepEqual(event.debug_meta.images, [
+    { type: "sourcemap", code_file: "app:///main.jsbundle", debug_id: debugId },
+  ]);
+  assert.doesNotMatch(JSON.stringify(event), /board-review|Containers/);
 });
