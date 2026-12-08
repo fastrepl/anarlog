@@ -1253,7 +1253,6 @@ impl Render for PreferencesView {
         let colors = theme(window);
         let page = match self.section {
             "app" => self.general(window, cx),
-            "appearance" => self.appearance(window, cx),
             "notifications" => self.notifications(window, cx),
             "meetings" => div()
                 .flex()
