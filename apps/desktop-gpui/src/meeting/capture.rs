@@ -5246,9 +5246,9 @@ async fn start(
                 return Err(error);
             }
         };
-        let result = match response
-            .success_or_else(|| failure("Capture start timed out; its recovery marker is retained."))
-        {
+        let result = match response.success_or_else(|| {
+            failure("Capture start timed out; its recovery marker is retained.")
+        }) {
             Ok(result) => result,
             Err(error) => {
                 let root = root.clone();
