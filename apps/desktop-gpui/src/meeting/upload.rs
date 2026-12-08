@@ -1065,6 +1065,9 @@ pub async fn import_subtitle(
                 vec![json!(transcript), json!(now.timestamp_millis()), json!(words), json!(created_at), json!(created_at), json!(session), super::access::param()],
                 Some(1),
             )]).await.map_err(failure)?;
+            let mut transaction = services.db.pool().begin_with("BEGIN IMMEDIATE").await.map_err(failure)?;
+            mark_session_audio_archive_transcribed(&mut transaction, &session.0).await?;
+            transaction.commit().await.map_err(failure)?;
             Ok(count)
         })?
         .receive()
@@ -2381,6 +2384,30 @@ mod tests {
             (Some("Hello there."), Some(1000), Some(2500))
         );
         assert_eq!(words[1]["channel"], 2);
+    }
+
+    #[tokio::test]
+    async fn an_uploaded_transcript_lets_retention_expire_audio_recorded_without_one() {
+        let fixture = Fixture::new().await;
+        let audio = fixture.audio_directory().join("audio.wav");
+        std::fs::create_dir_all(fixture.audio_directory()).unwrap();
+        std::fs::copy(fixture.wav(), &audio).unwrap();
+        catalog_session_audio_file(&fixture.runtime, audio, fixture.session.clone())
+            .await
+            .unwrap();
+        mark_session_audio_untranscribed(&fixture.runtime, fixture.session.clone())
+            .await
+            .unwrap();
+        let path = fixture.directory.join("meeting.srt");
+        std::fs::write(&path, "1\n00:00:01,000 --> 00:00:02,000\nHello.\n").unwrap();
+        import_subtitle(&fixture.runtime, fixture.session.clone(), path)
+            .await
+            .unwrap();
+        let rows = fixture
+            .rows("SELECT json_extract(metadata_json, '$.transcript_status') AS status, json_extract(metadata_json, '$.untranscribed_audio') AS untranscribed FROM session_attachments WHERE session_id = ? AND source_type = 'session_audio'")
+            .await;
+        assert_eq!(rows[0]["status"], "complete");
+        assert!(rows[0]["untranscribed"].is_null());
     }
 
     #[tokio::test]
