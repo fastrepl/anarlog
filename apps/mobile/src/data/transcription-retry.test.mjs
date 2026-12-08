@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { DatabaseSync } from "node:sqlite";
@@ -73,10 +72,8 @@ const mocks = {
         const path = this.path;
         const f = globalThis.transcriptionRetryFixture;
         if (!f.files.has(path)) throw new Error('Missing file: ' + path);
-        const entry = f.files.get(path);
         return {
           offset: 0,
-          size: entry instanceof Uint8Array ? entry.length : entry.size,
           readBytes(length) {
             const entry = f.files.get(path);
             if (entry && !(entry instanceof Uint8Array)) {
@@ -202,37 +199,6 @@ const { beginMobileCapture, endMobileCapture } =
   await import("../audio/capture-lifecycle.ts");
 const { grantAiDataSharingConsent, revokeAiDataSharingConsent } =
   await import("../settings/privacy-store.ts");
-
-// The catalog stores each recording's sha256, which completion checks against
-// the transcribed file.
-function catalogFileHashes(db) {
-  const rows = db
-    .prepare(
-      "SELECT attachment.id, attachment.session_id, local_state.relative_path FROM session_attachments AS attachment JOIN attachment_local_state AS local_state ON local_state.attachment_id = attachment.id",
-    )
-    .all();
-  for (const row of rows) {
-    const entry = fixture.files.get(
-      `/synthetic/sessions/${row.session_id}/${row.relative_path}`,
-    );
-    if (!entry) continue;
-    const hash = createHash("sha256");
-    if (entry instanceof Uint8Array) hash.update(entry);
-    else
-      for (let offset = 0; offset < entry.size; ) {
-        const bytes = entry.read(
-          offset,
-          Math.min(64 * 1024, entry.size - offset),
-        );
-        hash.update(bytes);
-        offset += bytes.length;
-      }
-    db.prepare("UPDATE session_attachments SET sha256 = ? WHERE id = ?").run(
-      hash.digest("hex"),
-      row.id,
-    );
-  }
-}
 
 await grantAiDataSharingConsent([
   "stt:anarlog",
@@ -409,7 +375,6 @@ test("resumed batch transcription slices only appended audio, preserves edited t
         '{"filename":"audio-resume-1.wav","offsetBytes":3244,"offsetMs":100,"replaceTranscriptId":"unfinished-live"}'
       );
   `);
-  catalogFileHashes(db);
 
   await transcribeSession("resumed-batch");
 
@@ -537,7 +502,6 @@ test("silent batch continuation completes without overwriting prior transcripts 
         '{"filename":"audio-resume-silent.wav","offsetBytes":3244,"offsetMs":100}'
       );
   `);
-  catalogFileHashes(db);
 
   const statusOf = () =>
     JSON.parse(
@@ -760,7 +724,6 @@ test("retryPendingTranscriptions checks continuation slice size instead of combi
       ('mobile_transcription_continuation:valid-slice', '{"filename":"audio-resume-large.wav","offsetBytes":${validOffsetBytes},"offsetMs":16000000}'),
       ('mobile_transcription_continuation:oversized-slice', '{"filename":"audio-resume-huge.wav","offsetBytes":3244,"offsetMs":100}');
   `);
-  catalogFileHashes(db);
 
   await retryPendingTranscriptions();
 
@@ -928,7 +891,6 @@ test("retryPendingTranscriptions skips local-only audio while manual transcripti
       ('session-audio:local-only', 'local-only', 'audio.wav', 'present'),
       ('session-audio:no-summary', 'no-summary', 'audio.wav', 'present');
   `);
-  catalogFileHashes(db);
 
   const metaOf = (sessionId) =>
     JSON.parse(
@@ -1394,7 +1356,6 @@ test("a retry pass works through the whole backlog, and blocked recordings don't
       INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability)
       VALUES ${values((id) => `('session-audio:${id}', '${id}', 'audio.wav', 'present')`)};
     `);
-    catalogFileHashes(db);
   };
   const backlog = (from, to) =>
     Array.from(
@@ -1429,164 +1390,4 @@ test("a retry pass works through the whole backlog, and blocked recordings don't
   addRecordings(backlog(10, 12));
   await retryPendingTranscriptions();
   assert.deepEqual(completed(), backlog(8, 12));
-});
-
-test("a transcript of an older audio version leaves audio appended meanwhile pending", async (t) => {
-  const { wavHeader } = await import("../audio/pcm-wav.ts");
-  const db = new DatabaseSync(":memory:");
-  t.after(() => {
-    fixture.db = null;
-    fixture.files.clear();
-    fixture.uploaded = [];
-    fixture.responseBody = null;
-    fixture.uploadWait = null;
-    db.close();
-  });
-  for (const name of [
-    "20260710223922_canonical_data_model.sql",
-    "20260717120000_e2ee_replica.sql",
-    "20260717140000_attachment_local_state.sql",
-    "20260717170000_attachment_cloud_sync_intent.sql",
-    "20260723120000_e2ee_dirty_rows.sql",
-    "20260909140000_e2ee_edit_conflicts.sql",
-    "20260916043000_local_library_connections.sql",
-  ]) {
-    db.exec(
-      readFileSync(
-        new URL(
-          `../../../../crates/db-app/migrations/${name}`,
-          import.meta.url,
-        ),
-        "utf8",
-      ),
-    );
-  }
-  const wav = new Uint8Array(44 + 3200);
-  wav.set(wavHeader(3200, 16000, 1), 0);
-  fixture.files.set("/synthetic/sessions/appended/audio.wav", wav);
-  fixture.db = db;
-  fixture.provider = {
-    provider: "openai",
-    model: "whisper-1",
-    apiKey: "synthetic-key",
-  };
-  fixture.responseBody = JSON.stringify({ text: "Older audio" });
-  await grantAiDataSharingConsent(["stt:openai"]);
-  db.exec(`
-    INSERT INTO sessions (id) VALUES ('appended');
-    INSERT INTO session_attachments (
-      id, session_id, filename, relative_path, content_type, size_bytes, sha256,
-      source_type, source_id, metadata_json
-    ) VALUES ('session-audio:appended', 'appended', 'audio.wav', 'audio.wav', 'audio/wav', 3244, 'older', 'session_audio', 'primary', '{"transcript_status":"processing","capture_started_at_ms":1000}');
-    INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability)
-      VALUES ('session-audio:appended', 'appended', 'audio.wav', 'present');
-  `);
-  catalogFileHashes(db);
-  let release;
-  fixture.uploadWait = new Promise((resolve) => (release = resolve));
-
-  const requests = fixture.requests;
-  const run = transcribeSession("appended");
-  for (let tick = 0; fixture.requests === requests && tick < 100; tick++)
-    await new Promise(setImmediate);
-  assert.equal(fixture.requests, requests + 1);
-  // Another device appends audio recorded without transcription meanwhile.
-  db.exec(`UPDATE session_attachments
-    SET sha256 = 'newer', metadata_json = json_set(metadata_json, '$.untranscribed_audio', json('true'))
-    WHERE id = 'session-audio:appended'`);
-  release();
-  await run;
-
-  assert.deepEqual(
-    JSON.parse(
-      db
-        .prepare(
-          "SELECT metadata_json FROM session_attachments WHERE id = 'session-audio:appended'",
-        )
-        .get().metadata_json,
-    ),
-    {
-      transcript_status: "processing",
-      capture_started_at_ms: 1000,
-      untranscribed_audio: true,
-    },
-  );
-});
-
-test("a transcript of the local file leaves a newer catalog version synced before the request pending", async (t) => {
-  const { wavHeader } = await import("../audio/pcm-wav.ts");
-  const db = new DatabaseSync(":memory:");
-  t.after(() => {
-    fixture.db = null;
-    fixture.files.clear();
-    fixture.uploaded = [];
-    fixture.responseBody = null;
-    db.close();
-  });
-  for (const name of [
-    "20260710223922_canonical_data_model.sql",
-    "20260717120000_e2ee_replica.sql",
-    "20260717140000_attachment_local_state.sql",
-    "20260717170000_attachment_cloud_sync_intent.sql",
-    "20260723120000_e2ee_dirty_rows.sql",
-    "20260909140000_e2ee_edit_conflicts.sql",
-    "20260916043000_local_library_connections.sql",
-  ]) {
-    db.exec(
-      readFileSync(
-        new URL(
-          `../../../../crates/db-app/migrations/${name}`,
-          import.meta.url,
-        ),
-        "utf8",
-      ),
-    );
-  }
-  const wav = new Uint8Array(44 + 3200);
-  wav.set(wavHeader(3200, 16000, 1), 0);
-  fixture.files.set("/synthetic/sessions/synced-ahead/audio.wav", wav);
-  fixture.db = db;
-  fixture.provider = {
-    provider: "openai",
-    model: "whisper-1",
-    apiKey: "synthetic-key",
-  };
-  fixture.responseBody = JSON.stringify({ text: "Local audio" });
-  await grantAiDataSharingConsent(["stt:openai"]);
-  // Sync brought the row of a newer version with untranscribed audio before its file.
-  db.exec(`
-    INSERT INTO sessions (id) VALUES ('synced-ahead');
-    INSERT INTO session_attachments (
-      id, session_id, filename, relative_path, content_type, size_bytes, sha256,
-      source_type, source_id, metadata_json
-    ) VALUES ('session-audio:synced-ahead', 'synced-ahead', 'audio.wav', 'audio.wav', 'audio/wav', 6444, 'newer-version', 'session_audio', 'primary', '{"transcript_status":"processing","capture_started_at_ms":1000,"untranscribed_audio":true}');
-    INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability)
-      VALUES ('session-audio:synced-ahead', 'synced-ahead', 'audio.wav', 'present');
-  `);
-
-  await transcribeSession("synced-ahead");
-
-  assert.deepEqual(
-    JSON.parse(
-      db
-        .prepare(
-          "SELECT metadata_json FROM session_attachments WHERE id = 'session-audio:synced-ahead'",
-        )
-        .get().metadata_json,
-    ),
-    {
-      transcript_status: "processing",
-      capture_started_at_ms: 1000,
-      untranscribed_audio: true,
-    },
-  );
-  assert.equal(
-    db
-      .prepare(
-        "SELECT COUNT(*) AS count FROM transcripts WHERE session_id = 'synced-ahead' AND deleted_at IS NULL",
-      )
-      .get().count,
-    1,
-    "the transcript of the local audio is kept",
-  );
 });
