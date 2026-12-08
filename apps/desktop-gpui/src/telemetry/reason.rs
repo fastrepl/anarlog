@@ -127,6 +127,8 @@ const MARKERS: &[(&str, &[&str])] = &[
             "dns error",
             "connection refused",
             "connection reset",
+            "could not be established",
+            "transport failed",
             "network",
         ],
     ),
@@ -155,6 +157,8 @@ const MARKERS: &[(&str, &[&str])] = &[
         "bad_response",
         &[
             "malformed",
+            "could not be decoded",
+            "response is invalid",
             "invalid utf-8",
             "unexpected tool call",
             "reported a stream error",
@@ -165,6 +169,15 @@ const MARKERS: &[(&str, &[&str])] = &[
     ("already_recording", &["already active"]),
     ("account_changed", &["belongs to another account"]),
     ("stale", &["no longer current"]),
+    ("conflict", &["kept changing"]),
+    (
+        "sync_not_initialized",
+        &[
+            "witness is not initialized",
+            "initialized from an existing trusted device",
+            "initialization requires established encrypted state",
+        ],
+    ),
     ("session_unavailable", &["missing or locked"]),
     (
         "audio_unavailable",
@@ -201,10 +214,13 @@ const MARKERS: &[(&str, &[&str])] = &[
 ];
 
 fn http_status(text: &str) -> Option<u16> {
-    let rest = &text[text.find("http ")? + 5..];
-    let digits = rest.get(..3)?;
-    let status = digits.parse().ok()?;
-    (rest.len() == 3 || !rest.as_bytes()[3].is_ascii_digit()).then_some(status)
+    ["http ", "status "].into_iter().find_map(|prefix| {
+        text.match_indices(prefix).find_map(|(index, _)| {
+            let rest = &text[index + prefix.len()..];
+            let status = rest.get(..3)?.parse().ok()?;
+            (rest.len() == 3 || !rest.as_bytes()[3].is_ascii_digit()).then_some(status)
+        })
+    })
 }
 
 #[cfg(test)]
@@ -263,6 +279,30 @@ mod tests {
             ),
             ("No space left on device (os error 28)", "storage"),
             ("Permission denied (os error 13)", "permission_denied"),
+            (
+                "E2EE witness read was rejected with status 401 Unauthorized",
+                "provider_auth",
+            ),
+            (
+                "E2EE snapshot status check was rejected with status 503 Service Unavailable",
+                "provider_unavailable",
+            ),
+            (
+                "E2EE witness request failed: connection could not be established",
+                "network",
+            ),
+            (
+                "E2EE witness request failed: response could not be decoded",
+                "bad_response",
+            ),
+            (
+                "Cloud state kept changing; pending edits will retry",
+                "conflict",
+            ),
+            (
+                "E2EE freshness witness must be initialized from an existing trusted device",
+                "sync_not_initialized",
+            ),
             ("/Users/someone/meeting notes.txt is weird", "other"),
         ];
         for (message, code) in cases {
