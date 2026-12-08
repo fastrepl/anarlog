@@ -1391,3 +1391,82 @@ test("a retry pass works through the whole backlog, and blocked recordings don't
   await retryPendingTranscriptions();
   assert.deepEqual(completed(), backlog(8, 12));
 });
+
+test("a transcript of an older audio version leaves audio appended meanwhile pending", async (t) => {
+  const { wavHeader } = await import("../audio/pcm-wav.ts");
+  const db = new DatabaseSync(":memory:");
+  t.after(() => {
+    fixture.db = null;
+    fixture.files.clear();
+    fixture.uploaded = [];
+    fixture.responseBody = null;
+    fixture.uploadWait = null;
+    db.close();
+  });
+  for (const name of [
+    "20260710223922_canonical_data_model.sql",
+    "20260717120000_e2ee_replica.sql",
+    "20260717140000_attachment_local_state.sql",
+    "20260717170000_attachment_cloud_sync_intent.sql",
+    "20260723120000_e2ee_dirty_rows.sql",
+    "20260909140000_e2ee_edit_conflicts.sql",
+    "20260916043000_local_library_connections.sql",
+  ]) {
+    db.exec(
+      readFileSync(
+        new URL(
+          `../../../../crates/db-app/migrations/${name}`,
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    );
+  }
+  const wav = new Uint8Array(44 + 3200);
+  wav.set(wavHeader(3200, 16000, 1), 0);
+  fixture.files.set("/synthetic/sessions/appended/audio.wav", wav);
+  fixture.db = db;
+  fixture.provider = {
+    provider: "openai",
+    model: "whisper-1",
+    apiKey: "synthetic-key",
+  };
+  fixture.responseBody = JSON.stringify({ text: "Older audio" });
+  await grantAiDataSharingConsent(["stt:openai"]);
+  db.exec(`
+    INSERT INTO sessions (id) VALUES ('appended');
+    INSERT INTO session_attachments (
+      id, session_id, filename, relative_path, content_type, size_bytes, sha256,
+      source_type, source_id, metadata_json
+    ) VALUES ('session-audio:appended', 'appended', 'audio.wav', 'audio.wav', 'audio/wav', 3244, 'older', 'session_audio', 'primary', '{"transcript_status":"processing","capture_started_at_ms":1000}');
+    INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability)
+      VALUES ('session-audio:appended', 'appended', 'audio.wav', 'present');
+  `);
+  let release;
+  fixture.uploadWait = new Promise((resolve) => (release = resolve));
+
+  const requests = fixture.requests;
+  const run = transcribeSession("appended");
+  while (fixture.requests === requests) await new Promise(setImmediate);
+  // Another device appends audio recorded without transcription meanwhile.
+  db.exec(`UPDATE session_attachments
+    SET sha256 = 'newer', metadata_json = json_set(metadata_json, '$.untranscribed_audio', json('true'))
+    WHERE id = 'session-audio:appended'`);
+  release();
+  await run;
+
+  assert.deepEqual(
+    JSON.parse(
+      db
+        .prepare(
+          "SELECT metadata_json FROM session_attachments WHERE id = 'session-audio:appended'",
+        )
+        .get().metadata_json,
+    ),
+    {
+      transcript_status: "processing",
+      capture_started_at_ms: 1000,
+      untranscribed_audio: true,
+    },
+  );
+});

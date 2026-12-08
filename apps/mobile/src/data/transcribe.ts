@@ -162,6 +162,7 @@ const PENDING_AUDIO_SQL = `
 SELECT
   attachment.content_type,
   attachment.size_bytes,
+  attachment.sha256,
   COALESCE(json_extract(attachment.metadata_json, '$.capture_started_at_ms'),
     (SELECT MIN(started_at_ms) FROM transcripts WHERE audio_attachment_id = attachment.id),
     CAST((julianday(attachment.created_at) - 2440587.5) * 86400000 AS INTEGER)) AS capture_started_at_ms,
@@ -284,6 +285,8 @@ SET
   updated_at = ?
 WHERE id = ? AND session_id = ? AND source_type = 'session_audio'
   AND source_id = 'primary' AND deleted_at IS NULL
+  -- Another device may have appended untranscribed audio meanwhile.
+  AND sha256 = ?
 `;
 
 type BatchWord = {
@@ -737,6 +740,7 @@ async function runTranscription(
   const rows = await execute<{
     content_type: string;
     size_bytes: number;
+    sha256: string;
     local_relative_path: string;
     capture_started_at_ms: number | null;
     skip_auto_transcription?: number | boolean | null;
@@ -791,7 +795,12 @@ async function runTranscription(
         await executeTransaction([
           {
             sql: MARK_COMPLETE_SQL,
-            params: [now, `session-audio:${sessionId}`, sessionId] as unknown[],
+            params: [
+              now,
+              `session-audio:${sessionId}`,
+              sessionId,
+              audio.sha256,
+            ] as unknown[],
           },
           clearTranscriptionContinuationStatement(sessionId),
         ]).catch((error) => {
@@ -925,7 +934,12 @@ async function runTranscription(
       await executeTransaction([
         {
           sql: MARK_COMPLETE_SQL,
-          params: [now, `session-audio:${sessionId}`, sessionId] as unknown[],
+          params: [
+            now,
+            `session-audio:${sessionId}`,
+            sessionId,
+            audio.sha256,
+          ] as unknown[],
         },
         clearTranscriptionContinuationStatement(sessionId),
       ]).catch((error) => {
@@ -990,7 +1004,7 @@ async function runTranscription(
     },
     {
       sql: MARK_COMPLETE_SQL,
-      params: [now, attachmentId, sessionId] as unknown[],
+      params: [now, attachmentId, sessionId, audio.sha256] as unknown[],
     },
     clearTranscriptionContinuationStatement(sessionId),
     scheduleSummary

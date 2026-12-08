@@ -515,18 +515,20 @@ pub(crate) async fn mark_session_audio_transcription_complete(
         .await
 }
 
-/// Marks the whole archive transcribed, including audio recorded without transcription.
+/// Marks the whole archive transcribed, including audio recorded without transcription. Only
+/// the version that was transcribed counts: another device may have appended untranscribed
+/// audio while this ran.
 async fn mark_session_audio_archive_transcribed(
     transaction: &mut sqlx::SqliteConnection,
     session: &str,
+    audio_sha256: Option<&str>,
 ) -> Result<()> {
-    anlg_db_app::mark_session_audio_transcription_complete(transaction, session)
-        .await
-        .map_err(failure)?;
     sqlx::query(
-        "UPDATE session_attachments SET metadata_json = json_remove(metadata_json, '$.untranscribed_audio') WHERE id = 'session-audio:' || ? AND json_valid(metadata_json)",
+        "UPDATE session_attachments SET metadata_json = json_remove(json_set(CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END, '$.transcript_status', 'complete'), '$.untranscribed_audio'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = 'session-audio:' || ? AND session_id = ? AND source_type = 'session_audio' AND source_id = 'primary' AND deleted_at IS NULL AND sha256 = ?",
     )
     .bind(session)
+    .bind(session)
+    .bind(audio_sha256)
     .execute(transaction)
     .await
     .map(|_| ())
@@ -702,6 +704,19 @@ pub async fn transcribe(
     cancellation: CancellationToken,
 ) -> Result<()> {
     let started_at = chrono::Utc::now();
+    let session_for_sha = session.clone();
+    let audio_sha256 = runtime
+        .submit(move |services| async move {
+            sqlx::query_scalar::<_, String>(
+                "SELECT sha256 FROM session_attachments WHERE id = 'session-audio:' || ? AND deleted_at IS NULL",
+            )
+            .bind(session_for_sha.0.as_ref())
+            .fetch_optional(services.db.pool())
+            .await
+            .map_err(failure)
+        })?
+        .receive()
+        .await?;
     let output = transcriber(session.clone(), audio, progress, warn, cancellation.clone()).await?;
     if cancellation.is_cancelled() {
         return Err(ServiceError::Cancelled);
@@ -732,6 +747,7 @@ pub async fn transcribe(
                 output.model,
                 words,
                 hints,
+                audio_sha256,
             )
             .await
         })?
@@ -791,6 +807,7 @@ pub async fn transcribe(
 
 /// The transcription plugin's `save_batch_transcript` for a whole-session promotion; false
 /// when refinement refuses a truncated replacement.
+#[allow(clippy::too_many_arguments)]
 async fn save_whole_session(
     pool: &sqlx::SqlitePool,
     session: SessionId,
@@ -799,6 +816,7 @@ async fn save_whole_session(
     model: String,
     words: Vec<StoredTranscriptWord>,
     hints: Vec<StoredSpeakerHint>,
+    audio_sha256: Option<String>,
 ) -> Result<bool> {
     let session = session.0.to_string();
     let mut transaction = pool.begin_with("BEGIN IMMEDIATE").await.map_err(failure)?;
@@ -881,7 +899,8 @@ async fn save_whole_session(
             .await
             .map_err(failure)?;
     }
-    mark_session_audio_archive_transcribed(&mut transaction, &session).await?;
+    mark_session_audio_archive_transcribed(&mut transaction, &session, audio_sha256.as_deref())
+        .await?;
     transaction.commit().await.map_err(failure)?;
     Ok(true)
 }
@@ -2378,6 +2397,56 @@ mod tests {
             (Some("Hello there."), Some(1000), Some(2500))
         );
         assert_eq!(words[1]["channel"], 2);
+    }
+
+    #[tokio::test]
+    async fn transcribing_an_older_audio_version_leaves_newer_untranscribed_audio_processing() {
+        let fixture = Fixture::new().await;
+        let audio = fixture.audio_directory().join("audio.wav");
+        std::fs::create_dir_all(fixture.audio_directory()).unwrap();
+        std::fs::copy(fixture.wav(), &audio).unwrap();
+        catalog_session_audio_file(
+            &fixture.runtime,
+            audio.clone(),
+            fixture.session.clone(),
+            false,
+        )
+        .await
+        .unwrap();
+        let words = fake(&["Hello", "there."]);
+        let (runtime, session, appended) = (
+            fixture.runtime.clone(),
+            fixture.session.clone(),
+            audio.clone(),
+        );
+        let syncing: Transcriber = Arc::new(move |id, path, progress, warn, cancellation| {
+            let (runtime, session, appended) = (runtime.clone(), session.clone(), appended.clone());
+            let transcribed = words(id, path, progress, warn, cancellation);
+            Box::pin(async move {
+                // Another device appends audio recorded without transcription meanwhile.
+                std::fs::write(&appended, b"RIFF-appended-audio-only").unwrap();
+                catalog_session_audio_file(&runtime, appended, session, true).await?;
+                transcribed.await
+            })
+        });
+
+        transcribe(
+            &fixture.runtime,
+            fixture.session.clone(),
+            audio,
+            syncing,
+            quiet(),
+            Arc::new(|_| {}),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+
+        let rows = fixture
+            .rows("SELECT json_extract(metadata_json, '$.transcript_status') AS status, json_extract(metadata_json, '$.untranscribed_audio') AS untranscribed FROM session_attachments WHERE session_id = ? AND source_type = 'session_audio'")
+            .await;
+        assert_eq!(rows[0]["status"], "processing");
+        assert_eq!(rows[0]["untranscribed"], 1);
     }
 
     #[tokio::test]
