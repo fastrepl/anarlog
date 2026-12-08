@@ -34,8 +34,7 @@ impl NoteHomeRuleKind {
 #[derive(Debug, Default, Clone, Copy)]
 pub struct NewNoteOrigin<'a> {
     pub home: Option<&'a str>,
-    pub calendar_id: Option<&'a str>,
-    pub calendar_account: Option<&'a str>,
+    pub event_id: Option<&'a str>,
 }
 
 #[derive(Debug, Error)]
@@ -92,58 +91,24 @@ pub async fn list_note_homes(conn: &mut SqliteConnection) -> Result<Vec<NoteHome
     .collect())
 }
 
-/// An explicit home wins. Otherwise the calendar's rule, the calendar account's
-/// rule, then the default apply; a rule or default whose home is gone falls
-/// back to Personal.
+/// An explicit home must exist. Otherwise `new_note_homes` applies the rules
+/// and the default; a note for an unknown event gets the default.
 pub async fn resolve_note_home(
     conn: &mut SqliteConnection,
     origin: NewNoteOrigin<'_>,
 ) -> Result<String, NoteHomeError> {
-    let homes = list_note_homes(conn).await?;
     if let Some(home) = origin.home {
-        return homes
-            .into_iter()
-            .find(|known| known.workspace_id == home)
-            .map(|known| known.workspace_id)
-            .ok_or(NoteHomeError::UnknownHome);
+        return Ok(known_home(conn, home).await?.workspace_id);
     }
-    let mut candidates = Vec::new();
-    for (kind, value) in [
-        (NoteHomeRuleKind::Calendar, origin.calendar_id),
-        (NoteHomeRuleKind::CalendarAccount, origin.calendar_account),
-    ] {
-        let Some(value) = value.filter(|value| !value.is_empty()) else {
-            continue;
-        };
-        candidates.extend(
-            sqlx::query_scalar::<_, String>(
-                "SELECT home_workspace_id FROM note_home_rules
-                 WHERE match_kind = ? AND match_value = ?",
-            )
-            .bind(kind.as_str())
-            .bind(value)
-            .fetch_optional(&mut *conn)
-            .await?,
-        );
-    }
-    candidates.extend(
-        sqlx::query_scalar::<_, String>(
-            "SELECT json_extract(value_json, '$') FROM app_settings WHERE id = ?",
-        )
-        .bind(NOTE_HOME_DEFAULT_SETTING_ID)
-        .fetch_optional(&mut *conn)
-        .await?,
-    );
-    candidates
-        .into_iter()
-        .find(|candidate| homes.iter().any(|home| &home.workspace_id == candidate))
-        .or_else(|| {
-            homes
-                .into_iter()
-                .find(|home| home.kind == NoteHomeKind::Personal)
-                .map(|home| home.workspace_id)
-        })
-        .ok_or(NoteHomeError::UnknownHome)
+    sqlx::query_scalar::<_, Option<String>>(
+        "SELECT workspace_id FROM new_note_homes WHERE event_id IN (?, '')
+         ORDER BY event_id = '' LIMIT 1",
+    )
+    .bind(origin.event_id.unwrap_or_default())
+    .fetch_optional(&mut *conn)
+    .await?
+    .flatten()
+    .ok_or(NoteHomeError::UnknownHome)
 }
 
 /// Personal is stored as no default, so the choice survives the first sync
@@ -226,6 +191,14 @@ mod tests {
     async fn routing_to_personal_survives_the_first_sync() {
         let db = anlg_db_core::Db::connect_memory_plain().await.unwrap();
         crate::prepare_schema(&db).await.unwrap();
+        sqlx::query(
+            "INSERT INTO calendars (id, provider, connection_id) VALUES
+               ('work', 'google', 'connection-1'), ('standups', 'google', 'connection-1');
+             INSERT INTO events (id, calendar_id) VALUES ('review', 'work'), ('standup', 'standups')",
+        )
+        .execute(db.pool())
+        .await
+        .unwrap();
         let mut conn = db.pool().acquire().await.unwrap();
         let homes = list_note_homes(&mut conn).await.unwrap();
         let [personal, device] = [NoteHomeKind::Personal, NoteHomeKind::Device].map(|kind| {
@@ -236,21 +209,22 @@ mod tests {
                 .workspace_id
                 .clone()
         });
-        let work = NewNoteOrigin {
-            calendar_account: Some("google:work"),
+        let for_event = |event_id| NewNoteOrigin {
+            event_id: Some(event_id),
             ..Default::default()
         };
-        let standup = NewNoteOrigin {
-            calendar_id: Some("standup"),
-            ..work
-        };
 
-        assert_eq!(resolve_note_home(&mut conn, work).await.unwrap(), personal);
+        assert_eq!(
+            resolve_note_home(&mut conn, for_event("review"))
+                .await
+                .unwrap(),
+            personal
+        );
         set_note_home_default(&mut conn, &device).await.unwrap();
         set_note_home_rule(
             &mut conn,
             NoteHomeRuleKind::CalendarAccount,
-            "google:work",
+            "google:connection-1",
             Some(&personal),
         )
         .await
@@ -258,18 +232,19 @@ mod tests {
         set_note_home_rule(
             &mut conn,
             NoteHomeRuleKind::Calendar,
-            "standup",
+            "standups",
             Some(&device),
         )
         .await
         .unwrap();
-        assert_eq!(
-            resolve_note_home(&mut conn, NewNoteOrigin::default())
-                .await
-                .unwrap(),
-            device
-        );
-        assert_eq!(resolve_note_home(&mut conn, standup).await.unwrap(), device);
+        for (origin, home) in [
+            (NewNoteOrigin::default(), &device),
+            (for_event("gone"), &device),
+            (for_event("standup"), &device),
+            (for_event("review"), &personal),
+        ] {
+            assert_eq!(&resolve_note_home(&mut conn, origin).await.unwrap(), home);
+        }
         drop(conn);
 
         crate::claim_cloudsync_workspace(db.pool(), "account-a")
@@ -277,7 +252,9 @@ mod tests {
             .unwrap();
         let mut conn = db.pool().acquire().await.unwrap();
         assert_eq!(
-            resolve_note_home(&mut conn, work).await.unwrap(),
+            resolve_note_home(&mut conn, for_event("review"))
+                .await
+                .unwrap(),
             "account-a"
         );
         assert_eq!(
