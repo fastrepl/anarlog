@@ -17,7 +17,7 @@ use std::time::SystemTime;
 
 use axum::{
     Json, Router, body::Body, extract::MatchedPath, http::HeaderMap, http::Request,
-    http::StatusCode,
+    http::StatusCode, http::Uri,
 };
 use sentry::integrations::tower::{NewSentryLayer, SentryHttpLayer};
 use sentry::protocol::{Context, Value};
@@ -202,13 +202,30 @@ fn needs_failure_report(response: &axum::http::Response<Body>) -> bool {
         && sentry::Hub::current().last_event_id().is_none()
 }
 
-/// SentryHttpLayer copies every request header it doesn't consider sensitive onto the
-/// transaction, which skips `before_send`. Client headers such as the device fingerprint and
-/// the usage-data opt-out must not reach Sentry, so mark them all sensitive first; handlers
-/// still read them as before.
-async fn hide_request_headers_from_sentry(mut request: Request<Body>) -> Request<Body> {
+#[derive(Clone)]
+struct UriHiddenFromSentry(Uri);
+
+/// SentryHttpLayer copies the request URL and every header it doesn't consider sensitive onto
+/// the transaction, which skips `before_send`. Query strings carry user data (STT keyword hints
+/// hold participant names), and client headers carry the device fingerprint and the usage-data
+/// opt-out. So SentryHttpLayer sees only the path and sensitive headers, and
+/// `restore_request_uri` puts the full URI back before the handlers run.
+async fn hide_request_from_sentry(mut request: Request<Body>) -> Request<Body> {
     for value in request.headers_mut().values_mut() {
         value.set_sensitive(true);
+    }
+    if request.uri().query().is_some()
+        && let Ok(path) = Uri::try_from(request.uri().path())
+    {
+        let uri = std::mem::replace(request.uri_mut(), path);
+        request.extensions_mut().insert(UriHiddenFromSentry(uri));
+    }
+    request
+}
+
+async fn restore_request_uri(mut request: Request<Body>) -> Request<Body> {
+    if let Some(UriHiddenFromSentry(uri)) = request.extensions_mut().remove() {
+        *request.uri_mut() = uri;
     }
     request
 }
@@ -219,10 +236,9 @@ fn observe_requests(router: Router, env: &'static Env) -> Router {
             .layer(SetRequestIdLayer::x_request_id(MakeRequestUuid))
             .layer(PropagateRequestIdLayer::x_request_id())
             .layer(NewSentryLayer::<Request<Body>>::new_from_top())
-            .layer(axum::middleware::map_request(
-                hide_request_headers_from_sentry,
-            ))
+            .layer(axum::middleware::map_request(hide_request_from_sentry))
             .layer(SentryHttpLayer::new().enable_transaction())
+            .layer(axum::middleware::map_request(restore_request_uri))
             .layer(
                 TraceLayer::new_for_http()
                     .make_span_with(|request: &Request<Body>| {
