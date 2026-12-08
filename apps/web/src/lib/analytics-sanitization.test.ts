@@ -189,7 +189,7 @@ test("redacts sensitive path segments before retaining URL properties", () => {
         token: "phc_test_project",
         $pathname: "/people/:id/:id",
         $current_url: `${origin}/people/:id/:id`,
-        $referrer: "https://example.com/pricing",
+        $referrer: "https://example.com/",
       },
     },
   );
@@ -223,12 +223,12 @@ test("keeps posthog-js device, browser, and page context", () => {
     $set_once: {
       $initial_os: "Mac OS X",
       $initial_current_url: `${origin}/?utm_source=x&token=secret`,
-      $initial_referrer: "https://www.google.com/?q=secret",
+      $initial_referrer: "https://www.google.com/search?q=secret",
       $initial_pathname: "/",
       $initial_timezone: "Asia/Seoul",
     },
     $initial_person_info: {
-      r: "https://www.google.com/?q=secret",
+      r: "https://github.com/fastrepl/anarlog/issues?q=secret",
       u: `${origin}/pricing?utm_source=x&email=patient@example.com`,
     },
     $elements: [
@@ -259,7 +259,7 @@ test("keeps posthog-js device, browser, and page context", () => {
         $initial_timezone: "Asia/Seoul",
       },
       $initial_person_info: {
-        r: "https://www.google.com/",
+        r: "https://github.com/",
         u: `${origin}/pricing?utm_source=x`,
       },
       $elements: [
@@ -319,7 +319,7 @@ test("keeps marketing query parameters while stripping the rest", () => {
     {
       $current_url:
         "https://anarlog.so/download?utm_source=producthunt&utm_medium=social&ref=hn",
-      $referrer: "https://news.ycombinator.com/item",
+      $referrer: "https://news.ycombinator.com/",
       $pathname: "/download",
       token: "phc_test_project",
     },

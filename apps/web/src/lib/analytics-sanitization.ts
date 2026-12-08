@@ -327,7 +327,7 @@ function normalizePathProperty(value: string) {
     : undefined;
 }
 
-function normalizeUrl(value: string, origin: string, keepSearch: boolean) {
+function normalizeUrl(value: string, origin: string) {
   let url: URL;
   try {
     url = new URL(value, origin);
@@ -338,7 +338,24 @@ function normalizeUrl(value: string, origin: string, keepSearch: boolean) {
   if (location.length > 256 || !SAFE_URL_PATTERN.test(location)) {
     return undefined;
   }
-  return `${location}${keepSearch ? normalizeSearch(url.search) : ""}`;
+  return `${location}${normalizeSearch(url.search)}`;
+}
+
+// Referrers keep only the referring site, so the page someone came from (a
+// search, a thread, a profile) never reaches analytics.
+function normalizeReferrer(value: string, origin: string) {
+  if (value === "$direct") return value;
+  let url: URL;
+  try {
+    url = new URL(value, origin);
+  } catch {
+    return undefined;
+  }
+  if (url.origin === "null") return undefined;
+  const referrer = `${url.origin}/`;
+  return referrer.length <= 256 && SAFE_URL_PATTERN.test(referrer)
+    ? referrer
+    : undefined;
 }
 
 function isPostHogTextValue(value: unknown, maxLength: number) {
@@ -389,7 +406,7 @@ function sanitizePostHogHeatmapData(value: unknown, origin: string) {
   }
   const sanitized: Record<string, unknown> = {};
   for (const [pageUrl, entries] of Object.entries(value)) {
-    const url = normalizeUrl(pageUrl, origin, true);
+    const url = normalizeUrl(pageUrl, origin);
     if (url === undefined || !Array.isArray(entries)) continue;
     const safeEntries = entries.flatMap((entry) =>
       entry && typeof entry === "object" && !Array.isArray(entry)
@@ -428,11 +445,9 @@ function sanitizePostHogProperties(
   for (const [key, value] of Object.entries(properties)) {
     if (isPostHogUrlPropertyKey(key)) {
       if (typeof value !== "string") continue;
-      if (isReferrerPropertyKey(key) && value === "$direct") {
-        sanitized[key] = value;
-        continue;
-      }
-      const url = normalizeUrl(value, origin, !isReferrerPropertyKey(key));
+      const url = isReferrerPropertyKey(key)
+        ? normalizeReferrer(value, origin)
+        : normalizeUrl(value, origin);
       if (url !== undefined) sanitized[key] = url;
       continue;
     }
@@ -447,11 +462,11 @@ function sanitizePostHogProperties(
         const info: Record<string, unknown> = {};
         const { r, u } = value as Record<string, unknown>;
         if (typeof r === "string") {
-          const referrer = r === "$direct" ? r : normalizeUrl(r, origin, false);
+          const referrer = normalizeReferrer(r, origin);
           if (referrer !== undefined) info.r = referrer;
         }
         if (typeof u === "string") {
-          const url = normalizeUrl(u, origin, true);
+          const url = normalizeUrl(u, origin);
           if (url !== undefined) info.u = url;
         }
         sanitized[key] = info;
