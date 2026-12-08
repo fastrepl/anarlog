@@ -76,6 +76,8 @@ pub struct WorkspaceView {
     watch_cancel: CancellationToken,
     events_cancel: CancellationToken,
     events_loaded: Option<std::time::Instant>,
+    /// The events watch's cancel token and the local date its query reads.
+    events_watch: Option<(CancellationToken, chrono::NaiveDate)>,
     creating: bool,
     ready: bool,
     pub(super) picker_open: bool,
@@ -136,14 +138,10 @@ impl WorkspaceView {
         timezone: Option<chrono_tz::Tz>,
         cx: &mut Context<Self>,
     ) {
-        let today = self.library.read(cx).today();
         self.library.update(cx, |library, cx| {
             library.set_clock(use_24_hour_time, timezone, cx)
         });
-        // Upcoming's events are cut at the local date.
-        if self.events_loaded.is_some() && self.library.read(cx).today() != today {
-            self.reload_events(cx);
-        }
+        self.follow_events_date(cx);
         self.note.update(cx, |note, cx| {
             note.set_clock(
                 super::open_note::Clock {
@@ -486,6 +484,7 @@ impl WorkspaceView {
             watch_cancel: CancellationToken::new(),
             events_cancel: CancellationToken::new(),
             events_loaded: None,
+            events_watch: None,
             creating: false,
             ready: false,
             picker_open: false,
@@ -1265,10 +1264,16 @@ impl WorkspaceView {
         .detach();
     }
 
-    /// Reloads timeline events whenever events, their notes or ignored events change.
+    /// Reloads timeline events whenever events, their notes or ignored events change. The query
+    /// reads the local date, so a new date restarts the watch.
     fn watch_events(&mut self, cx: &mut Context<Self>) {
-        let reply = super::timeline::watch_events(&self.runtime, self.library.read(cx).today());
-        let cancel = self.watch_cancel.clone();
+        let today = self.library.read(cx).today();
+        if let Some((previous, _)) = self.events_watch.take() {
+            previous.cancel();
+        }
+        let cancel = self.watch_cancel.child_token();
+        self.events_watch = Some((cancel.clone(), today));
+        let reply = super::timeline::watch_events(&self.runtime, today);
         cx.spawn(async move |this, cx| {
             let mut watch = match reply {
                 Ok(reply) => match reply.receive().await {
@@ -1306,6 +1311,18 @@ impl WorkspaceView {
         .detach();
     }
 
+    /// Restarts the events watch once the local date its query reads has changed.
+    fn follow_events_date(&mut self, cx: &mut Context<Self>) {
+        let today = self.library.read(cx).today();
+        if self
+            .events_watch
+            .as_ref()
+            .is_some_and(|(_, date)| *date != today)
+        {
+            self.watch_events(cx);
+        }
+    }
+
     /// Keeps Home's Upcoming and Past notes and the upcoming-meeting dot current as meetings
     /// start and end. The event window is re-read periodically because it is relative to now.
     fn tick(&mut self, cx: &mut Context<Self>) {
@@ -1313,6 +1330,7 @@ impl WorkspaceView {
         cx.spawn(async move |this, cx| {
             loop {
                 let Ok(delay) = this.update(cx, |this, cx| {
+                    this.follow_events_date(cx);
                     if this.events_loaded.is_some_and(|loaded| {
                         loaded.elapsed() > std::time::Duration::from_secs(1800)
                     }) {
