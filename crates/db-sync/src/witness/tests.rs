@@ -4085,6 +4085,7 @@ async fn replica_sync_with_healthy_wait_uploads_local_edit_before_heartbeat() {
         std::time::Duration::from_secs(30),
         std::time::Duration::from_secs(300),
         std::time::Duration::from_millis(80),
+        std::time::Duration::from_secs(5),
     );
 
     // Wait for initial sync request triggered by `set_replica_witness` to settle.
@@ -4229,6 +4230,7 @@ async fn replica_sync_worker_emits_outcomes_for_idle_background_and_manual_syncs
         std::time::Duration::from_millis(60),
         std::time::Duration::from_millis(60),
         std::time::Duration::from_millis(30),
+        std::time::Duration::from_secs(5),
     );
 
     let idle_deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
@@ -4309,7 +4311,10 @@ async fn replica_sync_worker_emits_outcomes_for_idle_background_and_manual_syncs
     assert_eq!(
         event,
         ReplicaSyncEvent::Failed {
-            trigger: ReplicaSyncTrigger::Manual
+            trigger: ReplicaSyncTrigger::Manual,
+            message: "Accepted cloud read was rejected with status 500 Internal Server Error"
+                .to_string(),
+            first_in_streak: true,
         }
     );
 }
@@ -4421,6 +4426,7 @@ async fn replica_sync_worker_emits_background_completion_for_prequeued_startup_u
         std::time::Duration::from_secs(30),
         std::time::Duration::from_secs(300),
         std::time::Duration::from_millis(80),
+        std::time::Duration::from_secs(5),
     );
 
     let event = tokio::time::timeout(std::time::Duration::from_secs(3), events.recv())

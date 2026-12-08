@@ -1359,12 +1359,18 @@ impl Sync {
                                 &[("trigger", json!(trigger.as_str()))],
                             );
                         }
-                        Ok(ReplicaSyncEvent::Failed { trigger }) => {
+                        Ok(ReplicaSyncEvent::Failed {
+                            trigger, message, ..
+                        }) => {
+                            let [failure_stage, error_code, retryable] =
+                                crate::telemetry::failure_properties_text(&message, "sync");
                             crate::telemetry::track(
                                 "cloud_sync_failed",
                                 &[
                                     ("trigger", json!(trigger.as_str())),
-                                    ("failure_stage", json!("sync")),
+                                    failure_stage,
+                                    error_code,
+                                    retryable,
                                 ],
                             );
                         }

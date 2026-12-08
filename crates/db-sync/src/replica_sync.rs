@@ -8,6 +8,7 @@ const REPLICA_SYNC_INTERVAL: std::time::Duration = std::time::Duration::from_sec
 const REPLICA_SYNC_HEARTBEAT_INTERVAL: std::time::Duration = std::time::Duration::from_secs(300);
 const REPLICA_SYNC_LOCAL_WORK_CHECK: std::time::Duration = std::time::Duration::from_secs(3);
 const REPLICA_SYNC_RETRY: std::time::Duration = std::time::Duration::from_secs(5);
+const REPLICA_SYNC_RETRY_MAX: std::time::Duration = std::time::Duration::from_secs(300);
 const REPLICA_SYNC_PACING: std::time::Duration = std::time::Duration::from_millis(50);
 
 const REPLICA_SYNC_STOP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
@@ -63,6 +64,7 @@ pub(crate) fn spawn_replica_sync_with_intervals(
         fallback_interval,
         heartbeat_interval,
         REPLICA_SYNC_LOCAL_WORK_CHECK,
+        REPLICA_SYNC_RETRY,
     )
 }
 
@@ -72,6 +74,7 @@ pub(crate) fn spawn_replica_sync_with_test_intervals(
     fallback_interval: std::time::Duration,
     heartbeat_interval: std::time::Duration,
     local_work_check_interval: std::time::Duration,
+    retry_base: std::time::Duration,
 ) -> ReplicaSyncTask {
     let (shutdown_tx, mut shutdown_rx) = tokio::sync::oneshot::channel::<()>();
     let join = super::spawn_background(async move {
@@ -79,6 +82,7 @@ pub(crate) fn spawn_replica_sync_with_test_intervals(
         let mut waiting_for_remote = false;
         let mut active_trigger: Option<ReplicaSyncTrigger> = None;
         let mut active_transferred = false;
+        let mut failure_streak: u32 = 0;
         loop {
             let witness_changed = hook.witness_changed.notified();
             tokio::pin!(witness_changed);
@@ -86,6 +90,7 @@ pub(crate) fn spawn_replica_sync_with_test_intervals(
             if !hook.replica_transport_configured() {
                 active_trigger = None;
                 active_transferred = false;
+                failure_streak = 0;
                 tokio::select! {
                     _ = &mut shutdown_rx => return,
                     () = &mut witness_changed => {}
@@ -179,6 +184,9 @@ pub(crate) fn spawn_replica_sync_with_test_intervals(
                 active_transferred = false;
                 continue;
             }
+            if result.is_ok() {
+                failure_streak = 0;
+            }
             match result {
                 Ok((ReplicaSyncOutcome::MoreWork, transferred)) => {
                     waiting_for_remote = false;
@@ -239,18 +247,35 @@ pub(crate) fn spawn_replica_sync_with_test_intervals(
                 Err(error) => {
                     waiting_for_remote = false;
                     active_transferred = false;
+                    failure_streak = failure_streak.saturating_add(1);
                     let trigger = active_trigger
                         .take()
                         .unwrap_or(ReplicaSyncTrigger::Background);
                     hook.replica_sync_failed(&error);
-                    hook.emit_replica_event(ReplicaSyncEvent::Failed { trigger });
-                    tracing::warn!(%error, "encrypted replica sync failed");
+                    let first_in_streak = failure_streak == 1;
+                    if trigger == ReplicaSyncTrigger::Manual || first_in_streak {
+                        hook.emit_replica_event(ReplicaSyncEvent::Failed {
+                            trigger,
+                            message: error.to_string(),
+                            first_in_streak,
+                        });
+                    }
+                    tracing::warn!(%error, failure_streak, "encrypted replica sync failed");
+                    let retry = retry_base
+                        .saturating_mul(2_u32.saturating_pow(failure_streak - 1))
+                        .min(REPLICA_SYNC_RETRY_MAX);
+                    // `requested` may have fired already and would stay ready; a fresh one still
+                    // sees a request made during the failed round.
+                    requested.set(hook.replica_sync_requested.notified());
                     tokio::select! {
                         _ = &mut shutdown_rx => return,
-                        () = tokio::time::sleep(REPLICA_SYNC_RETRY) => {
+                        () = tokio::time::sleep(retry) => {
                             hook.request_replica_sync();
                         }
                         () = &mut witness_changed => {}
+                        () = &mut requested => {
+                            hook.request_replica_sync();
+                        }
                     }
                 }
             }
@@ -322,5 +347,113 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(2), db.pool().close())
             .await
             .expect("db pool close must not hang after replica sync stop");
+    }
+
+    #[tokio::test]
+    async fn persistent_sync_failure_reports_once_and_backs_off_without_delaying_sync_now() {
+        let db = Arc::new(anlg_db_core::Db::connect_memory_plain().await.unwrap());
+        anlg_db_app::prepare_schema(&db).await.unwrap();
+        let recovery_key = anlg_e2ee::RecoveryKey::generate().unwrap();
+        let hook = Arc::new(E2eeSyncHook::default());
+        hook.set_personal_workspace("user-a", &recovery_key)
+            .unwrap();
+
+        let server = MockServer::start().await;
+        let attempts = Arc::new(Mutex::new(Vec::new()));
+        let attempts_ref = Arc::clone(&attempts);
+        Mock::given(method("GET"))
+            .and(path("/sync/e2ee/witness/user-a/accepted"))
+            .respond_with(move |_: &wiremock::Request| {
+                attempts_ref.lock().unwrap().push(std::time::Instant::now());
+                ResponseTemplate::new(500)
+            })
+            .mount(&server)
+            .await;
+        hook.set_replica_witness(
+            E2eeWitnessClient::new(
+                E2eeWitnessConfig {
+                    endpoint: format!("{}/sync/e2ee/witness/user-a", server.uri()),
+                    access_token: "test-token".into(),
+                },
+                "user-a",
+            )
+            .unwrap(),
+        );
+
+        let mut events = hook.subscribe_replica_events();
+        let retry_base = Duration::from_millis(50);
+        let task = spawn_replica_sync_with_test_intervals(
+            Arc::clone(&db),
+            Arc::clone(&hook),
+            Duration::from_secs(30),
+            Duration::from_secs(300),
+            Duration::from_secs(30),
+            retry_base,
+        );
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while attempts.lock().unwrap().len() < 4 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "a failing sync should keep retrying"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let attempts = attempts.lock().unwrap().clone();
+        for (retry, pair) in attempts.windows(2).enumerate() {
+            let expected = retry_base * 2_u32.pow(retry as u32);
+            assert!(
+                pair[1] - pair[0] >= expected,
+                "retry {retry} came after {:?}, expected at least {expected:?}",
+                pair[1] - pair[0]
+            );
+        }
+        assert!(matches!(
+            events.try_recv(),
+            Ok(ReplicaSyncEvent::Failed {
+                trigger: ReplicaSyncTrigger::Background,
+                ..
+            })
+        ));
+        assert!(
+            events.try_recv().is_err(),
+            "retries within one failure streak must not report again"
+        );
+        task.stop().await;
+
+        let _task = spawn_replica_sync_with_test_intervals(
+            Arc::clone(&db),
+            Arc::clone(&hook),
+            Duration::from_secs(30),
+            Duration::from_secs(300),
+            Duration::from_secs(30),
+            Duration::from_secs(60),
+        );
+        hook.request_replica_sync();
+        let event = tokio::time::timeout(Duration::from_secs(5), events.recv())
+            .await
+            .expect("timed out waiting for the background failure")
+            .unwrap();
+        assert!(matches!(
+            event,
+            ReplicaSyncEvent::Failed {
+                trigger: ReplicaSyncTrigger::Background,
+                first_in_streak: true,
+                ..
+            }
+        ));
+        hook.request_manual_replica_sync();
+        let event = tokio::time::timeout(Duration::from_secs(5), events.recv())
+            .await
+            .expect("Sync now must not wait for the retry backoff")
+            .unwrap();
+        assert!(matches!(
+            event,
+            ReplicaSyncEvent::Failed {
+                trigger: ReplicaSyncTrigger::Manual,
+                first_in_streak: false,
+                ..
+            }
+        ));
     }
 }

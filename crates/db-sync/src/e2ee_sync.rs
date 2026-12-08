@@ -109,10 +109,18 @@ impl ReplicaSyncTrigger {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReplicaSyncEvent {
-    Completed { trigger: ReplicaSyncTrigger },
-    Failed { trigger: ReplicaSyncTrigger },
+    Completed {
+        trigger: ReplicaSyncTrigger,
+    },
+    /// `message` is the sync error text, for classifying the failure; never send it as is.
+    /// Background failures are emitted only when `first_in_streak`; manual ones always are.
+    Failed {
+        trigger: ReplicaSyncTrigger,
+        message: String,
+        first_in_streak: bool,
+    },
 }
 
 struct ReplicaEventBus(tokio::sync::broadcast::Sender<ReplicaSyncEvent>);
