@@ -2765,11 +2765,12 @@ impl NoteView {
             }
         });
         // The empty body a generation creates before it writes anything.
-        let unwritten = document.as_ref().is_some_and(|document| {
-            document.body_format.as_ref() == "prosemirror_json"
-                && serde_json::from_str::<Value>(&document.body)
-                    .is_ok_and(|body| body == json!({"type": "doc", "content": []}))
-        });
+        let unwritten = !has_content
+            && document.as_ref().is_some_and(|document| {
+                document.body_format.as_ref() == "prosemirror_json"
+                    && serde_json::from_str::<Value>(&document.body)
+                        .is_ok_and(|body| body == json!({"type": "doc", "content": []}))
+            });
         let title = session.summary.title.to_string();
         if let Some(state) = self.summary_state(
             document.as_ref().map(|document| &document.id),
