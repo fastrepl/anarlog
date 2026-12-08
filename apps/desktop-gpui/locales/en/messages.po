@@ -5363,6 +5363,10 @@ msgstr "Set as current"
 msgid "Set as default"
 msgstr "Set as default"
 
+#: src/product/preferences_view.rs
+msgid "Set by your IT administrator"
+msgstr "Set by your IT administrator"
+
 #: src/session/components/note-input/enhanced/config-error.tsx
 msgid "Set up AI summaries"
 msgstr "Set up AI summaries"
@@ -5758,6 +5762,10 @@ msgstr "Software Engineer"
 #: src/calendar/components/calendar-selection.tsx
 msgid "Some calendars could not sync. Refresh to try again."
 msgstr "Some calendars could not sync. Refresh to try again."
+
+#: src/product/preferences_view.rs
+msgid "Some settings on this page are set by your IT administrator."
+msgstr "Some settings on this page are set by your IT administrator."
 
 #: src/session/components/note-input/transcript/renderer/selection-menu.tsx
 #: src/shared/control.tsx

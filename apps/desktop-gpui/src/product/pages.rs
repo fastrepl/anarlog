@@ -37,7 +37,19 @@ fn setting_row(
     control: impl IntoElement,
     colors: &Theme,
 ) -> gpui::Stateful<Div> {
-    controls::setting_row(title.text, detail, fixed, control, colors).a11y_language(title.locale)
+    locked_setting_row(title, detail, None, fixed, control, colors)
+}
+
+fn locked_setting_row(
+    title: i18n::LocalizedText,
+    detail: Option<SharedString>,
+    lock: Option<SharedString>,
+    fixed: bool,
+    control: impl IntoElement,
+    colors: &Theme,
+) -> gpui::Stateful<Div> {
+    controls::locked_setting_row(title.text, detail, lock, fixed, control, colors)
+        .a11y_language(title.locale)
 }
 
 fn tildify_path(path: &str) -> String {
@@ -92,6 +104,7 @@ impl PreferencesView {
             .filter(|day| !day.is_empty())
             .unwrap_or_else(|| locale::system_week_start().into());
         page(i18n::t_resolved("General", cx), 32.)
+            .children(self.lock_banner(&["automatic_updates"], &colors, cx))
             .child(
                 div()
                     .flex()
@@ -1602,6 +1615,11 @@ impl PreferencesView {
         let retention = self.text("audio_retention");
         let only_me = i18n::t_resolved("Only me", cx);
         page(i18n::t_resolved("Meetings", cx), 32.)
+            .children(self.lock_banner(
+                &["auto_start_scheduled_meetings", "audio_retention"],
+                &colors,
+                cx,
+            ))
             .child(
                 div()
                     .flex()
@@ -1721,9 +1739,10 @@ impl PreferencesView {
                             .flex_col()
                             .gap_4()
                             .child(self.microphone_row(window, cx))
-                            .child(setting_row(
+                            .child(locked_setting_row(
                                 i18n::t_resolved("Audio file retention", cx),
                                 None,
+                                self.lock_note("audio_retention", cx),
                                 true,
                                 self.dropdown_select(
                                     "audio_retention",
@@ -2062,6 +2081,11 @@ impl PreferencesView {
         let colors = theme(window);
         let lock_label = i18n::t_resolved("Lock app", cx);
         page(i18n::t_resolved("Privacy", cx), 32.)
+            .children(self.lock_banner(
+                &["telemetry_consent", "crash_reporting_consent"],
+                &colors,
+                cx,
+            ))
             .child(
                 div()
                     .flex()
