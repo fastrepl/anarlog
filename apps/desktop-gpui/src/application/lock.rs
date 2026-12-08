@@ -366,6 +366,11 @@ pub fn turn_on(cx: &mut App) {
     update(cx, |lock| lock.turning_on = true);
 }
 
+/// The lock setting's write failed, so the stored value stands and the next read applies.
+pub fn save_failed(cx: &mut App) {
+    update(cx, |lock| lock.turning_on = false);
+}
+
 pub fn lock_app(cx: &mut App) {
     let capturing = capturing(cx);
     let (revealed, locked_notes) = update(cx, |lock| {
