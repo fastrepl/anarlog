@@ -92,19 +92,19 @@ Linux and Windows results, the test fixture, and caveats are in [Rebuilding Anar
 - **Local when you choose it.** On supported Apple Silicon Macs, built-in transcription models run on-device. Local Intelligence providers such as Ollama or LM Studio keep summaries and chat on your computer too.
 - **Your data, in a format you can read.** Notes and transcripts live in local SQLite, recordings are local files, and you can export Markdown whenever you want.
 - **Bring your own AI.** Use your own API key with a supported provider, or any OpenAI-compatible local server.
-- **Cloud is optional.** Local recording and notes don't require an account. Hosted AI, encrypted CloudSync, and sharing come with an Anarlog account and run in the US. CloudSync starts when you sign in to Pro, and you can turn it off in **Settings → Sync**.
+- **Cloud is optional.** Local recording and notes don't require an account. Hosted AI, encrypted CloudSync, and sharing are Anarlog Pro features, and Anarlog Cloud runs in the US. CloudSync starts by default on a fresh Pro sign-in, and you can turn it off in **Settings → Sync**.
 - **MIT-licensed.** Fork it, audit it, or build it yourself.
 
 ## What runs where
 
-| Part of the workflow         | Where it happens                                                                                                         |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| Audio capture and recording  | Your device                                                                                                              |
-| Transcription                | Your device with an on-device model or local server, or the provider you select                                          |
-| Notes and transcript storage | Local SQLite plus local files                                                                                            |
-| AI summaries and chat        | Your choice: local model, your own API key, or optional Anarlog Cloud (US)                                               |
-| Sync                         | Local only without Pro. With Pro, encrypted CloudSync starts on sign-in; turn it off in **Settings → Sync**              |
-| Sharing                      | Only when you share a note or a folder: an online copy of the summary, plus the recording if you turn on **Share audio** |
+| Part of the workflow         | Where it happens                                                                                                               |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| Audio capture and recording  | Your device                                                                                                                    |
+| Transcription                | Your device with an on-device model or local server, or the provider you select                                                |
+| Notes and transcript storage | Local SQLite plus local files                                                                                                  |
+| AI summaries and chat        | Your choice: local model, your own API key, or optional Anarlog Cloud (US)                                                     |
+| Sync                         | Local only without Pro. With Pro, encrypted CloudSync starts by default on a fresh sign-in; turn it off in **Settings → Sync** |
+| Sharing                      | Only when you share a note or a folder: an online copy of the summary, plus the recording if you turn on **Share audio**       |
 
 ## How AI works
 
