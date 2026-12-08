@@ -222,7 +222,9 @@ impl RepairProgress {
                 *incident_observed = true;
                 *repaired_since_incident = false;
                 *require_boundary_coverage |= require_boundary;
-                if kind == IncidentKind::AudioStorage && source_outage_since.is_none() {
+                // Counted whatever its order: the writer can fail while flushing audio buffered
+                // before the outage, after the outage was already reported.
+                if kind == IncidentKind::AudioStorage {
                     *storage_through_ms = (*storage_through_ms).max(elapsed_ms);
                 }
                 if source_outage {
@@ -243,7 +245,7 @@ impl RepairProgress {
     }
 
     /// After a finalizing pass repaired every recorded chunk, an audio outage that never recovered
-    /// leaves nothing to recover unless audio also failed to be stored before it: the capture
+    /// leaves nothing to recover unless recorded audio also failed to be stored: the capture
     /// millisecond it began.
     fn stopped_at(&self) -> Option<u64> {
         match self {
@@ -3885,15 +3887,34 @@ mod callback_tests {
     }
 
     #[test]
-    fn unrecovered_audio_source_outage_still_needs_repair_through_an_earlier_storage_failure() {
-        for (kind, recovered_through_ms, stopped_at) in [
-            (IncidentKind::AudioStorage, 10_000, None),
-            (IncidentKind::AudioStorage, 20_000, Some(30_000)),
-            (IncidentKind::AudioBoundary, 10_000, Some(30_000)),
+    fn unrecovered_audio_source_outage_still_needs_repair_through_a_storage_failure() {
+        use IncidentKind::{AudioBoundary, AudioStorage, SourceOutage};
+        for (incidents, recovered_through_ms, stopped_at) in [
+            (
+                [(20_000, AudioStorage), (30_000, SourceOutage)],
+                10_000,
+                None,
+            ),
+            (
+                [(20_000, AudioStorage), (30_000, SourceOutage)],
+                20_000,
+                Some(30_000),
+            ),
+            (
+                [(30_000, SourceOutage), (31_000, AudioStorage)],
+                10_000,
+                None,
+            ),
+            (
+                [(20_000, AudioBoundary), (30_000, SourceOutage)],
+                10_000,
+                Some(30_000),
+            ),
         ] {
             let mut progress = RepairProgress::Complete;
-            progress.record_incident(20_000, kind);
-            progress.record_incident(30_000, IncidentKind::SourceOutage);
+            for (elapsed_ms, kind) in incidents {
+                progress.record_incident(elapsed_ms, kind);
+            }
             assert!(!progress.finish_pass(
                 RepairPass::Finalizing,
                 recovered_through_ms,
@@ -3904,7 +3925,7 @@ mod callback_tests {
             assert_eq!(
                 progress.stopped_at(),
                 stopped_at,
-                "{kind:?} {recovered_through_ms}"
+                "{incidents:?} {recovered_through_ms}"
             );
         }
     }
