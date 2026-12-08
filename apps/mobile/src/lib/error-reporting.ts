@@ -29,10 +29,15 @@ import {
 
 type ErrorContextValue = null | boolean | number | string;
 const capturedErrors = new WeakSet<object>();
-// The analytics identity generation each error was raised under, noted where
-// the error first reaches the app. An error without an entry, such as an
-// unhandled rejection or a thrown non-object, gets no user.
-const identityAtCapture = new WeakMap<object, number | undefined>();
+// An operational capture carries the analytics identity generation it was
+// made under in its own hint.
+const IDENTITY_GENERATION = "anarlogIdentityGeneration";
+// React Native's global handler builds its own hint, so the generation of each
+// error object it receives is noted here before that handler runs.
+const globalErrorGenerations = new WeakMap<object, number | undefined>();
+// The mechanisms that handler gives non-fatal and fatal errors. Unhandled
+// rejections are "onunhandledrejection" and get no user.
+const GLOBAL_HANDLER_MECHANISMS = new Set(["generic", "onerror"]);
 let globalHandlerWrapped = false;
 
 export function sanitizeErrorEvent(event: ErrorEvent): ErrorEvent {
@@ -41,15 +46,36 @@ export function sanitizeErrorEvent(event: ErrorEvent): ErrorEvent {
   ) as unknown as ErrorEvent;
 }
 
-function recordIdentity(error: unknown) {
-  if (error && typeof error === "object") {
-    identityAtCapture.set(error, analyticsIdentityGeneration());
-  }
+function recordGlobalError(error: unknown) {
+  if (!error || typeof error !== "object") return;
+  // An object raised again can't be matched to one capture, so none of its
+  // events gets a user.
+  globalErrorGenerations.set(
+    error,
+    globalErrorGenerations.has(error)
+      ? undefined
+      : analyticsIdentityGeneration(),
+  );
 }
 
-function identityAt(error: unknown) {
-  return error && typeof error === "object"
-    ? identityAtCapture.get(error)
+function generationAtCapture(
+  event: ErrorEvent,
+  hint: { data?: unknown; originalException?: unknown },
+) {
+  const data = hint.data;
+  if (data && typeof data === "object" && IDENTITY_GENERATION in data) {
+    return (data as Record<string, unknown>)[IDENTITY_GENERATION];
+  }
+  // Every captureException hint has a syntheticException, so an object noted
+  // by the wrapper only identifies the global handler's own captureEvent.
+  if ("syntheticException" in hint) return undefined;
+  const mechanism = event.exception?.values?.[0]?.mechanism?.type;
+  const error = hint.originalException;
+  return mechanism &&
+    GLOBAL_HANDLER_MECHANISMS.has(mechanism) &&
+    error &&
+    typeof error === "object"
+    ? globalErrorGenerations.get(error)
     : undefined;
 }
 
@@ -66,7 +92,7 @@ function recordGlobalErrors() {
   globalHandlerWrapped = true;
   const handler = ErrorUtils.getGlobalHandler();
   ErrorUtils.setGlobalHandler((error, isFatal) => {
-    recordIdentity(error);
+    recordGlobalError(error);
     handler(error, isFatal);
   });
 }
@@ -90,13 +116,13 @@ function startErrorReporting() {
     dist: appDist(),
     sendDefaultPii: false,
     attachStacktrace: true,
-    beforeSend: (event, hint) =>
-      !getPrivacyPreferences().errorReports || isUserErrorEvent(event)
-        ? null
-        : withErrorReportingUser(
-            sanitizeErrorEvent(event),
-            identityAt(hint.originalException),
-          ),
+    beforeSend: (event, hint) => {
+      if (!getPrivacyPreferences().errorReports || isUserErrorEvent(event)) {
+        return null;
+      }
+      const generation = generationAtCapture(event, hint);
+      return withErrorReportingUser(sanitizeErrorEvent(event), generation);
+    },
     beforeBreadcrumb: (breadcrumb) =>
       sanitizeBreadcrumb(breadcrumb as Breadcrumb),
     // The native SDKs send their own reports without beforeSend, so those
@@ -166,7 +192,7 @@ export function captureOperationalError(
 
   const metadata = operationalErrorMetadata(error);
   const exception = normalizeOperationalError(error, operation);
-  recordIdentity(exception);
+  const generation = analyticsIdentityGeneration();
 
   return Sentry.withScope((scope) => {
     scope.setLevel(level);
@@ -187,7 +213,9 @@ export function captureOperationalError(
     if (context) {
       scope.setContext("anarlog.operation", context);
     }
-    return Sentry.captureException(exception);
+    return Sentry.captureException(exception, {
+      data: { [IDENTITY_GENERATION]: generation },
+    });
   });
 }
 

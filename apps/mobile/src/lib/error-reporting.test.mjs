@@ -156,10 +156,16 @@ async function report(event) {
 }
 
 async function transported() {
+  return (await transportedEvents())[0] ?? null;
+}
+
+async function transportedEvents() {
   await new Promise(setImmediate);
   await Sentry.getClient()?.flush(2_000);
-  const items = fixture.envelopes.flatMap((body) => parseEnvelope(body)[1]);
-  return items.find(([header]) => header.type === "event")?.[1] ?? null;
+  return fixture.envelopes
+    .flatMap((body) => parseEnvelope(body)[1])
+    .filter(([header]) => header.type === "event")
+    .map(([, event]) => event);
 }
 
 async function sentEvent(event) {
@@ -439,4 +445,78 @@ test("a global JS error carries only the id of the identity it was raised under"
   fixture.envelopes.length = 0;
   fixture.rejectionTracker.onUnhandled(0, new Error("Synthetic rejection"));
   assert.equal((await transported()).user, undefined);
+});
+
+test("an error object raised again, or captured another way first, never takes a later identity", async () => {
+  const [accountA, accountB] = [randomUUID(), randomUUID()];
+  fixture.storage.set(PRIVACY_KEY, SHARING_ON);
+  await launch("reused-errors");
+  app.identifyAnalytics(accountA);
+  app.captureAnalytics("reused_errors_signed_in");
+  assert.equal(
+    (await sentEvent("reused_errors_signed_in")).distinct_id,
+    accountA,
+  );
+  let processing = Promise.resolve();
+  Sentry.getClient().addEventProcessor(async (event) => {
+    await processing;
+    return event;
+  });
+  const hold = () => {
+    fixture.envelopes.length = 0;
+    let release;
+    processing = new Promise((resolve) => (release = resolve));
+    return release;
+  };
+  const raise = (error) => ErrorUtils.getGlobalHandler()(error, false);
+
+  hold()();
+  raise(new Error("Synthetic global failure"));
+  assert.deepEqual((await transported()).user, { id: accountA });
+
+  const reused = new Error("Synthetic reused failure");
+  let release = hold();
+  raise(reused);
+  await new Promise(setImmediate);
+  app.identifyAnalytics(accountB);
+  raise(reused);
+  release();
+  const reraised = await transportedEvents();
+  assert.ok(reraised.length > 0);
+  assert.deepEqual(
+    reraised.map((event) => event.user),
+    reraised.map(() => undefined),
+  );
+  assert.doesNotMatch(
+    fixture.envelopes.join("\n"),
+    new RegExp(`${accountA}|${accountB}`),
+  );
+
+  await app.setPrivacyPreference("analytics", false);
+  const rejected = new Error("Synthetic rejected failure");
+  release = hold();
+  fixture.rejectionTracker.onUnhandled(1, rejected);
+  await new Promise(setImmediate);
+  await app.setPrivacyPreference("analytics", true);
+  raise(rejected);
+  release();
+  const rejection = (await transportedEvents()).find(
+    (event) =>
+      event.exception.values[0].mechanism.type === "onunhandledrejection",
+  );
+  assert.equal(rejection.user, undefined);
+
+  const direct = new Error("Synthetic directly captured failure");
+  release = hold();
+  Sentry.captureException(direct);
+  await new Promise(setImmediate);
+  app.identifyAnalytics(accountA);
+  raise(direct);
+  release();
+  const directEvents = await transportedEvents();
+  assert.ok(directEvents.length > 0);
+  assert.deepEqual(
+    directEvents.map((event) => event.user),
+    directEvents.map(() => undefined),
+  );
 });
