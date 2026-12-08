@@ -518,9 +518,9 @@ pub enum SummaryEvent {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SummaryTrigger {
     Manual,
-    /// Generate pressed on a summary an earlier run left unwritten: skipped if the summary has
-    /// content (synced or typed) by the time the queued job reads it.
-    ManualIfEmpty,
+    /// Generate pressed on a summary an earlier run left unwritten: skipped unless the summary is
+    /// still unwritten when the queued job reads it, so anything saved meanwhile stands.
+    ManualIfUnwritten,
     Auto {
         if_empty: bool,
     },
@@ -1145,10 +1145,8 @@ impl SummaryJobs {
             return GenerateOutcome::Unavailable;
         };
         let is_auto = matches!(trigger, SummaryTrigger::Auto { .. });
-        let if_empty = matches!(
-            trigger,
-            SummaryTrigger::Auto { if_empty: true } | SummaryTrigger::ManualIfEmpty
-        );
+        let if_empty = matches!(trigger, SummaryTrigger::Auto { if_empty: true });
+        let if_unwritten = matches!(trigger, SummaryTrigger::ManualIfUnwritten);
         let stream = Arc::new(Mutex::new((String::new(), String::new())));
         let cancellation = self.root_cancel.child_token();
         let job_cancel = cancellation.clone();
@@ -1180,9 +1178,15 @@ impl SummaryJobs {
             if cancellation.is_cancelled() {
                 return Err(desktop_runtime::ServiceError::Cancelled);
             }
-            let Some((base, context)) =
-                context::load_summary(&runtime, id.clone(), target, template, if_empty).await?
-            else {
+            let loaded = match target {
+                Some(target) if if_unwritten => {
+                    context::load_unwritten_summary(&runtime, id.clone(), target, template).await?
+                }
+                target => {
+                    context::load_summary(&runtime, id.clone(), target, template, if_empty).await?
+                }
+            };
+            let Some((base, context)) = loaded else {
                 return Ok(SummaryOutcome::Skipped);
             };
             if cancellation.is_cancelled() {
@@ -1713,7 +1717,7 @@ impl NoteView {
                                         session,
                                         Some(target.clone()),
                                         None,
-                                        SummaryTrigger::ManualIfEmpty,
+                                        SummaryTrigger::ManualIfUnwritten,
                                         cx,
                                     );
                                 }
@@ -2794,7 +2798,8 @@ mod tests {
             .unwrap();
         assert_eq!(after_retry["body"].as_str(), Some(user_saved.body.as_ref()));
 
-        // Generate on a summary a failed run left unwritten skips it too once it has content.
+        // Generate on a summary a failed run left unwritten skips it once anything was saved there:
+        // content, or a deliberately cleared summary.
         cx.update(|cx| {
             jobs.update(cx, |jobs, cx| {
                 assert!(
@@ -2803,7 +2808,7 @@ mod tests {
                         session.clone(),
                         Some(DocumentId("d".into())),
                         None,
-                        SummaryTrigger::ManualIfEmpty,
+                        SummaryTrigger::ManualIfUnwritten,
                         cx,
                     )
                     .is_started()
@@ -2827,6 +2832,45 @@ mod tests {
             after_generate["body"].as_str(),
             Some(user_saved.body.as_ref())
         );
+        let cleared = json!({"type": "doc", "content": [{"type": "paragraph"}]}).to_string();
+        sql(
+            "UPDATE session_documents SET body = ? WHERE id = 'd'",
+            vec![json!(cleared)],
+        );
+        cx.update(|cx| {
+            jobs.update(cx, |jobs, cx| {
+                assert!(
+                    jobs.generate(
+                        runtime.clone(),
+                        session.clone(),
+                        Some(DocumentId("d".into())),
+                        None,
+                        SummaryTrigger::ManualIfUnwritten,
+                        cx,
+                    )
+                    .is_started()
+                );
+            });
+        });
+        wait_until(cx, |cx| {
+            cx.read(|cx| {
+                if let Some(failed) = jobs.read(cx).failed(&session) {
+                    panic!("generate skip failed unexpectedly: {}", failed.error);
+                }
+                !jobs.read(cx).has_job(&session)
+            })
+        });
+        assert_eq!(provider_calls.load(Ordering::SeqCst), 0);
+        let after_cleared = sql(
+            "SELECT kind, template_id, body FROM session_documents WHERE id = 'd'",
+            vec![],
+        )
+        .into_iter()
+        .next()
+        .unwrap();
+        assert_eq!(after_cleared["body"].as_str(), Some(cleared.as_str()));
+        assert_eq!(after_cleared["kind"].as_str(), Some("summary"));
+        assert_eq!(after_cleared["template_id"].as_str(), Some(""));
 
         // Explicit regeneration still replaces the non-empty summary and applies template metadata.
         cx.update(|cx| {

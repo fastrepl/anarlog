@@ -409,6 +409,13 @@ fn summary_ids(details: &[Value], session: &SessionId, transcript_done: bool) ->
     }
 }
 
+/// The empty body a generation creates before it writes anything.
+pub(crate) fn summary_unwritten(body_format: &str, body: &str) -> bool {
+    body_format == "prosemirror_json"
+        && serde_json::from_str::<Value>(body)
+            .is_ok_and(|body| body == json!({"type": "doc", "content": []}))
+}
+
 /// Shipping's `hasSummaryContent`: text or non-text content beyond a synthesized title heading.
 pub(crate) fn summary_has_content(body: &str, title: &str) -> bool {
     const TEXT_CONTAINER_TYPES: &[&str] = &[
@@ -2764,13 +2771,10 @@ impl NoteView {
                 first_line_title(&document.body).is_some()
             }
         });
-        // The empty body a generation creates before it writes anything.
         let unwritten = !has_content
-            && document.as_ref().is_some_and(|document| {
-                document.body_format.as_ref() == "prosemirror_json"
-                    && serde_json::from_str::<Value>(&document.body)
-                        .is_ok_and(|body| body == json!({"type": "doc", "content": []}))
-            });
+            && document
+                .as_ref()
+                .is_some_and(|document| summary_unwritten(&document.body_format, &document.body));
         let title = session.summary.title.to_string();
         if let Some(state) = self.summary_state(
             document.as_ref().map(|document| &document.id),
