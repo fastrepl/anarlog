@@ -57,8 +57,8 @@ Swiss-technical, Bloomberg-terminal, forensic dossier. Nothing from Char's films
 - Elements that wipe in set `visibility: hidden` at zero, so a hidden panel never catches a stray hairline.
 - Pin growing containers to a fixed `top` so new rows do not push earlier content.
 - `render.mjs` exits non-zero on any page error or console error. Fix every one before rendering frames.
-- Playwright: the repo does not depend on it. `render.mjs` tries `PLAYWRIGHT_MODULE`, then the repo's `node_modules`, then `~/Dev/char/storybook`. Never add it to `package.json` for a film.
-- On this Mac, Homebrew's `node` can break; run the scripts with mise Node 22 (`~/.local/share/mise/installs/node/22.*/bin/node`).
+- Playwright: the repo does not depend on it. `render.mjs` tries `PLAYWRIGHT_MODULE`, then the repo's `node_modules`. Install it once in a scratch folder outside the repo (`npm i playwright`, then `npx playwright install chromium`) and set `PLAYWRIGHT_MODULE` to its `node_modules/playwright`. Never add it to `package.json` for a film.
+- Run the scripts with Node 22, the version CI uses. If the `node` on `PATH` is broken (Homebrew's can be), run them with any working Node 22 binary.
 - Keep films, renders, takes and music outside the repo. Only the skill is committed.
 
 ## References

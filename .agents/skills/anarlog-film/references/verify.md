@@ -2,16 +2,15 @@
 
 ## Commands
 
-Run from the film folder (`~/Documents/anarlog-films/<epNN-slug>/`), with `SK` set to the skill's absolute path and a working Node 22:
+Run from the film folder (`~/Documents/anarlog-films/<epNN-slug>/`), with `SK` set to the skill's absolute path and a working Node 22 as `node` (see the Playwright and Node notes in [SKILL.md](../SKILL.md#gotchas)):
 
 ```sh
-SK=/Users/johnjeong/Dev/anarlog/.agents/skills/anarlog-film
-NODE=$(ls -d ~/.local/share/mise/installs/node/22.*/bin/node | tail -1)   # Homebrew node can be broken here
+SK="$(git -C /path/to/anarlog rev-parse --show-toplevel)/.agents/skills/anarlog-film"
 
-$NODE $SK/scripts/render.mjs film.html shots shots 0.6,2.6,5.0,8.4,...   # frames at film times (no list: every 2s)
+node $SK/scripts/render.mjs film.html shots shots 0.6,2.6,5.0,8.4,...   # frames at film times (no list: every 2s)
 uv run --with pillow python3 $SK/scripts/sheet.py shots 3               # shots/sheet.png: read it
 uv run --with pillow python3 $SK/scripts/sheet.py shots 2 920,72,1800,1024  # same, cropped to the demo at full size
-$NODE $SK/scripts/render.mjs film.html frames frames 30                 # every frame (run in the background)
+node $SK/scripts/render.mjs film.html frames frames 30                 # every frame (run in the background)
 bash $SK/scripts/mux.sh frames film-voice.mp4 narration-1.mp3 2.2       # voice only, take untouched
 python3 $SK/scripts/music.py bed music 2.2 <endAt> music.wav            # prints film_end
 MUSIC=music.wav bash $SK/scripts/mux.sh frames film.mp4 narration-1.mp3 2.2
@@ -22,9 +21,9 @@ Vertical:
 ```sh
 uv run --with faster-whisper python3 $SK/scripts/captions.py film-voice.mp4 film.srt narration.txt
 python3 $SK/scripts/vertical-page.py film.html film-vertical.html --srt film.srt
-$NODE $SK/scripts/render.mjs film-vertical.html shots shots-vertical <times>
+node $SK/scripts/render.mjs film-vertical.html shots shots-vertical <times>
 uv run --with pillow python3 $SK/scripts/sheet.py shots-vertical 8
-$NODE $SK/scripts/render.mjs film-vertical.html frames frames-vertical
+node $SK/scripts/render.mjs film-vertical.html frames frames-vertical
 MUSIC=music.wav bash $SK/scripts/mux.sh frames-vertical film-vertical.mp4 narration-1.mp3 2.2
 ```
 
