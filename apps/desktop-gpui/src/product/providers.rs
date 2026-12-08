@@ -765,8 +765,9 @@ impl ProviderView {
         self.model_lists_open.cancel();
     }
 
-    /// While the main window is hidden no model list is on screen, even if a background change
-    /// re-selects this page.
+    /// While the main window is hidden or inactive, which also covers app hiding and
+    /// minimizing, no check starts, even if a background change re-selects this page. Activating
+    /// the window again lifts this.
     pub fn set_window_hidden(&mut self, hidden: bool) {
         self.window_hidden = hidden;
         if hidden {

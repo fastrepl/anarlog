@@ -294,7 +294,7 @@ impl ProductPane {
         }
     }
 
-    /// No model list check starts while the main window is hidden.
+    /// No model list check starts while the main window is hidden or inactive.
     pub fn set_main_window_hidden(&mut self, hidden: bool, cx: &mut Context<Self>) {
         if let Some(providers) = &self.providers {
             providers.update(cx, |view, _| view.set_window_hidden(hidden));

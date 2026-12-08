@@ -472,9 +472,6 @@ impl ApplicationView {
         cx.activate(true);
         window.activate_window();
         super::lock::main_shown(cx);
-        if let Some(product) = &self.product {
-            product.update(cx, |product, cx| product.set_main_window_hidden(false, cx));
-        }
     }
 
     /// Quitting stops an active recording, so it asks first, unless no dialog can be seen to
