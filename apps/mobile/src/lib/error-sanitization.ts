@@ -118,16 +118,6 @@ function sanitizeStacktrace(stacktrace: StacktraceLike): StacktraceLike {
   };
 }
 
-/** Links a report to the PostHog distinct id only while usage analytics are allowed. */
-export async function errorReportingUser(
-  analyticsAllowed: boolean,
-  accountUserId: string | null,
-  installId: () => Promise<string>,
-): Promise<{ id: string } | undefined> {
-  if (!analyticsAllowed) return undefined;
-  return { id: accountUserId ?? (await installId()) };
-}
-
 export function sanitizeBreadcrumb<T extends BreadcrumbLike>(breadcrumb: T): T {
   return {
     category: breadcrumb.category,

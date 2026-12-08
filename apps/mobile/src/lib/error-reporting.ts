@@ -9,10 +9,9 @@ import { Platform } from "react-native";
 
 import { isUserError, isUserErrorEvent } from "@anlg/user-error";
 
-import { getAnonymousId } from "@/lib/analytics";
+import { analyticsDistinctId } from "@/lib/analytics";
 import { env } from "@/lib/env";
 import {
-  errorReportingUser,
   normalizeOperationalError,
   operationalErrorMetadata,
   sanitizeBreadcrumb,
@@ -27,7 +26,6 @@ import {
 
 type ErrorContextValue = null | boolean | number | string;
 const capturedErrors = new WeakSet<object>();
-let accountUserId: string | null = null;
 
 export function sanitizeErrorEvent(event: ErrorEvent): ErrorEvent {
   return sanitizeMobileErrorEvent(
@@ -36,12 +34,8 @@ export function sanitizeErrorEvent(event: ErrorEvent): ErrorEvent {
 }
 
 async function withErrorReportingUser(event: ErrorEvent) {
-  const user = await errorReportingUser(
-    getPrivacyPreferences().analytics,
-    accountUserId,
-    getAnonymousId,
-  );
-  if (user) event.user = user;
+  const id = await analyticsDistinctId();
+  if (id) event.user = { id };
   return event;
 }
 
@@ -180,6 +174,6 @@ export function addNavigationBreadcrumb(from: string | null, to: string) {
   });
 }
 
-export function setErrorReportingUser(userId: string | null) {
-  accountUserId = userId;
+export function setErrorReportingUser(_userId: string | null) {
+  Sentry.setUser(null);
 }

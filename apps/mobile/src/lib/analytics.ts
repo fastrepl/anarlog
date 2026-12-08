@@ -166,17 +166,31 @@ function eventIdentity(current: AnalyticsIdentity): EventIdentity {
   };
 }
 
-export async function getAnonymousId() {
-  return (await (identity ??= loadIdentity())).anonymousId;
-}
-
-async function captureIdentity() {
-  const current = await updateIdentity((current) =>
+function currentIdentity() {
+  return updateIdentity((current) =>
     current.accountUserId === null && current.linkedUserId !== null
       ? startAnonymousIdentity(null)
       : current,
   );
-  return eventIdentity(current);
+}
+
+async function captureIdentity() {
+  return eventIdentity(await currentIdentity());
+}
+
+// The distinct id events would use now, without sending an event or touching
+// the session. Nothing until auth restore reports the account, since the
+// saved one may be stale.
+export async function analyticsDistinctId() {
+  if (
+    !enabled ||
+    accountUserId === undefined ||
+    !getPrivacyPreferences().analytics
+  ) {
+    return undefined;
+  }
+  const current = await currentIdentity();
+  return current.accountUserId ?? current.anonymousId;
 }
 
 function sanitizeAnalyticsProperties(properties: Record<string, unknown>) {

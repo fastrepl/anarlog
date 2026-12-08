@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { test } from "node:test";
@@ -8,6 +9,7 @@ const fixture = (globalThis.errorReportingFixture = {
   storage: new Map(),
   readError: null,
   starts: 0,
+  analytics: [],
 });
 const mocks = {
   "@react-native-async-storage/async-storage": `const f = globalThis.errorReportingFixture;
@@ -24,7 +26,7 @@ const mocks = {
     export function init(options) { f.starts++; client = { getOptions: () => options }; }
     export function getClient() { return client; }
     export async function close() { client = null; }`,
-  "@/lib/env": `export const env = { sentryDsn: 'synthetic-dsn', appVariant: 'stable' };`,
+  "@/lib/env": `export const env = { sentryDsn: 'synthetic-dsn', appVariant: 'stable', posthogApiKey: 'synthetic-analytics-key', posthogHost: 'https://analytics.test' };`,
   "expo-constants": `export default { expoConfig: { version: 'test' } };`,
   "react-native": `export const Platform = { OS: 'ios' }; export const AppState = { currentState: 'active', addEventListener: () => ({ remove() {} }) };`,
   "expo-crypto": `export { randomUUID } from 'node:crypto';`,
@@ -36,11 +38,12 @@ registerHooks({
         url: `data:text/javascript,${encodeURIComponent(mocks[specifier])}`,
         shortCircuit: true,
       };
-    if (specifier.startsWith("@/"))
-      return {
-        url: new URL(`${specifier.slice(2)}.ts`, sourceRoot).href,
-        shortCircuit: true,
-      };
+    if (specifier.startsWith("@/")) {
+      const url = new URL(`${specifier.slice(2)}.ts`, sourceRoot);
+      // A relaunched module gets its own copy of the app modules it loads.
+      url.search = new URL(context.parentURL).search;
+      return { url: url.href, shortCircuit: true };
+    }
     if (
       specifier.startsWith(".") &&
       context.parentURL?.startsWith(sourceRoot.href)
@@ -51,6 +54,48 @@ registerHooks({
     return next(specifier, context);
   },
 });
+globalThis.fetch = async (_url, options) => {
+  fixture.analytics.push(JSON.parse(options.body));
+  return new Response(null, { status: 200 });
+};
+const Sentry = await import("@sentry/react-native");
+const PRIVACY_KEY = "anarlog:device-privacy";
+const IDENTITY_KEY = "anarlog:analytics:identity";
+const SHARING_ON = JSON.stringify({ analytics: true, errorReports: true });
+
+async function launch(name) {
+  globalThis.__DEV__ = false;
+  await Sentry.close();
+  fixture.analytics.length = 0;
+  const load = (path) =>
+    import(new URL(`${path}?launch=${name}`, import.meta.url).href);
+  const [analytics, errorReporting, privacy] = await Promise.all([
+    load("./analytics.ts"),
+    load("./error-reporting.ts"),
+    load("../settings/privacy-store.ts"),
+  ]);
+  await errorReporting.initializeErrorReporting();
+  return { ...analytics, ...privacy };
+}
+
+async function report() {
+  const options = Sentry.getClient()?.getOptions();
+  if (!options) return null;
+  return options.beforeSend({
+    exception: { values: [{ type: "Error", value: "Synthetic failure" }] },
+  });
+}
+
+async function sentEvent(event) {
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const match = fixture.analytics.find(
+      (candidate) => candidate.event === event,
+    );
+    if (match) return match.properties;
+    await new Promise(setImmediate);
+  }
+  assert.fail(`${event} was not sent`);
+}
 
 test("error reporting starts once a failed privacy read recovers", async () => {
   globalThis.__DEV__ = false;
@@ -70,4 +115,34 @@ test("error reporting starts once a failed privacy read recovers", async () => {
   await loadPrivacyPreferences();
   await new Promise(setImmediate);
   assert.equal(fixture.starts, 1);
+});
+
+test("error reports carry the PostHog distinct id, and no account until auth restore confirms it", async () => {
+  const [accountA, accountB] = [randomUUID(), randomUUID()];
+  fixture.storage.set(PRIVACY_KEY, SHARING_ON);
+  fixture.storage.set(
+    IDENTITY_KEY,
+    JSON.stringify({
+      anonymousId: randomUUID(),
+      linkedUserId: accountA,
+      accountUserId: accountA,
+    }),
+  );
+  const app = await launch("identity");
+
+  app.captureAnalytics("before_restore");
+  assert.equal((await sentEvent("before_restore")).distinct_id, accountA);
+  assert.equal((await report()).user, undefined);
+
+  for (const [step, userId] of [
+    ["restored", accountA],
+    ["switched", accountB],
+    ["signed_out", null],
+  ]) {
+    app.identifyAnalytics(userId);
+    app.captureAnalytics(step);
+    const distinctId = (await sentEvent(step)).distinct_id;
+    if (userId) assert.equal(distinctId, userId);
+    assert.deepEqual((await report()).user, { id: distinctId }, step);
+  }
 });

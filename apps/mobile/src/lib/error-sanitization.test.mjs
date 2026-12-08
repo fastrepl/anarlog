@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  errorReportingUser,
   normalizeOperationalError,
   operationalErrorMetadata,
   sanitizeMobileErrorEvent,
@@ -179,17 +178,4 @@ test("keeps app bundle frames for source maps but no device paths", () => {
       lineno: 3,
     },
   ]);
-});
-
-test("links reports to the PostHog distinct id only while analytics are allowed", async () => {
-  const installId = async () => "8b0f1c52-6f0e-4f3a-9c43-2d9a8a7d6e10";
-  const account = "6f9619ff-8b86-4d01-b42d-00cf4fc964ff";
-
-  assert.equal(await errorReportingUser(false, account, installId), undefined);
-  assert.deepEqual(await errorReportingUser(true, account, installId), {
-    id: account,
-  });
-  assert.deepEqual(await errorReportingUser(true, null, installId), {
-    id: "8b0f1c52-6f0e-4f3a-9c43-2d9a8a7d6e10",
-  });
 });
