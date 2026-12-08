@@ -764,7 +764,7 @@ async fn first_chat_send_creates_its_group_without_creating_a_summary() {
 #[tokio::test]
 async fn provider_admission_failure_exits_preparing_and_allows_retry() {
     let fixture = Fixture::new().await;
-    // With saved audio, a missing provider records audio only instead of failing.
+    // With "Don't save audio", a missing provider refuses to start, so the failure path is exercised.
     fixture.setting("audio_retention", json!("none")).await;
     let services = fixture.providers("http://127.0.0.1");
     let capture = super::capture::CaptureService::spawn(
