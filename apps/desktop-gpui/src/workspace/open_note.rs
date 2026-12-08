@@ -494,28 +494,31 @@ pub(crate) fn summary_has_content(body: &str, title: &str) -> bool {
 }
 
 /// Whether a summary shows more than a leading heading, whatever the heading says, so a
-/// title-only summary doesn't count as one the person has seen.
-fn summary_has_body(body_format: &str, body: &str) -> bool {
-    if body_format == "markdown" {
-        let mut lines = body.lines().map(str::trim).filter(|line| !line.is_empty());
-        let Some(first) = lines.next() else {
-            return false;
-        };
-        let level = first.len() - first.trim_start_matches('#').len();
-        let heading = (1..=6).contains(&level)
-            && first[level..]
-                .chars()
-                .next()
-                .is_none_or(char::is_whitespace);
-        return !heading || lines.next().is_some();
+/// title-only summary doesn't count as one the person has seen. A first block that repeats the
+/// note title doesn't count either, since the editor turns it into that heading on load.
+fn summary_has_body(body_format: &str, body: &str, title: &str) -> bool {
+    fn blocks(document: &mut Value) -> Option<&mut Vec<Value>> {
+        document.get_mut("content")?.as_array_mut()
     }
-    let Ok(mut document) = serde_json::from_str::<Value>(body) else {
+    let document = if body_format == "markdown" {
+        anlg_tiptap::md_to_tiptap_json(body)
+    } else {
+        serde_json::from_str::<Value>(body).map_err(|error| error.to_string())
+    };
+    let Ok(mut document) = document else {
         return summary_has_content(body, "");
     };
-    if let Some(blocks) = document.get_mut("content").and_then(Value::as_array_mut)
+    if let Some(blocks) = blocks(&mut document)
         && blocks
             .first()
             .is_some_and(|block| block["type"] == "heading")
+    {
+        blocks.remove(0);
+    }
+    let title = title.trim();
+    if !title.is_empty()
+        && first_line_title(&document.to_string()).as_deref() == Some(title)
+        && let Some(blocks) = blocks(&mut document)
     {
         blocks.remove(0);
     }
@@ -2816,7 +2819,7 @@ impl NoteView {
             return Some(state);
         }
         let document = document?;
-        let viewed = summary_has_body(&document.body_format, &document.body);
+        let viewed = summary_has_body(&document.body_format, &document.body, &title);
         // A clean editor opened before a generated revision landed reopens on it.
         let editor = match self.summary_editors.get(&document.id) {
             Some(summary)
@@ -4421,6 +4424,8 @@ mod tests {
         for (body_format, body, viewed) in [
             ("markdown", "# Standup".to_owned(), false),
             ("markdown", "\n## Standup  \n\n".to_owned(), false),
+            ("markdown", "Standup\n=======".to_owned(), false),
+            ("markdown", "Standup".to_owned(), false),
             ("markdown", "# Standup\n\n- Shipped".to_owned(), true),
             ("markdown", "#hashtag only".to_owned(), true),
             ("markdown", "  \n".to_owned(), false),
@@ -4437,11 +4442,22 @@ mod tests {
             ("prosemirror_json", doc(vec![paragraph]), true),
             (
                 "prosemirror_json",
+                doc(vec![
+                    json!({"type": "paragraph", "content": [{"type": "text", "text": "Standup"}]}),
+                ]),
+                false,
+            ),
+            (
+                "prosemirror_json",
                 doc(vec![json!({"type": "paragraph"})]),
                 false,
             ),
         ] {
-            assert_eq!(summary_has_body(body_format, &body), viewed, "{body}");
+            assert_eq!(
+                summary_has_body(body_format, &body, "Standup"),
+                viewed,
+                "{body}"
+            );
         }
     }
 
