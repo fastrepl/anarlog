@@ -309,6 +309,32 @@ fn opening_a_note_from_home_with_the_right_panel_open_keeps_its_sidebar_hidden()
     tree.find(Role::Button, "Home");
 }
 
+/// Leaving Home for another page with the right panel open dropped the sidebar to restore, so
+/// closing the panel there left the sidebar it had squeezed shut.
+#[test]
+fn closing_the_right_panel_on_another_page_brings_its_sidebar_back() {
+    use desktop_gpui::chat::state::ChatEvent;
+    let app = Harness::start();
+    app.chat(|chat, window, cx| chat.event(ChatEvent::OpenRightPanel, window, cx));
+    // The panel squeezes Home until the sidebar collapses.
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |root, _, cx| {
+                root.workspace().clone().update(cx, |workspace, cx| {
+                    if workspace.sidebar_expanded() {
+                        workspace.toggle_sidebar(cx);
+                    }
+                })
+            })
+            .unwrap()
+    });
+    app.settle();
+    app.open(Route::Folder("f-northwind".into()));
+    assert!(app.tree().try_find(Role::Navigation, "Workspace").is_none());
+    app.chat(|chat, window, cx| chat.event(ChatEvent::Close, window, cx));
+    app.tree().find(Role::Navigation, "Workspace");
+}
+
 #[test]
 fn note_header_has_view_tabs_folder_and_a_more_menu() {
     let app = Harness::start();
