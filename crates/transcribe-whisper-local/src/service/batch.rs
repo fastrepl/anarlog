@@ -29,13 +29,18 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use super::response::{TranscriptKind, build_batch_words, build_transcript_response};
 use super::{TARGET_SAMPLE_RATE, build_metadata, build_model, transcribe_chunk};
 
-const MAX_BATCH_AUDIO_BODY_BYTES: usize = 100 * 1024 * 1024;
+// The largest a WAV file can be, so a recording of any length fits; audio is spooled to disk
+// and read in bounded windows, so memory does not grow with it.
+const MAX_BATCH_AUDIO_BODY_BYTES: usize = u32::MAX as usize;
 const MAX_BATCH_CHANNELS: usize = 8;
 const MAX_CONCURRENT_HTTP_BATCH_JOBS: usize = 1;
 const MAX_REJECTED_BATCH_DRAIN_BYTES: usize = 64 * 1024;
 const MAX_REJECTED_BATCH_DRAIN_CHUNKS: usize = 64;
 const REJECTED_BATCH_DRAIN_TIMEOUT: Duration = Duration::from_millis(100);
 const CHANNEL_WINDOW_SAMPLES: usize = TARGET_SAMPLE_RATE as usize * 2 * 60;
+// Each resampled channel is a WAV file of f32 samples, and a WAV data length is a u32 (about
+// 18 hours at 16 kHz). Compressed input can resample to more than that.
+const MAX_CHANNEL_SAMPLES: usize = (u32::MAX as usize - 1024) / size_of::<f32>();
 
 #[derive(Clone, Default)]
 struct BatchCancellation {
@@ -454,6 +459,18 @@ fn resample_to_channel_files<S>(
 where
     S: Source<Item = f32>,
 {
+    resample_to_channel_files_with_limit(source, event_tx, cancellation, MAX_CHANNEL_SAMPLES)
+}
+
+fn resample_to_channel_files_with_limit<S>(
+    source: S,
+    event_tx: Option<&BatchEventSender>,
+    cancellation: &BatchCancellation,
+    max_channel_samples: usize,
+) -> Result<Vec<ResampledChannelFile>, crate::Error>
+where
+    S: Source<Item = f32>,
+{
     let channel_count = u16::from(source.channels()).max(1) as usize;
     if channel_count > MAX_BATCH_CHANNELS {
         return Err(crate::Error::protocol(format!(
@@ -483,6 +500,7 @@ where
         })
         .collect::<Result<Vec<_>, _>>()?;
 
+    let mut written = 0_usize;
     let info = anlg_audio_utils::for_each_resampled_channel_block::<_, crate::Error>(
         source,
         TARGET_SAMPLE_RATE,
@@ -492,6 +510,12 @@ where
             }
             if event_tx.is_some_and(BatchEventSender::is_closed) {
                 return Err(batch_receiver_unavailable());
+            }
+            written += channels.first().map_or(0, |channel| channel.len());
+            if written > max_channel_samples {
+                return Err(crate::Error::protocol(
+                    "the recording is longer than whisper-local batch transcription supports",
+                ));
             }
             for (writer, channel) in writers.iter_mut().zip(channels) {
                 for sample in *channel {
@@ -712,7 +736,8 @@ mod tests {
         BatchAudioWriteError, BatchCancellation, CancelBatchOnDrop, ChannelChunkIterator,
         MAX_REJECTED_BATCH_DRAIN_BYTES, ResampledChannelFile, batch_busy_response,
         drain_rejected_batch_audio, ensure_batch_active, resample_to_channel_files,
-        spawn_batch_job, spool_batch_audio_with_limit, try_acquire_http_batch_permit,
+        resample_to_channel_files_with_limit, spawn_batch_job, spool_batch_audio,
+        spool_batch_audio_with_limit, try_acquire_http_batch_permit,
     };
 
     #[test]
@@ -793,6 +818,19 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn batch_body_spooling_accepts_bodies_over_100_mib() {
+        static CHUNK: [u8; 1 << 20] = [0; 1 << 20];
+        const CHUNKS: usize = 101;
+        let body = Body::from_stream(futures_util::stream::iter(
+            (0..CHUNKS).map(|_| Ok::<_, Infallible>(Bytes::from_static(&CHUNK))),
+        ));
+
+        let audio = spool_batch_audio(body, "audio/wav").await.unwrap();
+
+        assert_eq!(audio.len, (CHUNKS * CHUNK.len()) as u64);
+    }
+
+    #[tokio::test]
     async fn rejected_batch_body_drain_stops_at_its_byte_bound() {
         const CHUNK_BYTES: usize = 8 * 1_024;
 
@@ -837,6 +875,21 @@ mod tests {
 
         assert!(error.to_string().contains("at most 8 audio channels"));
         assert!(error.to_string().contains("declares 9"));
+    }
+
+    #[test]
+    fn channel_files_stop_before_their_sample_limit() {
+        let source = rodio::buffer::SamplesBuffer::new(
+            std::num::NonZeroU16::new(1).unwrap(),
+            std::num::NonZeroU32::new(16_000).unwrap(),
+            vec![0.0; 1_600],
+        );
+
+        let cancellation = BatchCancellation::default();
+        let error =
+            resample_to_channel_files_with_limit(source, None, &cancellation, 800).unwrap_err();
+
+        assert!(error.to_string().contains("longer than"), "{error}");
     }
 
     #[test]
