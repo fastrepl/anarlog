@@ -20,6 +20,7 @@ type GoogleTagState = {
   consent: ConsentState;
   analyticsConfigured: boolean;
   adsConfigured: boolean;
+  loadingTags: Set<string>;
   loadedTags: Set<string>;
 };
 
@@ -33,6 +34,7 @@ function getGoogleTagState(win: Window): GoogleTagState {
       consent: { analytics: false, marketing: false },
       analyticsConfigured: false,
       adsConfigured: false,
+      loadingTags: new Set(),
       loadedTags: new Set(),
     };
     tagStateByWindow.set(win, state);
@@ -198,21 +200,25 @@ export function updateGoogleTagRoute({
 }
 
 // Google's tags report the real address in pings that ignore page_location:
-// Google Analytics' tag diagnostics send the path, and Google Ads' page-load
-// ping sends the path, the query and the referrer's path. So each tag loads,
-// and is configured once its script has loaded, only while the current route
-// has no identifier in its path and is neither private nor an admin page.
-// Google Analytics also waits for an address without site-search terms, and
-// Google Ads for one whose query holds only its click parameters and a
-// referrer that is a bare site or one of our own routes without an identifier.
+// their sampled diagnostics send the path, Google Analytics' site search sends
+// the search terms, and Google Ads' page-load ping sends the path, the query
+// and the referrer's path. So each tag loads, and is configured once its
+// script has loaded, only while the address has no identifier in its path and
+// is neither private nor an admin page. Google Analytics also waits for an
+// address without site-search terms, and Google Ads for one whose query holds
+// only its click parameters and a referrer that is a bare site or one of our
+// own routes without an identifier.
 function hasIdentifier(pathname: string) {
   return (
     normalizePath(pathname) !== pathname || /^\/invite(\/|$)/i.test(pathname)
   );
 }
 
-function routeBlocked() {
-  const { pathname, search } = window.location;
+function currentAddress() {
+  return new URL(window.location.href);
+}
+
+function routeBlocked({ pathname, search }: URL) {
   return (
     hasIdentifier(pathname) ||
     isAdminPathname(pathname) ||
@@ -220,29 +226,27 @@ function routeBlocked() {
   );
 }
 
-function queryKeys() {
-  return [...new URLSearchParams(window.location.search).keys()];
-}
-
-function googleAnalyticsBlocked() {
+function googleAnalyticsBlocked(address: URL) {
   return (
-    routeBlocked() ||
-    queryKeys().some((key) =>
+    routeBlocked(address) ||
+    [...address.searchParams.keys()].some((key) =>
       SITE_SEARCH_PARAMETERS.includes(key.toLowerCase()),
     )
   );
 }
 
-function googleAdsRouteBlocked() {
+function googleAdsRouteBlocked(address: URL) {
   if (
-    routeBlocked() ||
-    queryKeys().some((key) => !AD_CLICK_PARAMETERS.includes(key))
+    routeBlocked(address) ||
+    [...address.searchParams.keys()].some(
+      (key) => !AD_CLICK_PARAMETERS.includes(key),
+    )
   ) {
     return true;
   }
   try {
     const referrer = new URL(document.referrer);
-    return referrer.origin === window.location.origin
+    return referrer.origin === address.origin
       ? hasIdentifier(referrer.pathname)
       : referrer.pathname !== "/";
   } catch {
@@ -250,9 +254,45 @@ function googleAdsRouteBlocked() {
   }
 }
 
+// True when Google Ads can't take a conversion here: it isn't configured or
+// loading on this page, or the consent or the address doesn't allow it.
 export function googleAdsBlocked() {
   if (typeof window === "undefined") return false;
-  return !getGoogleTagState(window).adsConfigured || googleAdsRouteBlocked();
+  const state = getGoogleTagState(window);
+  return (
+    !state.consent.marketing ||
+    googleAdsRouteBlocked(currentAddress()) ||
+    (!state.adsConfigured && !state.loadingTags.has(GOOGLE_ADS_ID))
+  );
+}
+
+// Runs the callback once Google Ads' script has loaded or failed, right away
+// when it isn't loading, so a conversion made while it loads isn't lost.
+export function whenGoogleAdsReady(callback: () => void) {
+  if (
+    typeof window === "undefined" ||
+    !getGoogleTagState(window).loadingTags.has(GOOGLE_ADS_ID)
+  ) {
+    callback();
+    return;
+  }
+  const script = document.getElementById(`${GOOGLE_TAG_ID}-${GOOGLE_ADS_ID}`);
+  script?.addEventListener("load", callback, { once: true });
+  script?.addEventListener("error", callback, { once: true });
+}
+
+// A tag script still loading runs Google's diagnostics against whatever address
+// the page has once it arrives, so it must not arrive at an address that tag
+// must not see.
+export function loadingGoogleTagForbids(href: string) {
+  if (typeof window === "undefined") return false;
+  const state = getGoogleTagState(window);
+  const address = new URL(href, window.location.href);
+  return (
+    (state.loadingTags.has(GOOGLE_ANALYTICS_ID) &&
+      googleAnalyticsBlocked(address)) ||
+    (state.loadingTags.has(GOOGLE_ADS_ID) && googleAdsRouteBlocked(address))
+  );
 }
 
 function configureGoogleAnalytics(gtag: (...args: unknown[]) => void) {
@@ -260,7 +300,7 @@ function configureGoogleAnalytics(gtag: (...args: unknown[]) => void) {
   const blocked = () =>
     state.analyticsConfigured ||
     !state.consent.analytics ||
-    googleAnalyticsBlocked();
+    googleAnalyticsBlocked(currentAddress());
   if (blocked()) return;
   loadGoogleTagScript(GOOGLE_ANALYTICS_ID, () => {
     if (blocked()) return;
@@ -282,7 +322,9 @@ function configureGoogleAnalytics(gtag: (...args: unknown[]) => void) {
 function configureGoogleAds(gtag: (...args: unknown[]) => void) {
   const state = getGoogleTagState(window);
   const blocked = () =>
-    state.adsConfigured || !state.consent.marketing || googleAdsRouteBlocked();
+    state.adsConfigured ||
+    !state.consent.marketing ||
+    googleAdsRouteBlocked(currentAddress());
   if (blocked()) return;
   loadGoogleTagScript(GOOGLE_ADS_ID, () => {
     if (blocked()) return;
@@ -309,7 +351,16 @@ function loadGoogleTagScript(tagId: string, onLoad: () => void) {
     script.id = id;
     script.src = `https://www.googletagmanager.com/gtag/js?id=${tagId}`;
     script.async = true;
-    script.addEventListener("load", () => state.loadedTags.add(tagId), {
+    state.loadingTags.add(tagId);
+    script.addEventListener(
+      "load",
+      () => {
+        state.loadingTags.delete(tagId);
+        state.loadedTags.add(tagId);
+      },
+      { once: true },
+    );
+    script.addEventListener("error", () => state.loadingTags.delete(tagId), {
       once: true,
     });
     document.head.appendChild(script);

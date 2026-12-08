@@ -1,4 +1,8 @@
-import { googleAdsBlocked, googleAdsPageFields } from "./google-tag.ts";
+import {
+  googleAdsBlocked,
+  googleAdsPageFields,
+  whenGoogleAdsReady,
+} from "./google-tag.ts";
 
 export function reportDownloadConversion(
   gtag: ((...args: unknown[]) => void) | undefined,
@@ -17,14 +21,20 @@ export function reportDownloadConversion(
     return;
   }
   if (onComplete) timeout = setTimeout(finish, 1000);
-  try {
-    gtag("event", "conversion", {
-      send_to: "AW-18481972229/i7OTCMKHiJUdEIWI8uxE",
-      ...googleAdsPageFields(),
-      event_callback: finish,
-      event_timeout: 1000,
-    });
-  } catch {
-    finish();
-  }
+  whenGoogleAdsReady(() => {
+    if (googleAdsBlocked()) {
+      finish();
+      return;
+    }
+    try {
+      gtag("event", "conversion", {
+        send_to: "AW-18481972229/i7OTCMKHiJUdEIWI8uxE",
+        ...googleAdsPageFields(),
+        event_callback: finish,
+        event_timeout: 1000,
+      });
+    } catch {
+      finish();
+    }
+  });
 }

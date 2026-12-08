@@ -10,6 +10,7 @@ import {
   GOOGLE_TAG_ID,
   configureGoogleTag,
   disableGoogleTag,
+  loadingGoogleTagForbids,
   updateGoogleTagConsent,
   updateGoogleTagRoute,
 } from "./google-tag.ts";
@@ -456,6 +457,81 @@ test("a tag script that finishes loading after navigation configures only on a r
       ],
       blockedRoute,
     );
+  }
+});
+
+test("while a tag script loads, it flags the addresses it must not see", (t) => {
+  installDom(t, "https://anarlog.so/pricing/", "https://www.google.com/");
+
+  configureGoogleTag({ analyticsEnabled: true, marketingEnabled: true });
+
+  const forbidden = [
+    "/invite/0123456789abcdef01234567/",
+    "/admin/",
+    "/reset-password/?token=SECRET",
+    "/blog/?q=private+words",
+    "/pricing/?utm_source=news",
+  ];
+  for (const href of forbidden) {
+    assert.equal(loadingGoogleTagForbids(href), true, href);
+  }
+  for (const href of ["/download/", "/pricing/?gclid=CLICK1", "/blog/"]) {
+    assert.equal(loadingGoogleTagForbids(href), false, href);
+  }
+
+  loadTagScripts();
+  for (const href of forbidden) {
+    assert.equal(loadingGoogleTagForbids(href), false, href);
+  }
+});
+
+test("a download conversion made while Google Ads loads waits for it, and is dropped if the address no longer allows it", (t) => {
+  for (const movedTo of [undefined, "/invite/0123456789abcdef01234567/"]) {
+    const win = installDom(
+      t,
+      "https://anarlog.so/download/?gclid=CLICK1",
+      "https://www.google.com/",
+    );
+    const conversion = () =>
+      dataLayerEntries(win).find(
+        (entry) => entry[0] === "event" && entry[1] === "conversion",
+      );
+
+    configureGoogleTag({ analyticsEnabled: false, marketingEnabled: true });
+    let navigated = false;
+    reportDownloadConversion(win.gtag, () => {
+      navigated = true;
+    });
+
+    assert.equal(conversion(), undefined);
+    assert.equal(navigated, false);
+
+    if (movedTo) win.history.pushState(null, "", movedTo);
+    loadTagScripts();
+
+    if (movedTo) {
+      assert.deepEqual(tagCommands(win), []);
+      assert.equal(navigated, true);
+      continue;
+    }
+    assert.deepEqual(
+      tagCommands(win).map(([command, target]) => [command, target]),
+      [
+        ["config", GOOGLE_ADS_ID],
+        ["event", "conversion"],
+      ],
+    );
+    const fields = conversion()?.[2] as {
+      page_location: string;
+      event_callback: () => void;
+    };
+    assert.equal(
+      fields.page_location,
+      "https://anarlog.so/download/?gclid=CLICK1",
+    );
+    assert.equal(navigated, false);
+    fields.event_callback();
+    assert.equal(navigated, true);
   }
 });
 

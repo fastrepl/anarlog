@@ -26,6 +26,7 @@ import { hasGlobalPrivacyControl } from "@/lib/global-privacy-control";
 import {
   configureGoogleTag,
   disableGoogleTag,
+  loadingGoogleTagForbids,
   updateGoogleTagConsent,
   updateGoogleTagRoute,
 } from "@/lib/google-tag";
@@ -68,9 +69,33 @@ function GoogleTagScript({
     }
 
     configureGoogleTag({ analyticsEnabled, marketingEnabled });
-    return router.subscribe("onResolved", () =>
+    // Going to an address a still-loading tag must not see loads that page in
+    // full instead, so the tag's script never runs there.
+    const unblock = router.history.block({
+      blockerFn: ({ nextLocation, action }) => {
+        if (!loadingGoogleTagForbids(nextLocation.href)) return false;
+        if (action === "PUSH") {
+          window.location.assign(nextLocation.href);
+          return true;
+        }
+        if (action === "REPLACE") {
+          window.location.replace(nextLocation.href);
+          return true;
+        }
+        // Back and forward have already changed the address.
+        window.stop();
+        window.location.reload();
+        return false;
+      },
+      enableBeforeUnload: false,
+    });
+    const unsubscribe = router.subscribe("onResolved", () =>
       updateGoogleTagRoute({ analyticsEnabled, marketingEnabled }),
     );
+    return () => {
+      unblock();
+      unsubscribe();
+    };
   });
 
   return null;
