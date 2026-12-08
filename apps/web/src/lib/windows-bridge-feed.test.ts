@@ -47,7 +47,7 @@ test("lets the CDN cache only a successful manifest", async () => {
   assert.equal(response.headers.get("Cache-Control"), "no-store");
   assert.equal(
     response.headers.get("Vercel-CDN-Cache-Control"),
-    "max-age=300, stale-while-revalidate=3600, stale-if-error=86400",
+    "max-age=300, stale-while-revalidate=86400, stale-if-error=86400",
   );
   assert.equal(
     (await response.json()).url,
@@ -55,16 +55,19 @@ test("lets the CDN cache only a successful manifest", async () => {
   );
 });
 
-test("never caches an upstream error or a missing update", async () => {
-  for (const [upstream, status] of [
-    [429, 502],
-    [500, 502],
-    [204, 204],
-  ]) {
-    const response = await windowsBridgeFeed(
-      async () => new Response(null, { status: upstream }),
-    );
-    assert.equal(response.status, status);
+test("answers an upstream failure with an uncached no-update", async () => {
+  const upstreams: Array<() => Promise<Response>> = [
+    async () => new Response(null, { status: 429 }),
+    async () => new Response(null, { status: 500 }),
+    async () => new Response(null, { status: 204 }),
+    async () => new Response("<html>", { status: 200 }),
+    async () => {
+      throw new TypeError("fetch failed");
+    },
+  ];
+  for (const upstream of upstreams) {
+    const response = await windowsBridgeFeed(upstream);
+    assert.equal(response.status, 204);
     assert.equal(response.headers.get("Cache-Control"), "no-store");
     assert.equal(response.headers.get("Vercel-CDN-Cache-Control"), null);
   }

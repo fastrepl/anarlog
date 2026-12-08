@@ -3,9 +3,11 @@ export const WINDOWS_BRIDGE_FEED =
   "https://cdn.crabnebula.app/update/fastrepl/anarlog/windows-x86_64-nsis/1.4.36?channel=stable";
 
 // CrabNebula rate-limits Vercel's egress, so the CDN keeps the last good manifest and asks
-// CrabNebula at most every few minutes. Only a manifest is cached; errors never are.
+// CrabNebula at most every few minutes. Only a manifest is cached. Without one, the feed
+// answers "no update" uncached, and 1.4.36 checks again in 30 minutes instead of logging
+// a failure; the long stale-while-revalidate keeps a cached manifest through failed refreshes.
 const CDN_CACHE =
-  "max-age=300, stale-while-revalidate=3600, stale-if-error=86400";
+  "max-age=300, stale-while-revalidate=86400, stale-if-error=86400";
 
 export function withRangedAsset<T extends { url?: unknown }>(manifest: T): T {
   if (typeof manifest.url !== "string") return manifest;
@@ -19,14 +21,16 @@ export function withRangedAsset<T extends { url?: unknown }>(manifest: T): T {
 }
 
 export async function windowsBridgeFeed(request = fetch) {
-  const response = await request(WINDOWS_BRIDGE_FEED);
-  if (response.status !== 200) {
+  const manifest = await request(WINDOWS_BRIDGE_FEED)
+    .then((response) => (response.status === 200 ? response.json() : null))
+    .catch(() => null);
+  if (!manifest) {
     return new Response(null, {
-      status: response.status === 204 ? 204 : 502,
+      status: 204,
       headers: { "Cache-Control": "no-store" },
     });
   }
-  return Response.json(withRangedAsset(await response.json()), {
+  return Response.json(withRangedAsset(manifest), {
     headers: {
       "Cache-Control": "no-store",
       "Vercel-CDN-Cache-Control": CDN_CACHE,
