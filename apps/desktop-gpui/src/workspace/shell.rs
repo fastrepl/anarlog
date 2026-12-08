@@ -1114,10 +1114,12 @@ impl WorkspaceView {
                 automations.suspend(cx);
             }
         });
-        if let Route::Folder(id) = &route {
-            self.folders
-                .update(cx, |folders, cx| folders.select_id(id.clone(), cx));
-        }
+        let folder = match &route {
+            Route::Folder(id) => Some(id.clone()),
+            _ => None,
+        };
+        self.folders
+            .update(cx, |folders, cx| folders.set_route(folder, cx));
         match &route {
             Route::Settings(section) => cx.emit(WorkspaceEvent::Product(match section.as_ref() {
                 "billing" => ProductRoute::Billing,

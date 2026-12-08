@@ -63,6 +63,8 @@ pub struct FoldersView {
     runtime: RuntimeHandle,
     library: Arc<Library>,
     selected: Option<Arc<str>>,
+    /// The catalog id `Route::Folder` shows, so a rename elsewhere keeps that folder open.
+    route: Option<Arc<str>>,
     search: Entity<TextInput>,
     editor: Option<Editor>,
     dialog: Option<Dialog>,
@@ -117,6 +119,7 @@ impl FoldersView {
             runtime,
             library: Arc::default(),
             selected: None,
+            route: None,
             search,
             editor: None,
             dialog: None,
@@ -176,6 +179,7 @@ impl FoldersView {
                         this.icon_overrides
                             .retain(|path, icon| library.icon(path) != *icon);
                         this.library = Arc::new(library);
+                        this.follow_route(cx);
                         this.sync_editor(cx);
                     }
                     Err(error) => this.message = format!("Could not load folders: {error}"),
@@ -190,8 +194,12 @@ impl FoldersView {
         self.commit_instructions(cx);
     }
 
-    /// Selects a folder by catalog row id (pinned folder tabs).
-    pub fn select_id(&mut self, id: Arc<str>, cx: &mut Context<Self>) {
+    /// Shows the folder `Route::Folder` names by catalog row id; `None` once the route shows
+    /// something else.
+    pub fn set_route(&mut self, id: Option<Arc<str>>, cx: &mut Context<Self>) {
+        self.route = id.clone();
+        let Some(id) = id else { return };
+        let shown = id.clone();
         let reply = self
             .runtime
             .read(CancellationToken::new(), move |services| async move {
@@ -210,13 +218,52 @@ impl FoldersView {
             });
         self.run(
             reply,
-            |this, path, cx| {
-                if let Some(path) = path {
-                    this.select(path, cx);
+            move |this, path, cx| {
+                if this.route.as_ref() != Some(&shown) {
+                    return;
+                }
+                match path {
+                    Some(path) => this.select(path, cx),
+                    None => this.leave_route(cx),
                 }
             },
             cx,
         );
+    }
+
+    /// Keeps the route's folder open when another client renames it, and leaves the route once
+    /// the folder is deleted.
+    fn follow_route(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = &self.route else { return };
+        let Some(path) = self
+            .library
+            .ids
+            .iter()
+            .find(|(_, folder)| *folder == id)
+            .map(|(path, _)| path.clone())
+        else {
+            self.leave_route(cx);
+            return;
+        };
+        let old = self.selected.replace(path.clone());
+        // Retargeting keeps typed context, which would otherwise save under the old path.
+        if let Some(editor) = self
+            .editor
+            .as_mut()
+            .filter(|editor| editor.path != path && old.as_ref() == Some(&editor.path))
+        {
+            editor.path = path.clone();
+            editor.name.update(cx, |input, cx| {
+                input.set_text(folders::display_name(&path).into(), cx)
+            });
+        }
+    }
+
+    fn leave_route(&mut self, cx: &mut Context<Self>) {
+        self.route = None;
+        cx.emit(FoldersEvent::Navigate(
+            crate::workspace::navigation::Route::Folders,
+        ));
     }
 
     pub(super) fn library(&self) -> &Library {
@@ -1216,6 +1263,89 @@ mod tests {
         )
         .unwrap();
         assert_eq!(saved.as_ref(), "Typed context");
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    fn settle(
+        cx: &mut gpui::TestAppContext,
+        runtime: &RuntimeHandle,
+        view: &Entity<FoldersView>,
+        done: impl Fn(&FoldersView) -> bool,
+    ) {
+        for _ in 0..2000 {
+            block_on(runtime.flush().unwrap().receive()).unwrap();
+            cx.run_until_parked();
+            if view.read_with(cx, |view, _| done(view)) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    /// Another client renaming the open folder moved its route onto the folder sorted first, and
+    /// deleting it left the route showing that other folder.
+    #[gpui::test]
+    fn an_open_folder_follows_a_rename_elsewhere_and_leaves_its_route_once_deleted(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::{cell::Cell, rc::Rc};
+
+        use crate::workspace::navigation::Route;
+
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        for name in ["Archive", "Clients"] {
+            block_on(folders::create(&runtime, name.into()).unwrap().receive()).unwrap();
+        }
+        let view = cx.new(|cx| FoldersView::new(runtime.clone(), cx));
+        let left = Rc::new(Cell::new(false));
+        cx.update(|cx| {
+            let left = left.clone();
+            cx.subscribe(&view, move |_, event, _| {
+                if matches!(event, FoldersEvent::Navigate(Route::Folders)) {
+                    left.set(true);
+                }
+            })
+            .detach();
+        });
+        view.update(cx, |view, cx| view.watch(cx));
+        settle(cx, &runtime, &view, |view| {
+            view.library.ids.contains_key("Clients")
+        });
+        let id = view.read_with(cx, |view, _| view.library.ids["Clients"].clone());
+        view.update(cx, |view, cx| view.set_route(Some(id), cx));
+        let editing = |view: &FoldersView| view.editor.as_ref().map(|editor| editor.path.clone());
+        settle(cx, &runtime, &view, |view| {
+            editing(view).as_deref() == Some("Clients")
+        });
+
+        block_on(
+            folders::rename(&runtime, "Clients".into(), "Customers".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        settle(cx, &runtime, &view, |view| {
+            view.library.ids.contains_key("Customers")
+        });
+        view.read_with(cx, |view, _| {
+            assert_eq!(editing(view).as_deref(), Some("Customers"));
+        });
+        assert!(!left.get());
+
+        block_on(
+            folders::delete(&runtime, "Customers".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        settle(cx, &runtime, &view, |_| left.get());
+        assert!(left.get(), "a deleted folder leaves its route");
         block_on(runtime.shutdown()).unwrap();
     }
 }
