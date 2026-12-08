@@ -1513,6 +1513,10 @@ fn each_failed_request_is_reported_once_by_the_service_that_failed_it() {
                 event.message.as_deref().unwrap_or_default(),
                 event.tags.get("error.type").map(String::as_str),
                 event.tags.get("http.route").map(String::as_str),
+                event
+                    .tags
+                    .get("http.response.status_code")
+                    .map(String::as_str),
             )
         })
         .collect::<Vec<_>>();
@@ -1522,9 +1526,15 @@ fn each_failed_request_is_reported_once_by_the_service_that_failed_it() {
             (
                 "api_error_response",
                 Some("test_failure"),
-                Some("/reported")
+                Some("/reported"),
+                Some("500"),
             ),
-            ("http_request_failed", Some("502"), Some("/unreported")),
+            (
+                "http_request_failed",
+                Some("502"),
+                Some("/unreported"),
+                Some("502"),
+            ),
         ]
     );
 }
