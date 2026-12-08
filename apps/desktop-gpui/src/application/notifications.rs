@@ -448,6 +448,9 @@ fn choice<'a>(snapshot: &'a Snapshot, key: &str) -> &'a str {
 
 impl ApplicationView {
     pub(super) fn watch_preferences(&mut self, cx: &mut Context<Self>) {
+        if self.preferences_task.is_some() {
+            return;
+        }
         let reply = settings::watch(&self.runtime);
         let runtime = self.runtime.clone();
         let shipping = crate::shipping_store::ShippingStore::get(cx);
@@ -597,23 +600,31 @@ impl ApplicationView {
                 .remove("downloading-model");
         }
         self.notifications.downloading = !downloads.is_empty();
-        let notices = registry(&Inputs {
-            signed_in,
-            stt: (
-                choice(&snapshot, "current_stt_provider"),
-                choice(&snapshot, "current_stt_model"),
-            ),
-            llm: (
-                choice(&snapshot, "current_llm_provider"),
-                choice(&snapshot, "current_llm_model"),
-            ),
-            section,
-            live: self.meeting_live(),
-            downloads: &downloads,
-            update: &update,
-            installing: self.update_installing(),
-            locale: crate::i18n::current_locale(cx),
-        });
+        let locale = crate::i18n::current_locale(cx);
+        // After a failed native startup, setup nudges would bury its error; only an update helps.
+        let notices = if self.startup_error.is_some() {
+            update_notice(&update, self.update_installing(), locale)
+                .into_iter()
+                .collect()
+        } else {
+            registry(&Inputs {
+                signed_in,
+                stt: (
+                    choice(&snapshot, "current_stt_provider"),
+                    choice(&snapshot, "current_stt_model"),
+                ),
+                llm: (
+                    choice(&snapshot, "current_llm_provider"),
+                    choice(&snapshot, "current_llm_model"),
+                ),
+                section,
+                live: self.meeting_live(),
+                downloads: &downloads,
+                update: &update,
+                installing: self.update_installing(),
+                locale,
+            })
+        };
         self.notifications.current(notices, now_ms())
     }
 

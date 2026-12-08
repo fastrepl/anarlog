@@ -247,6 +247,7 @@ jobs:
           retention-days: 7
       - run: cargo test --locked -p cloudsync
       - run: "cargo test --locked -p db-core 'cloudsync::' -- --test-threads=1"
+      - run: cargo test --locked -p updater-core
 
   linux_ci:
     if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call' }}
