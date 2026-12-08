@@ -356,7 +356,7 @@ export function ProScreen({
       }
 
       captureAnalytics("upgrade_clicked", {
-        plan: "pro",
+        target_plan: "pro",
         period: "monthly",
         source: "mobile",
       });
