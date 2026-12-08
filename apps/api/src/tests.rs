@@ -1652,3 +1652,66 @@ fn only_error_events_carry_the_signed_in_account_id() {
         assert!(!serialized.contains(not_an_account));
     }
 }
+
+#[test]
+fn transactions_carry_no_client_request_headers() {
+    let env: &'static Env = Box::leak(Box::new(deserialize_api_env([])));
+    let envelopes = sentry::test::with_captured_envelopes_options(
+        || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(async {
+                    let app = observe_requests(
+                        Router::new().route(
+                            "/usage",
+                            get(|headers: axum::http::HeaderMap| async move {
+                                headers
+                                    .get(anlg_analytics::USAGE_DATA_HEADER)
+                                    .and_then(|value| value.to_str().ok())
+                                    .unwrap_or_default()
+                                    .to_string()
+                            }),
+                        ),
+                        env,
+                    );
+                    let response = app
+                        .oneshot(
+                            Request::get("/usage")
+                                .header(anlg_analytics::USAGE_DATA_HEADER, "off")
+                                .header("x-device-fingerprint", "synthetic-device-fingerprint")
+                                .header(header::USER_AGENT, "synthetic-agent")
+                                .body(Body::empty())
+                                .unwrap(),
+                        )
+                        .await
+                        .unwrap();
+                    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+                    assert_eq!(&body[..], b"off");
+                });
+        },
+        sentry::ClientOptions {
+            traces_sample_rate: 1.0,
+            ..Default::default()
+        },
+    );
+
+    let transactions = envelopes
+        .iter()
+        .flat_map(|envelope| envelope.items())
+        .filter_map(|item| match item {
+            sentry::protocol::EnvelopeItem::Transaction(transaction) => Some(transaction),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(transactions.len(), 1);
+    for envelope in &envelopes {
+        let mut serialized = Vec::new();
+        envelope.to_writer(&mut serialized).unwrap();
+        let serialized = String::from_utf8(serialized).unwrap();
+        assert!(!serialized.contains(anlg_analytics::USAGE_DATA_HEADER));
+        assert!(!serialized.contains("synthetic-device-fingerprint"));
+        assert!(!serialized.contains("synthetic-agent"));
+    }
+}

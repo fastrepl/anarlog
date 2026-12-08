@@ -202,12 +202,26 @@ fn needs_failure_report(response: &axum::http::Response<Body>) -> bool {
         && sentry::Hub::current().last_event_id().is_none()
 }
 
+/// SentryHttpLayer copies every request header it doesn't consider sensitive onto the
+/// transaction, which skips `before_send`. Client headers such as the device fingerprint and
+/// the usage-data opt-out must not reach Sentry, so mark them all sensitive first; handlers
+/// still read them as before.
+async fn hide_request_headers_from_sentry(mut request: Request<Body>) -> Request<Body> {
+    for value in request.headers_mut().values_mut() {
+        value.set_sensitive(true);
+    }
+    request
+}
+
 fn observe_requests(router: Router, env: &'static Env) -> Router {
     router.layer(
         ServiceBuilder::new()
             .layer(SetRequestIdLayer::x_request_id(MakeRequestUuid))
             .layer(PropagateRequestIdLayer::x_request_id())
             .layer(NewSentryLayer::<Request<Body>>::new_from_top())
+            .layer(axum::middleware::map_request(
+                hide_request_headers_from_sentry,
+            ))
             .layer(SentryHttpLayer::new().enable_transaction())
             .layer(
                 TraceLayer::new_for_http()
