@@ -157,6 +157,7 @@ struct ParsedMarker {
     inherited: Vec<CaptureTarget>,
     retained: bool,
     preserve_existing_archive: bool,
+    audio_only: bool,
     earliest: i64,
 }
 
@@ -257,6 +258,7 @@ fn parse_marker_row(row: &serde_json::Value) -> Result<ParsedMarker> {
         .ok_or_else(|| failure("Invalid interrupted capture marker; original marker preserved."))?;
     let retained = marker["retainAudio"].as_bool().unwrap_or(true);
     let preserve_existing_archive = marker["preserveExistingArchive"].as_bool().unwrap_or(false);
+    let audio_only = marker["audioOnly"].as_bool().unwrap_or(false);
     let inherited_array = marker["inheritedCaptures"].as_array();
     let inherited: Vec<CaptureTarget> = inherited_array
         .into_iter()
@@ -276,6 +278,7 @@ fn parse_marker_row(row: &serde_json::Value) -> Result<ParsedMarker> {
         inherited,
         retained,
         preserve_existing_archive,
+        audio_only,
         earliest,
     })
 }
@@ -715,6 +718,7 @@ async fn recover_marker_row(
         primary,
         inherited,
         retained,
+        audio_only,
         earliest,
         ..
     } = parsed;
@@ -1052,7 +1056,7 @@ async fn recover_marker_row(
                         runtime,
                         validated_path,
                         session.clone(),
-                        false,
+                        audio_only,
                     )
                     .await
                 {
@@ -1240,6 +1244,7 @@ fn recovery_marker(
     inherited: &[CaptureTarget],
     retained: bool,
     preserve_existing_archive: bool,
+    audio_only: bool,
 ) -> serde_json::Value {
     let mut marker = json!({
         "version": 1,
@@ -1259,6 +1264,9 @@ fn recovery_marker(
     });
     if preserve_existing_archive {
         marker["preserveExistingArchive"] = json!(true);
+    }
+    if audio_only {
+        marker["audioOnly"] = json!(true);
     }
     if target.exact_chunk_stamp {
         marker["exactChunkStamp"] = json!(true);
@@ -1705,6 +1713,7 @@ pub async fn discard(
             &remaining,
             promoted.retained,
             preserve_archive,
+            marker.audio_only,
         );
         return replace_marker(
             runtime,
@@ -1786,6 +1795,7 @@ pub async fn discard(
         &remaining,
         marker.retained,
         preserve_archive,
+        marker.audio_only,
     );
     replace_marker(
         runtime,

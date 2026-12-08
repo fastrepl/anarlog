@@ -2519,6 +2519,92 @@ mod callback_tests {
     }
 
     #[tokio::test]
+    async fn recovering_an_audio_only_capture_that_stopped_before_cataloging_keeps_its_audio() {
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: dir.path().join("audio-only-crash.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let session = runtime
+            .create_note("Audio only, crashed".into())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+            .summary
+            .id;
+        let storage: Arc<dyn StorageRuntime> = Arc::new(DirStorage(dir.path().to_path_buf()));
+        let audio_dir = session_directory(&storage.vault_base().unwrap(), &session).unwrap();
+        std::fs::create_dir_all(&audio_dir).unwrap();
+        std::fs::write(audio_dir.join("audio.wav"), b"RIFF-audio-only-recording").unwrap();
+        let config = CaptureConfig {
+            params: SessionParams {
+                session_id: session.0.to_string(),
+                retain_audio: Some(true),
+                languages: Vec::new(),
+                onboarding: false,
+                transcription_mode: TranscriptionMode::Batch,
+                model: String::new(),
+                base_url: String::new(),
+                api_key: String::new(),
+                keywords: Vec::new(),
+                mic_device: None,
+                participant_human_ids: Vec::new(),
+                self_human_id: None,
+                speaker_assignments: Vec::new(),
+                capture_started_at_ms: None,
+                preserve_existing_archive: false,
+            },
+            provider: String::new(),
+            retention: Retention::Forever,
+            memo: String::new(),
+            recovery: None,
+            setup: Some(super::super::config::Setup::Provider),
+        };
+        prepare(
+            &runtime,
+            &session,
+            uuid::Uuid::new_v4().to_string().into(),
+            &config,
+            0,
+        )
+        .await
+        .unwrap();
+
+        let resolver: RecoveryResolver =
+            Arc::new(|_, _| Box::pin(async { Err(failure("transcription isn't set up")) }));
+        super::super::recovery::recover_startup(
+            &runtime,
+            storage.vault_base().unwrap(),
+            Activities::default(),
+            resolver,
+        )
+        .await
+        .unwrap();
+
+        let query_id = session.0.to_string();
+        let status: String = runtime
+            .submit(move |services| async move {
+                sqlx::query_scalar(
+                    "SELECT json_extract(metadata_json, '$.transcript_status')
+                     FROM session_attachments
+                     WHERE session_id = ? AND source_type = 'session_audio' AND deleted_at IS NULL",
+                )
+                .bind(&query_id)
+                .fetch_one(services.db.pool())
+                .await
+                .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert_eq!(status, "processing");
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
     async fn an_exit_while_finishing_audio_only_keeps_the_archive_out_of_retention() {
         let dir = tempfile::tempdir().unwrap();
         let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
@@ -6137,6 +6223,7 @@ pub(super) async fn prepare_at(
     let memo = config.memo.clone();
     let retained = config.retention != Retention::Never;
     let existing_archive = config.params.preserve_existing_archive;
+    let audio_only = config.setup.is_some();
     runtime.submit(move |services| async move {
         let rows = services.executor.execute("SELECT owner_user_id, created_at, (COALESCE(event_id, '') <> '') AS has_event_id FROM sessions WHERE id = ? AND deleted_at IS NULL AND (locked = 0 OR id IN (SELECT value FROM json_each(?)))".into(), vec![json!(session), super::access::param()]).await.map_err(failure)?;
         let row = rows.first().ok_or(ServiceError::Conflict)?;
@@ -6152,6 +6239,7 @@ pub(super) async fn prepare_at(
             .map_err(failure)?;
         let mut previous_marker = None;
         let mut previous_preserve = false;
+        let mut previous_audio_only = false;
         let mut inherited_entries = Vec::new();
         if let Some(pending) = pending.first() {
             let raw = string(pending, "value_json")?;
@@ -6162,6 +6250,7 @@ pub(super) async fn prepare_at(
             previous_preserve = previous["preserveExistingArchive"]
                 .as_bool()
                 .unwrap_or(false);
+            previous_audio_only = previous["audioOnly"].as_bool().unwrap_or(false);
             if previous
                 .get("inheritedCaptures")
                 .is_some_and(|value| !value.is_null() && !value.is_array())
@@ -6217,6 +6306,11 @@ pub(super) async fn prepare_at(
         });
         if existing_archive_preserved {
             marker["preserveExistingArchive"] = json!(true);
+        }
+        // Recovery keeps an archive holding audio recorded without transcription out of
+        // retention even when the capture stopped before cataloging it.
+        if audio_only || previous_audio_only {
+            marker["audioOnly"] = json!(true);
         }
         if !inherited_markers.is_empty() {
             marker["inheritedCaptures"] = json!(inherited_markers);
