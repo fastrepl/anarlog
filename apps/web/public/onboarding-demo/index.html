@@ -4,15 +4,15 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Anarlog demo meeting</title>
-    <link
-      href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL@24,400,0&amp;icon_names=auto_awesome,back_hand,call_end,chat,close,content_copy,expand_less,info,mic_off,mood,send,videocam_off&amp;display=block"
-      rel="stylesheet"
-    />
-    <script
-      src="https://cdn.jsdelivr.net/npm/@mux/mux-player@3.11.7"
-      defer
-    ></script>
     <style>
+      @font-face {
+        font-family: "Material Symbols Rounded";
+        font-style: normal;
+        font-weight: 400;
+        font-display: block;
+        src: url("./material-symbols-rounded.woff2") format("woff2");
+      }
+
       :root {
         color-scheme: dark;
         font-family: Arial, Helvetica, sans-serif;
@@ -222,16 +222,13 @@
         background: #3c4043;
       }
 
-      mux-player {
+      .tile video {
         display: block;
         width: 100%;
         height: 100%;
         background: #3c4043;
-        --controls: none;
-        --dialog: none;
-        --loading-indicator: none;
-        --media-object-fit: cover;
-        --media-object-position: center;
+        object-fit: cover;
+        object-position: center;
       }
 
       .participant-name {
@@ -756,12 +753,7 @@
 
       <section class="stage">
         <div class="tile">
-          <mux-player
-            playsinline
-            preload="metadata"
-            stream-type="on-demand"
-            nohotkeys
-          ></mux-player>
+          <video playsinline preload="metadata"></video>
           <div class="participant-name">John Jeong</div>
 
           <div class="join-layer">
@@ -958,7 +950,7 @@
     </main>
 
     <script>
-      const video = document.querySelector("mux-player");
+      const video = document.querySelector(".tile video");
       const meeting = document.querySelector(".meeting");
       const joinLayer = document.querySelector(".join-layer");
       const endedLayer = document.querySelector(".ended-layer");
@@ -1060,13 +1052,6 @@
         return url;
       }
 
-      function getPlaybackId(value) {
-        if (typeof value !== "string" || !/^[A-Za-z0-9]+$/.test(value)) {
-          throw new Error("The Mux playback ID is invalid.");
-        }
-        return value;
-      }
-
       function showError(message) {
         joinLayer.hidden = true;
         endedLayer.hidden = true;
@@ -1116,8 +1101,6 @@
 
       async function loadDemo() {
         try {
-          await customElements.whenDefined("mux-player");
-
           const videoOverride = params.get("video");
           if (videoOverride) {
             video.src = getVideoUrl(videoOverride).toString();
@@ -1131,13 +1114,7 @@
           }
 
           const manifest = await response.json();
-          const playbackId = getPlaybackId(manifest.playback_id);
-          video.playbackId = playbackId;
-          video.metadata = {
-            video_id: playbackId,
-            video_title: manifest.title,
-            player_name: "Anarlog onboarding demo",
-          };
+          video.src = getVideoUrl(manifest.video).toString();
           participantName.textContent = manifest.speaker;
           meetingCode.textContent = manifest.meeting_code ?? "anarlog-demo";
           document.querySelector(".avatar-initials").textContent = manifest.speaker
