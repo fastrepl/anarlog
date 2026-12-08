@@ -1,8 +1,10 @@
-import { readCookieConsent } from "./cookie-consent.ts";
+import {
+  DOWNLOAD_TOKEN_STORAGE_KEY,
+  readCookieConsent,
+} from "./cookie-consent.ts";
 
 // Joins a desktop download click to the app's first sign-in through the
 // desktop auth callback. Stored only with analytics consent.
-const DOWNLOAD_TOKEN_STORAGE_KEY = "anarlog.download-token";
 const DOWNLOAD_TOKEN_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const DOWNLOAD_TOKEN_PATTERN = /^[A-Za-z0-9_-]{22}$/;
 

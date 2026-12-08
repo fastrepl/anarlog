@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import test from "node:test";
 
 import { sanitizeAnalyticsProperties } from "./analytics-sanitization.ts";
-import { COOKIE_CONSENT_NAME } from "./cookie-consent.ts";
+import { clearPostHogStorage, COOKIE_CONSENT_NAME } from "./cookie-consent.ts";
 import { readDownloadToken, rememberDownloadToken } from "./download-token.ts";
 
 const require = createRequire(import.meta.url);
@@ -64,6 +64,9 @@ test("keeps a download token for 30 days only with analytics consent and without
     assert.equal(readDownloadToken(now + 30 * DAY_MS), null);
     assert.equal(dom.window.localStorage.length, 0);
     assert.notEqual(rememberDownloadToken(now + 30 * DAY_MS), token);
+
+    clearPostHogStorage();
+    assert.equal(dom.window.localStorage.length, 0);
   } finally {
     dom.window.close();
     for (const [key, value] of Object.entries(previous)) {

@@ -3,6 +3,7 @@ import { hasGlobalPrivacyControl } from "./global-privacy-control.ts";
 export const COOKIE_CONSENT_NAME = "anlg_cookie_consent";
 export const COOKIE_CONSENT_SYNC_KEY = "anlg_cookie_consent_sync";
 export const COOKIE_CONSENT_CHANNEL_NAME = "anlg_cookie_consent";
+export const DOWNLOAD_TOKEN_STORAGE_KEY = "anarlog.download-token";
 
 export type ConsentState = { analytics: boolean; marketing: boolean };
 export type ConsentChangeSource = "local" | "external";
@@ -72,7 +73,9 @@ export function clearPostHogStorage() {
   if (typeof window === "undefined") return;
   try {
     for (const key of Object.keys(window.localStorage)) {
-      if (key.startsWith("ph_")) window.localStorage.removeItem(key);
+      if (key.startsWith("ph_") || key === DOWNLOAD_TOKEN_STORAGE_KEY) {
+        window.localStorage.removeItem(key);
+      }
     }
   } catch {}
 }
