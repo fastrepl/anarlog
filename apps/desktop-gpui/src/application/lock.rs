@@ -129,47 +129,34 @@ pub fn install(runtime: &RuntimeHandle, window: &mut Window, cx: &mut App) -> Su
     })
 }
 
-/// `lock_app` resolved like every setting, from its own and the legacy rows only, so another
-/// unreadable setting cannot turn the lock off. An unreadable lock setting keeps it on, and so
-/// does a stored value this build cannot read, such as one a newer version wrote.
+/// `lock_app` resolved as `settings::decode` would, from its own row and then the legacy
+/// settings and main documents. A value this build cannot read, such as one a newer version
+/// wrote or one too large to read, keeps the lock on; one never stored leaves it off.
 fn lock_setting(rows: &[Value]) -> bool {
     let stored = |id: &str| {
-        rows.iter()
-            .find(|row| row["id"] == id && row["source_rank"] == 0)
-            .and_then(|row| row["value_json"].as_str())
-            .map(serde_json::from_str::<Value>)
+        let row = rows
+            .iter()
+            .find(|row| row["id"] == id && row["source_rank"] == 0)?;
+        Some(
+            row["value_json"]
+                .as_str()
+                .and_then(|raw| serde_json::from_str::<Value>(raw).ok()),
+        )
     };
-    let unreadable = match stored("lock_app") {
-        Some(value) => !matches!(value, Ok(Value::Bool(_))),
-        // The first legacy document that holds the setting decides it, as in `settings::decode`.
-        None => [
-            (settings::LEGACY_SETTINGS, "/general/lock_app"),
-            (settings::LEGACY_MAIN, "/lock_app"),
-        ]
-        .into_iter()
-        .find_map(|(id, pointer)| match stored(id)? {
-            Ok(document) => document.pointer(pointer).map(|value| !value.is_boolean()),
-            Err(_) => Some(true),
-        })
-        .unwrap_or(false),
-    };
-    if unreadable {
-        return true;
+    let locks = |value: &Value| value.as_bool().unwrap_or(true);
+    if let Some(value) = stored("lock_app") {
+        return value.as_ref().is_none_or(locks);
     }
-    let rows = rows
-        .iter()
-        .filter(|row| {
-            let id = row["id"].as_str().unwrap_or_default();
-            id == "lock_app" || settings::definition(id).is_err()
-        })
-        .cloned()
-        .collect::<Vec<_>>();
-    settings::decode(&rows).map_or(true, |snapshot| {
-        snapshot
-            .get("lock_app")
-            .and_then(|setting| setting.value.as_bool())
-            .unwrap_or(false)
+    [
+        (settings::LEGACY_SETTINGS, "/general/lock_app"),
+        (settings::LEGACY_MAIN, "/lock_app"),
+    ]
+    .into_iter()
+    .find_map(|(id, pointer)| match stored(id)? {
+        Some(document) => document.pointer(pointer).map(locks),
+        None => Some(true),
     })
+    .unwrap_or(false)
 }
 
 fn locked_ids(rows: &[Value]) -> HashSet<SessionId> {

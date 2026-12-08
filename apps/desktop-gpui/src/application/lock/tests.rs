@@ -1380,6 +1380,12 @@ fn an_unreadable_lock_value_keeps_the_app_locked() {
         legacy(r#"{"general":{"lock_app":false}}"#),
         main
     ]));
+    let oversized = |id: &str| serde_json::json!({ "id": id, "value_json": null, "oversized": 1, "source_rank": 0 });
+    assert!(lock_setting(&[oversized("lock_app")]));
+    assert!(!lock_setting(&[
+        row("lock_app", "false"),
+        oversized("legacy_main_values_document")
+    ]));
 }
 
 /// An unread setting opened the gate when device auth was unavailable, and a library that
