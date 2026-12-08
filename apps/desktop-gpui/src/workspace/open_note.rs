@@ -4520,6 +4520,59 @@ mod tests {
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
+    #[gpui::test]
+    fn an_empty_summary_left_by_a_failed_run_offers_generate_after_a_restart(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let open = futures::executor::block_on(
+            runtime
+                .create_note("Welcome to Anarlog".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let session = open.summary.id.clone();
+        execute(
+            &runtime,
+            "INSERT OR REPLACE INTO app_settings (id, value_json) VALUES ('current_llm_provider', '\"ollama\"'), ('current_llm_model', '\"qwen3:1.7b\"')",
+            vec![],
+        );
+        // The row a generation leaves when it fails before writing anything.
+        execute(
+            &runtime,
+            "INSERT INTO session_documents (id, session_id, kind, template_id, title, body_format, body, sort_order)
+             VALUES ('failed-summary', ?, 'summary', '', 'Summary', 'prosemirror_json', '{\"type\":\"doc\",\"content\":[]}', 0)",
+            vec![json!(session.0)],
+        );
+        cx.update(crate::ui::theme::UiFonts::init);
+        let (note, cx) =
+            cx.add_window_view(|window, cx| NoteView::new(runtime.clone(), window, cx));
+        note.update(cx, |note, cx| note.open(session, cx));
+        let mut generate = None;
+        for _ in 0..400 {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+            generate = cx.debug_bounds("generate-summary");
+            if generate.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            generate.is_some(),
+            "the empty summary offers Generate summary"
+        );
+        assert!(cx.debug_bounds("summary-editor").is_none());
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
     /// A note with a memo and real summaries, shown in a test window.
     struct SummaryFixture {
         runtime: RuntimeHandle,

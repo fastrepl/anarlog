@@ -1662,14 +1662,24 @@ impl NoteView {
             .is_some_and(|model| !model.configured || (model.hosted && !pro));
         match document {
             None if config_error => Some(self.config_error(colors, cx)),
-            None => Some(self.generate_screen(colors, cx)),
+            None => Some(self.generate_screen(None, colors, cx)),
             Some(_) if config_error && !has_content => Some(self.config_error(colors, cx)),
+            // A generation that failed or was cut off in an earlier run leaves an empty summary
+            // behind; offer to generate it again instead of an empty editor.
+            Some(document) if !has_content && !self.summary_editors.contains_key(document) => {
+                Some(self.generate_screen(Some(document.clone()), colors, cx))
+            }
             Some(_) => None,
         }
     }
 
-    /// Shipping's `EmptySummary`.
-    fn generate_screen(&self, colors: Theme, cx: &mut Context<Self>) -> AnyElement {
+    /// Shipping's `EmptySummary`, generating into `target` when the summary already exists.
+    fn generate_screen(
+        &self,
+        target: Option<DocumentId>,
+        colors: Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let label = crate::i18n::t_resolved("Generate summary", cx);
         centered()
             .flex()
@@ -1680,8 +1690,11 @@ impl NoteView {
             .px_6()
             .child(
                 button("generate-summary", label.text, true, false, colors)
+                    .debug_selector(|| "generate-summary".into())
                     .a11y_language(label.locale)
-                    .on_click(cx.listener(|this, _, _, cx| this.generate_summary(None, None, cx))),
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.generate_summary(target.clone(), None, cx)
+                    })),
             )
             .into_any_element()
     }
