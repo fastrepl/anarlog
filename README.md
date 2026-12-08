@@ -31,7 +31,7 @@
     <a href="https://deepwiki.com/fastrepl/anarlog"><img src="https://deepwiki.com/badge.svg" alt="Ask DeepWiki" /></a>
   </p>
 
-<img width="100%" src="assets/readme/anarlog-2.0-demo.gif" alt="Anarlog 2.0 demo: recording a meeting, live transcript, generated summary, local model settings." />
+<img width="100%" src="assets/readme/anarlog-2.0-demo.gif" alt="Anarlog 2.0 demo: a meeting note with its summary and transcript, then on-device transcription and local model settings." />
 
 </div>
 
