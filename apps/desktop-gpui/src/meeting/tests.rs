@@ -7542,7 +7542,13 @@ async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
             else {
                 panic!("expected model service rejection for uninstalled {model_id}");
             };
-            let expected_error = expected_error.to_string();
+            // A model that isn't downloaded yet names its fix when recording starts.
+            let expected_error = match expected_error.to_string() {
+                error if error == crate::product::local::models::MODEL_NOT_DOWNLOADED => {
+                    super::config::Setup::Model.message().to_owned()
+                }
+                error => error,
+            };
             let Err(capture_error) = services.capture(fixture.session.clone()).await else {
                 panic!("expected local capture error for uninstalled {model_id}");
             };
