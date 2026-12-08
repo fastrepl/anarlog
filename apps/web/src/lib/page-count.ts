@@ -87,7 +87,8 @@ export async function handlePageCountRequest(
   }
   if (
     payload.type === "pageview" &&
-    isTelemetryPrivateLocation(payload.pathname)
+    (payload.analytics_consent === "denied" ||
+      isTelemetryPrivateLocation(payload.pathname))
   ) {
     return noContent();
   }

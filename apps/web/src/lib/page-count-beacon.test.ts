@@ -7,7 +7,7 @@ import {
   countCookieBannerChoice,
 } from "./page-count-beacon.ts";
 
-test("page counts send nothing under Global Privacy Control and only the consent status otherwise", (t) => {
+test("page counts send nothing under Global Privacy Control or after a rejection, and only the consent status otherwise", (t) => {
   const requests: { url: string; init?: RequestInit }[] = [];
   let cookie = "other=1";
   let globalPrivacyControl = true;
@@ -49,6 +49,8 @@ test("page counts send nothing under Global Privacy Control and only the consent
     acceptedCategories: ["necessary"],
   });
   countAnonymousPageview("/download/");
+  cookie = `${COOKIE_CONSENT_NAME}=${encodeURIComponent(JSON.stringify({ categories: ["necessary", "analytics"] }))}`;
+  countAnonymousPageview("/blog/");
 
   assert.deepEqual(
     requests.map(({ url, init }) => {
@@ -79,8 +81,8 @@ test("page counts send nothing under Global Privacy Control and only the consent
         "/api/page-count",
         {
           type: "pageview",
-          pathname: "/download/",
-          analytics_consent: "denied",
+          pathname: "/blog/",
+          analytics_consent: "granted",
           landing: false,
         },
       ],

@@ -83,7 +83,7 @@ function buildConfig(
           consentModal: {
             title: "Cookies on Anarlog",
             description:
-              "We use necessary cookies to run this site. With your permission we also use analytics cookies to understand how the site is used, and marketing cookies to measure our ads and see which companies visit. No optional cookies or scripts load until you choose. Whatever you choose, we count page views anonymously, without cookies or anything that identifies you.",
+              "We use necessary cookies to run this site. With your permission we also use analytics cookies to understand how the site is used, and marketing cookies to measure our ads and see which companies visit. No optional cookies or scripts load until you choose. Until you answer, we count page views anonymously, without cookies or anything that identifies you; if you reject, we count that answer once and stop.",
             acceptAllBtn: "Accept all",
             acceptNecessaryBtn: "Reject all",
             showPreferencesBtn: "Manage preferences",
@@ -118,7 +118,7 @@ function buildConfig(
               {
                 title: "Anonymous page counts",
                 description:
-                  "Runs whatever you choose here. When you open a page, your browser tells our server the page path, whether it's the first page in that tab, and whether you have accepted analytics, rejected it, or not answered yet; when you answer this banner, it sends that answer. We count these in PostHog without cookies, a visitor identifier, or your IP address, so a count can't be tied to you or to your other page views. Turn on Global Privacy Control in your browser to opt out.",
+                  "Until you answer this banner, your browser tells our server the path of each page you open and whether it's the first page in that tab. When you answer, it sends your answer once. If you accept analytics, the page counts continue; if you reject analytics, nothing more is sent. We count these in PostHog without cookies, a visitor identifier, or your IP address, so a count can't be tied to you or to your other page views. If your browser sends Global Privacy Control, nothing is sent at all.",
               },
               {
                 title: "More information",

@@ -98,7 +98,7 @@ test("page counts reach PostHog with no identifier, IP address, or unlisted fiel
   }
 });
 
-test("page counts drop GPC, bot, private-route, and query-string requests before PostHog", async () => {
+test("page counts drop GPC, rejected, bot, private-route, and query-string requests before PostHog", async () => {
   const captured: unknown[] = [];
   const capture = async (event: unknown) => {
     captured.push(event);
@@ -106,12 +106,13 @@ test("page counts drop GPC, bot, private-route, and query-string requests before
   const pageview = {
     type: "pageview",
     pathname: "/pricing/",
-    analytics_consent: "denied",
+    analytics_consent: "granted",
     landing: false,
   };
 
   for (const [request, status] of [
     [pageCountRequest(pageview, { "sec-gpc": "1" }), 204],
+    [pageCountRequest({ ...pageview, analytics_consent: "denied" }), 204],
     [pageCountRequest(pageview, { "user-agent": "Googlebot/2.1" }), 204],
     [pageCountRequest({ ...pageview, pathname: "/app/account/" }), 204],
     [pageCountRequest({ ...pageview, pathname: "/share/abc/" }), 204],

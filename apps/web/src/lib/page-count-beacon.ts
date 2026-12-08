@@ -22,10 +22,13 @@ function sendPageCount(payload: PageCountPayload) {
 
 export function countAnonymousPageview(pathname: string) {
   if (!canCount()) return;
+  const analyticsConsent = parseAnalyticsConsentStatus(document.cookie);
+  // After an explicit rejection only the banner answer itself was counted.
+  if (analyticsConsent === "denied") return;
   sendPageCount({
     type: "pageview",
     pathname,
-    analytics_consent: parseAnalyticsConsentStatus(document.cookie),
+    analytics_consent: analyticsConsent,
     landing: !landingCounted,
   });
   landingCounted = true;
