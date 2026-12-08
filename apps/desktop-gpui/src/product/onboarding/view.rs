@@ -317,7 +317,15 @@ impl OnboardingView {
     fn skip(&mut self, cx: &mut Context<Self>) {
         if self.live {
             if self.current == Step::Login {
-                crate::telemetry::track("onboarding_login_skipped", &[]);
+                let choice = if self.state.on_device == Some(OnDevice::Chosen) {
+                    "on_device"
+                } else {
+                    "skip"
+                };
+                crate::telemetry::track(
+                    "onboarding_login_skipped",
+                    &[("choice", serde_json::json!(choice))],
+                );
             }
             Self::track_step_event("onboarding_step_skipped", self.current);
         }
