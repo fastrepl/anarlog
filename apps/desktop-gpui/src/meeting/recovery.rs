@@ -2096,10 +2096,12 @@ impl Recovery {
         let mut words = Vec::new();
         let mut hints = Vec::new();
         let mut text_bytes = 0;
+        let mut spoken = false;
         for channel in output.response.results.channels {
             let Some(alternative) = channel.alternatives.into_iter().next() else {
                 continue;
             };
+            spoken |= !alternative.transcript.trim().is_empty();
             for word in alternative.words {
                 if !word.start.is_finite()
                     || !word.end.is_finite()
@@ -2132,6 +2134,13 @@ impl Recovery {
                     extra: BTreeMap::new(),
                 });
             }
+        }
+        // Text without word timings can't be placed in the transcript, so the chunk stays for a
+        // retry rather than being released as silence.
+        if words.is_empty() && spoken {
+            return Err(failure(
+                "Recovery provider returned no words; chunk retained for retry.",
+            ));
         }
         // A chunk without speech has nothing to repair and is released, as 1.x did.
         if !words.is_empty() {
