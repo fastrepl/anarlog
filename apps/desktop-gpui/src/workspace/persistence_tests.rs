@@ -17,7 +17,9 @@ use super::{
     navigation::Route,
     notes::{self, NoteCommand},
     picker::{NOTES_QUERY, load_recent, save_recent},
-    pins, templates, undo_delete,
+    pins,
+    shell::StartupNoteList,
+    templates, undo_delete,
 };
 
 /// A channel run reads and writes the shipping app's own pinned tabs and recently opened
@@ -169,6 +171,23 @@ fn picker_scopes_shared_cache_to_viewer_and_deduplicates_managed_local_notes() {
             ids(execute(&runtime, NOTES_QUERY, vec![json!("viewer")]).await),
             ["duplicate", "shared", "older"]
         );
+        runtime.shutdown().await.unwrap();
+    });
+}
+
+/// The note list read at launch starts while the library is still opening. It must wait for the
+/// library instead of failing, which would leave the window to read the list after its first frame.
+#[test]
+fn launch_note_list_waits_for_the_library_to_open() {
+    block_on(async {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("workspace.sqlite"),
+        })
+        .unwrap();
+        let list = StartupNoteList::request(&runtime);
+        list.0.await.unwrap().unwrap();
+        ready.receive().await.unwrap();
         runtime.shutdown().await.unwrap();
     });
 }
