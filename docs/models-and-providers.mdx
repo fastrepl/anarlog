@@ -120,7 +120,7 @@ Anarlog supports dedicated provider integrations and OpenAI-compatible endpoints
 
 When you open **Settings → Transcription** or **Settings → Intelligence**, the desktop app checks `https://fastrepl.github.io/model-catalog/v1/manifest.json` for updated model lists, at most once a day. The check is a plain GET with no account, device, or usage identifiers; GitHub, which hosts the file, sees the request like any web request. The file only changes which model IDs and names Settings offers. It never changes where Anarlog sends your requests or API keys.
 
-To use the lists built into your installed version instead, turn off **Settings → General → Update model lists**, or set `model_catalog_updates` to `false` in [managed settings](/enterprise/managed-deployment).
+To use the lists built into your installed version instead, turn off **Settings → General → Update model lists**, or set `model_catalog_updates` to `false` in [managed settings](/enterprise/managed-deployment). This only stops the catalog download: when a provider's API lists its models, Settings still shows that live list.
 
 You can also connect a subscription for Intelligence instead of an API key: **Claude**, **ChatGPT**, **Grok**, **GitHub Copilot**, or **Kimi Code**. Open **Settings → Intelligence → Configure Providers** and use **Connect**.
 
