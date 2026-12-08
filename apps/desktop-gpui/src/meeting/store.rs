@@ -674,7 +674,7 @@ impl TranscriptStore {
         session: SessionId,
         split: SpeakerSplit,
         new_name: Option<String>,
-    ) -> Result<Reply<i64>> {
+    ) -> Result<Reply<(i64, usize)>> {
         self.0.submit(move |services| async move {
             if let Some(name) = &new_name
                 && (name.trim().is_empty() || name.len() > 512)
@@ -695,7 +695,7 @@ impl TranscriptStore {
             }
             for _ in 0..5 {
                 let mut snapshot = load(&services, split.transcript_id.clone()).await?;
-                let mutated = split_segment_speaker(
+                let assigned = split_segment_speaker(
                     &mut snapshot,
                     &split.word_ids,
                     &split.text,
@@ -703,8 +703,8 @@ impl TranscriptStore {
                     &split.human_id,
                     Some(&split.expected_source),
                 )?;
-                if !mutated && new_name.is_none() {
-                    return Ok(snapshot.revision);
+                if assigned.is_none() && new_name.is_none() {
+                    return Ok((snapshot.revision, 0));
                 }
                 let mut statements = Vec::new();
                 if let Some(name) = &new_name {
@@ -732,7 +732,7 @@ impl TranscriptStore {
                 let committed_revision = snapshot.revision + 1;
                 statements.extend(save_statements(&snapshot)?);
                 match services.executor.execute_transaction(statements).await {
-                    Ok(_) => return Ok(committed_revision),
+                    Ok(_) => return Ok((committed_revision, assigned.unwrap_or(0))),
                     Err(anlg_db_execute::Error::UnexpectedRowsAffected { .. }) => continue,
                     Err(error) => return Err(failure(error)),
                 }
@@ -1412,6 +1412,7 @@ fn validate_split_source(
     })
 }
 
+/// The number of words moved to `human_id` (zero for a text-only edit), or None when nothing changed.
 fn split_segment_speaker(
     snapshot: &mut Transcript,
     word_ids: &[String],
@@ -1419,7 +1420,7 @@ fn split_segment_speaker(
     range: std::ops::Range<usize>,
     human_id: &str,
     expected_source: Option<&SplitExpectedSource>,
-) -> Result<bool> {
+) -> Result<Option<usize>> {
     if range.start > range.end
         || range.end > text.len()
         || !text.is_char_boundary(range.start)
@@ -1489,7 +1490,7 @@ fn split_segment_speaker(
                 mutated = true;
             }
         }
-        return Ok(mutated);
+        return Ok(mutated.then_some(0));
     }
 
     let mut replacements: std::collections::HashMap<String, Vec<Word>> =
@@ -1620,6 +1621,7 @@ fn split_segment_speaker(
     snapshot.words = next_snapshot_words;
     propagate_split_word_hints(&mut snapshot.hints, &cloned_from);
 
+    let assigned = target_word_ids.len();
     apply_assignment(
         snapshot,
         &SpeakerAssignment {
@@ -1634,7 +1636,7 @@ fn split_segment_speaker(
         &super::speaker::SelfIdentity::default(),
         true,
     )?;
-    Ok(true)
+    Ok(Some(assigned))
 }
 
 enum SegmentHintTrim {
@@ -2857,7 +2859,7 @@ mod tests {
             ],
             hints: Vec::new(),
         };
-        split_segment_speaker(
+        let assigned = split_segment_speaker(
             &mut transcript,
             &["w0".into(), "w1".into(), "w2".into()],
             "Hello world again  ",
@@ -2866,6 +2868,7 @@ mod tests {
             None,
         )
         .unwrap();
+        assert_eq!(assigned, Some(1));
         assert_eq!(transcript.words.len(), 5);
         assert_eq!(
             (
@@ -3489,7 +3492,7 @@ mod tests {
         let mutated =
             split_segment_speaker(&mut unchanged, &["w0".into()], "world", 1..3, "bob", None)
                 .unwrap();
-        assert!(!mutated);
+        assert_eq!(mutated, None);
         assert_eq!(unchanged.words.len(), 1);
         assert_eq!(unchanged.words[0].text, "world");
 
@@ -3511,7 +3514,7 @@ mod tests {
             None,
         )
         .unwrap();
-        assert!(mutated);
+        assert_eq!(mutated, Some(0));
         assert_eq!(
             edited
                 .words
