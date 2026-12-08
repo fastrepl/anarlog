@@ -48,6 +48,12 @@ pub struct AppLock {
     prompted: bool,
     /// The main window is hidden; the next prompt waits until it shows again.
     hidden: bool,
+    /// The library failed to open, so nothing was read that the gate could hide.
+    library_failed: bool,
+    /// Turned on here and not yet read back, so an older read cannot turn it off.
+    turning_on: bool,
+    /// The `lock_app` setting as last read, which a turn-on that failed to save falls back to.
+    stored: Option<bool>,
 }
 
 impl Global for AppLock {}
@@ -84,23 +90,44 @@ pub fn install(runtime: &RuntimeHandle, window: &mut Window, cx: &mut App) -> Su
     })
 }
 
-/// `lock_app` resolved like every setting, from its own and the legacy rows only, so another
-/// unreadable setting cannot turn the lock off. An unreadable lock setting keeps it on.
+/// `lock_app` resolved as `settings::decode` would, from its own row and then the legacy
+/// settings and main documents. A value this build cannot read, such as one a newer version
+/// wrote or one too large to read, counts as on; one never stored leaves it off.
 fn lock_setting(rows: &[Value]) -> bool {
-    let rows = rows
-        .iter()
-        .filter(|row| {
-            let id = row["id"].as_str().unwrap_or_default();
-            id == "lock_app" || settings::definition(id).is_err()
-        })
-        .cloned()
-        .collect::<Vec<_>>();
-    settings::decode(&rows).map_or(true, |snapshot| {
-        snapshot
-            .get("lock_app")
-            .and_then(|setting| setting.value.as_bool())
-            .unwrap_or(false)
-    })
+    let stored = |id: &str| {
+        let row = rows
+            .iter()
+            .find(|row| row["id"] == id && row["source_rank"] == 0)?;
+        Some(
+            row["value_json"]
+                .as_str()
+                .and_then(|raw| serde_json::from_str::<Value>(raw).ok()),
+        )
+    };
+    let value = match stored("lock_app") {
+        Some(value) => Some(value.and_then(|value| value.as_bool())),
+        None => [
+            (settings::LEGACY_SETTINGS, "/general/lock_app"),
+            (settings::LEGACY_MAIN, "/lock_app"),
+        ]
+        .into_iter()
+        .find_map(|(id, pointer)| match stored(id)? {
+            Some(document) => document.pointer(pointer).map(Value::as_bool),
+            None => Some(None),
+        }),
+    };
+    match value {
+        None => false,
+        Some(Some(enabled)) => enabled,
+        Some(None) => {
+            static LOGGED: std::sync::atomic::AtomicBool =
+                std::sync::atomic::AtomicBool::new(false);
+            if !LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                tracing::warn!("the app lock setting is unreadable and counts as on");
+            }
+            true
+        }
+    }
 }
 
 fn locked_ids(rows: &[Value]) -> HashSet<SessionId> {
@@ -117,6 +144,7 @@ fn locked_ids(rows: &[Value]) -> HashSet<SessionId> {
 fn watch(runtime: &RuntimeHandle, cx: &mut App) {
     follow(runtime, settings::watch, cx, |rows, cx| match rows {
         Ok(rows) => set_enabled(Some(lock_setting(rows)), cx),
+        // Keeps the last read setting; one never read stays unknown, so the gate stays closed.
         Err(ServiceError::Closed) => set_enabled(None, cx),
         // The last known setting stays; until the first read the gate hides the content.
         Err(error) => tracing::warn!(%error, "the app lock setting is unavailable"),
@@ -212,6 +240,11 @@ pub fn authenticating(cx: &App) -> bool {
     read(cx, |lock| lock.authenticating)
 }
 
+/// The library failed to open: its error can show, since no note was read.
+pub fn library_failed(cx: &mut App) {
+    update(cx, |lock| lock.library_failed = true);
+}
+
 pub fn app_locked(cx: &App) -> bool {
     read(cx, |lock| lock.should_lock() && !lock.unlocked)
 }
@@ -282,6 +315,31 @@ pub fn unlock_app(cx: &mut App) -> Task<bool> {
         }
         unlocked
     })
+}
+
+/// Turning the lock on applies at once instead of when the settings watch reads the write
+/// back, so a failed or older read cannot leave the app open.
+pub fn turn_on(cx: &mut App) {
+    lock_app(cx);
+    update(cx, |lock| {
+        lock.enabled = Some(true);
+        lock.turning_on = true;
+    });
+    prompt_if_due(cx);
+}
+
+/// The owner turned the lock off again, so the next read of the stored setting applies.
+pub fn cancel_turn_on(cx: &mut App) {
+    update(cx, |lock| lock.turning_on = false);
+}
+
+/// A `lock_app` write failed. Only a failed turn-on falls back to the setting as last read: a
+/// failed turn-off leaves the stored setting on, and a newer turn-on stays pending.
+pub fn save_failed(value: &Value, cx: &mut App) {
+    if *value == Value::Bool(true) && update(cx, |lock| std::mem::take(&mut lock.turning_on)) {
+        let stored = read(cx, |lock| lock.stored);
+        set_enabled(stored, cx);
+    }
 }
 
 pub fn lock_app(cx: &mut App) {
@@ -508,11 +566,15 @@ pub(crate) fn resume_deferred_recovery(session: SessionId, cx: &mut App) {
     .detach();
 }
 
-/// `None` once the runtime closed: a setting that was never read leaves the app open, as
-/// nothing can be read from a closed library either.
+/// Applies a read of the setting. `None`, once the runtime closed, keeps the last value, so a
+/// setting never read keeps the gate closed.
 fn set_enabled(enabled: Option<bool>, cx: &mut App) {
     let has_pending = update(cx, |lock| {
-        lock.enabled = enabled.or(lock.enabled).or(Some(false));
+        lock.stored = enabled.or(lock.stored);
+        if !(lock.turning_on && enabled == Some(false)) {
+            lock.enabled = enabled.or(lock.enabled);
+        }
+        lock.turning_on &= enabled != Some(true);
         !lock.pending_recoveries.is_empty()
     });
     prompt_if_due(cx);
@@ -585,7 +647,7 @@ pub fn main_shown(cx: &mut App) {
 /// Whether the app lock gate currently hides the main window content.
 pub fn is_gated(cx: &App) -> bool {
     read(cx, |lock| {
-        (lock.available && lock.enabled.is_none()) || (lock.should_lock() && !lock.unlocked)
+        (lock.enabled.is_none() && !lock.library_failed) || (lock.should_lock() && !lock.unlocked)
     })
 }
 
@@ -597,7 +659,7 @@ pub fn gate(window: &Window, cx: &App) -> Option<Div> {
         .size_full()
         .bg(colors.background)
         .text_color(colors.foreground);
-    if lock.available && lock.enabled.is_none() {
+    if lock.enabled.is_none() && !lock.library_failed {
         return Some(root);
     }
     app_locked(cx).then(|| {
