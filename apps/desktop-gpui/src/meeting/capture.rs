@@ -84,6 +84,8 @@ pub struct CaptureUpdate {
     pub degraded: Option<DegradedError>,
     pub stalled: bool,
     pub provider: Arc<str>,
+    /// A saved recording whose audio stopped before the end: how far into it, in milliseconds.
+    pub audio_stopped_at_ms: Option<u64>,
 }
 
 #[derive(Clone)]
@@ -138,7 +140,8 @@ enum IncidentKind {
     /// Audio storage or channel/stream incident whose coverage must reach the incident timestamp.
     AudioBoundary,
     /// Total audio-source outage (`audio_capture_unavailable` or all channels unavailable), which
-    /// remains unresolved until capture resumes AND audio through the outage is repaired.
+    /// remains unresolved until capture resumes AND audio through the outage is repaired. One that
+    /// never resumes ends the recording where the audio stopped.
     SourceOutage,
 }
 
@@ -151,7 +154,8 @@ enum RepairProgress {
         incident_observed: bool,
         repaired_since_incident: bool,
         require_boundary_coverage: bool,
-        source_outage_unresolved: bool,
+        /// When an audio outage that hasn't recovered began, in capture milliseconds.
+        source_outage_since: Option<u64>,
         unfinalized_parts_remain: bool,
     },
 }
@@ -169,7 +173,7 @@ impl RepairProgress {
                 incident_observed: false,
                 repaired_since_incident: false,
                 require_boundary_coverage: false,
-                source_outage_unresolved: false,
+                source_outage_since: None,
                 unfinalized_parts_remain: false,
             };
         }
@@ -189,7 +193,7 @@ impl RepairProgress {
                     incident_observed: true,
                     repaired_since_incident: false,
                     require_boundary_coverage: require_boundary,
-                    source_outage_unresolved: source_outage,
+                    source_outage_since: source_outage.then_some(elapsed_ms),
                     unfinalized_parts_remain: false,
                 };
             }
@@ -198,25 +202,40 @@ impl RepairProgress {
                 incident_observed,
                 repaired_since_incident,
                 require_boundary_coverage,
-                source_outage_unresolved,
+                source_outage_since,
                 ..
             } => {
                 *through_ms = (*through_ms).max(elapsed_ms);
                 *incident_observed = true;
                 *repaired_since_incident = false;
                 *require_boundary_coverage |= require_boundary;
-                *source_outage_unresolved |= source_outage;
+                if source_outage {
+                    source_outage_since.get_or_insert(elapsed_ms);
+                }
             }
         }
     }
 
     fn mark_source_recovered(&mut self) {
         if let Self::Pending {
-            source_outage_unresolved,
+            source_outage_since,
             ..
         } = self
         {
-            *source_outage_unresolved = false;
+            *source_outage_since = None;
+        }
+    }
+
+    /// After a finalizing pass repaired every recorded chunk, an audio outage that never recovered
+    /// leaves nothing to recover: the capture millisecond it began.
+    fn stopped_at(&self) -> Option<u64> {
+        match self {
+            Self::Pending {
+                source_outage_since,
+                unfinalized_parts_remain: false,
+                ..
+            } => *source_outage_since,
+            _ => None,
         }
     }
 
@@ -229,7 +248,7 @@ impl RepairProgress {
                     incident_observed: false,
                     repaired_since_incident: false,
                     require_boundary_coverage: false,
-                    source_outage_unresolved: false,
+                    source_outage_since: None,
                     unfinalized_parts_remain: true,
                 };
             }
@@ -270,7 +289,7 @@ impl RepairProgress {
             incident_observed,
             repaired_since_incident,
             require_boundary_coverage,
-            source_outage_unresolved,
+            source_outage_since,
             unfinalized_parts_remain: parts_remain,
         } = self
         else {
@@ -288,12 +307,12 @@ impl RepairProgress {
                 !batch_active
                     && !unfinalized_parts_remain
                     && !*parts_remain
-                    && !*source_outage_unresolved
+                    && source_outage_since.is_none()
                     && *repaired_since_incident
                     && *recovered_through_ms >= *through_ms
             }
             RepairPass::Finalizing => {
-                if *source_outage_unresolved {
+                if source_outage_since.is_some() {
                     false
                 } else if *require_boundary_coverage {
                     *repaired_since_incident && *recovered_through_ms >= *through_ms
@@ -437,6 +456,7 @@ enum IdleState {
     Saved {
         session: SessionId,
         status: Arc<str>,
+        audio_stopped_at_ms: Option<u64>,
     },
     Failed {
         session: Option<SessionId>,
@@ -643,7 +663,12 @@ impl Lifecycle {
         })
     }
 
-    fn complete_finish(&mut self, capture_id: &str, status: Arc<str>) -> Option<ActiveCapture> {
+    fn complete_finish(
+        &mut self,
+        capture_id: &str,
+        status: Arc<str>,
+        audio_stopped_at_ms: Option<u64>,
+    ) -> Option<ActiveCapture> {
         let matches = matches!(
             self,
             Self::Finalizing(active) if active.capture.capture_id == capture_id
@@ -657,6 +682,7 @@ impl Lifecycle {
         *self = Self::Idle(IdleState::Saved {
             session: active.session.clone(),
             status,
+            audio_stopped_at_ms,
         });
         Some(active)
     }
@@ -3529,7 +3555,7 @@ mod callback_tests {
     }
 
     #[tokio::test]
-    async fn zero_chunk_stop_after_capture_outage_preserves_failure_and_recovery_marker() {
+    async fn zero_chunk_stop_after_capture_outage_saves_the_recording() {
         let _lock = CAPTURE_TEST_LOCK.lock().await;
         let dir = tempfile::tempdir().unwrap();
         let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
@@ -3590,7 +3616,7 @@ mod callback_tests {
             assert!(active.repair_progress.is_incomplete());
         }
 
-        let err = handle_lifecycle(
+        handle_lifecycle(
             &runtime,
             &state,
             &meeting_router,
@@ -3603,31 +3629,25 @@ mod callback_tests {
             Some("cap-outage-zero".into()),
         )
         .await
-        .unwrap_err();
-        assert!(
-            err.to_string().contains("incomplete"),
-            "unexpected error: {err}"
-        );
-        {
-            let guard = state.lock().unwrap();
-            assert_eq!(guard.lifecycle.phase(), Phase::Failed);
-            assert!(matches!(
-                &guard.lifecycle,
-                Lifecycle::Idle(IdleState::Failed { status, .. })
-                    if status.as_ref() != "Recording saved"
-            ));
-        }
+        .unwrap();
+        assert!(matches!(
+            &state.lock().unwrap().lifecycle,
+            Lifecycle::Idle(IdleState::Saved {
+                audio_stopped_at_ms: Some(_),
+                ..
+            })
+        ));
         let (markers, _) = count_prepared_rows(&runtime, session.0.as_ref()).await;
         assert_eq!(
-            markers, 1,
-            "zero-chunk stop after capture outage must retain its recovery marker"
+            markers, 0,
+            "a capture outage with no chunk left to repair has nothing to recover"
         );
 
         runtime.shutdown().await.unwrap();
     }
 
     #[tokio::test]
-    async fn earlier_chunk_repair_does_not_clear_unresolved_audio_source_outage() {
+    async fn earlier_chunk_repair_before_unresolved_audio_source_outage_saves_the_recording() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
         let _lock = CAPTURE_TEST_LOCK.lock().await;
@@ -3781,7 +3801,7 @@ mod callback_tests {
             is_fatal: false,
         });
 
-        let err = handle_lifecycle(
+        handle_lifecycle(
             &runtime,
             &state,
             &meeting_router,
@@ -3794,24 +3814,18 @@ mod callback_tests {
             Some("cap-outage-chunk".into()),
         )
         .await
-        .unwrap_err();
-        assert!(
-            err.to_string().contains("incomplete"),
-            "unexpected error: {err}"
-        );
-        {
-            let guard = state.lock().unwrap();
-            assert_eq!(guard.lifecycle.phase(), Phase::Failed);
-            assert!(matches!(
-                &guard.lifecycle,
-                Lifecycle::Idle(IdleState::Failed { status, .. })
-                    if status.as_ref() != "Recording saved"
-            ));
-        }
+        .unwrap();
+        assert!(matches!(
+            &state.lock().unwrap().lifecycle,
+            Lifecycle::Idle(IdleState::Saved {
+                audio_stopped_at_ms: Some(15_000..),
+                ..
+            })
+        ));
         let (markers, _) = count_prepared_rows(&runtime, session.0.as_ref()).await;
         assert_eq!(
-            markers, 1,
-            "repairing an earlier 0-10s chunk must not clear an unresolved audio-source outage"
+            markers, 0,
+            "repairing every chunk before an unresolved audio-source outage leaves nothing to recover"
         );
         let snapshot = TranscriptStore(runtime.clone())
             .snapshot(transcript_id)
@@ -4659,8 +4673,13 @@ impl CaptureService {
                 degraded: None,
                 stalled: false,
                 provider: "".into(),
+                audio_stopped_at_ms: None,
             },
-            Lifecycle::Idle(IdleState::Saved { session, status }) => CaptureUpdate {
+            Lifecycle::Idle(IdleState::Saved {
+                session,
+                status,
+                audio_stopped_at_ms,
+            }) => CaptureUpdate {
                 session: Some(session.clone()),
                 phase,
                 status: status.clone(),
@@ -4676,6 +4695,7 @@ impl CaptureService {
                 degraded: None,
                 stalled: false,
                 provider: "".into(),
+                audio_stopped_at_ms: *audio_stopped_at_ms,
             },
             Lifecycle::Idle(IdleState::Failed {
                 session,
@@ -4697,6 +4717,7 @@ impl CaptureService {
                 degraded: None,
                 stalled: false,
                 provider: "".into(),
+                audio_stopped_at_ms: None,
             },
             Lifecycle::Preparing { session, status } => CaptureUpdate {
                 session: Some(session.clone()),
@@ -4714,6 +4735,7 @@ impl CaptureService {
                 degraded: None,
                 stalled: false,
                 provider: "".into(),
+                audio_stopped_at_ms: None,
             },
             Lifecycle::Starting(active)
             | Lifecycle::Listening(active)
@@ -4741,6 +4763,7 @@ impl CaptureService {
                     degraded: active.degraded.clone(),
                     stalled,
                     provider: active.provider.clone(),
+                    audio_stopped_at_ms: None,
                 }
             }
         }
@@ -5984,13 +6007,23 @@ async fn finish_inner(
     }
     snapshot.repair.inherited_recovery.stop().await;
     snapshot.repair.recovery.stop().await;
-    let incomplete = {
-        let state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
-        state
+    // An outage that never recovered leaves nothing to repair, so what was recorded is kept.
+    let (incomplete, audio_stopped_at_ms) = {
+        let mut state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
+        match state
             .lifecycle
-            .active()
+            .active_mut()
             .filter(|active| active.capture.capture_id == snapshot.capture_id)
-            .is_some_and(|active| active.repair_progress.is_incomplete())
+        {
+            Some(active) => {
+                let stopped_at = active.repair_progress.stopped_at();
+                if stopped_at.is_some() {
+                    active.repair_progress = RepairProgress::Complete;
+                }
+                (active.repair_progress.is_incomplete(), stopped_at)
+            }
+            None => (false, None),
+        }
     };
     if incomplete {
         let error =
@@ -6102,9 +6135,10 @@ async fn finish_inner(
     };
     let finished_active = {
         let mut state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
-        let active = state
-            .lifecycle
-            .complete_finish(&snapshot.capture_id, status);
+        let active =
+            state
+                .lifecycle
+                .complete_finish(&snapshot.capture_id, status, audio_stopped_at_ms);
         if active.is_some() {
             state.revision += 1;
         }

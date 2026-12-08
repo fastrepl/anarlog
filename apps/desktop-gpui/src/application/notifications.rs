@@ -641,6 +641,33 @@ impl ApplicationView {
         });
     }
 
+    /// A recording whose audio stopped before the end keeps what was captured and says when.
+    pub(super) fn audio_stopped(&mut self, stopped_at_ms: u64, cx: &mut Context<Self>) {
+        let seconds = stopped_at_ms / 1000;
+        let at = if seconds >= 3600 {
+            format!(
+                "{}:{:02}:{:02}",
+                seconds / 3600,
+                seconds / 60 % 60,
+                seconds % 60
+            )
+        } else {
+            format!("{}:{:02}", seconds / 60, seconds % 60)
+        };
+        let (title, locale) =
+            crate::i18n::tf_resolved("Audio stopped {0} into the recording", &[("0", &at)], cx);
+        toasts::show(
+            toasts::Toast::warning(title)
+                .locale(locale)
+                .description(crate::i18n::t(
+                    "The rest of the meeting wasn't recorded. The note keeps what was captured.",
+                    cx,
+                ))
+                .sticky(),
+            cx,
+        );
+    }
+
     fn notice_toast(&self, notice: Notice, cx: &mut Context<Self>) -> toasts::Toast {
         let view = cx.entity().downgrade();
         let mut toast = if notice.loading {
