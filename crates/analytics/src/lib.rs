@@ -480,19 +480,21 @@ impl AnalyticsClient {
         Ok(())
     }
 
+    /// Without `anon_distinct_id`, only sets the person's properties and links no other id.
     pub async fn identify(
         &self,
         user_id: impl Into<String>,
-        anon_distinct_id: impl Into<String>,
+        anon_distinct_id: Option<String>,
         payload: PropertiesPayload,
     ) -> Result<(), Error> {
         let user_id = user_id.into();
-        let anon_distinct_id = anon_distinct_id.into();
 
         if let Some(lazy) = &self.posthog {
             let state = lazy.get().await;
             let mut event = Event::new("$identify", &user_id);
-            let _ = event.insert_prop("$anon_distinct_id", &anon_distinct_id);
+            if let Some(anon_distinct_id) = &anon_distinct_id {
+                let _ = event.insert_prop("$anon_distinct_id", anon_distinct_id);
+            }
             if let Some(group) = &payload.group {
                 event.add_group(safe_event_name(&group.r#type), &group.key);
             }
@@ -722,7 +724,7 @@ mod tests {
             ]),
         });
         client
-            .identify("test-user", "test-anon", properties)
+            .identify("test-user", Some("test-anon".into()), properties)
             .await
             .unwrap();
         client

@@ -19,7 +19,7 @@ const ANALYTICS_STORE_SCOPE: &str = "analytics";
 const LEGACY_ALIAS_STORE_KEY: &str = "LegacyDistinctIdAliased";
 const FIRST_OPENED_STORE_KEY: &str = "AppFirstOpened";
 const DEVICE_ID_STORE_KEY: &str = "DeviceId";
-const LINKED_DEVICE_ID_STORE_KEY: &str = "LinkedDeviceId";
+const DEVICE_LINK_STORE_KEY: &str = "DeviceLink";
 /// Signed-in accounts on these domains belong to the team; only the resulting flag is sent.
 const INTERNAL_EMAIL_DOMAINS: &[&str] = &["fastrepl.com", "hyprnote.com", "anarlog.so"];
 
@@ -109,6 +109,9 @@ struct Account {
     internal: bool,
     /// What identify sets on the account's person, known once the account is loaded.
     profile: Option<Profile>,
+    /// The install id whose signed-out history identify joins to the account, set only when the
+    /// account signed in on an id no other account may own.
+    alias: Option<String>,
 }
 
 #[derive(Clone)]
@@ -118,13 +121,21 @@ struct Profile {
     created_at: Option<String>,
 }
 
+/// The account an identify linked the install id to, kept in app data so a sign-out or account
+/// switch made while the app was closed, such as from the CLI, still retires the id.
+#[derive(Clone, PartialEq)]
+enum DeviceLink {
+    Unlinked,
+    Account(String),
+    /// The saved link couldn't be read, so the id may belong to any account.
+    Unknown,
+}
+
 /// Who events are sent as. Each event reads it once, so its distinct id and account group agree.
 struct Identity {
     /// A random id kept in app data, so signed-out events identify an install, never the machine.
     device_id: String,
-    /// Whether an identify has linked `device_id` to an account, kept in app data so a sign-out
-    /// made while the app was closed, such as from the CLI, still retires it.
-    device_linked: bool,
+    link: DeviceLink,
     account: Option<Account>,
 }
 
@@ -212,14 +223,19 @@ fn device_id(store: Option<&StoreJson>) -> String {
     new_device_id(store)
 }
 
-fn device_linked(store: Option<&StoreJson>, device_id: &str) -> bool {
-    store.is_some_and(|store| {
-        store
-            .get(ANALYTICS_STORE_SCOPE, LINKED_DEVICE_ID_STORE_KEY)
-            .ok()
-            .flatten()
-            == Some(Value::String(device_id.to_owned()))
-    })
+fn device_link(store: Option<&StoreJson>, device_id: &str) -> DeviceLink {
+    let Some(store) = store else {
+        return DeviceLink::Unlinked;
+    };
+    match store.get(ANALYTICS_STORE_SCOPE, DEVICE_LINK_STORE_KEY) {
+        Ok(None) => DeviceLink::Unlinked,
+        Ok(Some(link)) => match (link["device_id"].as_str(), link["user_id"].as_str()) {
+            (Some(linked), _) if linked != device_id => DeviceLink::Unlinked,
+            (Some(_), Some(user_id)) => DeviceLink::Account(user_id.to_owned()),
+            _ => DeviceLink::Unknown,
+        },
+        Err(_) => DeviceLink::Unknown,
+    }
 }
 
 /// A fresh install id, kept in app data so later runs use it too.
@@ -263,7 +279,7 @@ impl AnalyticsCore {
             identity: Mutex::new({
                 let device_id = device_id(shipping_store.as_deref());
                 Identity {
-                    device_linked: device_linked(shipping_store.as_deref(), &device_id),
+                    link: device_link(shipping_store.as_deref(), &device_id),
                     device_id,
                     account: None,
                 }
@@ -286,7 +302,7 @@ impl AnalyticsCore {
     /// id was linked to.
     fn replace_device_id(&self, identity: &mut Identity) {
         identity.device_id = new_device_id(self.store.as_deref());
-        identity.device_linked = false;
+        identity.link = DeviceLink::Unlinked;
     }
 
     /// Who to send as now, read once so an event's distinct id and account group agree. A
@@ -296,7 +312,7 @@ impl AnalyticsCore {
             .identity
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        if identity.account.is_none() && identity.device_linked {
+        if identity.account.is_none() && identity.link != DeviceLink::Unlinked {
             self.replace_device_id(&mut identity);
         }
         (identity.distinct_id(), identity.account.clone())
@@ -444,7 +460,8 @@ impl AnalyticsCore {
     }
 
     /// Follows the local sign-in, so events carry the account as soon as it is known, before its
-    /// plan loads. Leaving an account first replaces this install's id.
+    /// plan loads. Leaving an account, or signing in to one the install id may not belong to,
+    /// first replaces the id.
     fn set_account(&self, user_id: Option<&str>, internal: bool) -> bool {
         let user_id = user_id.filter(|id| !id.is_empty());
         {
@@ -462,13 +479,21 @@ impl AnalyticsCore {
                 }
                 return false;
             }
-            if identity.account.is_some() {
+            let linked_elsewhere = user_id.is_some_and(|user_id| match &identity.link {
+                DeviceLink::Unlinked => false,
+                DeviceLink::Account(owner) => owner != user_id,
+                DeviceLink::Unknown => true,
+            });
+            let replaced = identity.account.is_some() || linked_elsewhere;
+            if replaced {
                 self.replace_device_id(&mut identity);
             }
+            let alias = (!replaced).then(|| identity.device_id.clone());
             identity.account = user_id.map(|user_id| Account {
                 user_id: user_id.to_owned(),
                 internal,
                 profile: None,
+                alias,
             });
         }
         *self
@@ -515,21 +540,21 @@ impl AnalyticsCore {
         self.sync_identity()
     }
 
-    /// Sends the loaded account's properties once per change, linking this install's id to the
-    /// account so the install's earlier signed-out events join the account's person.
+    /// Sends the loaded account's properties once per change. The install id is sent as the alias
+    /// that joins its earlier signed-out events to the account only once its link to this account
+    /// is saved, so a failed write never leaves an alias the next launch can't see.
     fn sync_identity(&self) -> bool {
         if !(self.enabled)() {
             return false;
         }
-        let (account, device_id) = {
-            let identity = self
-                .identity
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner());
-            let Some(account) = identity.account.clone() else {
-                return false;
-            };
-            (account, identity.device_id.clone())
+        let Some(account) = self
+            .identity
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .account
+            .clone()
+        else {
+            return false;
         };
         let Some(Profile {
             plan,
@@ -556,24 +581,37 @@ impl AnalyticsCore {
         };
         let guard = self.in_flight.acquire();
         *last = Some(signature.clone());
-        {
+        let alias = account.alias.filter(|alias| {
             let mut identity = self
                 .identity
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner());
-            if identity.device_id == device_id && !identity.device_linked {
-                if let Some(store) = &self.store
-                    && let Err(error) = store.set(
-                        ANALYTICS_STORE_SCOPE,
-                        LINKED_DEVICE_ID_STORE_KEY,
-                        Value::String(device_id.clone()),
-                    )
-                {
-                    tracing::debug!(%error, "failed to persist the analytics device link");
-                }
-                identity.device_linked = true;
+            if identity.device_id != *alias {
+                return false;
             }
-        }
+            match &identity.link {
+                DeviceLink::Account(owner) => *owner == user_id,
+                DeviceLink::Unlinked => {
+                    let saved = self.store.as_ref().is_none_or(|store| {
+                        store
+                            .set(
+                                ANALYTICS_STORE_SCOPE,
+                                DEVICE_LINK_STORE_KEY,
+                                json!({ "device_id": alias, "user_id": user_id }),
+                            )
+                            .inspect_err(|error| {
+                                tracing::debug!(%error, "failed to persist the analytics device link");
+                            })
+                            .is_ok()
+                    });
+                    if saved {
+                        identity.link = DeviceLink::Account(user_id.clone());
+                    }
+                    saved
+                }
+                DeviceLink::Unknown => false,
+            }
+        });
 
         let trial_end_date = trial_end
             .and_then(|ts| chrono::DateTime::from_timestamp(ts, 0))
@@ -606,7 +644,7 @@ impl AnalyticsCore {
         self.runtime.spawn(async move {
             let _permit = permit;
             let _guard = guard;
-            if let Err(error) = client.identify(user_id, device_id, payload).await {
+            if let Err(error) = client.identify(user_id, alias, payload).await {
                 let mut last = last_identify
                     .lock()
                     .unwrap_or_else(|poison| poison.into_inner());
@@ -1574,6 +1612,7 @@ mod tests {
         };
 
         let as_a = launch();
+        let device = as_a.distinct_id();
         as_a.restore_identity_finished();
         assert!(as_a.identify("user-a", false, "pro", None, None));
         assert!(as_a.flush(Duration::from_secs(5)));
@@ -1583,8 +1622,10 @@ mod tests {
         as_b.set_account(Some("user-b"), false);
         assert!(as_b.restore_identity_finished());
         assert!(as_b.flush(Duration::from_secs(5)));
+        assert!(as_b.identify("user-b", false, "pro", None, None));
+        assert!(as_b.flush(Duration::from_secs(5)));
 
-        let sent: Vec<(String, String)> = rt
+        let sent: Vec<(String, String, Value)> = rt
             .block_on(server.received_requests())
             .unwrap()
             .iter()
@@ -1593,15 +1634,117 @@ mod tests {
                 (
                     body["event"].as_str().unwrap_or_default().to_owned(),
                     body["$distinct_id"].as_str().unwrap_or_default().to_owned(),
+                    body["properties"]["$anon_distinct_id"].clone(),
                 )
             })
             .collect();
         assert_eq!(
             sent,
             [
-                ("$identify".to_owned(), "user-a".to_owned()),
-                ("$groupidentify".to_owned(), "user-a".to_owned()),
-                ("$set".to_owned(), "user-b".to_owned()),
+                ("$identify".to_owned(), "user-a".to_owned(), json!(device)),
+                (
+                    "$groupidentify".to_owned(),
+                    "user-a".to_owned(),
+                    Value::Null
+                ),
+                ("$set".to_owned(), "user-b".to_owned(), Value::Null),
+                ("$identify".to_owned(), "user-b".to_owned(), Value::Null),
+                (
+                    "$groupidentify".to_owned(),
+                    "user-b".to_owned(),
+                    Value::Null
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_install_id_whose_link_is_not_saved_or_readable_is_never_an_alias() {
+        let rt = runtime();
+        let server = rt.block_on(MockServer::start());
+        rt.block_on(async {
+            Mock::given(method("POST"))
+                .and(path("/i/v0/e/"))
+                .respond_with(ResponseTemplate::new(200))
+                .mount(&server)
+                .await;
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(StoreJson::at(dir.path().join("store.json")));
+        let launch = || {
+            AnalyticsCore::new(
+                AnalyticsClientBuilder::default().with_posthog_endpoint("phc_test", server.uri()),
+                rt.handle().clone(),
+                Some(store.clone()),
+                Box::new(|| true),
+            )
+        };
+        let set_read_only = |read_only| {
+            let mut permissions = std::fs::metadata(dir.path()).unwrap().permissions();
+            permissions.set_readonly(read_only);
+            std::fs::set_permissions(dir.path(), permissions).unwrap();
+        };
+
+        let unsaved = launch();
+        let device = unsaved.distinct_id();
+        unsaved.restore_identity_finished();
+        set_read_only(true);
+        assert!(unsaved.identify("user-1", false, "pro", None, None));
+        assert!(unsaved.flush(Duration::from_secs(5)));
+        set_read_only(false);
+
+        let restarted = launch();
+        restarted.restore_identity_finished();
+        assert!(restarted.track("app_started".into(), &[]));
+        assert!(restarted.flush(Duration::from_secs(5)));
+
+        store
+            .set(
+                ANALYTICS_STORE_SCOPE,
+                DEVICE_LINK_STORE_KEY,
+                json!("unreadable"),
+            )
+            .unwrap();
+        let signed_out = launch();
+        signed_out.restore_identity_finished();
+        assert!(signed_out.track("app_opened".into(), &[]));
+        assert!(signed_out.flush(Duration::from_secs(5)));
+        let fresh = signed_out.distinct_id();
+        assert_ne!(fresh, device);
+        let signed_in = launch();
+        assert!(signed_in.identify("user-1", false, "pro", None, None));
+        assert!(signed_in.flush(Duration::from_secs(5)));
+
+        let sent: Vec<(String, String, Value)> = rt
+            .block_on(server.received_requests())
+            .unwrap()
+            .iter()
+            .map(|request| {
+                let body: Value = serde_json::from_slice(&request.body).unwrap();
+                (
+                    body["event"].as_str().unwrap_or_default().to_owned(),
+                    body["$distinct_id"].as_str().unwrap_or_default().to_owned(),
+                    body["properties"]["$anon_distinct_id"].clone(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            sent,
+            [
+                ("$identify".to_owned(), "user-1".to_owned(), Value::Null),
+                (
+                    "$groupidentify".to_owned(),
+                    "user-1".to_owned(),
+                    Value::Null
+                ),
+                ("app_started".to_owned(), device, Value::Null),
+                ("app_opened".to_owned(), fresh, Value::Null),
+                ("$identify".to_owned(), "user-1".to_owned(), Value::Null),
+                (
+                    "$groupidentify".to_owned(),
+                    "user-1".to_owned(),
+                    Value::Null
+                ),
             ]
         );
     }
