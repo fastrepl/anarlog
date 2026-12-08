@@ -355,17 +355,24 @@ impl OnboardingView {
         self.state.on_device = Some(OnDevice::Preparing(None));
         let runtime = self.runtime.clone();
         cx.spawn(async move |this, cx| {
-            let mut started = false;
-            let result = loop {
-                let signed_in = this.update(cx, |this, _| this.state.signed_in);
-                if signed_in.unwrap_or(true) {
-                    let _ = this.update(cx, |this, cx| {
+            let signed_in = |this: &gpui::WeakEntity<Self>, cx: &mut gpui::AsyncApp| {
+                let signed_in = this.update(cx, |this, cx| {
+                    if this.state.signed_in {
                         this.state.on_device = Some(OnDevice::Offered);
                         cx.notify();
-                    });
+                    }
+                    this.state.signed_in
+                });
+                signed_in.unwrap_or(true)
+            };
+            let mut started = false;
+            let result = loop {
+                if signed_in(&this, cx) {
                     return;
                 }
                 match super::prepare_apple_speech(&runtime, started).await {
+                    // Signing in while this waited wins: the account's models apply instead.
+                    Ok(None) if signed_in(&this, cx) => return,
                     Ok(None) => break super::use_on_device(&runtime).await,
                     Ok(Some(progress)) => {
                         started = true;
@@ -382,7 +389,7 @@ impl OnboardingView {
                 match result {
                     Ok(()) => {
                         this.state.on_device = Some(OnDevice::Chosen);
-                        if this.current == Step::Login {
+                        if this.current == Step::Login && !this.state.signed_in {
                             this.skip(cx);
                         }
                     }

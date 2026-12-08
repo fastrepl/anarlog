@@ -387,7 +387,7 @@ const AI_KEYS: [&str; 4] = [
     "current_llm_model",
 ];
 
-/// Whether to offer [`OnDevice`]: Apple Speech supports a language added in System Settings,
+/// Whether to offer [`OnDevice`]: Apple Speech can transcribe the language recordings use,
 /// Apple Intelligence is on, and managed settings lock neither model choice.
 pub async fn on_device_offered(runtime: &desktop_runtime::RuntimeHandle) -> bool {
     if !cfg!(target_os = "macos") {
@@ -399,13 +399,13 @@ pub async fn on_device_offered(runtime: &desktop_runtime::RuntimeHandle) -> bool
                 tokio::task::spawn_blocking(|| {
                     anlg_transcribe_speechanalyzer::AppleSpeechModel::Default
                         .is_available_on_current_platform()
-                        && anlg_transcribe_speechanalyzer::settings_locale().is_ok()
                 })
                 .await
                 .map_err(failure)
             })?
             .receive()
-            .await?;
+            .await?
+            && apple_speech_locale(runtime).await?.is_some();
         let intelligence = runtime
             .service(|_| async {
                 Ok(matches!(
@@ -433,18 +433,40 @@ pub async fn on_device_offered(runtime: &desktop_runtime::RuntimeHandle) -> bool
     checked.await.unwrap_or(false)
 }
 
-/// Checks Apple Speech's model for the system language and starts its download when nothing
+/// The locale Apple Speech records in: the app's meeting languages matched against the
+/// languages added in System Settings, as the recording itself resolves them.
+async fn apple_speech_locale(
+    runtime: &desktop_runtime::RuntimeHandle,
+) -> desktop_runtime::Result<Option<String>> {
+    let languages = crate::meeting::config::preferences(runtime)
+        .await?
+        .languages()?;
+    runtime
+        .service(move |_| async move {
+            tokio::task::spawn_blocking(move || {
+                anlg_transcribe_speechanalyzer::resolve_session_locale(&languages)
+            })
+            .await
+            .map_err(failure)
+        })?
+        .receive()
+        .await
+}
+
+/// Checks Apple Speech's model for the recording language and starts its download when nothing
 /// is fetching it. Returns `None` once it's installed, else the download's progress. After
 /// this offer `started` one, a failed download is an error instead of a reason to start again.
 pub async fn prepare_apple_speech(
     runtime: &desktop_runtime::RuntimeHandle,
     started: bool,
 ) -> desktop_runtime::Result<Option<Option<u8>>> {
+    let locale = apple_speech_locale(runtime).await?.ok_or_else(|| {
+        failure("Apple Speech can't transcribe the meeting language on this Mac.")
+    })?;
     runtime
         .service(move |_| async move {
             tokio::task::spawn_blocking(move || {
                 use anlg_transcribe_speechanalyzer as speech;
-                let locale = speech::settings_locale().map_err(failure)?;
                 let state = speech::model_download_state(&locale).map_err(failure)?;
                 match state.status.as_str() {
                     "ready" => Ok(None),
