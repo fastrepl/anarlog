@@ -521,6 +521,10 @@ pub(crate) async fn mark_session_audio_transcription_complete(
         .await
 }
 
+/// Completes a session's archive, audio recorded without transcription included, if it is still
+/// the version with this sha256. Binds the session twice, then the sha256.
+const MARK_ARCHIVE_TRANSCRIBED: &str = "UPDATE session_attachments SET metadata_json = json_remove(json_set(CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END, '$.transcript_status', 'complete'), '$.untranscribed_audio'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = 'session-audio:' || ? AND session_id = ? AND source_type = 'session_audio' AND source_id = 'primary' AND deleted_at IS NULL AND sha256 = ?";
+
 /// Marks the whole archive transcribed, including audio recorded without transcription, when
 /// the transcribed bytes are the catalogued version: sync can replace the row or the file with a
 /// newer one holding untranscribed audio. False when a newer version stays to be transcribed.
@@ -529,16 +533,14 @@ async fn mark_session_audio_archive_transcribed(
     session: &str,
     audio_sha256: Option<&str>,
 ) -> Result<bool> {
-    let marked = sqlx::query(
-        "UPDATE session_attachments SET metadata_json = json_remove(json_set(CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END, '$.transcript_status', 'complete'), '$.untranscribed_audio'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = 'session-audio:' || ? AND session_id = ? AND source_type = 'session_audio' AND source_id = 'primary' AND deleted_at IS NULL AND sha256 = ?",
-    )
-    .bind(session)
-    .bind(session)
-    .bind(audio_sha256)
-    .execute(&mut *transaction)
-    .await
-    .map_err(failure)?
-    .rows_affected();
+    let marked = sqlx::query(MARK_ARCHIVE_TRANSCRIBED)
+        .bind(session)
+        .bind(session)
+        .bind(audio_sha256)
+        .execute(&mut *transaction)
+        .await
+        .map_err(failure)?
+        .rows_affected();
     if marked > 0 {
         return Ok(true);
     }
@@ -1114,8 +1116,8 @@ pub async fn import_subtitle(
                 vec![json!(transcript), json!(now.timestamp_millis()), json!(words), json!(created_at), json!(created_at), json!(session), super::access::param()],
                 Some(1),
             ), statement(
-                "UPDATE session_attachments SET metadata_json = json_remove(json_set(CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END, '$.transcript_status', 'complete'), '$.untranscribed_audio'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? AND session_id = ? AND source_type = 'session_audio' AND source_id = 'primary' AND deleted_at IS NULL AND sha256 = ?",
-                vec![json!(format!("session-audio:{}", session.0)), json!(session), json!(audio_sha256)],
+                MARK_ARCHIVE_TRANSCRIBED,
+                vec![json!(session), json!(session), json!(audio_sha256)],
                 None,
             )]).await.map_err(failure)?;
             Ok(count)
