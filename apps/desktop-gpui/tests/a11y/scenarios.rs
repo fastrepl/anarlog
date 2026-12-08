@@ -1576,3 +1576,19 @@ fn an_unread_lock_setting_keeps_the_first_frame_blank() {
     app.settle();
     assert!(shows_a_note(&app, &app.tree()), "{}", app.tree().outline());
 }
+
+/// A library that failed to open read no notes, so the window says why instead of staying blank
+/// behind the lock gate while the lock setting is unknown.
+#[test]
+fn a_library_that_fails_to_open_says_why() {
+    let app = Harness::unopenable();
+    app.until("the library error", |tree| {
+        tree.all()
+            .into_iter()
+            .any(|node| {
+                node.label()
+                    .starts_with("Could not open the isolated library")
+            })
+            .then_some(())
+    });
+}

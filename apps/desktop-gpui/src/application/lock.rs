@@ -48,6 +48,8 @@ pub struct AppLock {
     prompted: bool,
     /// The main window is hidden; the next prompt waits until it shows again.
     hidden: bool,
+    /// The library failed to open, so nothing was read that the gate could hide.
+    library_failed: bool,
 }
 
 impl Global for AppLock {}
@@ -139,20 +141,17 @@ fn lock_setting(rows: &[Value]) -> bool {
     };
     let unreadable = match stored("lock_app") {
         Some(value) => !matches!(value, Ok(Value::Bool(_))),
+        // The first legacy document that holds the setting decides it, as in `settings::decode`.
         None => [
             (settings::LEGACY_SETTINGS, "/general/lock_app"),
             (settings::LEGACY_MAIN, "/lock_app"),
         ]
         .into_iter()
-        .any(|(id, pointer)| {
-            stored(id).is_some_and(|document| {
-                document.map_or(true, |document| {
-                    document
-                        .pointer(pointer)
-                        .is_some_and(|value| !value.is_boolean())
-                })
-            })
-        }),
+        .find_map(|(id, pointer)| match stored(id)? {
+            Ok(document) => document.pointer(pointer).map(|value| !value.is_boolean()),
+            Err(_) => Some(true),
+        })
+        .unwrap_or(false),
     };
     if unreadable {
         return true;
@@ -185,14 +184,6 @@ fn locked_ids(rows: &[Value]) -> HashSet<SessionId> {
 
 /// Reads the lock setting and the locked notes, and follows them while the runtime runs.
 fn watch(runtime: &RuntimeHandle, cx: &mut App) {
-    let library = runtime.clone();
-    cx.spawn(async move |cx| {
-        // A library that never opened read no notes, so its startup error can show.
-        if !crate::runtime_bridge::ready(&library).await {
-            cx.update(|cx| set_enabled(Some(false), cx));
-        }
-    })
-    .detach();
     follow(runtime, settings::watch, cx, |rows, cx| match rows {
         Ok(rows) => set_enabled(Some(lock_setting(rows)), cx),
         // Keeps the last read setting; one never read stays unknown, so the gate stays closed.
@@ -289,6 +280,11 @@ pub fn refresh_availability(cx: &mut App) -> bool {
 
 pub fn authenticating(cx: &App) -> bool {
     read(cx, |lock| lock.authenticating)
+}
+
+/// The library failed to open: its error can show, since no note was read.
+pub fn library_failed(cx: &mut App) {
+    update(cx, |lock| lock.library_failed = true);
 }
 
 pub fn app_locked(cx: &App) -> bool {
@@ -664,7 +660,7 @@ pub fn main_shown(cx: &mut App) {
 /// Whether the app lock gate currently hides the main window content.
 pub fn is_gated(cx: &App) -> bool {
     read(cx, |lock| {
-        lock.enabled.is_none() || (lock.should_lock() && !lock.unlocked)
+        (lock.enabled.is_none() && !lock.library_failed) || (lock.should_lock() && !lock.unlocked)
     })
 }
 
@@ -676,7 +672,7 @@ pub fn gate(window: &Window, cx: &App) -> Option<Div> {
         .size_full()
         .bg(colors.background)
         .text_color(colors.foreground);
-    if lock.enabled.is_none() {
+    if lock.enabled.is_none() && !lock.library_failed {
         return Some(root);
     }
     app_locked(cx).then(|| {

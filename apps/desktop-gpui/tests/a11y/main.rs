@@ -98,6 +98,17 @@ impl Harness {
         Self::open_main(profile, runtime, ready)
     }
 
+    /// The main window over a library that fails to open.
+    pub fn unopenable() -> Self {
+        desktop_gpui::platform::os::go_headless();
+        let profile = tempfile::tempdir().unwrap();
+        let (runtime, ready) = desktop_gpui::runtime_bridge::start(Profile {
+            database: profile.path().to_path_buf(),
+        })
+        .unwrap();
+        Self::open_main(profile, runtime, ready)
+    }
+
     fn open_main(profile: tempfile::TempDir, runtime: RuntimeHandle, ready: Reply<()>) -> Self {
         let harness = Self::open_window(profile, runtime, ready, |_, _| {});
         harness.settle();

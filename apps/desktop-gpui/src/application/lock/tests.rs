@@ -1375,39 +1375,34 @@ fn an_unreadable_lock_value_keeps_the_app_locked() {
     assert!(lock_setting(&[legacy("{")]));
     assert!(!lock_setting(&[row("lock_app", "false"), legacy("{")]));
     assert!(!lock_setting(&[legacy(r#"{"general":{}}"#)]));
+    let main = row("legacy_main_values_document", "{");
+    assert!(!lock_setting(&[
+        legacy(r#"{"general":{"lock_app":false}}"#),
+        main
+    ]));
 }
 
-/// An unread setting opened the gate when device auth was unavailable, and a runtime that
-/// closed before the read counted the setting as off.
+/// An unread setting opened the gate when device auth was unavailable, and a library that
+/// closed before the lock read it counted the setting as off, though notes may have been read.
 #[gpui::test]
-fn an_unread_lock_setting_keeps_the_gate_closed_after_the_runtime_closes(cx: &mut TestAppContext) {
-    cx.update(|cx| {
-        cx.set_global(AppLock::default());
-        set_enabled(None, cx);
-        assert!(is_gated(cx));
-    });
-}
+fn a_library_closed_before_the_lock_reads_it_keeps_the_gate_closed(cx: &mut TestAppContext) {
+    use futures::executor::block_on;
 
-/// A library that never opened has no notes to hide, and its startup error must not stay
-/// behind a blank gate.
-#[gpui::test]
-fn a_library_that_never_opens_leaves_its_startup_error_visible(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     let directory = tempfile::tempdir().unwrap();
-    let (runtime, _ready) = RuntimeHandle::start(desktop_runtime::Profile {
-        database: directory.path().to_path_buf(),
+    let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+        database: directory.path().join("library.sqlite"),
     })
     .unwrap();
+    block_on(ready.receive()).unwrap();
+    block_on(runtime.shutdown()).unwrap();
     cx.update(|cx| {
         cx.set_global(AppLock::default());
         watch(&runtime, cx);
     });
-    for _ in 0..400 {
+    for _ in 0..40 {
         cx.run_until_parked();
-        if !cx.read(is_gated) {
-            break;
-        }
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
-    assert!(!cx.read(is_gated));
+    assert!(cx.read(is_gated));
 }
