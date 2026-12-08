@@ -478,7 +478,10 @@ impl super::ApplicationView {
     pub fn main_window_hidden(&mut self, cx: &mut Context<Self>) {
         self.instruction.update(cx, |card, cx| card.dismiss(cx));
         if let Some(product) = &self.product {
-            product.update(cx, |product, cx| product.cancel_shortcut_capture(cx));
+            product.update(cx, |product, cx| {
+                product.cancel_shortcut_capture(cx);
+                product.hide_model_lists(cx);
+            });
         }
     }
 

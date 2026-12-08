@@ -287,6 +287,13 @@ impl ProductPane {
         self.active.id
     }
 
+    /// Drops a model list check that hasn't started once no model list is on screen.
+    pub fn hide_model_lists(&mut self, cx: &mut Context<Self>) {
+        if let Some(providers) = &self.providers {
+            providers.update(cx, |view, _| view.hide());
+        }
+    }
+
     pub fn cancel_shortcut_capture(&mut self, cx: &mut Context<Self>) {
         if let Some(preferences) = &self.preferences {
             preferences.update(cx, |view, cx| view.cancel_shortcut_capture(cx));
@@ -311,10 +318,8 @@ impl ProductPane {
     }
 
     fn show_surface(&mut self, surface: Option<Surface>, cx: &mut Context<Self>) {
-        if !matches!(self.active.id, "transcription" | "intelligence")
-            && let Some(providers) = &self.providers
-        {
-            providers.update(cx, |view, _| view.hide());
+        if !matches!(self.active.id, "transcription" | "intelligence") {
+            self.hide_model_lists(cx);
         }
         if let Some(previous) = self.service.take() {
             previous.update(cx, |view, cx| view.suspend(cx));
