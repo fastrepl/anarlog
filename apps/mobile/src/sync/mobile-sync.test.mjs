@@ -105,6 +105,7 @@ const {
   activateMobileSync,
   confirmMobileSyncEnrollmentCode,
   getMobileSyncSnapshot,
+  removeMobileSyncDeviceKeys,
 } = await import("./mobile-sync.ts");
 
 let deactivate = () => {};
@@ -225,5 +226,32 @@ test("keeps the enrollment key when the server does not confirm consumption", as
   assert.deepEqual(
     fixture.keychain.get(`${deviceService}/anarlog.sync.enrollment.user-3`),
     deviceOnly("generated-enrollment-key"),
+  );
+});
+
+test("sign-out removes the account's enrollment key and keeps its recovery key unless asked", async () => {
+  const slot = (service, kind, account) =>
+    `${service}/anarlog.sync.${kind}.${account}`;
+  for (const service of [deviceService, legacyService])
+    for (const kind of ["recovery", "enrollment"])
+      fixture.keychain.set(slot(service, kind, "user-a"), { value: kind });
+  fixture.keychain.set(slot(deviceService, "recovery", "user-b"), {
+    value: "recovery",
+  });
+
+  await removeMobileSyncDeviceKeys("user-a", { recovery: false });
+  assert.deepEqual(
+    [...fixture.keychain.keys()].sort(),
+    [
+      slot(deviceService, "recovery", "user-a"),
+      slot(legacyService, "recovery", "user-a"),
+      slot(deviceService, "recovery", "user-b"),
+    ].sort(),
+  );
+
+  await removeMobileSyncDeviceKeys("user-a", { recovery: true });
+  assert.deepEqual(
+    [...fixture.keychain.keys()],
+    [slot(deviceService, "recovery", "user-b")],
   );
 });

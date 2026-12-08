@@ -132,7 +132,7 @@ pub(super) async fn consolidate_hosted_speakers(
             );
         }
         Err(_error) => {
-            tracing::error!(
+            tracing::warn!(
                 error.type = "local_task_join_failed",
                 "speaker_consolidation_task_join_failed"
             );

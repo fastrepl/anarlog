@@ -39,6 +39,7 @@ pub async fn load(runtime: &RuntimeHandle, session: SessionId) -> Result<AiConte
             target: None,
             template: None,
             if_empty: false,
+            if_unwritten: false,
         },
     )
     .await
@@ -57,17 +58,47 @@ pub async fn load_summary(
     template: Option<Option<String>>,
     if_empty: bool,
 ) -> Result<Option<(DocumentSnapshot, SummaryContext)>> {
-    let Some(context) = load_context_opt(
+    prepare_summary(
         runtime,
         session,
         SummaryRequest::Prepare {
             target,
             template,
             if_empty,
+            if_unwritten: false,
         },
     )
-    .await?
-    else {
+    .await
+}
+
+/// [`load_summary`] for Generate on a summary an earlier run left unwritten: unless `target`
+/// still holds the empty body a generation creates, returns `Ok(None)` without mutating it, so
+/// anything saved since, even a cleared summary, stands. The summary keeps its own template, so
+/// the checked revision is the generation base, with no metadata update or reread in between.
+pub async fn load_unwritten_summary(
+    runtime: &RuntimeHandle,
+    session: SessionId,
+    target: DocumentId,
+) -> Result<Option<(DocumentSnapshot, SummaryContext)>> {
+    prepare_summary(
+        runtime,
+        session,
+        SummaryRequest::Prepare {
+            target: Some(target),
+            template: None,
+            if_empty: false,
+            if_unwritten: true,
+        },
+    )
+    .await
+}
+
+async fn prepare_summary(
+    runtime: &RuntimeHandle,
+    session: SessionId,
+    request: SummaryRequest,
+) -> Result<Option<(DocumentSnapshot, SummaryContext)>> {
+    let Some(context) = load_context_opt(runtime, session, request).await? else {
         return Ok(None);
     };
     Ok(Some(context.summary.ok_or(ServiceError::Conflict)?))
@@ -79,6 +110,7 @@ enum SummaryRequest {
         target: Option<DocumentId>,
         template: Option<Option<String>>,
         if_empty: bool,
+        if_unwritten: bool,
     },
 }
 
@@ -343,13 +375,19 @@ async fn snapshot(
         let docs = services.executor.execute("SELECT id, session_id, body_format, body, updated_at, kind, template_id FROM session_documents WHERE session_id = ? AND deleted_at IS NULL AND kind NOT IN ('meeting_chat', 'meeting_screen') ORDER BY sort_order, created_at, id LIMIT 101".into(), vec![json!(session)]).await.map_err(failure)?;
         if docs.len() > 100 { return Err(failure("Meeting contains too many documents for AI context.")); }
         let is_summary = |document: &Value| document["kind"] == "summary" || document["kind"] == "template_output";
-        let (target, explicit, if_empty) = match request {
-            SummaryRequest::Preview => (None, None, false),
+        let (target, explicit, if_empty, if_unwritten) = match request {
+            SummaryRequest::Preview => (None, None, false, false),
             SummaryRequest::Prepare {
                 target,
                 template,
                 if_empty,
-            } => (target, Some(template), if_empty),
+                if_unwritten,
+            } => (
+                target,
+                (!if_unwritten).then_some(template),
+                if_empty,
+                if_unwritten,
+            ),
         };
         let chosen = match &target {
             Some(id) => Some(docs.iter().find(|document| document["id"] == json!(id) && is_summary(document)).ok_or(ServiceError::Conflict)?),
@@ -366,6 +404,15 @@ async fn snapshot(
                     return Ok(None);
                 }
             }
+        }
+        if if_unwritten
+            && let Some(document) = chosen
+            && !crate::workspace::summary_unwritten(
+                string(document, "body_format")?,
+                string(document, "body")?,
+            )
+        {
+            return Ok(None);
         }
         let memo_template = docs.iter().find(|document| document["kind"] == "note").and_then(|document| document["template_id"].as_str()).unwrap_or_default();
         let chosen_template = chosen.and_then(|document| document["template_id"].as_str()).unwrap_or_default();

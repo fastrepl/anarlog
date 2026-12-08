@@ -296,6 +296,7 @@ class ConfigAndGeneratorTests(unittest.TestCase):
             '${GetOptions} $R0 "/UPDATE" $R1',
             '${GetOptions} $R0 "/ARGS" $R1',
             'taskkill /F /IM "anarlog.exe"',
+            '"Anarlog is running. Select OK to close it and continue." /SD IDOK IDOK close_app',
             'WriteRegStr HKCU "Software\\Classes\\anarlog" "URL Protocol" ""',
             'WriteRegStr HKCU "Software\\Classes\\hyprnote" "URL Protocol" ""',
             'WriteUninstaller "$INSTDIR\\uninstall.exe"',

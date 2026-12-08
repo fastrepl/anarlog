@@ -49,6 +49,7 @@ for (const name of [
   "20260723120000_e2ee_dirty_rows.sql",
   "20260909140000_e2ee_edit_conflicts.sql",
   "20260909150000_session_document_versions.sql",
+  "20260916043000_local_library_connections.sql",
 ])
   db.exec(
     readFileSync(

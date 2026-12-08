@@ -1,5 +1,5 @@
 begin;
-select plan(30);
+select plan(35);
 
 select tests.create_supabase_user('domain_owner', 'owner@acme.test');
 select tests.create_supabase_user('domain_rival', 'owner@rival.test');
@@ -39,7 +39,13 @@ reset role;
 
 update auth.users
 set email_confirmed_at = now()
-where email in ('owner@acme.test', 'owner@rival.test');
+where email in (
+  'owner@acme.test',
+  'owner@rival.test',
+  'early@acme.test',
+  'outsider@elsewhere.test',
+  'contractor@elsewhere.test'
+);
 
 select tests.authenticate_as_hyprnote_pro('domain_owner');
 
@@ -143,6 +149,9 @@ insert into public.workspace_policies (workspace_id, require_sso)
 select workspace_id, true from domain_test_state where name in ('acme', 'legacy');
 
 select tests.create_supabase_user('domain_signup_unverified', 'signup@acme.test');
+update auth.users
+set email_confirmed_at = now()
+where id = tests.get_supabase_uid('domain_signup_unverified');
 
 select is(
   (
@@ -210,7 +219,30 @@ select throws_ok(
   'A verified domain with Require SSO blocks non-SSO sign-in'
 );
 
+select tests.authenticate_as_hyprnote_pro('domain_owner');
+select * from public.create_workspace_invitation(
+  (select workspace_id from domain_test_state where name = 'acme'),
+  'late@acme.test'
+);
+select tests.clear_authentication();
+reset role;
+
 select tests.create_supabase_user('domain_signup_verified', 'late@acme.test');
+
+select is(
+  (
+    select count(*)
+    from public.workspace_memberships
+    where workspace_id = (select workspace_id from domain_test_state where name = 'acme')
+      and user_id = tests.get_supabase_uid('domain_signup_verified')
+  ),
+  0::bigint,
+  'A verified domain does not enroll a sign-up before its email is confirmed'
+);
+
+update auth.users
+set email_confirmed_at = now()
+where id = tests.get_supabase_uid('domain_signup_verified');
 
 select is(
   (
@@ -221,7 +253,34 @@ select is(
       and deleted_at is null
   ),
   1::bigint,
-  'A verified domain enrolls new sign-ups'
+  'A verified domain enrolls new sign-ups once their email is confirmed'
+);
+
+select ok(
+  (
+    select accepted_at is not null
+      and invitee_user_id = tests.get_supabase_uid('domain_signup_verified')
+    from public.workspace_invitations
+    where workspace_id = (select workspace_id from domain_test_state where name = 'acme')
+      and invitee_email = 'late@acme.test'
+  ),
+  'Domain enrollment accepts the sign-up''s pending invitation'
+);
+
+select tests.create_supabase_user('domain_guest', 'guest@acme.test');
+update auth.users
+set is_anonymous = true, email_confirmed_at = now()
+where id = tests.get_supabase_uid('domain_guest');
+
+select is(
+  (
+    select count(*)
+    from public.workspace_memberships
+    where workspace_id = (select workspace_id from domain_test_state where name = 'acme')
+      and user_id = tests.get_supabase_uid('domain_guest')
+  ),
+  0::bigint,
+  'A verified domain does not enroll anonymous accounts'
 );
 
 -- Claims that predate verification are grandfathered as pending_review.
@@ -254,6 +313,9 @@ select is(
 );
 
 select tests.create_supabase_user('domain_signup_legacy', 'signup@legacy.test');
+update auth.users
+set email_confirmed_at = now()
+where id = tests.get_supabase_uid('domain_signup_legacy');
 
 select is(
   (
@@ -412,6 +474,37 @@ select throws_ok(
   'P0002',
   'scim user not found',
   'Unknown accounts get the same SCIM answer as out-of-scope ones'
+);
+
+select tests.clear_authentication();
+reset role;
+select tests.create_supabase_user('domain_unconfirmed', 'pending@acme.test');
+select tests.authenticate_as_service_role();
+
+select throws_ok(
+  $$
+    select * from public.scim_apply_user(
+      'scim-token-acme-0123456789abcdef0123456789',
+      'pending@acme.test',
+      true
+    )
+  $$,
+  'P0002',
+  'scim user not found',
+  'SCIM cannot provision an account whose email is unconfirmed'
+);
+
+select throws_ok(
+  $$
+    select * from public.scim_apply_user(
+      'scim-token-acme-0123456789abcdef0123456789',
+      'guest@acme.test',
+      true
+    )
+  $$,
+  'P0002',
+  'scim user not found',
+  'SCIM cannot provision an anonymous account'
 );
 
 select throws_ok(
