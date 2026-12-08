@@ -1,6 +1,6 @@
 use std::{
     collections::HashSet,
-    io::Write,
+    io::{Read, Write},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock, PoisonError},
     time::Duration,
@@ -2003,24 +2003,32 @@ fn write_export(step: &Value, export: &MeetingExport) -> Result<String> {
     let id = &export.meeting.id;
     let short_id = id.chars().take(8).collect::<String>();
     let short_id = include("include_id_suffix").then_some(short_id.as_str());
+    let header = format!("# {title}\n\n- ID: `{id}`\n- Date: ");
     let directory = PathBuf::from(directory);
     // The starter and a workflow can export the same note at the same time.
     static EXPORTING: Mutex<()> = Mutex::new(());
     let _exporting = EXPORTING.lock().unwrap_or_else(PoisonError::into_inner);
     std::fs::create_dir_all(&directory).map_err(failure)?;
     let path = directory.join(markdown_file_name(stem, short_id));
-    let exists = match std::fs::read_to_string(&path) {
-        Ok(content) if is_export_of(&content, id) => true,
-        Ok(_) => return Err(failure("Export filename belongs to another file")),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
-        Err(error) => return Err(failure(error)),
-    };
     // The exporter keeps no record of earlier paths, so this note's file under the old name is
     // found by recomputing that name. IDs with separators can't form a single old file name.
     let legacy = short_id
         .is_none_or(|short_id| !short_id.contains(['/', '\\', ':']))
         .then(|| directory.join(legacy_markdown_file_name(stem, short_id)))
-        .filter(|legacy| *legacy != path && is_export_file(legacy, id));
+        .filter(|legacy| *legacy != path)
+        .and_then(|legacy| Some((export_permissions(&legacy, id, &header)?, legacy)));
+    let exists = match std::fs::read_to_string(&path) {
+        // Replacing an old export takes the same proof from a file already at the new name.
+        Ok(content)
+            if is_export_of(&content, id)
+                && (legacy.is_none() || export_permissions(&path, id, &header).is_some()) =>
+        {
+            true
+        }
+        Ok(_) => return Err(failure("Export filename belongs to another file")),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => return Err(failure(error)),
+    };
     let mut temporary = tempfile::Builder::new()
         .prefix(".anlg-export-")
         .tempfile_in(&directory)
@@ -2029,11 +2037,15 @@ fn write_export(step: &Value, export: &MeetingExport) -> Result<String> {
         .write_all(format!("{}\n", filtered.to_markdown()).as_bytes())
         .map_err(failure)?;
     temporary.as_file().sync_all().map_err(failure)?;
-    let previous = if exists { Some(&path) } else { legacy.as_ref() };
-    if let Some(previous) = previous {
+    let permissions = if exists {
+        Some(std::fs::metadata(&path).map_err(failure)?.permissions())
+    } else {
+        legacy.as_ref().map(|(permissions, _)| permissions.clone())
+    };
+    if let Some(permissions) = permissions {
         temporary
             .as_file()
-            .set_permissions(std::fs::metadata(previous).map_err(failure)?.permissions())
+            .set_permissions(permissions)
             .map_err(failure)?;
     }
     if exists {
@@ -2041,27 +2053,8 @@ fn write_export(step: &Value, export: &MeetingExport) -> Result<String> {
     } else {
         temporary.persist_noclobber(&path).map_err(failure)?;
     }
-    if let Some(legacy) = legacy {
-        // Moved aside before the second check, so a file a sync client put there meanwhile is
-        // put back instead of removed.
-        let claimed = tempfile::Builder::new()
-            .prefix(".anlg-export-")
-            .tempfile_in(&directory)
-            .map_err(failure)?
-            .into_temp_path();
-        match std::fs::rename(&legacy, &claimed) {
-            Ok(()) if is_export_file(&claimed, id) => claimed.close().map_err(failure)?,
-            Ok(()) => {
-                if let Err(tempfile::PathPersistError { error, path }) =
-                    claimed.persist_noclobber(&legacy)
-                {
-                    let _ = path.keep();
-                    return Err(failure(error));
-                }
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(failure(error)),
-        }
+    if let Some((_, legacy)) = legacy {
+        remove_legacy_export(&directory, &legacy, id, &header)?;
     }
     Ok(path.to_string_lossy().into_owned())
 }
@@ -2075,20 +2068,44 @@ fn is_export_of(content: &str, id: &str) -> bool {
             .is_some_and(|line| line.starts_with("- Date: "))
 }
 
-/// Whether `path` is a regular file, not a link, that opens with this note's export header,
-/// after the ownership comment 1.4.x put on automatic exports when present.
-fn is_export_file(path: &Path, id: &str) -> bool {
+/// The permissions of `path` when it is a regular file, not a link, that starts with this note's
+/// export `header`, after the ownership comment 1.4.x put on automatic exports when present.
+fn export_permissions(path: &Path, id: &str, header: &str) -> Option<std::fs::Permissions> {
+    if !std::fs::symlink_metadata(path).ok()?.is_file() {
+        return None;
+    }
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut content = String::new();
+    file.read_to_string(&mut content).ok()?;
     let comment = format!("<!-- anarlog:legacy-markdown-export {id:?} -->\n\n");
-    let fields = format!("- ID: `{id}`\n- Date: ");
-    std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file())
-        && std::fs::read_to_string(path).is_ok_and(|content| {
-            content
-                .strip_prefix(comment.as_str())
-                .unwrap_or(&content)
-                .strip_prefix("# ")
-                .and_then(|rest| rest.split_once("\n\n"))
-                .is_some_and(|(_, rest)| rest.starts_with(fields.as_str()))
-        })
+    let content = content.strip_prefix(comment.as_str()).unwrap_or(&content);
+    if !content.starts_with(header) {
+        return None;
+    }
+    Some(file.metadata().ok()?.permissions())
+}
+
+/// Removes this note's old export. It is moved aside before the final check, so a file a sync
+/// client put at the old name meanwhile goes back instead of being removed.
+fn remove_legacy_export(directory: &Path, legacy: &Path, id: &str, header: &str) -> Result<()> {
+    let (_, claimed) = tempfile::Builder::new()
+        .prefix(".anlg-export-")
+        .tempfile_in(directory)
+        .and_then(|file| file.keep().map_err(|error| error.error))
+        .map_err(failure)?;
+    if let Err(error) = std::fs::rename(legacy, &claimed) {
+        let _ = std::fs::remove_file(&claimed);
+        return match error.kind() {
+            std::io::ErrorKind::NotFound => Ok(()),
+            _ => Err(failure(error)),
+        };
+    }
+    if export_permissions(&claimed, id, header).is_some() {
+        return std::fs::remove_file(&claimed).map_err(failure);
+    }
+    std::fs::hard_link(&claimed, legacy)
+        .and_then(|()| std::fs::remove_file(&claimed))
+        .map_err(|error| failure(format!("Kept {} aside: {error}", claimed.display())))
 }
 
 /// Sanitizes before cutting at 180 bytes, like earlier versions, so a name differs from its
@@ -2318,10 +2335,20 @@ mod tests {
             assert_eq!(mode & 0o777, 0o640);
         }
 
-        let quoted = format!("From the export:\n\n- ID: `{NOTE_ID}`\n- Date: 2026-12-08\n");
+        let quoted =
+            format!("# Weekly sync\nQuoted from it:\n\n- ID: `{NOTE_ID}`\n- Date: 2026-12-08\n");
         std::fs::write(&legacy, &quoted).unwrap();
         write_export(&step, &export).unwrap();
         assert_eq!(std::fs::read_to_string(&legacy).unwrap(), quoted);
+        // What a sync client puts at the old name before the final check goes back in place.
+        let header = format!("# Weekly sync\n\n- ID: `{NOTE_ID}`\n- Date: ");
+        remove_legacy_export(directory.path(), &legacy, NOTE_ID, &header).unwrap();
+        assert_eq!(std::fs::read_to_string(&legacy).unwrap(), quoted);
+        assert!(
+            file_names(directory.path())
+                .iter()
+                .all(|name| !name.starts_with(".anlg-export-"))
+        );
         #[cfg(unix)]
         {
             std::fs::remove_file(&legacy).unwrap();
@@ -2355,6 +2382,16 @@ mod tests {
             "directory": directory.path(),
             "options": {"include_id_suffix": false},
         });
+        // An old export doesn't move over a file at the new name that only quotes the note.
+        let old = directory.path().join("2026-12-08 Plan #1.md");
+        let new = directory.path().join("2026-12-08 Plan _1.md");
+        let plan = note(NOTE_ID, "Plan #1");
+        std::fs::write(&old, format!("{}\n", plan.to_markdown())).unwrap();
+        std::fs::write(&new, &quoted).unwrap();
+        assert!(write_export(&step, &plan).is_err());
+        assert_eq!(std::fs::read_to_string(&new).unwrap(), quoted);
+        assert!(old.exists());
+
         let first = write_export(&step, &note(NOTE_ID, "Plan [draft]")).unwrap();
         let other = note("0193ffff-0000-7000-8000-000000000000", "Plan _draft_");
         let error = write_export(&step, &other).unwrap_err().to_string();
