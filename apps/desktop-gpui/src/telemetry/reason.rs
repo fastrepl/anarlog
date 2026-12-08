@@ -69,7 +69,7 @@ fn setup_reason(error: &ServiceError) -> Option<&'static str> {
 fn setup_reason_text(message: &str) -> Option<&'static str> {
     SETUP_REASONS
         .iter()
-        .find(|(text, _)| message.contains(text))
+        .find(|(text, _)| message.contains(text.trim_end_matches('.')))
         .map(|(_, reason)| *reason)
 }
 
@@ -236,6 +236,13 @@ mod tests {
             assert_eq!(error_reason_text(message), reason, "{message}");
         }
         assert_eq!(error_reason(&ServiceError::Conflict), "conflict");
+        assert_eq!(
+            failure_properties(
+                &ServiceError::Failed("Sign in to use Anarlog AI".into()),
+                "summary_error"
+            )[1],
+            ("reason", json!("signed_out_cloud"))
+        );
         assert_eq!(
             failure_properties(&ServiceError::Failed(PLAN_LAPSED.into()), "capture_error"),
             [
