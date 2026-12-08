@@ -51,8 +51,45 @@ async fn do_transcribe_file(
     file_path: PathBuf,
 ) -> Result<BatchResponse, Error> {
     let model = FishAudioAdapter::resolve_model(params.model.as_deref());
+    let keyterms = if model == DEFAULT_MODEL {
+        keyterms(&params.keywords)
+    } else {
+        Vec::new()
+    };
+    let request = |keyterms| {
+        send_request(
+            client, api_base, api_key, params, &file_path, model, keyterms,
+        )
+    };
+
+    // Fish's aggregate 1,024-token key term limit can't be checked locally, and
+    // a refused term fails the whole request, so retry once without them.
+    let response = match request(&keyterms).await {
+        Err(Error::UnexpectedStatus { status, body })
+            if status == reqwest::StatusCode::BAD_REQUEST
+                && !keyterms.is_empty()
+                && body.contains("invalid_parameter") =>
+        {
+            tracing::warn!("fishaudio_keyterms_rejected_retrying_without_keyterms");
+            request(&[]).await?
+        }
+        response => response?,
+    };
+
+    Ok(build_batch_response(response))
+}
+
+async fn send_request(
+    client: &ClientWithMiddleware,
+    api_base: &str,
+    api_key: &str,
+    params: &ListenParams,
+    file_path: &Path,
+    model: &str,
+    keyterms: &[String],
+) -> Result<FishAudioResponse, Error> {
     let mut form = Form::new()
-        .part("audio", streaming_file_part(&file_path).await?)
+        .part("audio", streaming_file_part(file_path).await?)
         .text("ignore_timestamps", "false")
         .text("tag_audio_events", "false");
 
@@ -62,10 +99,8 @@ async fn do_transcribe_file(
     for (name, count) in speaker_hints(params) {
         form = form.text(name, count.to_string());
     }
-    if model == DEFAULT_MODEL {
-        for term in keyterms(&params.keywords) {
-            form = form.text("keyterms", term);
-        }
+    for term in keyterms {
+        form = form.text("keyterms", term.clone());
     }
 
     let response = client
@@ -75,9 +110,7 @@ async fn do_transcribe_file(
         .multipart(form)
         .send()
         .await?;
-    let response: FishAudioResponse = ensure_success(response).await?.json().await?;
-
-    Ok(build_batch_response(response))
+    Ok(ensure_success(response).await?.json().await?)
 }
 
 /// Fish rejects `num_speakers` combined with a range and a range whose minimum
@@ -382,6 +415,55 @@ mod tests {
             ]
         );
         assert_eq!(response.metadata["request_id"], "req-1");
+    }
+
+    #[tokio::test]
+    async fn retries_without_keyterms_when_fish_refuses_them() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/asr"))
+            .respond_with(ResponseTemplate::new(400).set_body_json(serde_json::json!({
+                "code": "invalid_parameter",
+                "message": "Key terms are too long in total for the 1024-token limit."
+            })))
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/v1/asr"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "text": "Hello.",
+                "segments": [{ "text": "Hello", "start": 0.0, "end": 0.4 }],
+                "speaker_turns": [
+                    { "speaker": "speaker:0", "text": "Hello.", "start": 0.0, "end": 0.4 }
+                ]
+            })))
+            .mount(&server)
+            .await;
+        let params = ListenParams {
+            keywords: vec!["Anarlog".to_string()],
+            ..Default::default()
+        };
+
+        let response = FishAudioAdapter
+            .transcribe_file(
+                &crate::http_client::create_client(),
+                &format!("{}/v1", server.uri()),
+                "test-key",
+                &params,
+                anlg_data::english_1::AUDIO_PATH,
+            )
+            .await
+            .unwrap();
+
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(requests.len(), 2);
+        assert!(String::from_utf8_lossy(&requests[0].body).contains("name=\"keyterms\""));
+        assert!(!String::from_utf8_lossy(&requests[1].body).contains("name=\"keyterms\""));
+        assert_eq!(
+            response.results.channels[0].alternatives[0].transcript,
+            "Hello."
+        );
     }
 
     #[test]
