@@ -363,6 +363,10 @@ function credentialRequest({ provider, baseUrl, apiKey }: ProviderCredential) {
       body = "{}";
       accept = (value) => record(value).valid === true;
       break;
+    case "fishaudio":
+      url = `${origin}/apikey/self`;
+      accept = (value) => typeof record(value).key_type === "string";
+      break;
     case "soniox":
       url = `${base}/v1/transcriptions?limit=1`;
       accept = (value) => Array.isArray(record(value).transcriptions);

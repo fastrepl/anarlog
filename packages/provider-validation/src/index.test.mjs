@@ -330,6 +330,13 @@ for (const [provider, path, header, value, payload] of [
     { valid: true },
   ],
   [
+    "fishaudio",
+    "/apikey/self",
+    "Authorization",
+    "Bearer synthetic-key",
+    { key_type: "classic" },
+  ],
+  [
     "gladia",
     "/v1/v2/live?limit=1",
     "x-gladia-key",
