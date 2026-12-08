@@ -191,6 +191,7 @@ impl ApplicationView {
         let toasts = toasts::install(cx);
         let device_approval = crate::product::cloud::device_approval_view::install(cx);
         let live = meeting_host.live().clone();
+        crate::startup_timing::mark("t_av_hosts");
         let automation = cx.new(|cx| {
             crate::meeting::automation::MeetingAutomation::new(
                 runtime.clone(),
@@ -209,6 +210,7 @@ impl ApplicationView {
                 cx,
             )
         });
+        crate::startup_timing::mark("t_av_workspace_and_automation");
         let uploads = crate::meeting::upload::Uploads::global(cx);
         let summary_jobs = crate::workspace::SummaryJobs::global(cx);
         let upload_runtime = runtime.clone();
@@ -335,6 +337,7 @@ impl ApplicationView {
         subscriptions.push(lock::install(&runtime, window, cx));
         startup::install(&runtime, cx);
         subscriptions.push(cx.observe_global::<startup::StartupGate>(|_, cx| cx.notify()));
+        crate::startup_timing::mark("t_av_lock_startup");
         let recording_shortcut =
             crate::recording_shortcut::RecordingShortcut::install(runtime.clone(), cx);
         let dictation = match crate::dictation::Dictation::install(runtime.clone(), cx) {
@@ -350,7 +353,9 @@ impl ApplicationView {
                 None
             }
         };
+        crate::startup_timing::mark("t_av_dictation");
         crate::product::settings::apply_stored_preferences(&runtime, cx);
+        crate::startup_timing::mark("t_av_preferences");
         let pins_runtime = runtime.clone();
         let pins_store = shipping_store.clone();
         cx.spawn(async move |this, cx| {
@@ -508,8 +513,10 @@ impl ApplicationView {
                 crate::shipping_webview::import(&mirror, &profile);
             }
             // Startup events and settings wait for native services to restore the saved sign-in.
+            crate::startup_timing::mark("t_native_begin");
             let native =
                 NativeServices::new(startup_runtime.clone(), storage, effects.clone(), host).await;
+            crate::startup_timing::mark("t_native_services");
             crate::telemetry::restore_identity_finished();
             crate::telemetry::track("app_started", &[]);
             crate::telemetry::track("app_opened", &[]);
@@ -567,6 +574,7 @@ impl ApplicationView {
             let ai = native
                 .providers
                 .ai_services(Arc::new(move |session| capture.is_active(session)))?;
+            crate::startup_timing::mark("t_native_capture_ai");
             Ok((services, native, ai, interrupted, recovery_error))
         });
         let ready_runtime = runtime.clone();
@@ -598,6 +606,7 @@ impl ApplicationView {
             };
             let _ = this.update(cx, |this, cx| match result {
                 Ok((services, native, ai, interrupted, recovery_error)) => {
+                    crate::startup_timing::mark("t_native_applying");
                     this.startup_error = None;
                     toasts::dismiss(STARTUP_FAILED_TOAST, cx);
                     this.workspace
@@ -666,6 +675,7 @@ impl ApplicationView {
                         this.offer_discard(capture, vault.clone(), cx);
                     }
                     lock::resume_deferred_recoveries(cx);
+                    crate::startup_timing::mark("t_native_ready");
                 }
                 Err(error) => {
                     this.pending_product = None;
@@ -674,6 +684,7 @@ impl ApplicationView {
             });
         })
         .detach();
+        crate::startup_timing::mark("t_av_native_spawned");
         let trial_dialogs = cx
             .new(|cx| crate::product::trial::TrialDialogs::new(runtime.clone(), trial_mirror, cx));
         subscriptions.push(cx.subscribe(
@@ -2577,6 +2588,7 @@ pub(crate) fn is_quit_shortcut(keystroke: &gpui::Keystroke) -> bool {
 
 impl Render for ApplicationView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::startup_timing::mark("t_first_render");
         crate::startup_timing::mark_after_frame(window, "first_frame");
         let colors = theme(window);
         let _ = &self.subscriptions;

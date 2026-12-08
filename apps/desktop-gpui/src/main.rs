@@ -36,6 +36,7 @@ fn main() -> anyhow::Result<()> {
         }
         Launch::Run { mode, urls } => (mode, urls),
     };
+    desktop_gpui::startup_timing::mark("t_parsed");
     // Before an update can replace it: a deb update leaves `/proc/self/exe` deleted.
     desktop_gpui::platform::windows::remember_launch(
         package::launch_executable().ok(),
@@ -71,12 +72,15 @@ fn main() -> anyhow::Result<()> {
             (storage, locations.database(), root)
         }
     };
+    desktop_gpui::startup_timing::mark("t_storage");
     if storage.channel.is_some() {
         let (telemetry, crash) = desktop_gpui::telemetry::load_startup_consent(&database);
         desktop_gpui::telemetry::set_telemetry_enabled(telemetry);
         desktop_gpui::telemetry::set_crash_reporting_enabled(crash);
     }
+    desktop_gpui::startup_timing::mark("t_consent");
     let _sentry_guard = desktop_gpui::telemetry::init_sentry(storage.channel);
+    desktop_gpui::startup_timing::mark("t_sentry");
     let fmt_filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn"));
     let sentry_filter = tracing_subscriber::EnvFilter::try_from_default_env()
@@ -89,7 +93,9 @@ fn main() -> anyhow::Result<()> {
         )
         .with(desktop_gpui::telemetry::sentry_tracing_layer().with_filter(sentry_filter))
         .init();
+    desktop_gpui::startup_timing::mark("t_tracing");
     desktop_gpui::telemetry::init_analytics(storage.channel, storage.shipping_store());
+    desktop_gpui::startup_timing::mark("t_analytics");
     let events = NativeEvents::default();
     // Before the runtime takes the profile, which the running instance holds.
     #[cfg(any(target_os = "linux", target_os = "windows"))]
@@ -105,6 +111,7 @@ fn main() -> anyhow::Result<()> {
         desktop_gpui::platform::updater::hold_executable_lock();
         desktop_gpui::platform::updater::cleanup_stale_installers();
     }
+    desktop_gpui::startup_timing::mark("t_single_instance");
     events.open_urls(urls);
     let startup = match storage.channel {
         Some(channel) => Startup {
@@ -118,6 +125,7 @@ fn main() -> anyhow::Result<()> {
         None => Startup::default(),
     };
     let (runtime, ready) = RuntimeHandle::start_with(Profile { database }, startup)?;
+    desktop_gpui::startup_timing::mark("t_runtime_started");
     let shipping_zoom = storage
         .shipping_webview()
         .and_then(|mirror| mirror.read().ok().flatten())
@@ -127,37 +135,46 @@ fn main() -> anyhow::Result<()> {
                 .map(str::to_owned)
         });
     let zoom = desktop_gpui::zoom::Zoom::load_or(storage.root.join("zoom.json"), shipping_zoom);
+    desktop_gpui::startup_timing::mark("t_zoom");
     let application = zoom.application().with_assets(Assets);
+    desktop_gpui::startup_timing::mark("t_gpui_app");
     events.install(&application);
     // A `--profile` run of a channel build leaves the installed app's link handler alone.
     if let Some(channel) = storage.channel {
         desktop_gpui::platform::deeplinks::register_handler(channel);
     }
+    desktop_gpui::startup_timing::mark("t_deeplinks");
     application.run(move |cx| {
+        desktop_gpui::startup_timing::mark("t_app_run");
         let ids = AppIds::current();
         cx.set_app_identity(ids.app_user_model_id, ids.name);
         cx.set_global(zoom);
         cx.set_global(desktop_gpui::i18n::LocaleState::default());
         UiFonts::init(cx);
+        desktop_gpui::startup_timing::mark("t_fonts");
         use desktop_gpui::platform::system_settings::{Installed, NativeSettings};
         match NativeSettings::for_profile(storage.channel, &login_profile) {
             Ok(native) => cx.set_global(Installed(std::sync::Arc::new(native))),
             Err(error) => tracing::warn!(%error, "native setting side effects are unavailable"),
         }
+        desktop_gpui::startup_timing::mark("t_native_settings");
         desktop_gpui::meeting::automation::NativePlatform::install(cx);
         cx.set_global(desktop_gpui::platform::device_auth::Installed(
             std::sync::Arc::new(desktop_gpui::platform::device_auth::NativeDeviceAuth),
         ));
+        desktop_gpui::startup_timing::mark("t_native_platform");
         match desktop_gpui::meeting::schedule::apps::DetectMeetingApps::spawn() {
             Ok(apps) => cx.set_global(desktop_gpui::meeting::schedule::apps::InstalledMeetingApps(
                 std::sync::Arc::new(apps),
             )),
             Err(error) => tracing::warn!(%error, "meeting app automation is unavailable"),
         }
+        desktop_gpui::startup_timing::mark("t_meeting_apps");
         let (mut handles, errors) = events.attach(cx);
         for error in errors {
             tracing::warn!("{error}");
         }
+        desktop_gpui::startup_timing::mark("t_events_attach");
         let result = cx.open_window(
             WindowIdentity::Main
                 .options(None, cx)
