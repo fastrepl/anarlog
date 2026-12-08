@@ -6,3 +6,4 @@ edition = "2024"
 [dependencies]
 machine-uid = "0.5.4"
 sysinfo = { workspace = true }
+url = { workspace = true }

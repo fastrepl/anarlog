@@ -25,6 +25,7 @@ static CRASH_REPORTING_FOLLOWS_TELEMETRY: AtomicBool = AtomicBool::new(true);
 
 pub fn set_telemetry_enabled(enabled: bool) {
     TELEMETRY_ENABLED.store(enabled, Ordering::SeqCst);
+    anlg_host::set_usage_data_shared(enabled);
     if enabled {
         analytics::sync_identity();
         analytics::sync_settings_properties_if_pending();
