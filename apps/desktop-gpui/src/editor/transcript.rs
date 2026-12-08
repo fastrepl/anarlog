@@ -2938,7 +2938,7 @@ impl Render for TranscriptView {
                             (3., 3.),
                         )
                         .into_any_element(),
-                        "Recording without a transcript",
+                        crate::i18n::t("Recording without a transcript", cx),
                         // Settings can't open while recording, so the fix waits for the note.
                         setup.saved_audio_message(cx),
                     )
