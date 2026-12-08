@@ -36,7 +36,7 @@ export function useTrial() {
           apiUrl: env.apiUrl,
           accessToken: session.access_token,
           appVersion: Constants.expoConfig?.version,
-          usageDataHeaders: await usageDataHeaders(),
+          usageDataHeaders,
           signal: timeout.signal,
           request: fetch,
         });
