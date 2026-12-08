@@ -119,6 +119,8 @@ SET metadata_json = json_remove(
 ), updated_at = ?
 WHERE id = ? AND session_id = ? AND source_type = 'session_audio'
   AND source_id = 'primary' AND deleted_at IS NULL
+  -- A live stream covers only its own capture, not audio recorded without transcription.
+  AND COALESCE(json_extract(CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END, '$.untranscribed_audio'), 0) <> 1
 `;
 
 type NativeWebSocketConstructor = new (
