@@ -11,7 +11,7 @@ import {
 import { Icon } from "@/components/icon";
 import { updateUserEmail } from "@/functions/auth";
 import { getSupabaseBrowserClient } from "@/functions/supabase";
-import { logosLinkedinIcon } from "@/lib/icons";
+import { logosLinkedinIcon } from "@/lib/icons/app";
 
 import { accountSessionQueryKey, useAccountSession } from "./-account-session";
 import {

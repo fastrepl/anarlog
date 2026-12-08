@@ -3,7 +3,7 @@ import {
   simpleIconsApple,
   simpleIconsLinux,
   simpleIconsWindows,
-} from "./icons.ts";
+} from "./icons/index.ts";
 
 const latestStableDownloadUrl =
   "https://desktop.anarlog.so/download/latest/platform";

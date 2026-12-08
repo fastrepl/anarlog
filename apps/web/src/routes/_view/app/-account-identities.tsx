@@ -19,12 +19,12 @@ import {
   type IdentityLinkStatus,
 } from "@/functions/identity-link";
 import type { AccountClient } from "@/lib/account-tabs";
+import { simpleIconsApple } from "@/lib/icons";
 import {
   logosGithubIcon,
   logosGoogleIcon,
   logosMicrosoftIcon,
-  simpleIconsApple,
-} from "@/lib/icons";
+} from "@/lib/icons/app";
 import { resetPrivateRouteAnalyticsIdentity } from "@/lib/private-route-analytics";
 
 import {

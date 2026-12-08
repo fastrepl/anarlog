@@ -22,7 +22,7 @@ import {
   simpleIconsCisco,
   simpleIconsFathom,
   thesvgColorAttio,
-} from "@/lib/icons";
+} from "@/lib/icons/app";
 
 const BUTTON_BASE =
   "flex h-12 w-full items-center justify-center gap-2 rounded-full text-base font-medium transition-all";
