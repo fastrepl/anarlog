@@ -2787,6 +2787,7 @@ impl NoteView {
             return Some(state);
         }
         let document = document?;
+        let viewed = summary_has_content(&document.body, &title);
         // A clean editor opened before a generated revision landed reopens on it.
         let editor = match self.summary_editors.get(&document.id) {
             Some(summary)
@@ -2797,7 +2798,9 @@ impl NoteView {
             }
             _ => self.open_summary_editor(&session.summary.id, document, title, window, cx),
         };
-        crate::telemetry::track_first_summary_viewed(self.details.is_welcome != Some(false));
+        if viewed {
+            crate::telemetry::track_first_summary_viewed(self.details.is_welcome != Some(false));
+        }
         Some(
             div()
                 .debug_selector(|| "summary-editor".into())
