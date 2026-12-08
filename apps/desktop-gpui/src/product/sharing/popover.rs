@@ -11,8 +11,8 @@ use desktop_runtime::{CancellationToken, RuntimeHandle, ServiceError, SessionId}
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Bounds, ClickEvent, Context, Div, Entity,
     EventEmitter, FocusHandle, FontWeight, Hsla, Pixels, Render, SharedString, Stateful,
-    Subscription, Transformation, Window, anchored, canvas, deferred, div, percentage, prelude::*,
-    px, svg,
+    Subscription, Task, Transformation, Window, anchored, canvas, deferred, div, percentage,
+    prelude::*, px, svg,
 };
 use serde_json::{Value, json};
 
@@ -38,6 +38,7 @@ use crate::{
             shared_view::{SharedNoteAttachment, parse_attachments},
         },
         services::Scope,
+        settings::{self, Setting},
     },
     ui::{
         input::{InputEvent, TextInput},
@@ -57,6 +58,7 @@ const WORKSPACES_SQL: &str = "SELECT w.id, w.name FROM workspaces w
     JOIN workspace_memberships m ON m.workspace_id = w.id AND m.user_id = ? AND m.deleted_at IS NULL
     WHERE w.kind = 'shared' AND w.deleted_at IS NULL
     ORDER BY w.name COLLATE NOCASE, w.id";
+const RECAP_FOOTER: &str = "share_recap_footer";
 static DEFAULT_ACCESS_SQL: LazyLock<String> = LazyLock::new(|| {
     format!(
         "SELECT COALESCE(
@@ -139,6 +141,10 @@ pub struct SharePopover {
     recap_failed: bool,
     /// Counts lookups and resets, so only the latest lookup's answer is kept.
     recap_generation: u64,
+    /// The stored `share_recap_footer` preference behind the footer switch, once read.
+    recap_footer: Option<Setting>,
+    recap_footer_saving: bool,
+    _recap_footer_watch: Task<()>,
     paywall_viewed: bool,
     areas: Areas,
     focus: FocusHandle,
@@ -193,6 +199,7 @@ impl SharePopover {
         ];
         let focus = cx.focus_handle();
         focus.focus(window, cx);
+        let recap_footer_watch = Self::watch_recap_footer(runtime.clone(), cx);
         let mut this = Self {
             session,
             runtime,
@@ -218,6 +225,9 @@ impl SharePopover {
             recap_answered: false,
             recap_failed: false,
             recap_generation: 0,
+            recap_footer: None,
+            recap_footer_saving: false,
+            _recap_footer_watch: recap_footer_watch,
             paywall_viewed: false,
             areas: Areas::default(),
             focus,
@@ -455,6 +465,67 @@ impl SharePopover {
         .detach();
     }
 
+    /// Follows the stored recap footer preference, which another device can change.
+    fn watch_recap_footer(runtime: RuntimeHandle, cx: &mut Context<Self>) -> Task<()> {
+        let reply = settings::watch(&runtime);
+        cx.spawn(async move |this, cx| {
+            let Ok(mut watch) = async { reply?.receive().await }.await else {
+                return;
+            };
+            loop {
+                let snapshot = watch.snapshots.borrow_and_update().clone();
+                if watch
+                    .terminal_error()
+                    .or_else(|| watch.errors.try_recv().ok())
+                    .is_some()
+                {
+                    break;
+                }
+                if snapshot.sequence > 0
+                    && let Some(setting) = settings::decode(&snapshot.rows)
+                        .ok()
+                        .and_then(|mut snapshot| snapshot.remove(RECAP_FOOTER))
+                    && this
+                        .update(cx, |this, cx| {
+                            this.recap_footer = Some(setting);
+                            cx.notify();
+                        })
+                        .is_err()
+                {
+                    break;
+                }
+                if watch.snapshots.changed().await.is_err() {
+                    break;
+                }
+            }
+            let _ = watch.unsubscribe().await;
+        })
+    }
+
+    fn toggle_recap_footer(&mut self, cx: &mut Context<Self>) {
+        let Some(base) = self.recap_footer.clone() else {
+            return;
+        };
+        let footer = !base.value.as_bool().unwrap_or(true);
+        let reply = settings::save(&self.runtime, RECAP_FOOTER.into(), base, json!(footer));
+        self.recap_footer_saving = true;
+        cx.spawn(async move |this, cx| {
+            let saved = async { reply?.receive().await }.await;
+            let _ = this.update(cx, |this, cx| {
+                this.recap_footer_saving = false;
+                match saved {
+                    Ok(setting) => this.recap_footer = Some(setting),
+                    Err(_) => {
+                        this.error = Some(i18n::t_shared("Could not update this setting.", cx))
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
     /// Drops the recap lookup and any answer still on its way, so the picker asks again.
     fn forget_recap_lookup(&mut self) {
         self.recap_lookup = None;
@@ -590,7 +661,10 @@ impl SharePopover {
                                     }
                                     this.query.update(cx, |q, cx| q.set_text(String::new(), cx));
                                 }
-                                if let ShareCommand::EmailRecap(emails) = &cloud_command {
+                                if let ShareCommand::EmailRecap {
+                                    recipients: emails, ..
+                                } = &cloud_command
+                                {
                                     for email in emails {
                                         this.email.remove(email);
                                     }
@@ -680,8 +754,17 @@ impl SharePopover {
             cx.notify();
             return;
         }
-        let emails = self.email.emails("");
-        self.run(Pending::Email, ShareCommand::EmailRecap(emails), cx);
+        let recipients = self.email.emails("");
+        let footer = self
+            .recap_footer
+            .as_ref()
+            .and_then(|setting| setting.value.as_bool())
+            .unwrap_or(true);
+        self.run(
+            Pending::Email,
+            ShareCommand::EmailRecap { recipients, footer },
+            cx,
+        );
     }
 }
 
@@ -706,7 +789,7 @@ fn failure_message(command: &PopoverShareCommand) -> &'static str {
             "Could not create these invitations."
         }
         PopoverShareCommand::Cloud(ShareCommand::Invite(_)) => "Could not create this invitation.",
-        PopoverShareCommand::Cloud(ShareCommand::EmailRecap(_)) => {
+        PopoverShareCommand::Cloud(ShareCommand::EmailRecap { .. }) => {
             "Could not email the meeting notes."
         }
         PopoverShareCommand::Cloud(ShareCommand::CopyLink) => "Could not copy the share link.",
@@ -2110,6 +2193,7 @@ impl SharePopover {
                         )),
                 )
             })
+            .child(self.recap_footer_row(disabled, colors, cx))
             .when(self.recap_failed, |view| {
                 view.child(self.retry_banner(
                     "share-recap-retry",
@@ -2122,6 +2206,59 @@ impl SharePopover {
                     cx,
                 ))
             })
+    }
+
+    fn recap_footer_row(
+        &self,
+        disabled: bool,
+        colors: Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let label = i18n::t_resolved("Anarlog footer", cx);
+        let footer = self
+            .recap_footer
+            .as_ref()
+            .and_then(|setting| setting.value.as_bool())
+            .unwrap_or(true);
+        let enabled = !disabled && !self.recap_footer_saving && self.recap_footer.is_some();
+        div()
+            .px(px(6.))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .child(
+                div()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .text_xs()
+                            .line_height(px(16.))
+                            .font_weight(crate::ui::theme::MEDIUM)
+                            .child(label.text),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .line_height(px(16.))
+                            .text_color(colors.muted_foreground)
+                            .child(i18n::t(
+                                "Ends the email with \"Made with Anarlog\" and a download link.",
+                                cx,
+                            )),
+                    ),
+            )
+            .child(
+                crate::product::controls::switch(
+                    "share-recap-footer",
+                    footer,
+                    enabled,
+                    &colors,
+                    cx.listener(|this, _, _, cx| this.toggle_recap_footer(cx)),
+                )
+                .aria_label(label.text)
+                .a11y_disabled_language(!enabled, label.locale),
+            )
     }
 
     fn footer(
@@ -3074,5 +3211,55 @@ mod tests {
             Some(Arc::from([]))
         );
         assert_eq!(fixture.lookups().len(), 2);
+    }
+
+    #[gpui::test]
+    fn recap_footer_switch_is_saved_for_every_later_recap(cx: &mut gpui::TestAppContext) {
+        let (_fixture, popover, cx) = open_email(cx, ("restricted", None), &[]);
+        let footer = |cx: &mut gpui::VisualTestContext| {
+            popover.read_with(cx, |p, _| {
+                p.recap_footer.as_ref().map(|setting| setting.value.clone())
+            })
+        };
+        settle(cx, |cx| footer(cx).is_some());
+        assert_eq!(
+            footer(cx),
+            Some(json!(true)),
+            "recaps carry the footer by default"
+        );
+
+        popover.update(cx, |p, cx| p.toggle_recap_footer(cx));
+        settle(cx, |cx| {
+            popover.read_with(cx, |p, _| !p.recap_footer_saving) && footer(cx) == Some(json!(false))
+        });
+        idle(cx);
+        assert_eq!(
+            footer(cx),
+            Some(json!(false)),
+            "the switch keeps the saved choice"
+        );
+        let runtime = popover.read_with(cx, |p, _| p.runtime.clone());
+        let stored = block_on(
+            runtime
+                .read(CancellationToken::new(), |services| async move {
+                    services
+                        .executor
+                        .execute(
+                            "SELECT value_json FROM synced_preferences WHERE id = 'share_recap_footer'"
+                                .into(),
+                            vec![],
+                        )
+                        .await
+                        .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        assert_eq!(
+            stored,
+            vec![json!({"value_json": "false"})],
+            "the choice syncs to the account's other devices"
+        );
     }
 }

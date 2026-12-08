@@ -576,7 +576,10 @@ async fn failed_publication_retries_the_identical_mutation_then_publishes_later_
     restored
         .share_command(
             scope,
-            ShareCommand::EmailRecap(vec!["lee@northwind.example".into()]),
+            ShareCommand::EmailRecap {
+                recipients: vec!["lee@northwind.example".into()],
+                footer: true,
+            },
         )
         .await
         .unwrap()
@@ -2082,7 +2085,7 @@ async fn share_popover_publishes_later_edits_before_sharing_or_emailing_them() {
     Mock::given(method("POST"))
         .and(path(format!("/shared-notes/{SHARE}/recap/email")))
         .and(body_partial_json(
-            json!({"recipients": ["lee@northwind.example"],
+            json!({"recipients": ["lee@northwind.example"], "footer": false,
             "noteTitle": "Web snapshot", "noteBody": "Revised decisions"}),
         ))
         .respond_with(ResponseTemplate::new(204))
@@ -2098,7 +2101,10 @@ async fn share_popover_publishes_later_edits_before_sharing_or_emailing_them() {
     let refreshed = cloud
         .share_command(
             scope,
-            ShareCommand::EmailRecap(vec!["lee@northwind.example".into()]),
+            ShareCommand::EmailRecap {
+                recipients: vec!["lee@northwind.example".into()],
+                footer: false,
+            },
         )
         .await
         .unwrap();
@@ -2173,7 +2179,13 @@ async fn recap_invites_only_recipients_the_api_wont_email_and_stops_if_an_invite
         .mount_as_scoped(&server)
         .await;
     let error = cloud
-        .share_command(scope.clone(), ShareCommand::EmailRecap(recipients.clone()))
+        .share_command(
+            scope.clone(),
+            ShareCommand::EmailRecap {
+                recipients: recipients.clone(),
+                footer: true,
+            },
+        )
         .await
         .unwrap_err();
     assert!(
@@ -2221,7 +2233,13 @@ async fn recap_invites_only_recipients_the_api_wont_email_and_stops_if_an_invite
         .await;
     let before = server.received_requests().await.unwrap().len();
     cloud
-        .share_command(scope, ShareCommand::EmailRecap(recipients))
+        .share_command(
+            scope,
+            ShareCommand::EmailRecap {
+                recipients,
+                footer: true,
+            },
+        )
         .await
         .unwrap()
         .unwrap();
@@ -2296,7 +2314,10 @@ async fn recap_rejections_explain_missing_access_and_the_daily_email_limit() {
         let error = cloud
             .share_command(
                 scope.clone(),
-                ShareCommand::EmailRecap(vec!["lee@northwind.example".into()]),
+                ShareCommand::EmailRecap {
+                    recipients: vec!["lee@northwind.example".into()],
+                    footer: true,
+                },
             )
             .await
             .unwrap_err();
@@ -2368,7 +2389,10 @@ async fn recap_invites_nobody_when_the_api_predates_recap_recipients() {
     cloud
         .share_command(
             scope.clone(),
-            ShareCommand::EmailRecap(vec!["lee@northwind.example".into()]),
+            ShareCommand::EmailRecap {
+                recipients: vec!["lee@northwind.example".into()],
+                footer: true,
+            },
         )
         .await
         .unwrap()
@@ -2424,7 +2448,10 @@ async fn recap_of_a_note_that_cannot_be_emailed_invites_nobody() {
     let error = cloud
         .share_command(
             scope,
-            ShareCommand::EmailRecap(vec!["lee@northwind.example".into()]),
+            ShareCommand::EmailRecap {
+                recipients: vec!["lee@northwind.example".into()],
+                footer: true,
+            },
         )
         .await
         .unwrap_err();
