@@ -4,7 +4,9 @@
 use std::{cmp::Ordering as CmpOrdering, sync::Arc, time::Duration};
 
 use anlg_fs_sync_core::normalize_folder_path;
-use chrono::{DateTime, Datelike, FixedOffset, Local, NaiveDate, TimeZone, Utc};
+use chrono::{
+    DateTime, Datelike, FixedOffset, Local, NaiveDate, NaiveDateTime, TimeDelta, TimeZone, Utc,
+};
 use chrono_tz::Tz;
 use desktop_runtime::{
     CancellationToken, QueryWatch, Reply, Result, RuntimeHandle, SessionId, SessionSummary,
@@ -74,11 +76,6 @@ pub struct EventWindow {
     pub connected: bool,
 }
 
-/// Not over yet and starting before `upper`.
-fn listed(event: &TimelineEvent, now: DateTime<Utc>, upper: DateTime<Utc>) -> bool {
-    event.start < upper && event.end.unwrap_or(event.start) > now
-}
-
 pub fn load_events(
     runtime: &RuntimeHandle,
     cancel: CancellationToken,
@@ -107,12 +104,22 @@ pub fn watch_events(runtime: &RuntimeHandle) -> Result<Reply<QueryWatch>> {
 
 fn event_row(row: &Value) -> Option<TimelineEvent> {
     let text = |key: &str| row.get(key).and_then(Value::as_str).unwrap_or_default();
+    let all_day = row.get("is_all_day").and_then(Value::as_i64) == Some(1);
+    let (start, end) = if all_day {
+        let (start, end) = all_day_span(text("started_at"), text("ended_at"))?;
+        (start, Some(end))
+    } else {
+        (
+            parse_time(text("started_at"))?,
+            parse_time(text("ended_at")),
+        )
+    };
     Some(TimelineEvent {
         id: text("id").into(),
         title: text("title").into(),
-        start: parse_time(text("started_at"))?,
-        end: parse_time(text("ended_at")),
-        all_day: row.get("is_all_day").and_then(Value::as_i64) == Some(1),
+        start,
+        end,
+        all_day,
         tracking: text("tracking").into(),
         series: text("series").into(),
         color: text("color").into(),
@@ -155,6 +162,29 @@ pub fn parse_time(value: &str) -> Option<DateTime<Utc>> {
                 .ok()
                 .map(|date| date.and_hms_opt(0, 0, 0).unwrap().and_utc())
         })
+}
+
+/// An all-day event's days as Calendar reads them, wherever the provider wrote them: its first
+/// day and the day after its last, each as that date's UTC midnight.
+fn all_day_span(start: &str, end: &str) -> Option<(DateTime<Utc>, DateTime<Utc>)> {
+    let first = NaiveDate::parse_from_str(start.trim().get(..10)?, "%Y-%m-%d").ok()?;
+    let end = end.trim();
+    let written = DateTime::parse_from_rfc3339(end)
+        .map(|end| end.naive_local())
+        .ok()
+        .or_else(|| NaiveDateTime::parse_from_str(end, "%Y-%m-%dT%H:%M:%S").ok())
+        .or_else(|| {
+            NaiveDate::parse_from_str(end, "%Y-%m-%d")
+                .ok()
+                .and_then(|end| end.and_hms_opt(0, 0, 0))
+        });
+    // An end at midnight is exclusive; one later in the day (EventKit's 23:59:59) is its last day.
+    let last = written.map_or(first, |end| (end - TimeDelta::seconds(1)).date());
+    let midnight = |day: NaiveDate| day.and_hms_opt(0, 0, 0).map(|day| day.and_utc());
+    Some((
+        midnight(first)?,
+        midnight(last.max(first) + chrono::Days::new(1))?,
+    ))
 }
 
 pub fn local_time(date: DateTime<Utc>, timezone: Option<Tz>) -> DateTime<FixedOffset> {
@@ -529,7 +559,26 @@ pub fn build_for_locale(
     keep_empty: impl Fn(&SessionId) -> bool,
 ) -> Timeline {
     let today = local_time(now, timezone).date_naive();
-    let upper = day_start(today + chrono::Days::new(UPCOMING_DAYS), timezone);
+    let last = today + chrono::Days::new(UPCOMING_DAYS);
+    let upper = day_start(last, timezone);
+    // All-day items hold their days as UTC midnights, so they compare by date: one stays until
+    // its last day ends here.
+    let ahead = |item: &Item, all_day: bool| {
+        if all_day {
+            item.end.is_some_and(|end| end.date_naive() > today)
+        } else {
+            item.start.is_some_and(|start| start > now) || item.end.is_some_and(|end| end > now)
+        }
+    };
+    let soon = |item: &Item, all_day: bool| {
+        item.start.is_some_and(|start| {
+            if all_day {
+                start.date_naive() < last
+            } else {
+                start < upper
+            }
+        })
+    };
     let mut items = Vec::new();
     let mut upcoming = Vec::new();
     let mut past = Vec::new();
@@ -538,16 +587,26 @@ pub fn build_for_locale(
             continue;
         }
         // Notes created from a calendar event sit at the event's time, like shipping.
-        let start = parse_time(session.starts_at());
+        let all_day = session.event_all_day;
+        let (start, end) = match all_day
+            .then(|| all_day_span(&session.event_start, &session.event_end))
+            .flatten()
+        {
+            Some((start, end)) => (Some(start), Some(end)),
+            None => (
+                parse_time(session.starts_at()),
+                parse_time(&session.event_end).filter(|_| !session.event_start.is_empty()),
+            ),
+        };
         let item = Item {
             source: Source::Session(index),
             start,
-            end: parse_time(&session.event_end).filter(|_| !session.event_start.is_empty()),
+            end,
             precision: Precision::Date,
         };
-        if !ahead(&item, now) {
+        if !ahead(&item, all_day) {
             past.push(items.len());
-        } else if start.is_some_and(|start| start < upper) {
+        } else if soon(&item, all_day) {
             upcoming.push(items.len());
         } else {
             continue;
@@ -555,14 +614,15 @@ pub fn build_for_locale(
         items.push(item);
     }
     for (index, event) in events.events.iter().enumerate() {
-        if listed(event, now, upper) {
+        let item = Item {
+            source: Source::Event(index),
+            start: Some(event.start),
+            end: event.end,
+            precision: Precision::Time,
+        };
+        if ahead(&item, event.all_day) && soon(&item, event.all_day) {
             upcoming.push(items.len());
-            items.push(Item {
-                source: Source::Event(index),
-                start: Some(event.start),
-                end: event.end,
-                precision: Precision::Time,
-            });
+            items.push(item);
         }
     }
     let title = |item: &Item| -> &str {
@@ -573,14 +633,20 @@ pub fn build_for_locale(
     };
     let all_day = |item: &Item| match item.source {
         Source::Event(index) => events.events[index].all_day,
-        Source::Session(_) => false,
+        Source::Session(index) => sessions[index].event_all_day,
+    };
+    let date = |item: &Item, start: DateTime<Utc>| {
+        if all_day(item) {
+            start.date_naive()
+        } else {
+            local_time(start, timezone).date_naive()
+        }
     };
 
     // A meeting in progress leads Today, then soonest first.
     let day = |item: &Item| {
-        item.start.map_or(today, |start| {
-            local_time(start, timezone).date_naive().max(today)
-        })
+        item.start
+            .map_or(today, |start| date(item, start).max(today))
     };
     let leads = |item: &Item| item.start.is_some_and(|start| start <= now) && !all_day(item);
     upcoming.sort_by(|&left, &right| {
@@ -617,9 +683,7 @@ pub fn build_for_locale(
         Grouping::Date => {
             for index in past.iter().copied() {
                 let (label, resolved_locale, precision) = match items[index].start {
-                    Some(start) => {
-                        bucket_for_locale(local_time(start, timezone).date_naive(), today, locale)
-                    }
+                    Some(start) => bucket_for_locale(date(&items[index], start), today, locale),
                     None => (
                         "Undated".into(),
                         crate::i18n::SOURCE_LOCALE,
@@ -712,11 +776,6 @@ pub fn build_for_locale(
     }
 }
 
-/// Still to start, or in progress.
-fn ahead(item: &Item, now: DateTime<Utc>) -> bool {
-    item.start.is_some_and(|start| start > now) || item.end.is_some_and(|end| end > now)
-}
-
 /// Start of a local day.
 fn day_start(day: NaiveDate, timezone: Option<Tz>) -> DateTime<Utc> {
     let midnight = day.and_hms_opt(0, 0, 0).unwrap();
@@ -783,6 +842,7 @@ mod tests {
             tag_line: "".into(),
             event_start: "".into(),
             event_end: "".into(),
+            event_all_day: false,
             has_event: false,
             has_content: false,
         }
@@ -913,6 +973,35 @@ mod tests {
         );
         // The meeting that ends first marks the sidebar badge.
         assert_eq!(timeline.meeting, Some(0));
+    }
+
+    /// All-day dates were read as UTC instants, so west of UTC an all-day event left Upcoming
+    /// during its own day and a note made from one sat under the day before.
+    #[test]
+    fn all_day_events_and_their_notes_keep_their_dates_outside_utc() {
+        let los_angeles = Some(chrono_tz::America::Los_Angeles);
+        // 23:00 on December 10 in Los Angeles.
+        let now = at("2026-12-11T07:00:00Z");
+        let mut retreat = session("a", "Retreat notes", "2026-12-01T10:00:00Z", "");
+        retreat.has_event = true;
+        retreat.event_all_day = true;
+        retreat.event_start = "2026-12-11T00:00:00+00:00".into();
+        retreat.event_end = "2026-12-12T00:00:00+00:00".into();
+        let sessions = [retreat];
+        let holiday = event_row(&serde_json::json!({
+            "id": "holiday",
+            "title": "Holiday",
+            "started_at": "2026-12-10",
+            "ended_at": "2026-12-11",
+            "is_all_day": 1,
+        }))
+        .unwrap();
+        let events = window(vec![holiday]);
+        let timeline = build(&sessions, &events, View::default(), now, los_angeles);
+        assert_eq!(
+            labels(&timeline, &sessions, &events),
+            ["## Upcoming", "12-10 Holiday", "12-11 Retreat notes"]
+        );
     }
 
     #[test]

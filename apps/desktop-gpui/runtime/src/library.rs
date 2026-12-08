@@ -272,6 +272,8 @@ fn library_sql(filter: &str, oldest: bool) -> String {
                     ELSE (SELECT started_at FROM events WHERE id = live) END AS event_start,
                 CASE WHEN live IS NULL THEN json_extract(saved, '$.ended_at')
                     ELSE (SELECT ended_at FROM events WHERE id = live) END AS event_end,
+                CASE WHEN live IS NULL THEN json_extract(saved, '$.is_all_day')
+                    ELSE (SELECT is_all_day FROM events WHERE id = live) END AS event_all_day,
                 CASE WHEN locked <> 0
                     OR EXISTS(SELECT 1 FROM session_documents d WHERE d.session_id = linked.id
                         AND d.kind <> 'note' AND d.deleted_at IS NULL)
@@ -293,6 +295,7 @@ fn library_sql(filter: &str, oldest: bool) -> String {
         SELECT id, title, created_at, updated_at, folder_path,
             COALESCE(CAST(event_start AS TEXT), '') AS event_start,
             COALESCE(CAST(event_end AS TEXT), '') AS event_end,
+            CASE WHEN event_all_day = 1 THEN 1 ELSE 0 END AS event_all_day,
             has_event,
             has_related_content,
             CASE WHEN has_related_content = 0 THEN COALESCE(
@@ -324,6 +327,7 @@ struct LibraryRow {
     folder_path: String,
     event_start: String,
     event_end: String,
+    event_all_day: i64,
     has_event: i64,
     has_related_content: i64,
     note_body: String,
@@ -372,6 +376,7 @@ async fn read_rows(
                 folder_path: row.folder_path.into(),
                 event_start: row.event_start.into(),
                 event_end: row.event_end.into(),
+                event_all_day: row.event_all_day != 0,
                 has_event: row.has_event != 0,
                 has_content,
             }
@@ -652,7 +657,7 @@ async fn load_session(services: &Services, id: SessionId) -> Result<OpenSession>
             None
         }
     };
-    let (event_start, event_end, has_event, has_content) =
+    let (event_start, event_end, event_all_day, has_event, has_content) =
         sqlx::query_as::<_, LibraryRow>(sqlx::AssertSqlSafe(library_sql("id = ?1", false)))
             .bind(id.0.as_ref())
             .bind(1_i64)
@@ -665,6 +670,7 @@ async fn load_session(services: &Services, id: SessionId) -> Result<OpenSession>
                 (
                     row.event_start,
                     row.event_end,
+                    row.event_all_day != 0,
                     row.has_event != 0,
                     has_content,
                 )
@@ -674,6 +680,7 @@ async fn load_session(services: &Services, id: SessionId) -> Result<OpenSession>
         summary: SessionSummary {
             event_start: event_start.into(),
             event_end: event_end.into(),
+            event_all_day,
             has_event,
             has_content,
             tag_line: services
