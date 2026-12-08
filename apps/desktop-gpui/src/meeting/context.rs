@@ -491,6 +491,14 @@ async fn snapshot(
             }
             (None, false) => None,
         };
+        // The template update above rereads the summary; a sync since the check changes it.
+        if if_unwritten
+            && summary.as_ref().is_some_and(|summary| {
+                !crate::workspace::summary_unwritten(&summary.body_format, &summary.body)
+            })
+        {
+            return Ok(None);
+        }
         let participants = services.executor.execute("SELECT COALESCE(NULLIF(h.name, ''), p.display_name) AS name, h.job_title FROM session_participants p LEFT JOIN humans h ON h.id = p.human_id AND h.deleted_at IS NULL WHERE p.session_id = ? AND p.source <> 'excluded' AND p.deleted_at IS NULL ORDER BY p.id LIMIT 500".into(), vec![json!(session)]).await.map_err(failure)?
             .into_iter().map(|row| Participant { name: row["name"].as_str().unwrap_or_default().into(), job_title: row["job_title"].as_str().map(str::to_owned) }).collect();
         let chat = services.executor.execute(super::schedule::records::CHAT_SQL.into(), vec![json!(session)]).await.map_err(failure)?;
