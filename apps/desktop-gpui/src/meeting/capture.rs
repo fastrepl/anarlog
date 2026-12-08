@@ -3555,7 +3555,7 @@ mod callback_tests {
     }
 
     #[tokio::test]
-    async fn zero_chunk_stop_after_capture_outage_saves_the_recording() {
+    async fn zero_chunk_stop_after_capture_outage_saves_unless_a_part_is_pending() {
         let _lock = CAPTURE_TEST_LOCK.lock().await;
         let dir = tempfile::tempdir().unwrap();
         let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
@@ -3565,83 +3565,99 @@ mod callback_tests {
         ready.receive().await.unwrap();
 
         let storage: Arc<dyn StorageRuntime> = Arc::new(DirStorage(dir.path().to_path_buf()));
-        let session = SessionId(format!("s-outage-zero-{}", uuid::Uuid::new_v4()).into());
-        let session_dir = session_directory(&storage.vault_base().unwrap(), &session).unwrap();
-        std::fs::create_dir_all(session_dir.join("audio-recovery")).unwrap();
+        for part_pending in [false, true] {
+            let session = SessionId(format!("s-outage-zero-{}", uuid::Uuid::new_v4()).into());
+            let session_dir = session_directory(&storage.vault_base().unwrap(), &session).unwrap();
+            let recovery_dir = session_dir.join("audio-recovery");
+            std::fs::create_dir_all(&recovery_dir).unwrap();
 
-        let activities = Activities::default();
-        let state = prepare_listening_state(
-            &runtime,
-            &session,
-            session_dir,
-            "cap-outage-zero",
-            &activities,
-            false,
-            0,
-        )
-        .await;
-        let unused_recovery: RecoveryResolver = Arc::new(|_, _| {
-            Box::pin(async { Err(failure("zero-chunk outage has no audio chunk to repair")) })
-        });
-        state
-            .lock()
-            .unwrap()
-            .lifecycle
-            .active_mut()
-            .unwrap()
-            .repair
-            .resolver = Some(unused_recovery);
+            let activities = Activities::default();
+            let state = prepare_listening_state(
+                &runtime,
+                &session,
+                session_dir,
+                "cap-outage-zero",
+                &activities,
+                false,
+                0,
+            )
+            .await;
+            let unused_recovery: RecoveryResolver = Arc::new(|_, _| {
+                Box::pin(async { Err(failure("zero-chunk outage has no audio chunk to repair")) })
+            });
+            let started = {
+                let mut guard = state.lock().unwrap();
+                let active = guard.lifecycle.active_mut().unwrap();
+                active.repair.resolver = Some(unused_recovery);
+                active.repair.started
+            };
+            let part = recovery_dir.join(format!("{started}-1000-1000.part"));
+            if part_pending {
+                std::fs::write(&part, b"unfinalized-audio").unwrap();
+            }
 
-        let (events, _receiver) = mpsc::channel(4);
-        let (meeting_runtime, meeting_router) = test_meeting();
-        let adapter = Adapter {
-            runtime: None,
-            storage: storage.clone(),
-            state: state.clone(),
-            meeting_runtime,
-            meeting_router: meeting_router.clone(),
-            events,
-            overload: tokio::sync::Notify::new(),
-        };
-        adapter.emit_error(SessionErrorEvent::AudioError {
-            session_id: session.0.to_string(),
-            error: "audio_capture_unavailable".into(),
-            device: None,
-            is_fatal: false,
-        });
-        {
-            let guard = state.lock().unwrap();
-            let active = guard.lifecycle.active().unwrap();
-            assert!(active.health.unavailable);
-            assert!(active.repair_progress.is_incomplete());
-        }
-
-        handle_lifecycle(
-            &runtime,
-            &state,
-            &meeting_router,
-            &storage,
-            SessionLifecycleEvent::Inactive {
+            let (events, _receiver) = mpsc::channel(4);
+            let (meeting_runtime, meeting_router) = test_meeting();
+            let adapter = Adapter {
+                runtime: None,
+                storage: storage.clone(),
+                state: state.clone(),
+                meeting_runtime,
+                meeting_router: meeting_router.clone(),
+                events,
+                overload: tokio::sync::Notify::new(),
+            };
+            adapter.emit_error(SessionErrorEvent::AudioError {
                 session_id: session.0.to_string(),
-                audio_path: None,
-                error: None,
-            },
-            Some("cap-outage-zero".into()),
-        )
-        .await
-        .unwrap();
-        assert!(matches!(
-            &state.lock().unwrap().lifecycle,
-            Lifecycle::Idle(IdleState::Saved {
-                audio_stopped_at_ms: Some(_),
-                ..
-            })
-        ));
-        let (markers, _) = count_prepared_rows(&runtime, session.0.as_ref()).await;
-        assert_eq!(
-            markers, 0,
-            "a capture outage with no chunk left to repair has nothing to recover"
-        );
+                error: "audio_capture_unavailable".into(),
+                device: None,
+                is_fatal: false,
+            });
+            {
+                let guard = state.lock().unwrap();
+                let active = guard.lifecycle.active().unwrap();
+                assert!(active.health.unavailable);
+                assert!(active.repair_progress.is_incomplete());
+            }
+
+            let stopped = handle_lifecycle(
+                &runtime,
+                &state,
+                &meeting_router,
+                &storage,
+                SessionLifecycleEvent::Inactive {
+                    session_id: session.0.to_string(),
+                    audio_path: None,
+                    error: None,
+                },
+                Some("cap-outage-zero".into()),
+            )
+            .await;
+            let (markers, _) = count_prepared_rows(&runtime, session.0.as_ref()).await;
+            if part_pending {
+                let err = stopped.unwrap_err();
+                assert!(
+                    err.to_string().contains("incomplete"),
+                    "unexpected error: {err}"
+                );
+                assert_eq!(state.lock().unwrap().lifecycle.phase(), Phase::Failed);
+                assert!(part.exists(), "a pending part stays for recovery");
+                assert_eq!(markers, 1, "a pending part keeps its recovery marker");
+            } else {
+                stopped.unwrap();
+                assert!(matches!(
+                    &state.lock().unwrap().lifecycle,
+                    Lifecycle::Idle(IdleState::Saved {
+                        audio_stopped_at_ms: Some(_),
+                        ..
+                    })
+                ));
+                assert_eq!(
+                    markers, 0,
+                    "a capture outage with no chunk left to repair has nothing to recover"
+                );
+            }
+        }
 
         runtime.shutdown().await.unwrap();
     }
