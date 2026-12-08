@@ -283,11 +283,19 @@ impl Remote {
         let checked_at = now
             .duration_since(UNIX_EPOCH)
             .map_or(0, |since| since.as_secs());
-        // Every attempt counts toward the daily check, so a failing catalog is retried tomorrow.
-        if write_meta(&self.dir, etag.clone(), checked_at).is_err() {
-            return false;
-        }
-        let Some((catalog, body, etag)) = self.fetch(etag.as_deref(), open).await else {
+        let attempt = async {
+            // Every attempt counts toward the daily check, so a failing catalog is retried tomorrow.
+            write_meta(&self.dir, etag.clone(), checked_at).ok()?;
+            self.fetch(etag.as_deref(), open).await
+        };
+        // The page can close while the cache is read above; cancellation is polled first, so the
+        // attempt then never starts, and closing it later abandons the request.
+        let fetched = tokio::select! {
+            biased;
+            _ = open.cancelled() => None,
+            fetched = attempt => fetched,
+        };
+        let Some((catalog, body, etag)) = fetched else {
             return false;
         };
         if write_atomic(&self.dir, MANIFEST_FILE, &body).is_err() {
@@ -732,5 +740,29 @@ mod tests {
                 .await
         );
         assert_eq!(requests(&server).await, 1);
+    }
+
+    #[tokio::test]
+    async fn closing_the_page_during_a_check_stores_nothing() {
+        let server = MockServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        Mock::given(method("GET"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(manifest("Late"))
+                    .set_delay(Duration::from_millis(500)),
+            )
+            .mount(&server)
+            .await;
+        let remote = remote(&server, dir.path(), Duration::from_secs(5));
+        let open = CancellationToken::new();
+        let close = open.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            close.cancel();
+        });
+
+        assert!(!remote.refresh_if_due(true, &open, at(DAY)).await);
+        assert!(remote.stored().is_none());
     }
 }
