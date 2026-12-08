@@ -1,3 +1,5 @@
+import { googleAdsBlocked, googleAdsPageFields } from "./google-tag.ts";
+
 export function reportDownloadConversion(
   gtag: ((...args: unknown[]) => void) | undefined,
   onComplete?: () => void,
@@ -10,7 +12,7 @@ export function reportDownloadConversion(
     clearTimeout(timeout);
     onComplete?.();
   };
-  if (!gtag) {
+  if (!gtag || googleAdsBlocked()) {
     finish();
     return;
   }
@@ -18,6 +20,7 @@ export function reportDownloadConversion(
   try {
     gtag("event", "conversion", {
       send_to: "AW-18481972229/i7OTCMKHiJUdEIWI8uxE",
+      ...googleAdsPageFields(),
       event_callback: finish,
       event_timeout: 1000,
     });

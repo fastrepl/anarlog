@@ -24,6 +24,7 @@ import {
   configureGoogleTag,
   disableGoogleTag,
   updateGoogleTagConsent,
+  updateGoogleTagRoute,
 } from "@/lib/google-tag";
 import { countAnonymousPageview } from "@/lib/page-count-beacon";
 import { routeTemplate } from "@/lib/route-template";
@@ -47,6 +48,8 @@ function GoogleTagScript({
   analyticsEnabled: boolean;
   marketingEnabled: boolean;
 }) {
+  const router = useRouter();
+
   useMountEffect(() => {
     if (
       typeof document === "undefined" ||
@@ -62,6 +65,9 @@ function GoogleTagScript({
     }
 
     configureGoogleTag({ analyticsEnabled, marketingEnabled });
+    return router.subscribe("onResolved", () =>
+      updateGoogleTagRoute({ analyticsEnabled, marketingEnabled }),
+    );
   });
 
   return null;

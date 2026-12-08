@@ -11,6 +11,7 @@ import {
   configureGoogleTag,
   disableGoogleTag,
   updateGoogleTagConsent,
+  updateGoogleTagRoute,
 } from "./google-tag.ts";
 
 const require = createRequire(import.meta.url);
@@ -282,6 +283,133 @@ test("consent mode never grants ad personalization, and Google Analytics gets on
     assert.equal(
       (hit[2] as Record<string, string>).page_referrer,
       "https://www.google.com",
+    );
+  }
+});
+
+test("Google tags get the route without its query, and Google Ads only adds its click ids", (t) => {
+  const win = installDom(
+    t,
+    "https://anarlog.so/pricing/?gclid=CLICK1&wbraid=W2&utm_source=news&email=a%40b.example#top",
+    "https://www.google.com/",
+  );
+
+  configureGoogleTag({ analyticsEnabled: true, marketingEnabled: true });
+  reportDownloadConversion(win.gtag);
+
+  const entries = dataLayerEntries(win);
+  const fieldsOf = (match: (entry: unknown[]) => boolean) => {
+    const fields = entries.find(match)?.[2] as Record<string, string>;
+    return {
+      page_location: fields.page_location,
+      page_referrer: fields.page_referrer,
+    };
+  };
+  const page = "https://anarlog.so/pricing/";
+  const referrer = "https://www.google.com";
+  assert.deepEqual(entries.find((entry) => entry[0] === "set")?.[1], {
+    page_location: page,
+    page_referrer: referrer,
+  });
+  assert.deepEqual(
+    fieldsOf((entry) => entry[0] === "event" && entry[1] === "page_view"),
+    { page_location: page, page_referrer: referrer },
+  );
+  for (const match of [
+    (entry: unknown[]) => entry[0] === "config" && entry[1] === GOOGLE_ADS_ID,
+    (entry: unknown[]) => entry[0] === "event" && entry[1] === "conversion",
+  ]) {
+    assert.deepEqual(fieldsOf(match), {
+      page_location: `${page}?gclid=CLICK1&wbraid=W2`,
+      page_referrer: referrer,
+    });
+  }
+});
+
+test("Google tags never load on a route with an identifier, and load after navigating to one without", (t) => {
+  for (const analyticsEnabled of [false, true]) {
+    const win = installDom(
+      t,
+      "https://anarlog.so/invite/0123456789abcdef01234567/?gclid=CLICK1",
+      "https://www.google.com/",
+    );
+    const configs = () =>
+      dataLayerEntries(win).filter(
+        (entry) => entry[0] === "config" || entry[0] === "event",
+      );
+    const script = () =>
+      (document.getElementById(GOOGLE_TAG_ID) as HTMLScriptElement | null)?.src;
+
+    configureGoogleTag({ analyticsEnabled, marketingEnabled: true });
+    let navigated = false;
+    reportDownloadConversion(win.gtag, () => {
+      navigated = true;
+    });
+
+    assert.equal(navigated, true);
+    assert.deepEqual(configs(), []);
+    assert.equal(script(), undefined);
+
+    win.history.pushState(null, "", "/download/");
+    updateGoogleTagRoute({ analyticsEnabled, marketingEnabled: true });
+
+    assert.equal(
+      script(),
+      `https://www.googletagmanager.com/gtag/js?id=${
+        analyticsEnabled ? GOOGLE_ANALYTICS_ID : GOOGLE_ADS_ID
+      }`,
+    );
+    const page = {
+      page_location: "https://anarlog.so/download/",
+      page_referrer: "https://www.google.com",
+    };
+    assert.deepEqual(
+      configs().map(([command, target, fields]) => [command, target, fields]),
+      [
+        ...(analyticsEnabled
+          ? [
+              [
+                "config",
+                GOOGLE_ANALYTICS_ID,
+                { send_page_view: false, page_referrer: page.page_referrer },
+              ],
+              [
+                "event",
+                "page_view",
+                {
+                  send_to: GOOGLE_ANALYTICS_ID,
+                  ...page,
+                  page_path: "/download/",
+                },
+              ],
+            ]
+          : []),
+        ["config", GOOGLE_ADS_ID, { send_page_view: false, ...page }],
+      ],
+    );
+  }
+});
+
+test("the Google Ads tag never loads when the referrer has a path it would report", (t) => {
+  for (const referrer of [
+    "https://news.example.com/item?id=1",
+    "https://anarlog.so/invite/0123456789abcdef01234567/",
+  ]) {
+    const win = installDom(t, "https://anarlog.so/download/", referrer);
+
+    configureGoogleTag({ analyticsEnabled: false, marketingEnabled: true });
+    let navigated = false;
+    reportDownloadConversion(win.gtag, () => {
+      navigated = true;
+    });
+
+    assert.equal(navigated, true);
+    assert.equal(document.getElementById(GOOGLE_TAG_ID), null);
+    assert.equal(
+      dataLayerEntries(win).some(
+        (entry) => entry[0] === "config" || entry[0] === "event",
+      ),
+      false,
     );
   }
 });
