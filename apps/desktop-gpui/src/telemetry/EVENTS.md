@@ -32,7 +32,7 @@ Every failure event (`session_start_failed`, `recording_failed`, `transcription_
 | Property | Meaning |
 | --- | --- |
 | `failure_stage` | `setup` when the person must finish setting up a provider; otherwise the step that failed (`capture_start`, `start`, `recording`, `finalize`, `generation`, `provider`, `persist`, `sync`, `download`, `install`, ...) |
-| `error_code` | Enumerated cause. Setup: `no_provider`, `signed_out_cloud`, `plan_lapsed`, `missing_api_key`, `model_not_downloaded`, `model_unavailable`, `missing_base_url`, `unsupported_language`, `needs_saved_audio`. Errors: `provider_auth`, `provider_account`, `rate_limited`, `provider_unavailable`, `provider_rejected`, `timeout`, `network`, `stream_interrupted`, `input_too_large`, `empty_output`, `bad_response`, `storage`, `permission_denied`, `other`, and the rest listed in `telemetry/reason.rs` |
+| `error_code` | Enumerated cause. Setup: `no_provider`, `signed_out_cloud`, `plan_lapsed`, `missing_api_key`, `model_not_downloaded`, `model_unavailable`, `missing_base_url`, `unsupported_language`, `needs_saved_audio`. Errors: `provider_auth`, `provider_account`, `model_not_found`, `reauth_required`, `rate_limited`, `provider_unavailable`, `provider_rejected`, `timeout`, `network`, `stream_interrupted`, `input_too_large`, `empty_output`, `output_truncated`, `bad_response`, `keyring_unavailable`, `storage`, `permission_denied`, `other`, and the rest listed in `telemetry/reason.rs` |
 | `retryable` | Trying again unchanged can succeed |
 | `attempt` | Attempts made in the failed action; each failed action is reported once, not per retry |
 | `sentry_event_id` | The matching Sentry event, when crash reporting is on |
