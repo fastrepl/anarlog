@@ -178,6 +178,42 @@ pub fn nested(colors: &Theme) -> Div {
         .gap_4()
 }
 
+/// The muted toggle for a page's collapsed group of rarely used rows, with a chevron that
+/// points down while `open`.
+pub fn disclosure(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    open: bool,
+    colors: &Theme,
+    on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let label = label.into();
+    div()
+        .id(id)
+        .a11y_button(label.clone())
+        .aria_expanded(open)
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .py(px(6.))
+        .cursor_pointer()
+        .text_sm()
+        .font_weight(crate::ui::theme::MEDIUM)
+        .text_color(colors.muted_foreground)
+        .hover(|style| style.text_color(colors.foreground))
+        .on_click(on_toggle)
+        .child(icon(
+            if open {
+                "product/ArrowDown01Icon.svg"
+            } else {
+                "product/ArrowRight01Icon.svg"
+            },
+            14.,
+            colors.muted_foreground,
+        ))
+        .child(label)
+}
+
 pub fn switch(
     id: impl Into<ElementId>,
     checked: bool,
