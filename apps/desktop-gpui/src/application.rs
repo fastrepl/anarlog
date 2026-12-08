@@ -1599,6 +1599,10 @@ impl ApplicationView {
         });
         self.startup_failed_toast(format!("Meeting startup failed: {error}"), cx);
         self.startup_error = Some(error);
+        // The update feed and "Automatically install updates" don't need native services, so a
+        // build that can't start them can still update to one that can.
+        self.watch_preferences(cx);
+        self.watch_updates(cx);
     }
 
     /// Native services start once per launch, so retrying relaunches the app.
