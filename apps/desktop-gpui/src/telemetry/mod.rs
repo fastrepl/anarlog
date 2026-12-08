@@ -1,12 +1,13 @@
 mod analytics;
+mod device;
 mod reason;
 mod schema;
 mod sentry;
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use anlg_desktop_identity::{Channel, store_json::StoreJson};
 use serde_json::{Map, Value, json};
@@ -24,6 +25,17 @@ static TELEMETRY_REVOKED: AtomicBool = AtomicBool::new(false);
 static CRASH_REPORTING_REVOKED: AtomicBool = AtomicBool::new(false);
 /// Whether error reports follow usage data, as of the last applied settings snapshot.
 static CRASH_REPORTING_FOLLOWS_TELEMETRY: AtomicBool = AtomicBool::new(true);
+static PROCESS_START: LazyLock<Instant> = LazyLock::new(Instant::now);
+
+/// Called first in `main`, so `app_start_ms` counts from process start.
+pub fn mark_process_start() {
+    LazyLock::force(&PROCESS_START);
+}
+
+/// Milliseconds since `mark_process_start`.
+pub fn app_start_ms() -> u64 {
+    PROCESS_START.elapsed().as_millis() as u64
+}
 
 pub fn set_telemetry_enabled(enabled: bool) {
     TELEMETRY_ENABLED.store(enabled, Ordering::SeqCst);
@@ -356,6 +368,16 @@ pub fn restore_identity_finished() {
 
 pub fn track_first_open_if_needed(shipping_store: Option<&Arc<StoreJson>>) {
     analytics::track_first_open_if_needed(shipping_store);
+}
+
+/// Whether `first_summary_viewed` can still be sent; cheap enough to check on every render.
+pub fn first_summary_viewed_pending() -> bool {
+    analytics::first_summary_viewed_pending()
+}
+
+/// Sends `first_summary_viewed` once per install, skipping the onboarding demo note.
+pub fn track_first_summary_viewed(onboarding_demo: bool) {
+    analytics::track_first_summary_viewed(onboarding_demo);
 }
 
 pub fn clear_identity() {

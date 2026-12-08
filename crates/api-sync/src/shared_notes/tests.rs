@@ -361,7 +361,7 @@ async fn authorizes_and_sends_a_meeting_recap_to_each_recipient() {
         .expect(2)
         .mount(&server)
         .await;
-    let text = "Planning\n\n## Decisions\n\nShip it.\n\nSent by owner@example.com via Anarlog. Reply to this email to contact them.";
+    let text = "Planning\n\n## Decisions\n\nShip it.\n\nSent by owner@example.com via Anarlog. Reply to this email to contact them.\nMade with Anarlog, free and open source: https://anarlog.so/download/?utm_source=recap_email&utm_medium=email&utm_campaign=recap_footer_cta";
     Mock::given(method("POST"))
         .and(path("/emails/batch"))
         .and(header("authorization", "Bearer resend-key"))
@@ -432,6 +432,56 @@ async fn authorizes_and_sends_a_meeting_recap_to_each_recipient() {
     assert!(
         first("read_my_session_share_snapshot_v2") < first("list_session_share_recap_recipients"),
         "recipients must be authorized after the emailed revision is read"
+    );
+}
+
+#[tokio::test]
+async fn omits_the_recap_footer_when_the_sender_turns_it_off() {
+    let server = MockServer::start().await;
+    mount_recap_access(&server, 2).await;
+    mount_recap_snapshot(&server, 2).await;
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/reserve_account_email"))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(2)
+        .mount(&server)
+        .await;
+    let sent_by = "Planning\n\n## Decisions\n\nShip it.\n\nSent by owner@example.com via Anarlog. Reply to this email to contact them.";
+    let footer = "\nMade with Anarlog, free and open source: https://anarlog.so/download/?utm_source=recap_email&utm_medium=email&utm_campaign=recap_footer_cta";
+    for text in [sent_by.to_string(), format!("{sent_by}{footer}")] {
+        Mock::given(method("POST"))
+            .and(path("/emails/batch"))
+            .and(body_partial_json(
+                json!([{ "to": "one@example.com", "text": text }]),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": [] })))
+            .expect(1)
+            .mount(&server)
+            .await;
+    }
+    let app = recap_app(&server);
+
+    for footer in [false, true] {
+        let request = Request::post(format!("/shared-notes/{SHARE_ID}/recap/email"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({ "recipients": ["one@example.com"], "footer": footer }).to_string(),
+            ))
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    }
+
+    let requests = server.received_requests().await.unwrap();
+    let sent_keys = requests
+        .iter()
+        .filter(|request| request.url.path() == "/emails/batch")
+        .map(|request| request.headers["idempotency-key"].to_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(sent_keys.len(), 2);
+    assert_ne!(
+        sent_keys[0], sent_keys[1],
+        "a resend with the footer toggled is a different email"
     );
 }
 

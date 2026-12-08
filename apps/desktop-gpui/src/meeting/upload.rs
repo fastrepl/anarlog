@@ -148,6 +148,7 @@ pub fn provider_transcriber(services: ProviderServices) -> Transcriber {
               -> BoxFuture<'static, Result<Transcription>> {
             let services = services.clone();
             Box::pin(async move {
+                let requested = std::time::Instant::now();
                 let mut provider = None;
                 let mut kind = None;
                 let result = async {
@@ -205,7 +206,7 @@ pub fn provider_transcriber(services: ProviderServices) -> Transcriber {
                 }
                 .await;
                 if let Err(error) = &result {
-                    report_provider_failure(error, provider.as_deref(), kind);
+                    report_provider_failure(error, provider.as_deref(), kind, requested.elapsed());
                 }
                 result
             })
@@ -217,6 +218,7 @@ fn report_provider_failure(
     error: &ServiceError,
     provider: Option<&str>,
     kind: Option<BatchFailureKind>,
+    latency: std::time::Duration,
 ) {
     if matches!(error, ServiceError::Cancelled) {
         return;
@@ -227,6 +229,10 @@ fn report_provider_failure(
     };
     let mut properties = vec![
         ("mode", json!("batch")),
+        (
+            "transcription_latency_ms",
+            json!(latency.as_millis() as u64),
+        ),
         failure_stage,
         error_code,
         retryable,
@@ -724,6 +730,8 @@ pub async fn transcribe(
     cancellation: CancellationToken,
 ) -> Result<()> {
     let started_at = chrono::Utc::now();
+    let requested = std::time::Instant::now();
+    let latency_ms = || json!(requested.elapsed().as_millis() as u64);
     let digest = |audio: PathBuf| async move {
         tokio::task::spawn_blocking(move || hash_file(&audio).map(|(_, sha256)| sha256))
             .await
@@ -757,6 +765,7 @@ pub async fn transcribe(
                 ("error_code", json!("empty_transcript")),
                 ("retryable", json!(false)),
                 ("attempt", json!(1)),
+                ("transcription_latency_ms", latency_ms()),
             ],
         );
         return Err(failure(EMPTY_TRANSCRIPT));
@@ -792,6 +801,7 @@ pub async fn transcribe(
                         error_code,
                         retryable,
                         attempt,
+                        ("transcription_latency_ms", latency_ms()),
                     ],
                 );
                 crate::telemetry::capture_operational_error(
@@ -815,6 +825,7 @@ pub async fn transcribe(
                 ("error_code", json!("truncated_replacement")),
                 ("retryable", json!(false)),
                 ("attempt", json!(1)),
+                ("transcription_latency_ms", latency_ms()),
             ],
         );
         return Err(failure(INCOMPLETE_TRANSCRIPT));
@@ -824,6 +835,7 @@ pub async fn transcribe(
         &[
             ("mode", json!("batch")),
             ("provider", json!(provider_for_event)),
+            ("transcription_latency_ms", latency_ms()),
         ],
     );
     Ok(())
