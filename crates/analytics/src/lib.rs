@@ -6,29 +6,6 @@ mod error;
 pub use error::*;
 
 use posthog_rs::{ClientOptions, Event};
-use sha2::{Digest, Sha256};
-
-/// Distinct id format shipped in desktop 1.4.21–1.4.26. Kept only so installs can
-/// alias that id back onto the device fingerprint.
-pub fn legacy_pseudonymous_device_id(fingerprint: &str) -> String {
-    pseudonymous_id("device", fingerprint)
-}
-
-fn pseudonymous_id(scope: &str, value: &str) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(b"anarlog-analytics-v1\0");
-    hasher.update(scope.as_bytes());
-    hasher.update(b"\0");
-    hasher.update(value.as_bytes());
-    let digest = hasher.finalize();
-    let mut result = String::with_capacity(5 + digest.len() * 2);
-    result.push_str("anon_");
-    for byte in digest {
-        result.push(char::from_digit(u32::from(byte >> 4), 16).unwrap());
-        result.push(char::from_digit(u32::from(byte & 0x0f), 16).unwrap());
-    }
-    result
-}
 
 fn is_valid_session_id(value: &str) -> bool {
     let mut parts = value.split('-');
@@ -371,10 +348,13 @@ impl LazyPosthogClient {
     }
 }
 
+type Consent = Arc<dyn Fn() -> bool + Send + Sync>;
+
 #[derive(Clone)]
 pub struct AnalyticsClient {
     posthog: Option<Arc<LazyPosthogClient>>,
     event_properties: HashMap<String, serde_json::Value>,
+    consent: Option<Consent>,
 }
 
 #[derive(Default)]
@@ -382,6 +362,7 @@ pub struct AnalyticsClientBuilder {
     posthog_key: Option<String>,
     posthog_endpoint: Option<String>,
     event_properties: HashMap<String, serde_json::Value>,
+    consent: Option<Consent>,
 }
 
 impl AnalyticsClientBuilder {
@@ -391,6 +372,12 @@ impl AnalyticsClientBuilder {
         value: impl Into<serde_json::Value>,
     ) -> Self {
         self.event_properties.insert(key.into(), value.into());
+        self
+    }
+
+    /// Checked before every request, so a call that sends several stops once consent is withdrawn.
+    pub fn with_consent(mut self, consent: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+        self.consent = Some(Arc::new(consent));
         self
     }
 
@@ -418,12 +405,16 @@ impl AnalyticsClientBuilder {
         AnalyticsClient {
             posthog,
             event_properties: sanitized_properties(&self.event_properties),
+            consent: self.consent,
         }
     }
 }
 
 impl AnalyticsClient {
     async fn capture(&self, state: &PosthogState, mut event: Event) -> Result<(), Error> {
+        if self.consent.as_ref().is_some_and(|consent| !consent()) {
+            return Err(Error::NoConsent);
+        }
         for (key, value) in &self.event_properties {
             let _ = event.insert_prop(key, value);
         }
@@ -494,19 +485,21 @@ impl AnalyticsClient {
         Ok(())
     }
 
+    /// Without `anon_distinct_id`, only sets the person's properties and links no other id.
     pub async fn identify(
         &self,
         user_id: impl Into<String>,
-        anon_distinct_id: impl Into<String>,
+        anon_distinct_id: Option<String>,
         payload: PropertiesPayload,
     ) -> Result<(), Error> {
         let user_id = user_id.into();
-        let anon_distinct_id = anon_distinct_id.into();
 
         if let Some(lazy) = &self.posthog {
             let state = lazy.get().await;
             let mut event = Event::new("$identify", &user_id);
-            let _ = event.insert_prop("$anon_distinct_id", &anon_distinct_id);
+            if let Some(anon_distinct_id) = &anon_distinct_id {
+                let _ = event.insert_prop("$anon_distinct_id", anon_distinct_id);
+            }
             if let Some(group) = &payload.group {
                 event.add_group(safe_event_name(&group.r#type), &group.key);
             }
@@ -736,7 +729,7 @@ mod tests {
             ]),
         });
         client
-            .identify("test-user", "test-anon", properties)
+            .identify("test-user", Some("test-anon".into()), properties)
             .await
             .unwrap();
         client
@@ -797,15 +790,6 @@ mod tests {
             serde_json::json!({"plan": "pro"})
         );
         assert_eq!(events[4]["properties"]["alias"], "test-other");
-    }
-
-    #[test]
-    fn legacy_device_id_is_stable() {
-        let id = legacy_pseudonymous_device_id("3f2a9c1d8b7e6f50");
-        assert_eq!(id, legacy_pseudonymous_device_id("3f2a9c1d8b7e6f50"));
-        assert!(id.starts_with("anon_"));
-        assert_eq!(id.len(), 69);
-        assert!(!id.contains("3f2a9c1d8b7e6f50"));
     }
 
     #[test]

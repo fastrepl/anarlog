@@ -6,8 +6,8 @@ Events go to PostHog only while "Share usage data" is on. Nothing here carries t
 
 ## Identity
 
-- Signed in: events and `$set` use the account's user id (Supabase `auth.users.id`) as `distinct_id`. `$identify` links the device id as `$anon_distinct_id` and sets the person properties below.
-- Signed out: events use the device id.
+- Signed in: events and `$set` use the account's user id (Supabase `auth.users.id`) as `distinct_id` as soon as the local sign-in is known. `$identify` sets the person properties below, and links the install id as `$anon_distinct_id` only when that id isn't linked to another account.
+- Signed out: events use a random install id kept in app data, never derived from the machine. Signing out, including from the CLI while the app is closed, replaces it, so later signed-out events don't join the previous account.
 - `account` group: keyed by the user id, with `plan`, `created_at` and `trial_end_date`.
 
 ## Properties on every event

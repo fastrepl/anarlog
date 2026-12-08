@@ -286,6 +286,7 @@ mod tests {
             stalled: false,
             provider: "deepgram".into(),
             setup: None,
+            audio_stopped_at_ms: None,
         }
     }
 

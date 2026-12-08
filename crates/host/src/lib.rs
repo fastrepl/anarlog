@@ -1,5 +1,10 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{PoisonError, RwLock};
 use sysinfo::System;
+
+static USAGE_DATA_SHARED: AtomicBool = AtomicBool::new(false);
+static FIRST_PARTY_API: RwLock<Option<url::Origin>> = RwLock::new(None);
 
 pub fn cpu_arch() -> String {
     System::cpu_arch()
@@ -46,6 +51,56 @@ pub fn fingerprint_from(machine_uid: &str) -> String {
     let mut hasher = DefaultHasher::new();
     machine_uid.hash(&mut hasher);
     format!("{:x}", hasher.finish())
+}
+
+/// Records whether the user shares usage data. Until the app sets it, usage data counts as not
+/// shared, so requests made before consent loads still opt out.
+pub fn set_usage_data_shared(shared: bool) {
+    USAGE_DATA_SHARED.store(shared, Ordering::SeqCst);
+}
+
+/// The header that asks Anarlog's API to record no analytics for a request, present while usage
+/// data is not shared. Send it only to Anarlog's own API and proxies.
+pub fn usage_data_header() -> Option<(&'static str, &'static str)> {
+    (!USAGE_DATA_SHARED.load(Ordering::SeqCst)).then_some(("x-anarlog-usage-data", "off"))
+}
+
+/// Records the Anarlog API the app is configured to use, the only origin
+/// [`usage_data_headers`] sends the header to.
+pub fn set_first_party_api(api: &str) {
+    let origin = url::Url::parse(api).ok().map(|url| url.origin());
+    *FIRST_PARTY_API
+        .write()
+        .unwrap_or_else(PoisonError::into_inner) = origin;
+}
+
+/// The usage-data header for one outbound request, read when it is sent. `None` unless
+/// `destination` has the configured API's scheme, host and port (a WebSocket handshake counts as a
+/// request to the matching HTTP(S) origin); then the header while usage data is not shared.
+pub fn usage_data_headers(destination: &url::Url) -> Option<Vec<(String, String)>> {
+    let first_party = FIRST_PARTY_API
+        .read()
+        .unwrap_or_else(PoisonError::into_inner);
+    if first_party.as_ref() != Some(&http_origin(destination)) {
+        return None;
+    }
+    Some(
+        usage_data_header()
+            .into_iter()
+            .map(|(name, value)| (name.into(), value.into()))
+            .collect(),
+    )
+}
+
+fn http_origin(url: &url::Url) -> url::Origin {
+    let scheme = match url.scheme() {
+        "ws" => "http",
+        "wss" => "https",
+        _ => return url.origin(),
+    };
+    let mut url = url.clone();
+    let _ = url.set_scheme(scheme);
+    url.origin()
 }
 
 pub enum ProcessMatcher {
@@ -102,5 +157,32 @@ mod tests {
         assert_eq!(format_os_version(Some("arch"), None), "arch");
         assert_eq!(format_os_version(None, None), "unknown");
         assert!(!os_version().contains(char::is_whitespace));
+    }
+
+    #[test]
+    fn usage_data_header_reaches_only_the_configured_api_origin() {
+        let headers = |destination: &str| usage_data_headers(&destination.parse().unwrap());
+        let off = Some(vec![(
+            "x-anarlog-usage-data".to_string(),
+            "off".to_string(),
+        )]);
+        set_first_party_api("https://api.anarlog.so");
+        set_usage_data_shared(false);
+
+        assert_eq!(headers("https://api.anarlog.so/stt/listen"), off);
+        assert_eq!(headers("wss://api.anarlog.so:443/listen?provider=x"), off);
+        assert_eq!(headers("http://127.0.0.1:50060/stt/listen"), None);
+        assert_eq!(
+            headers("https://storage.example.com/upload?signature=x"),
+            None
+        );
+        assert_eq!(headers("ws://api.anarlog.so/listen"), None);
+        assert_eq!(headers("https://api.anarlog.so:8443/stt"), None);
+
+        set_usage_data_shared(true);
+        assert_eq!(
+            headers("https://api.anarlog.so/stt/listen"),
+            Some(Vec::new())
+        );
     }
 }

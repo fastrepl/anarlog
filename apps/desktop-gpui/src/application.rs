@@ -506,15 +506,17 @@ impl ApplicationView {
                     crate::telemetry::sync_settings_properties(&snapshot);
                 }
             }
-            crate::telemetry::track("app_started", &[]);
-            crate::telemetry::track("app_opened", &[]);
-            crate::telemetry::track_first_open_if_needed(telemetry_store.as_ref());
             if let Some(mirror) = shipping_webview {
                 crate::shipping_webview::import(&mirror, &profile);
             }
+            // Startup events and settings wait for native services to restore the saved sign-in.
             let native =
-                NativeServices::new(startup_runtime.clone(), storage, effects.clone(), host)
-                    .await?;
+                NativeServices::new(startup_runtime.clone(), storage, effects.clone(), host).await;
+            crate::telemetry::restore_identity_finished();
+            crate::telemetry::track("app_started", &[]);
+            crate::telemetry::track("app_opened", &[]);
+            crate::telemetry::track_first_open_if_needed(telemetry_store.as_ref());
+            let native = native?;
             let storage = Arc::new(ProfileStorage {
                 root: profile,
                 vault: vault.clone(),
@@ -1016,6 +1018,18 @@ impl ApplicationView {
                     crate::telemetry::track("recording_completed", &[]);
                     if let Some(setup) = self.capture_setup.take() {
                         self.recorded_without_transcript(setup, cx);
+                    }
+                    if let Some(stopped_at_ms) = update.audio_stopped_at_ms {
+                        crate::telemetry::track(
+                            "recording_failed",
+                            &[
+                                ("failure_stage", serde_json::json!("capture")),
+                                ("error_code", serde_json::json!("capture_interrupted")),
+                                ("retryable", serde_json::json!(false)),
+                                ("attempt", serde_json::json!(1)),
+                            ],
+                        );
+                        self.audio_stopped(stopped_at_ms, cx);
                     }
                     lock::capture_ended(&session, cx);
                     crate::meeting::automation::capture_completed(cx);
