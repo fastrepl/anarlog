@@ -1,6 +1,9 @@
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
-use anlg_listener_core::{TranscriptionMode, actors::SessionParams};
+use anlg_listener_core::{
+    TranscriptionMode,
+    actors::{SessionParams, resolve_transcription_mode},
+};
 use anlg_listener2_core::{BatchParams, BatchProvider};
 use desktop_runtime::{Result, RuntimeHandle, ServiceError, SessionId};
 use futures::future::BoxFuture;
@@ -462,6 +465,10 @@ impl ProviderServices {
     /// An engine counts only when the model and language it will run are already downloaded.
     async fn ready_on_device(&self, preferences: &Preferences, batch: bool) -> Option<Connection> {
         let installed = (self.on_device)().await.installed_stt_models;
+        // Capture start refuses a batch engine when the recording's audio isn't saved.
+        let live_only = !batch
+            && Retention::from_setting(preferences.value("audio_retention"))
+                .is_ok_and(|retention| retention == Retention::Never);
         for provider in crate::product::provider_catalog::STT {
             for model in crate::product::provider_catalog::stt_models(provider.id) {
                 // Soniqo's batch path runs its batch model, whose assets are downloaded separately.
@@ -501,6 +508,24 @@ impl ProviderServices {
                     )
                     .await
                 {
+                    if live_only
+                        && preferences.languages().is_ok_and(|languages| {
+                            resolve_transcription_mode(
+                                if connection.provider == "local_file"
+                                    || connection.model == "local-file"
+                                {
+                                    TranscriptionMode::Batch
+                                } else {
+                                    TranscriptionMode::Live
+                                },
+                                &connection.base_url,
+                                &connection.model,
+                                &languages,
+                            ) == TranscriptionMode::Batch
+                        })
+                    {
+                        continue;
+                    }
                     return Some(connection);
                 }
             }

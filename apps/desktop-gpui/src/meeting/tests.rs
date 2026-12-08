@@ -349,6 +349,22 @@ async fn start_needing_transcription_setup_uses_a_ready_on_device_engine_or_name
         setup(services.capture(fixture.session.clone()).await),
         Some(Setup::Plan)
     );
+    services.local =
+        Arc::new(|_| Box::pin(async { Ok(anlg_transcribe_soniqo::LOCAL_BASE_URL.into()) }));
+    services.on_device = Arc::new(|| {
+        Box::pin(async {
+            OnDeviceStatus {
+                installed_stt_models: ["soniqo-parakeet-batch".to_owned()].into(),
+                ..Default::default()
+            }
+        })
+    });
+    fixture.setting("audio_retention", json!("none")).await;
+    assert_eq!(
+        setup(services.capture(fixture.session.clone()).await),
+        Some(Setup::Plan),
+        "without saved audio, a batch-only engine can't record"
+    );
     fixture.close().await;
 }
 
