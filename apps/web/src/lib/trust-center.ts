@@ -99,7 +99,7 @@ export const subprocessors = [
     name: "Google Ads",
     purpose: "Ad conversion measurement on the marketing website",
     receives:
-      "Ad clicks and sign-up conversions, only after a visitor accepts marketing cookies",
+      "Ad clicks and desktop download conversions, only after a visitor accepts marketing cookies; never used for ad personalization",
   },
   {
     name: "GitHub (GitHub Pages)",
