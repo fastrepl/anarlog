@@ -578,6 +578,7 @@ async function requestTranscription(
         headers,
         body: file,
         signal: controller.signal,
+        redirect: "error",
       });
       if (revoked) {
         await response.body?.cancel().catch(() => {});
