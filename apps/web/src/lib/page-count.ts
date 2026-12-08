@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { normalizePath } from "./analytics-sanitization.ts";
 import { isTelemetryPrivateLocation } from "./auth-route-privacy.ts";
 
 const MAX_BODY_LENGTH = 1024;
@@ -53,7 +54,9 @@ function toAnonymousEvent(payload: PageCountPayload): AnonymousEvent {
   return {
     event: "anonymous_pageview",
     properties: {
-      $pathname: payload.pathname,
+      // Clients send route templates such as /invite/$code. Mask identifier
+      // segments in case an older client still sends a raw path.
+      $pathname: normalizePath(payload.pathname),
       analytics_consent: payload.analytics_consent,
       landing: payload.landing,
     },

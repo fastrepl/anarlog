@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useRouterState } from "@tanstack/react-router";
+import { rootRouteId, useRouterState } from "@tanstack/react-router";
 import { useRef, useSyncExternalStore } from "react";
 
 import { CookieConsentBanner } from "@/components/cookie-consent-banner";
@@ -204,17 +204,26 @@ export function WebProviders({
   );
 }
 
+// Counts the route template (/invite/$code), never the address, so no code or
+// id from a URL enters the pre-consent count. Unmatched pages aren't counted.
 function AnonymousPageCounter() {
-  const pathname = useRouterState({
-    select: (state) => state.location.pathname,
+  const matchId = useRouterState({
+    select: (state) => state.matches.at(-1)?.id,
+  });
+  const route = useRouterState({
+    select: (state) => {
+      const leaf = state.matches.at(-1);
+      return leaf && leaf.routeId !== rootRouteId ? leaf.fullPath : null;
+    },
   });
 
-  return <AnonymousPageview key={pathname} pathname={pathname} />;
+  if (!route) return null;
+  return <AnonymousPageview key={matchId} route={route} />;
 }
 
-function AnonymousPageview({ pathname }: { pathname: string }) {
+function AnonymousPageview({ route }: { route: string }) {
   useMountEffect(() => {
-    countAnonymousPageview(pathname);
+    countAnonymousPageview(route);
   });
 
   return null;

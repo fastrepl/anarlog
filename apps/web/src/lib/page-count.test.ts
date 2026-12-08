@@ -124,3 +124,30 @@ test("page counts drop GPC, rejected, bot, private-route, and query-string reque
   }
   assert.deepEqual(captured, []);
 });
+
+test("page counts never forward an identifier from the address", async () => {
+  const captured: { properties: Record<string, unknown> }[] = [];
+  const capture = async (event: { properties: Record<string, unknown> }) => {
+    captured.push(event);
+  };
+  const pageview = {
+    type: "pageview",
+    analytics_consent: "pending",
+    landing: true,
+  };
+
+  for (const pathname of [
+    "/invite/$code/",
+    "/invite/0123456789abcdef01234567/",
+  ]) {
+    const response = await handlePageCountRequest(
+      pageCountRequest({ ...pageview, pathname }),
+      capture,
+    );
+    assert.equal(response.status, 204);
+  }
+  assert.deepEqual(
+    captured.map((event) => event.properties.$pathname),
+    ["/invite/$code/", "/invite/:id/"],
+  );
+});
