@@ -968,7 +968,10 @@ impl Render for Contacts {
             .flex()
             .flex_col()
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                if event.keystroke.modifiers.secondary(cx) && event.keystroke.key == "f" {
+                if event.keystroke.modifiers.secondary(cx)
+                    && event.keystroke.key == "f"
+                    && !event.prefer_character_input
+                {
                     let list = this.list.clone();
                     list.update(cx, |list, cx| list.focus_search(window, cx));
                     cx.stop_propagation();
