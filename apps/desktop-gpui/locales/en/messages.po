@@ -245,6 +245,10 @@ msgstr "A Slack message with the meeting title and recap."
 msgid "A to Z"
 msgstr "A to Z"
 
+#: src/product/pages.rs
+msgid "About"
+msgstr "About"
+
 #: src/sidebar/timeline/utils/index.ts
 msgid "a week ago"
 msgstr "a week ago"
@@ -6796,6 +6800,10 @@ msgstr "What these notes are usually about"
 #: src/chat/components/body/empty.tsx
 msgid "What were the key decisions that have been made?"
 msgstr "What were the key decisions that have been made?"
+
+#: src/product/pages.rs
+msgid "What's new"
+msgstr "What's new"
 
 #: src/changelog/index.tsx
 msgid "What's new in {version}?"
