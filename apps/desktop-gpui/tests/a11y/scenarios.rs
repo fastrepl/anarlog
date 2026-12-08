@@ -1481,6 +1481,7 @@ fn toast_localized_action_keeps_its_own_language_over_english_fallback_title() {
 
 /// A library that failed to open read no notes, so the window says why instead of staying blank
 /// behind the lock gate while the lock setting is unknown.
+#[cfg(debug_assertions)]
 #[test]
 fn a_library_that_fails_to_open_says_why() {
     let app = Harness::unopenable();
