@@ -35,10 +35,11 @@ macro_rules! event_filter {
 }
 
 /// Events Upcoming can show: not over yet and starting before the end of its last day in any
-/// timezone. Events that already have a note, matched as Calendar matches them, are shown
-/// through that note instead; a note saved without its calendar can't be scoped, so its
-/// tracking id alone still matches. The outer join always returns a row, so the watch also
-/// sees a calendar being connected or removed.
+/// timezone. An all-day event ends on a local midnight, up to a day after its UTC one. Events
+/// that already have a note, matched as Calendar matches them, are shown through that note
+/// instead; a note saved without its calendar can't be scoped, so its tracking id alone still
+/// matches. The outer join always returns a row, so the watch also sees a calendar being
+/// connected or removed.
 const EVENT_QUERY: &str = concat!(
     "SELECT EXISTS(SELECT 1 FROM calendars WHERE enabled = 1 AND deleted_at IS NULL) AS connected,
         e.* FROM (SELECT 1) LEFT JOIN (
@@ -54,7 +55,8 @@ const EVENT_QUERY: &str = concat!(
     AND NOT EXISTS(SELECT 1 ",
     super::calendar::note_by_identity!(),
     ")
-    AND julianday(COALESCE(NULLIF(e.ended_at,''), e.started_at)) > julianday('now','-1 day')
+    AND julianday(COALESCE(NULLIF(e.ended_at,''), e.started_at))
+        > julianday('now') - CASE WHEN e.is_all_day = 1 THEN 1 ELSE 0 END
     AND julianday(e.started_at) < julianday('now','+5 days')
     ORDER BY e.started_at, e.id LIMIT 200) e ON 1
     ORDER BY e.started_at, e.id"
@@ -1072,6 +1074,25 @@ mod tests {
                     '{\"tracking_id\":\"gym\",\"calendar_id\":\"cal-home\"}')",
         ]);
         assert_eq!(titles, ["Home review"]);
+    }
+
+    /// Upcoming read 200 events before dropping the finished ones, so a day of finished
+    /// meetings hid the next one behind "No upcoming events".
+    #[test]
+    fn finished_events_do_not_crowd_the_next_one_out_of_upcoming() {
+        let titles = events_after(&[
+            "INSERT INTO events (id, title, started_at, ended_at)
+             WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 200)
+             SELECT 'done-' || i, 'Done',
+                strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-3 hours'),
+                strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 hours')
+             FROM n",
+            "INSERT INTO events (id, title, started_at, ended_at) VALUES
+                ('next', 'Next',
+                    strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+1 hour'),
+                    strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+2 hours'))",
+        ]);
+        assert_eq!(titles, ["Next"]);
     }
 
     #[test]
