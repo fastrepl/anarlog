@@ -6,29 +6,6 @@ mod error;
 pub use error::*;
 
 use posthog_rs::{ClientOptions, Event};
-use sha2::{Digest, Sha256};
-
-/// Distinct id format shipped in desktop 1.4.21–1.4.26. Kept only so installs can
-/// alias that id back onto the device fingerprint.
-pub fn legacy_pseudonymous_device_id(fingerprint: &str) -> String {
-    pseudonymous_id("device", fingerprint)
-}
-
-fn pseudonymous_id(scope: &str, value: &str) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(b"anarlog-analytics-v1\0");
-    hasher.update(scope.as_bytes());
-    hasher.update(b"\0");
-    hasher.update(value.as_bytes());
-    let digest = hasher.finalize();
-    let mut result = String::with_capacity(5 + digest.len() * 2);
-    result.push_str("anon_");
-    for byte in digest {
-        result.push(char::from_digit(u32::from(byte >> 4), 16).unwrap());
-        result.push(char::from_digit(u32::from(byte & 0x0f), 16).unwrap());
-    }
-    result
-}
 
 fn is_valid_session_id(value: &str) -> bool {
     let mut parts = value.split('-');
@@ -792,15 +769,6 @@ mod tests {
             serde_json::json!({"plan": "pro"})
         );
         assert_eq!(events[4]["properties"]["alias"], "test-other");
-    }
-
-    #[test]
-    fn legacy_device_id_is_stable() {
-        let id = legacy_pseudonymous_device_id("3f2a9c1d8b7e6f50");
-        assert_eq!(id, legacy_pseudonymous_device_id("3f2a9c1d8b7e6f50"));
-        assert!(id.starts_with("anon_"));
-        assert_eq!(id.len(), 69);
-        assert!(!id.contains("3f2a9c1d8b7e6f50"));
     }
 
     #[test]
