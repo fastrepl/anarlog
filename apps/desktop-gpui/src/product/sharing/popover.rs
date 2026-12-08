@@ -143,6 +143,8 @@ pub struct SharePopover {
     recap_generation: u64,
     /// The stored `share_recap_footer` preference behind the footer switch, once read.
     recap_footer: Option<Setting>,
+    /// The preference was read, or can't be, so Send knows which footer it sends.
+    recap_footer_loaded: bool,
     recap_footer_saving: bool,
     _recap_footer_watch: Task<()>,
     paywall_viewed: bool,
@@ -226,6 +228,7 @@ impl SharePopover {
             recap_failed: false,
             recap_generation: 0,
             recap_footer: None,
+            recap_footer_loaded: false,
             recap_footer_saving: false,
             _recap_footer_watch: recap_footer_watch,
             paywall_viewed: false,
@@ -469,36 +472,46 @@ impl SharePopover {
     fn watch_recap_footer(runtime: RuntimeHandle, cx: &mut Context<Self>) -> Task<()> {
         let reply = settings::watch(&runtime);
         cx.spawn(async move |this, cx| {
-            let Ok(mut watch) = async { reply?.receive().await }.await else {
-                return;
-            };
-            loop {
-                let snapshot = watch.snapshots.borrow_and_update().clone();
-                if watch
-                    .terminal_error()
-                    .or_else(|| watch.errors.try_recv().ok())
-                    .is_some()
-                {
-                    break;
+            if let Ok(mut watch) = async { reply?.receive().await }.await {
+                loop {
+                    // A failed read bumps the sequence without new rows, so only a clean read
+                    // is applied; the watch keeps going until it ends.
+                    let snapshot = watch.snapshots.borrow_and_update().clone();
+                    if watch.terminal_error().is_some() {
+                        break;
+                    }
+                    let mut failed = false;
+                    while watch.errors.try_recv().is_ok() {
+                        failed = true;
+                    }
+                    if !failed
+                        && snapshot.sequence > 0
+                        && this
+                            .update(cx, |this, cx| {
+                                if let Some(setting) = settings::decode(&snapshot.rows)
+                                    .ok()
+                                    .and_then(|mut snapshot| snapshot.remove(RECAP_FOOTER))
+                                {
+                                    this.recap_footer = Some(setting);
+                                }
+                                this.recap_footer_loaded = true;
+                                cx.notify();
+                            })
+                            .is_err()
+                    {
+                        break;
+                    }
+                    if watch.snapshots.changed().await.is_err() {
+                        break;
+                    }
                 }
-                if snapshot.sequence > 0
-                    && let Some(setting) = settings::decode(&snapshot.rows)
-                        .ok()
-                        .and_then(|mut snapshot| snapshot.remove(RECAP_FOOTER))
-                    && this
-                        .update(cx, |this, cx| {
-                            this.recap_footer = Some(setting);
-                            cx.notify();
-                        })
-                        .is_err()
-                {
-                    break;
-                }
-                if watch.snapshots.changed().await.is_err() {
-                    break;
-                }
+                let _ = watch.unsubscribe().await;
             }
-            let _ = watch.unsubscribe().await;
+            // Without a readable preference, Send uses the last one read or the default.
+            let _ = this.update(cx, |this, cx| {
+                this.recap_footer_loaded = true;
+                cx.notify();
+            });
         })
     }
 
@@ -752,6 +765,9 @@ impl SharePopover {
             self.email_query
                 .update(cx, |q, cx| q.set_text(String::new(), cx));
             cx.notify();
+            return;
+        }
+        if !self.recap_footer_loaded || self.recap_footer_saving {
             return;
         }
         let recipients = self.email.emails("");
@@ -2165,7 +2181,9 @@ impl SharePopover {
                         &typed,
                         &self.email,
                         disabled,
-                        self.recap_answered,
+                        self.recap_answered
+                            && self.recap_footer_loaded
+                            && !self.recap_footer_saving,
                         self.pending == Some(Pending::Email),
                         "Send",
                         colors,
@@ -3227,6 +3245,18 @@ mod tests {
             Some(json!(true)),
             "recaps carry the footer by default"
         );
+
+        // Send waits while a footer choice is still saving, so the email matches the switch.
+        popover.update(cx, |p, cx| {
+            p.email.commit(LEE);
+            p.recap_footer_saving = true;
+            p.submit_email(cx);
+        });
+        assert!(
+            popover.read_with(cx, |p, _| p.pending.is_none()),
+            "nothing is sent mid-save"
+        );
+        popover.update(cx, |p, _| p.recap_footer_saving = false);
 
         popover.update(cx, |p, cx| p.toggle_recap_footer(cx));
         settle(cx, |cx| {
