@@ -142,12 +142,39 @@ fn is_safe_identifier(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || b"_.:/-".contains(&byte))
 }
 
+/// Keeps demangled Rust names such as `<T as Trait>::poll` and `run::{{closure}}`, which carry no
+/// runtime data, but nothing that could hold a path.
 fn is_safe_frame_symbol(value: &str) -> bool {
     !value.is_empty()
-        && value.len() <= 160
+        && value.len() <= 512
         && value
             .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"_:.$<>-[]".contains(&byte))
+            .all(|byte| byte.is_ascii_alphanumeric() || b"_:.$<>-[]{}(),&*'#! ".contains(&byte))
+}
+
+/// A frame's source file from the crate directory down, such as
+/// `tokio-1.47.1/src/runtime/park.rs`, else its file name: never a directory above the crate.
+fn source_file(path: &str) -> Option<String> {
+    let parts = path
+        .split(['/', '\\'])
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>();
+    let relative = match parts.iter().rposition(|part| *part == "src") {
+        Some(src) => parts[src.saturating_sub(1)..].join("/"),
+        None => parts.last()?.to_string(),
+    };
+    is_safe_identifier(&relative).then_some(relative)
+}
+
+/// Only a signed-in account's UUID, which is also its PostHog distinct id, identifies a user.
+fn account_user(user: Option<sentry::User>) -> Option<sentry::User> {
+    let id = user?
+        .id
+        .filter(|id| sentry::types::Uuid::parse_str(id).is_ok())?;
+    Some(sentry::User {
+        id: Some(id),
+        ..Default::default()
+    })
 }
 
 fn sanitize_stacktrace(stacktrace: &mut sentry::protocol::Stacktrace) {
@@ -157,8 +184,12 @@ fn sanitize_stacktrace(stacktrace: &mut sentry::protocol::Stacktrace) {
             .function
             .take()
             .filter(|value| is_safe_frame_symbol(value));
-        frame.filename = Some("source".to_string());
-        frame.abs_path = None;
+        frame.filename = frame
+            .abs_path
+            .take()
+            .or(frame.filename.take())
+            .and_then(|path| source_file(&path))
+            .or_else(|| Some("source".to_string()));
         frame.module = None;
         frame.package = None;
         frame.symbol = None;
@@ -180,7 +211,7 @@ pub fn sanitize_sentry_event(mut event: Event<'static>) -> Option<Event<'static>
         .as_deref()
         .filter(|value| is_safe_identifier(value))
         .map(str::to_owned);
-    event.user = None;
+    event.user = account_user(event.user.take());
     event.request = None;
     event.contexts.clear();
     event.breadcrumbs = Default::default();
@@ -334,17 +365,35 @@ mod tests {
     }
 
     #[test]
-    fn sanitizer_replaces_stack_paths_with_a_fixed_source_name() {
+    fn sanitizer_keeps_function_names_and_only_crate_relative_stack_files() {
+        let frame = |function: &str, filename: &str, abs_path: &str| Frame {
+            function: Some(function.to_string()),
+            filename: Some(filename.to_string()),
+            abs_path: Some(abs_path.to_string()),
+            module: Some("private.module".to_string()),
+            ..Default::default()
+        };
         let event = Event {
             exception: vec![Exception {
                 ty: "IoError".to_string(),
                 stacktrace: Some(Stacktrace {
-                    frames: vec![Frame {
-                        filename: Some("private@example.com.rs".to_string()),
-                        abs_path: Some("/Users/alice/private.rs".to_string()),
-                        module: Some("private.module".to_string()),
-                        ..Default::default()
-                    }],
+                    frames: vec![
+                        frame(
+                            "private@example.com",
+                            "private@example.com.rs",
+                            "/Users/alice/private.rs",
+                        ),
+                        frame(
+                            "api::routes::sync::push::{{closure}}",
+                            "push.rs",
+                            "/app/apps/api/src/routes/sync/push.rs",
+                        ),
+                        frame(
+                            "<tokio::runtime::task::Task<T> as core::future::future::Future>::poll",
+                            "mod.rs",
+                            "/usr/local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-1.47.1/src/runtime/task/mod.rs",
+                        ),
+                    ],
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -354,10 +403,33 @@ mod tests {
         };
 
         let event = sanitize_sentry_event(event).unwrap();
-        let frame = &event.exception[0].stacktrace.as_ref().unwrap().frames[0];
-        assert_eq!(frame.filename.as_deref(), Some("source"));
-        assert!(frame.abs_path.is_none());
-        assert!(frame.module.is_none());
+        let frames = &event.exception[0].stacktrace.as_ref().unwrap().frames;
+        assert_eq!(
+            frames
+                .iter()
+                .map(|frame| (
+                    frame.function.as_deref(),
+                    frame.filename.as_deref(),
+                    frame.abs_path.as_deref(),
+                    frame.module.as_deref()
+                ))
+                .collect::<Vec<_>>(),
+            [
+                (None, Some("private.rs"), None, None),
+                (
+                    Some("api::routes::sync::push::{{closure}}"),
+                    Some("api/src/routes/sync/push.rs"),
+                    None,
+                    None
+                ),
+                (
+                    Some("<tokio::runtime::task::Task<T> as core::future::future::Future>::poll"),
+                    Some("tokio-1.47.1/src/runtime/task/mod.rs"),
+                    None,
+                    None
+                ),
+            ]
+        );
     }
 
     #[test]
