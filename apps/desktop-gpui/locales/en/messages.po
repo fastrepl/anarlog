@@ -245,13 +245,13 @@ msgstr "A Slack message with the meeting title and recap."
 msgid "A to Z"
 msgstr "A to Z"
 
-#: src/product/pages.rs
-msgid "About"
-msgstr "About"
-
 #: src/sidebar/timeline/utils/index.ts
 msgid "a week ago"
 msgstr "a week ago"
+
+#: src/product/pages.rs
+msgid "About"
+msgstr "About"
 
 #: src/settings/team/index.tsx
 msgid "Accept"
