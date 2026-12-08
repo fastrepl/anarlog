@@ -240,6 +240,9 @@ pub async fn transcribe(
         _ = cancellation.cancelled() => return Err(ServiceError::Cancelled),
         result = run_batch(Arc::new(Batch(cancellation.clone())), params) => {
             result.map_err(|error| {
+                if cancellation.is_cancelled() {
+                    return ServiceError::Cancelled;
+                }
                 let message = error.to_string();
                 crate::telemetry::capture_operational_error_with_code(
                     "dictation",
