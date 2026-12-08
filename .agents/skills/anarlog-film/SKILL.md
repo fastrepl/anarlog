@@ -31,7 +31,7 @@ Swiss-technical, Bloomberg-terminal, forensic dossier. Nothing from Char's films
   - **Red zone (third-party cloud):** obsidian `#121210`, hairline grid `#272623`, newsprint ink, crimson `#dc2626` for warnings, packets and tags. The egress counter in the top rail climbs.
   - **Local zone (Anarlog):** newsprint `#f2f1ef`, white `#ffffff` panels with 1px `#302d2a` borders, `--grey-900` ink, brand-yellow `oklch(0.9484 0.0672 90.6)` highlight sweeps, emerald `#15803d` for the verified local boundary. The rail reads `NET EGRESS 0 B`.
   - Switch zones with the polarity wipe (`CUT`): newsprint sweeps across behind a 2px emerald scan line, then every token flips at once. One cut per film, from problem to answer. Never fade between zones.
-- **Geometry.** `border-radius: 0` on everything: panels, tags, nodes, captions, buttons. 1px borders. Orthogonal wires only (no curves, no diagonals).
+- **Geometry.** `border-radius: 0` on everything: panels, tags, nodes, captions, buttons. 1px borders. Orthogonal wires only (no curves, no diagonals). The one exception is a product exhibit: real Anarlog UI keeps the app's own radii inside its square frame (see [references/scenes.md](references/scenes.md#product-exhibits-local-zone)).
 - **Type.**
   - Headlines: `system-ui` bold, 88px, `letter-spacing: -0.035em`, 1.04 leading, one per scene, in the left column (x=120 to `--demo-x` minus 80). Wrap each sentence in a `<span>` so lines break between sentences, never inside one.
   - Everything technical is `ui-monospace` (SF Mono): tags, node labels, paths, JSON, timestamps, rails. Mono labels are uppercase with 0.06-0.1em tracking.
@@ -63,7 +63,7 @@ Swiss-technical, Bloomberg-terminal, forensic dossier. Nothing from Char's films
 
 ## References
 
-- [references/scenes.md](references/scenes.md): recipes for the egress map, local SQLite inspector, zero-bot capture timeline, `managed_settings.json` policy lock, BYOK/EU router, and polarity split-screen.
+- [references/scenes.md](references/scenes.md): recipes for the egress map, local SQLite inspector, zero-bot capture timeline, `managed_settings.json` policy lock, BYOK/EU router, polarity split-screen, and product exhibits of the real desktop UI: the note page, chat composer, dictation bar, Dock and menu bar, and app icons.
 - [references/narration.md](references/narration.md): script rules, John's ElevenLabs voice and its v4 editor gotcha, mapping the take, building `TIME_MAP`.
 - [references/music.md](references/music.md): the Anarlog theme, the Suno prompt, cutting and laying the parts.
 - [references/verify.md](references/verify.md): commands, review checklist, sync check, delivery.

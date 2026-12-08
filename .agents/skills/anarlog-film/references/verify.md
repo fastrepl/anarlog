@@ -40,11 +40,11 @@ Render at least: the wordmark mid-wipe (~0.6s), the opening line mid-type and co
 
 Read every tile of the sheet, then crop to the demo for anything small.
 
-- **Brand.** Square corners everywhere; 1px borders; obsidian/crimson before the cut, newsprint/white/emerald/yellow after; no gradients, shadows, blur, serif type or rounded shapes. Nothing resembles Char's films.
+- **Brand.** Square corners everywhere except inside product exhibits; 1px borders; obsidian/crimson before the cut, newsprint/white/emerald/yellow after; no gradients, shadows, blur, serif type or rounded shapes outside an exhibit, and no shadows or blur inside one. Nothing resembles Char's films.
 - **Wordmark.** Proportions intact (1205x334), crisp in the rail at 30px tall, one continuous motion from centre to dock to end card, never overlapping rail text.
 - **Copy.** One tag + one headline per scene, the headline echoing the voice; lines break between sentences; no straight-quote or dash violations; nothing typed reflows.
 - **Layout.** Nothing clips, overflows its panel, overlaps unintentionally, or comes within 120px of the side edges; content stays between the rails. Waveforms, tables and code lines fit their panels at the widest state.
-- **Truth.** Every path, key, provider and license on screen matches the code and the claim sources in `script.md`. Red-zone scenes carry the `ILLUSTRATIVE` footnote and name no real company.
+- **Truth.** Every path, key, provider and license on screen matches the code and the claim sources in `script.md`. Red-zone scenes carry the `ILLUSTRATIVE` footnote and name no real company. Each product exhibit matches its GPUI view: copy, icons, sizes and states, with no element the app does not draw.
 - **Telemetry.** Scene counter and chapter match the scene; the egress counter climbs only in the red zone and reads `NET EGRESS 0 B` after the cut.
 - **9:16.** Headline at the top inside the safe area (below ~200px), demo between y≈560 and y≈1500, captions on one line at y≈1560 clear of the demo, mark at the bottom centre, nothing right of x≈960 that matters.
 
