@@ -29,15 +29,9 @@ import {
 
 type ErrorContextValue = null | boolean | number | string;
 const capturedErrors = new WeakSet<object>();
-// An operational capture carries the analytics identity generation it was
-// made under in its own hint.
+// Each capture carries the analytics identity generation it was made under in
+// its own hint. A report without one gets no user.
 const IDENTITY_GENERATION = "anarlogIdentityGeneration";
-// React Native's global handler builds its own hint, so the generation of each
-// error object it receives is noted here before that handler runs.
-const globalErrorGenerations = new WeakMap<object, number | undefined>();
-// The mechanisms that handler gives non-fatal and fatal errors. Unhandled
-// rejections are "onunhandledrejection" and get no user.
-const GLOBAL_HANDLER_MECHANISMS = new Set(["generic", "onerror"]);
 let globalHandlerWrapped = false;
 
 export function sanitizeErrorEvent(event: ErrorEvent): ErrorEvent {
@@ -46,54 +40,36 @@ export function sanitizeErrorEvent(event: ErrorEvent): ErrorEvent {
   ) as unknown as ErrorEvent;
 }
 
-function recordGlobalError(error: unknown) {
-  if (!error || typeof error !== "object") return;
-  // An object raised again can't be matched to one capture, so none of its
-  // events gets a user.
-  globalErrorGenerations.set(
-    error,
-    globalErrorGenerations.has(error)
-      ? undefined
-      : analyticsIdentityGeneration(),
-  );
-}
-
-function generationAtCapture(
-  event: ErrorEvent,
-  hint: { data?: unknown; originalException?: unknown },
-) {
-  const data = hint.data;
-  if (data && typeof data === "object" && IDENTITY_GENERATION in data) {
-    return (data as Record<string, unknown>)[IDENTITY_GENERATION];
-  }
-  // Every captureException hint has a syntheticException, so an object noted
-  // by the wrapper only identifies the global handler's own captureEvent.
-  if ("syntheticException" in hint) return undefined;
-  const mechanism = event.exception?.values?.[0]?.mechanism?.type;
-  const error = hint.originalException;
-  return mechanism &&
-    GLOBAL_HANDLER_MECHANISMS.has(mechanism) &&
-    error &&
-    typeof error === "object"
-    ? globalErrorGenerations.get(error)
-    : undefined;
-}
-
 async function withErrorReportingUser(event: ErrorEvent, generation: unknown) {
   const id = await analyticsDistinctId(generation);
   if (id) event.user = { id };
   return event;
 }
 
-// React Native's global handler waits before it captures, so the identity is
-// noted when the error is raised, ahead of that handler.
+// React Native's global handler builds its own hint and awaits before it
+// captures. Its synchronous eventFromException call for the raised error gets
+// the generation in that hint; a handler that builds the event later sends it
+// without one.
 function recordGlobalErrors() {
   if (globalHandlerWrapped || typeof ErrorUtils === "undefined") return;
   globalHandlerWrapped = true;
   const handler = ErrorUtils.getGlobalHandler();
   ErrorUtils.setGlobalHandler((error, isFatal) => {
-    recordGlobalError(error);
-    handler(error, isFatal);
+    const client = Sentry.getClient();
+    if (!client) return handler(error, isFatal);
+    const eventFromException = client.eventFromException;
+    const generation = analyticsIdentityGeneration();
+    client.eventFromException = (exception, hint) => {
+      if (exception === error && hint) {
+        hint.data = { ...hint.data, [IDENTITY_GENERATION]: generation };
+      }
+      return eventFromException.call(client, exception, hint);
+    };
+    try {
+      handler(error, isFatal);
+    } finally {
+      client.eventFromException = eventFromException;
+    }
   });
 }
 
@@ -116,13 +92,15 @@ function startErrorReporting() {
     dist: appDist(),
     sendDefaultPii: false,
     attachStacktrace: true,
-    beforeSend: (event, hint) => {
-      if (!getPrivacyPreferences().errorReports || isUserErrorEvent(event)) {
-        return null;
-      }
-      const generation = generationAtCapture(event, hint);
-      return withErrorReportingUser(sanitizeErrorEvent(event), generation);
-    },
+    beforeSend: (event, hint) =>
+      !getPrivacyPreferences().errorReports || isUserErrorEvent(event)
+        ? null
+        : withErrorReportingUser(
+            sanitizeErrorEvent(event),
+            (hint.data as Record<string, unknown> | undefined)?.[
+              IDENTITY_GENERATION
+            ],
+          ),
     beforeBreadcrumb: (breadcrumb) =>
       sanitizeBreadcrumb(breadcrumb as Breadcrumb),
     // The native SDKs send their own reports without beforeSend, so those

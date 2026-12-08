@@ -519,4 +519,53 @@ test("an error object raised again, or captured another way first, never takes a
     directEvents.map((event) => event.user),
     directEvents.map(() => undefined),
   );
+
+  const manual = new Error("Synthetic manually captured failure");
+  const built = await Sentry.getClient().eventFromException(manual, {});
+  release = hold();
+  Sentry.captureEvent(built, { originalException: manual });
+  await new Promise(setImmediate);
+  app.identifyAnalytics(accountB);
+  raise(manual);
+  release();
+  const manualEvents = await transportedEvents();
+  assert.ok(manualEvents.length > 0);
+  assert.deepEqual(
+    manualEvents.map((event) => event.user),
+    manualEvents.map(() => undefined),
+  );
+  assert.doesNotMatch(
+    fixture.envelopes.join("\n"),
+    new RegExp(`${accountA}|${accountB}`),
+  );
+});
+
+test("a global error gets no user when the SDK builds its event after the handler returns", async () => {
+  const accountA = randomUUID();
+  fixture.storage.set(PRIVACY_KEY, SHARING_ON);
+  const previous = ErrorUtils.getGlobalHandler();
+  // A handler that, unlike React Native 8.20.0, waits before it builds the
+  // event.
+  ErrorUtils.setGlobalHandler((error) =>
+    setImmediate(async () => {
+      const client = Sentry.getClient();
+      const hint = { originalException: error };
+      client.captureEvent(await client.eventFromException(error, hint), hint);
+    }),
+  );
+  await launch("deferred-global-errors");
+  app.identifyAnalytics(accountA);
+  app.captureAnalytics("deferred_global_errors_signed_in");
+  assert.equal(
+    (await sentEvent("deferred_global_errors_signed_in")).distinct_id,
+    accountA,
+  );
+
+  fixture.envelopes.length = 0;
+  ErrorUtils.getGlobalHandler()(new Error("Synthetic deferred failure"), false);
+  await new Promise(setImmediate);
+  const event = await transported();
+  assert.ok(event);
+  assert.equal(event.user, undefined);
+  ErrorUtils.setGlobalHandler(previous);
 });
