@@ -300,12 +300,30 @@ pub fn set_properties(set: Map<String, Value>, set_once: Map<String, Value>) {
     analytics::set_properties(set, set_once);
 }
 
-pub fn identify(user_id: &str, plan: &str, trial_end: Option<i64>, created_at: Option<&str>) {
-    analytics::identify(user_id, plan, trial_end, created_at);
+/// Attributes analytics to the locally signed-in account as soon as it is known, before the
+/// account and its plan load. Only whether the email is on a team domain is kept.
+pub fn set_account(user_id: Option<&str>, email: Option<&str>) {
+    analytics::set_account(user_id, email);
+}
+
+pub fn identify(
+    user_id: &str,
+    email: Option<&str>,
+    plan: &str,
+    trial_end: Option<i64>,
+    created_at: Option<&str>,
+) {
+    analytics::identify(user_id, email, plan, trial_end, created_at);
 }
 
 pub fn sync_settings_properties(snapshot: &Snapshot) {
     analytics::sync_settings_properties(snapshot);
+}
+
+/// Startup has restored the saved sign-in, or found none. Settings are sent from then on, so
+/// they reach the person the restored session belongs to.
+pub fn restore_identity_finished() {
+    analytics::restore_identity_finished();
 }
 
 pub fn track_first_open_if_needed(shipping_store: Option<&Arc<StoreJson>>) {
