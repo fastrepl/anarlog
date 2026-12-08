@@ -1,12 +1,16 @@
 begin;
-select plan(9);
+select plan(11);
+
+update private.trial_reminder_cutover
+set short_trials_from = '2026-11-30 00:00:00+00';
 
 insert into stripe.customers (id, email, name, invoice_settings, default_source)
 values
   ('cus_timing_seven', 'seven@example.com', null, '{}'::jsonb, null),
   ('cus_timing_five', 'five@example.com', null, '{}'::jsonb, null),
   ('cus_timing_short', 'short@example.com', null, '{}'::jsonb, null),
-  ('cus_timing_thirty', 'thirty@example.com', null, '{}'::jsonb, null);
+  ('cus_timing_thirty', 'thirty@example.com', null, '{}'::jsonb, null),
+  ('cus_timing_legacy', 'legacy@example.com', null, '{}'::jsonb, null);
 
 insert into stripe.subscriptions (
   id,
@@ -20,18 +24,46 @@ select
   'sub_timing_' || length_name,
   'cus_timing_' || length_name,
   'trialing',
-  to_jsonb(extract(epoch from '2026-12-01 00:00:00+00'::timestamptz)::bigint),
-  to_jsonb(
-    extract(epoch from '2026-12-01 00:00:00+00'::timestamptz + trial_length)::bigint
-  ),
+  to_jsonb(extract(epoch from started_at)::bigint),
+  to_jsonb(extract(epoch from started_at + trial_length)::bigint),
   null
 from (
   values
-    ('seven', interval '7 days'),
-    ('five', interval '5 days'),
-    ('short', interval '5 days' - interval '1 second'),
-    ('thirty', interval '30 days')
-) as trial (length_name, trial_length);
+    ('seven', '2026-12-01 00:00:00+00'::timestamptz, interval '7 days'),
+    ('five', '2026-12-01 00:00:00+00'::timestamptz, interval '5 days'),
+    (
+      'short',
+      '2026-12-01 00:00:00+00'::timestamptz,
+      interval '5 days' - interval '1 second'
+    ),
+    ('thirty', '2026-12-01 00:00:00+00'::timestamptz, interval '30 days'),
+    ('legacy', '2026-11-29 00:00:00+00'::timestamptz, interval '7 days')
+) as trial (length_name, started_at, trial_length);
+
+select results_eq(
+  $$
+  select subscription_id
+  from public.list_due_trial_reminders(
+    '2026-11-29 00:00:00+00'::timestamptz,
+    82800
+  )
+  where subscription_id like 'sub_timing_%'
+  $$,
+  array['sub_timing_legacy'::text],
+  'A trial that started before the cutover keeps the old anchor'
+);
+
+select is_empty(
+  $$
+  select subscription_id
+  from public.list_due_trial_reminders(
+    '2026-11-30 00:00:00+00'::timestamptz,
+    82800
+  )
+  where subscription_id like 'sub_timing_%'
+  $$,
+  'A trial that started before the cutover gets no second reminder on day 1'
+);
 
 select is_empty(
   $$

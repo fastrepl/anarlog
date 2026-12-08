@@ -3,6 +3,18 @@
 -- after the trial starts, and skip it when that leaves less than a day before
 -- Stripe's own 3-day reminder (customer.subscription.trial_will_end). Trials of
 -- 8 days or more keep the 7-days-before-end timing.
+--
+-- Trials that started before this migration already got their reminder under
+-- the old timing, and Loops forgets an idempotency key after 24 hours, so they
+-- keep the old anchor instead of getting a second reminder on day 1.
+CREATE TABLE private.trial_reminder_cutover (
+  id boolean PRIMARY KEY DEFAULT true CHECK (id),
+  short_trials_from timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+INSERT INTO private.trial_reminder_cutover DEFAULT VALUES;
+ALTER TABLE private.trial_reminder_cutover ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON private.trial_reminder_cutover FROM PUBLIC, anon, authenticated;
+
 CREATE OR REPLACE FUNCTION public.list_due_trial_reminders(
   p_now timestamptz DEFAULT clock_timestamp(),
   p_window_seconds integer DEFAULT 82800
@@ -48,10 +60,17 @@ BEGIN
       END AS starting_at_epoch
   ) AS trial
   CROSS JOIN LATERAL (
-    SELECT GREATEST(
-      to_timestamp(trial.ending_at_epoch) - interval '7 days',
-      to_timestamp(trial.starting_at_epoch) + interval '24 hours'
-    ) AS remind_at
+    SELECT CASE
+      WHEN to_timestamp(trial.starting_at_epoch) < (
+        SELECT cutover.short_trials_from
+        FROM private.trial_reminder_cutover AS cutover
+      )
+      THEN to_timestamp(trial.ending_at_epoch) - interval '7 days'
+      ELSE GREATEST(
+        to_timestamp(trial.ending_at_epoch) - interval '7 days',
+        to_timestamp(trial.starting_at_epoch) + interval '24 hours'
+      )
+    END AS remind_at
   ) AS reminder
   WHERE subscription.status = 'trialing'
     AND COALESCE(subscription.metadata->>'referral_extension','false') <> 'true'
