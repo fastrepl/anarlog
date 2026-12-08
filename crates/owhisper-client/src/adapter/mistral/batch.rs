@@ -25,9 +25,9 @@ impl BatchSttAdapter for MistralAdapter {
     fn is_supported_languages(
         &self,
         languages: &[anlg_language::Language],
-        _model: Option<&str>,
+        model: Option<&str>,
     ) -> bool {
-        MistralAdapter::is_supported_languages_batch(languages)
+        MistralAdapter::is_supported_languages_batch(languages, model)
     }
 
     fn transcribe_file<'a, P: AsRef<Path> + Send + 'a>(
@@ -142,11 +142,14 @@ fn strip_punctuation(s: &str) -> String {
         .to_string()
 }
 
-fn resolve_batch_model(model: Option<&str>) -> &str {
+pub(super) fn resolve_batch_model(model: Option<&str>) -> &str {
     let default = Provider::Mistral.default_batch_model();
     match model {
         Some(m) if is_meta_model(m) => default,
-        Some("voxtral-mini-transcribe-realtime-2602") => default,
+        Some(super::VOXTRAL_2_REALTIME_MODEL) => super::VOXTRAL_2_BATCH_MODEL,
+        Some(super::VOXTRAL_3_REALTIME_MODEL | "voxtral-mini-transcribe-realtime-latest") => {
+            super::VOXTRAL_3_BATCH_MODEL
+        }
         Some(m) => m,
         None => default,
     }
@@ -294,10 +297,25 @@ mod tests {
 
     #[test]
     fn batch_realtime_model_alias_uses_batch_model() {
-        assert_eq!(
-            resolve_batch_model(Some("voxtral-mini-transcribe-realtime-2602")),
-            "voxtral-mini-2602"
-        );
+        for (model, expected) in [
+            (
+                Some("voxtral-mini-transcribe-realtime-2602"),
+                "voxtral-mini-2602",
+            ),
+            (
+                Some("voxtral-mini-transcribe-realtime-3-0"),
+                "voxtral-mini-transcribe-3-0",
+            ),
+            (
+                Some("voxtral-small-transcribe-3-0"),
+                "voxtral-small-transcribe-3-0",
+            ),
+            (Some("voxtral-mini-2602"), "voxtral-mini-2602"),
+            (Some("cloud"), "voxtral-mini-transcribe-3-0"),
+            (None, "voxtral-mini-transcribe-3-0"),
+        ] {
+            assert_eq!(resolve_batch_model(model), expected, "{model:?}");
+        }
     }
 
     #[test]

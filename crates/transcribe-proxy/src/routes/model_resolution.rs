@@ -72,7 +72,10 @@ fn provider_supports_model(
         ),
         Provider::Cohere => matches!(
             model,
-            "cohere-transcribe-03-2026" | "cohere-transcribe-arabic-07-2026"
+            "cohere-transcribe-2.0"
+                | "cohere-transcribe-2.0-nano"
+                | "cohere-transcribe-03-2026"
+                | "cohere-transcribe-arabic-07-2026"
         ),
         _ => model == provider.default_live_model() || model == provider.default_batch_model(),
     }

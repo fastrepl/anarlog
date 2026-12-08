@@ -9,6 +9,30 @@ const SUPPORTED_LANGUAGES: &[&str] = &[
     "en", "zh", "hi", "es", "ar", "fr", "pt", "ru", "de", "ja", "ko", "it", "nl",
 ];
 
+pub(crate) const VOXTRAL_3_BATCH_MODEL: &str = "voxtral-mini-transcribe-3-0";
+pub(crate) const VOXTRAL_3_REALTIME_MODEL: &str = "voxtral-mini-transcribe-realtime-3-0";
+const VOXTRAL_2_BATCH_MODEL: &str = "voxtral-mini-2602";
+const VOXTRAL_2_REALTIME_MODEL: &str = "voxtral-mini-transcribe-realtime-2602";
+
+// https://docs.mistral.ai/studio/audio/specs-and-limits/languages lists these 53 for Voxtral 3
+// file transcription. The realtime model's 45 aren't listed, so it keeps the Voxtral 2 list.
+const VOXTRAL_3_BATCH_LANGUAGES: &[&str] = &[
+    "ar", "bn", "bg", "my", "ca", "zh", "cs", "da", "nl", "en", "et", "tl", "fi", "fr", "de", "el",
+    "gu", "hi", "hu", "is", "id", "it", "ja", "kn", "km", "ko", "lv", "lt", "lb", "mk", "ms", "ml",
+    "mt", "mr", "no", "or", "fa", "pl", "pt", "pa", "ro", "ru", "sr", "sk", "sl", "es", "sv", "ta",
+    "te", "th", "tr", "uk", "vi",
+];
+
+fn is_voxtral_3_batch_model(model: &str) -> bool {
+    matches!(
+        model,
+        "voxtral-mini-transcribe-3-0"
+            | "voxtral-small-transcribe-3-0"
+            | "voxtral-mini-transcribe-latest"
+            | "voxtral-small-transcribe-latest"
+    )
+}
+
 #[derive(Clone)]
 pub struct MistralAdapter {
     word_counter: std::sync::Arc<std::sync::atomic::AtomicU64>,
@@ -23,20 +47,22 @@ impl Default for MistralAdapter {
 }
 
 impl MistralAdapter {
-    fn is_language_supported(lang: &anlg_language::Language) -> bool {
-        // Voxtral documents ISO-639-1 codes only. OS locales like de-DE must
-        // still match; matches_any_code does not fall back across alpha regions.
-        SUPPORTED_LANGUAGES.contains(&lang.iso639().code())
-    }
-
-    fn language_support_impl(languages: &[anlg_language::Language]) -> LanguageSupport {
+    fn language_support_impl(
+        languages: &[anlg_language::Language],
+        supported: &[&str],
+    ) -> LanguageSupport {
         if languages.is_empty() {
             return LanguageSupport::Supported {
                 quality: LanguageQuality::NoData,
             };
         }
 
-        if languages.iter().all(Self::is_language_supported) {
+        // Voxtral documents ISO-639-1 codes only. OS locales like de-DE must
+        // still match; matches_any_code does not fall back across alpha regions.
+        if languages
+            .iter()
+            .all(|lang| supported.contains(&lang.iso639().code()))
+        {
             LanguageSupport::Supported {
                 quality: LanguageQuality::NoData,
             }
@@ -46,19 +72,30 @@ impl MistralAdapter {
     }
 
     pub fn language_support_live(languages: &[anlg_language::Language]) -> LanguageSupport {
-        Self::language_support_impl(languages)
+        Self::language_support_impl(languages, SUPPORTED_LANGUAGES)
     }
 
-    pub fn language_support_batch(languages: &[anlg_language::Language]) -> LanguageSupport {
-        Self::language_support_impl(languages)
+    pub fn language_support_batch(
+        languages: &[anlg_language::Language],
+        model: Option<&str>,
+    ) -> LanguageSupport {
+        let supported = if is_voxtral_3_batch_model(batch::resolve_batch_model(model)) {
+            VOXTRAL_3_BATCH_LANGUAGES
+        } else {
+            SUPPORTED_LANGUAGES
+        };
+        Self::language_support_impl(languages, supported)
     }
 
     pub fn is_supported_languages_live(languages: &[anlg_language::Language]) -> bool {
         Self::language_support_live(languages).is_supported()
     }
 
-    pub fn is_supported_languages_batch(languages: &[anlg_language::Language]) -> bool {
-        Self::language_support_batch(languages).is_supported()
+    pub fn is_supported_languages_batch(
+        languages: &[anlg_language::Language],
+        model: Option<&str>,
+    ) -> bool {
+        Self::language_support_batch(languages, model).is_supported()
     }
 
     pub(crate) fn build_ws_url_from_base(api_base: &str) -> (url::Url, Vec<(String, String)>) {
@@ -118,8 +155,23 @@ mod tests {
         let ja_jp: anlg_language::Language = "ja-JP".parse().unwrap();
         let pl: anlg_language::Language = "pl".parse().unwrap();
 
-        assert!(MistralAdapter::is_supported_languages_batch(&[de_de]));
+        assert!(MistralAdapter::is_supported_languages_batch(
+            &[de_de],
+            Some(VOXTRAL_2_BATCH_MODEL)
+        ));
         assert!(MistralAdapter::is_supported_languages_live(&[en_us, ja_jp]));
-        assert!(!MistralAdapter::is_supported_languages_batch(&[pl]));
+        assert!(!MistralAdapter::is_supported_languages_batch(
+            std::slice::from_ref(&pl),
+            Some(VOXTRAL_2_BATCH_MODEL)
+        ));
+        assert!(!MistralAdapter::is_supported_languages_live(
+            std::slice::from_ref(&pl)
+        ));
+        for model in [VOXTRAL_3_BATCH_MODEL, "voxtral-small-transcribe-3-0"] {
+            assert!(MistralAdapter::is_supported_languages_batch(
+                std::slice::from_ref(&pl),
+                Some(model)
+            ));
+        }
     }
 }
