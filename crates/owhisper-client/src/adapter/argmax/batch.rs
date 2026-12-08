@@ -279,19 +279,17 @@ impl ArgmaxAdapter {
 }
 
 fn connect_error(error: anlg_ws_client::Error) -> Error {
-    let (status, retryable) = match &error {
-        anlg_ws_client::Error::ConnectFailed {
-            status_code,
-            retryable,
-            ..
-        } => (*status_code, *retryable),
-        anlg_ws_client::Error::InvalidRequest { .. } => (None, false),
-        _ => (None, true),
+    let retryable = match &error {
+        anlg_ws_client::Error::ConnectFailed { retryable, .. } => *retryable,
+        anlg_ws_client::Error::InvalidRequest { .. } => false,
+        _ => true,
     };
     Error::ProviderFailure {
         message: format!("{error:?}"),
         retryable,
-        status: status.and_then(|status| reqwest::StatusCode::from_u16(status).ok()),
+        status: error
+            .status_code()
+            .and_then(|status| reqwest::StatusCode::from_u16(status).ok()),
     }
 }
 
@@ -504,29 +502,32 @@ mod tests {
 
     #[tokio::test]
     async fn a_rejected_stream_handshake_keeps_its_http_status() {
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .respond_with(ResponseTemplate::new(401))
-            .mount(&server)
-            .await;
+        // 401 fails at once; 429 is retried until the attempts run out.
+        for expected in [401, 429] {
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .respond_with(ResponseTemplate::new(expected))
+                .mount(&server)
+                .await;
 
-        let error = match ArgmaxAdapter::transcribe_file_streaming(
-            &server.uri(),
-            "test-key",
-            &ListenParams::default(),
-            anlg_data::english_1::AUDIO_PATH,
-            None,
-        )
-        .await
-        {
-            Ok(_) => panic!("a rejected handshake must fail"),
-            Err(error) => error,
-        };
+            let error = match ArgmaxAdapter::transcribe_file_streaming(
+                &server.uri(),
+                "test-key",
+                &ListenParams::default(),
+                anlg_data::english_1::AUDIO_PATH,
+                None,
+            )
+            .await
+            {
+                Ok(_) => panic!("a rejected handshake must fail"),
+                Err(error) => error,
+            };
 
-        assert!(
-            matches!(&error, Error::ProviderFailure { status: Some(status), .. } if status.as_u16() == 401),
-            "{error:?}"
-        );
+            assert!(
+                matches!(&error, Error::ProviderFailure { status: Some(status), .. } if status.as_u16() == expected),
+                "{error:?}"
+            );
+        }
     }
 
     #[tokio::test]

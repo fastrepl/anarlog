@@ -827,6 +827,7 @@ mod tests {
         let error = anlg_ws_client::Error::ConnectRetriesExhausted {
             attempts: 3,
             last_error: "HTTP 503 Service Unavailable".to_string(),
+            status_code: Some(503),
             retry_after_secs: None,
         };
         assert!(matches!(
