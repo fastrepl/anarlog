@@ -172,12 +172,18 @@ async fn claim_cloudsync_workspace_in_transaction(
         return Ok(());
     }
 
+    let device_home_workspace_id: Option<String> =
+        sqlx::query_scalar("SELECT json_extract(value_json, '$') FROM app_settings WHERE id = ?")
+            .bind(crate::DEVICE_HOME_SETTING_ID)
+            .fetch_optional(&mut **transaction)
+            .await?;
     for table_name in crate::E2EE_DOMAIN_TABLES {
         reject_foreign_workspace_rows_in_batches(
             transaction,
             table_name,
             &binding.workspace_id,
             account_user_id,
+            device_home_workspace_id.as_deref(),
             is_cancelled,
         )
         .await?;
@@ -193,6 +199,11 @@ async fn claim_cloudsync_workspace_in_transaction(
         )
         .await?;
     }
+    sqlx::query("UPDATE note_home_rules SET home_workspace_id = ? WHERE home_workspace_id = ?")
+        .bind(account_user_id)
+        .bind(&binding.workspace_id)
+        .execute(&mut **transaction)
+        .await?;
 
     rekey_local_user_identity(
         transaction,
@@ -368,6 +379,7 @@ async fn reject_foreign_workspace_rows_in_batches(
     table_name: &str,
     local_workspace_id: &str,
     account_user_id: &str,
+    device_home_workspace_id: Option<&str>,
     is_cancelled: &mut impl FnMut() -> bool,
 ) -> Result<(), CloudsyncWorkspaceError> {
     let mut after_id = None;
@@ -381,6 +393,7 @@ async fn reject_foreign_workspace_rows_in_batches(
             !workspace_id.is_empty()
                 && workspace_id != local_workspace_id
                 && workspace_id != account_user_id
+                && Some(workspace_id.as_str()) != device_home_workspace_id
         }) {
             return Err(CloudsyncWorkspaceError::ForeignWorkspace {
                 table: table_name.to_string(),
