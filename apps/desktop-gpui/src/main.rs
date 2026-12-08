@@ -16,6 +16,7 @@ use gpui::AppContext;
 use tracing_subscriber::prelude::*;
 
 fn main() -> anyhow::Result<()> {
+    desktop_gpui::startup_timing::mark("main");
     let (mode, urls) = match launch::parse(
         std::env::args_os().skip(1),
         launch::COMPILED_CHANNEL,
@@ -173,6 +174,7 @@ fn main() -> anyhow::Result<()> {
                 root
             },
         );
+        desktop_gpui::startup_timing::mark("window_opened");
         match result {
             Ok(main) => {
                 let mut dock = desktop_gpui::platform::dock::DockIndicator::default();

@@ -189,6 +189,9 @@ impl WorkspaceView {
 }
 impl Render for WorkspaceView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.page.is_some() {
+            crate::startup_timing::mark_after_frame(window, "ready_frame");
+        }
         let colors = theme(window);
         let route = self
             .navigation
