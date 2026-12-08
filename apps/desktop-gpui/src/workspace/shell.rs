@@ -436,6 +436,7 @@ impl WorkspaceView {
             let result = ready.receive().await;
             let _ = this.update(cx, |this, cx| match result {
                 Ok(()) => {
+                    crate::startup_timing::mark("runtime_ready");
                     this.ready = true;
                     this.picker.update(cx, |picker, cx| picker.load(cx));
                     this.reload(cx);
@@ -1366,6 +1367,7 @@ impl WorkspaceView {
                         }) {
                             return;
                         }
+                        crate::startup_timing::mark("library_loaded");
                         let page = Arc::new(page);
                         this.page = Some(page.clone());
                         this.library

@@ -2471,6 +2471,7 @@ pub(crate) fn is_quit_shortcut(keystroke: &gpui::Keystroke) -> bool {
 
 impl Render for ApplicationView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::startup_timing::mark_after_frame(window, "first_frame");
         let colors = theme(window);
         let _ = &self.subscriptions;
         self.sync_notice(window, cx);
