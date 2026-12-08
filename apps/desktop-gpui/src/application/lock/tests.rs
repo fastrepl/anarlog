@@ -1413,7 +1413,7 @@ fn a_library_closed_before_the_lock_reads_it_keeps_the_gate_closed(cx: &mut Test
 
 /// Turning the lock on waited for the settings watch to read the write back, so a failed read
 /// left the app open, and a read from before the write could turn it off again. A failed write
-/// or a later turn-off hands the decision back to the stored setting.
+/// restores the setting as last read, and a later turn-off lets the next read apply.
 #[gpui::test]
 fn turning_the_lock_on_holds_until_the_setting_is_read_back(cx: &mut TestAppContext) {
     cx.update(|cx| {
@@ -1434,11 +1434,17 @@ fn turning_the_lock_on_holds_until_the_setting_is_read_back(cx: &mut TestAppCont
         set_enabled(Some(false), cx);
         assert!(!app_locked(cx), "once read back, turning it off applies");
         turn_on(cx);
+        turn_on_failed(cx);
+        assert!(
+            !app_locked(cx),
+            "a failed write restores the setting as last read"
+        );
+        turn_on(cx);
         cancel_turn_on(cx);
         set_enabled(Some(false), cx);
         assert!(
             !app_locked(cx),
-            "after a failed write the stored setting applies"
+            "after a later turn-off the next read applies"
         );
     });
 }
