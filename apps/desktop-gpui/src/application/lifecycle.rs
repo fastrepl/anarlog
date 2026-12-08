@@ -406,6 +406,12 @@ impl ApplicationView {
         })
     }
 
+    /// The capture phase the Dock's recording badge follows.
+    pub fn dock_phase(&self) -> Phase {
+        self.capture_phase()
+            .map_or(Phase::Idle, |(phase, ..)| phase)
+    }
+
     pub fn tray_model(&self) -> TrayModel {
         let (phase, session, degraded) = self.capture_phase().unwrap_or((Phase::Idle, None, false));
         let recording = matches!(phase, Phase::Loading | Phase::Listening);
