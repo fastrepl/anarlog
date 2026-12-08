@@ -26,6 +26,23 @@ pub struct AuthCallback {
     pub refresh_token: String,
     pub code: Option<String>,
     pub state: Option<String>,
+    /// The website's download-page attribution token, sent once on `user_signed_in` and never
+    /// stored. Anything other than the 22 base64url characters the site generates is dropped.
+    #[serde(default, deserialize_with = "download_token")]
+    pub download_token: Option<String>,
+}
+
+fn download_token<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<String>, D::Error> {
+    Ok(
+        Option::<String>::deserialize(deserializer)?.filter(|token| {
+            token.len() == 22
+                && token
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        }),
+    )
 }
 
 #[derive(Clone, Deserialize)]
@@ -223,6 +240,41 @@ mod tests {
         }
         assert!(DeepLink::parse(&format!("anarlog://share/open?{}", "x=1&".repeat(200))).is_err());
         assert!(DeepLink::parse("anarlog://integration/callback?status=success").is_err());
+    }
+
+    #[test]
+    fn auth_callback_keeps_only_a_well_formed_download_token() {
+        let token = "Qx7-vR2_kL9mN4pZ8sT1wA";
+        let download_token = |query: &str| match DeepLink::parse(&format!(
+            "anarlog://auth/callback?code=c&state=s{query}"
+        ))
+        .unwrap()
+        {
+            DeepLink::Auth(callback) => callback.download_token,
+            _ => unreachable!(),
+        };
+        let parsed = DeepLink::parse(&format!(
+            "anarlog://auth/callback?code=c&state=s&download_token={token}"
+        ))
+        .unwrap();
+        assert!(!format!("{parsed:?}").contains(token));
+        assert_eq!(
+            download_token(&format!("&download_token={token}")).as_deref(),
+            Some(token)
+        );
+        assert_eq!(download_token(""), None);
+        for malformed in [
+            "x7-vR2_kL9mN4pZ8sT1wA",
+            "Qx7-vR2_kL9mN4pZ8sT1wAA",
+            "Qx7.vR2_kL9mN4pZ8sT1wA",
+            "Qx7%2BvR2_kL9mN4pZ8sT1wA",
+            "",
+        ] {
+            assert_eq!(
+                download_token(&format!("&download_token={malformed}")),
+                None
+            );
+        }
     }
 
     #[test]
