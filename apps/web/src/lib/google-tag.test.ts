@@ -17,15 +17,16 @@ const require = createRequire(import.meta.url);
 const { JSDOM } = require("jsdom") as {
   JSDOM: new (
     html: string,
-    options: { url: string },
+    options: { url: string; referrer?: string },
   ) => { window: Window & typeof globalThis & { close: () => void } };
 };
 
-function installDom(t: test.TestContext, url: string) {
+function installDom(t: test.TestContext, url: string, referrer?: string) {
   const dom = new JSDOM(
     "<!doctype html><html><head></head><body></body></html>",
     {
       url,
+      referrer,
     },
   );
   t.after(() => dom.window.close());
@@ -79,7 +80,7 @@ test("marketing-only consent initializes gtag for Google Ads download conversion
       analytics_storage: "denied",
       ad_storage: "granted",
       ad_user_data: "granted",
-      ad_personalization: "granted",
+      ad_personalization: "denied",
     },
   ]);
   assert.equal(
@@ -170,7 +171,7 @@ test("analytics-only consent configures GA4 only and upgrading enables Ads witho
         analytics_storage: "granted",
         ad_storage: "granted",
         ad_user_data: "granted",
-        ad_personalization: "granted",
+        ad_personalization: "denied",
       },
     ],
   );
@@ -245,4 +246,42 @@ test("partial cross-tab consent withdrawal on a private route keeps Google conse
       ad_personalization: "denied",
     },
   ]);
+});
+
+test("consent mode never grants ad personalization, and Google Analytics gets only the referring site", (t) => {
+  const win = installDom(
+    t,
+    "https://anarlog.so/pricing/",
+    "https://www.google.com/search?q=private+words",
+  );
+
+  configureGoogleTag({ analyticsEnabled: true, marketingEnabled: true });
+  for (const analytics of [true, false]) {
+    for (const marketing of [true, false]) {
+      updateGoogleTagConsent({ analytics, marketing });
+    }
+  }
+
+  const entries = dataLayerEntries(win);
+  const consentStates = entries
+    .filter((entry) => entry[0] === "consent")
+    .map((entry) => entry[2] as Record<string, string>);
+  assert.equal(consentStates.length, 5);
+  for (const state of consentStates) {
+    assert.equal(state.ad_personalization, "denied");
+  }
+  assert.equal(consentStates[0].ad_user_data, "granted");
+
+  const analyticsHits = entries.filter(
+    (entry) =>
+      (entry[0] === "config" && entry[1] === GOOGLE_ANALYTICS_ID) ||
+      (entry[0] === "event" && entry[1] === "page_view"),
+  );
+  assert.equal(analyticsHits.length, 2);
+  for (const hit of analyticsHits) {
+    assert.equal(
+      (hit[2] as Record<string, string>).page_referrer,
+      "https://www.google.com",
+    );
+  }
 });
