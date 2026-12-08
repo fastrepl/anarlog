@@ -291,6 +291,12 @@ pub fn sync_settings_properties(snapshot: &Snapshot) {
     analytics::sync_settings_properties(snapshot);
 }
 
+/// Startup has restored the saved sign-in, or found none. Settings are sent from then on, so
+/// they reach the person the restored session belongs to.
+pub fn restore_identity_finished() {
+    analytics::restore_identity_finished();
+}
+
 pub fn track_first_open_if_needed(shipping_store: Option<&Arc<StoreJson>>) {
     analytics::track_first_open_if_needed(shipping_store);
 }

@@ -148,6 +148,8 @@ struct AnalyticsCore {
     last_identify: Mutex<Option<String>>,
     last_settings: Mutex<Option<(String, Map<String, Value>)>>,
     pending_settings: Mutex<Option<Map<String, Value>>>,
+    /// Set once startup has restored the saved sign-in or found none; settings wait for it.
+    identity_restored: AtomicBool,
     runtime: tokio::runtime::Handle,
     enabled: Arc<dyn Fn() -> bool + Send + Sync>,
 }
@@ -253,6 +255,7 @@ impl AnalyticsCore {
             last_identify: Mutex::new(None),
             last_settings: Mutex::new(None),
             pending_settings: Mutex::new(None),
+            identity_restored: AtomicBool::new(false),
             runtime,
             enabled,
         }
@@ -579,8 +582,15 @@ impl AnalyticsCore {
         self.send_settings_properties(map)
     }
 
+    /// Startup has restored the saved sign-in or found none. Settings wait for it, so they reach
+    /// the person the session belongs to rather than whoever this install id was last linked to.
+    fn restore_identity_finished(&self) -> bool {
+        self.identity_restored.store(true, Ordering::Release);
+        self.sync_settings_properties_if_pending()
+    }
+
     fn send_settings_properties(&self, map: Map<String, Value>) -> bool {
-        if !(self.enabled)() {
+        if !(self.enabled)() || !self.identity_restored.load(Ordering::Acquire) {
             return false;
         }
         let sent = (self.distinct_id(), map);
@@ -783,6 +793,12 @@ pub(super) fn sync_settings_properties_if_pending() {
     }
 }
 
+pub(super) fn restore_identity_finished() {
+    if let Some(holder) = ANALYTICS.get() {
+        let _ = holder.core.restore_identity_finished();
+    }
+}
+
 pub(super) fn track_first_open_if_needed(shipping_store: Option<&Arc<StoreJson>>) {
     if let Some(holder) = ANALYTICS.get() {
         let _ = holder.core.track_first_open_if_needed(shipping_store);
@@ -970,6 +986,7 @@ mod tests {
             Some(store.clone()),
             Box::new(|| true),
         );
+        core.restore_identity_finished();
 
         assert!(core.track_first_open_if_needed(Some(&store)));
         assert!(!core.track_first_open_if_needed(Some(&store)));
@@ -1192,6 +1209,7 @@ mod tests {
             Some(store),
             Box::new(|| true),
         );
+        core.restore_identity_finished();
         let device = core.distinct_id();
 
         assert!(core.sync_settings_properties(&Snapshot::new()));
@@ -1387,6 +1405,61 @@ mod tests {
             .unwrap();
         assert_eq!(note["$distinct_id"], "user-2");
         assert_eq!(note["properties"]["$groups"]["account"], "user-2");
+    }
+
+    #[test]
+    fn startup_settings_wait_for_the_restored_sign_in() {
+        let rt = runtime();
+        let server = rt.block_on(MockServer::start());
+        rt.block_on(async {
+            Mock::given(method("POST"))
+                .and(path("/i/v0/e/"))
+                .respond_with(ResponseTemplate::new(200))
+                .mount(&server)
+                .await;
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(StoreJson::at(dir.path().join("store.json")));
+        let launch = || {
+            AnalyticsCore::new(
+                AnalyticsClientBuilder::default().with_posthog_endpoint("phc_test", server.uri()),
+                rt.handle().clone(),
+                Some(store.clone()),
+                Box::new(|| true),
+            )
+        };
+
+        let as_a = launch();
+        as_a.restore_identity_finished();
+        assert!(as_a.identify("user-a", false, "pro", None, None));
+        assert!(as_a.flush(Duration::from_secs(5)));
+
+        let as_b = launch();
+        assert!(!as_b.sync_settings_properties(&Snapshot::new()));
+        as_b.set_account(Some("user-b"), false);
+        assert!(as_b.restore_identity_finished());
+        assert!(as_b.flush(Duration::from_secs(5)));
+
+        let sent: Vec<(String, String)> = rt
+            .block_on(server.received_requests())
+            .unwrap()
+            .iter()
+            .map(|request| {
+                let body: Value = serde_json::from_slice(&request.body).unwrap();
+                (
+                    body["event"].as_str().unwrap_or_default().to_owned(),
+                    body["$distinct_id"].as_str().unwrap_or_default().to_owned(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            sent,
+            [
+                ("$identify".to_owned(), "user-a".to_owned()),
+                ("$groupidentify".to_owned(), "user-a".to_owned()),
+                ("$set".to_owned(), "user-b".to_owned()),
+            ]
+        );
     }
 
     #[test]

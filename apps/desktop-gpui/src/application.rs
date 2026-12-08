@@ -504,9 +504,10 @@ impl ApplicationView {
             if let Some(mirror) = shipping_webview {
                 crate::shipping_webview::import(&mirror, &profile);
             }
-            // Native services restore the saved sign-in, which startup events are sent as.
+            // Startup events and settings wait for native services to restore the saved sign-in.
             let native =
                 NativeServices::new(startup_runtime.clone(), storage, effects.clone(), host).await;
+            crate::telemetry::restore_identity_finished();
             crate::telemetry::track("app_started", &[]);
             crate::telemetry::track("app_opened", &[]);
             crate::telemetry::track_first_open_if_needed(telemetry_store.as_ref());
