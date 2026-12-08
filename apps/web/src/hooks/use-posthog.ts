@@ -5,7 +5,10 @@ import {
   sanitizeAnalyticsEventName,
   sanitizeAnalyticsProperties,
 } from "@/lib/analytics-sanitization";
-import { isTelemetryPrivateLocation } from "@/lib/auth-route-privacy";
+import {
+  isAdminPathname,
+  isTelemetryPrivateLocation,
+} from "@/lib/auth-route-privacy";
 import { readCookieConsent } from "@/lib/cookie-consent";
 import { hasGlobalPrivacyControl } from "@/lib/global-privacy-control";
 import { reportDownloadConversion } from "@/lib/google-ads-conversion";
@@ -46,7 +49,7 @@ export function useAnalytics() {
           !import.meta.env.DEV &&
           readCookieConsent().marketing &&
           !hasGlobalPrivacyControl() &&
-          !window.location.pathname.startsWith("/admin") &&
+          !isAdminPathname(window.location.pathname) &&
           !isTelemetryPrivateLocation(
             window.location.pathname,
             window.location.search,
