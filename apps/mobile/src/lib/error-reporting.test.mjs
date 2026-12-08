@@ -6,13 +6,12 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
 const sourceRoot = new URL("../", import.meta.url);
-// The Sentry core client that @sentry/react-native runs on.
-const sentryCoreUrl = pathToFileURL(
-  createRequire(
-    createRequire(new URL("../../package.json", import.meta.url)).resolve(
-      "@sentry/react-native",
-    ),
-  ).resolve("@sentry/core"),
+// The installed @sentry/react-native, whose global error handlers and Sentry
+// core client the reports below go through.
+const sentryReactNative = pathToFileURL(
+  createRequire(new URL("../../package.json", import.meta.url)).resolve(
+    "@sentry/react-native",
+  ),
 ).href;
 const fixture = (globalThis.errorReportingFixture = {
   storage: new Map(),
@@ -21,7 +20,21 @@ const fixture = (globalThis.errorReportingFixture = {
   analytics: [],
   heldReads: new Map(),
   envelopes: [],
+  rejectionTracker: null,
 });
+let globalErrorHandler = () => {};
+globalThis.ErrorUtils = {
+  getGlobalHandler: () => globalErrorHandler,
+  setGlobalHandler: (handler) => {
+    globalErrorHandler = handler;
+  },
+};
+globalThis.HermesInternal = {
+  hasPromise: () => true,
+  enablePromiseRejectionTracker: (options) => {
+    fixture.rejectionTracker = options;
+  },
+};
 const mocks = {
   "@react-native-async-storage/async-storage": `const f = globalThis.errorReportingFixture;
     export default {
@@ -33,14 +46,18 @@ const mocks = {
       setItem: async (key, value) => { f.storage.set(key, value); },
       removeItem: async (key) => { f.storage.delete(key); },
     };`,
-  "@sentry/react-native": `import * as core from ${JSON.stringify(sentryCoreUrl)};
+  "@sentry/react-native": `import * as core from "@sentry/core";
+    import { reactNativeErrorHandlersIntegration } from ${JSON.stringify(new URL("integrations/reactnativeerrorhandlers.js", sentryReactNative).href)};
     const f = globalThis.errorReportingFixture;
     export const { getClient, withScope, captureException, captureEvent, addBreadcrumb, setUser } = core;
     export function init(options) {
       f.starts++;
       const client = new core.ServerRuntimeClient({
         ...options,
-        integrations: core.getIntegrationsToSetup(options),
+        integrations: core.getIntegrationsToSetup({
+          ...options,
+          defaultIntegrations: [reactNativeErrorHandlersIntegration()],
+        }),
         stackParser: core.createStackParser(core.nodeStackLineParser()),
         transport: (transportOptions) => core.createTransport(transportOptions, async ({ body }) => {
           f.envelopes.push(body);
@@ -58,6 +75,24 @@ const mocks = {
 };
 registerHooks({
   resolve(specifier, context, next) {
+    if (specifier === "@sentry/core")
+      return next(specifier, { ...context, parentURL: sentryReactNative });
+    if (
+      specifier.startsWith(".") &&
+      context.parentURL?.startsWith(new URL(".", sentryReactNative).href)
+    ) {
+      // Metro-style imports without extensions; the React Native library
+      // table needs Metro's require and none of it is used here.
+      if (specifier.endsWith("/rnlibraries"))
+        return {
+          url: "data:text/javascript,export const ReactNativeLibraries = {};",
+          shortCircuit: true,
+        };
+      return {
+        url: new URL(`${specifier}.js`, context.parentURL).href,
+        shortCircuit: true,
+      };
+    }
     if (mocks[specifier])
       return {
         url: `data:text/javascript,${encodeURIComponent(mocks[specifier])}`,
@@ -84,13 +119,14 @@ globalThis.fetch = async (_url, options) => {
   return new Response(null, { status: 200 });
 };
 const Sentry = await import("@sentry/react-native");
-const { parseEnvelope } = await import(sentryCoreUrl);
+const { parseEnvelope } = await import("@sentry/core");
 const PRIVACY_KEY = "anarlog:device-privacy";
 const IDENTITY_KEY = "anarlog:analytics:identity";
 const SHARING_ON = JSON.stringify({ analytics: true, errorReports: true });
 const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
+let app;
 async function launch(name) {
   globalThis.__DEV__ = false;
   await Sentry.close();
@@ -103,14 +139,24 @@ async function launch(name) {
     load("../settings/privacy-store.ts"),
   ]);
   await errorReporting.initializeErrorReporting();
-  return { ...analytics, ...privacy };
+  app = { ...analytics, ...errorReporting, ...privacy };
+  return app;
 }
 
-// Captures through the Sentry client and returns the event its transport sent.
+// Reports an operational error, or captures the given event, and returns the
+// event the Sentry transport sent.
 async function report(event) {
   fixture.envelopes.length = 0;
   if (event) Sentry.captureEvent(event);
-  else Sentry.captureException(new Error("Synthetic failure"));
+  else
+    app.captureOperationalError(new Error("Synthetic failure"), {
+      operation: "synthetic",
+    });
+  return transported();
+}
+
+async function transported() {
+  await new Promise(setImmediate);
   await Sentry.getClient()?.flush(2_000);
   const items = fixture.envelopes.flatMap((body) => parseEnvelope(body)[1]);
   return items.find(([header]) => header.type === "event")?.[1] ?? null;
@@ -347,4 +393,50 @@ test("an error captured under one account never goes out with the next account's
     fixture.envelopes.join("\n"),
     new RegExp(`${accountA}|${accountB}`),
   );
+});
+
+test("a global JS error carries only the id of the identity it was raised under", async () => {
+  const [accountA, accountB] = [randomUUID(), randomUUID()];
+  fixture.storage.set(PRIVACY_KEY, SHARING_ON);
+  await launch("global-errors");
+  app.identifyAnalytics(accountA);
+  app.captureAnalytics("global_errors_signed_in");
+  assert.equal(
+    (await sentEvent("global_errors_signed_in")).distinct_id,
+    accountA,
+  );
+  const client = Sentry.getClient();
+  const buildEvent = client.eventFromException.bind(client);
+  // React Native's handler builds the event before it captures it; hold that
+  // step so a change can land in between.
+  const raise = async (whileBuilding = () => {}) => {
+    fixture.envelopes.length = 0;
+    let built;
+    const building = new Promise((resolve) => (built = resolve));
+    client.eventFromException = (...args) =>
+      building.then(() => buildEvent(...args));
+    ErrorUtils.getGlobalHandler()(new Error("Synthetic global failure"), false);
+    await whileBuilding();
+    built();
+    return transported();
+  };
+
+  assert.deepEqual((await raise()).user, { id: accountA });
+
+  const switched = await raise(() => app.identifyAnalytics(accountB));
+  assert.equal(switched.user, undefined);
+  assert.doesNotMatch(
+    fixture.envelopes.join("\n"),
+    new RegExp(`${accountA}|${accountB}`),
+  );
+
+  await app.setPrivacyPreference("analytics", false);
+  const optedIn = await raise(() =>
+    app.setPrivacyPreference("analytics", true),
+  );
+  assert.equal(optedIn.user, undefined);
+
+  fixture.envelopes.length = 0;
+  fixture.rejectionTracker.onUnhandled(0, new Error("Synthetic rejection"));
+  assert.equal((await transported()).user, undefined);
 });

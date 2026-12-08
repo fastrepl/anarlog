@@ -29,7 +29,11 @@ import {
 
 type ErrorContextValue = null | boolean | number | string;
 const capturedErrors = new WeakSet<object>();
-const IDENTITY_GENERATION = "anarlogIdentityGeneration";
+// The analytics identity generation each error was raised under, noted where
+// the error first reaches the app. An error without an entry, such as an
+// unhandled rejection or a thrown non-object, gets no user.
+const identityAtCapture = new WeakMap<object, number | undefined>();
+let globalHandlerWrapped = false;
 
 export function sanitizeErrorEvent(event: ErrorEvent): ErrorEvent {
   return sanitizeMobileErrorEvent(
@@ -37,10 +41,34 @@ export function sanitizeErrorEvent(event: ErrorEvent): ErrorEvent {
   ) as unknown as ErrorEvent;
 }
 
+function recordIdentity(error: unknown) {
+  if (error && typeof error === "object") {
+    identityAtCapture.set(error, analyticsIdentityGeneration());
+  }
+}
+
+function identityAt(error: unknown) {
+  return error && typeof error === "object"
+    ? identityAtCapture.get(error)
+    : undefined;
+}
+
 async function withErrorReportingUser(event: ErrorEvent, generation: unknown) {
   const id = await analyticsDistinctId(generation);
   if (id) event.user = { id };
   return event;
+}
+
+// React Native's global handler waits before it captures, so the identity is
+// noted when the error is raised, ahead of that handler.
+function recordGlobalErrors() {
+  if (globalHandlerWrapped || typeof ErrorUtils === "undefined") return;
+  globalHandlerWrapped = true;
+  const handler = ErrorUtils.getGlobalHandler();
+  ErrorUtils.setGlobalHandler((error, isFatal) => {
+    recordIdentity(error);
+    handler(error, isFatal);
+  });
 }
 
 function appDist(): string | undefined {
@@ -67,25 +95,8 @@ function startErrorReporting() {
         ? null
         : withErrorReportingUser(
             sanitizeErrorEvent(event),
-            hint.data?.[IDENTITY_GENERATION],
+            identityAt(hint.originalException),
           ),
-    integrations: [
-      {
-        // Notes the identity an error was captured under. This runs
-        // synchronously at capture, before the SDK's async event processors,
-        // so beforeSend can tell whether the account changed in between. The
-        // hint never leaves the device.
-        name: "AnarlogIdentityGeneration",
-        preprocessEvent: (_event, hint) => {
-          if (hint) {
-            hint.data = {
-              ...hint.data,
-              [IDENTITY_GENERATION]: analyticsIdentityGeneration(),
-            };
-          }
-        },
-      },
-    ],
     beforeBreadcrumb: (breadcrumb) =>
       sanitizeBreadcrumb(breadcrumb as Breadcrumb),
     // The native SDKs send their own reports without beforeSend, so those
@@ -103,6 +114,7 @@ function startErrorReporting() {
       },
     },
   });
+  recordGlobalErrors();
 }
 
 let initialized = false;
@@ -154,6 +166,7 @@ export function captureOperationalError(
 
   const metadata = operationalErrorMetadata(error);
   const exception = normalizeOperationalError(error, operation);
+  recordIdentity(exception);
 
   return Sentry.withScope((scope) => {
     scope.setLevel(level);
