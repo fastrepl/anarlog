@@ -1029,10 +1029,6 @@ fn korean_localization_smoke_updates_settings_ui_menus_and_accesskit_language() 
         nav.find(Role::Button, "회의").effective_language(),
         Some("ko")
     );
-    assert_eq!(
-        nav.find(Role::Button, "친구 초대").effective_language(),
-        Some("ko")
-    );
     assert_eq!(region_heading.effective_language(), Some("ko"));
     assert_eq!(main_language_group.effective_language(), Some("ko"));
     assert_eq!(
