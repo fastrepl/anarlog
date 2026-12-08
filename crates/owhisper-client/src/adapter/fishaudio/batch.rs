@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use owhisper_interface::ListenParams;
 use owhisper_interface::batch::{Alternatives, Channel, Response as BatchResponse, Results, Word};
 use reqwest::multipart::Form;
+use unicode_normalization::UnicodeNormalization;
 
 use crate::adapter::http::{ensure_success, streaming_file_part};
 use crate::adapter::{
@@ -97,7 +98,9 @@ fn speaker_hints(params: &ListenParams) -> Vec<(&'static str, u32)> {
 }
 
 /// One refused key term fails the whole request, so terms outside Fish's
-/// documented rules are dropped instead of sent.
+/// documented rules are dropped instead of sent. Fish refuses terms that differ
+/// only in case or character width (`ABC`, `ＡＢＣ`), so duplicates are found
+/// after NFKC folding.
 fn keyterms(keywords: &[String]) -> Vec<String> {
     const RESERVED_PREFIXES: [&str; 6] = [
         "style:",
@@ -116,7 +119,7 @@ fn keyterms(keywords: &[String]) -> Vec<String> {
         .filter(|words| !words.is_empty() && words.len() <= 8)
         .map(|words| words.join(" "))
         .filter(|term| {
-            let lowercase = term.to_lowercase();
+            let lowercase = term.nfkc().collect::<String>().to_lowercase();
             term.chars().count() <= 50
                 && !term
                     .chars()
@@ -379,6 +382,13 @@ mod tests {
             ]
         );
         assert_eq!(response.metadata["request_id"], "req-1");
+    }
+
+    #[test]
+    fn drops_keyterms_that_differ_only_in_case_or_width() {
+        let keywords = ["ABC", "ＡＢＣ", "ａｂｃ", "Fish"].map(String::from);
+
+        assert_eq!(keyterms(&keywords), ["ABC", "Fish"]);
     }
 
     #[test]

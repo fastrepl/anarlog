@@ -8992,6 +8992,7 @@ dependencies = [
  "tracing",
  "transcribe-soniqo",
  "transcribe-speechanalyzer",
+ "unicode-normalization",
  "url",
  "user-error",
  "uuid",
