@@ -284,7 +284,7 @@ impl ProviderServices {
         let local = stt && is_local(&connection.provider, &connection.model)
             || !stt && connection.provider == "local";
         if local {
-            let file = if connection.provider == "local_file" || connection.model == "local-file" {
+            let file = if connection.model == "local-file" {
                 let path = preferences.text("local_stt_model_path");
                 if path.is_empty() {
                     return Err(failure(NO_LOCAL_MODEL_FILE));
