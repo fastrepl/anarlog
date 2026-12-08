@@ -1,5 +1,6 @@
 import { PostHog } from "posthog-node";
 import Stripe from "stripe";
+import { z } from "zod";
 
 import {
   getBillingAnalyticsPayload,
@@ -22,6 +23,8 @@ const posthog = env.POSTHOG_API_KEY
     })
   : null;
 
+const accountId = z.uuid();
+
 export async function captureBillingEvent(event: Stripe.Event) {
   if (!posthog) {
     return;
@@ -43,7 +46,7 @@ export async function captureBillingEvent(event: Stripe.Event) {
   }
 
   const userId = getUserIdFromCustomer(customer);
-  if (!userId) {
+  if (!userId || !accountId.safeParse(userId).success) {
     return;
   }
 
