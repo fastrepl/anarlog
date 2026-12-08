@@ -42,7 +42,7 @@ Analytics and telemetry are designed to never include your meeting audio, transc
 | -------------- | --------------- | --------------------- |
 | Usage events   | Event names, counts, timestamps, app version, operating system, CPU class, RAM bucket, locale (language and region), plan, feature used, settings choices (the transcription and summary provider and model you picked, and your spoken-language setting), failure stage and reason code, timings, and a flag that marks our own team's accounts | Transcript or note text, audio, meeting titles, participants, file names, prompts, model output |
 | Identifiers    | A random device identifier before you sign in, your account identifier after you sign in, and a random download token (described below) | Hardware serial numbers, IP addresses stored in analytics, contacts |
-| Crash reports  | Stack function names, release, operating system, device class, and the pseudonymous analytics identifier (the random device identifier, or your account identifier after you sign in) | File paths, home directory, email addresses, tokens, memory contents |
+| Crash reports  | Stack function names, release, operating system, and device class. Reports from the mobile app also carry the pseudonymous analytics identifier (your account identifier while you're signed in, otherwise the random device identifier), with no email address or IP address attached, and only while both error reports and usage analytics are allowed. Reports from the desktop app carry no identifier | File paths, home directory, email addresses, tokens, memory contents |
 | Billing        | Account and Stripe events (account created, trial started, checkout, subscription changes, failed payments): plan, amount, currency, decline class, and your account identifier. Our servers record these whatever your usage-data setting is, and they carry no usage data | Card numbers |
 | Websites       | Page paths, referrer domain, and UTM tags; with your consent, also autocaptured clicks, masked session replay, performance traces, and browser error reports | Form text |
 
@@ -123,7 +123,8 @@ We don't sell, trade, or rent your personal information — including connected 
 
 We share information with providers who do work on our behalf:
 
-- **Hosting, infrastructure, and sync storage** (e.g., Fly.io, Netlify, Supabase, Render, Amazon Web Services, Cloudflare) for running the service, storing data and end-to-end encrypted Cloud Sync records securely, and delivering downloads
+- **Hosting, infrastructure, and sync storage** (e.g., Vercel for our websites, Fly.io, Supabase, Render, Amazon Web Services, Cloudflare) for running the service, storing data and end-to-end encrypted Cloud Sync records securely, and delivering downloads
+- **Documentation hosting** (Mintlify) for our documentation site, docs.anarlog.so. Opening a docs page connects your browser to Mintlify and to the content delivery networks it uses for icons and images (mintcdn.com and Amazon CloudFront), whatever your cookie choice
 - **Integrations** (e.g., Nango) for encrypted OAuth credential storage, token refresh, and the proxy that retrieves connected-account data
 - **Payments** (Stripe)
 - **Analytics** (PostHog, hosted in the United States; on our websites and only with your consent, Google Analytics and Microsoft Clarity) for understanding how people use Anarlog, including website session replay and anonymous page counts

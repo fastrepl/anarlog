@@ -66,10 +66,16 @@ export const architectureLayers = [
 
 export const subprocessors = [
   {
-    name: "Fly.io, Netlify, Supabase, Render, Amazon Web Services, Cloudflare",
+    name: "Vercel, Fly.io, Supabase, Render, Amazon Web Services, Cloudflare",
     purpose: "Hosting, authentication, encrypted sync storage, and downloads",
     receives:
       "Account data, operational metadata, end-to-end encrypted Cloud Sync records, and any server-side records created by an enabled cloud feature",
+  },
+  {
+    name: "Mintlify",
+    purpose: "Documentation site hosting (docs.anarlog.so)",
+    receives:
+      "Requests from documentation visitors, including IP address and browser details",
   },
   {
     name: "Nango",
