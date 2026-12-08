@@ -53,6 +53,7 @@ import { Route as ViewDownloadAppleIntelRouteImport } from './routes/_view/downl
 import { Route as ViewDownloadAppleSiliconRouteImport } from './routes/_view/download/apple-silicon'
 import { Route as ApiCronJobRouteImport } from './routes/api/cron/$job'
 import { Route as ApiDesktopAuthTokenRouteImport } from './routes/api/desktop-auth/token'
+import { Route as ApiDesktopWindowsBridgeFeedRouteImport } from './routes/api/desktop/windows-bridge-feed'
 import { Route as ApiTweetIdRouteImport } from './routes/api/tweet.$id'
 import { Route as ApiWebhooksCompanyVisitRouteImport } from './routes/api/webhooks/company-visit'
 import { Route as ChangelogStreamVersionRouteImport } from './routes/changelog/$stream.$version'
@@ -288,6 +289,12 @@ const ApiDesktopAuthTokenRoute = ApiDesktopAuthTokenRouteImport.update({
   path: '/api/desktop-auth/token',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiDesktopWindowsBridgeFeedRoute =
+  ApiDesktopWindowsBridgeFeedRouteImport.update({
+    id: '/api/desktop/windows-bridge-feed',
+    path: '/api/desktop/windows-bridge-feed',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiTweetIdRoute = ApiTweetIdRouteImport.update({
   id: '/api/tweet/$id',
   path: '/api/tweet/$id',
@@ -399,6 +406,7 @@ export interface FileRoutesByFullPath {
   '/download/apple-silicon': typeof ViewDownloadAppleSiliconRoute
   '/api/cron/$job': typeof ApiCronJobRoute
   '/api/desktop-auth/token': typeof ApiDesktopAuthTokenRoute
+  '/api/desktop/windows-bridge-feed': typeof ApiDesktopWindowsBridgeFeedRoute
   '/api/tweet/$id': typeof ApiTweetIdRoute
   '/api/webhooks/company-visit': typeof ApiWebhooksCompanyVisitRoute
   '/changelog/$stream/$version': typeof ChangelogStreamVersionRoute
@@ -456,6 +464,7 @@ export interface FileRoutesByTo {
   '/download/apple-silicon': typeof ViewDownloadAppleSiliconRoute
   '/api/cron/$job': typeof ApiCronJobRoute
   '/api/desktop-auth/token': typeof ApiDesktopAuthTokenRoute
+  '/api/desktop/windows-bridge-feed': typeof ApiDesktopWindowsBridgeFeedRoute
   '/api/tweet/$id': typeof ApiTweetIdRoute
   '/api/webhooks/company-visit': typeof ApiWebhooksCompanyVisitRoute
   '/changelog/$stream/$version': typeof ChangelogStreamVersionRoute
@@ -516,6 +525,7 @@ export interface FileRoutesById {
   '/_view/download/apple-silicon': typeof ViewDownloadAppleSiliconRoute
   '/api/cron/$job': typeof ApiCronJobRoute
   '/api/desktop-auth/token': typeof ApiDesktopAuthTokenRoute
+  '/api/desktop/windows-bridge-feed': typeof ApiDesktopWindowsBridgeFeedRoute
   '/api/tweet/$id': typeof ApiTweetIdRoute
   '/api/webhooks/company-visit': typeof ApiWebhooksCompanyVisitRoute
   '/changelog/$stream/$version': typeof ChangelogStreamVersionRoute
@@ -576,6 +586,7 @@ export interface FileRouteTypes {
     | '/download/apple-silicon'
     | '/api/cron/$job'
     | '/api/desktop-auth/token'
+    | '/api/desktop/windows-bridge-feed'
     | '/api/tweet/$id'
     | '/api/webhooks/company-visit'
     | '/changelog/$stream/$version'
@@ -633,6 +644,7 @@ export interface FileRouteTypes {
     | '/download/apple-silicon'
     | '/api/cron/$job'
     | '/api/desktop-auth/token'
+    | '/api/desktop/windows-bridge-feed'
     | '/api/tweet/$id'
     | '/api/webhooks/company-visit'
     | '/changelog/$stream/$version'
@@ -692,6 +704,7 @@ export interface FileRouteTypes {
     | '/_view/download/apple-silicon'
     | '/api/cron/$job'
     | '/api/desktop-auth/token'
+    | '/api/desktop/windows-bridge-feed'
     | '/api/tweet/$id'
     | '/api/webhooks/company-visit'
     | '/changelog/$stream/$version'
@@ -738,6 +751,7 @@ export interface RootRouteChildren {
   YcIndexRoute: typeof YcIndexRoute
   ApiCronJobRoute: typeof ApiCronJobRoute
   ApiDesktopAuthTokenRoute: typeof ApiDesktopAuthTokenRoute
+  ApiDesktopWindowsBridgeFeedRoute: typeof ApiDesktopWindowsBridgeFeedRoute
   ApiTweetIdRoute: typeof ApiTweetIdRoute
   ApiWebhooksCompanyVisitRoute: typeof ApiWebhooksCompanyVisitRoute
   ChangelogStreamVersionRoute: typeof ChangelogStreamVersionRoute
@@ -1062,6 +1076,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiDesktopAuthTokenRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/desktop/windows-bridge-feed': {
+      id: '/api/desktop/windows-bridge-feed'
+      path: '/api/desktop/windows-bridge-feed'
+      fullPath: '/api/desktop/windows-bridge-feed'
+      preLoaderRoute: typeof ApiDesktopWindowsBridgeFeedRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/tweet/$id': {
       id: '/api/tweet/$id'
       path: '/api/tweet/$id'
@@ -1239,6 +1260,7 @@ const rootRouteChildren: RootRouteChildren = {
   YcIndexRoute: YcIndexRoute,
   ApiCronJobRoute: ApiCronJobRoute,
   ApiDesktopAuthTokenRoute: ApiDesktopAuthTokenRoute,
+  ApiDesktopWindowsBridgeFeedRoute: ApiDesktopWindowsBridgeFeedRoute,
   ApiTweetIdRoute: ApiTweetIdRoute,
   ApiWebhooksCompanyVisitRoute: ApiWebhooksCompanyVisitRoute,
   ChangelogStreamVersionRoute: ChangelogStreamVersionRoute,
