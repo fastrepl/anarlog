@@ -35,7 +35,7 @@ impl SttAnalyticsReporter for AnalyticsClient {
                 payload
             };
 
-            let distinct_id = event.fingerprint.unwrap_or_else(|| {
+            let distinct_id = event.user_id.or(event.fingerprint).unwrap_or_else(|| {
                 let fallback_id = uuid::Uuid::new_v4().to_string();
                 tracing::warn!(
                     anarlog.stt.provider.name = %event.provider,
@@ -47,5 +47,40 @@ impl SttAnalyticsReporter for AnalyticsClient {
                 tracing::warn!(error.type = "analytics_delivery_failed", "analytics event failed");
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use anlg_analytics::AnalyticsClientBuilder;
+    use axum::{Router, body::Bytes};
+
+    use super::*;
+
+    #[tokio::test]
+    async fn signed_in_stt_requests_are_keyed_on_the_account_not_the_device() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Bytes>();
+        let posthog = Router::new().fallback(move |body: Bytes| async move {
+            let _ = tx.send(body);
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, posthog).await });
+        let client = AnalyticsClientBuilder::default()
+            .with_posthog_endpoint("test-key", endpoint)
+            .build();
+
+        client
+            .report_stt(SttEvent {
+                fingerprint: Some("device-fingerprint".to_string()),
+                user_id: Some("user-1".to_string()),
+                provider: "deepgram".to_string(),
+                duration: Duration::from_secs(1),
+            })
+            .await;
+
+        let event: serde_json::Value = serde_json::from_slice(&rx.recv().await.unwrap()).unwrap();
+        assert_eq!(event["$distinct_id"], "user-1");
+        assert_eq!(event["properties"]["$groups"]["account"], "user-1");
     }
 }

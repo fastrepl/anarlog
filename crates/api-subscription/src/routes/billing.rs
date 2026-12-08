@@ -46,7 +46,6 @@ pub async fn start_trial(
     } else {
         "web"
     };
-    let distinct_id = device_fingerprint.as_deref().unwrap_or(user_id);
 
     #[derive(Deserialize)]
     struct TrialReservation {
@@ -70,7 +69,6 @@ pub async fn start_trial(
         Err(e) => {
             return emit_and_respond(
                 state.config.analytics.as_deref(),
-                distinct_id,
                 user_id,
                 source,
                 TrialOutcome::RpcError(e.to_string()),
@@ -85,7 +83,6 @@ pub async fn start_trial(
     {
         return emit_and_respond(
             state.config.analytics.as_deref(),
-            distinct_id,
             user_id,
             source,
             TrialOutcome::NotEligible,
@@ -101,7 +98,6 @@ pub async fn start_trial(
                 release_trial_reservation(&state, user_id, &reservation.reservation_id).await;
                 return emit_and_respond(
                     state.config.analytics.as_deref(),
-                    distinct_id,
                     user_id,
                     source,
                     TrialOutcome::CustomerError("customer not found".to_string()),
@@ -112,7 +108,6 @@ pub async fn start_trial(
                 release_trial_reservation(&state, user_id, &reservation.reservation_id).await;
                 return emit_and_respond(
                     state.config.analytics.as_deref(),
-                    distinct_id,
                     user_id,
                     source,
                     TrialOutcome::CustomerError(e.to_string()),
@@ -126,7 +121,6 @@ pub async fn start_trial(
             release_trial_reservation(&state, user_id, &reservation.reservation_id).await;
             return emit_and_respond(
                 state.config.analytics.as_deref(),
-                distinct_id,
                 user_id,
                 source,
                 TrialOutcome::NotEligible,
@@ -137,7 +131,6 @@ pub async fn start_trial(
             release_trial_reservation(&state, user_id, &reservation.reservation_id).await;
             return emit_and_respond(
                 state.config.analytics.as_deref(),
-                distinct_id,
                 user_id,
                 source,
                 TrialOutcome::StripeError(e.to_string()),
@@ -157,7 +150,6 @@ pub async fn start_trial(
             release_trial_reservation(&state, user_id, &reservation.reservation_id).await;
             return emit_and_respond(
                 state.config.analytics.as_deref(),
-                distinct_id,
                 user_id,
                 source,
                 TrialOutcome::RpcError(e.to_string()),
@@ -176,7 +168,6 @@ pub async fn start_trial(
             release_trial_reservation(&state, user_id, &reservation.reservation_id).await;
             return emit_and_respond(
                 state.config.analytics.as_deref(),
-                distinct_id,
                 user_id,
                 source,
                 TrialOutcome::StripeError(e.to_string()),
@@ -205,14 +196,7 @@ pub async fn start_trial(
         }
     };
 
-    emit_and_respond(
-        state.config.analytics.as_deref(),
-        distinct_id,
-        user_id,
-        source,
-        outcome,
-    )
-    .await
+    emit_and_respond(state.config.analytics.as_deref(), user_id, source, outcome).await
 }
 
 async fn release_trial_reservation(state: &AppState, user_id: &str, reservation_id: &str) {
@@ -227,7 +211,6 @@ async fn release_trial_reservation(state: &AppState, user_id: &str, reservation_
 
 async fn emit_and_respond<O>(
     analytics: Option<&AnalyticsClient>,
-    distinct_id: &str,
     user_id: &str,
     source: &str,
     outcome: O,
@@ -242,11 +225,7 @@ where
             .groups
             .get_or_insert_default()
             .insert("account".to_string(), user_id.to_string());
-        if distinct_id != user_id {
-            payload.props.insert("user_id".to_string(), user_id.into());
-        }
-
-        if let Err(e) = analytics.event(distinct_id, payload).await {
+        if let Err(e) = analytics.event(user_id, payload).await {
             tracing::warn!("analytics event error: {e}");
         }
         if let Some(props) = outcome.to_analytics_properties()
@@ -256,4 +235,102 @@ where
         }
     }
     outcome.into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use anlg_analytics::{AnalyticsClientBuilder, DeviceFingerprint};
+    use anlg_api_auth::{AuthContext, Claims};
+    use anlg_api_env::{LoopsEnv, StripeEnv, SupabaseEnv};
+    use axum::{
+        Extension,
+        body::Body,
+        http::{Method, Request, StatusCode},
+    };
+    use serde_json::{Value, json};
+    use tower::ServiceExt;
+    use wiremock::{
+        Mock, MockServer, ResponseTemplate,
+        matchers::{method, path},
+    };
+
+    use crate::{SubscriptionConfig, billing_router};
+
+    const USER_ID: &str = "00000000-0000-4000-8000-000000000501";
+
+    #[tokio::test]
+    async fn desktop_trial_events_are_keyed_on_the_account_not_the_device() {
+        let supabase = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/rest/v1/rpc/reserve_pro_trial"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+            .mount(&supabase)
+            .await;
+        let posthog = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&posthog)
+            .await;
+        let analytics = AnalyticsClientBuilder::default()
+            .with_posthog_endpoint("test-key", posthog.uri())
+            .build();
+        let config = SubscriptionConfig::new(
+            &SupabaseEnv {
+                supabase_url: supabase.uri(),
+                supabase_anon_key: "anon-key".to_string(),
+                supabase_service_role_key: "service-role-key".to_string(),
+            },
+            &StripeEnv {
+                stripe_secret_key: "sk_test_fake".to_string(),
+                stripe_monthly_price_id: "price_monthly".to_string(),
+                stripe_yearly_price_id: "price_yearly".to_string(),
+            },
+            &LoopsEnv {
+                loops_key: "loops-key".to_string(),
+            },
+        )
+        .with_analytics(Arc::new(analytics));
+
+        let response = billing_router(config)
+            .layer(Extension(DeviceFingerprint(
+                "device-fingerprint".to_string(),
+            )))
+            .layer(Extension(AuthContext {
+                token: "user-token".to_string(),
+                claims: Claims {
+                    sub: USER_ID.to_string(),
+                    email: None,
+                    entitlements: Vec::new(),
+                    subscription_status: None,
+                    trial_end: None,
+                    has_payment_method: None,
+                    referral_extension: None,
+                },
+            }))
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/start-trial")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::OK);
+        let events: Vec<Value> = posthog
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .map(|request| serde_json::from_slice(&request.body).unwrap())
+            .collect();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0]["event"], "trial_skipped");
+        assert_eq!(events[0]["$distinct_id"], USER_ID);
+        assert_eq!(events[0]["properties"]["source"], "desktop");
+        assert_eq!(events[0]["properties"]["$groups"]["account"], USER_ID);
+    }
 }

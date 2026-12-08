@@ -51,7 +51,7 @@ impl AnalyticsReporter for AnalyticsClient {
                 payload
             };
 
-            let distinct_id = event.fingerprint.unwrap_or_else(|| {
+            let distinct_id = event.user_id.or(event.fingerprint).unwrap_or_else(|| {
                 tracing::warn!("device_fingerprint missing, using an ephemeral analytics id");
                 event.generation_id.clone()
             });
@@ -59,5 +59,46 @@ impl AnalyticsReporter for AnalyticsClient {
                 tracing::warn!(error.type = "analytics_delivery_failed", "analytics event failed");
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use anlg_analytics::AnalyticsClientBuilder;
+    use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
+
+    use super::*;
+
+    #[tokio::test]
+    async fn signed_in_generations_are_keyed_on_the_account_not_the_device() {
+        let posthog = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&posthog)
+            .await;
+        let client = AnalyticsClientBuilder::default()
+            .with_posthog_endpoint("test-key", posthog.uri())
+            .build();
+
+        client
+            .report_generation(GenerationEvent {
+                fingerprint: Some("device-fingerprint".to_string()),
+                user_id: Some("user-1".to_string()),
+                generation_id: "generation-1".to_string(),
+                model: "openai/gpt-4o".to_string(),
+                input_tokens: 1,
+                output_tokens: 1,
+                latency: 0.1,
+                http_status: 200,
+                total_cost: None,
+                provider_name: "openrouter".to_string(),
+                base_url: "https://openrouter.ai/api/v1".to_string(),
+            })
+            .await;
+
+        let requests = posthog.received_requests().await.unwrap();
+        let event: serde_json::Value = serde_json::from_slice(&requests[0].body).unwrap();
+        assert_eq!(event["$distinct_id"], "user-1");
+        assert_eq!(event["properties"]["$groups"]["account"], "user-1");
     }
 }
