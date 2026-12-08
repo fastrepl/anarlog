@@ -39,6 +39,7 @@ impl Fixture {
         super::config::ProviderServices {
             runtime: self.runtime.clone(),
             api_url: url.clone(),
+            eu_api_url: String::new(),
             device_fingerprint: "fixture-device".into(),
             cloud: Arc::new(|| {
                 Box::pin(async {
@@ -7160,6 +7161,72 @@ fn playback_centers_both_recording_channels_without_clipping() {
     let centered = super::playback::Centered(source);
     assert_eq!(anlg_audio_utils::Source::channels(&centered).get(), 1);
     assert_eq!(centered.collect::<Vec<_>>(), vec![0.5, 0.5, 0.5, 1.]);
+}
+
+#[tokio::test]
+async fn eu_accounts_send_hosted_ai_to_the_eu_deployment() {
+    let fixture = Fixture::new().await;
+    let mut services = fixture.providers("https://api.example");
+    services.eu_api_url = "https://api.eu.example/".into();
+    fixture
+        .setting("current_stt_provider", json!("anarlog"))
+        .await;
+    fixture.setting("current_stt_model", json!("cloud")).await;
+    fixture
+        .setting("current_llm_provider", json!("anarlog"))
+        .await;
+    fixture.setting("current_llm_model", json!("Auto")).await;
+    let base_urls = async |services: &super::config::ProviderServices| {
+        let preferences = super::config::preferences(&fixture.runtime).await.unwrap();
+        let mut urls = Vec::new();
+        for kind in [
+            super::config::ProviderKind::Stt,
+            super::config::ProviderKind::Llm,
+        ] {
+            let connection = services
+                .connection(&preferences, kind, false)
+                .await
+                .unwrap();
+            urls.push(connection.base_url);
+        }
+        urls
+    };
+
+    let us = ["https://api.example/stt", "https://api.example/llm"];
+    let eu = ["https://api.eu.example/stt", "https://api.eu.example/llm"];
+    assert_eq!(base_urls(&services).await, us);
+    for (region, expected) in [
+        ("us", us),
+        ("eu", eu),
+        ("pending", eu),
+        ("device", eu),
+        ("own_provider", eu),
+        ("a-future-region", us),
+    ] {
+        fixture
+            .setting("processing_region:fixture-owner", json!(region))
+            .await;
+        assert_eq!(base_urls(&services).await, expected, "{region}");
+    }
+
+    fixture
+        .setting("processing_region:fixture-owner", json!("eu"))
+        .await;
+    let server = wiremock::MockServer::start().await;
+    wiremock::Mock::given(wiremock::matchers::method("POST"))
+        .and(wiremock::matchers::path("/research/search"))
+        .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(json!({"results": []})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    services.eu_api_url = server.uri();
+    let web = super::tools::WebAccess {
+        providers: services.clone(),
+    };
+    let search = super::tool_search::web_search(Some(&web), json!({"query": "q"}))
+        .await
+        .unwrap();
+    assert_eq!(search["status"], "ok");
 }
 
 #[tokio::test]

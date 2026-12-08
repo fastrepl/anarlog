@@ -107,7 +107,7 @@ enum Paid {
     },
 }
 
-/// Only an account whose region is (or pins as) Anarlog Cloud (US) gets the defaults.
+/// Only an account whose region is (or pins as) Anarlog Cloud, US or EU, gets the defaults.
 async fn configure_paid(
     services: &ProviderServices,
     account: &str,
@@ -124,7 +124,7 @@ async fn configure_paid(
         ProcessingRegion::Us
     };
     match pin(&services.runtime, account, default).await? {
-        Some(ProcessingRegion::Us) => {}
+        Some(ProcessingRegion::Us | ProcessingRegion::Eu) => {}
         Some(ProcessingRegion::Pending) => {
             return Ok(Paid::Ask {
                 device: DEVICE_AVAILABLE && local,
@@ -1572,7 +1572,7 @@ impl ProviderView {
         let services = self.services.clone();
         let endpoints = self.oauth_endpoints.clone();
         let provider_for_task = provider.clone();
-        let base_for_task = base_url;
+        let mut base_for_task = base_url;
         let reply = self
             .services
             .runtime
@@ -1583,9 +1583,12 @@ impl ProviderView {
                     _ = cancel.cancelled() => Ok((Vec::new(), None::<String>, true)),
                     models = async {
                         let (api_key, cloud_token, reauth_reason, retryable_failure) = if provider_for_task == "anarlog" {
-                            let token = (services.cloud)()
-                                .await
-                                .ok()
+                            let access = (services.cloud)().await.ok();
+                            if let Some(access) = &access {
+                                base_for_task =
+                                    services.hosted_api_url(&access.user_id).await?.to_owned();
+                            }
+                            let token = access
                                 .map(|access| access.access_token)
                                 .filter(|token| !token.is_empty());
                             (None, token, None, false)
@@ -4647,6 +4650,7 @@ mod tests {
         let services = ProviderServices {
             runtime: runtime.clone(),
             api_url: String::new(),
+            eu_api_url: String::new(),
             device_fingerprint: String::new(),
             cloud: Arc::new(|| Box::pin(async { Err(ServiceError::Closed) })),
             local: Arc::new(|_| Box::pin(async { Err(ServiceError::Closed) })),
@@ -5236,6 +5240,27 @@ mod tests {
         assert_eq!(fixture.setting("current_stt_provider"), None);
         assert_eq!(fixture.setting("current_llm_provider"), None);
         assert!(matches!(answer(ProcessingRegion::Us), Paid::Done));
+        assert_eq!(fixture.setting("current_stt_provider").unwrap(), "anarlog");
+        assert_eq!(fixture.setting("current_llm_provider").unwrap(), "anarlog");
+
+        futures::executor::block_on(
+            fixture
+                .runtime
+                .submit(|services| async move {
+                    services
+                        .executor
+                        .execute(
+                            "DELETE FROM app_settings WHERE id IN ('current_stt_provider', 'current_llm_provider')".into(),
+                            vec![],
+                        )
+                        .await
+                        .map_err(failure)
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        assert!(matches!(answer(ProcessingRegion::Eu), Paid::Done));
         assert_eq!(fixture.setting("current_stt_provider").unwrap(), "anarlog");
         assert_eq!(fixture.setting("current_llm_provider").unwrap(), "anarlog");
         fixture.shutdown();
@@ -7171,6 +7196,7 @@ mod tests {
         let services = ProviderServices {
             runtime: runtime.clone(),
             api_url: String::new(),
+            eu_api_url: String::new(),
             device_fingerprint: String::new(),
             cloud: Arc::new(|| Box::pin(async { Err(ServiceError::Closed) })),
             local: Arc::new(|_| Box::pin(async { Err(ServiceError::Closed) })),
@@ -7437,6 +7463,7 @@ mod tests {
         let services = ProviderServices {
             runtime: runtime.clone(),
             api_url: String::new(),
+            eu_api_url: String::new(),
             device_fingerprint: String::new(),
             cloud: Arc::new(|| Box::pin(async { Err(ServiceError::Closed) })),
             local: Arc::new(|_| Box::pin(async { Err(ServiceError::Closed) })),
@@ -7674,6 +7701,7 @@ mod tests {
         let services = ProviderServices {
             runtime: runtime.clone(),
             api_url: String::new(),
+            eu_api_url: String::new(),
             device_fingerprint: String::new(),
             cloud: Arc::new(|| Box::pin(async { Err(ServiceError::Closed) })),
             local: Arc::new(|_| Box::pin(async { Err(ServiceError::Closed) })),
@@ -8248,6 +8276,7 @@ mod tests {
         let services = ProviderServices {
             runtime: runtime.clone(),
             api_url: String::new(),
+            eu_api_url: String::new(),
             device_fingerprint: String::new(),
             cloud: Arc::new(|| Box::pin(async { Err(ServiceError::Closed) })),
             local: Arc::new(|_| Box::pin(async { Err(ServiceError::Closed) })),

@@ -125,6 +125,8 @@ pub enum ProcessingRegion {
     Pending,
     /// Anarlog Cloud (US). Accounts outside the EU get it without being asked.
     Us,
+    /// Anarlog Cloud (EU): hosted transcription and summaries go to Anarlog's EU deployment.
+    Eu,
     /// Transcription and summaries on this computer.
     Device,
     /// A provider the user sets up in Settings.
@@ -136,15 +138,22 @@ impl ProcessingRegion {
         match self {
             Self::Pending => "pending",
             Self::Us => "us",
+            Self::Eu => "eu",
             Self::Device => "device",
             Self::OwnProvider => "own_provider",
         }
     }
 
     fn parse(value: &str) -> Option<Self> {
-        [Self::Pending, Self::Us, Self::Device, Self::OwnProvider]
-            .into_iter()
-            .find(|region| region.as_str() == value)
+        [
+            Self::Pending,
+            Self::Us,
+            Self::Eu,
+            Self::Device,
+            Self::OwnProvider,
+        ]
+        .into_iter()
+        .find(|region| region.as_str() == value)
     }
 }
 
@@ -206,7 +215,20 @@ pub async fn pin(
                     vec![json!(key), json!(json!(default.as_str()).to_string())],
                 )
                 .await
-                .map_err(failure)?;
+                .map(|_| ())
+                .map_err(failure)
+        })?
+        .receive()
+        .await?;
+    stored(runtime, account).await
+}
+
+/// The account's stored region, without pinning one. `None` also covers a region this build
+/// does not know.
+pub async fn stored(runtime: &RuntimeHandle, account: &str) -> Result<Option<ProcessingRegion>> {
+    let key = key(account);
+    runtime
+        .submit(move |services| async move {
             let rows = services
                 .executor
                 .execute(
@@ -316,6 +338,14 @@ mod tests {
                 pin(&runtime, "berlin", ProcessingRegion::Us).await.unwrap(),
                 Some(ProcessingRegion::Device)
             );
+            choose(&runtime, "berlin", ProcessingRegion::Eu)
+                .await
+                .unwrap();
+            assert_eq!(
+                stored(&runtime, "berlin").await.unwrap(),
+                Some(ProcessingRegion::Eu)
+            );
+            assert_eq!(stored(&runtime, "nobody").await.unwrap(), None);
             let _ = runtime.shutdown().await;
         });
     }
