@@ -1,11 +1,24 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 
+import { refreshCookieConsent } from "./cookie-consent.ts";
 import {
   createErrorEventFilter,
   operationalErrorMetadata,
   sanitizeErrorEvent,
+  sendOnlyWithAnalyticsConsent,
+  startWithAnalyticsConsent,
 } from "./error-reporting.ts";
+
+function setPageOrigin(t: TestContext, origin: string) {
+  Object.defineProperty(globalThis, "location", {
+    value: { origin },
+    configurable: true,
+  });
+  t.after(() => {
+    delete (globalThis as { location?: unknown }).location;
+  });
+}
 
 test("extracts only privacy-safe operational diagnostics", () => {
   assert.deepEqual(
@@ -38,7 +51,8 @@ test("extracts only privacy-safe operational diagnostics", () => {
   );
 });
 
-test("removes private error content while preserving exception diagnostics", () => {
+test("removes private error content while preserving exception diagnostics", (t) => {
+  setPageOrigin(t, "https://anarlog.so");
   const event = sanitizeErrorEvent({
     type: undefined,
     message: "private note",
@@ -62,8 +76,28 @@ test("removes private error content while preserving exception diagnostics", () 
                 lineno: 42,
                 vars: { transcript: "private transcript" },
               },
+              {
+                filename: "https://anarlog.so/assets/index-CZFQysld.js",
+                function: "render",
+                lineno: 1,
+                colno: 512,
+              },
             ],
           },
+        },
+      ],
+    },
+    debug_meta: {
+      images: [
+        {
+          type: "sourcemap",
+          code_file: "https://anarlog.so/assets/index-CZFQysld.js",
+          debug_id: "64a8ba5a-6799-5465-8c8b-6b4417379ca2",
+        },
+        {
+          type: "sourcemap",
+          code_file: "https://anarlog.so/app?token=secret",
+          debug_id: "11111111-2222-4333-8444-555555555555",
         },
       ],
     },
@@ -98,10 +132,184 @@ test("removes private error content while preserving exception diagnostics", () 
             in_app: undefined,
             lineno: 42,
           },
+          {
+            colno: 512,
+            filename: "https://anarlog.so/assets/index-CZFQysld.js",
+            function: "render",
+            in_app: undefined,
+            lineno: 1,
+          },
         ],
       },
     },
   ]);
+  assert.deepEqual(event.debug_meta?.images, [
+    {
+      type: "sourcemap",
+      code_file: "https://anarlog.so/assets/index-CZFQysld.js",
+      debug_id: "64a8ba5a-6799-5465-8c8b-6b4417379ca2",
+    },
+  ]);
+});
+
+test("keeps bundle frames only from the page's own origin", (t) => {
+  setPageOrigin(t, "https://anarlog.so");
+  const event = sanitizeErrorEvent({
+    type: undefined,
+    exception: {
+      values: [
+        {
+          type: "Error",
+          stacktrace: {
+            frames: [
+              {
+                filename: "https://tenant.example/assets/report.js",
+                lineno: 3,
+              },
+            ],
+          },
+        },
+      ],
+    },
+    debug_meta: {
+      images: [
+        {
+          type: "sourcemap",
+          code_file: "https://tenant.example/assets/report.js",
+          debug_id: "64a8ba5a-6799-5465-8c8b-6b4417379ca2",
+        },
+      ],
+    },
+  });
+
+  assert.equal(
+    event.exception?.values?.[0]?.stacktrace?.frames?.[0]?.filename,
+    "source",
+  );
+  assert.deepEqual(event.debug_meta?.images, []);
+});
+
+test("a malformed bundle URL becomes source instead of throwing", (t) => {
+  setPageOrigin(t, "https://anarlog.so");
+  const malformed = "https://anarlog.so:99999/assets/app.js";
+  const event = sanitizeErrorEvent({
+    type: undefined,
+    exception: {
+      values: [
+        {
+          type: "Error",
+          stacktrace: { frames: [{ filename: malformed, lineno: 3 }] },
+        },
+      ],
+    },
+    debug_meta: {
+      images: [
+        {
+          type: "sourcemap",
+          code_file: malformed,
+          debug_id: "64a8ba5a-6799-5465-8c8b-6b4417379ca2",
+        },
+      ],
+    },
+  });
+
+  assert.equal(
+    event.exception?.values?.[0]?.stacktrace?.frames?.[0]?.filename,
+    "source",
+  );
+  assert.deepEqual(event.debug_meta?.images, []);
+});
+
+test("browser Sentry starts only with analytics consent and withdrawal stops it before reloading", (t) => {
+  let cookie = "";
+  let reloads = 0;
+  const consent = (categories: string[]) =>
+    `anlg_cookie_consent=${encodeURIComponent(JSON.stringify({ categories }))}`;
+  const globals = [
+    [
+      "window",
+      Object.assign(new EventTarget(), {
+        location: { reload: () => (reloads += 1) },
+      }),
+    ],
+    [
+      "document",
+      Object.defineProperty(new EventTarget(), "cookie", { get: () => cookie }),
+    ],
+    ["BroadcastChannel", undefined],
+  ] as const;
+  for (const [key, value] of globals) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { configurable: true, value });
+    t.after(() => {
+      if (previous) Object.defineProperty(globalThis, key, previous);
+      else Reflect.deleteProperty(globalThis, key);
+    });
+  }
+
+  const calls: string[] = [];
+  t.after(
+    startWithAnalyticsConsent(
+      () => calls.push("start"),
+      () => calls.push(`stop after ${reloads} reloads`),
+    ),
+  );
+  assert.deepEqual(calls, []);
+
+  cookie = consent(["necessary"]);
+  refreshCookieConsent();
+  cookie = consent(["necessary", "marketing"]);
+  refreshCookieConsent();
+  assert.deepEqual(calls, []);
+  assert.equal(reloads, 0);
+
+  cookie = consent(["necessary", "analytics"]);
+  refreshCookieConsent();
+  cookie = consent(["necessary", "analytics", "marketing"]);
+  refreshCookieConsent();
+  assert.deepEqual(calls, ["start"]);
+  assert.equal(reloads, 0);
+
+  cookie = consent(["necessary"]);
+  refreshCookieConsent();
+  assert.deepEqual(calls, ["start", "stop after 0 reloads"]);
+  assert.equal(reloads, 1);
+});
+
+test("the browser transport drops envelopes once the cookie withdraws analytics, before any sync", async (t) => {
+  let cookie = `anlg_cookie_consent=${encodeURIComponent(
+    JSON.stringify({ categories: ["necessary", "analytics"] }),
+  )}`;
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "document");
+  Object.defineProperty(globalThis, "document", {
+    configurable: true,
+    value: Object.defineProperty({}, "cookie", { get: () => cookie }),
+  });
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, "document", previous);
+    else Reflect.deleteProperty(globalThis, "document");
+  });
+
+  const sent: unknown[] = [];
+  const transport = sendOnlyWithAnalyticsConsent({
+    send: async (envelope) => {
+      sent.push(envelope);
+      return {};
+    },
+    flush: async () => true,
+  });
+  const error = [{}, [[{ type: "event" }, {}]]] as const;
+  const session = [{}, [[{ type: "session" }, {}]]] as const;
+
+  await transport.send(error as never);
+  assert.equal(sent.length, 1);
+
+  cookie = `anlg_cookie_consent=${encodeURIComponent(
+    JSON.stringify({ categories: ["necessary"] }),
+  )}`;
+  await transport.send(error as never);
+  await transport.send(session as never);
+  assert.equal(sent.length, 1);
 });
 
 test("reports one grouped signal for repeated stackless promise rejections", () => {

@@ -9,7 +9,10 @@ import {
 } from "react";
 
 import { env } from "../env";
-import { sanitizePostHogEvent } from "../lib/analytics-sanitization";
+import {
+  sanitizePostHogEvent,
+  sanitizePostHogPersistence,
+} from "../lib/analytics-sanitization";
 import { isTelemetryPrivateLocation } from "../lib/auth-route-privacy";
 import { hasGlobalPrivacyControl } from "../lib/global-privacy-control";
 import { getPostHogPersistenceName } from "../lib/private-route-analytics-identity";
@@ -121,14 +124,18 @@ export function PostHogProvider({
             maskAllInputs: true,
             maskTextSelector: "*",
           },
-          before_send: (event) =>
-            isTelemetryPrivateLocation(
+          before_send: (event) => {
+            // Capture has just stored the visit's referrer for later requests.
+            sanitizePostHogPersistence(client, window.location.origin);
+            return isTelemetryPrivateLocation(
               window.location.pathname,
               window.location.search,
             )
               ? null
-              : sanitizePostHogEvent(event, window.location.origin, apiKey),
+              : sanitizePostHogEvent(event, window.location.origin, apiKey);
+          },
         });
+        sanitizePostHogPersistence(client, window.location.origin);
         didInitRef.current = true;
       } else if (routeDisabledRef.current) {
         client.set_config({

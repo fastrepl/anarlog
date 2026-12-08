@@ -8,6 +8,7 @@ use std::{
 };
 
 mod bgm;
+pub mod demo;
 mod view;
 
 pub use view::{OnboardingPreview, OnboardingView, State};
@@ -290,6 +291,11 @@ pub fn login_completed_title(signed_in: bool, skipped: bool) -> &'static str {
     } else {
         "Account"
     }
+}
+
+/// An optional section's completed title: what it set up, or "Skipped" when it set up nothing.
+pub fn optional_completed_title(done: bool, title: &'static str) -> &'static str {
+    if done { title } else { "Skipped" }
 }
 
 /// `TrialPhase` from `account/trial.tsx`.

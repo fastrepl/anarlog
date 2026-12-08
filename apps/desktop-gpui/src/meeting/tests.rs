@@ -240,6 +240,18 @@ async fn canonical_provider_settings_cloud_admission_and_local_paths() {
         .setting("current_stt_model", json!("local-file"))
         .await;
     assert!(services.capture(fixture.session.clone()).await.is_err());
+    // A downloaded Whisper model needs no file of the person's own.
+    fixture
+        .setting("current_stt_model", json!("whisper-small"))
+        .await;
+    let downloaded = services.capture(fixture.session.clone()).await.unwrap();
+    assert!(matches!(
+        downloaded.params.effective_transcription_mode(),
+        anlg_listener_core::TranscriptionMode::Batch
+    ));
+    fixture
+        .setting("current_stt_model", json!("local-file"))
+        .await;
     fixture
         .setting("local_stt_model_path", json!("/fixture/model.bin"))
         .await;
@@ -357,6 +369,34 @@ async fn canonical_context_http_stream_and_tool_approval_persist() {
         .unwrap();
     drop(chat);
     drop(views);
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn a_saved_summary_completes_the_meeting_note_or_the_welcome_demo() {
+    let fixture = Fixture::new().await;
+    assert_eq!(
+        super::ai::meeting_note_completion_event(&fixture.runtime, fixture.session.clone()).await,
+        Some("meeting_note_completed")
+    );
+    fixture
+        .sql(
+            "UPDATE sessions SET event_json = ? WHERE id = ?",
+            vec![
+                json!(json!({ "tracking_id": "anarlog-onboarding-demo-v1" }).to_string()),
+                json!(fixture.session),
+            ],
+        )
+        .await;
+    assert_eq!(
+        super::ai::meeting_note_completion_event(&fixture.runtime, fixture.session.clone()).await,
+        Some("welcome_meeting_note_completed")
+    );
+    assert_eq!(
+        super::ai::meeting_note_completion_event(&fixture.runtime, SessionId("missing".into()))
+            .await,
+        None
+    );
     fixture.close().await;
 }
 
@@ -3213,6 +3253,98 @@ async fn audio_lost_for_the_rest_of_a_recording_keeps_what_was_captured() {
     }));
     drop(capture);
     fixture.close().await;
+}
+
+#[tokio::test]
+async fn batch_capture_saves_its_recording_when_a_chunk_has_no_speech() {
+    use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
+
+    let _lock = super::capture::CAPTURE_TEST_LOCK.lock().await;
+    for (transcript, saved) in [("", true), ("hello", false)] {
+        let fixture = Fixture::new().await;
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "metadata": {},
+                "results": {"channels": [{"alternatives": [{"transcript": transcript, "confidence": 1.0, "words": []}]}]},
+            })))
+            .mount(&server)
+            .await;
+        fixture
+            .setting("current_stt_provider", json!("deepgram"))
+            .await;
+        fixture.setting("current_stt_model", json!("nova-3")).await;
+        fixture.setting("spoken_languages", json!("[\"en\"]")).await;
+        fixture
+            .setting(
+                "ai_provider:stt:deepgram",
+                json!({"base_url": server.uri()}),
+            )
+            .await;
+        let services = fixture.providers(&server.uri());
+        let start = services.start_resolver();
+        let capture = super::capture::CaptureService::spawn(
+            fixture.runtime.clone(),
+            Arc::new(anlg_audio_mock::MockAudio::new(1)),
+            Arc::new(FixtureStorage(fixture.directory.clone())),
+            Arc::new(move |session| {
+                let start = start.clone();
+                Box::pin(async move {
+                    let mut config = start(session).await?;
+                    config.params.transcription_mode = anlg_listener_core::TranscriptionMode::Batch;
+                    Ok(config)
+                })
+            }),
+        )
+        .unwrap();
+        capture
+            .start(fixture.session.clone())
+            .unwrap()
+            .await
+            .unwrap()
+            .unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            while capture.take_update(0).amplitude == (0, 0) {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .unwrap();
+        capture.stop().unwrap().await.unwrap().unwrap();
+        let phase = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            loop {
+                let phase = capture.take_update(0).phase;
+                if matches!(
+                    phase,
+                    super::capture::Phase::Idle | super::capture::Phase::Failed
+                ) {
+                    break phase;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            phase == super::capture::Phase::Idle,
+            saved,
+            "{transcript:?}"
+        );
+        assert!(!server.received_requests().await.unwrap().is_empty());
+        assert_eq!(
+            fixture
+                .sql(
+                    "SELECT id FROM app_settings WHERE id LIKE 'capture_lifecycle_pending:%'",
+                    vec![]
+                )
+                .await
+                .is_empty(),
+            saved,
+            "{transcript:?}"
+        );
+        drop(capture);
+        fixture.close().await;
+    }
 }
 
 impl Fixture {
@@ -6781,6 +6913,144 @@ async fn summaries_reject_notes_active_capture_and_stale_targets() {
     fixture.close().await;
 }
 
+/// Apple Intelligence's on-device model: a request over its window fails instead of truncating.
+struct SmallWindowProvider(Arc<std::sync::Mutex<Vec<String>>>, &'static str);
+
+impl ProviderAdapter for SmallWindowProvider {
+    fn stream(
+        &self,
+        request: Request,
+    ) -> BoxFuture<
+        'static,
+        desktop_runtime::Result<BoxStream<'static, desktop_runtime::Result<ProviderEvent>>>,
+    > {
+        let prompt = request
+            .messages
+            .iter()
+            .flat_map(|message| &message.parts)
+            .filter_map(|part| match part {
+                Part::Text { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        self.0.lock().unwrap().push(prompt.clone());
+        let notes = self.1;
+        Box::pin(async move {
+            if prompt.len() / 4 + 300 > 4096 {
+                return Err(super::model::failure("Exceeded model context window size"));
+            }
+            let reply = if prompt.contains("# Transcript") {
+                "# Pricing\n- Bob owns the pricing page"
+            } else {
+                notes
+            };
+            Ok(futures::stream::iter([Ok(ProviderEvent::Text(reply.into()))]).boxed())
+        })
+    }
+
+    fn context_window(&self) -> Option<usize> {
+        Some(4096)
+    }
+}
+
+#[tokio::test]
+async fn small_context_models_summarize_hour_long_meetings_from_condensed_parts() {
+    let fixture = Fixture::new().await;
+    let base = fixture
+        .runtime
+        .open_session(fixture.session.clone(), CancellationToken::new())
+        .unwrap()
+        .receive()
+        .await
+        .unwrap()
+        .note
+        .unwrap();
+    fixture
+        .sql(
+            "UPDATE session_documents SET kind = 'summary' WHERE id = ?",
+            vec![json!(base.id)],
+        )
+        .await;
+    let prompts = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let small_window = |notes: &'static str| {
+        let provider: Arc<dyn ProviderAdapter> =
+            Arc::new(SmallWindowProvider(prompts.clone(), notes));
+        AiServices::new(
+            fixture.runtime.clone(),
+            Arc::new(move |_| {
+                let provider = provider.clone();
+                Box::pin(async move { Ok(provider) })
+            }),
+            Arc::new(|_, _, _| Box::pin(async { Ok(json!({})) })),
+            Arc::new(|_| false),
+        )
+        .unwrap()
+    };
+    let services = small_window("- Bob owns the pricing page");
+
+    let short = services
+        .summarize(
+            base,
+            summary_context(),
+            CancellationToken::new(),
+            Arc::new(|_| {}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(prompts.lock().unwrap().len(), 1);
+
+    let mut context = summary_context();
+    let mut segments: Vec<anlg_template_app::Segment> = (0..600)
+        .map(|index| anlg_template_app::Segment {
+            text: format!("Item {index}: Bob will own the pricing page and report back on Thursday with numbers."),
+            speaker: ["Alice", "Bob"][index % 2].into(),
+            start_ms: None,
+        })
+        .collect();
+    segments.push(anlg_template_app::Segment {
+        text: "가격 페이지 논의 ".repeat(400),
+        speaker: "Chen".into(),
+        start_ms: None,
+    });
+    context.user.transcripts = vec![anlg_template_app::Transcript {
+        segments,
+        started_at: None,
+        ended_at: None,
+        now_ms: None,
+    }];
+    let transcripts = context.user.transcripts.clone();
+    prompts.lock().unwrap().clear();
+    let saved = services
+        .summarize(short, context, CancellationToken::new(), Arc::new(|_| {}))
+        .await
+        .unwrap();
+    assert!(saved.body.contains("Pricing"));
+    let sent = prompts.lock().unwrap().clone();
+    assert!(sent.len() > 2);
+    assert!(sent.iter().all(|prompt| prompt.len() / 4 + 300 <= 4096));
+    assert!(sent.last().unwrap().contains("Notes on part 1 of"));
+
+    // A part the model returns no notes for fails the summary rather than leaving it out.
+    let mut context = summary_context();
+    context.user.transcripts = transcripts;
+    prompts.lock().unwrap().clear();
+    assert!(
+        small_window("")
+            .summarize(saved, context, CancellationToken::new(), Arc::new(|_| {}))
+            .await
+            .is_err()
+    );
+    assert!(
+        prompts
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|prompt| !prompt.contains("Notes on part"))
+    );
+    fixture.close().await;
+}
+
 #[test]
 fn generated_summaries_leave_a_blank_line_before_each_section_that_follows_content() {
     let markdown = "# Weekly sync\n## Decisions\n- Ship the pricing page\n\nLegal signs off first.\n### Open questions\n- Reseller terms\n## Action items\n1. Maya sends the copy";
@@ -7154,6 +7424,55 @@ fn playback_centers_both_recording_channels_without_clipping() {
 }
 
 #[tokio::test]
+async fn local_models_resolve_without_a_desktop_keyring() {
+    let fixture = Fixture::new().await;
+    let mut services = fixture.providers("http://127.0.0.1:9");
+    services.secret = Arc::new(|_, _| {
+        Box::pin(async {
+            Err(super::model::failure(
+                "Linux Secret Service is unavailable. Start your desktop keyring service, then try again.",
+            ))
+        })
+    });
+
+    for (provider, base_url) in [
+        ("ollama", "http://127.0.0.1:11434/v1"),
+        ("lmstudio", "http://127.0.0.1:1234/v1"),
+    ] {
+        fixture
+            .setting("current_llm_provider", json!(provider))
+            .await;
+        fixture.setting("current_llm_model", json!("qwen3")).await;
+        let prefs = super::config::preferences(&fixture.runtime).await.unwrap();
+        let connection = services
+            .connection(&prefs, super::config::ProviderKind::Llm, false)
+            .await
+            .unwrap();
+        assert_eq!(connection.base_url, base_url);
+        assert_eq!(connection.api_key, "");
+    }
+
+    fixture
+        .setting(
+            "ai_provider:llm:ollama",
+            json!({"base_url": "https://ollama.example.com/v1"}),
+        )
+        .await;
+    for provider in ["ollama", "openai"] {
+        fixture
+            .setting("current_llm_provider", json!(provider))
+            .await;
+        let prefs = super::config::preferences(&fixture.runtime).await.unwrap();
+        let error = services
+            .connection(&prefs, super::config::ProviderKind::Llm, false)
+            .await
+            .err()
+            .unwrap();
+        assert!(error.to_string().contains("Secret Service is unavailable"));
+    }
+}
+
+#[tokio::test]
 async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
     let fixture = Fixture::new().await;
     let server = provider_fixture().await;
@@ -7199,10 +7518,13 @@ async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
         });
     }
 
-    // 1. Anarlog Pro Cloud STT
+    // 1. Anarlog Pro Cloud STT, including a choice saved without its model
     fixture
         .setting("current_stt_provider", json!("anarlog"))
         .await;
+    fixture.setting("current_stt_model", json!("")).await;
+    let capture = services.capture(fixture.session.clone()).await.unwrap();
+    assert_eq!(capture.params.base_url, format!("{}/stt", server.url));
     fixture.setting("current_stt_model", json!("cloud")).await;
     let capture = services.capture(fixture.session.clone()).await.unwrap();
     assert_eq!(capture.params.base_url, format!("{}/stt", server.url));
