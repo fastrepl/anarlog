@@ -4,8 +4,8 @@ mod schema;
 mod sentry;
 
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use anlg_desktop_identity::{Channel, store_json::StoreJson};
@@ -256,8 +256,11 @@ pub fn init_analytics(channel: Option<Channel>, shipping_store: Option<Arc<Store
     report_distinct_id();
 }
 
-/// Gives Sentry the distinct id analytics now sends as, once analytics has started.
+/// Gives Sentry the distinct id analytics now sends as, once analytics has started. Reading and
+/// handing it over under one lock keeps a report racing a newer one from handing over an older id.
 fn report_distinct_id() {
+    static REPORTING: Mutex<()> = Mutex::new(());
+    let _reporting = REPORTING.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(id) = analytics::distinct_id() {
         sentry::set_distinct_id(id);
     }
