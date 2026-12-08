@@ -1,9 +1,14 @@
-import type { ComponentType } from "react";
+import { type ComponentType, useState, useSyncExternalStore } from "react";
 
 import { ArrowRight } from "@anlg/ui/components/icons";
 import { cn } from "@anlg/utils";
 
 import { Image as OptimizedImage } from "@/components/image";
+import {
+  getCookieConsent,
+  getServerCookieConsent,
+  subscribeCookieConsent,
+} from "@/lib/cookie-consent";
 import { getPublicPageLinkHref } from "@/lib/seo";
 
 const BLOG_IMAGE_WIDTH = 796;
@@ -88,19 +93,43 @@ function Callout({
 }
 
 function Clip({ src }: { src: string }) {
+  const consent = useSyncExternalStore(
+    subscribeCookieConsent,
+    getCookieConsent,
+    getServerCookieConsent,
+  );
+  const [loadRequested, setLoadRequested] = useState(false);
   const ytMatch = src.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/)([^&]+)/);
-  if (ytMatch) {
-    return (
-      <div className="my-6 aspect-video w-full overflow-hidden rounded-md border border-neutral-200">
+  if (!ytMatch) return null;
+  return (
+    <div className="not-prose my-6 aspect-video w-full overflow-hidden rounded-md border border-neutral-200">
+      {consent.analytics || loadRequested ? (
         <iframe
-          src={`https://www.youtube.com/embed/${ytMatch[1]}`}
+          src={`https://www.youtube-nocookie.com/embed/${ytMatch[1]}`}
+          title="YouTube video"
           className="h-full w-full"
           allowFullScreen
         />
-      </div>
-    );
-  }
-  return null;
+      ) : (
+        <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-stone-50 p-6 text-center">
+          <p className="max-w-sm text-sm text-neutral-600">
+            This video is hosted on YouTube. Loading it connects to YouTube,
+            which receives your IP address and browser details.
+          </p>
+          <button
+            type="button"
+            onClick={() => setLoadRequested(true)}
+            className={cn([
+              "rounded-full border border-neutral-200 bg-white px-4 py-2",
+              "text-sm text-neutral-700 duration-75 hover:bg-neutral-50",
+            ])}
+          >
+            Load video
+          </button>
+        </div>
+      )}
+    </div>
+  );
 }
 
 function BenchmarkChart({
