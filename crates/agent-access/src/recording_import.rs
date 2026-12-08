@@ -34,6 +34,12 @@ fn database(source: sqlx::Error) -> Error {
         source,
     }
 }
+fn note_home(error: anlg_db_app::NoteHomeError) -> Error {
+    match error {
+        anlg_db_app::NoteHomeError::Sql(source) => database(source),
+        error => Error::Invalid(error.to_string()),
+    }
+}
 fn file_error(error: std::io::Error) -> Error {
     Error::Invalid(format!("Recording file: {error}"))
 }
@@ -302,7 +308,8 @@ pub async fn import_recording(
                 return Ok(existing);
         }
         let now: String = sqlx::query_scalar("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now')").fetch_one(&mut *tx).await.map_err(database)?;
-        anlg_db_app::insert_session(&mut tx, &id, &title, "", "", &folder, &now).await.map_err(database)?;
+        let home = anlg_db_app::resolve_note_home(&mut tx, Default::default()).await.map_err(note_home)?;
+        anlg_db_app::insert_session(&mut tx, &id, &home, &title, "", "", &folder, &now).await.map_err(database)?;
         anlg_db_app::insert_empty_session_note(&mut tx, &id, "", &now).await.map_err(database)?;
         anlg_db_app::upsert_session_owner_human(&mut tx, &id, &now).await.map_err(database)?;
         anlg_db_app::insert_owner_session_participant(&mut tx, &uuid::Uuid::new_v4().to_string(), &id, &now).await.map_err(database)?;
@@ -551,6 +558,46 @@ mod tests {
             );
             db.pool().close().await;
         }
+    }
+
+    #[tokio::test]
+    async fn imported_recordings_follow_the_default_note_home() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = anlg_db_core::Db::connect_local_plain(dir.path().join("app.db"))
+            .await
+            .unwrap();
+        anlg_db_app::prepare_schema(&db).await.unwrap();
+        sqlx::query("INSERT INTO local_recording_import_worker (id, vault_path, updated_at) VALUES ('desktop', ?, unixepoch())")
+            .bind(dir.path().to_string_lossy().as_ref())
+            .execute(db.pool())
+            .await
+            .unwrap();
+        let device = anlg_db_app::ensure_device_home(db.pool()).await.unwrap();
+        anlg_db_app::set_note_home_default(&mut db.pool().acquire().await.unwrap(), &device)
+            .await
+            .unwrap();
+        let file = dir.path().join("Recording.wav");
+        tokio::fs::write(&file, b"audio").await.unwrap();
+        import_recording(
+            db.pool(),
+            ImportRecordingInput {
+                file_path: file.to_string_lossy().into_owned(),
+                title: None,
+                folder_path: None,
+                request_key: None,
+            },
+        )
+        .await
+        .unwrap();
+        let homes: Vec<String> = sqlx::query_scalar(
+            "SELECT workspace_id FROM sessions
+             UNION ALL SELECT workspace_id FROM session_documents
+             UNION ALL SELECT workspace_id FROM session_participants",
+        )
+        .fetch_all(db.pool())
+        .await
+        .unwrap();
+        assert_eq!(homes, vec![device.clone(), device.clone(), device]);
     }
 
     #[tokio::test]
