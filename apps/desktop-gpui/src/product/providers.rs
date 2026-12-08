@@ -740,6 +740,7 @@ pub struct ProviderView {
     secret_revisions: std::collections::HashMap<(ProviderKind, String), u64>,
     generation: u64,
     model_lists_open: CancellationToken,
+    window_hidden: bool,
     operation: Option<Operation>,
     pending_reload: Option<ReloadRestore>,
     status: String,
@@ -762,6 +763,15 @@ impl ProviderView {
     /// hasn't started is dropped.
     pub fn hide(&mut self) {
         self.model_lists_open.cancel();
+    }
+
+    /// While the main window is hidden no model list is on screen, even if a background change
+    /// re-selects this page.
+    pub fn set_window_hidden(&mut self, hidden: bool) {
+        self.window_hidden = hidden;
+        if hidden {
+            self.hide();
+        }
     }
 
     /// Shows `kind`'s page, starting from the saved choice unless edits are unsaved.
@@ -791,6 +801,9 @@ impl ProviderView {
 
     /// Checks for newer model lists while a list is on screen, at most once a day.
     fn refresh_model_catalog(&mut self, cx: &mut Context<Self>) {
+        if self.window_hidden {
+            return;
+        }
         if self.model_lists_open.is_cancelled() {
             self.model_lists_open = CancellationToken::new();
         }
@@ -895,6 +908,7 @@ impl ProviderView {
             secret_revisions: std::collections::HashMap::new(),
             generation: 0,
             model_lists_open: CancellationToken::new(),
+            window_hidden: false,
             operation: None,
             pending_reload: None,
             status: String::new(),
@@ -5823,6 +5837,23 @@ mod tests {
             }
             view.ensure_models("openai".into(), false, cx);
             assert!(!has_stale(view, cx));
+        });
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn showing_the_page_in_a_hidden_main_window_starts_no_model_list_check(
+        cx: &mut TestAppContext,
+    ) {
+        let fixture = fixture(cx);
+        fixture.view.update(cx, |view, cx| {
+            view.set_window_hidden(true);
+            view.select_kind(ProviderKind::Stt, cx);
+            assert!(view.model_lists_open.is_cancelled());
+
+            view.set_window_hidden(false);
+            view.select_kind(ProviderKind::Stt, cx);
+            assert!(!view.model_lists_open.is_cancelled());
         });
         fixture.shutdown();
     }

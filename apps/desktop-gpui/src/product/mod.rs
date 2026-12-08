@@ -288,9 +288,16 @@ impl ProductPane {
     }
 
     /// Drops a model list check that hasn't started once no model list is on screen.
-    pub fn hide_model_lists(&mut self, cx: &mut Context<Self>) {
+    fn hide_model_lists(&mut self, cx: &mut Context<Self>) {
         if let Some(providers) = &self.providers {
             providers.update(cx, |view, _| view.hide());
+        }
+    }
+
+    /// No model list check starts while the main window is hidden.
+    pub fn set_main_window_hidden(&mut self, hidden: bool, cx: &mut Context<Self>) {
+        if let Some(providers) = &self.providers {
+            providers.update(cx, |view, _| view.set_window_hidden(hidden));
         }
     }
 

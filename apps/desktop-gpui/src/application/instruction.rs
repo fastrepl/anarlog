@@ -480,7 +480,7 @@ impl super::ApplicationView {
         if let Some(product) = &self.product {
             product.update(cx, |product, cx| {
                 product.cancel_shortcut_capture(cx);
-                product.hide_model_lists(cx);
+                product.set_main_window_hidden(true, cx);
             });
         }
     }
