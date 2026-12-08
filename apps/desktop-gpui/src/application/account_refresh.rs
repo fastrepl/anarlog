@@ -137,8 +137,8 @@ pub(crate) fn should_publish_account(
     }
 }
 
-/// Shipping's session-expired toast: it stays until the session renews or the account changes,
-/// and offers sign-in, because every cloud feature fails until then.
+/// Shipping's session-expired toast: it stays, even after its action starts sign-in, until the
+/// session renews or the account changes, because every cloud feature fails until then.
 fn show_session_expired(cloud: CloudServices, cx: &mut App) {
     let message =
         crate::i18n::t_resolved("Your session has expired. Sign in again to reconnect.", cx);
@@ -148,6 +148,7 @@ fn show_session_expired(cloud: CloudServices, cx: &mut App) {
             .locale(message.locale)
             .id(SESSION_EXPIRED_TOAST)
             .sticky()
+            .keep_on_action()
             .localized_action(sign_in, move |_, cx| {
                 let started = cloud.sign_in();
                 cx.spawn(async move |cx| match started.await {
@@ -750,9 +751,10 @@ mod tests {
         assert!(started);
         wait_for(cx, |_| !host.0.lock().unwrap().is_empty());
         assert_eq!(host.0.lock().unwrap()[0].path(), "/auth");
-
-        cloud.notify_manual_refresh(true);
-        wait_for(cx, offers_sign_in);
+        assert!(
+            offers_sign_in(cx),
+            "sign-in can be retried until the session renews"
+        );
 
         drop(revoked);
         rt.block_on(
