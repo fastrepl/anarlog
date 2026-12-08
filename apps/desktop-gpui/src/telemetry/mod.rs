@@ -26,6 +26,7 @@ static CRASH_REPORTING_FOLLOWS_TELEMETRY: AtomicBool = AtomicBool::new(true);
 pub fn set_telemetry_enabled(enabled: bool) {
     TELEMETRY_ENABLED.store(enabled, Ordering::SeqCst);
     anlg_host::set_usage_data_shared(enabled);
+    sentry::refresh_session();
     if enabled {
         analytics::sync_identity();
         analytics::sync_settings_properties_if_pending();
@@ -33,9 +34,8 @@ pub fn set_telemetry_enabled(enabled: bool) {
 }
 
 pub fn set_crash_reporting_enabled(enabled: bool) {
-    if CRASH_REPORTING_ENABLED.swap(enabled, Ordering::SeqCst) && !enabled {
-        sentry::end_session();
-    }
+    CRASH_REPORTING_ENABLED.store(enabled, Ordering::SeqCst);
+    sentry::refresh_session();
 }
 
 /// Called as a consent setting is written. Turning a consent off applies at once, before the
@@ -253,6 +253,14 @@ pub fn init_sentry(channel: Option<Channel>) -> Option<::sentry::ClientInitGuard
 
 pub fn init_analytics(channel: Option<Channel>, shipping_store: Option<Arc<StoreJson>>) {
     analytics::init(channel, shipping_store);
+    report_distinct_id();
+}
+
+/// Gives Sentry the distinct id analytics now sends as, once analytics has started.
+fn report_distinct_id() {
+    if let Some(id) = analytics::distinct_id() {
+        sentry::set_distinct_id(id);
+    }
 }
 
 pub fn sentry_tracing_layer<S>() -> impl tracing_subscriber::Layer<S>
@@ -287,17 +295,6 @@ pub fn report_failure(event: &str, failure_stage: &str, error_code: &str) -> Opt
     sentry::report_failure(event, failure_stage, error_code)
 }
 
-/// The PostHog distinct id once analytics has started: the account while signed in, else this
-/// install's device id.
-pub(crate) fn analytics_distinct_id() -> Option<String> {
-    analytics::distinct_id()
-}
-
-/// The PostHog `$session_id` still in progress, if any.
-pub(crate) fn analytics_session_id() -> Option<String> {
-    analytics::session_id()
-}
-
 /// `capture_operational_error` tagged with a content-free `error.code` when one is known.
 pub fn capture_operational_error_with_code(
     operation: &'static str,
@@ -328,6 +325,7 @@ pub fn set_properties(set: Map<String, Value>, set_once: Map<String, Value>) {
 /// account and its plan load. Only whether the email is on a team domain is kept.
 pub fn set_account(user_id: Option<&str>, email: Option<&str>) {
     analytics::set_account(user_id, email);
+    report_distinct_id();
 }
 
 pub fn identify(
@@ -338,6 +336,7 @@ pub fn identify(
     created_at: Option<&str>,
 ) {
     analytics::identify(user_id, email, plan, trial_end, created_at);
+    report_distinct_id();
 }
 
 pub fn sync_settings_properties(snapshot: &Snapshot) {
@@ -356,6 +355,7 @@ pub fn track_first_open_if_needed(shipping_store: Option<&Arc<StoreJson>>) {
 
 pub fn clear_identity() {
     analytics::clear_identity();
+    report_distinct_id();
 }
 
 pub fn flush(timeout: Duration) -> bool {

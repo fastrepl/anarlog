@@ -38,21 +38,18 @@ impl SessionTracker {
         }
     }
 
-    fn expired(&self, now: SystemTime) -> bool {
+    fn session_id(&mut self, now: SystemTime) -> String {
         let idle_timed_out = now
             .duration_since(self.last_activity_at)
             .is_ok_and(|elapsed| elapsed >= IDLE_TIMEOUT);
         let max_duration_reached = now
             .duration_since(self.started_at)
             .is_ok_and(|elapsed| elapsed >= MAX_DURATION);
-        now < self.started_at
+        if now < self.started_at
             || now < self.last_activity_at
             || idle_timed_out
             || max_duration_reached
-    }
-
-    fn session_id(&mut self, now: SystemTime) -> String {
-        if self.expired(now) {
+        {
             *self = Self::new(now);
         } else {
             self.last_activity_at = now;
@@ -256,20 +253,18 @@ fn new_device_id(store: Option<&StoreJson>) -> String {
     id
 }
 
-/// The distinct id PostHog events go out under, once analytics has started.
-pub(super) fn distinct_id() -> Option<String> {
-    Some(ANALYTICS.get()?.core.distinct_id())
-}
-
-/// The `$session_id` events carry until the session times out, read without extending it.
-pub(super) fn session_id() -> Option<String> {
-    let session = ANALYTICS
+/// The distinct id events go out under now, once analytics has started. `Some(None)` while a
+/// signed-out install id that an identify linked to an account waits for the next event to
+/// replace it, which this leaves to that event.
+pub(super) fn distinct_id() -> Option<Option<String>> {
+    let identity = ANALYTICS
         .get()?
         .core
-        .session
+        .identity
         .lock()
         .unwrap_or_else(|poison| poison.into_inner());
-    (!session.expired(SystemTime::now())).then(|| session.id.to_string())
+    let settled = identity.account.is_some() || identity.link == DeviceLink::Unlinked;
+    Some(settled.then(|| identity.distinct_id()))
 }
 
 impl AnalyticsCore {
