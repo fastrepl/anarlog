@@ -124,7 +124,12 @@ const mocks = {
       if (f.db) {
         f.db.exec('BEGIN');
         try {
-          const result = statements.map(({sql, params}) => f.db.prepare(sql).run(...params).changes);
+          const result = statements.map(({sql, params, expectedRowsAffected}) => {
+            const changes = f.db.prepare(sql).run(...params).changes;
+            if (expectedRowsAffected !== undefined && changes !== expectedRowsAffected)
+              throw new Error('Unexpected rows affected');
+            return changes;
+          });
           f.db.exec('COMMIT');
           return result;
         } catch (error) {
@@ -1476,7 +1481,7 @@ test("audio a desktop recorded without transcription is left to that desktop, wh
   });
 });
 
-test("a transcript leaves audio recorded without transcription that synced in meanwhile pending", async (t) => {
+test("a phone transcript writes nothing once a desktop flags the audio as recorded without transcription", async (t) => {
   const { wavHeader } = await import("../audio/pcm-wav.ts");
   const db = await catalogDatabase();
   t.after(() => {
@@ -1485,11 +1490,14 @@ test("a transcript leaves audio recorded without transcription that synced in me
     fixture.uploaded = [];
     fixture.responseBody = null;
     fixture.uploadWait = null;
+    fixture.failures = [];
     db.close();
   });
   const wav = new Uint8Array(44 + 3200);
   wav.set(wavHeader(3200, 16000, 1), 0);
   fixture.files.set("/synthetic/sessions/appended/audio.wav", wav);
+  fixture.summaries = [];
+  fixture.failures = [];
   fixture.db = db;
   fixture.provider = {
     provider: "openai",
@@ -1515,12 +1523,35 @@ test("a transcript leaves audio recorded without transcription that synced in me
   for (let tick = 0; fixture.requests === requests && tick < 100; tick++)
     await new Promise(setImmediate);
   assert.equal(fixture.requests, requests + 1);
-  // A desktop appends audio recorded without transcription meanwhile.
+  // A desktop appends audio recorded without transcription, and its transcript
+  // of earlier audio, meanwhile.
   db.exec(`UPDATE session_attachments
     SET metadata_json = json_set(metadata_json, '$.untranscribed_audio', json('true'))
-    WHERE id = 'session-audio:appended'`);
+    WHERE id = 'session-audio:appended';
+    INSERT INTO transcripts (id, session_id, words_json, started_at_ms)
+      VALUES ('desktop', 'appended', '[{"text":"Desktop"}]', 1000);`);
   release();
   await run;
+
+  assert.deepEqual(
+    db
+      .prepare(
+        "SELECT id FROM transcripts WHERE session_id = 'appended' AND deleted_at IS NULL",
+      )
+      .all()
+      .map(({ id }) => id),
+    ["desktop"],
+  );
+  assert.deepEqual(fixture.summaries, []);
+  assert.equal(
+    db
+      .prepare(
+        "SELECT value_json FROM app_settings WHERE id = 'mobile_auto_summary_pending:appended'",
+      )
+      .get(),
+    undefined,
+  );
+  assert.deepEqual(fixture.failures, []);
 
   assert.deepEqual(
     JSON.parse(
