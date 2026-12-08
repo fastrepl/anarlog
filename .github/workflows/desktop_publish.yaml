@@ -546,6 +546,44 @@ jobs:
             echo "- Published in this run: \`$PUBLISH_NEEDED\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
+  sentry-deploy:
+    needs: [parse, cn-publish]
+    if: ${{ !cancelled() && needs.cn-publish.result == 'success' && needs.parse.outputs.cn_application == 'fastrepl/anarlog' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: $/.github/actions/sentry_cli
+      - env:
+          CHANNEL: ${{ needs.parse.outputs.channel }}
+          INFISICAL_PROJECT_ID: ${{ secrets.INFISICAL_PROJECT_ID }}
+          INFISICAL_TOKEN: ${{ secrets.INFISICAL_SENTRY_TOKEN }}
+          SENTRY_RELEASE: anarlog-desktop@${{ needs.parse.outputs.version }}
+        run: |
+          SENTRY_AUTH_TOKEN=""
+          for attempt in 1 2 3; do
+            if response=$(
+              curl --fail --silent --show-error --get \
+                --header "Authorization: Bearer $INFISICAL_TOKEN" \
+                --data-urlencode "projectId=$INFISICAL_PROJECT_ID" \
+                --data-urlencode "environment=prod" \
+                --data-urlencode "secretPath=/anarlog/github" \
+                --data-urlencode "expandSecretReferences=false" \
+                "https://app.infisical.com/api/v4/secrets/SENTRY_AUTH_TOKEN"
+            ) && SENTRY_AUTH_TOKEN=$(jq -er '.secret.secretValue | select(length > 0)' <<< "$response"); then
+              break
+            fi
+            if [[ "$attempt" -eq 3 ]]; then
+              echo "::error::Missing SENTRY_AUTH_TOKEN in Infisical prod:/anarlog/github"
+              exit 1
+            fi
+            sleep $((attempt * 5))
+          done
+          export SENTRY_AUTH_TOKEN
+
+          sentry-cli releases new --org fastrepl --project anarlog "$SENTRY_RELEASE"
+          sentry-cli releases finalize --org fastrepl --project anarlog "$SENTRY_RELEASE"
+          sentry-cli deploys new --org fastrepl --project anarlog \
+            --release "$SENTRY_RELEASE" --env "$CHANNEL"
+
   github-release:
     needs: [parse, cn-publish]
     if: ${{ !cancelled() && needs.cn-publish.result == 'success' && needs.parse.outputs.cn_application == 'fastrepl/anarlog' }}

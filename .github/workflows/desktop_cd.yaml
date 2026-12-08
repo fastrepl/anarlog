@@ -289,6 +289,7 @@ jobs:
               --org fastrepl \
               --project anarlog \
               --include-sources \
+              --wait \
               "$DSYM_PATH"; then
               break
             fi
@@ -463,6 +464,7 @@ jobs:
               --org fastrepl \
               --project anarlog \
               --include-sources \
+              --wait \
               "$binary"; then
               break
             fi
@@ -795,6 +797,7 @@ jobs:
               --org fastrepl \
               --project anarlog \
               --include-sources \
+              --wait \
               "$release_dir/desktop-gpui.exe" \
               "${pdbs[@]}"; then
               break
@@ -955,6 +958,46 @@ jobs:
           path: ${{ env.BUNDLE_DIR }}/nsis/*-setup.exe*
           if-no-files-found: error
           retention-days: 7
+
+  sentry-release:
+    needs: [compute-version, macos, linux, windows]
+    if: ${{ !cancelled() && inputs.channel != 'staging' && needs.compute-version.result == 'success' && needs.macos.result == 'success' && (!inputs.include_linux || needs.linux.result == 'success') && (!inputs.include_windows || needs.windows.result == 'success') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: $/.github/actions/sentry_cli
+      - env:
+          CANDIDATE_SHA: ${{ needs.compute-version.outputs.candidate_sha }}
+          INFISICAL_PROJECT_ID: ${{ secrets.INFISICAL_PROJECT_ID }}
+          INFISICAL_TOKEN: ${{ secrets.INFISICAL_SENTRY_TOKEN }}
+          SENTRY_RELEASE: anarlog-desktop@${{ needs.compute-version.outputs.version }}
+        run: |
+          SENTRY_AUTH_TOKEN=""
+          for attempt in 1 2 3; do
+            if response=$(
+              curl --fail --silent --show-error --get \
+                --header "Authorization: Bearer $INFISICAL_TOKEN" \
+                --data-urlencode "projectId=$INFISICAL_PROJECT_ID" \
+                --data-urlencode "environment=prod" \
+                --data-urlencode "secretPath=/anarlog/github" \
+                --data-urlencode "expandSecretReferences=false" \
+                "https://app.infisical.com/api/v4/secrets/SENTRY_AUTH_TOKEN"
+            ) && SENTRY_AUTH_TOKEN=$(jq -er '.secret.secretValue | select(length > 0)' <<< "$response"); then
+              break
+            fi
+            if [[ "$attempt" -eq 3 ]]; then
+              echo "::error::Missing SENTRY_AUTH_TOKEN in Infisical prod:/anarlog/github"
+              exit 1
+            fi
+            sleep $((attempt * 5))
+          done
+          export SENTRY_AUTH_TOKEN
+
+          sentry-cli releases new --org fastrepl --project anarlog "$SENTRY_RELEASE"
+          # Commit association needs fastrepl/anarlog connected to Sentry's GitHub integration.
+          if ! sentry-cli releases set-commits --org fastrepl --project anarlog \
+            --commit "fastrepl/anarlog@$CANDIDATE_SHA" "$SENTRY_RELEASE"; then
+            echo "::warning::Could not associate commits with $SENTRY_RELEASE"
+          fi
 
   # Hashes of exactly what the run uploaded, so desktop_publish.yaml can verify what it ships.
   provenance:
