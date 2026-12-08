@@ -1,5 +1,8 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::atomic::{AtomicBool, Ordering};
 use sysinfo::System;
+
+static USAGE_DATA_SHARED: AtomicBool = AtomicBool::new(false);
 
 pub fn cpu_arch() -> String {
     System::cpu_arch()
@@ -46,6 +49,18 @@ pub fn fingerprint_from(machine_uid: &str) -> String {
     let mut hasher = DefaultHasher::new();
     machine_uid.hash(&mut hasher);
     format!("{:x}", hasher.finish())
+}
+
+/// Records whether the user shares usage data. Until the app sets it, usage data counts as not
+/// shared, so requests made before consent loads still opt out.
+pub fn set_usage_data_shared(shared: bool) {
+    USAGE_DATA_SHARED.store(shared, Ordering::SeqCst);
+}
+
+/// The header that asks Anarlog's API to record no analytics for a request, present while usage
+/// data is not shared. Send it only to Anarlog's own API and proxies.
+pub fn usage_data_header() -> Option<(&'static str, &'static str)> {
+    (!USAGE_DATA_SHARED.load(Ordering::SeqCst)).then_some(("x-anarlog-usage-data", "off"))
 }
 
 pub enum ProcessMatcher {

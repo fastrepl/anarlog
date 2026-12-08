@@ -542,12 +542,15 @@ pub(super) async fn run_direct_batch_with_timeout<A: BatchSttAdapter>(
     let span = session_span(&params.session_id);
 
     async {
-        let client = owhisper_client::BatchClient::<A>::builder()
+        let mut builder = owhisper_client::BatchClient::<A>::builder()
             .api_base(params.base_url.clone())
             .api_key(params.api_key.clone())
             .params(listen_params)
-            .extra_header("x-device-fingerprint", anlg_host::fingerprint())
-            .build();
+            .extra_header("x-device-fingerprint", anlg_host::fingerprint());
+        if let Some((name, value)) = anlg_host::usage_data_header() {
+            builder = builder.extra_header(name, value);
+        }
+        let client = builder.build();
 
         tracing::debug!("transcribing file");
         let response = match tokio::time::timeout(

@@ -21,6 +21,7 @@ static CRASH_REPORTING_FOLLOWS_TELEMETRY: AtomicBool = AtomicBool::new(true);
 
 pub fn set_telemetry_enabled(enabled: bool) {
     TELEMETRY_ENABLED.store(enabled, Ordering::SeqCst);
+    anlg_host::set_usage_data_shared(enabled);
     if enabled {
         analytics::sync_identity();
         analytics::sync_settings_properties_if_pending();
@@ -78,7 +79,7 @@ pub fn apply_consent(snapshot: &Snapshot) {
 /// Serializes tests that flip the process-wide consent flags or the global Sentry client, and
 /// clears revocations an earlier test left behind.
 #[cfg(test)]
-fn consent_test_guard() -> std::sync::MutexGuard<'static, ()> {
+pub(crate) fn consent_test_guard() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let guard = LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
     TELEMETRY_REVOKED.store(false, Ordering::SeqCst);
