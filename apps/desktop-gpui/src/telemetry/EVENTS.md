@@ -19,11 +19,29 @@ Events go to PostHog only while "Share usage data" is on. Nothing here carries t
 | `surface`, `app_shell` | `desktop`, `gpui` |
 | `app_version`, `git_hash`, `app_identifier`, `bundle_id` | Build |
 | `os`, `arch` | Platform |
+| `os_version` | OS version, as in `$set` (`15.4.1`, `ubuntu-24.04`) |
+| `build_channel` | `stable`, `nightly`, `staging`, `dev` |
+| `cpu_class` | `apple_m1`, `apple_m2`, ... by Apple silicon generation (Pro, Max and Ultra count as their generation), `apple_other`, `intel`, `amd`, `arm_other`, `other`; never the CPU's name |
+| `ram_gb_bucket` | Installed memory rounded to the nearest common size: `8_or_less`, `16` (16 and 18 GB), `24`, `32` (32 and 36 GB), `48_64`, `96_plus`, `unknown` |
+| `locale` | System locale as language and region (`en-US`, `ko-KR`; `pt` when it has no region), `unknown` when unset |
+| `plan` | Account plan (`free`, `lite`, `trial`, `pro`, `enterprise`) or `signed_out`; absent until the account has loaded, and after a trial ends until the account refreshes |
 | `$session_id` | PostHog session; rotates after 30 minutes idle or 24 hours |
 
 ## Person properties
 
 `is_signed_up`, `is_internal`, `plan` (`free`, `lite`, `trial`, `pro`, `enterprise`), `account_created_date`, `trial_end_date`, `has_configured_ai`, `app_version`, `app_shell`, `platform`, `os_version`, `spoken_languages`, `current_stt_provider`, `current_stt_model`, `current_llm_provider`, `current_llm_model`. The analytics client builds `$set` itself; an event can't carry its own.
+
+## Timings
+
+Whole milliseconds, measured on the device with a monotonic clock.
+
+| Property | Event | Measures |
+| --- | --- | --- |
+| `app_start_ms` | `app_started` | Process start (top of `main`) to the database being ready, consent loaded and the saved sign-in restored |
+| `start_latency_ms` | `session_started` | The start request reaching the capture worker to capture being live |
+| `transcription_latency_ms` | `transcription_completed`, `transcription_failed` | Recordings: capture stopping to the transcript being saved (or failing). Uploaded or re-transcribed audio: the provider request to the transcript being saved (or failing) |
+| `first_transcript_latency_ms` | `transcription_completed` with `mode: live` | Capture going live to the first finalized words; `null` when none arrived |
+| `summary_latency_ms` | `note_enhanced`, `enhancement_failed` | Summary generation starting to the summary being saved (or failing) |
 
 ## Failure properties
 
@@ -42,7 +60,8 @@ Every failure event (`session_start_failed`, `recording_failed`, `transcription_
 | Event | Properties | When |
 | --- | --- | --- |
 | `app_first_opened` | `first_open_marker` | First launch of a new install |
-| `app_started`, `app_opened`, `show_main_window`, `app_exit_requested` | | App lifecycle |
+| `app_started` | `app_start_ms` | App launched |
+| `app_opened`, `show_main_window`, `app_exit_requested` | | App lifecycle |
 | `onboarding_step_viewed`, `onboarding_step_completed`, `onboarding_step_skipped` | `step`, `platform` | Onboarding |
 | `onboarding_completed` | | Onboarding |
 | `onboarding_login_skipped` | `choice`: `skip`, or `on_device` when on-device AI (Apple Speech and Apple Intelligence) was picked instead of an account | Account step left signed out |
@@ -55,16 +74,16 @@ Every failure event (`session_start_failed`, `recording_failed`, `transcription_
 | `ai_provider_configured` | `provider`, `type` | Provider connected |
 | `note_created` | `has_event_id` | New note |
 | `note_edited` | `has_content` | Note edited |
-| `session_started` | `stt_provider`, `stt_model`, `has_calendar_event`, `transcription_mode` (`live`, `batch`, `batch_only_setup_required`), `setup_reason` (record-only starts) | Recording begins |
+| `session_started` | `stt_provider`, `stt_model`, `has_calendar_event`, `transcription_mode` (`live`, `batch`, `batch_only_setup_required`), `setup_reason` (record-only starts), `start_latency_ms` | Recording begins |
 | `session_start_failed` | failure properties | Recording couldn't start |
 | `recording_started` | `provider` | Capture is live |
 | `recording_completed` | | Capture stopped normally |
 | `recording_failed` | failure properties | Capture failed |
 | `session_completed` | `completion_reason`, `duration_seconds`, `transcription_requested` | Session closed |
-| `transcription_completed` | `mode`, `provider` | Transcript saved |
-| `transcription_failed` | `mode`, `provider`, failure properties | Transcription failed |
-| `note_enhanced` | `is_auto`, `llm_provider`, `llm_model`, `used_template` | Summary generated |
-| `enhancement_failed` | `is_auto`, `llm_provider`, failure properties | Summary failed |
+| `transcription_completed` | `mode`, `provider`, `transcription_latency_ms`, `first_transcript_latency_ms` (live) | Transcript saved |
+| `transcription_failed` | `mode`, `provider`, `transcription_latency_ms`, failure properties | Transcription failed |
+| `note_enhanced` | `is_auto`, `llm_provider`, `llm_model`, `used_template`, `summary_latency_ms` | Summary generated |
+| `enhancement_failed` | `is_auto`, `llm_provider`, `summary_latency_ms`, failure properties | Summary failed |
 | `meeting_note_completed` | | A summary or template note was saved |
 | `welcome_meeting_note_completed` | | Same, for the onboarding demo note |
 | `first_summary_viewed` | | A generated summary or template note is shown for the first time: once per install, never for the onboarding demo note |
@@ -97,7 +116,7 @@ Every failure event (`session_start_failed`, `recording_failed`, `transcription_
 | `tab_opened` | `view` | Tab opened |
 | `settings_changed` | `autostart`, `automatic_updates`, `auto_join_scheduled_meetings`, `auto_start_scheduled_meetings`, `auto_stop_meetings`, `floating_bar_enabled`, `show_app_in_dock`, `show_tray_icon`, `notification_detect`, `consent_auto_send_chat`, `capture_meeting_chat`, `capture_shared_screens` (each on or off) | A general setting saved |
 | `paywall_viewed` | `entry_point`, `feature` | Paywall shown |
-| `upgrade_clicked`, `trial_checkout_started` | `plan`, `period`, `source` | Checkout |
+| `upgrade_clicked`, `trial_checkout_started` | `target_plan` (the plan being bought), `period`, `source` | Checkout |
 | `trial_flow_skipped` | `reason` | Trial offer skipped |
 | `trial_flow_client_error` | failure properties | Trial flow failed in the app |
 | `trial_offer_kept_personal_email`, `trial_offer_switch_to_work_email` | | Trial offer choice |
@@ -124,5 +143,8 @@ Version 2 starts with the release that ships this schema. Compare across it with
 | No `update_failed` | `update_failed` |
 | No `first_summary_viewed` | `first_summary_viewed` |
 | `session_started` without `transcription_mode` | `transcription_mode` |
+| `os_version` and `plan` only as person properties; no build channel, device class or locale | `build_channel`, `os_version`, `plan`, `cpu_class`, `ram_gb_bucket`, `locale` on every event |
+| No timings | `app_start_ms`, `start_latency_ms`, `transcription_latency_ms`, `first_transcript_latency_ms`, `summary_latency_ms` |
+| `upgrade_clicked.plan`, `trial_checkout_started.plan`: the plan being bought | `target_plan`; `plan` is the account's current plan on every event |
 | `onboarding_login_skipped` without properties | `choice`: `skip` or `on_device` |
 | Unlisted events and properties sent | Dropped by the client |

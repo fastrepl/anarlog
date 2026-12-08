@@ -171,6 +171,7 @@ struct AnalyticsCore {
     pending_settings: Mutex<Option<Map<String, Value>>>,
     /// Set once startup has restored the saved sign-in or found none; settings wait for it.
     identity_restored: AtomicBool,
+    build_channel: Option<&'static str>,
     runtime: tokio::runtime::Handle,
     enabled: Arc<dyn Fn() -> bool + Send + Sync>,
     /// Called once a send has replaced a linked install id and released the identity lock.
@@ -210,6 +211,7 @@ pub(super) fn init(channel: Option<Channel>, shipping_store: Option<Arc<StoreJso
     core.internal_build = matches!(channel, Some(Channel::Dev | Channel::Staging))
         || std::env::var_os("CI").is_some()
         || std::env::var_os("GITHUB_ACTIONS").is_some();
+    core.build_channel = channel.map(Channel::name);
     core.install_id_replaced = super::report_distinct_id;
     let _ = ANALYTICS.set(AnalyticsHolder {
         _runtime: runtime,
@@ -321,6 +323,7 @@ impl AnalyticsCore {
             last_settings: Arc::default(),
             pending_settings: Mutex::new(None),
             identity_restored: AtomicBool::new(false),
+            build_channel: None,
             runtime,
             enabled,
             install_id_replaced: || {},
@@ -367,6 +370,23 @@ impl AnalyticsCore {
             .unwrap_or_else(|poison| poison.into_inner())
             .session_id(SystemTime::now());
         let (distinct_id, account) = self.sender();
+        // Absent until the account's plan loads, or until startup finds no saved sign-in. A trial
+        // that has since ended is left out until the account refreshes, as billing no longer
+        // counts it.
+        let now = crate::product::account::now();
+        let plan = match &account {
+            Some(account) => account
+                .profile
+                .as_ref()
+                .filter(|profile| {
+                    profile.plan != "trial" || profile.trial_end.is_none_or(|end| end > now)
+                })
+                .map(|profile| profile.plan.clone()),
+            None => self
+                .identity_restored
+                .load(Ordering::Acquire)
+                .then(|| "signed_out".to_owned()),
+        };
 
         payload
             .props
@@ -417,6 +437,21 @@ impl AnalyticsCore {
             .props
             .entry("arch".into())
             .or_insert(std::env::consts::ARCH.into());
+        for (key, value) in super::device::properties() {
+            payload
+                .props
+                .entry((*key).into())
+                .or_insert_with(|| value.clone());
+        }
+        if let Some(channel) = self.build_channel {
+            payload
+                .props
+                .entry("build_channel".into())
+                .or_insert(channel.into());
+        }
+        if let Some(plan) = plan {
+            payload.props.entry("plan".into()).or_insert(plan.into());
+        }
         payload.props.entry("$set".into()).or_insert_with(|| {
             json!({
                 "app_version": app_version,
@@ -1182,6 +1217,88 @@ mod tests {
             .unwrap();
         assert!(event["properties"]["$set"].get("email").is_none());
         assert_eq!(event["properties"]["$set"]["app_shell"], "gpui");
+    }
+
+    #[test]
+    fn events_carry_build_channel_device_classes_and_account_plan() {
+        let rt = runtime();
+        let server = rt.block_on(MockServer::start());
+        rt.block_on(async {
+            Mock::given(method("POST"))
+                .and(path("/i/v0/e/"))
+                .respond_with(ResponseTemplate::new(200))
+                .mount(&server)
+                .await;
+        });
+        let mut core = AnalyticsCore::new(
+            AnalyticsClientBuilder::default().with_posthog_endpoint("phc_test", server.uri()),
+            rt.handle().clone(),
+            None,
+            Box::new(|| true),
+        );
+        core.build_channel = Some(Channel::Nightly.name());
+        let open = || {
+            assert!(core.track("app_opened".into(), &[]));
+            assert!(core.flush(Duration::from_secs(5)));
+        };
+
+        open();
+        core.restore_identity_finished();
+        open();
+        core.set_account(Some("user-1"), false);
+        open();
+        assert!(core.identify("user-1", false, "free", None, None));
+        open();
+        assert!(core.track("upgrade_clicked".into(), &[("target_plan", json!("pro"))]));
+        assert!(core.flush(Duration::from_secs(5)));
+        let now = crate::product::account::now();
+        assert!(core.identify("user-1", false, "trial", Some(now + 86_400), None));
+        open();
+        assert!(core.identify("user-1", false, "trial", Some(now - 1), None));
+        open();
+
+        let events: Vec<Value> = rt
+            .block_on(server.received_requests())
+            .unwrap()
+            .iter()
+            .map(|request| serde_json::from_slice::<Value>(&request.body).unwrap())
+            .collect();
+        let properties = |event: &str| -> Vec<Value> {
+            events
+                .iter()
+                .filter(|body| body["event"] == event)
+                .map(|body| body["properties"].clone())
+                .collect()
+        };
+        let opened = properties("app_opened");
+        assert_eq!(opened.len(), 6);
+        let first = &opened[0];
+        assert_eq!(first["build_channel"], "nightly");
+        assert_eq!(first["os_version"], anlg_host::os_version());
+        for key in ["cpu_class", "ram_gb_bucket", "locale"] {
+            assert!(
+                first[key].as_str().is_some_and(|value| !value.is_empty()),
+                "{key}"
+            );
+        }
+        assert!(
+            first.get("plan").is_none(),
+            "no plan before the saved sign-in is restored"
+        );
+        assert_eq!(opened[1]["plan"], "signed_out");
+        assert!(
+            opened[2].get("plan").is_none(),
+            "no plan before the account loads"
+        );
+        assert_eq!(opened[3]["plan"], "free");
+        assert_eq!(opened[4]["plan"], "trial");
+        assert!(
+            opened[5].get("plan").is_none(),
+            "an ended trial isn't reported as a trial"
+        );
+        let upgrade = &properties("upgrade_clicked")[0];
+        assert_eq!(upgrade["plan"], "free", "the current plan");
+        assert_eq!(upgrade["target_plan"], "pro", "the plan being bought");
     }
 
     #[test]

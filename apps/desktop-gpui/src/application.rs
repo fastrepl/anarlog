@@ -513,7 +513,13 @@ impl ApplicationView {
             let native =
                 NativeServices::new(startup_runtime.clone(), storage, effects.clone(), host).await;
             crate::telemetry::restore_identity_finished();
-            crate::telemetry::track("app_started", &[]);
+            crate::telemetry::track(
+                "app_started",
+                &[(
+                    "app_start_ms",
+                    serde_json::json!(crate::telemetry::app_start_ms()),
+                )],
+            );
             crate::telemetry::track("app_opened", &[]);
             crate::telemetry::track_first_open_if_needed(telemetry_store.as_ref());
             let native = native?;

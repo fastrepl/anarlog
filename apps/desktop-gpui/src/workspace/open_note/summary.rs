@@ -1204,12 +1204,14 @@ impl SummaryJobs {
                 .map(|p| p.text("current_llm_model"))
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| "unknown".to_owned());
+            let started = std::time::Instant::now();
             let result = ai.summarize(base, context, cancellation, observer).await;
             crate::meeting::ai::record_enhancement_result(
                 is_auto,
                 &provider,
                 &model,
                 used_template,
+                started.elapsed(),
                 &result,
             );
             let saved = result?;
