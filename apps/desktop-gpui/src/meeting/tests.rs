@@ -344,10 +344,38 @@ async fn start_needing_transcription_setup_uses_on_device_or_records_audio_only(
     );
     fixture.setting("spoken_languages", json!("[\"ja\"]")).await;
     assert_eq!(
-        setup(services.capture(fixture.session.clone()).await),
+        audio_only(services.capture(fixture.session.clone()).await.unwrap()),
         Some(Setup::Provider),
         "Parakeet can't transcribe a Japanese meeting"
     );
+    let local = services.local.clone();
+    let on_device = services.on_device.clone();
+    services.local = Arc::new(|_| Box::pin(async { Ok("http://127.0.0.1:4322".into()) }));
+    services.on_device = Arc::new(|| {
+        Box::pin(async {
+            OnDeviceStatus {
+                installed_stt_models: [
+                    "soniqo-parakeet-streaming".to_owned(),
+                    "whisper-small-en".to_owned(),
+                    "whisper-large-turbo".to_owned(),
+                ]
+                .into(),
+                ..Default::default()
+            }
+        })
+    });
+    assert_eq!(
+        services
+            .capture(fixture.session.clone())
+            .await
+            .unwrap()
+            .params
+            .model,
+        "whisper-large-turbo",
+        "an English-only Whisper model can't transcribe a Japanese meeting"
+    );
+    services.local = local;
+    services.on_device = on_device;
     fixture.setting("spoken_languages", json!("")).await;
 
     fixture
@@ -416,7 +444,13 @@ async fn start_needing_transcription_setup_uses_on_device_or_records_audio_only(
     });
     fixture.setting("audio_retention", json!("none")).await;
     assert_eq!(
-        setup(services.capture(fixture.session.clone()).await),
+        Setup::of(
+            &services
+                .capture(fixture.session.clone())
+                .await
+                .err()
+                .unwrap()
+        ),
         Some(Setup::Plan),
         "without saved audio, a batch-only engine can't record"
     );

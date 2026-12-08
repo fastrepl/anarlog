@@ -514,6 +514,27 @@ impl ProviderServices {
                 {
                     continue;
                 }
+                if provider.id == "local_file" {
+                    // Whisper always runs batch, so don't start its server for a recording that
+                    // can't use it.
+                    if live_only {
+                        continue;
+                    }
+                    if let Ok(anlg_local_model::LocalModel::Whisper(whisper)) =
+                        crate::product::local::models::ModelService::resolve(model)
+                    {
+                        let supported = whisper.supported_languages();
+                        if !preferences.languages().is_ok_and(|languages| {
+                            languages.iter().all(|language| {
+                                supported
+                                    .iter()
+                                    .any(|whisper| whisper.iso639() == language.iso639())
+                            })
+                        }) {
+                            continue;
+                        }
+                    }
+                }
                 // Apple Speech runs the meeting's language, which may differ from the one
                 // Settings downloaded.
                 if provider.id == "apple_speech" {
