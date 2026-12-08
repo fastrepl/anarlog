@@ -19,6 +19,7 @@ const ANALYTICS_STORE_SCOPE: &str = "analytics";
 const LEGACY_ALIAS_STORE_KEY: &str = "LegacyDistinctIdAliased";
 const FIRST_OPENED_STORE_KEY: &str = "AppFirstOpened";
 const DEVICE_ID_STORE_KEY: &str = "DeviceId";
+const LINKED_DEVICE_ID_STORE_KEY: &str = "LinkedDeviceId";
 /// Signed-in accounts on these domains belong to the team; only the resulting flag is sent.
 const INTERNAL_EMAIL_DOMAINS: &[&str] = &["fastrepl.com", "hyprnote.com", "anarlog.so"];
 
@@ -121,6 +122,9 @@ struct Profile {
 struct Identity {
     /// A random id kept in app data, so signed-out events identify an install, never the machine.
     device_id: String,
+    /// Whether an identify has linked `device_id` to an account, kept in app data so a sign-out
+    /// made while the app was closed, such as from the CLI, still retires it.
+    device_linked: bool,
     account: Option<Account>,
 }
 
@@ -205,6 +209,16 @@ fn device_id(store: Option<&StoreJson>) -> String {
     new_device_id(store)
 }
 
+fn device_linked(store: Option<&StoreJson>, device_id: &str) -> bool {
+    store.is_some_and(|store| {
+        store
+            .get(ANALYTICS_STORE_SCOPE, LINKED_DEVICE_ID_STORE_KEY)
+            .ok()
+            .flatten()
+            == Some(Value::String(device_id.to_owned()))
+    })
+}
+
 /// A fresh install id, kept in app data so later runs use it too.
 fn new_device_id(store: Option<&StoreJson>) -> String {
     let id = uuid::Uuid::new_v4().to_string();
@@ -243,9 +257,13 @@ impl AnalyticsCore {
             permits: Arc::new(Semaphore::new(MAX_CONCURRENT_EVENTS)),
             in_flight: InFlightTracker::new(),
             legacy_aliased_at_startup,
-            identity: Mutex::new(Identity {
-                device_id: device_id(shipping_store.as_deref()),
-                account: None,
+            identity: Mutex::new({
+                let device_id = device_id(shipping_store.as_deref());
+                Identity {
+                    device_linked: device_linked(shipping_store.as_deref(), &device_id),
+                    device_id,
+                    account: None,
+                }
             }),
             store: shipping_store,
             internal_build: false,
@@ -261,11 +279,28 @@ impl AnalyticsCore {
         }
     }
 
-    fn distinct_id(&self) -> String {
-        self.identity
+    /// Like PostHog's reset: later signed-out events and settings don't join the person the old
+    /// id was linked to.
+    fn replace_device_id(&self, identity: &mut Identity) {
+        identity.device_id = new_device_id(self.store.as_deref());
+        identity.device_linked = false;
+    }
+
+    /// Who to send as now, read once so an event's distinct id and account group agree. A
+    /// signed-out send never uses an id an identify linked to an account.
+    fn sender(&self) -> (String, Option<Account>) {
+        let mut identity = self
+            .identity
             .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .distinct_id()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if identity.account.is_none() && identity.device_linked {
+            self.replace_device_id(&mut identity);
+        }
+        (identity.distinct_id(), identity.account.clone())
+    }
+
+    fn distinct_id(&self) -> String {
+        self.sender().0
     }
 
     /// Adds the shared properties and returns the distinct id to send the event as.
@@ -277,13 +312,7 @@ impl AnalyticsCore {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .session_id(SystemTime::now());
-        let (distinct_id, account) = {
-            let identity = self
-                .identity
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner());
-            (identity.distinct_id(), identity.account.clone())
-        };
+        let (distinct_id, account) = self.sender();
 
         payload
             .props
@@ -410,8 +439,7 @@ impl AnalyticsCore {
     }
 
     /// Follows the local sign-in, so events carry the account as soon as it is known, before its
-    /// plan loads. Leaving an account first replaces this install's id, like PostHog's reset, so
-    /// later signed-out events and settings don't join the person that id was linked to.
+    /// plan loads. Leaving an account first replaces this install's id.
     fn set_account(&self, user_id: Option<&str>, internal: bool) -> bool {
         let user_id = user_id.filter(|id| !id.is_empty());
         {
@@ -430,7 +458,7 @@ impl AnalyticsCore {
                 return false;
             }
             if identity.account.is_some() {
-                identity.device_id = new_device_id(self.store.as_deref());
+                self.replace_device_id(&mut identity);
             }
             identity.account = user_id.map(|user_id| Account {
                 user_id: user_id.to_owned(),
@@ -523,6 +551,24 @@ impl AnalyticsCore {
         };
         let guard = self.in_flight.acquire();
         *last = Some(signature);
+        {
+            let mut identity = self
+                .identity
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            if identity.device_id == device_id && !identity.device_linked {
+                if let Some(store) = &self.store
+                    && let Err(error) = store.set(
+                        ANALYTICS_STORE_SCOPE,
+                        LINKED_DEVICE_ID_STORE_KEY,
+                        Value::String(device_id.clone()),
+                    )
+                {
+                    tracing::debug!(%error, "failed to persist the analytics device link");
+                }
+                identity.device_linked = true;
+            }
+        }
 
         let trial_end_date = trial_end
             .and_then(|ts| chrono::DateTime::from_timestamp(ts, 0))
@@ -1405,6 +1451,68 @@ mod tests {
             .unwrap();
         assert_eq!(note["$distinct_id"], "user-2");
         assert_eq!(note["properties"]["$groups"]["account"], "user-2");
+    }
+
+    #[test]
+    fn a_sign_out_while_the_app_was_closed_retires_the_linked_install_id() {
+        let rt = runtime();
+        let server = rt.block_on(MockServer::start());
+        rt.block_on(async {
+            Mock::given(method("POST"))
+                .and(path("/i/v0/e/"))
+                .respond_with(ResponseTemplate::new(200))
+                .mount(&server)
+                .await;
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(StoreJson::at(dir.path().join("store.json")));
+        let launch = || {
+            AnalyticsCore::new(
+                AnalyticsClientBuilder::default().with_posthog_endpoint("phc_test", server.uri()),
+                rt.handle().clone(),
+                Some(store.clone()),
+                Box::new(|| true),
+            )
+        };
+
+        let signed_in = launch();
+        let linked = signed_in.distinct_id();
+        signed_in.restore_identity_finished();
+        signed_in.set_account(Some("user-1"), false);
+        assert!(signed_in.identify("user-1", false, "pro", None, None));
+        assert!(signed_in.flush(Duration::from_secs(5)));
+
+        let signed_out = launch();
+        signed_out.restore_identity_finished();
+        assert!(signed_out.sync_settings_properties(&Snapshot::new()));
+        assert!(signed_out.flush(Duration::from_secs(5)));
+        assert!(signed_out.track("app_started".into(), &[]));
+        assert!(signed_out.flush(Duration::from_secs(5)));
+        let fresh = signed_out.distinct_id();
+        assert_ne!(fresh, linked);
+        assert_eq!(launch().distinct_id(), fresh);
+
+        let sent: Vec<(String, String)> = rt
+            .block_on(server.received_requests())
+            .unwrap()
+            .iter()
+            .map(|request| {
+                let body: Value = serde_json::from_slice(&request.body).unwrap();
+                (
+                    body["event"].as_str().unwrap_or_default().to_owned(),
+                    body["$distinct_id"].as_str().unwrap_or_default().to_owned(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            sent,
+            [
+                ("$identify".to_owned(), "user-1".to_owned()),
+                ("$groupidentify".to_owned(), "user-1".to_owned()),
+                ("$set".to_owned(), fresh.clone()),
+                ("app_started".to_owned(), fresh),
+            ]
+        );
     }
 
     #[test]
