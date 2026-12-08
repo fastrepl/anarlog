@@ -3308,4 +3308,53 @@ mod tests {
             "the choice syncs to the account's other devices"
         );
     }
+
+    /// A footer watch whose first read failed never read again, so recaps kept the footer the
+    /// account had turned off until that preference changed once more.
+    #[gpui::test]
+    fn recap_footer_choice_is_read_again_after_a_failed_read(cx: &mut gpui::TestAppContext) {
+        let (_fixture, popover, cx) = open_email(cx, ("restricted", None), &[]);
+        let footer = |popover: &Entity<SharePopover>, cx: &mut gpui::VisualTestContext| {
+            popover.read_with(cx, |p, _| {
+                p.recap_footer.as_ref().map(|setting| setting.value.clone())
+            })
+        };
+        settle(cx, |cx| footer(&popover, cx).is_some());
+        popover.update(cx, |p, cx| p.toggle_recap_footer(cx));
+        settle(cx, |cx| footer(&popover, cx) == Some(json!(false)));
+        let runtime = popover.read_with(cx, |p, _| p.runtime.clone());
+        let alter = |sql: &'static str| {
+            block_on(
+                runtime
+                    .service(move |services| async move {
+                        sqlx::query(sql).execute(services.db.pool()).await.unwrap();
+                        Ok(())
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()
+        };
+
+        // The popover opens again while settings reads fail.
+        alter("ALTER TABLE managed_app_settings RENAME TO managed_app_settings_hidden");
+        let (reopened, cx) = cx.add_window_view(|window, cx| {
+            SharePopover::new(SessionId("s-recap".into()), runtime.clone(), window, cx)
+        });
+        settle(cx, |cx| {
+            reopened.read_with(cx, |p, _| p.recap_footer_loaded)
+        });
+        assert_eq!(
+            footer(&reopened, cx),
+            None,
+            "Send goes ahead with the default footer while reads fail"
+        );
+
+        // Reads recover with the preference unchanged, and later recaps leave the footer off.
+        alter("ALTER TABLE managed_app_settings_hidden RENAME TO managed_app_settings");
+        settle(cx, |cx| {
+            cx.executor().advance_clock(Duration::from_secs(1));
+            footer(&reopened, cx) == Some(json!(false))
+        });
+    }
 }
