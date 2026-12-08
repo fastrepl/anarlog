@@ -3564,6 +3564,15 @@ mod attachment_pause_tests {
         };
 
         let note = cx.read(|cx| app_entity.read(cx).workspace.read(cx).note().clone());
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !cx.read(|cx| note.read(cx).brief_loaded_for_test()) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for the note's model and brief"
+            );
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
         cx.update(|cx| note.update(cx, |note, cx| note.start_test_brief(cx)));
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         while cx.read(|cx| memo.read(cx).is_pristine()) {
