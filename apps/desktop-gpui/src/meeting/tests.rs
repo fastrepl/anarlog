@@ -287,13 +287,13 @@ async fn start_needing_transcription_setup_uses_on_device_or_records_audio_only(
         Some(Setup::Provider)
     );
     // "Transcribe now" before setup names the same fix where no on-device engine stands in.
-    let mut signed_out = services.clone();
-    signed_out.cloud =
-        Arc::new(|| Box::pin(async { Err(ServiceError::Failed(SIGN_IN_FOR_AI.into())) }));
+    let mut without_cloud = services.clone();
+    without_cloud.cloud =
+        Arc::new(|| Box::pin(async { panic!("cloud resolver must not be called") }));
     let request = crate::dictation::transcribe::Request {
         preferences: super::config::preferences(&fixture.runtime).await.unwrap(),
     };
-    let error = crate::dictation::transcribe::target(&signed_out, &request)
+    let error = crate::dictation::transcribe::target(&without_cloud, &request)
         .await
         .err()
         .unwrap();
