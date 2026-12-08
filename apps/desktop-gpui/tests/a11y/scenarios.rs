@@ -180,6 +180,18 @@ fn navigation_lists_folders_as_a_tree_and_keeps_an_open_folder_selected() {
     assert_eq!(northwind.raw().level(), Some(2));
     navigation.find(Role::Button, "Research");
 
+    // The chevron is a named button that folds the subfolders away and back.
+    app.press(navigation.find(Role::Button, "Collapse").id);
+    let tree = app.tree();
+    let navigation = tree.find(Role::Navigation, "Workspace");
+    assert!(navigation.try_find(Role::Button, "Northwind").is_none());
+    let expand = navigation.find(Role::Button, "Expand");
+    assert_eq!(expand.expanded(), Some(false));
+    app.press(expand.id);
+    let tree = app.tree();
+    let navigation = tree.find(Role::Navigation, "Workspace");
+    let northwind = navigation.find(Role::Button, "Northwind");
+
     // A folder opens its page beside the navigation, selected in it.
     app.press(northwind.id);
     let tree = app.tree();

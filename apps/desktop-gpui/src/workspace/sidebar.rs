@@ -562,6 +562,9 @@ impl WorkspaceView {
                     row.child(
                         div()
                             .id(SharedString::from(format!("nav-folder-toggle-{path}")))
+                            .a11y_button(if expanded { "Collapse" } else { "Expand" })
+                            .a11y_language(crate::i18n::SOURCE_LOCALE)
+                            .aria_expanded(expanded)
                             .size(px(20.))
                             .flex_shrink_0()
                             .flex()
