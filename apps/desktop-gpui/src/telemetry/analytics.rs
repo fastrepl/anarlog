@@ -5,7 +5,6 @@ use std::time::{Duration, SystemTime};
 
 use anlg_analytics::{
     AnalyticsClient, AnalyticsClientBuilder, AnalyticsGroup, AnalyticsPayload, PropertiesPayload,
-    legacy_pseudonymous_device_id,
 };
 use anlg_desktop_identity::{Channel, store_json::StoreJson};
 use serde_json::{Map, Value, json};
@@ -19,6 +18,8 @@ const MAX_DURATION: Duration = Duration::from_secs(24 * 60 * 60);
 const ANALYTICS_STORE_SCOPE: &str = "analytics";
 const LEGACY_ALIAS_STORE_KEY: &str = "LegacyDistinctIdAliased";
 const FIRST_OPENED_STORE_KEY: &str = "AppFirstOpened";
+/// Signed-in accounts on these domains belong to the team; only the resulting flag is sent.
+const INTERNAL_EMAIL_DOMAINS: &[&str] = &["fastrepl.com", "hyprnote.com", "anarlog.so"];
 
 struct SessionTracker {
     id: uuid::Uuid,
@@ -103,6 +104,7 @@ impl Drop for InFlightGuard {
 #[derive(Clone)]
 struct PendingIdentity {
     user_id: String,
+    internal: bool,
     plan: String,
     trial_end: Option<i64>,
     created_at: Option<String>,
@@ -112,10 +114,8 @@ struct AnalyticsCore {
     client: AnalyticsClient,
     permits: Arc<Semaphore>,
     in_flight: InFlightTracker,
-    shipping_store: Option<Arc<StoreJson>>,
-    legacy_aliased: Arc<AtomicBool>,
-    legacy_alias_claimed: Arc<AtomicBool>,
     legacy_aliased_at_startup: bool,
+    internal_build: bool,
     first_open_recorded: Arc<AtomicBool>,
     first_open_claimed: Arc<AtomicBool>,
     groups: Mutex<HashMap<String, String>>,
@@ -152,70 +152,19 @@ pub(super) fn init(channel: Option<Channel>, shipping_store: Option<Arc<StoreJso
     if let Some(key) = option_env!("POSTHOG_API_KEY").filter(|key| key.starts_with("phc_")) {
         builder = builder.with_posthog(key);
     }
-    let core = AnalyticsCore::new(
+    let mut core = AnalyticsCore::new(
         builder.build(),
         runtime.handle().clone(),
         shipping_store,
         Box::new(super::telemetry_enabled),
     );
+    core.internal_build = matches!(channel, Some(Channel::Dev | Channel::Staging))
+        || std::env::var_os("CI").is_some()
+        || std::env::var_os("GITHUB_ACTIONS").is_some();
     let _ = ANALYTICS.set(AnalyticsHolder {
         _runtime: runtime,
         core,
     });
-}
-
-async fn ensure_legacy_alias_in_task(
-    client: &AnalyticsClient,
-    store: Option<&Arc<StoreJson>>,
-    machine_id: &str,
-    aliased: &AtomicBool,
-    claimed: &AtomicBool,
-) {
-    if aliased.load(Ordering::Acquire) {
-        return;
-    }
-    let Some(store) = store else {
-        return;
-    };
-    let store_read = store.clone();
-    let already = tokio::task::spawn_blocking(move || {
-        store_read
-            .get(ANALYTICS_STORE_SCOPE, LEGACY_ALIAS_STORE_KEY)
-            .ok()
-            .flatten()
-            == Some(Value::Bool(true))
-    })
-    .await
-    .unwrap_or(false);
-    if already {
-        aliased.store(true, Ordering::Release);
-        return;
-    }
-    if claimed
-        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-        .is_err()
-    {
-        return;
-    }
-    let legacy_id = legacy_pseudonymous_device_id(machine_id);
-    if let Err(error) = client.merge_distinct_ids(machine_id, legacy_id).await {
-        claimed.store(false, Ordering::Release);
-        tracing::debug!(%error, "legacy analytics id merge delivery failed");
-        return;
-    }
-    aliased.store(true, Ordering::Release);
-    let store_write = store.clone();
-    let persisted = tokio::task::spawn_blocking(move || {
-        store_write.set(
-            ANALYTICS_STORE_SCOPE,
-            LEGACY_ALIAS_STORE_KEY,
-            Value::Bool(true),
-        )
-    })
-    .await;
-    if let Ok(Err(error)) = persisted {
-        tracing::debug!(%error, "failed to persist legacy analytics alias marker");
-    }
 }
 
 impl AnalyticsCore {
@@ -236,10 +185,8 @@ impl AnalyticsCore {
             client,
             permits: Arc::new(Semaphore::new(MAX_CONCURRENT_EVENTS)),
             in_flight: InFlightTracker::new(),
-            shipping_store,
-            legacy_aliased: Arc::new(AtomicBool::new(legacy_aliased_at_startup)),
-            legacy_alias_claimed: Arc::new(AtomicBool::new(false)),
             legacy_aliased_at_startup,
+            internal_build: false,
             first_open_recorded: Arc::new(AtomicBool::new(false)),
             first_open_claimed: Arc::new(AtomicBool::new(false)),
             groups: Mutex::new(HashMap::new()),
@@ -251,6 +198,26 @@ impl AnalyticsCore {
             runtime,
             enabled,
         }
+    }
+
+    /// The signed-in account's user id, so events join the account's person even on devices whose
+    /// own person can no longer merge into it; the device fingerprint while signed out.
+    fn distinct_id(&self) -> String {
+        self.pending_identity
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .as_ref()
+            .map_or_else(anlg_host::fingerprint, |identity| identity.user_id.clone())
+    }
+
+    fn is_internal(&self) -> bool {
+        self.internal_build
+            || self
+                .pending_identity
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .as_ref()
+                .is_some_and(|identity| identity.internal)
     }
 
     fn enrich(&self, payload: &mut AnalyticsPayload) {
@@ -293,6 +260,10 @@ impl AnalyticsCore {
             .props
             .entry("analytics_schema_version".into())
             .or_insert(1.into());
+        payload
+            .props
+            .entry("is_internal".into())
+            .or_insert(self.is_internal().into());
         payload
             .props
             .entry("app_identifier".into())
@@ -338,16 +309,11 @@ impl AnalyticsCore {
         let mut payload = builder.build();
         self.enrich(&mut payload);
         let client = self.client.clone();
-        let store = self.shipping_store.clone();
-        let aliased = self.legacy_aliased.clone();
-        let claimed = self.legacy_alias_claimed.clone();
-        let machine_id = anlg_host::fingerprint();
+        let distinct_id = self.distinct_id();
         self.runtime.spawn(async move {
             let _permit = permit;
             let _guard = guard;
-            ensure_legacy_alias_in_task(&client, store.as_ref(), &machine_id, &aliased, &claimed)
-                .await;
-            if let Err(error) = client.event(machine_id, payload).await {
+            if let Err(error) = client.event(distinct_id, payload).await {
                 tracing::debug!(%error, "analytics event delivery failed");
             }
         });
@@ -374,16 +340,11 @@ impl AnalyticsCore {
         }
         let payload = builder.build();
         let client = self.client.clone();
-        let store = self.shipping_store.clone();
-        let aliased = self.legacy_aliased.clone();
-        let claimed = self.legacy_alias_claimed.clone();
-        let machine_id = anlg_host::fingerprint();
+        let distinct_id = self.distinct_id();
         self.runtime.spawn(async move {
             let _permit = permit;
             let _guard = guard;
-            ensure_legacy_alias_in_task(&client, store.as_ref(), &machine_id, &aliased, &claimed)
-                .await;
-            if let Err(error) = client.set_properties(machine_id, payload).await {
+            if let Err(error) = client.set_properties(distinct_id, payload).await {
                 tracing::debug!(%error, "analytics properties delivery failed");
             }
         });
@@ -393,6 +354,7 @@ impl AnalyticsCore {
     fn identify(
         &self,
         user_id: &str,
+        internal: bool,
         plan: &str,
         trial_end: Option<i64>,
         created_at: Option<&str>,
@@ -409,6 +371,7 @@ impl AnalyticsCore {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner()) = Some(PendingIdentity {
             user_id: user_id.to_owned(),
+            internal,
             plan: plan.to_owned(),
             trial_end,
             created_at: created_at.clone(),
@@ -417,7 +380,8 @@ impl AnalyticsCore {
             return false;
         }
         let app_version = crate::platform::package::VERSION;
-        let signature = format!("{user_id}:{plan}:{trial_end:?}:{created_at:?}:{app_version}");
+        let signature =
+            format!("{user_id}:{internal}:{plan}:{trial_end:?}:{created_at:?}:{app_version}");
         {
             let mut last = self
                 .last_identify
@@ -441,6 +405,7 @@ impl AnalyticsCore {
                 .map(|dt| dt.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
             let mut set_props = PropertiesPayload::builder()
                 .set("is_signed_up", true)
+                .set("is_internal", self.is_internal())
                 .set("app_version", app_version)
                 .set("app_shell", "gpui")
                 .set("platform", std::env::consts::OS)
@@ -462,22 +427,11 @@ impl AnalyticsCore {
                 properties: group_props,
             });
             let client = self.client.clone();
-            let store = self.shipping_store.clone();
-            let aliased = self.legacy_aliased.clone();
-            let claimed = self.legacy_alias_claimed.clone();
             let user_id = user_id.to_owned();
             let machine_id = anlg_host::fingerprint();
             self.runtime.spawn(async move {
                 let _permit = permit;
                 let _guard = guard;
-                ensure_legacy_alias_in_task(
-                    &client,
-                    store.as_ref(),
-                    &machine_id,
-                    &aliased,
-                    &claimed,
-                )
-                .await;
                 if let Err(error) = client.identify(user_id, machine_id, payload).await {
                     tracing::debug!(%error, "analytics identify delivery failed");
                 }
@@ -497,6 +451,7 @@ impl AnalyticsCore {
         };
         self.identify(
             &pending.user_id,
+            pending.internal,
             &pending.plan,
             pending.trial_end,
             pending.created_at.as_deref(),
@@ -587,23 +542,13 @@ impl AnalyticsCore {
         self.enrich(&mut payload);
         let client = self.client.clone();
         let store = store.clone();
-        let aliased = self.legacy_aliased.clone();
-        let alias_claimed = self.legacy_alias_claimed.clone();
         let recorded = self.first_open_recorded.clone();
         let claimed = self.first_open_claimed.clone();
-        let machine_id = anlg_host::fingerprint();
+        let distinct_id = self.distinct_id();
         self.runtime.spawn(async move {
             let _permit = permit;
             let _guard = guard;
-            ensure_legacy_alias_in_task(
-                &client,
-                Some(&store),
-                &machine_id,
-                &aliased,
-                &alias_claimed,
-            )
-            .await;
-            match client.event(machine_id, payload).await {
+            match client.event(distinct_id, payload).await {
                 Ok(()) => {
                     recorded.store(true, Ordering::Release);
                     let persisted = tokio::task::spawn_blocking(move || {
@@ -703,13 +648,25 @@ pub(super) fn set_properties(set: Map<String, Value>, set_once: Map<String, Valu
 
 pub(super) fn identify(
     user_id: &str,
+    email: Option<&str>,
     plan: &str,
     trial_end: Option<i64>,
     created_at: Option<&str>,
 ) {
     if let Some(holder) = ANALYTICS.get() {
-        let _ = holder.core.identify(user_id, plan, trial_end, created_at);
+        let internal = email.is_some_and(is_internal_email);
+        let _ = holder
+            .core
+            .identify(user_id, internal, plan, trial_end, created_at);
     }
+}
+
+fn is_internal_email(email: &str) -> bool {
+    email.rsplit_once('@').is_some_and(|(_, domain)| {
+        INTERNAL_EMAIL_DOMAINS
+            .iter()
+            .any(|internal| domain.eq_ignore_ascii_case(internal))
+    })
 }
 
 pub(super) fn sync_identity() {
@@ -798,7 +755,7 @@ mod tests {
             Box::new(move || toggle.load(Ordering::SeqCst)),
         );
         assert!(!core.track("app_opened".into(), &[]));
-        assert!(!core.identify("user-1", "pro", None, Some("2026-01-01T00:00:00Z")));
+        assert!(!core.identify("user-1", false, "pro", None, Some("2026-01-01T00:00:00Z")));
         assert!(core.groups.lock().unwrap().is_empty());
         assert!(core.last_identify.lock().unwrap().is_none());
         assert_eq!(core.permits.available_permits(), MAX_CONCURRENT_EVENTS);
@@ -905,7 +862,7 @@ mod tests {
     }
 
     #[test]
-    fn track_set_properties_and_legacy_alias_deliver_and_flush_cleanly() {
+    fn track_and_set_properties_deliver_and_flush_cleanly_without_merging_ids() {
         let rt = runtime();
         let server = rt.block_on(MockServer::start());
         rt.block_on(async {
@@ -931,12 +888,6 @@ mod tests {
         assert!(core.track_first_open_if_needed(Some(&store)));
         assert!(!core.track_first_open_if_needed(Some(&store)));
         assert!(core.flush(Duration::from_secs(5)));
-        assert_eq!(
-            store
-                .get(ANALYTICS_STORE_SCOPE, LEGACY_ALIAS_STORE_KEY)
-                .unwrap(),
-            Some(Value::Bool(true))
-        );
         assert_eq!(
             store
                 .get(ANALYTICS_STORE_SCOPE, FIRST_OPENED_STORE_KEY)
@@ -989,12 +940,9 @@ mod tests {
                 body["event"].as_str().unwrap_or_default().to_owned()
             })
             .collect();
-        assert_eq!(
-            event_names,
-            ["$merge_dangerously", "app_first_opened", "$set", "$set"]
-        );
+        assert_eq!(event_names, ["app_first_opened", "$set", "$set"]);
 
-        let first_open_body: Value = serde_json::from_slice(&requests[1].body).unwrap();
+        let first_open_body: Value = serde_json::from_slice(&requests[0].body).unwrap();
         assert_eq!(
             first_open_body["properties"]["first_open_marker"],
             "local_install"
@@ -1010,7 +958,7 @@ mod tests {
         );
         assert!(first_open_body["properties"]["$session_id"].is_string());
 
-        let set_body: Value = serde_json::from_slice(&requests[2].body).unwrap();
+        let set_body: Value = serde_json::from_slice(&requests[1].body).unwrap();
         assert_eq!(
             set_body["properties"]["$set"]["current_stt_provider"],
             "anarlog"
@@ -1020,7 +968,7 @@ mod tests {
             "~anthropic/claude-sonnet-latest"
         );
 
-        let apple_set_body: Value = serde_json::from_slice(&requests[3].body).unwrap();
+        let apple_set_body: Value = serde_json::from_slice(&requests[2].body).unwrap();
         assert_eq!(
             apple_set_body["properties"]["$set"]["current_llm_model"],
             crate::product::provider_catalog::APPLE_FOUNDATION_MODEL
@@ -1028,51 +976,64 @@ mod tests {
     }
 
     #[test]
-    fn failed_legacy_alias_can_retry_until_persisted() {
+    fn signed_in_events_join_the_account_without_merging_the_device() {
         let rt = runtime();
         let server = rt.block_on(MockServer::start());
         rt.block_on(async {
-            Mock::given(method("POST"))
-                .and(path("/i/v0/e/"))
-                .respond_with(ResponseTemplate::new(500))
-                .up_to_n_times(1)
-                .mount(&server)
-                .await;
             Mock::given(method("POST"))
                 .and(path("/i/v0/e/"))
                 .respond_with(ResponseTemplate::new(200))
                 .mount(&server)
                 .await;
         });
-
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(StoreJson::at(dir.path().join("store.json")));
-        let client = AnalyticsClientBuilder::default()
-            .with_posthog_endpoint("phc_test", server.uri())
-            .build();
         let core = AnalyticsCore::new(
-            client,
+            AnalyticsClientBuilder::default()
+                .with_posthog_endpoint("phc_test", server.uri())
+                .build(),
             rt.handle().clone(),
-            Some(store.clone()),
+            Some(store),
             Box::new(|| true),
         );
 
         assert!(core.track("app_started".into(), &[]));
         assert!(core.flush(Duration::from_secs(5)));
-        assert_eq!(
-            store
-                .get(ANALYTICS_STORE_SCOPE, LEGACY_ALIAS_STORE_KEY)
-                .unwrap(),
-            None
-        );
-
-        assert!(core.track("app_opened".into(), &[]));
+        assert!(core.identify("user-1", true, "pro", None, None));
         assert!(core.flush(Duration::from_secs(5)));
+        assert!(core.track("note_created".into(), &[]));
+        assert!(core.flush(Duration::from_secs(5)));
+        core.clear_identity();
+        assert!(core.track("app_closed".into(), &[]));
+        assert!(core.flush(Duration::from_secs(5)));
+
+        let device = anlg_host::fingerprint();
+        let sent: Vec<(String, String, Value)> = rt
+            .block_on(server.received_requests())
+            .unwrap()
+            .iter()
+            .map(|request| {
+                let body: Value = serde_json::from_slice(&request.body).unwrap();
+                (
+                    body["event"].as_str().unwrap_or_default().to_owned(),
+                    body["$distinct_id"].as_str().unwrap_or_default().to_owned(),
+                    body["properties"]["is_internal"].clone(),
+                )
+            })
+            .collect();
         assert_eq!(
-            store
-                .get(ANALYTICS_STORE_SCOPE, LEGACY_ALIAS_STORE_KEY)
-                .unwrap(),
-            Some(Value::Bool(true))
+            sent,
+            [
+                ("app_started".to_owned(), device.clone(), json!(false)),
+                ("$identify".to_owned(), "user-1".to_owned(), Value::Null),
+                (
+                    "$groupidentify".to_owned(),
+                    "user-1".to_owned(),
+                    Value::Null
+                ),
+                ("note_created".to_owned(), "user-1".to_owned(), json!(true)),
+                ("app_closed".to_owned(), device, json!(false)),
+            ]
         );
     }
 
@@ -1081,12 +1042,6 @@ mod tests {
         let rt = runtime();
         let server = rt.block_on(MockServer::start());
         rt.block_on(async {
-            Mock::given(method("POST"))
-                .and(path("/i/v0/e/"))
-                .respond_with(ResponseTemplate::new(200))
-                .up_to_n_times(1)
-                .mount(&server)
-                .await;
             Mock::given(method("POST"))
                 .and(path("/i/v0/e/"))
                 .respond_with(ResponseTemplate::new(500))
@@ -1114,12 +1069,6 @@ mod tests {
 
         assert!(core.track_first_open_if_needed(Some(&store)));
         assert!(core.flush(Duration::from_secs(5)));
-        assert_eq!(
-            store
-                .get(ANALYTICS_STORE_SCOPE, LEGACY_ALIAS_STORE_KEY)
-                .unwrap(),
-            Some(Value::Bool(true))
-        );
         assert_eq!(
             store
                 .get(ANALYTICS_STORE_SCOPE, FIRST_OPENED_STORE_KEY)

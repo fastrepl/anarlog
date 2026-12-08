@@ -268,8 +268,14 @@ pub fn set_properties(set: Map<String, Value>, set_once: Map<String, Value>) {
     analytics::set_properties(set, set_once);
 }
 
-pub fn identify(user_id: &str, plan: &str, trial_end: Option<i64>, created_at: Option<&str>) {
-    analytics::identify(user_id, plan, trial_end, created_at);
+pub fn identify(
+    user_id: &str,
+    email: Option<&str>,
+    plan: &str,
+    trial_end: Option<i64>,
+    created_at: Option<&str>,
+) {
+    analytics::identify(user_id, email, plan, trial_end, created_at);
 }
 
 pub fn sync_settings_properties(snapshot: &Snapshot) {
