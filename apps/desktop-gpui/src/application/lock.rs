@@ -359,6 +359,13 @@ pub fn unlock_app(cx: &mut App) -> Task<bool> {
     })
 }
 
+/// Turning the lock on applies at once instead of when the settings watch reads the write
+/// back, so a failed read cannot leave the app open.
+pub fn turn_on(cx: &mut App) {
+    lock_app(cx);
+    set_enabled(Some(true), cx);
+}
+
 pub fn lock_app(cx: &mut App) {
     let capturing = capturing(cx);
     let (revealed, locked_notes) = update(cx, |lock| {
