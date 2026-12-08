@@ -476,7 +476,8 @@ impl ProviderServices {
     }
 
     /// The first installed on-device engine, in the provider list's order, so a recording
-    /// whose chosen transcription needs setup still gets transcribed without leaving the device.
+    /// whose chosen transcription needs setup still gets transcribed on this device. Repair
+    /// later resolves the chosen provider again, so it can use that provider once it is set up.
     /// An engine counts only when the model and language it will run are already downloaded.
     async fn ready_on_device(&self, preferences: &Preferences, batch: bool) -> Option<Connection> {
         let installed = (self.on_device)().await.installed_stt_models;
