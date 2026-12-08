@@ -72,7 +72,7 @@ pub fn init(service_name: &str, env: &Env) -> ObservabilityGuard {
                     .event_format(SafeEventFormatter),
             )
             .with(tracing_opentelemetry::layer().with_tracer(tracer))
-            .with(sentry::integrations::tracing::layer())
+            .with(sentry_layer())
             .init();
     } else {
         tracing_subscriber::registry()
@@ -82,11 +82,20 @@ pub fn init(service_name: &str, env: &Env) -> ObservabilityGuard {
                     .fmt_fields(SafeSpanFields)
                     .event_format(SafeEventFormatter),
             )
-            .with(sentry::integrations::tracing::layer())
+            .with(sentry_layer())
             .init();
     }
 
     ObservabilityGuard { otel_provider }
+}
+
+/// Events carry their enclosing spans' fields, so `anlg_user_error::sanitize_sentry_event`
+/// can group a failure by the request's route.
+pub fn sentry_layer<S>() -> sentry::integrations::tracing::SentryLayer<S>
+where
+    S: tracing::Subscriber + for<'a> LookupSpan<'a>,
+{
+    sentry::integrations::tracing::layer().enable_span_attributes()
 }
 
 struct SafeSpanFields;

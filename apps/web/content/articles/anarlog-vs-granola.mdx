@@ -1,0 +1,151 @@
+---
+meta_title: "Anarlog vs Granola: Local-First Notes vs a Managed Workspace"
+display_title: "Anarlog vs Granola"
+meta_description: "Compare Anarlog 2.0 and Granola on capture, storage, AI control, pricing, and privacy. Checked against public pages as of Dec 2026."
+author: "Anarlog Team"
+featured: false
+category: "Comparisons"
+date: "2026-12-08"
+---
+
+Anarlog is the better fit when the meeting record should stay on your computer, when you need to choose the transcription and summary provider, or when IT must lock Cloud Sync off. Granola is the better fit when you want a managed, bot-free notepad that turns typed notes into enhanced summaries in a shared workspace. Both capture device audio without joining the call; they differ on where the transcript lives and who processes it.
+
+We make Anarlog, an open-source local-first meeting notetaker (formerly Hyprnote). Granola details below were checked against Granola's public pricing, security, and help pages on Dec 8, 2026. Recheck the linked page before you buy or sign a DPA. This is not a head-to-head accuracy test.
+
+## Anarlog vs Granola at a glance
+
+| Decision | Anarlog | Granola |
+| --- | --- | --- |
+| Capture | Desktop mic and system audio. No meeting bot. | Desktop mic and system audio. No meeting bot. |
+| Where the record lives | Local SQLite on the device. Markdown is an export format. | Transcripts and notes in the Granola account, with a local cache for offline viewing. |
+| Transcription | On-device on Apple Silicon, a provider you or IT choose (BYOK), or optional Anarlog Cloud. | Managed cloud transcription (Granola names Deepgram and Assembly). |
+| Audio after the meeting | Configurable local retention, lockable by IT. | Desktop audio is transcribed in real time and is not stored. |
+| AI stack | You pick on-device, BYOK, or Anarlog Cloud. | Granola-managed models. Bring-your-own models are not available. |
+| Model training | Fastrepl does not train on meetings. A hosted or BYOK provider follows that provider's policy. | On by default for anonymized data on Basic and Business. Off by default on Enterprise. Third-party providers are not allowed to train. |
+| Open source | Desktop client is MIT-licensed on GitHub. | No open-source license on Granola's pricing or security pages. |
+| Platforms | macOS 15+. Windows and Linux desktop builds are in beta. Mobile is in beta. | macOS 14.2+, Windows 10+, iOS, Android, and Apple Watch. |
+| Compliance badges | None claimed. No SOC 2, ISO 27001, or HIPAA. | SOC 2 Type II. HIPAA for Enterprise with a BAA. No ISO 27001. Data on AWS in the United States. |
+| Listed price (Dec 2026) | Free local/BYOK. Pro $14/person/month or $140/person/year. | Basic $0 with 30-day visible history. Business $14/user/month. Enterprise from $35. |
+
+Sources: Anarlog [security](/security/), [pricing](/pricing/), [data and privacy](https://docs.anarlog.so/data-and-privacy), [install](https://docs.anarlog.so/desktop-installation), and [help](https://docs.anarlog.so/help). Granola [pricing](https://www.granola.ai/pricing), [security](https://www.granola.ai/security), [setup](https://docs.granola.ai/help-center/getting-started/setting-up-granola-for-the-first-time), [transcription](https://docs.granola.ai/help-center/taking-notes/transcription), [security FAQs](https://docs.granola.ai/help-center/consent-security-privacy/security-privacy-data-faqs), and [HIPAA](https://docs.granola.ai/help-center/consent-security-privacy/is-granola-hipaa-compliant), checked Dec 8, 2026.
+
+## How capture and notes work
+
+Neither product adds a bot to Zoom, Google Meet, Microsoft Teams, or other calls. Granola [starts transcription when you open a note](https://docs.granola.ai/help-center/taking-notes/transcription) and captures microphone plus system audio. Anarlog does the same from the desktop: [it does not join the call](https://docs.anarlog.so/help).
+
+The notepad is where the products diverge.
+
+Granola is built around notes you type while you listen. After the call, it [combines those notes with the transcript and calendar context](https://docs.granola.ai/help-center/taking-notes/ai-enhanced-notes) into enhanced notes. You can inspect where a point came from, edit the result, or regenerate it with a different template.
+
+<Image src="anarlog/blog/library/products/granola/notepad/2026-07-19-meeting-note.jpg" alt="Granola notepad beside a video call with background transcription active" />
+
+*Granola's first-party product image of the notepad working beside a call. Source: [Granola](https://www.granola.ai/).*
+
+Anarlog is a meeting notepad with a local database underneath. You can write a memo before and during the call, then generate a summary from your notes and the transcript. Sessions, notes, and transcripts live in local SQLite. Recordings and attachments are separate local files. Markdown is available as an export, not the working store. See [data, privacy, and retention](https://docs.anarlog.so/data-and-privacy).
+
+Anarlog 2.0 rebuilt that desktop UI in Rust on GPUI. Against Anarlog 1.4.35 on macOS, we measured cold launch at 4,404.8 ms to 248.7 ms and idle memory at 985.1 MiB to 52.2 MiB. Those numbers are not a comparison with Granola. The current stable download is 2.0.9. The 2.0.9 notes include a macOS crash fix when Apple Speech live transcription starts. If you tried 2.0 around early December 2026 and hit a recording crash, install the current stable build. Sources: [Rebuilding Anarlog in GPUI](/blog/rebuilding-anarlog-in-gpui/) and [desktop 2.0.9](/changelog/desktop/2.0.9/).
+
+## Where audio and transcripts go
+
+This is the sovereignty question.
+
+**Granola** sends desktop audio to its transcription providers in real time and [does not keep an audio file](https://docs.granola.ai/help-center/taking-notes/transcription). Transcripts and notes are stored in a [US-hosted AWS VPC](https://www.granola.ai/security), encrypted at rest and in transit. Granola's [security FAQs](https://docs.granola.ai/help-center/consent-security-privacy/security-privacy-data-faqs), as of Dec 2026, say all data is stored on AWS in the United States and that EU, UK, Canada, or Australia residency is not offered. A local cache exists for faster access and offline viewing. That cache is not the same as a local-only processing path. Granola's security page states transcription and summarization use secure cloud processing.
+
+**Anarlog** keeps the canonical record on the computer. Audio can leave the device when you select a hosted speech provider, or when you share a session and include retained audio. Optional Anarlog Cloud (accounts, Cloud Sync ciphertext, shared notes, and hosted AI gateways) [currently runs in the United States](/security/). There is no certified EU cloud SKU on the public security page. For a local-only path, select on-device transcription and a local Intelligence model, leave Cloud Sync, sharing, and hosted providers off, and skip Chat web search, which still sends the query to a hosted research endpoint. See [data, privacy, and retention](https://docs.anarlog.so/data-and-privacy) and [Use Anarlog offline](https://docs.anarlog.so/offline).
+
+IT can deploy `managed_settings.json` beside `app.db` to lock `cloud_sync_enabled` to `false`, pin STT and LLM providers, and set `audio_retention`. Malformed policy fails closed at startup. Source: [Managed deployment and MDM](https://docs.anarlog.so/enterprise/managed-deployment). Desktop 2.0.8 also [asks people it places in the EU, EEA, Switzerland, or the UK](/changelog/desktop/2.0.8/) where meetings should be processed before a Pro trial switches transcription and summaries to Anarlog Cloud (US).
+
+Granola cannot currently run in a private cloud, and [bring-your-own models are not available](https://www.granola.ai/security). Anarlog's Free plan is built around on-device models or your own keys.
+
+## Training, certifications, and what we do not claim
+
+As of Dec 2026:
+
+- Granola [does not allow third parties](https://www.granola.ai/security) such as OpenAI or Anthropic to train on customer data. On plans other than Enterprise, Granola trains on anonymized data by default and users can opt out in Settings. Enterprise has training off by default. After opt-out, Granola [cannot guarantee](https://docs.granola.ai/help-center/consent-security-privacy/security-privacy-data-faqs) that anonymized data already in the pipeline was unused.
+- Granola holds [SOC 2 Type II](https://www.granola.ai/security) (certified July 2025) and publishes a [Trust Center](https://trust.granola.ai/). [ISO 27001 is not available](https://docs.granola.ai/help-center/consent-security-privacy/security-privacy-data-faqs). [HIPAA and a BAA](https://docs.granola.ai/help-center/consent-security-privacy/is-granola-hipaa-compliant) are for Enterprise only. Basic and Business should not be used for PHI. Granola offers a [DPA with EU and UK SCCs](https://docs.granola.ai/help-center/consent-security-privacy/security-privacy-data-faqs).
+- Fastrepl [does not use notes, transcripts, audio, or calendar data to train models](/security/). We do not claim SOC 2, ISO 27001, or HIPAA. A hosted trust center is not published. If you use Anarlog Cloud or a BYOK provider, that provider's retention and training policy applies to the audio or text you send.
+
+A SOC 2 report is about the vendor's controls. It does not by itself answer consent, data residency, or whether the other people on the call agreed to be transcribed. You remain responsible for notice and consent under the laws that apply to the call.
+
+## Pricing as of Dec 2026
+
+Recheck each vendor's pricing page. Promotions and annual terms change.
+
+| Plan | Anarlog | Granola |
+| --- | --- | --- |
+| Free | Unlimited on-device transcription, local notes, chat, and exports. Your own API keys can incur provider charges. | Basic at $0. AI notes, chat, shared folders, templates, Slack. Visible meeting history is 30 days. |
+| Paid individual / small team | Pro $14/person/month or $140/person/year. Hosted transcription and LLM, Cloud Sync, sharing, automations. | Business $14/user/month. Unlimited history, integrations, MCP, API. Billed monthly. |
+| Company | Enterprise is a founder-led custom rollout. | Enterprise from $35. SSO, SCIM, org-wide training opt-out, HIPAA workspaces, admin controls. |
+
+Sources: [Anarlog pricing](/pricing/) and [Granola pricing](https://www.granola.ai/pricing). Granola's [billing docs](https://docs.granola.ai/help-center/managing-your-account/subscriptions-and-billing) treat the 30-day Basic limit as an access limit. Older notes are not deleted. [CSV export](https://docs.granola.ai/help-center/sharing/exporting-notes) can include owned notes older than 30 days. Deleted notes and notes without a summary are excluded. Enterprise export is off until an admin enables it.
+
+Granola lists 31 desktop transcription languages and 17 mobile languages. The app UI is English only. Source: [Granola multi-language](https://docs.granola.ai/help-center/customising-granola/multi-language), checked Dec 8, 2026. Anarlog language coverage follows the transcription model you select. Built-in Soniqo on Apple Silicon covers 25 European languages. Source: [Anarlog help](https://docs.anarlog.so/help).
+
+## What Anarlog does not offer
+
+Be precise about the gaps, not only the architecture.
+
+- **No meeting bot, so no unattended attendance.** If the computer is closed, Anarlog is not in the call.
+- **No SOC 2, ISO 27001, or HIPAA.** Granola publishes SOC 2 Type II and HIPAA on Enterprise. If a questionnaire requires those badges this year, Granola's Enterprise packet is further along.
+- **No certified EU Anarlog Cloud.** Optional Cloud runs in the US. EU teams that cannot send meeting content to US-hosted AI should stay local or pin a contracted EU/BYOK endpoint in `managed_settings.json`.
+- **Built-in on-device speech is Apple Silicon only.** Windows, Linux, and Intel Macs need a local Deepgram-compatible server, Anarlog Cloud, or another configured provider.
+- **Windows and Linux desktop are still documented as beta.** macOS 15+ is the mature installer.
+- **Mobile is in beta** (TestFlight and Google Play). Granola ships iOS, Android, and Apple Watch apps on its plans.
+- **No Granola-style managed enhanced-notes workspace.** Granola's product is the hosted notepad plus shared folders, recipes, and voice typing. Anarlog's product is the local database plus optional cloud features you turn on.
+- **2.0 is new.** The GPUI rebuild shipped in late November 2026. 2.0.9 (Dec 6, 2026) includes a macOS Apple Speech recording crash fix. Treat recent 2.0 releases as something to trial on your hardware, not as a finished reliability story.
+
+Recent shipped notes, for context rather than a feature dump: [2.0.7](/changelog/desktop/2.0.7/) (automation starters, additional STT providers), [2.0.8](/changelog/desktop/2.0.8/) (new-device sync approval, EU processing prompt, domain SSO), [2.0.9](/changelog/desktop/2.0.9/) (macOS recording crash fix).
+
+## When Granola is the better fit
+
+Choose Granola when:
+
+- You want a polished notepad that fills in around the points you typed, and you are fine with cloud transcription.
+- The team already works in Granola shared folders, and Business or Enterprise integrations (Notion, HubSpot, Salesforce, MCP, API) are the workflow.
+- You need a SOC 2 Type II report and, on Enterprise, a HIPAA BAA.
+- In-person capture on iPhone or Android matters more than a local SQLite archive.
+- You do not want to download models, manage API keys, or operate an endpoint policy file.
+- You prefer that Granola delete the audio after transcription and you do not need a local recording to replay.
+
+Stay with Granola if that managed workspace already matches how you work. Switching tools is not automatically an improvement.
+
+## When Anarlog is the better fit
+
+Choose Anarlog when:
+
+- The canonical meeting record must live in local SQLite, with portable exports, rather than in a vendor workspace.
+- You need on-device transcription on Apple Silicon, or a provider your security team already contracts with.
+- IT must lock Cloud Sync off, pin STT/LLM endpoints, and set audio retention with fail-closed `managed_settings.json`.
+- You want to audit the desktop client. The MIT-licensed source is on [GitHub](https://github.com/fastrepl/anarlog).
+- You are an EU or North American team that restricts cloud notetakers and can run local or BYOK paths instead of Granola's US AWS store.
+- You need to import an existing recording or a Granola CSV, which Granola's live-only transcription path does not replace.
+
+Anarlog can [import Granola meeting history](https://docs.anarlog.so/help) from an official export. Test one meeting's title, notes, transcript, and speakers before you move an archive. Granola's CSV excludes notes without a summary.
+
+## Frequently asked questions
+
+### Is Anarlog a drop-in Granola replacement?
+
+No. Both are bot-free desktop notepads, but Granola's source of truth is the Granola account and Anarlog's is local SQLite. Granola's enhanced-notes workflow, mobile apps, and SOC 2 packet are not 1:1. If you need those, stay on Granola or run both during a trial.
+
+### Does Granola keep a recording I can play back?
+
+No, on desktop. Granola's [transcription docs](https://docs.granola.ai/help-center/taking-notes/transcription) say audio passes to the transcription provider in real time and is not saved, so there is no audio file to replay or re-transcribe. Anarlog can keep local audio for a period you (or IT) choose.
+
+### Can I run Granola fully offline?
+
+No. Granola caches notes locally for offline viewing, but [transcription and AI summarization use cloud processing](https://www.granola.ai/security). Anarlog can run offline if you prepare local speech and summary models first. Built-in on-device speech requires Apple Silicon.
+
+### Does Granola train on my meetings?
+
+On Basic and Business, anonymized data may be used for Granola's own model improvements unless you opt out. Enterprise is opted out by default. Third parties are not allowed to train on Granola customer data. Source: [Granola security](https://www.granola.ai/security) and [model training](https://docs.granola.ai/help-center/consent-security-privacy/model-training), as of Dec 2026.
+
+### Is Granola HIPAA compliant?
+
+Granola documents HIPAA for Enterprise customers with a BAA. It is not available on Basic or Business. Source: [Is Granola HIPAA compliant?](https://docs.granola.ai/help-center/consent-security-privacy/is-granola-hipaa-compliant), as of Dec 2026. Anarlog does not claim HIPAA.
+
+### Which is cheaper?
+
+For a local workflow, Anarlog Free has no monthly transcription cap. Granola Basic is $0 with a 30-day visible history. Paid list prices match at $14 per user per month (Anarlog Pro; Granola Business). Compare hosted minutes, integrations, and whether you already pay an LLM or STT vendor. Recheck [Anarlog](/pricing/) and [Granola](https://www.granola.ai/pricing).
+
+If the constraint is local ownership and a choice of AI provider, [download Anarlog](/download). If the constraint is a managed collaborative notepad with a SOC 2 report, use Granola and verify the current plan on granola.ai/pricing.

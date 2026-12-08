@@ -38,10 +38,21 @@ select throws_ok(
 );
 reset role;
 select tests.enable_workspace_plan((select workspace_id from email_join_state where name = 'main'), 'team', 3);
+insert into public.workspace_verified_domains (workspace_id, domain, status)
+select workspace_id, 'auto-join-company.test', 'pending_review' from email_join_state where name = 'main';
+select tests.authenticate_as('join_owner');
+select throws_ok(
+  $$ select public.set_workspace_email_auto_join((select workspace_id from email_join_state where name = 'main'), true) $$,
+  '22023', 'verify the email domain before enabling email auto-join',
+  'Auto-join cannot be enabled before the workspace proves it owns the domain'
+);
+reset role;
+update public.workspace_verified_domains set status = 'verified', verified_at = now()
+where workspace_id = (select workspace_id from email_join_state where name = 'main');
 select tests.authenticate_as('join_owner');
 select lives_ok(
   $$ select public.set_workspace_email_auto_join((select workspace_id from email_join_state where name = 'main'), true) $$,
-  'The owner of a Team workspace can enable auto-join without Enterprise'
+  'The owner of a Team workspace can enable auto-join on a verified domain without Enterprise'
 );
 select lives_ok(
   $$ select public.set_workspace_email_auto_join((select workspace_id from email_join_state where name = 'main'), true) $$,
@@ -155,6 +166,15 @@ reset role;
 select tests.create_supabase_user('join_new', 'new@auto-join-company.test');
 update auth.users set email_confirmed_at = now() where id = tests.get_supabase_uid('join_new');
 select is((select count(*) from public.workspace_memberships where workspace_id = (select workspace_id from email_join_state where name = 'main') and user_id = tests.get_supabase_uid('join_new')), 1::bigint, 'A new signup joins after its email is verified');
+
+delete from public.workspace_verified_domains where workspace_id = (select workspace_id from email_join_state where name = 'main');
+select tests.create_supabase_user('join_unproven', 'unproven@auto-join-company.test');
+update auth.users set email_confirmed_at = now(), last_sign_in_at = now() where id = tests.get_supabase_uid('join_unproven');
+select is((select count(*) from public.workspace_memberships where workspace_id = (select workspace_id from email_join_state where name = 'main') and user_id = tests.get_supabase_uid('join_unproven')), 0::bigint, 'An auto-join setting on a domain the workspace has not verified adds nobody');
+insert into public.workspace_verified_domains (workspace_id, domain, status, verified_at)
+select workspace_id, 'auto-join-company.test', 'verified', now() from email_join_state where name = 'main';
+update auth.users set last_sign_in_at = now() where id = tests.get_supabase_uid('join_unproven');
+select is((select count(*) from public.workspace_memberships where workspace_id = (select workspace_id from email_join_state where name = 'main') and user_id = tests.get_supabase_uid('join_unproven')), 1::bigint, 'Verifying the domain resumes automatic joining for the existing setting');
 
 delete from stripe.active_entitlements
 where customer = (select stripe_customer_id from public.workspaces where id = (select workspace_id from email_join_state where name = 'main'));

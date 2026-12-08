@@ -85,7 +85,7 @@ pub(super) async fn run_progressive_batch(
                 return Err(err);
             }
             Err(_) => {
-                tracing::error!("batch actor start notifier dropped before reporting result");
+                tracing::warn!("batch actor start notifier dropped before reporting result");
                 return Err(crate::BatchFailure::ProgressiveStartCancelled.into());
             }
         }
@@ -292,13 +292,14 @@ pub(super) fn report_stream_start_failure(
     myself: &ActorRef<BatchMsg>,
     notifier: &BatchStartNotifier,
     provider: &str,
-    error: &impl std::fmt::Debug,
+    error: &owhisper_client::Error,
     context: &str,
 ) {
     let raw_error = format!("{error:?}");
     let message = format_user_friendly_error(&raw_error);
     let failure = crate::BatchFailure::ProgressiveStartFailed {
         provider: provider.to_string(),
+        kind: error.into(),
         message: message.clone(),
     };
 
@@ -320,6 +321,7 @@ pub(super) fn report_start_failure(
         crate::Error::BatchFailed(failure) => failure,
         error => crate::BatchFailure::ProgressiveStartFailed {
             provider: "openai".to_string(),
+            kind: error.kind(),
             message: error.to_string(),
         },
     };
@@ -359,6 +361,7 @@ async fn process_stream_loop<S, Item, E, F>(
 ) where
     S: futures_util::Stream<Item = Result<Item, E>>,
     E: std::fmt::Debug,
+    for<'e> crate::BatchFailureKind: From<&'e E>,
     F: FnMut(Item) -> BatchStreamEvent,
 {
     let mut response_count = 0;
@@ -401,13 +404,19 @@ async fn process_stream_loop<S, Item, E, F>(
                         if let Some((provider, error_message, error_code)) =
                             provider_error_from_event(&event)
                         {
-                            let _ = error_code;
                             log_batch_failure(context, error_message);
                             let message = format_user_friendly_error(error_message);
+                            let kind = error_code
+                                .and_then(|code| u16::try_from(code).ok())
+                                .map_or(
+                                    crate::BatchFailureKind::ProviderRejected,
+                                    crate::BatchFailureKind::from_status,
+                                );
                             send_actor_message(
                                 &myself,
                                 BatchMsg::StreamError(crate::BatchFailure::ProgressiveStreamError {
                                     provider: provider.to_string(),
+                                    kind,
                                     message,
                                 }),
                                 context,
@@ -462,6 +471,7 @@ async fn process_stream_loop<S, Item, E, F>(
                             &myself,
                             BatchMsg::StreamError(crate::BatchFailure::ProgressiveStreamError {
                                 provider: provider.to_string(),
+                                kind: (&err).into(),
                                 message,
                             }),
                             context,
@@ -478,7 +488,7 @@ async fn process_stream_loop<S, Item, E, F>(
                             break;
                         }
 
-                        tracing::error!(
+                        tracing::warn!(
                             anarlog.response.count = response_count,
                             anarlog.completions.expected = expected_completions,
                             anarlog.completions.seen = completions_seen,
@@ -526,7 +536,7 @@ fn send_actor_message(
     message_kind: &str,
 ) {
     if let Err(_error) = myself.send_message(message) {
-        tracing::error!(
+        tracing::warn!(
             anarlog.operation = context,
             anarlog.message.kind = message_kind,
             error.type = "actor_message_delivery_failed",

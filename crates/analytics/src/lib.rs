@@ -325,9 +325,6 @@ fn safe_event_name(value: &str) -> &str {
 }
 
 #[derive(Clone)]
-pub struct DeviceFingerprint(pub String);
-
-#[derive(Clone)]
 pub struct AuthenticatedUserId(pub String);
 
 /// Sent by clients whose user turned usage data off; the server then captures no analytics for

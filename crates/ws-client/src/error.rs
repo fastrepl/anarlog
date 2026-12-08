@@ -22,6 +22,7 @@ pub enum Error {
     ConnectRetriesExhausted {
         attempts: usize,
         last_error: String,
+        status_code: Option<u16>,
         retry_after_secs: Option<u64>,
     },
     #[error("remote closed websocket{code_suffix}: {reason}")]
@@ -79,10 +80,11 @@ impl std::fmt::Debug for Error {
             Error::ConnectRetriesExhausted {
                 attempts,
                 last_error,
+                status_code,
                 retry_after_secs,
             } => write!(
                 f,
-                "ConnectRetriesExhausted({attempts}, retry_after={retry_after_secs:?}, {last_error})"
+                "ConnectRetriesExhausted({attempts}, status={status_code:?}, retry_after={retry_after_secs:?}, {last_error})"
             ),
             Error::RemoteClosed { code, reason, .. } => {
                 write!(f, "RemoteClosed(code={code:?}, reason={reason})")
@@ -137,6 +139,14 @@ impl Error {
         }
     }
 
+    pub fn status_code(&self) -> Option<u16> {
+        match self {
+            Error::ConnectFailed { status_code, .. }
+            | Error::ConnectRetriesExhausted { status_code, .. } => *status_code,
+            _ => None,
+        }
+    }
+
     pub fn retry_after_secs(&self) -> Option<u64> {
         match self {
             Error::ConnectFailed {
@@ -152,11 +162,13 @@ impl Error {
     pub fn connect_retries_exhausted(
         attempts: usize,
         last_error: impl Into<String>,
+        status_code: Option<u16>,
         retry_after_secs: Option<u64>,
     ) -> Self {
         Self::ConnectRetriesExhausted {
             attempts,
             last_error: last_error.into(),
+            status_code,
             retry_after_secs,
         }
     }

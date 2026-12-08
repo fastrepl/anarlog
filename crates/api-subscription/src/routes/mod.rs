@@ -6,6 +6,7 @@ pub(crate) mod scim;
 
 use axum::{
     Router,
+    http::HeaderMap,
     routing::{delete, get, post},
 };
 
@@ -16,6 +17,15 @@ pub use crate::trial::{Interval, StartTrialReason, StartTrialResponse};
 pub use account::DeleteAccountResponse;
 pub use domain::{DomainStatus, VerifyDomainRequest, VerifyDomainResponse};
 pub use rpc::{CanStartTrialReason, CanStartTrialResponse};
+
+const DEVICE_FINGERPRINT_HEADER: &str = "x-device-fingerprint";
+
+fn device_fingerprint(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get(DEVICE_FINGERPRINT_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .map(String::from)
+}
 
 pub fn router(config: SubscriptionConfig) -> Router {
     billing_router(config.clone()).merge(account_router(config))

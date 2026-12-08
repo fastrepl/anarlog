@@ -1,8 +1,9 @@
-use anlg_analytics::{AnalyticsClient, AnalyticsOptOut, DeviceFingerprint, ToAnalyticsPayload};
+use anlg_analytics::{AnalyticsClient, AnalyticsOptOut, ToAnalyticsPayload};
 use anlg_api_auth::AuthContext;
 use axum::{
     Extension,
     extract::{Query, State},
+    http::HeaderMap,
     response::{IntoResponse, Response},
 };
 use serde::Deserialize;
@@ -28,14 +29,14 @@ use crate::trial::{Interval, StartTrialQuery, StartTrialResponse, TrialOffer, Tr
 )]
 #[tracing::instrument(
     name = "subscription.start_trial",
-    skip(state, query, auth, device_fingerprint, analytics_opt_out),
+    skip(state, query, auth, headers, analytics_opt_out),
     fields(anarlog.subsystem = "subscription")
 )]
 pub async fn start_trial(
     State(state): State<AppState>,
     Query(query): Query<StartTrialQuery>,
     Extension(auth): Extension<AuthContext>,
-    device_fingerprint: Option<Extension<DeviceFingerprint>>,
+    headers: HeaderMap,
     analytics_opt_out: Option<Extension<AnalyticsOptOut>>,
 ) -> Response {
     let user_id = &auth.claims.sub;
@@ -44,8 +45,7 @@ pub async fn start_trial(
         .analytics
         .as_deref()
         .filter(|_| analytics_opt_out.is_none());
-    let device_fingerprint =
-        device_fingerprint.map(|Extension(DeviceFingerprint(fingerprint))| fingerprint);
+    let device_fingerprint = super::device_fingerprint(&headers);
 
     let source = if device_fingerprint.is_some() {
         "desktop"
@@ -235,7 +235,7 @@ where
 mod tests {
     use std::sync::Arc;
 
-    use anlg_analytics::{AnalyticsClientBuilder, AnalyticsOptOut, DeviceFingerprint};
+    use anlg_analytics::{AnalyticsClientBuilder, AnalyticsOptOut};
     use anlg_api_auth::{AuthContext, Claims};
     use anlg_api_env::{LoopsEnv, StripeEnv, SupabaseEnv};
     use axum::{
@@ -286,22 +286,18 @@ mod tests {
         )
         .with_analytics(Arc::new(analytics));
 
-        let mut router = billing_router(config)
-            .layer(Extension(DeviceFingerprint(
-                "device-fingerprint".to_string(),
-            )))
-            .layer(Extension(AuthContext {
-                token: "user-token".to_string(),
-                claims: Claims {
-                    sub: USER_ID.to_string(),
-                    email: None,
-                    entitlements: Vec::new(),
-                    subscription_status: None,
-                    trial_end: None,
-                    has_payment_method: None,
-                    referral_extension: None,
-                },
-            }));
+        let mut router = billing_router(config).layer(Extension(AuthContext {
+            token: "user-token".to_string(),
+            claims: Claims {
+                sub: USER_ID.to_string(),
+                email: None,
+                entitlements: Vec::new(),
+                subscription_status: None,
+                trial_end: None,
+                has_payment_method: None,
+                referral_extension: None,
+            },
+        }));
         if usage_data_off {
             router = router.layer(Extension(AnalyticsOptOut));
         }
@@ -310,6 +306,7 @@ mod tests {
                 Request::builder()
                     .method(Method::POST)
                     .uri("/start-trial")
+                    .header("x-device-fingerprint", "device-fingerprint")
                     .body(Body::empty())
                     .unwrap(),
             )
