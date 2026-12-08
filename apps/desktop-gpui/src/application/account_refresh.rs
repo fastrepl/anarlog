@@ -5,15 +5,16 @@ use std::{pin::pin, time::Duration};
 
 use desktop_runtime::ServiceError;
 use futures::future::{Either, select};
-use gpui::Context;
+use gpui::{App, Context};
 
-use super::ApplicationView;
+use super::{ApplicationView, toasts};
 use crate::product::cloud::{
     CloudServices, RefreshErrorKind, auth::SecureAuthProvider, classify_refresh_error,
 };
 
 pub(crate) const BASE_INTERVAL: Duration = Duration::from_secs(60);
 pub(crate) const MAX_BACKOFF: Duration = Duration::from_secs(15 * 60);
+pub(crate) const SESSION_EXPIRED_TOAST: &str = "auth-session-expired";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RefreshOutcome {
@@ -136,6 +137,42 @@ pub(crate) fn should_publish_account(
     }
 }
 
+/// Shipping's session-expired toast: it stays, even after its action starts sign-in, until the
+/// session renews or the account changes, because every cloud feature fails until then.
+fn show_session_expired(cloud: CloudServices, cx: &mut App) {
+    let message =
+        crate::i18n::t_resolved("Your session has expired. Sign in again to reconnect.", cx);
+    let sign_in = crate::i18n::t_resolved("Sign in again", cx);
+    toasts::show(
+        toasts::Toast::error(message.text)
+            .locale(message.locale)
+            .id(SESSION_EXPIRED_TOAST)
+            .sticky()
+            .keep_on_action()
+            .localized_action(sign_in, move |_, cx| {
+                let started = cloud.sign_in();
+                cx.spawn(async move |cx| match started.await {
+                    Ok(()) | Err(ServiceError::Cancelled | ServiceError::Closed) => {}
+                    Err(error) => {
+                        tracing::warn!(%error, "sign-in from the session-expired toast did not start");
+                        cx.update(|cx| {
+                            let failed =
+                                crate::i18n::t_resolved("Couldn't open sign-in. Try again.", cx);
+                            toasts::show(
+                                toasts::Toast::error(failed.text)
+                                    .locale(failed.locale)
+                                    .id(failed.text),
+                                cx,
+                            );
+                        });
+                    }
+                })
+                .detach();
+            }),
+        cx,
+    );
+}
+
 pub(super) fn watch(cloud: CloudServices, cx: &mut Context<ApplicationView>) {
     let mut identities = cloud.identities();
     let mut refresh_signals = cloud.refresh_signals();
@@ -144,6 +181,8 @@ pub(super) fn watch(cloud: CloudServices, cx: &mut Context<ApplicationView>) {
         let mut run_now = true;
         let mut was_signed_in = identities.borrow().account_id.is_some();
         let mut had_failure = false;
+        // The identity generation whose session-expired toast is showing.
+        let mut expired_generation = None;
         loop {
             let paused = this
                 .update(cx, |this, _| this.writers_paused || this.closing)
@@ -151,6 +190,10 @@ pub(super) fn watch(cloud: CloudServices, cx: &mut Context<ApplicationView>) {
             let identity_updated = identities.has_changed().unwrap_or(false);
             let identity = identities.borrow_and_update().clone();
             let _ = *refresh_signals.borrow_and_update();
+            if expired_generation.is_some_and(|generation| generation != identity.generation) {
+                expired_generation = None;
+                cx.update(|cx| toasts::dismiss(SESSION_EXPIRED_TOAST, cx));
+            }
             if identity_updated {
                 state.reset();
                 had_failure = false;
@@ -192,6 +235,9 @@ pub(super) fn watch(cloud: CloudServices, cx: &mut Context<ApplicationView>) {
                         Ok(()) => {
                             had_failure = false;
                             state.record_success();
+                            if expired_generation.take().is_some() {
+                                cx.update(|cx| toasts::dismiss(SESSION_EXPIRED_TOAST, cx));
+                            }
                         }
                         Err(ServiceError::Closed) => break,
                         Err(ServiceError::Cancelled) => {}
@@ -212,9 +258,15 @@ pub(super) fn watch(cloud: CloudServices, cx: &mut Context<ApplicationView>) {
                             had_failure = true;
                             let outcome = state.record_failure(&error);
                             if let Some(message) = outcome.surface_error {
-                                let _ = this.update(cx, |this, cx| {
-                                    this.status(&format!("Account refresh: {message}"), cx)
-                                });
+                                if classify_refresh_error(&error) == RefreshErrorKind::AuthExpired {
+                                    expired_generation = Some(identity.generation);
+                                    let cloud = cloud.clone();
+                                    cx.update(|cx| show_session_expired(cloud, cx));
+                                } else {
+                                    let _ = this.update(cx, |this, cx| {
+                                        this.status(&format!("Account refresh: {message}"), cx)
+                                    });
+                                }
                             } else {
                                 tracing::warn!(
                                     %error,
@@ -477,5 +529,249 @@ mod tests {
             &Err(failed(SESSION_EXPIRED)),
             false
         ));
+    }
+
+    #[gpui::test]
+    fn revoked_refresh_token_keeps_a_sign_in_again_toast_until_the_session_renews(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::{
+            sync::{Arc, Mutex},
+            time::{SystemTime, UNIX_EPOCH},
+        };
+
+        use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+        use futures::{executor::block_on, future::BoxFuture};
+        use gpui::AppContext as _;
+        use serde_json::json;
+        use wiremock::{
+            Mock, MockServer, ResponseTemplate,
+            matchers::{method, path, query_param},
+        };
+        use zeroize::Zeroizing;
+
+        use crate::product::cloud::{
+            CloudConfig, CloudHost, SecretNames, auth::SecureStore, host::Handoff,
+        };
+
+        #[derive(Default)]
+        struct Store(Mutex<std::collections::HashMap<String, Zeroizing<String>>>);
+        impl SecureStore for Store {
+            fn read(
+                &self,
+                key: String,
+            ) -> BoxFuture<'static, desktop_runtime::Result<Option<Zeroizing<String>>>>
+            {
+                let value = self.0.lock().unwrap().get(&key).cloned();
+                Box::pin(async move { Ok(value) })
+            }
+            fn write(
+                &self,
+                key: String,
+                value: Zeroizing<String>,
+            ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+                self.0.lock().unwrap().insert(key, value);
+                Box::pin(async { Ok(()) })
+            }
+            fn remove(&self, key: String) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+                self.0.lock().unwrap().remove(&key);
+                Box::pin(async { Ok(()) })
+            }
+        }
+
+        #[derive(Default)]
+        struct Host(Mutex<Vec<reqwest::Url>>);
+        impl CloudHost for Host {
+            fn open_url(&self, _: reqwest::Url) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+            fn hand_off(
+                &self,
+                url: reqwest::Url,
+                _: Handoff,
+            ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+                self.0.lock().unwrap().push(url);
+                Box::pin(async { Ok(()) })
+            }
+            fn copy_text(
+                &self,
+                _: Zeroizing<String>,
+            ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+            fn export_recovery(
+                &self,
+                _: Zeroizing<String>,
+            ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+            fn flush_editor(
+                &self,
+                _: desktop_runtime::SessionId,
+            ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+        }
+
+        fn wait_for(
+            cx: &mut gpui::TestAppContext,
+            mut ready: impl FnMut(&mut gpui::TestAppContext) -> bool,
+        ) {
+            for _ in 0..600 {
+                cx.executor().advance_clock(Duration::from_millis(5));
+                cx.run_until_parked();
+                if ready(cx) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            panic!("condition did not become true in time");
+        }
+
+        const ACCOUNT: &str = "11111111-1111-4111-8111-111111111111";
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let session = |expires_at: u64| {
+            let claims = URL_SAFE_NO_PAD.encode(json!({"sub": ACCOUNT}).to_string());
+            json!({
+                "access_token": format!("header.{claims}.sig"),
+                "refresh_token": "fixture-refresh",
+                "token_type": "bearer",
+                "expires_at": expires_at,
+                "expires_in": 3600,
+                "user": {
+                    "id": ACCOUNT,
+                    "email": "user@example.invalid",
+                    "is_anonymous": false,
+                    "aud": "authenticated",
+                    "role": "authenticated",
+                    "app_metadata": {},
+                    "user_metadata": {},
+                    "created_at": "2026-01-01T00:00:00Z"
+                }
+            })
+        };
+
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let server = rt.block_on(MockServer::start());
+        let revoked = rt.block_on(
+            Mock::given(method("POST"))
+                .and(path("/auth/v1/token"))
+                .and(query_param("grant_type", "refresh_token"))
+                .respond_with(ResponseTemplate::new(400).set_body_json(json!({
+                    "code": 400,
+                    "error_code": "refresh_token_not_found",
+                    "msg": "Invalid Refresh Token: Refresh Token Not Found"
+                })))
+                .mount_as_scoped(&server),
+        );
+
+        crate::platform::os::go_headless();
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        let (runtime, ready) = crate::runtime_bridge::start(desktop_runtime::Profile {
+            database: root.join("library.sqlite"),
+        })
+        .unwrap();
+        let mut state = runtime.state();
+        while matches!(
+            *state.borrow_and_update(),
+            desktop_runtime::RuntimeState::Starting
+        ) {
+            block_on(state.changed()).unwrap();
+        }
+        let store = Arc::new(Store::default());
+        rt.block_on(store.write(
+            "expired-session:session".into(),
+            Zeroizing::new(session(now.saturating_sub(300)).to_string()),
+        ))
+        .unwrap();
+        let host = Arc::new(Host::default());
+        let cloud = rt
+            .block_on(CloudServices::new(
+                runtime.clone(),
+                CloudConfig {
+                    supabase: server.uri().parse().unwrap(),
+                    api: server.uri().parse().unwrap(),
+                    web: server.uri().parse().unwrap(),
+                    anon_key: "fixture-anon".into(),
+                    callback: "anarlog-dev://auth/callback".parse().unwrap(),
+                    secrets: SecretNames::Sandbox("expired-session".into()),
+                    device_fingerprint: "fixture-device".into(),
+                    device_name: "Fixture device".into(),
+                },
+                store,
+                host.clone(),
+            ))
+            .unwrap();
+
+        let view_runtime = runtime.clone();
+        let window = cx.add_window(|window, cx| {
+            ApplicationView::new(
+                view_runtime,
+                ready,
+                crate::launch::Storage {
+                    channel: None,
+                    root: root.clone(),
+                    database_dir: root.clone(),
+                    pointer: Some(root.join("storage.json")),
+                },
+                window,
+                cx,
+            )
+        });
+        let main_window: gpui::AnyWindowHandle = window.into();
+        let app = window.update(cx, |_, _, cx| cx.entity()).unwrap();
+        cx.update(|cx| app.update(cx, |app, cx| app.watch_cloud(cloud.clone(), cx)));
+
+        let offers_sign_in = |cx: &mut gpui::TestAppContext| {
+            cx.read(|cx| {
+                app.read(cx)
+                    .toasts
+                    .read(cx)
+                    .has_active_action(SESSION_EXPIRED_TOAST)
+            })
+        };
+        wait_for(cx, offers_sign_in);
+        cx.executor().advance_clock(Duration::from_secs(30));
+        cx.run_until_parked();
+        assert!(offers_sign_in(cx), "the expired session stays on screen");
+
+        let started = cx
+            .update(|cx| {
+                cx.update_window(main_window, |_, window, cx| {
+                    toasts::trigger_action(SESSION_EXPIRED_TOAST, window, cx)
+                })
+            })
+            .unwrap();
+        assert!(started);
+        wait_for(cx, |_| !host.0.lock().unwrap().is_empty());
+        assert_eq!(host.0.lock().unwrap()[0].path(), "/auth");
+        assert!(
+            offers_sign_in(cx),
+            "sign-in can be retried until the session renews"
+        );
+
+        drop(revoked);
+        rt.block_on(
+            Mock::given(method("POST"))
+                .and(path("/auth/v1/token"))
+                .and(query_param("grant_type", "refresh_token"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(session(now + 3600)))
+                .mount(&server),
+        );
+        cloud.notify_manual_refresh(true);
+        wait_for(cx, |cx| {
+            !cx.read(|cx| toasts::is_showing(SESSION_EXPIRED_TOAST, cx))
+        });
+
+        let _ =
+            cx.update(|cx| cx.update_window(main_window, |_, window, _| window.remove_window()));
+        drop(server);
+        block_on(runtime.shutdown()).unwrap();
     }
 }

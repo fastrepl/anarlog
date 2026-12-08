@@ -24,8 +24,10 @@ pub struct EngineResources {
 
 pub const UNAVAILABLE_ON_PLATFORM: &str = "Unavailable on this platform";
 pub const NOT_IN_BUILD: &str = "Not available in this build";
-pub const MODEL_NOT_DOWNLOADED: &str =
+pub(crate) const MODEL_NOT_DOWNLOADED: &str =
     "Download the model in Manage local models before starting it";
+pub(crate) const NEEDS_APPLE_SILICON: &str =
+    "This model requires Apple Silicon; choose a cloud transcription provider on this platform";
 
 struct DownloadRuntime {
     directory: PathBuf,
@@ -153,9 +155,7 @@ impl ModelService {
 
     fn ensure_available(&self, model: &LocalModel) -> Result<()> {
         match self.unavailable(model) {
-            Some(UNAVAILABLE_ON_PLATFORM) => Err(failure(
-                "This model requires Apple Silicon; choose a cloud transcription provider on this platform",
-            )),
+            Some(UNAVAILABLE_ON_PLATFORM) => Err(failure(NEEDS_APPLE_SILICON)),
             Some(_) => Err(failure(format!(
                 "{} is not available in this build of Anarlog; choose another model or provider",
                 model.display_name()
