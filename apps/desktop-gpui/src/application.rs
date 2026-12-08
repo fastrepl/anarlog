@@ -1051,7 +1051,7 @@ impl ApplicationView {
         if self.force_window_chrome {
             return true;
         }
-        !cfg!(target_os = "macos")
+        !(cfg!(target_os = "macos") || std::env::var_os("ANLG_FAKE_MACOS").is_some())
     }
 
     fn sync_input_blocked(&self, cx: &mut gpui::App) {
