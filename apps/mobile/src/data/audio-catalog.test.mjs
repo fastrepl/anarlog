@@ -40,6 +40,14 @@ test("maps a device-local audio attachment to a playable file", () => {
   });
 });
 
+test("marks audio a desktop recorded without transcription", () => {
+  assert.equal(
+    mapSessionAudioRows([{ ...row, untranscribed_audio: 1 }])
+      ?.recordedWithoutTranscription,
+    true,
+  );
+});
+
 test("does not treat synced metadata as a local audio file", () => {
   const synced = mapSessionAudioRows([
     { ...row, available_locally: 0, local_relative_path: "" },
