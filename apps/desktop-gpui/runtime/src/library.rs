@@ -248,6 +248,8 @@ fn prosemirror_value_has_content(node: &serde_json::Value) -> bool {
 
 /// Notes ordered like shipping's timeline: by the start of the calendar event they were created
 /// from (the live event, else the copy saved on the note), falling back to creation time.
+/// `+d.kind` keeps the note-body lookups on the session index; without planner statistics
+/// SQLite picks the kind index instead and reads every note for each session.
 fn library_sql(filter: &str, oldest: bool) -> String {
     let order = if oldest { "ASC" } else { "DESC" };
     format!(
@@ -297,12 +299,12 @@ fn library_sql(filter: &str, oldest: bool) -> String {
             has_related_content,
             CASE WHEN has_related_content = 0 THEN COALESCE(
                 (SELECT d.body FROM session_documents d
-                    WHERE d.session_id = timed.id AND d.kind = 'note' AND d.deleted_at IS NULL
+                    WHERE d.session_id = timed.id AND +d.kind = 'note' AND d.deleted_at IS NULL
                     ORDER BY CASE WHEN d.id = d.session_id THEN 0 ELSE 1 END, d.created_at, d.id LIMIT 1), '')
             ELSE '' END AS note_body,
             CASE WHEN has_related_content = 0 THEN COALESCE(
                 (SELECT d.body_format FROM session_documents d
-                    WHERE d.session_id = timed.id AND d.kind = 'note' AND d.deleted_at IS NULL
+                    WHERE d.session_id = timed.id AND +d.kind = 'note' AND d.deleted_at IS NULL
                     ORDER BY CASE WHEN d.id = d.session_id THEN 0 ELSE 1 END, d.created_at, d.id LIMIT 1), '')
             ELSE '' END AS note_format
         FROM timed
@@ -694,6 +696,37 @@ async fn load_session(services: &Services, id: SessionId) -> Result<OpenSession>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Without planner statistics, SQLite read every note to find one session's note body,
+    /// which made the note list take seconds to load with a few thousand notes.
+    #[tokio::test]
+    async fn note_list_finds_each_note_body_through_its_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let profile = crate::Profile {
+            database: dir.path().join("library.sqlite"),
+        };
+        let db = crate::startup::open(&profile, |_| {}).await.unwrap();
+        let plan: Vec<String> = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "EXPLAIN QUERY PLAN {}",
+            library_sql(SEARCH_FILTER, false)
+        )))
+        .bind("")
+        .bind(1_i64)
+        .bind(0_i64)
+        .fetch_all(db.pool())
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| sqlx::Row::get(row, "detail"))
+        .collect();
+        assert!(!plan.is_empty());
+        assert!(
+            !plan
+                .iter()
+                .any(|detail| detail.contains("idx_session_documents_kind")),
+            "{plan:#?}"
+        );
+    }
 
     #[test]
     fn posix_tags_match_javascriptcore_case_and_accent_order() {
