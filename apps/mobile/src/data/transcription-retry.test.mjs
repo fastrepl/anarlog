@@ -105,6 +105,7 @@ const mocks = {
       },
     };`,
   "@/auth/billing": `export class ProRequiredError extends Error {}`,
+  "@/auth/client": `export const supabase = null;`,
   "@/db": `const f = globalThis.transcriptionRetryFixture;
     export async function execute(sql, params) {
       if (f.db) return f.db.prepare(sql).all(...params);
@@ -279,7 +280,12 @@ test("resumed batch transcription slices only appended audio, preserves edited t
   });
   for (const name of [
     "20260710223922_canonical_data_model.sql",
+    "20260717120000_e2ee_replica.sql",
     "20260717140000_attachment_local_state.sql",
+    "20260717170000_attachment_cloud_sync_intent.sql",
+    "20260723120000_e2ee_dirty_rows.sql",
+    "20260909140000_e2ee_edit_conflicts.sql",
+    "20260916043000_local_library_connections.sql",
   ]) {
     db.exec(
       readFileSync(
@@ -407,7 +413,12 @@ test("silent batch continuation completes without overwriting prior transcripts 
   });
   for (const name of [
     "20260710223922_canonical_data_model.sql",
+    "20260717120000_e2ee_replica.sql",
     "20260717140000_attachment_local_state.sql",
+    "20260717170000_attachment_cloud_sync_intent.sql",
+    "20260723120000_e2ee_dirty_rows.sql",
+    "20260909140000_e2ee_edit_conflicts.sql",
+    "20260916043000_local_library_connections.sql",
   ]) {
     db.exec(
       readFileSync(
@@ -606,7 +617,12 @@ test("retryPendingTranscriptions checks continuation slice size instead of combi
   });
   for (const name of [
     "20260710223922_canonical_data_model.sql",
+    "20260717120000_e2ee_replica.sql",
     "20260717140000_attachment_local_state.sql",
+    "20260717170000_attachment_cloud_sync_intent.sql",
+    "20260723120000_e2ee_dirty_rows.sql",
+    "20260909140000_e2ee_edit_conflicts.sql",
+    "20260916043000_local_library_connections.sql",
   ]) {
     db.exec(
       readFileSync(
@@ -793,7 +809,12 @@ test("retryPendingTranscriptions skips local-only audio while manual transcripti
   });
   for (const name of [
     "20260710223922_canonical_data_model.sql",
+    "20260717120000_e2ee_replica.sql",
     "20260717140000_attachment_local_state.sql",
+    "20260717170000_attachment_cloud_sync_intent.sql",
+    "20260723120000_e2ee_dirty_rows.sql",
+    "20260909140000_e2ee_edit_conflicts.sql",
+    "20260916043000_local_library_connections.sql",
   ]) {
     db.exec(
       readFileSync(
@@ -1264,7 +1285,12 @@ test("a retry pass works through the whole backlog, and blocked recordings don't
   });
   for (const name of [
     "20260710223922_canonical_data_model.sql",
+    "20260717120000_e2ee_replica.sql",
     "20260717140000_attachment_local_state.sql",
+    "20260717170000_attachment_cloud_sync_intent.sql",
+    "20260723120000_e2ee_dirty_rows.sql",
+    "20260909140000_e2ee_edit_conflicts.sql",
+    "20260916043000_local_library_connections.sql",
   ]) {
     db.exec(
       readFileSync(
