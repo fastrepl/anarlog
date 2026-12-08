@@ -2017,16 +2017,24 @@ fn write_export(step: &Value, export: &MeetingExport) -> Result<String> {
         .then(|| directory.join(legacy_markdown_file_name(stem, short_id)))
         .filter(|legacy| *legacy != path)
         .and_then(|legacy| Some((export_permissions(&legacy, id, &header)?, legacy)));
-    if legacy.is_some() && std::fs::symlink_metadata(&path).is_ok() {
-        return Err(failure(
-            "Both the old and the new export filename exist; remove one",
-        ));
-    }
-    let exists = match std::fs::read_to_string(&path) {
-        Ok(content) if is_export_of(&content, id) => true,
-        Ok(_) => return Err(failure("Export filename belongs to another file")),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
-        Err(error) => return Err(failure(error)),
+    let exists = if legacy.is_some() {
+        // Moving an old export never overwrites: the new name must be free.
+        match std::fs::symlink_metadata(&path) {
+            Ok(_) => {
+                return Err(failure(
+                    "Both the old and the new export filename exist; remove one",
+                ));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+            Err(error) => return Err(failure(error)),
+        }
+    } else {
+        match std::fs::read_to_string(&path) {
+            Ok(content) if is_export_of(&content, id) => true,
+            Ok(_) => return Err(failure("Export filename belongs to another file")),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+            Err(error) => return Err(failure(error)),
+        }
     };
     let mut temporary = tempfile::Builder::new()
         .prefix(".anlg-export-")
