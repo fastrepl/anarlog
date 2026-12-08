@@ -25,6 +25,12 @@ const CLOUD_TIMEOUT: Duration = Duration::from_secs(60);
 // Local and LAN-hosted models can spend minutes loading weights, prefilling long
 // transcripts, or reasoning before emitting the first visible token.
 const LOCAL_TIMEOUT: Duration = Duration::from_secs(300);
+// Shipping's `streamText` retried a request that failed before streaming began four times,
+// doubling a two-second delay.
+const MAX_RETRIES: u32 = 4;
+const FIRST_RETRY_DELAY: Duration = Duration::from_secs(2);
+// A server asking for a longer wait (a daily or subscription quota) fails at once instead.
+const MAX_RETRY_AFTER: Duration = Duration::from_secs(60);
 
 pub(crate) fn is_local_provider(provider: &str, base_url: &str) -> bool {
     matches!(
@@ -39,6 +45,36 @@ fn request_timeout(provider: &str, base_url: &str) -> Duration {
         LOCAL_TIMEOUT
     } else {
         CLOUD_TIMEOUT
+    }
+}
+
+fn backoff(retries: u32) -> Duration {
+    FIRST_RETRY_DELAY * 2u32.pow(retries)
+}
+
+/// How long to wait before repeating a request the server may accept later: timeouts,
+/// conflicts, rate limits, and server errors, honouring `retry-after` when it's short.
+fn retry_delay(
+    status: reqwest::StatusCode,
+    headers: &reqwest::header::HeaderMap,
+    retries: u32,
+) -> Option<Duration> {
+    if !matches!(status.as_u16(), 408 | 409 | 429 | 500..=599) {
+        return None;
+    }
+    let header = |name| headers.get(name).and_then(|value| value.to_str().ok());
+    let requested = header("retry-after-ms")
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .map(Duration::from_millis)
+        .or_else(|| {
+            header("retry-after")
+                .and_then(|value| value.trim().parse::<u64>().ok())
+                .map(Duration::from_secs)
+        });
+    match requested {
+        Some(wait) if wait > MAX_RETRY_AFTER => None,
+        Some(wait) => Some(wait),
+        None => Some(backoff(retries)),
     }
 }
 
@@ -299,11 +335,31 @@ impl ProviderAdapter for HttpProvider {
             if body.to_string().len() > MAX_TEXT {
                 return Err(failure("Provider input exceeds context limit."));
             }
-            let response = tokio::select! {
-                _ = request.cancellation.cancelled() => return Err(ServiceError::Cancelled),
-                result = tokio::time::timeout(timeout, builder.send()) =>
-                    result.map_err(|_| failure("Provider connection timed out."))?
-                        .map_err(|_| failure("Provider connection failed."))?,
+            let mut retries = 0;
+            let response = loop {
+                let attempt = builder
+                    .try_clone()
+                    .ok_or_else(|| failure("Provider request can't be repeated."))?;
+                let result = tokio::select! {
+                    _ = request.cancellation.cancelled() => return Err(ServiceError::Cancelled),
+                    result = tokio::time::timeout(timeout, attempt.send()) =>
+                        result.map_err(|_| failure("Provider connection timed out."))?,
+                };
+                let delay = match &result {
+                    Ok(response) => retry_delay(response.status(), response.headers(), retries),
+                    Err(error) if error.is_connect() => Some(backoff(retries)),
+                    Err(_) => None,
+                };
+                match delay {
+                    Some(delay) if retries < MAX_RETRIES => {
+                        retries += 1;
+                        tokio::select! {
+                            _ = request.cancellation.cancelled() => return Err(ServiceError::Cancelled),
+                            _ = tokio::time::sleep(delay) => {}
+                        }
+                    }
+                    _ => break result.map_err(|_| failure("Provider connection failed."))?,
+                }
             };
             if !response.status().is_success() {
                 let code = response.status().as_u16();
@@ -1203,6 +1259,81 @@ mod tests {
             }
         }
         assert_eq!(text, "ok");
+    }
+
+    #[tokio::test]
+    async fn overloaded_and_rate_limited_requests_retry_unless_the_wait_is_long() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let request = || Request {
+            session: desktop_runtime::SessionId("s1".into()),
+            messages: vec![Message {
+                id: "m1".into(),
+                role: Role::User,
+                parts: vec![Part::Text {
+                    text: "Summarize".into(),
+                }],
+            }],
+            tools_allowed: false,
+            structured: None,
+            cancellation: CancellationToken::new(),
+        };
+        let provider = |server: &MockServer| {
+            HttpProvider::new(Connection {
+                provider: "custom".into(),
+                model: "test-model".into(),
+                base_url: format!("{}/v1", server.uri()),
+                api_key: "test-key".into(),
+                self_human_id: None,
+                device_fingerprint: String::new(),
+            })
+            .unwrap()
+        };
+
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(529).insert_header("retry-after-ms", "10"))
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "0"))
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "text/event-stream")
+                    .set_body_string(concat!(
+                        "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\n",
+                        "data: [DONE]\n\n"
+                    )),
+            )
+            .mount(&server)
+            .await;
+        let mut stream = provider(&server).stream(request()).await.unwrap();
+        let mut text = String::new();
+        while let Some(event) = stream.next().await {
+            if let ProviderEvent::Text(chunk) = event.unwrap() {
+                text.push_str(&chunk);
+            }
+        }
+        assert_eq!(text, "ok");
+        assert_eq!(server.received_requests().await.unwrap().len(), 3);
+
+        let quota = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "3600"))
+            .mount(&quota)
+            .await;
+        assert!(provider(&quota).stream(request()).await.is_err());
+        assert_eq!(quota.received_requests().await.unwrap().len(), 1);
     }
 
     #[tokio::test]
