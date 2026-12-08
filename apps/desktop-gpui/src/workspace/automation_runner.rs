@@ -19,6 +19,7 @@ use super::{
     mutations::{NOW, decode_json_text, failure, statement, transaction},
     open_note::brief::{BriefOutcome, CrmSourceFilter},
 };
+use crate::product::local::export::sanitize_file_name;
 
 fn active_runs() -> &'static Mutex<HashSet<String>> {
     static RUNS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
@@ -1999,6 +2000,80 @@ fn write_export(step: &Value, export: &MeetingExport) -> Result<String> {
     } else {
         &stem
     };
+    let id = &export.meeting.id;
+    let short_id = id.chars().take(8).collect::<String>();
+    let short_id = include("include_id_suffix").then_some(short_id.as_str());
+    let directory = PathBuf::from(directory);
+    std::fs::create_dir_all(&directory).map_err(failure)?;
+    let path = directory.join(markdown_file_name(stem, short_id));
+    let exists = match std::fs::read_to_string(&path) {
+        Ok(content) if is_export_of(&content, id) => true,
+        Ok(_) => return Err(failure("Export filename belongs to another file")),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => return Err(failure(error)),
+    };
+    // The exporter keeps no record of earlier paths, so this note's file under the old name is
+    // found by recomputing that name and checking the ID it holds.
+    let legacy = Some(directory.join(legacy_markdown_file_name(stem, short_id))).filter(|legacy| {
+        *legacy != path
+            && std::fs::read_to_string(legacy).is_ok_and(|content| is_export_of(&content, id))
+    });
+    let mut temporary = tempfile::Builder::new()
+        .prefix(".anlg-export-")
+        .tempfile_in(&directory)
+        .map_err(failure)?;
+    temporary
+        .write_all(format!("{}\n", filtered.to_markdown()).as_bytes())
+        .map_err(failure)?;
+    temporary.as_file().sync_all().map_err(failure)?;
+    let previous = if exists { Some(&path) } else { legacy.as_ref() };
+    if let Some(previous) = previous {
+        temporary
+            .as_file()
+            .set_permissions(std::fs::metadata(previous).map_err(failure)?.permissions())
+            .map_err(failure)?;
+    }
+    if exists {
+        temporary.persist(&path).map_err(failure)?;
+    } else {
+        temporary.persist_noclobber(&path).map_err(failure)?;
+    }
+    if let Some(legacy) = legacy
+        && let Err(error) = std::fs::remove_file(legacy)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        return Err(failure(error));
+    }
+    Ok(path.to_string_lossy().into_owned())
+}
+
+fn is_export_of(content: &str, id: &str) -> bool {
+    let marker = format!("- ID: `{id}`");
+    let mut lines = content.lines();
+    lines.find(|line| line.starts_with("- ID: `")) == Some(marker.as_str())
+        && lines
+            .next()
+            .is_some_and(|line| line.starts_with("- Date: "))
+}
+
+fn markdown_file_name(stem: &str, short_id: Option<&str>) -> String {
+    let mut stem = stem.to_owned();
+    while stem.len() > 180 {
+        stem.pop();
+    }
+    let mut safe = sanitize_file_name(stem.trim_start_matches([' ', '.']), "Untitled meeting");
+    if is_windows_device_name(&safe) {
+        safe.insert(0, '_');
+    }
+    match short_id {
+        Some(short_id) => format!("{safe} ({short_id}).md"),
+        None => format!("{safe}.md"),
+    }
+}
+
+/// The name 2.0.10 and earlier gave the same export, which kept `[ ] # ^` and put the ID in
+/// brackets.
+fn legacy_markdown_file_name(stem: &str, short_id: Option<&str>) -> String {
     let mut safe = stem
         .chars()
         .map(|ch| {
@@ -2016,57 +2091,21 @@ fn write_export(step: &Value, export: &MeetingExport) -> Result<String> {
     if safe.is_empty() {
         safe = "Untitled meeting".into();
     }
-    let reserved = safe.split('.').next().unwrap_or("").to_ascii_uppercase();
-    if matches!(reserved.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || (reserved.len() == 4
-            && (reserved.starts_with("COM") || reserved.starts_with("LPT"))
-            && matches!(reserved.as_bytes()[3], b'1'..=b'9'))
-    {
+    if is_windows_device_name(&safe) {
         safe.insert(0, '_');
     }
-    if include("include_id_suffix") {
-        safe.push_str(&format!(
-            " [{}]",
-            export.meeting.id.chars().take(8).collect::<String>()
-        ));
+    match short_id {
+        Some(short_id) => format!("{safe} [{short_id}].md"),
+        None => format!("{safe}.md"),
     }
-    let directory = PathBuf::from(directory);
-    std::fs::create_dir_all(&directory).map_err(failure)?;
-    let path = directory.join(format!("{safe}.md"));
-    let exists = match std::fs::read_to_string(&path) {
-        Ok(content) => {
-            let marker = format!("- ID: `{}`", export.meeting.id);
-            let mut lines = content.lines();
-            if lines.find(|line| line.starts_with("- ID: `")) != Some(marker.as_str())
-                || !lines
-                    .next()
-                    .is_some_and(|line| line.starts_with("- Date: "))
-            {
-                return Err(failure("Export filename belongs to another file"));
-            }
-            true
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
-        Err(error) => return Err(failure(error)),
-    };
-    let mut temporary = tempfile::Builder::new()
-        .prefix(".anlg-export-")
-        .tempfile_in(&directory)
-        .map_err(failure)?;
-    temporary
-        .write_all(format!("{}\n", filtered.to_markdown()).as_bytes())
-        .map_err(failure)?;
-    temporary.as_file().sync_all().map_err(failure)?;
-    if exists {
-        temporary
-            .as_file()
-            .set_permissions(std::fs::metadata(&path).map_err(failure)?.permissions())
-            .map_err(failure)?;
-        temporary.persist(&path).map_err(failure)?;
-    } else {
-        temporary.persist_noclobber(&path).map_err(failure)?;
-    }
-    Ok(path.to_string_lossy().into_owned())
+}
+
+fn is_windows_device_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or("").to_ascii_uppercase();
+    matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (stem.len() == 4
+            && (stem.starts_with("COM") || stem.starts_with("LPT"))
+            && matches!(stem.as_bytes()[3], b'1'..=b'9'))
 }
 
 #[cfg(test)]
@@ -2108,5 +2147,128 @@ mod tests {
                 "expected rejected automation base URL: {rejected}"
             );
         }
+    }
+
+    const NOTE_ID: &str = "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
+
+    fn note(id: &str, title: &str) -> MeetingExport {
+        serde_json::from_value(json!({
+            "id": id,
+            "title": title,
+            "kind": "meeting",
+            "status": "completed",
+            "created_at": "2026-12-08T09:00:00Z",
+            "updated_at": "2026-12-08T09:30:00Z",
+            "started_at": "2026-12-08T09:00:00Z",
+            "ended_at": "2026-12-08T09:30:00Z",
+            "timezone": "UTC",
+            "language": "en",
+            "series_id": "",
+            "note": {
+                "id": "memo",
+                "kind": "memo",
+                "template_id": "",
+                "title": "",
+                "markdown": "Agenda",
+                "sort_order": 0,
+                "created_at": "",
+                "updated_at": "",
+            },
+            "summaries": [],
+            "participants": [],
+            "action_items": [],
+            "transcripts": [],
+        }))
+        .unwrap()
+    }
+
+    fn file_names(directory: &std::path::Path) -> Vec<String> {
+        let mut names = std::fs::read_dir(directory)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn markdown_export_file_names_keep_obsidian_wikilinks_working() {
+        let directory = tempfile::tempdir().unwrap();
+        for (title, options, expected) in [
+            // The starter passes no options, so every name used to end in " [0193a1b2]".
+            (
+                "Weekly sync",
+                json!(null),
+                "2026-12-08 Weekly sync (0193a1b2).md",
+            ),
+            (
+                "a[b]c#d^e|f/g\\h:i*j?k\"l<m>n\u{7}o",
+                json!({"filename": "{title}", "include_id_suffix": false}),
+                "a_b_c_d_e_f_g_h_i_j_k_l_m_n_o.md",
+            ),
+            (
+                "Q4 plan — 日本 (draft) v1.2",
+                json!({"include_id_suffix": false}),
+                "2026-12-08 Q4 plan — 日本 (draft) v1.2.md",
+            ),
+            (
+                "Retro",
+                json!({"filename": "{date}-{title}.MD", "include_id_suffix": false}),
+                "2026-12-08-Retro.md",
+            ),
+            (
+                "Retro [ ]. ",
+                json!({"filename": "{title}", "include_id_suffix": false}),
+                "Retro _ _.md",
+            ),
+            (
+                "...",
+                json!({"filename": "{title}", "include_id_suffix": false}),
+                "Untitled meeting.md",
+            ),
+        ] {
+            let step = json!({"type": "markdown_export", "directory": directory.path(), "options": options});
+            let path = write_export(&step, &note(NOTE_ID, title)).unwrap();
+            assert_eq!(
+                std::path::Path::new(&path).file_name().unwrap(),
+                expected,
+                "{title}"
+            );
+        }
+    }
+
+    #[test]
+    fn markdown_export_replaces_its_bracketed_file_and_never_another_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let step = json!({"type": "markdown_export", "directory": directory.path()});
+        let export = note(NOTE_ID, "Weekly sync");
+        let legacy = directory
+            .path()
+            .join("2026-12-08 Weekly sync [0193a1b2].md");
+        std::fs::write(&legacy, "My own notes\n").unwrap();
+        write_export(&step, &export).unwrap();
+        assert_eq!(std::fs::read_to_string(&legacy).unwrap(), "My own notes\n");
+
+        std::fs::write(&legacy, format!("{}\n", export.to_markdown())).unwrap();
+        write_export(&step, &export).unwrap();
+        assert_eq!(
+            file_names(directory.path()),
+            ["2026-12-08 Weekly sync (0193a1b2).md"]
+        );
+
+        let step = json!({
+            "type": "markdown_export",
+            "directory": directory.path(),
+            "options": {"include_id_suffix": false},
+        });
+        let first = write_export(&step, &note(NOTE_ID, "Plan [draft]")).unwrap();
+        let other = note("0193ffff-0000-7000-8000-000000000000", "Plan _draft_");
+        let error = write_export(&step, &other).unwrap_err().to_string();
+        assert!(error.contains("belongs to another file"), "{error}");
+        assert!(
+            std::fs::read_to_string(first)
+                .unwrap()
+                .contains(&format!("- ID: `{NOTE_ID}`"))
+        );
     }
 }

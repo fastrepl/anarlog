@@ -72,20 +72,14 @@ fn file_name_for_locale(
     format: Format,
     locale: &str,
 ) -> String {
+    let untitled = crate::i18n::t_static(locale, "Untitled");
     let title = title.trim();
-    let title = if title.is_empty() {
-        crate::i18n::t_static(locale, "Untitled")
-    } else {
-        title
-    };
-    let safe: String = title
-        .chars()
-        .map(|c| if "<>:\"/\\|?*".contains(c) { '_' } else { c })
-        .collect();
+    let title = if title.is_empty() { untitled } else { title };
     let stamp = now
         .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
         .replace([':', '.'], "-");
-    format!("{safe}_{stamp}.{}", format.extension())
+    let stem = export::sanitize_file_name(&format!("{title}_{stamp}"), untitled);
+    format!("{stem}.{}", format.extension())
 }
 
 pub enum ExportEvent {
@@ -1036,6 +1030,10 @@ mod tests {
         assert_eq!(
             file_name("  ", now, Format::Pdf),
             "Untitled_2026-11-17T08-51-28-123Z.pdf"
+        );
+        assert_eq!(
+            file_name("Plan [ ] #2 ^a|b", now, Format::Markdown),
+            "Plan _ _ _2 _a_b_2026-11-17T08-51-28-123Z.md"
         );
     }
 
