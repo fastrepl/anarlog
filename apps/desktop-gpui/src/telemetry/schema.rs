@@ -230,7 +230,7 @@ pub(super) const EVENTS: &[(&str, &[&str])] = &[
             "setup_reason",
         ],
     ),
-    ("settings_changed", &[]),
+    ("settings_changed", crate::product::GENERAL_SETTINGS_KEYS),
     ("share_created", &["entry_point"]),
     ("share_invitation_sent", &["capability", "delivery_method"]),
     ("share_link_copied", &["entry_point"]),
@@ -274,7 +274,7 @@ pub(super) const EVENTS: &[(&str, &[&str])] = &[
     ("trial_offer_switch_to_work_email", &[]),
     (
         "trial_payment_method_clicked",
-        &["days_remaining", "reminder_threshold"],
+        &["days_remaining", "reminder_threshold", "source"],
     ),
     (
         "trial_payment_reminder_shown",
