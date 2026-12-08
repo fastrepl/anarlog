@@ -11,6 +11,9 @@ Sentry.init({
     ? `anarlog-web@${process.env.APP_VERSION}`
     : undefined,
   sendDefaultPii: false,
+  integrations: [
+    Sentry.httpIntegration({ trackIncomingRequestsAsSessions: false }),
+  ],
   beforeSend(event) {
     if (isUserErrorEvent(event)) return null;
     return sanitizeServerErrorEvent(event);
