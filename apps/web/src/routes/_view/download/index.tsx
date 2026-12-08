@@ -288,13 +288,6 @@ function Component() {
                     {section.name}
                   </h2>
 
-                  {(section.platform === "ios" ||
-                    section.platform === "android") && (
-                    <p className="text-color-muted mb-4 text-sm leading-6">
-                      {section.description}
-                    </p>
-                  )}
-
                   <ul className="border-color-subtle divide-y divide-[var(--color-border-subtle)] border-y">
                     {section.downloads.map((download) => (
                       <li key={download.name}>
@@ -417,8 +410,7 @@ function Component() {
             These downloads install the latest stable desktop app. Choose the
             package for your operating system and processor. Windows and Linux
             support are in beta; include your app version and platform when
-            reporting a problem. Mobile launch information appears separately
-            above.
+            reporting a problem.
           </p>
           <ul className="text-color mt-4 list-disc space-y-3 pl-5 text-sm leading-7">
             <li>

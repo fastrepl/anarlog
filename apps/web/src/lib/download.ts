@@ -27,7 +27,7 @@ export const platformIcons = {
   Android: "simple-icons:android",
 } as const;
 
-export const mobileLaunchLabel = "Coming October";
+export const mobileLaunchLabel = "Not available here";
 
 export const mobileDownloadSections = [
   {
@@ -35,7 +35,6 @@ export const mobileDownloadSections = [
     name: "iOS",
     status: mobileLaunchLabel,
     available: false,
-    description: "The iPhone and iPad app launches in October.",
     downloads: [
       {
         name: "TestFlight",
@@ -51,7 +50,6 @@ export const mobileDownloadSections = [
     name: "Android",
     status: mobileLaunchLabel,
     available: false,
-    description: "The Android app launches in October on Google Play.",
     downloads: [
       {
         name: "Google Play",
