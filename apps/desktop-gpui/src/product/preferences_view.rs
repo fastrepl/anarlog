@@ -917,7 +917,7 @@ impl PreferencesView {
                     this.set("lock_app", Value::Bool(next), cx);
                     // Shipping locks as soon as the lock is turned on.
                     if next {
-                        crate::application::lock::lock_app(cx);
+                        crate::application::lock::turn_on(cx);
                     }
                 }
                 cx.notify();

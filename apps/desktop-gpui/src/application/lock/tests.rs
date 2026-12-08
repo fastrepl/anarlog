@@ -1404,3 +1404,19 @@ fn a_library_closed_before_the_lock_reads_it_keeps_the_gate_closed(cx: &mut Test
     }
     assert!(cx.read(is_gated));
 }
+
+/// Turning the lock on waited for the settings watch to read the write back, so a failed read
+/// left the app open.
+#[gpui::test]
+fn turning_the_lock_on_locks_before_the_setting_is_read_back(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        cx.set_global(device_auth::Installed(Arc::new(FakeAuth::default())));
+        cx.set_global(AppLock {
+            available: true,
+            enabled: Some(false),
+            ..Default::default()
+        });
+        turn_on(cx);
+        assert!(app_locked(cx));
+    });
+}
