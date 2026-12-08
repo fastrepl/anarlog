@@ -1277,7 +1277,8 @@ fn discard_processing_audio_statement(
     session: &SessionId,
 ) -> anlg_db_execute::TransactionStatement {
     // Move a cataloged retained recording out of `processing` without implying complete
-    // transcription so age-based retention can expire it after recovery is discarded.
+    // transcription so age-based retention can expire it after recovery is discarded. Audio
+    // recorded without transcription in the same archive still waits to be transcribed.
     statement(
         "UPDATE session_attachments \
          SET metadata_json = json_set( \
@@ -1292,7 +1293,8 @@ fn discard_processing_audio_statement(
            AND source_id = 'primary' \
            AND deleted_at IS NULL \
            AND json_valid(metadata_json) \
-           AND json_extract(metadata_json, '$.transcript_status') = 'processing'",
+           AND json_extract(metadata_json, '$.transcript_status') = 'processing' \
+           AND json_extract(metadata_json, '$.untranscribed_audio') IS NULL",
         vec![
             json!(format!("session-audio:{}", session.0)),
             json!(session),

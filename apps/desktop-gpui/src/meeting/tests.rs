@@ -5729,6 +5729,41 @@ async fn retention_cleanup_skips_unreadable_recording_and_cleans_remaining_sessi
 }
 
 #[tokio::test]
+async fn retention_never_expires_audio_recorded_without_a_transcript_once_discarded() {
+    let fixture = Fixture::new().await;
+    let directory =
+        super::retention::session_directory(&fixture.directory, &fixture.session).unwrap();
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(directory.join("audio.wav"), b"RIFF-audio-only").unwrap();
+    super::upload::catalog_session_audio(
+        &fixture.runtime,
+        directory.clone(),
+        fixture.session.clone(),
+    )
+    .await
+    .unwrap();
+    fixture
+        .sql(
+            "UPDATE session_attachments SET metadata_json = '{\"transcript_status\":\"discarded\",\"untranscribed_audio\":true}' WHERE session_id = ?",
+            vec![json!(fixture.session)],
+        )
+        .await;
+
+    let expired = super::retention::cleanup(
+        &fixture.runtime,
+        fixture.directory.clone(),
+        Activities::default(),
+        Retention::Days(1),
+        i64::MAX,
+    )
+    .await
+    .unwrap();
+    assert!(expired.is_empty());
+    assert!(directory.join("audio.wav").exists());
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn retention_cleanup_invalidates_transferring_download_and_records_evicted_version() {
     let fixture = Fixture::new().await;
     let nested_dir = fixture
