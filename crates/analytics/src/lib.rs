@@ -5,7 +5,7 @@ mod error;
 
 pub use error::*;
 
-use posthog_rs::{ClientOptions, Event};
+use posthog_rs::{EU_INGESTION_ENDPOINT, Event};
 use sha2::{Digest, Sha256};
 
 /// Distinct id format shipped in desktop 1.4.21–1.4.26. Kept only so installs can
@@ -360,10 +360,8 @@ impl LazyPosthogClient {
                 let key = self.api_key.clone();
                 let endpoint = self.endpoint.clone();
                 async move {
-                    let client = match endpoint.as_deref() {
-                        Some(endpoint) => posthog_rs::client((key.as_str(), endpoint)).await,
-                        None => posthog_rs::client(ClientOptions::from(key.as_str())).await,
-                    };
+                    let endpoint = endpoint.as_deref().unwrap_or(EU_INGESTION_ENDPOINT);
+                    let client = posthog_rs::client((key.as_str(), endpoint)).await;
                     PosthogState { client }
                 }
             })

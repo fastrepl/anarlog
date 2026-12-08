@@ -15,7 +15,7 @@ export const env = {
   apiUrl: read("apiUrl", "https://api.anarlog.so"),
   appUrl: read("appUrl", "https://anarlog.so"),
   posthogApiKey: read("posthogApiKey"),
-  posthogHost: read("posthogHost", "https://us.i.posthog.com"),
+  posthogHost: read("posthogHost", "https://eu.i.posthog.com"),
   sentryDsn: read("sentryDsn"),
 };
 
