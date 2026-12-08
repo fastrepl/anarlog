@@ -152,16 +152,37 @@ fn is_safe_frame_symbol(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || b"_:.$<>-[]{}(),&*'#! ".contains(&byte))
 }
 
-/// A frame's source file from the crate directory down, such as
-/// `tokio-1.47.1/src/runtime/park.rs`, else its file name: never a directory above the crate.
-fn source_file(path: &str) -> Option<String> {
-    let parts = path
-        .split(['/', '\\'])
+fn path_parts(path: &str) -> Vec<&str> {
+    path.split(['/', '\\'])
         .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>();
-    let relative = match parts.iter().rposition(|part| *part == "src") {
-        Some(src) => parts[src.saturating_sub(1)..].join("/"),
-        None => parts.last()?.to_string(),
+        .collect()
+}
+
+/// A frame's source file below a root whose layout is known: this workspace
+/// (`apps/api/src/main.rs`), Cargo's registry (`registry/src/<index>/tokio-1.47.1/src/lib.rs`
+/// keeps `tokio-1.47.1/src/lib.rs`) or its git checkouts (`<repo>-<hash>/<rev>/...`). Any other
+/// path keeps only its file name, never a directory the build machine chose.
+fn source_file(path: &str) -> Option<String> {
+    let parts = path_parts(path);
+    // This crate is built from `<workspace>/crates/user-error`.
+    let workspace = path_parts(env!("CARGO_MANIFEST_DIR"));
+    let workspace = &workspace[..workspace.len().saturating_sub(2)];
+    let root_end = if !workspace.is_empty() && parts.starts_with(workspace) {
+        Some(workspace.len())
+    } else if let Some(registry) = parts
+        .windows(2)
+        .rposition(|pair| pair == ["registry", "src"])
+    {
+        Some(registry + 3)
+    } else {
+        parts
+            .windows(2)
+            .rposition(|pair| pair == ["git", "checkouts"])
+            .map(|git| git + 2)
+    };
+    let relative = match root_end.and_then(|end| parts.get(end..)) {
+        Some(below) if !below.is_empty() && !below.contains(&"..") => below.join("/"),
+        _ => parts.last()?.to_string(),
     };
     is_safe_identifier(&relative).then_some(relative)
 }
@@ -429,6 +450,11 @@ mod tests {
 
     #[test]
     fn sanitizer_keeps_function_names_and_only_crate_relative_stack_files() {
+        let workspace_file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(2)
+            .unwrap()
+            .join("apps/api/src/routes/sync/push.rs");
         let frame = |function: &str, filename: &str, abs_path: &str| Frame {
             function: Some(function.to_string()),
             filename: Some(filename.to_string()),
@@ -449,12 +475,27 @@ mod tests {
                         frame(
                             "api::routes::sync::push::{{closure}}",
                             "push.rs",
-                            "/app/apps/api/src/routes/sync/push.rs",
+                            workspace_file.to_str().unwrap(),
                         ),
                         frame(
                             "<tokio::runtime::task::Task<T> as core::future::future::Future>::poll",
                             "mod.rs",
                             "/usr/local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-1.47.1/src/runtime/task/mod.rs",
+                        ),
+                        frame(
+                            "gpui::app::App::update",
+                            "app.rs",
+                            "/home/runner/.cargo/git/checkouts/zed-a1b2c3d4e5f60718/f00dfee/crates/gpui/src/app.rs",
+                        ),
+                        frame(
+                            "build_script_build::main",
+                            "build.rs",
+                            "C:\\src\\anarlog\\apps\\api\\build.rs",
+                        ),
+                        frame(
+                            "build_script_build::main",
+                            "build.rs",
+                            "/Users/alice/src/anarlog/apps/api/build.rs",
                         ),
                     ],
                     ..Default::default()
@@ -481,13 +522,31 @@ mod tests {
                 (None, Some("private.rs"), None, None),
                 (
                     Some("api::routes::sync::push::{{closure}}"),
-                    Some("api/src/routes/sync/push.rs"),
+                    Some("apps/api/src/routes/sync/push.rs"),
                     None,
                     None
                 ),
                 (
                     Some("<tokio::runtime::task::Task<T> as core::future::future::Future>::poll"),
                     Some("tokio-1.47.1/src/runtime/task/mod.rs"),
+                    None,
+                    None
+                ),
+                (
+                    Some("gpui::app::App::update"),
+                    Some("zed-a1b2c3d4e5f60718/f00dfee/crates/gpui/src/app.rs"),
+                    None,
+                    None
+                ),
+                (
+                    Some("build_script_build::main"),
+                    Some("build.rs"),
+                    None,
+                    None
+                ),
+                (
+                    Some("build_script_build::main"),
+                    Some("build.rs"),
                     None,
                     None
                 ),
