@@ -469,6 +469,8 @@ impl SyncView {
                     );
                 }
                 Err(error) => {
+                    let [failure_type, reason] =
+                        crate::telemetry::failure_properties_text(&error, "sync_error");
                     crate::telemetry::track(
                         "cloud_sync_failed",
                         &[
@@ -477,6 +479,8 @@ impl SyncView {
                                 serde_json::json!(if enabled { "enable" } else { "disable" }),
                             ),
                             ("failure_stage", serde_json::json!("preference")),
+                            failure_type,
+                            reason,
                         ],
                     );
                     crate::telemetry::capture_operational_error(
@@ -1013,11 +1017,18 @@ impl SyncView {
                                     |this, result, _| match result {
                                         Ok(_) => {}
                                         Err(error) => {
+                                            let [failure_type, reason] =
+                                                crate::telemetry::failure_properties_text(
+                                                    &error,
+                                                    "sync_error",
+                                                );
                                             crate::telemetry::track(
                                                 "cloud_sync_failed",
                                                 &[
                                                     ("trigger", serde_json::json!("manual")),
                                                     ("failure_stage", serde_json::json!("sync")),
+                                                    failure_type,
+                                                    reason,
                                                 ],
                                             );
                                             crate::telemetry::capture_operational_error(

@@ -801,9 +801,15 @@ impl ChatView {
                 }
             }
             Err(error) => {
+                let [failure_type, reason] =
+                    crate::telemetry::failure_properties(&error, "chat_error");
                 crate::telemetry::track(
                     "chat_response_failed",
-                    &[("failure_stage", serde_json::json!("response_stream"))],
+                    &[
+                        ("failure_stage", serde_json::json!("response_stream")),
+                        failure_type,
+                        reason,
+                    ],
                 );
                 crate::telemetry::capture_operational_error(
                     "chat_response",

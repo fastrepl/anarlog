@@ -564,12 +564,16 @@ impl OnboardingView {
                 this.state.signing_in = false;
                 if let Err(error) = result {
                     if !matches!(error, ServiceError::Cancelled) {
+                        let [failure_type, reason] =
+                            crate::telemetry::failure_properties(&error, "auth_error");
                         crate::telemetry::track(
                             "auth_failed",
                             &[
                                 ("entry_point", serde_json::json!("desktop_onboarding")),
                                 ("method", serde_json::json!("browser_handoff")),
                                 ("failure_stage", serde_json::json!("open_browser")),
+                                failure_type,
+                                reason,
                             ],
                         );
                     }
@@ -611,9 +615,15 @@ impl OnboardingView {
                 }
                 Err(error) => {
                     if !matches!(error, ServiceError::Cancelled) {
+                        let [failure_type, reason] =
+                            crate::telemetry::failure_properties(&error, "trial_error");
                         crate::telemetry::track(
                             "trial_flow_client_error",
-                            &[("stage", serde_json::json!("decision"))],
+                            &[
+                                ("stage", serde_json::json!("decision")),
+                                failure_type,
+                                reason,
+                            ],
                         );
                         crate::telemetry::capture_operational_error(
                             "onboarding_trial",
@@ -689,9 +699,15 @@ impl OnboardingView {
                 Ok(TrialStartOutcome::NotEligible) => TrialPhase::NotEligible,
                 Err(error) => {
                     if !matches!(error, ServiceError::Cancelled) {
+                        let [failure_type, reason] =
+                            crate::telemetry::failure_properties(&error, "trial_error");
                         crate::telemetry::track(
                             "trial_flow_client_error",
-                            &[("stage", serde_json::json!("start_trial"))],
+                            &[
+                                ("stage", serde_json::json!("start_trial")),
+                                failure_type,
+                                reason,
+                            ],
                         );
                         crate::telemetry::capture_operational_error(
                             "onboarding_trial",

@@ -135,6 +135,8 @@ pub struct ApplicationView {
     toasts: Entity<toasts::Toasts>,
     meeting_open: bool,
     capture_session: Option<SessionId>,
+    /// The last active phase seen for `capture_session`, so a failure reports where it stopped.
+    capture_phase: Phase,
     closing: bool,
     drain_timed_out: bool,
     drained: bool,
@@ -749,6 +751,7 @@ impl ApplicationView {
             lifecycle: lifecycle::Lifecycle::new(tray_settings),
             toasts,
             capture_session: None,
+            capture_phase: Phase::Idle,
             meeting_open: false,
             closing: false,
             drain_timed_out: false,
@@ -1015,7 +1018,8 @@ impl ApplicationView {
                         &[("provider", serde_json::json!(update.provider.as_ref()))],
                     );
                 }
-                self.capture_session = update.session
+                self.capture_session = update.session;
+                self.capture_phase = update.phase;
             }
             Phase::Idle => {
                 if let Some(session) = self.capture_session.take() {
@@ -1038,7 +1042,26 @@ impl ApplicationView {
             }
             Phase::Failed => {
                 if let Some(session) = self.capture_session.take() {
-                    crate::telemetry::track("recording_failed", &[]);
+                    let stage = match self.capture_phase {
+                        Phase::Loading => "start",
+                        Phase::Listening => "recording",
+                        _ => "finalize",
+                    };
+                    let [failure_type, reason] = update.error.as_ref().map_or(
+                        [
+                            ("failure_type", serde_json::json!("capture_error")),
+                            ("reason", serde_json::json!("unknown")),
+                        ],
+                        |error| crate::telemetry::failure_properties(error, "capture_error"),
+                    );
+                    crate::telemetry::track(
+                        "recording_failed",
+                        &[
+                            ("failure_stage", serde_json::json!(stage)),
+                            failure_type,
+                            reason,
+                        ],
+                    );
                     lock::capture_ended(&session, cx);
                 }
             }
