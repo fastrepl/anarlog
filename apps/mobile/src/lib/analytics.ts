@@ -45,6 +45,7 @@ const UUID_PATTERN =
 const SAFE_EVENT_NAME_PATTERN = /^[a-z0-9_$.-]+$/i;
 
 let anonymousIdPromise: Promise<string> | null = null;
+let accountUserId: string | null = null;
 let sessionId = randomUUID();
 let lastEventAt = Date.now();
 let lifecycleStarted = false;
@@ -122,6 +123,7 @@ async function sendAnalytics(
   event: string,
   properties: Record<string, unknown> = {},
   distinctId?: string,
+  anonDistinctId?: string,
 ) {
   if (!enabled || !getPrivacyPreferences().analytics) return;
 
@@ -131,7 +133,8 @@ async function sendAnalytics(
   });
   const timeout = setTimeout(() => controller.abort(), 1_000);
   try {
-    const resolvedDistinctId = distinctId ?? (await getAnonymousId());
+    const resolvedDistinctId =
+      distinctId ?? accountUserId ?? (await getAnonymousId());
     await fetch(`${env.posthogHost.replace(/\/+$/, "")}/capture/`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -142,6 +145,7 @@ async function sendAnalytics(
         properties: {
           ...sanitizeAnalyticsProperties(properties),
           distinct_id: resolvedDistinctId,
+          ...(anonDistinctId ? { $anon_distinct_id: anonDistinctId } : {}),
           $session_id: currentSessionId(),
           surface: "mobile",
           build_variant: env.appVariant,
@@ -186,11 +190,18 @@ export function screenAnalytics(pathname: string) {
   });
 }
 
-export function identifyAnalytics(_userId: string) {
-  // Mobile analytics intentionally remain install-scoped and anonymous.
+export function identifyAnalytics(userId: string | null) {
+  if (userId === accountUserId) return;
+  accountUserId = userId;
+  if (userId) {
+    void getAnonymousId().then((anonymousId) =>
+      sendAnalytics("$identify", {}, userId, anonymousId),
+    );
+  }
 }
 
 export function resetAnalytics() {
+  accountUserId = null;
   sessionId = randomUUID();
   lastEventAt = Date.now();
   const nextAnonymousId = randomUUID();
