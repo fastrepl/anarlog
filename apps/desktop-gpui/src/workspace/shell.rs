@@ -1298,8 +1298,8 @@ impl WorkspaceView {
         .detach();
     }
 
-    /// Keeps the current-time line, muted future items and the meeting countdown current. The
-    /// event window is re-read periodically because it is relative to now.
+    /// Keeps Home's Upcoming and Past notes and the upcoming-meeting dot current as meetings
+    /// start and end. The event window is re-read periodically because it is relative to now.
     fn tick(&mut self, cx: &mut Context<Self>) {
         let cancel = self.watch_cancel.clone();
         cx.spawn(async move |this, cx| {

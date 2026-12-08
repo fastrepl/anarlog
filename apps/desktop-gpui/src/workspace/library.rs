@@ -539,7 +539,9 @@ impl LibraryView {
                 .child(gpui::SharedString::from(label))
                 .block_mouse_except_scroll()
                 .into_any_element(),
-            Some(Row::Upcoming) => self.upcoming_card(colors, cx),
+            Some(Row::Upcoming) => {
+                self.upcoming_card(colors, crate::ui::theme::is_dark(window), cx)
+            }
             Some(Row::Heading { label, locale }) => heading(label.clone(), colors)
                 .id(("timeline-heading", row))
                 .a11y_heading(gpui::SharedString::from(label), 3)
@@ -561,7 +563,12 @@ impl LibraryView {
     }
 
     /// The Upcoming card: one row per day, the date beside that day's meetings and notes.
-    fn upcoming_card(&mut self, colors: Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn upcoming_card(
+        &mut self,
+        colors: Theme,
+        dark: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
         let days = self.timeline.upcoming.clone().unwrap_or_default();
         let card = div()
             .id("upcoming")
@@ -572,7 +579,9 @@ impl LibraryView {
             .rounded(radius::XL)
             .border_1()
             .border_color(colors.border)
-            .bg(colors.muted);
+            // A step lighter than Home's `card` canvas. In light mode that canvas is already
+            // white, so the card stays white and its hairline sets it apart.
+            .bg(if dark { colors.muted } else { colors.card });
         if days.is_empty() {
             let none = crate::i18n::t_resolved("No upcoming events", cx);
             return card
@@ -611,7 +620,9 @@ impl LibraryView {
                         .gap_2()
                         .pl_2()
                         .child(
+                            // Wide enough for two digits, so month and weekday line up.
                             div()
+                                .min_w(px(28.))
                                 .text_2xl()
                                 .line_height(px(28.))
                                 .font_weight(crate::ui::theme::MEDIUM)
