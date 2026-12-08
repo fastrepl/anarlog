@@ -197,6 +197,25 @@ describe("getDeclineClass", () => {
       ),
     ],
     [
+      "two open payments without an error",
+      "unknown",
+      invoiceWith(
+        payment({
+          status: "requires_confirmation",
+          payment_method: "pm_default",
+          last_payment_error: null,
+        }),
+        payment(
+          {
+            status: "requires_payment_method",
+            payment_method: null,
+            last_payment_error: null,
+          },
+          { isDefault: false },
+        ),
+      ),
+    ],
+    [
       "a failed default payment listed after a paid one",
       "expired_card",
       invoiceWith(paidPayment(false), expiredCard),

@@ -231,7 +231,7 @@ export function getDeclineClass(
   );
   const failed = openIntents.filter(({ intent }) => intent.last_payment_error);
   if (failed.length === 0) {
-    return openIntents.some(({ intent }) => !intent.payment_method)
+    return openIntents.length === 1 && !openIntents[0]?.intent.payment_method
       ? "no_payment_method"
       : "unknown";
   }
