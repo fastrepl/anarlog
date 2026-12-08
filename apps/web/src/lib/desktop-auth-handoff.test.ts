@@ -20,6 +20,7 @@ import {
   useDesktopAppAutoOpen,
 } from "./desktop-auth-handoff.ts";
 import { completeOAuthCallback } from "./desktop-oauth-callback.ts";
+import { readDownloadToken, rememberDownloadToken } from "./download-token.ts";
 
 const require = createRequire(import.meta.url);
 const { JSDOM } = require("jsdom") as {
@@ -366,6 +367,69 @@ test("attempts automatic opening once under StrictMode and remounts", async () =
     });
 
     assert.deepEqual(attempts, [deeplink]);
+  } finally {
+    await act(async () => {
+      root.unmount();
+    });
+    dom.window.close();
+    restoreGlobal("window", previousWindow);
+    restoreGlobal("document", previousDocument);
+    restoreGlobal("navigator", previousNavigator);
+    restoreGlobal("IS_REACT_ACT_ENVIRONMENT", previousActEnvironment);
+  }
+});
+
+test("hands the download token to the desktop app and forgets it once the app opens", async () => {
+  const dom = new JSDOM('<div id="root"></div>', {
+    url: "https://anarlog.so/callback/auth",
+  });
+  const previousWindow = globalThis.window;
+  const previousDocument = globalThis.document;
+  const previousNavigator = globalThis.navigator;
+  const previousActEnvironment = Reflect.get(
+    globalThis,
+    "IS_REACT_ACT_ENVIRONMENT",
+  );
+  for (const [key, value] of Object.entries({
+    window: dom.window,
+    document: dom.window.document,
+    navigator: dom.window.navigator,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  })) {
+    Object.defineProperty(globalThis, key, { configurable: true, value });
+  }
+  dom.window.document.cookie = `anlg_cookie_consent=${encodeURIComponent(
+    JSON.stringify({ categories: ["necessary", "analytics"] }),
+  )}`;
+  dom.window.document.addEventListener("click", (event) =>
+    event.preventDefault(),
+  );
+
+  const token = rememberDownloadToken();
+  assert.ok(token);
+  const deeplink = buildDesktopAuthCodeDeeplink(
+    "anarlog-staging",
+    "code",
+    undefined,
+    "8d58e770-3a95-41ba-bfa1-ec03633a3a55",
+    null,
+    readDownloadToken(),
+  );
+  assert.equal(new URL(deeplink).searchParams.get("download_token"), token);
+
+  function AutoOpenProbe() {
+    useDesktopAppAutoOpen(deeplink);
+    return null;
+  }
+  const rootElement = dom.window.document.getElementById("root");
+  assert.ok(rootElement);
+  const root = createRoot(rootElement);
+  try {
+    await act(async () => {
+      root.render(createElement(AutoOpenProbe));
+    });
+    assert.equal(readDownloadToken(), null);
+    assert.equal(dom.window.localStorage.length, 0);
   } finally {
     await act(async () => {
       root.unmount();

@@ -3,6 +3,7 @@ import type { AuthSignInMethod } from "@/lib/auth-last-sign-in-method";
 
 import { useMountEffect } from "../hooks/useMountEffect.ts";
 import { storeDesktopAuthHandoff } from "./auth-route-privacy.ts";
+import { forgetDownloadToken } from "./download-token.ts";
 
 const autoOpenAttempts = new WeakMap<Document, Set<string>>();
 
@@ -19,11 +20,13 @@ export function buildDesktopAuthCodeDeeplink(
   method?: AuthSignInMethod,
   desktopState?: string,
   country?: string | null,
+  downloadToken?: string | null,
 ) {
   const params = new URLSearchParams({ code });
   if (method) params.set("method", method);
   if (desktopState) params.set("state", desktopState);
   if (country) params.set("country", country);
+  if (downloadToken) params.set("download_token", downloadToken);
   return `${scheme}://auth/callback?${params.toString()}`;
 }
 
@@ -103,6 +106,7 @@ export function useDesktopAppAutoOpen(deeplink: string) {
 
     attempts.add(deeplink);
     attemptDesktopAppOpen(deeplink);
+    forgetDownloadToken();
   });
 }
 

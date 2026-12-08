@@ -7,6 +7,8 @@ import {
 } from "@/lib/analytics-sanitization";
 import { isTelemetryPrivateLocation } from "@/lib/auth-route-privacy";
 import { readCookieConsent } from "@/lib/cookie-consent";
+import { desktopDownloadSections } from "@/lib/download";
+import { rememberDownloadToken } from "@/lib/download-token";
 import { hasGlobalPrivacyControl } from "@/lib/global-privacy-control";
 import { reportDownloadConversion } from "@/lib/google-ads-conversion";
 import {
@@ -30,9 +32,19 @@ export function useAnalytics() {
       properties?: Record<string, any>,
       click?: MouseEvent<HTMLAnchorElement>,
     ) => {
+      const downloadToken =
+        eventName === "download_clicked" &&
+        desktopDownloadSections.some(
+          (section) => section.platform === properties?.platform,
+        )
+          ? rememberDownloadToken()
+          : null;
       runOrQueue((client) => {
         client.capture(sanitizeAnalyticsEventName(eventName), {
-          ...sanitizeAnalyticsProperties(properties ?? {}),
+          ...sanitizeAnalyticsProperties({
+            ...properties,
+            ...(downloadToken ? { download_token: downloadToken } : {}),
+          }),
           surface: "web",
           analytics_schema_version: 1,
           app_version: env.VITE_APP_VERSION ?? "unknown",
