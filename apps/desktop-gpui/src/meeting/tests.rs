@@ -279,6 +279,19 @@ async fn start_needing_transcription_setup_uses_a_ready_on_device_engine_or_name
         setup(services.capture(fixture.session.clone()).await),
         Some(Setup::Provider)
     );
+    fixture
+        .setting("current_stt_provider", json!("deepgram"))
+        .await;
+    fixture.setting("current_stt_model", json!("nova-3")).await;
+    let secret = services.secret.clone();
+    services.secret = Arc::new(|_, _| Box::pin(async { Ok(None) }));
+    assert_eq!(
+        setup(services.capture(fixture.session.clone()).await),
+        Some(Setup::ApiKey)
+    );
+    services.secret = secret;
+    fixture.setting("current_stt_provider", json!("")).await;
+    fixture.setting("current_stt_model", json!("")).await;
     services.local = Arc::new(|request| {
         Box::pin(async move {
             assert_eq!(request.model, "soniqo-parakeet-streaming");
