@@ -1690,7 +1690,7 @@ async function withRecordedAnalytics(run) {
     assert.fail(`${event} was not sent`);
   };
   try {
-    await run(sentEvent);
+    await run(sentEvent, sent);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -1698,6 +1698,7 @@ async function withRecordedAnalytics(run) {
 
 async function signInOnLaunch(launch, sentEvent, userId) {
   const analytics = await launchAnalytics(launch);
+  analytics.identifyAnalytics(null);
   analytics.captureAnalytics(`${launch}_opened`);
   analytics.identifyAnalytics(userId);
   const identify = await sentEvent("$identify", userId);
@@ -1709,6 +1710,7 @@ test("switching accounts without signing out does not reuse the previous account
   withRecordedAnalytics(async (sentEvent) => {
     const { captureAnalytics, identifyAnalytics } =
       await launchAnalytics("switch");
+    identifyAnalytics(null);
     captureAnalytics("before_sign_in");
     identifyAnalytics("account-a");
     identifyAnalytics("account-b");
@@ -1725,6 +1727,40 @@ test("switching accounts without signing out does not reuse the previous account
     assert.equal(afterSwitch.$session_id, second.$session_id);
   }));
 
+test("a warm relaunch with the account still signed in keeps every event on the account without relinking", () =>
+  withRecordedAnalytics(async (sentEvent, sent) => {
+    await signInOnLaunch("warm-first", sentEvent, "warm-account");
+    const analyticsStorage = () =>
+      [...fixture.storage].filter(([key]) =>
+        key.startsWith("anarlog:analytics:"),
+      );
+    const storedAfterFirstLaunch = analyticsStorage();
+
+    const { captureAnalytics, identifyAnalytics } =
+      await launchAnalytics("warm-second");
+    captureAnalytics("warm_before_restore");
+    identifyAnalytics("warm-account");
+    captureAnalytics("warm_after_restore");
+    const beforeRestore = await sentEvent("warm_before_restore");
+    const afterRestore = await sentEvent("warm_after_restore");
+    for (let attempt = 0; attempt < 10; attempt++) {
+      await new Promise(setImmediate);
+    }
+
+    assert.equal(beforeRestore.distinct_id, "warm-account");
+    assert.equal(afterRestore.distinct_id, "warm-account");
+    assert.equal(afterRestore.$session_id, beforeRestore.$session_id);
+    assert.equal(
+      sent.filter(
+        (event) =>
+          event.event === "$identify" &&
+          event.properties.distinct_id === "warm-account",
+      ).length,
+      1,
+    );
+    assert.deepEqual(analyticsStorage(), storedAfterFirstLaunch);
+  }));
+
 test("a signed-out launch never sends events under the anonymous id linked to the previous account", () =>
   withRecordedAnalytics(async (sentEvent) => {
     const previous = await signInOnLaunch(
@@ -1733,12 +1769,22 @@ test("a signed-out launch never sends events under the anonymous id linked to th
       "signed-out-account",
     );
 
-    const { captureAnalytics } = await launchAnalytics("signed-out-second");
-    captureAnalytics("signed_out_launch");
+    const second = await launchAnalytics("signed-out-second");
+    second.captureAnalytics("signed_out_before_restore");
+    second.identifyAnalytics(null);
+    second.captureAnalytics("signed_out_launch");
+    const beforeRestore = await sentEvent("signed_out_before_restore");
     const signedOut = await sentEvent("signed_out_launch");
 
+    const third = await launchAnalytics("signed-out-third");
+    third.captureAnalytics("signed_out_next_launch");
+    const nextLaunch = await sentEvent("signed_out_next_launch");
+
+    assert.equal(beforeRestore.distinct_id, "signed-out-account");
     assert.notEqual(signedOut.distinct_id, previous.$anon_distinct_id);
     assert.notEqual(signedOut.distinct_id, "signed-out-account");
+    assert.notEqual(signedOut.$session_id, beforeRestore.$session_id);
+    assert.equal(nextLaunch.distinct_id, signedOut.distinct_id);
   }));
 
 test("signing into another account after a restart keeps its first events on its own identity and session", () =>
@@ -1764,6 +1810,7 @@ test("signing into another account after a restart keeps its first events on its
 test("an anonymous id is linked to an account only after that link is saved", () =>
   withRecordedAnalytics(async (sentEvent) => {
     const first = await launchAnalytics("unsaved-first");
+    first.identifyAnalytics(null);
     first.captureAnalytics("unsaved_first_opened");
     const anonymousId = (await sentEvent("unsaved_first_opened")).distinct_id;
     fixture.storage.set = () => {

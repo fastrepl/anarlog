@@ -143,7 +143,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     null,
   );
   const lastCommittedUserIdRef = useRef<string | null>(null);
-  const identifiedUserIdRef = useRef<string | null>(null);
+  const identifiedUserIdRef = useRef<string | null | undefined>(undefined);
   const reportedUndecodableUserIdRef = useRef<string | null>(null);
   const billingRefreshRef = useRef<Promise<boolean> | null>(null);
   const operationsRef = useRef<AuthSessionOperations | null>(null);

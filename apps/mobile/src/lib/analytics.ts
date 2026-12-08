@@ -61,7 +61,7 @@ type EventIdentity = {
 };
 
 let identity: Promise<AnalyticsIdentity> | null = null;
-let accountUserId: string | null = null;
+let accountUserId: string | null | undefined;
 let lifecycleStarted = false;
 
 function newSession(): AnalyticsSession {
@@ -96,6 +96,10 @@ async function loadIdentity(): Promise<AnalyticsIdentity> {
             typeof record.linkedUserId === "string"
               ? record.linkedUserId
               : null,
+          accountUserId:
+            typeof record.accountUserId === "string"
+              ? record.accountUserId
+              : null,
         };
       }
     } catch {}
@@ -111,11 +115,16 @@ async function loadIdentity(): Promise<AnalyticsIdentity> {
   return startAnonymousIdentity(null);
 }
 
-async function saveIdentity(anonymousId: string, linkedUserId: string | null) {
+async function saveIdentity({
+  accountUserId,
+  anonymousId,
+  linkedUserId,
+}: AnalyticsIdentity) {
+  if (linkedUserId === undefined) return false;
   try {
     await AsyncStorage.setItem(
       IDENTITY_KEY,
-      JSON.stringify({ anonymousId, linkedUserId }),
+      JSON.stringify({ anonymousId, linkedUserId, accountUserId }),
     );
     return true;
   } catch {
@@ -126,14 +135,14 @@ async function saveIdentity(anonymousId: string, linkedUserId: string | null) {
 async function startAnonymousIdentity(
   accountUserId: string | null,
 ): Promise<AnalyticsIdentity> {
-  const anonymousId = randomUUID();
-  await saveIdentity(anonymousId, null);
-  return {
+  const next = {
     accountUserId,
-    anonymousId,
+    anonymousId: randomUUID(),
     linkedUserId: null,
     session: newSession(),
   };
+  await saveIdentity(next);
+  return next;
 }
 
 function updateIdentity(
@@ -287,28 +296,36 @@ export function identifyAnalytics(userId: string | null) {
   if (userId === accountUserId) return;
   accountUserId = userId;
   if (!userId) {
-    void updateIdentity((current) => ({ ...current, accountUserId: null }));
+    void updateIdentity((current) =>
+      current.accountUserId === null ? current : startAnonymousIdentity(null),
+    );
     return;
   }
 
+  let accountChanged = true;
   let anonDistinctId: string | undefined;
   const identified = updateIdentity(async (current) => {
-    if (current.accountUserId === null && current.linkedUserId === userId) {
-      return { ...current, accountUserId: userId };
+    if (current.accountUserId === userId) {
+      accountChanged = false;
+      return current;
     }
     if (current.accountUserId !== null || current.linkedUserId !== null) {
       return startAnonymousIdentity(userId);
     }
-    if (!(await saveIdentity(current.anonymousId, userId))) {
+    const linked = { ...current, accountUserId: userId, linkedUserId: userId };
+    if (!(await saveIdentity(linked))) {
       return { ...current, accountUserId: userId };
     }
     anonDistinctId = current.anonymousId;
-    return { ...current, accountUserId: userId, linkedUserId: userId };
+    return linked;
   });
-  void sendAnalytics("$identify", {}, async () => ({
-    ...eventIdentity(await identified),
-    anonDistinctId,
-  }));
+  void identified.then((current) => {
+    if (!accountChanged) return;
+    void sendAnalytics("$identify", {}, async () => ({
+      ...eventIdentity(current),
+      anonDistinctId,
+    }));
+  });
 }
 
 export function resetAnalytics() {
