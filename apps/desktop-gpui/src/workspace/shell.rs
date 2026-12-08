@@ -136,9 +136,14 @@ impl WorkspaceView {
         timezone: Option<chrono_tz::Tz>,
         cx: &mut Context<Self>,
     ) {
+        let today = self.library.read(cx).today();
         self.library.update(cx, |library, cx| {
             library.set_clock(use_24_hour_time, timezone, cx)
         });
+        // Upcoming's events are cut at the local date.
+        if self.events_loaded.is_some() && self.library.read(cx).today() != today {
+            self.reload_events(cx);
+        }
         self.note.update(cx, |note, cx| {
             note.set_clock(
                 super::open_note::Clock {
@@ -1242,7 +1247,8 @@ impl WorkspaceView {
         self.events_cancel.cancel();
         self.events_cancel = CancellationToken::new();
         self.events_loaded = Some(std::time::Instant::now());
-        let reply = super::timeline::load_events(&self.runtime, self.events_cancel.clone());
+        let today = self.library.read(cx).today();
+        let reply = super::timeline::load_events(&self.runtime, self.events_cancel.clone(), today);
         cx.spawn(async move |this, cx| {
             let result = match reply {
                 Ok(reply) => reply.receive().await,
@@ -1261,7 +1267,7 @@ impl WorkspaceView {
 
     /// Reloads timeline events whenever events, their notes or ignored events change.
     fn watch_events(&mut self, cx: &mut Context<Self>) {
-        let reply = super::timeline::watch_events(&self.runtime);
+        let reply = super::timeline::watch_events(&self.runtime, self.library.read(cx).today());
         let cancel = self.watch_cancel.clone();
         cx.spawn(async move |this, cx| {
             let mut watch = match reply {

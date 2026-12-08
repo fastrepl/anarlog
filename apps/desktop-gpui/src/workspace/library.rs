@@ -283,6 +283,11 @@ impl LibraryView {
         }
     }
 
+    /// The viewer's local date.
+    pub fn today(&self) -> chrono::NaiveDate {
+        local_time(Utc::now(), self.timezone).date_naive()
+    }
+
     /// Re-derives time-dependent rows and returns when to call again.
     pub fn tick(&mut self, cx: &mut Context<Self>) -> std::time::Duration {
         self.rebuild(false, cx);

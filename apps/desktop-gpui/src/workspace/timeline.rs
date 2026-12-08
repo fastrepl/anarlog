@@ -35,9 +35,9 @@ macro_rules! event_filter {
 }
 
 /// Events Upcoming can show: not over yet and starting before the end of its last day in any
-/// timezone. An all-day event is over once its last date has ended everywhere, by noon UTC the
-/// day after. Events that already have a note, matched as Calendar matches them, are shown
-/// through that note instead. A note without the provider's ids is scoped to its linked event's
+/// timezone. An all-day event is over once its last date is before `?1`, the viewer's local
+/// date. Events that already have a note, matched as Calendar matches them, are shown through
+/// that note instead. A note without the provider's ids is scoped to its linked event's
 /// calendar, else the one it saved; only a note with neither still matches by tracking id alone.
 /// The outer join always returns a row, so the watch also sees a calendar being connected or
 /// removed.
@@ -60,8 +60,7 @@ const EVENT_QUERY: &str = concat!(
     super::calendar::note_by_identity!(),
     ")
     AND CASE WHEN e.is_all_day = 1
-        THEN date(substr(COALESCE(NULLIF(e.ended_at,''), e.started_at),1,19),'-1 second')
-            >= date('now','-12 hours')
+        THEN date(substr(COALESCE(NULLIF(e.ended_at,''), e.started_at),1,19),'-1 second') >= ?1
         ELSE julianday(COALESCE(NULLIF(e.ended_at,''), e.started_at)) > julianday('now') END
     AND julianday(e.started_at) < julianday('now','+5 days')
     ORDER BY e.started_at, e.id LIMIT 200) e ON 1
@@ -90,14 +89,16 @@ pub struct EventWindow {
     pub connected: bool,
 }
 
+/// Upcoming's events as of `today`, the viewer's local date.
 pub fn load_events(
     runtime: &RuntimeHandle,
     cancel: CancellationToken,
+    today: NaiveDate,
 ) -> Result<Reply<EventWindow>> {
     runtime.read(cancel, move |services| async move {
         let rows = services
             .executor
-            .execute(EVENT_QUERY.into(), vec![])
+            .execute(EVENT_QUERY.into(), vec![Value::from(today.to_string())])
             .await
             .map_err(failure)?;
         Ok(EventWindow {
@@ -112,8 +113,8 @@ pub fn load_events(
 }
 
 /// Fires whenever events, notes linked to them or ignored-event settings change.
-pub fn watch_events(runtime: &RuntimeHandle) -> Result<Reply<QueryWatch>> {
-    runtime.watch_query(EVENT_QUERY.into(), vec![])
+pub fn watch_events(runtime: &RuntimeHandle, today: NaiveDate) -> Result<Reply<QueryWatch>> {
+    runtime.watch_query(EVENT_QUERY.into(), vec![Value::from(today.to_string())])
 }
 
 fn event_row(row: &Value) -> Option<TimelineEvent> {
@@ -1145,6 +1146,11 @@ mod tests {
     }
 
     fn events_after(statements: &[&'static str]) -> Vec<String> {
+        events_on(Utc::now().date_naive(), statements)
+    }
+
+    /// Upcoming's event titles after `statements`, for a viewer whose local date is `today`.
+    fn events_on(today: NaiveDate, statements: &[&'static str]) -> Vec<String> {
         use futures::executor::block_on;
 
         let directory = tempfile::tempdir().unwrap();
@@ -1164,7 +1170,7 @@ mod tests {
             block_on(reply.unwrap().receive()).unwrap();
         }
         let events = block_on(
-            load_events(&runtime, CancellationToken::new())
+            load_events(&runtime, CancellationToken::new(), today)
                 .unwrap()
                 .receive(),
         )
@@ -1261,6 +1267,28 @@ mod tests {
                     strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+2 hours'))",
         ]);
         assert_eq!(titles, ["Next"]);
+    }
+
+    /// Upcoming cut all-day events at the oldest date current anywhere, up to a day before the
+    /// viewer's own: for a UTC viewer at 11:59:59 on December 11, 200 all-day events that ended
+    /// at that day's midnight still hid its 14:00 meeting.
+    #[test]
+    fn all_day_events_over_on_the_viewers_date_do_not_crowd_out_its_meetings() {
+        // The viewer's date is a day past the database clock's, so the old cutoff always lags.
+        let today = Utc::now().date_naive() + chrono::Days::new(1);
+        let titles = events_on(
+            today,
+            &[
+                "INSERT INTO events (id, title, is_all_day, started_at, ended_at)
+                 WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 200)
+                 SELECT 'over-' || i, 'Over', 1, date('now'), date('now', '+1 day') FROM n",
+                "INSERT INTO events (id, title, started_at, ended_at) VALUES
+                    ('meeting', 'Meeting',
+                        strftime('%Y-%m-%dT14:00:00Z', 'now', '+1 day'),
+                        strftime('%Y-%m-%dT15:00:00Z', 'now', '+1 day'))",
+            ],
+        );
+        assert_eq!(titles, ["Meeting"]);
     }
 
     #[test]

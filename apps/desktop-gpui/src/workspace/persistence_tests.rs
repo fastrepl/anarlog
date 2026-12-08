@@ -301,11 +301,15 @@ fn timeline_events_skip_ignored_declined_and_noted_events() {
             vec![json!(r#"[{"tracking_id":"b"},"legacy"]"#)],
         )
         .await;
-        let window = super::timeline::load_events(&runtime, CancellationToken::new())
-            .unwrap()
-            .receive()
-            .await
-            .unwrap();
+        let window = super::timeline::load_events(
+            &runtime,
+            CancellationToken::new(),
+            chrono::Utc::now().date_naive(),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
         let ids = window
             .events
             .iter()
@@ -321,11 +325,15 @@ fn timeline_events_carry_their_calendar_colour_and_whether_a_calendar_is_connect
     block_on(async {
         let (_directory, runtime) = start().await;
         let load = || async {
-            super::timeline::load_events(&runtime, CancellationToken::new())
-                .unwrap()
-                .receive()
-                .await
-                .unwrap()
+            super::timeline::load_events(
+                &runtime,
+                CancellationToken::new(),
+                chrono::Utc::now().date_naive(),
+            )
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
         };
         let empty = load().await;
         assert!(!empty.connected && empty.events.is_empty());
@@ -5625,12 +5633,16 @@ fn deleting_an_event_or_its_series_hides_it_from_the_timeline() {
             .await;
         }
         let events = || async {
-            super::timeline::load_events(&runtime, CancellationToken::new())
-                .unwrap()
-                .receive()
-                .await
-                .unwrap()
-                .events
+            super::timeline::load_events(
+                &runtime,
+                CancellationToken::new(),
+                chrono::Utc::now().date_naive(),
+            )
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+            .events
         };
         let first = events().await;
         assert_eq!(
