@@ -2783,17 +2783,24 @@ mod callback_tests {
             .unwrap()
         };
 
-        // The chunk runs past what the archive saved, so it's the only copy of that audio.
-        archive(500);
-        let reports = recover().await;
-        assert!(reports.iter().any(|report| report.result.is_err()));
-        assert!(chunk.exists());
-        assert_eq!(count_prepared_rows(&runtime, session.0.as_ref()).await.0, 1);
-
+        // Startup turned an unfinished part into a tail the archive never saved, so it's the only
+        // copy of that audio, and a retry still measures it from the attempt's first chunk.
+        let tail = audio_dir
+            .join("audio-recovery")
+            .join(format!("{}-1000-1500-1000.mp3", prepared.started));
+        std::fs::write(&tail, b"tail").unwrap();
         archive(1_000);
+        for _ in 0..2 {
+            let reports = recover().await;
+            assert!(reports.iter().any(|report| report.result.is_err()));
+            assert!(chunk.exists() && tail.exists());
+            assert_eq!(count_prepared_rows(&runtime, session.0.as_ref()).await.0, 1);
+        }
+
+        archive(1_500);
         let reports = recover().await;
         assert!(reports.iter().all(|report| report.result.is_ok()));
-        assert!(!chunk.exists());
+        assert!(!chunk.exists() && !tail.exists());
         assert_eq!(count_prepared_rows(&runtime, session.0.as_ref()).await.0, 0);
 
         let query_id = session.0.to_string();

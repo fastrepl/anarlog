@@ -1077,18 +1077,27 @@ async fn recover_marker_row(
                         Ok(true) => {
                             let archived_ms = archived_ms(&directory).await?;
                             // Startup turns an unfinished part into a chunk that can run past
-                            // what the archive saved; that chunk stays until the archive has it.
+                            // what the archive saved. An attempt whose chunks the archive doesn't
+                            // all cover keeps every one, so a retry measures from the same first
+                            // chunk.
+                            let uncovered: HashSet<u64> = audio_only_chunks
+                                .iter()
+                                .filter(|(offset, chunk)| {
+                                    let first_ms = first_chunk_ms
+                                        .get(&chunk.capture_started_at)
+                                        .copied()
+                                        .unwrap_or(chunk.start_ms);
+                                    let archive_end = offset
+                                        .saturating_add(chunk.end_ms.saturating_sub(first_ms));
+                                    archived_ms.is_none_or(|archived| archive_end > archived)
+                                })
+                                .map(|(_, chunk)| chunk.capture_started_at)
+                                .collect();
                             for (offset, chunk) in std::mem::take(&mut audio_only_chunks) {
-                                let first_ms = first_chunk_ms
-                                    .get(&chunk.capture_started_at)
-                                    .copied()
-                                    .unwrap_or(chunk.start_ms);
-                                let archive_end = offset
-                                    .saturating_add(chunk.end_ms.saturating_sub(first_ms));
-                                if archived_ms.is_some_and(|archived| archive_end <= archived) {
-                                    release(&directory, chunk.id).await?;
-                                } else {
+                                if uncovered.contains(&chunk.capture_started_at) {
                                     audio_only_chunks.push((offset, chunk));
+                                } else {
+                                    release(&directory, chunk.id).await?;
                                 }
                             }
                         }
