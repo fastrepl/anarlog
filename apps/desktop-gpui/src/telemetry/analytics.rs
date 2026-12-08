@@ -18,6 +18,7 @@ const MAX_DURATION: Duration = Duration::from_secs(24 * 60 * 60);
 const ANALYTICS_STORE_SCOPE: &str = "analytics";
 const LEGACY_ALIAS_STORE_KEY: &str = "LegacyDistinctIdAliased";
 const FIRST_OPENED_STORE_KEY: &str = "AppFirstOpened";
+const FIRST_SUMMARY_VIEWED_STORE_KEY: &str = "FirstSummaryViewed";
 const DEVICE_ID_STORE_KEY: &str = "DeviceId";
 const DEVICE_LINK_STORE_KEY: &str = "DeviceLink";
 /// Signed-in accounts on these domains belong to the team; only the resulting flag is sent.
@@ -162,6 +163,8 @@ struct AnalyticsCore {
     internal_build: bool,
     first_open_recorded: Arc<AtomicBool>,
     first_open_claimed: Arc<AtomicBool>,
+    /// Persisted, or already attempted in this launch; a failed delivery retries next launch.
+    first_summary_viewed: AtomicBool,
     session: Mutex<SessionTracker>,
     last_identify: Arc<Mutex<Option<String>>>,
     last_settings: Arc<Mutex<Option<SentSettings>>>,
@@ -288,6 +291,13 @@ impl AnalyticsCore {
                 .flatten()
                 == Some(Value::Bool(true))
         });
+        let first_summary_viewed = shipping_store.as_ref().is_some_and(|store| {
+            store
+                .get(ANALYTICS_STORE_SCOPE, FIRST_SUMMARY_VIEWED_STORE_KEY)
+                .ok()
+                .flatten()
+                == Some(Value::Bool(true))
+        });
         Self {
             client: client.with_consent(move || consent()).build(),
             permits: Arc::new(Semaphore::new(MAX_CONCURRENT_EVENTS)),
@@ -305,6 +315,7 @@ impl AnalyticsCore {
             internal_build: false,
             first_open_recorded: Arc::new(AtomicBool::new(false)),
             first_open_claimed: Arc::new(AtomicBool::new(false)),
+            first_summary_viewed: AtomicBool::new(first_summary_viewed),
             session: Mutex::new(SessionTracker::new(SystemTime::now())),
             last_identify: Arc::default(),
             last_settings: Arc::default(),
@@ -832,6 +843,52 @@ impl AnalyticsCore {
         true
     }
 
+    /// Whether `first_summary_viewed` can still be sent, so callers skip deciding it otherwise.
+    fn first_summary_viewed_pending(&self) -> bool {
+        self.store.is_some()
+            && !self.first_summary_viewed.load(Ordering::Acquire)
+            && (self.enabled)()
+    }
+
+    fn track_first_summary_viewed(&self, onboarding_demo: bool) -> bool {
+        if onboarding_demo || !self.first_summary_viewed_pending() {
+            return false;
+        }
+        let Some(store) = self.store.clone() else {
+            return false;
+        };
+        let Ok(permit) = self.permits.clone().try_acquire_owned() else {
+            return false;
+        };
+        if self.first_summary_viewed.swap(true, Ordering::AcqRel) {
+            return false;
+        }
+        let guard = self.in_flight.acquire();
+        let mut payload = AnalyticsPayload::builder("first_summary_viewed").build();
+        let distinct_id = self.enrich(&mut payload);
+        let client = self.client.clone();
+        self.runtime.spawn(async move {
+            let _permit = permit;
+            let _guard = guard;
+            if let Err(error) = client.event(distinct_id, payload).await {
+                tracing::debug!(%error, "first_summary_viewed event delivery failed");
+                return;
+            }
+            let persisted = tokio::task::spawn_blocking(move || {
+                store.set(
+                    ANALYTICS_STORE_SCOPE,
+                    FIRST_SUMMARY_VIEWED_STORE_KEY,
+                    Value::Bool(true),
+                )
+            })
+            .await;
+            if let Ok(Err(error)) = persisted {
+                tracing::debug!(%error, "failed to persist first_summary_viewed marker");
+            }
+        });
+        true
+    }
+
     fn clear_identity(&self) {
         self.set_account(None, false);
     }
@@ -961,6 +1018,18 @@ pub(super) fn restore_identity_finished() {
 pub(super) fn track_first_open_if_needed(shipping_store: Option<&Arc<StoreJson>>) {
     if let Some(holder) = ANALYTICS.get() {
         let _ = holder.core.track_first_open_if_needed(shipping_store);
+    }
+}
+
+pub(super) fn first_summary_viewed_pending() -> bool {
+    ANALYTICS
+        .get()
+        .is_some_and(|holder| holder.core.first_summary_viewed_pending())
+}
+
+pub(super) fn track_first_summary_viewed(onboarding_demo: bool) {
+    if let Some(holder) = ANALYTICS.get() {
+        let _ = holder.core.track_first_summary_viewed(onboarding_demo);
     }
 }
 
@@ -1995,5 +2064,49 @@ mod tests {
                 .unwrap(),
             Some(Value::Bool(true))
         );
+    }
+
+    #[test]
+    fn first_summary_viewed_is_sent_once_per_install_and_not_for_the_demo_note() {
+        let rt = runtime();
+        let server = rt.block_on(MockServer::start());
+        rt.block_on(async {
+            Mock::given(method("POST"))
+                .and(path("/i/v0/e/"))
+                .respond_with(ResponseTemplate::new(200))
+                .mount(&server)
+                .await;
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(StoreJson::at(dir.path().join("store.json")));
+        let launch = || {
+            AnalyticsCore::new(
+                AnalyticsClientBuilder::default().with_posthog_endpoint("phc_test", server.uri()),
+                rt.handle().clone(),
+                Some(store.clone()),
+                Box::new(|| true),
+            )
+        };
+
+        let core = launch();
+        assert!(!core.track_first_summary_viewed(true));
+        assert!(core.first_summary_viewed_pending());
+        assert!(core.track_first_summary_viewed(false));
+        assert!(!core.first_summary_viewed_pending());
+        assert!(!core.track_first_summary_viewed(false));
+        assert!(core.flush(Duration::from_secs(5)));
+        assert!(!launch().first_summary_viewed_pending());
+        assert!(!launch().track_first_summary_viewed(false));
+
+        let sent = rt
+            .block_on(server.received_requests())
+            .unwrap()
+            .iter()
+            .filter(|request| {
+                serde_json::from_slice::<Value>(&request.body).unwrap()["event"]
+                    == "first_summary_viewed"
+            })
+            .count();
+        assert_eq!(sent, 1);
     }
 }

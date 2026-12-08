@@ -126,6 +126,7 @@ pub(super) const EVENTS: &[(&str, &[&str])] = &[
     ),
     ("expanded_accept", &[]),
     ("file_uploaded", &["file_type", "token_count"]),
+    ("first_summary_viewed", &[]),
     ("footer_action", &[]),
     ("meeting_note_completed", &[]),
     ("message_sent", &[]),
