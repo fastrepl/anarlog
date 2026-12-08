@@ -601,13 +601,22 @@ impl AnalyticsCore {
             match &identity.link {
                 DeviceLink::Account(owner) => *owner == user_id,
                 DeviceLink::Unlinked => {
+                    // If replacing the stored id failed, it may be one an earlier identify linked.
+                    // Saving this id first keeps the link describing the id on disk.
                     let saved = self.store.as_ref().is_none_or(|store| {
                         store
                             .set(
                                 ANALYTICS_STORE_SCOPE,
-                                DEVICE_LINK_STORE_KEY,
-                                json!({ "device_id": alias, "user_id": user_id }),
+                                DEVICE_ID_STORE_KEY,
+                                Value::String(alias.clone()),
                             )
+                            .and_then(|()| {
+                                store.set(
+                                    ANALYTICS_STORE_SCOPE,
+                                    DEVICE_LINK_STORE_KEY,
+                                    json!({ "device_id": alias, "user_id": user_id }),
+                                )
+                            })
                             .inspect_err(|error| {
                                 tracing::debug!(%error, "failed to persist the analytics device link");
                             })
@@ -1823,6 +1832,68 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn a_link_saved_after_a_failed_install_id_write_never_revives_the_old_id() {
+        let rt = runtime();
+        let server = rt.block_on(MockServer::start());
+        rt.block_on(async {
+            Mock::given(method("POST"))
+                .and(path("/i/v0/e/"))
+                .respond_with(ResponseTemplate::new(200))
+                .mount(&server)
+                .await;
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let store_path = dir.path().join("store.json");
+        let store = Arc::new(StoreJson::at(store_path.clone()));
+        let launch = || {
+            AnalyticsCore::new(
+                AnalyticsClientBuilder::default().with_posthog_endpoint("phc_test", server.uri()),
+                rt.handle().clone(),
+                Some(store.clone()),
+                Box::new(|| true),
+            )
+        };
+
+        let session = launch();
+        let linked_to_a = session.distinct_id();
+        session.restore_identity_finished();
+        assert!(session.identify("user-a", false, "pro", None, None));
+        assert!(session.flush(Duration::from_secs(5)));
+        let saved_store = std::fs::read(&store_path).unwrap();
+        std::fs::remove_file(&store_path).unwrap();
+        std::fs::create_dir(&store_path).unwrap();
+        session.clear_identity();
+        std::fs::remove_dir(&store_path).unwrap();
+        std::fs::write(&store_path, saved_store).unwrap();
+        assert!(session.identify("user-b", false, "pro", None, None));
+        assert!(session.flush(Duration::from_secs(5)));
+
+        let signed_out = launch();
+        signed_out.restore_identity_finished();
+        assert!(signed_out.track("app_started".into(), &[]));
+        assert!(signed_out.flush(Duration::from_secs(5)));
+
+        let sent: Vec<(String, String)> = rt
+            .block_on(server.received_requests())
+            .unwrap()
+            .iter()
+            .map(|request| {
+                let body: Value = serde_json::from_slice(&request.body).unwrap();
+                (
+                    body["event"].as_str().unwrap_or_default().to_owned(),
+                    body["$distinct_id"].as_str().unwrap_or_default().to_owned(),
+                )
+            })
+            .collect();
+        assert!(sent.contains(&("$identify".to_owned(), "user-b".to_owned())));
+        let app_started = sent
+            .iter()
+            .find(|(event, _)| event == "app_started")
+            .unwrap();
+        assert_ne!(app_started.1, linked_to_a);
     }
 
     #[test]
