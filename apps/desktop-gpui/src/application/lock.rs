@@ -52,6 +52,8 @@ pub struct AppLock {
     library_failed: bool,
     /// Turned on here and not yet read back, so an older read cannot turn it off.
     turning_on: bool,
+    /// The `lock_app` setting as last read, which a turn-on that failed to save falls back to.
+    stored: Option<bool>,
 }
 
 impl Global for AppLock {}
@@ -362,14 +364,24 @@ pub fn unlock_app(cx: &mut App) -> Task<bool> {
 /// back, so a failed or older read cannot leave the app open.
 pub fn turn_on(cx: &mut App) {
     lock_app(cx);
-    set_enabled(Some(true), cx);
-    update(cx, |lock| lock.turning_on = true);
+    update(cx, |lock| {
+        lock.enabled = Some(true);
+        lock.turning_on = true;
+    });
+    prompt_if_due(cx);
 }
 
-/// Ends a pending turn-on: its write failed, or the owner turned the lock off again. The next
-/// read of the stored setting applies.
+/// The owner turned the lock off again, so the next read of the stored setting applies.
 pub fn cancel_turn_on(cx: &mut App) {
     update(cx, |lock| lock.turning_on = false);
+}
+
+/// Turning the lock on failed to save, so the setting as last read applies again.
+pub fn turn_on_failed(cx: &mut App) {
+    if update(cx, |lock| std::mem::take(&mut lock.turning_on)) {
+        let stored = read(cx, |lock| lock.stored);
+        set_enabled(stored, cx);
+    }
 }
 
 pub fn lock_app(cx: &mut App) {
@@ -596,10 +608,11 @@ pub(crate) fn resume_deferred_recovery(session: SessionId, cx: &mut App) {
     .detach();
 }
 
-/// `None` once the runtime closed: a setting that was never read leaves the app open, as
-/// nothing can be read from a closed library either.
+/// Applies a read of the setting. `None`, once the runtime closed, keeps the last value, so a
+/// setting never read keeps the gate closed.
 fn set_enabled(enabled: Option<bool>, cx: &mut App) {
     let has_pending = update(cx, |lock| {
+        lock.stored = enabled.or(lock.stored);
         if !(lock.turning_on && enabled == Some(false)) {
             lock.enabled = enabled.or(lock.enabled);
         }
