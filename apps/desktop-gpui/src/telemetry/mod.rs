@@ -1,5 +1,6 @@
 mod analytics;
 mod reason;
+mod schema;
 mod sentry;
 
 use std::path::Path;
@@ -81,7 +82,7 @@ pub fn apply_consent(snapshot: &Snapshot) {
 /// Serializes tests that flip the process-wide consent flags or the global Sentry client, and
 /// clears revocations an earlier test left behind.
 #[cfg(test)]
-fn consent_test_guard() -> std::sync::MutexGuard<'static, ()> {
+pub(crate) fn consent_test_guard() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let guard = LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
     TELEMETRY_REVOKED.store(false, Ordering::SeqCst);
@@ -261,6 +262,24 @@ pub fn capture_operational_error(
     status_code: Option<u16>,
 ) {
     sentry::capture_operational_error(operation, stage, error, provider, status_code);
+}
+
+/// `capture_operational_error` tagged with a content-free `error.code` when one is known.
+pub fn capture_operational_error_with_code(
+    operation: &'static str,
+    stage: Option<&'static str>,
+    error: &str,
+    provider: Option<&str>,
+    error_code: Option<&'static str>,
+) {
+    ::sentry::with_scope(
+        |scope| {
+            if let Some(code) = error_code {
+                scope.set_tag("error.code", code);
+            }
+        },
+        || sentry::capture_operational_error(operation, stage, error, provider, None),
+    );
 }
 
 pub fn track(event: impl Into<String>, props: &[(&str, Value)]) {

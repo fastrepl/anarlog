@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use anlg_listener2_core::{BatchEvent, BatchParams, BatchRuntime, run_batch};
+use anlg_listener2_core::{BatchEvent, BatchFailureKind, BatchParams, BatchRuntime, run_batch};
 use anlg_transcript::{
     BatchRefinementOutcome, BatchRefinementRequest, BatchRefinementSource,
     BatchTranscriptPromotion, StoredLiveTranscriptDelta, StoredSpeakerHint, StoredTranscriptWord,
@@ -149,6 +149,7 @@ pub fn provider_transcriber(services: ProviderServices) -> Transcriber {
             let services = services.clone();
             Box::pin(async move {
                 let mut provider = None;
+                let mut kind = None;
                 let result = async {
                     let request = crate::dictation::transcribe::Request {
                         preferences: config::preferences(&services.runtime).await?,
@@ -188,7 +189,13 @@ pub fn provider_transcriber(services: ProviderServices) -> Transcriber {
                     });
                     let output = tokio::select! {
                         _ = cancellation.cancelled() => return Err(ServiceError::Cancelled),
-                        result = run_batch(batch, params) => result.map_err(failure)?,
+                        result = run_batch(batch, params) => result.map_err(|error| match error.kind() {
+                            BatchFailureKind::Cancelled => ServiceError::Cancelled,
+                            failed => {
+                                kind = Some(failed);
+                                failure(error)
+                            }
+                        })?,
                     };
                     Ok::<_, ServiceError>(Transcription {
                         response: output.response,
@@ -198,7 +205,7 @@ pub fn provider_transcriber(services: ProviderServices) -> Transcriber {
                 }
                 .await;
                 if let Err(error) = &result {
-                    report_provider_failure(error, provider.as_deref());
+                    report_provider_failure(error, provider.as_deref(), kind);
                 }
                 result
             })
@@ -206,12 +213,18 @@ pub fn provider_transcriber(services: ProviderServices) -> Transcriber {
     )
 }
 
-fn report_provider_failure(error: &ServiceError, provider: Option<&str>) {
+fn report_provider_failure(
+    error: &ServiceError,
+    provider: Option<&str>,
+    kind: Option<BatchFailureKind>,
+) {
     if matches!(error, ServiceError::Cancelled) {
         return;
     }
-    let [failure_stage, error_code, retryable, attempt] =
-        crate::telemetry::failure_properties(error, "provider");
+    let [failure_stage, error_code, retryable, attempt] = match kind {
+        Some(kind) => crate::telemetry::failure_code_properties("provider", kind.as_str()),
+        None => crate::telemetry::failure_properties(error, "provider"),
+    };
     let mut properties = vec![
         ("mode", json!("batch")),
         failure_stage,
@@ -223,12 +236,12 @@ fn report_provider_failure(error: &ServiceError, provider: Option<&str>) {
         properties.push(("provider", json!(provider)));
     }
     crate::telemetry::track("transcription_failed", &properties);
-    crate::telemetry::capture_operational_error(
+    crate::telemetry::capture_operational_error_with_code(
         "transcription",
         Some("provider"),
         &error.to_string(),
         provider,
-        None,
+        kind.map(BatchFailureKind::as_str),
     );
 }
 

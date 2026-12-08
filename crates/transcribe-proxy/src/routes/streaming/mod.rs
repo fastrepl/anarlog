@@ -29,7 +29,7 @@ use crate::session_gate::SessionPermit;
 
 use super::AppState;
 
-use anlg_analytics::{AuthenticatedUserId, DeviceFingerprint};
+use anlg_analytics::AuthenticatedUserId;
 
 pub enum ProxyBuildError {
     SessionInitFailed(String),
@@ -51,7 +51,6 @@ pub fn parse_param<T: std::str::FromStr>(params: &QueryParams, key: &str, defaul
 
 #[derive(Clone)]
 pub struct AnalyticsContext {
-    pub fingerprint: Option<String>,
     pub user_id: Option<String>,
 }
 
@@ -89,18 +88,15 @@ pub fn build_on_close_callback(
 ) -> Option<OnCloseCallback> {
     let analytics = config.analytics.as_ref()?.clone();
     let provider_name = format!("{:?}", provider).to_lowercase();
-    let fingerprint = analytics_ctx.fingerprint.clone();
     let user_id = analytics_ctx.user_id.clone();
 
     Some(Arc::new(move |duration| {
         let analytics = analytics.clone();
         let provider_name = provider_name.clone();
-        let fingerprint = fingerprint.clone();
         let user_id = user_id.clone();
         Box::pin(async move {
             analytics
                 .report_stt(crate::analytics::SttEvent {
-                    fingerprint,
                     user_id,
                     provider: provider_name,
                     duration,
@@ -117,18 +113,11 @@ where
     type Rejection = std::convert::Infallible;
 
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
-        let fingerprint = parts
-            .extensions
-            .get::<DeviceFingerprint>()
-            .map(|id| id.0.clone());
         let user_id = parts
             .extensions
             .get::<AuthenticatedUserId>()
             .map(|id| id.0.clone());
-        Ok(AnalyticsContext {
-            fingerprint,
-            user_id,
-        })
+        Ok(AnalyticsContext { user_id })
     }
 }
 

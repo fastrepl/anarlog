@@ -302,9 +302,6 @@ fn safe_event_name(value: &str) -> &str {
 }
 
 #[derive(Clone)]
-pub struct DeviceFingerprint(pub String);
-
-#[derive(Clone)]
 pub struct AuthenticatedUserId(pub String);
 
 struct PosthogState {

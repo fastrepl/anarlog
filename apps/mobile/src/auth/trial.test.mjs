@@ -55,6 +55,27 @@ test("trial requests tell the API which mobile build sent them", async () => {
   }
 });
 
+test("turning usage data off after the eligibility check marks the start-trial request", async () => {
+  let analytics = true;
+  const { options, requests } = fixture([
+    Response.json({ canStartTrial: true, reason: "eligible" }),
+    Response.json({ started: true, reason: "started" }),
+  ]);
+  const request = options.request;
+  options.request = async (url, init) => {
+    const response = await request(url, init);
+    analytics = false;
+    return response;
+  };
+  options.usageDataHeaders = async () =>
+    analytics ? {} : { "x-anarlog-usage-data": "off" };
+  assert.equal(await enrollInTrial(options), true);
+  assert.deepEqual(
+    requests.map(({ headers }) => headers["x-anarlog-usage-data"]),
+    [undefined, "off"],
+  );
+});
+
 test("previously used trials never send a start request", async () => {
   const { options, requests } = fixture([
     Response.json({ canStartTrial: false, reason: "not_eligible" }),
@@ -110,6 +131,7 @@ test("account cancellation aborts enrollment", async () => {
   options.signal = controller.signal;
   options.request = async (_url, { signal }) =>
     new Promise((_resolve, reject) => {
+      signal.throwIfAborted();
       signal.addEventListener("abort", () => reject(signal.reason), {
         once: true,
       });

@@ -196,7 +196,10 @@ impl ProviderServices {
         batch: bool,
     ) -> Result<Connection> {
         let provider = preferences.text(&format!("current_{}_provider", kind.key()));
-        let model = preferences.text(&format!("current_{}_model", kind.key()));
+        let mut model = preferences.text(&format!("current_{}_model", kind.key()));
+        if matches!(kind, ProviderKind::Stt) {
+            model = crate::product::provider_catalog::stt_model(&provider, &model).into();
+        }
         if provider.is_empty() || model.is_empty() {
             return Err(failure(NO_PROVIDER));
         }
@@ -213,7 +216,7 @@ impl ProviderServices {
             && is_local(&connection.provider, &connection.model)
             || matches!(kind, ProviderKind::Llm) && connection.provider == "local";
         if local {
-            let file = if connection.provider == "local_file" || connection.model == "local-file" {
+            let file = if connection.model == "local-file" {
                 let path = preferences.text("local_stt_model_path");
                 if path.is_empty() {
                     return Err(failure(NO_LOCAL_MODEL_FILE));
@@ -263,20 +266,31 @@ impl ProviderServices {
                 }
                 .ok_or_else(|| failure(MISSING_BASE_URL))?;
             }
-            connection.api_key = (self.secret)(kind, connection.provider.clone())
-                .await?
+            let key_optional = match kind {
+                ProviderKind::Stt => matches!(connection.provider.as_str(), "nvidia" | "custom"),
+                ProviderKind::Llm => matches!(
+                    connection.provider.as_str(),
+                    "ollama" | "lmstudio" | "custom" | "apple_foundation"
+                ),
+            };
+            let stored = match (self.secret)(kind, connection.provider.clone()).await {
+                Ok(stored) => stored,
+                // A keyless local server must work where no keyring runs, as on minimal Linux desktops.
+                Err(_)
+                    if key_optional
+                        && reqwest::Url::parse(&connection.base_url).is_ok_and(|url| {
+                            crate::product::providers::is_private_network_url(&url)
+                        }) =>
+                {
+                    None
+                }
+                Err(error) => return Err(error),
+            };
+            connection.api_key = stored
                 .unwrap_or_else(|| config["api_key"].as_str().unwrap_or_default().into())
                 .trim()
                 .into();
-            if connection.api_key.trim().is_empty()
-                && ((matches!(kind, ProviderKind::Stt)
-                    && !matches!(connection.provider.as_str(), "nvidia" | "custom"))
-                    || (matches!(kind, ProviderKind::Llm)
-                        && !matches!(
-                            connection.provider.as_str(),
-                            "ollama" | "lmstudio" | "custom" | "apple_foundation"
-                        )))
-            {
+            if connection.api_key.is_empty() && !key_optional {
                 return Err(failure(MISSING_API_KEY));
             }
         }

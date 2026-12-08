@@ -494,6 +494,7 @@ dependencies = [
  "api-cloud",
  "api-crm",
  "api-env",
+ "api-error",
  "api-mail",
  "api-meeting-import",
  "api-messenger",

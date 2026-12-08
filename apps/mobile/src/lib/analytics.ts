@@ -202,7 +202,7 @@ let initialization: Promise<void> | null = null;
 
 export function initializeAnalytics() {
   initialization ??= (async () => {
-    await loadPrivacyPreferences();
+    await loadPrivacyPreferences().catch(() => {});
     if (!enabled) return;
 
     await getAnonymousId();

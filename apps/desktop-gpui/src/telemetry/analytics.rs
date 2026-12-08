@@ -358,7 +358,7 @@ impl AnalyticsCore {
         payload
             .props
             .entry("analytics_schema_version".into())
-            .or_insert(1.into());
+            .or_insert(super::schema::SCHEMA_VERSION.into());
         payload.props.entry("is_internal".into()).or_insert(
             (self.internal_build || account.is_some_and(|account| account.internal)).into(),
         );
@@ -397,13 +397,21 @@ impl AnalyticsCore {
         if !(self.enabled)() {
             return false;
         }
+        let Some(allowed) = super::schema::allowed(&event) else {
+            tracing::warn!(event, "dropped an analytics event missing from the schema");
+            return false;
+        };
         let Ok(permit) = self.permits.clone().try_acquire_owned() else {
             return false;
         };
         let guard = self.in_flight.acquire();
         let mut builder = AnalyticsPayload::builder(event);
         for (key, value) in props {
-            builder = builder.with(*key, value.clone());
+            if allowed.contains(key) || super::schema::COMMON.contains(key) {
+                builder = builder.with(*key, value.clone());
+            } else {
+                tracing::warn!(key, "dropped an analytics property missing from the schema");
+            }
         }
         let mut payload = builder.build();
         let distinct_id = self.enrich(&mut payload);
@@ -440,10 +448,11 @@ impl AnalyticsCore {
         };
         let guard = self.in_flight.acquire();
         let mut builder = PropertiesPayload::builder();
-        for (key, value) in set {
+        let person = |key: &String| super::schema::PERSON.contains(&key.as_str());
+        for (key, value) in set.into_iter().filter(|(key, _)| person(key)) {
             builder = builder.set(key, value);
         }
-        for (key, value) in set_once {
+        for (key, value) in set_once.into_iter().filter(|(key, _)| person(key)) {
             builder = builder.set_once(key, value);
         }
         let payload = builder.build();
@@ -1006,6 +1015,40 @@ mod tests {
     }
 
     #[test]
+    fn an_event_cannot_set_person_properties_of_its_own() {
+        let rt = runtime();
+        let server = rt.block_on(MockServer::start());
+        rt.block_on(async {
+            Mock::given(method("POST"))
+                .and(path("/i/v0/e/"))
+                .respond_with(ResponseTemplate::new(200))
+                .mount(&server)
+                .await;
+        });
+        let client =
+            AnalyticsClientBuilder::default().with_posthog_endpoint("phc_test", server.uri());
+        let core = AnalyticsCore::new(client, rt.handle().clone(), None, Box::new(|| true));
+        assert!(core.track(
+            "app_opened".into(),
+            &[(
+                "$set",
+                serde_json::json!({ "email": "someone@example.com" })
+            )],
+        ));
+        assert!(core.flush(Duration::from_secs(5)));
+
+        let event = rt
+            .block_on(server.received_requests())
+            .unwrap()
+            .iter()
+            .map(|request| serde_json::from_slice::<Value>(&request.body).unwrap())
+            .find(|body| body["event"] == "app_opened")
+            .unwrap();
+        assert!(event["properties"]["$set"].get("email").is_none());
+        assert_eq!(event["properties"]["$set"]["app_shell"], "gpui");
+    }
+
+    #[test]
     fn events_tracked_right_after_share_usage_data_is_turned_off_are_not_sent() {
         let _consent = super::super::consent_test_guard();
         let rt = runtime();
@@ -1041,7 +1084,7 @@ mod tests {
             let snapshot =
                 crate::product::settings::decode(&watch.snapshots.borrow().rows).unwrap();
             super::super::apply_consent(&snapshot);
-            assert!(core.track("before_opt_out".into(), &[]));
+            assert!(core.track("app_opened".into(), &[]));
             assert!(core.flush(Duration::from_secs(5)));
 
             let saved = crate::product::settings::save(
@@ -1051,9 +1094,9 @@ mod tests {
                 json!(false),
             )
             .unwrap();
-            assert!(!core.track("right_after_opt_out".into(), &[]));
+            assert!(!core.track("show_main_window".into(), &[]));
             assert_eq!(saved.receive().await.unwrap().value, json!(false));
-            assert!(!core.track("after_opt_out_is_stored".into(), &[]));
+            assert!(!core.track("app_exit_requested".into(), &[]));
             watch.unsubscribe().await.unwrap();
             settings.shutdown().await.unwrap();
         });
@@ -1067,7 +1110,7 @@ mod tests {
                 body["event"].as_str().unwrap_or_default().to_owned()
             })
             .collect();
-        assert_eq!(events, ["before_opt_out"]);
+        assert_eq!(events, ["app_opened"]);
     }
 
     #[test]

@@ -1240,6 +1240,50 @@ test("active trials use hosted models; expired trials cannot send STT or summary
   );
 });
 
+test("usage analytics off tells the hosted LLM proxy to skip analytics and never marks BYOK requests", async (t) => {
+  const { setPrivacyPreference } = await import("./privacy-store.ts");
+  t.after(() => setPrivacyPreference("analytics", true));
+  createNote();
+  signedInWith({
+    subscription_status: "active",
+    entitlements: ["hyprnote_pro"],
+  });
+  const lastRequest = () => fixture.requests.at(-1);
+
+  await setPrivacyPreference("analytics", false);
+  await summarizeSession("note-1");
+  assert.equal(
+    lastRequest().url,
+    "https://hosted.anarlog.test/llm/chat/completions",
+  );
+  assert.equal(lastRequest().options.headers["x-anarlog-usage-data"], "off");
+
+  await setPrivacyPreference("analytics", true);
+  await summarizeSession("note-1");
+  assert.equal(
+    lastRequest().url,
+    "https://hosted.anarlog.test/llm/chat/completions",
+  );
+  assert.equal(
+    lastRequest().options.headers["x-anarlog-usage-data"],
+    undefined,
+  );
+
+  await setPrivacyPreference("analytics", false);
+  await saveProviderConfig(
+    "account-a",
+    "llm",
+    { ...defaultProviderConfig("llm", "openai"), model: "test-model" },
+    "synthetic-llm-key",
+  );
+  await summarizeSession("note-1");
+  assert.equal(lastRequest().url, "https://api.openai.com/v1/chat/completions");
+  assert.equal(
+    lastRequest().options.headers["x-anarlog-usage-data"],
+    undefined,
+  );
+});
+
 test("accounts without Pro transcribe on a capable iPhone for free; Pro keeps Anarlog unless it picks On device", async (t) => {
   t.after(() => {
     fixture.onDeviceAvailable = false;

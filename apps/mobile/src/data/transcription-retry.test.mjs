@@ -9,6 +9,7 @@ const fixture = (globalThis.transcriptionRetryFixture = {
   db: null,
   files: new Map(),
   uploaded: [],
+  hostedUploads: [],
   sessionId: "live-only-recording",
   provider: {
     provider: "dashscope",
@@ -63,6 +64,10 @@ const mocks = {
         f.files.set(this.path, new Uint8Array(0));
       }
       delete() { globalThis.transcriptionRetryFixture.files.delete(this.path); }
+      async upload(_url, options) {
+        globalThis.transcriptionRetryFixture.hostedUploads.push(options.headers);
+        return { status: 200, headers: {}, body: JSON.stringify({ results: { channels: [{ alternatives: [{ transcript: 'Recovered recording' }] }] } }) };
+      }
       open() {
         const path = this.path;
         const f = globalThis.transcriptionRetryFixture;
@@ -105,6 +110,7 @@ const mocks = {
       },
     };`,
   "@/auth/billing": `export class ProRequiredError extends Error {}`,
+  "@/auth/client": `export const supabase = null;`,
   "@/db": `const f = globalThis.transcriptionRetryFixture;
     export async function execute(sql, params) {
       if (f.db) return f.db.prepare(sql).all(...params);
@@ -251,6 +257,40 @@ test("temporary request failures remain eligible for automatic retry", async () 
   assert.ok(fixture.summaries.includes(fixture.sessionId));
 });
 
+test("hosted batch uploads mark usage data off only while it is off, and own-key uploads never use the hosted request", async (t) => {
+  const { setPrivacyPreference } = await import("../settings/privacy-store.ts");
+  t.after(() => setPrivacyPreference("analytics", true));
+  fixture.sessionId = "usage-data";
+  const transcribeWith = async (provider) => {
+    fixture.provider = provider;
+    fixture.pending = true;
+    await transcribeSession(fixture.sessionId);
+    assert.equal(fixture.pending, false);
+  };
+  const hosted = {
+    provider: "anarlog",
+    model: "cloud",
+    apiKey: "synthetic-token",
+  };
+
+  await setPrivacyPreference("analytics", false);
+  await transcribeWith(hosted);
+  assert.equal(fixture.hostedUploads.at(-1)["x-anarlog-usage-data"], "off");
+
+  await setPrivacyPreference("analytics", true);
+  await transcribeWith(hosted);
+  assert.equal(fixture.hostedUploads.length, 2);
+  assert.equal(fixture.hostedUploads.at(-1)["x-anarlog-usage-data"], undefined);
+
+  await setPrivacyPreference("analytics", false);
+  await transcribeWith({
+    provider: "openai",
+    model: "whisper-1",
+    apiKey: "synthetic-key",
+  });
+  assert.equal(fixture.hostedUploads.length, 2);
+});
+
 test("batch retry cannot replace transcripts while a resumed capture is still being saved", async () => {
   fixture.sessionId = "resuming";
   fixture.pending = true;
@@ -279,7 +319,12 @@ test("resumed batch transcription slices only appended audio, preserves edited t
   });
   for (const name of [
     "20260710223922_canonical_data_model.sql",
+    "20260717120000_e2ee_replica.sql",
     "20260717140000_attachment_local_state.sql",
+    "20260717170000_attachment_cloud_sync_intent.sql",
+    "20260723120000_e2ee_dirty_rows.sql",
+    "20260909140000_e2ee_edit_conflicts.sql",
+    "20260916043000_local_library_connections.sql",
   ]) {
     db.exec(
       readFileSync(
@@ -407,7 +452,12 @@ test("silent batch continuation completes without overwriting prior transcripts 
   });
   for (const name of [
     "20260710223922_canonical_data_model.sql",
+    "20260717120000_e2ee_replica.sql",
     "20260717140000_attachment_local_state.sql",
+    "20260717170000_attachment_cloud_sync_intent.sql",
+    "20260723120000_e2ee_dirty_rows.sql",
+    "20260909140000_e2ee_edit_conflicts.sql",
+    "20260916043000_local_library_connections.sql",
   ]) {
     db.exec(
       readFileSync(
@@ -606,7 +656,12 @@ test("retryPendingTranscriptions checks continuation slice size instead of combi
   });
   for (const name of [
     "20260710223922_canonical_data_model.sql",
+    "20260717120000_e2ee_replica.sql",
     "20260717140000_attachment_local_state.sql",
+    "20260717170000_attachment_cloud_sync_intent.sql",
+    "20260723120000_e2ee_dirty_rows.sql",
+    "20260909140000_e2ee_edit_conflicts.sql",
+    "20260916043000_local_library_connections.sql",
   ]) {
     db.exec(
       readFileSync(
@@ -793,7 +848,12 @@ test("retryPendingTranscriptions skips local-only audio while manual transcripti
   });
   for (const name of [
     "20260710223922_canonical_data_model.sql",
+    "20260717120000_e2ee_replica.sql",
     "20260717140000_attachment_local_state.sql",
+    "20260717170000_attachment_cloud_sync_intent.sql",
+    "20260723120000_e2ee_dirty_rows.sql",
+    "20260909140000_e2ee_edit_conflicts.sql",
+    "20260916043000_local_library_connections.sql",
   ]) {
     db.exec(
       readFileSync(
@@ -1264,7 +1324,12 @@ test("a retry pass works through the whole backlog, and blocked recordings don't
   });
   for (const name of [
     "20260710223922_canonical_data_model.sql",
+    "20260717120000_e2ee_replica.sql",
     "20260717140000_attachment_local_state.sql",
+    "20260717170000_attachment_cloud_sync_intent.sql",
+    "20260723120000_e2ee_dirty_rows.sql",
+    "20260909140000_e2ee_edit_conflicts.sql",
+    "20260916043000_local_library_connections.sql",
   ]) {
     db.exec(
       readFileSync(

@@ -93,7 +93,6 @@ pub(super) async fn handle_stream_response(
                 accumulator.output_tokens as i64,
             );
             let event = GenerationEvent {
-                fingerprint: analytics_ctx.fingerprint,
                 user_id: analytics_ctx.user_id,
                 generation_id,
                 model: accumulator.model.unwrap_or_default(),

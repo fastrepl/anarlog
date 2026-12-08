@@ -1547,6 +1547,8 @@ dependencies = [
  "cexpr",
  "clang-sys",
  "itertools 0.13.0",
+ "log",
+ "prettyplease 0.2.37",
  "proc-macro2",
  "quote",
  "regex",
@@ -3411,6 +3413,7 @@ dependencies = [
  "audio-actual",
  "audio-mock",
  "audio-utils",
+ "axum",
  "base64 0.22.1",
  "block2 0.6.2",
  "bundle",
@@ -3442,6 +3445,7 @@ dependencies = [
  "host",
  "hound",
  "html5ever",
+ "httpdate",
  "image",
  "keyring",
  "language",
@@ -3496,6 +3500,7 @@ dependencies = [
  "tracing-subscriber",
  "transcribe-soniqo",
  "transcribe-speechanalyzer",
+ "transcribe-whisper-local",
  "transcript",
  "transcription-core",
  "tray-icon",
@@ -3504,6 +3509,7 @@ dependencies = [
  "url",
  "user-error",
  "uuid",
+ "whisper-local",
  "windows 0.62.2",
  "windows-registry",
  "wiremock",
@@ -7599,6 +7605,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "model-manager"
+version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.18",
+ "tokio",
+ "whisper-local",
+]
+
+[[package]]
 name = "moxcms"
 version = "0.7.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -11444,6 +11459,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "serde_html_form"
+version = "0.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5cb47bbdfe5aaf62921705c1be39c4bde7da0ac74cb3d64f3038869c7097ae2f"
+dependencies = [
+ "form_urlencoded",
+ "indexmap",
+ "itoa",
+ "serde_core",
+ "zmij",
+]
+
+[[package]]
 name = "serde_json"
 version = "1.0.149"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -13609,6 +13637,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "transcribe-whisper-local"
+version = "0.1.0"
+dependencies = [
+ "audio-chunking",
+ "audio-interface",
+ "audio-utils",
+ "axum",
+ "bytes",
+ "futures-util",
+ "hound",
+ "model-manager",
+ "owhisper-interface",
+ "pyannote-local",
+ "rodio",
+ "serde_html_form",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.18",
+ "tokio",
+ "tower",
+ "tracing",
+ "transcribe-core",
+ "whisper",
+ "whisper-local",
+ "ws-utils",
+]
+
+[[package]]
 name = "transcript"
 version = "0.1.0"
 dependencies = [
@@ -15257,6 +15313,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "whisper-local"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "hound",
+ "lazy_static",
+ "regex",
+ "rodio",
+ "serde",
+ "serde_json",
+ "specta",
+ "thiserror 2.0.18",
+ "tracing",
+ "uuid",
+ "whisper",
+ "whisper-rs",
+]
+
+[[package]]
 name = "whisper-local-model"
 version = "0.1.0"
 dependencies = [
@@ -15264,6 +15339,27 @@ dependencies = [
  "serde",
  "specta",
  "strum 0.28.0",
+]
+
+[[package]]
+name = "whisper-rs"
+version = "0.16.0"
+source = "git+https://codeberg.org/tazz4843/whisper-rs?rev=129b982#129b9826dc8c385f6a28198bdc4f8a275385fe85"
+dependencies = [
+ "tracing",
+ "whisper-rs-sys",
+]
+
+[[package]]
+name = "whisper-rs-sys"
+version = "0.15.0"
+source = "git+https://codeberg.org/tazz4843/whisper-rs?rev=129b982#129b9826dc8c385f6a28198bdc4f8a275385fe85"
+dependencies = [
+ "bindgen 0.72.1",
+ "cfg-if",
+ "cmake",
+ "fs_extra",
+ "semver",
 ]
 
 [[package]]
@@ -16078,6 +16174,22 @@ dependencies = [
  "tokio-tungstenite",
  "tracing",
  "url",
+]
+
+[[package]]
+name = "ws-utils"
+version = "0.1.0"
+dependencies = [
+ "audio-interface",
+ "audio-utils",
+ "axum",
+ "futures-util",
+ "owhisper-interface",
+ "pin-project",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+ "tracing",
 ]
 
 [[package]]
