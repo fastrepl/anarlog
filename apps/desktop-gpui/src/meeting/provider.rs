@@ -1,7 +1,7 @@
 use std::{
     collections::{BTreeMap, VecDeque},
     sync::Arc,
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 use anlg_http::ANARLOG_USER_AGENT;
@@ -67,9 +67,15 @@ fn retry_delay(
         .and_then(|value| value.trim().parse::<u64>().ok())
         .map(Duration::from_millis)
         .or_else(|| {
-            header("retry-after")
-                .and_then(|value| value.trim().parse::<u64>().ok())
+            let value = header("retry-after")?.trim();
+            value
+                .parse::<u64>()
                 .map(Duration::from_secs)
+                .ok()
+                .or_else(|| {
+                    let at = httpdate::parse_http_date(value).ok()?;
+                    Some(at.duration_since(SystemTime::now()).unwrap_or_default())
+                })
         });
     match requested {
         Some(wait) if wait > MAX_RETRY_AFTER => None,
@@ -78,10 +84,10 @@ fn retry_delay(
     }
 }
 
-/// Whether a request that never reached the server is worth repeating: a refused or reset
-/// connection. Timeouts and TLS failures, such as an expired certificate, fail at once.
-fn retryable_connect_error(error: &reqwest::Error) -> bool {
-    if !error.is_connect() || error.is_timeout() {
+/// Whether a request that failed before any response is worth repeating: a refused, reset or
+/// aborted connection. Timeouts and TLS failures, such as an expired certificate, fail at once.
+fn retryable_send_error(error: &reqwest::Error) -> bool {
+    if error.is_timeout() {
         return false;
     }
     let mut source = std::error::Error::source(error);
@@ -368,7 +374,7 @@ impl ProviderAdapter for HttpProvider {
                 };
                 let delay = match &result {
                     Ok(response) => retry_delay(response.status(), response.headers(), retries),
-                    Err(error) if retryable_connect_error(error) => Some(backoff(retries)),
+                    Err(error) if retryable_send_error(error) => Some(backoff(retries)),
                     Err(_) => None,
                 };
                 match delay {
@@ -1283,20 +1289,34 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn refused_connections_retry_but_tls_failures_fail_at_once() {
-        use tokio::io::AsyncWriteExt;
+    async fn refused_and_reset_requests_retry_but_tls_failures_fail_at_once() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
         let client = reqwest::Client::new();
         let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let refused_url = format!("http://{}/", closed.local_addr().unwrap());
         drop(closed);
         let refused = client.get(refused_url).send().await.unwrap_err();
-        assert!(retryable_connect_error(&refused));
+        assert!(retryable_send_error(&refused));
+
+        // The server accepts the request, then resets the connection before any response.
+        let resetting = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let reset_url = format!("http://{}/", resetting.local_addr().unwrap());
+        let reset_server = tokio::spawn(async move {
+            while let Ok((mut socket, _)) = resetting.accept().await {
+                let _ = socket.read(&mut [0; 1024]).await;
+                let _ = socket.set_zero_linger();
+            }
+        });
+        let reset = client.post(reset_url).body("{}").send().await.unwrap_err();
+        assert!(!reset.is_connect());
+        assert!(retryable_send_error(&reset));
+        reset_server.abort();
 
         // A plain HTTP server behind an https URL fails the TLS handshake inside the connector.
         let plain = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let tls_url = format!("https://{}/", plain.local_addr().unwrap());
-        let server = tokio::spawn(async move {
+        let tls_server = tokio::spawn(async move {
             let mut open = Vec::new();
             while let Ok((mut socket, _)) = plain.accept().await {
                 let _ = socket.write_all(b"HTTP/1.1 200 OK\r\n\r\n").await;
@@ -1305,8 +1325,8 @@ mod tests {
         });
         let tls = client.get(tls_url).send().await.unwrap_err();
         assert!(tls.is_connect());
-        assert!(!retryable_connect_error(&tls));
-        server.abort();
+        assert!(!retryable_send_error(&tls));
+        tls_server.abort();
     }
 
     #[tokio::test]
@@ -1382,6 +1402,18 @@ mod tests {
             .await;
         assert!(provider(&quota).stream(request()).await.is_err());
         assert_eq!(quota.received_requests().await.unwrap().len(), 1);
+
+        let dated = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(
+                ResponseTemplate::new(429)
+                    .insert_header("retry-after", "Thu, 31 Dec 2099 23:59:59 GMT"),
+            )
+            .mount(&dated)
+            .await;
+        assert!(provider(&dated).stream(request()).await.is_err());
+        assert_eq!(dated.received_requests().await.unwrap().len(), 1);
     }
 
     #[tokio::test]
