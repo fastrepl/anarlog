@@ -1351,22 +1351,11 @@ impl WorkspaceView {
                 }
                 match result {
                     Ok(page) => {
-                        if this.page.as_ref().is_some_and(|previous| {
-                            previous.offset == page.offset
-                                && previous.has_more == page.has_more
-                                && previous.items.len() == page.items.len()
-                                && previous.items.iter().zip(page.items.iter()).all(|(a, b)| {
-                                    a.id == b.id
-                                        && a.title == b.title
-                                        && a.created_at == b.created_at
-                                        && a.folder_path == b.folder_path
-                                        && a.tag_line == b.tag_line
-                                        && a.event_start == b.event_start
-                                        && a.event_end == b.event_end
-                                        && a.has_event == b.has_event
-                                        && a.has_content == b.has_content
-                                })
-                        }) {
+                        if this
+                            .page
+                            .as_ref()
+                            .is_some_and(|previous| same_page(previous, &page))
+                        {
                             return;
                         }
                         let page = Arc::new(page);
@@ -1568,5 +1557,56 @@ impl Drop for WorkspaceView {
         self.watch_cancel.cancel();
         self.events_cancel.cancel();
         self.subscriptions.clear();
+    }
+}
+
+/// Whether a reloaded library page shows what Home already has.
+fn same_page(previous: &LibraryPage, page: &LibraryPage) -> bool {
+    previous.offset == page.offset
+        && previous.has_more == page.has_more
+        && previous.items.len() == page.items.len()
+        && previous.items.iter().zip(page.items.iter()).all(|(a, b)| {
+            a.id == b.id
+                && a.title == b.title
+                && a.created_at == b.created_at
+                && a.folder_path == b.folder_path
+                && a.tag_line == b.tag_line
+                && a.event_start == b.event_start
+                && a.event_end == b.event_end
+                && a.event_all_day == b.event_all_day
+                && a.has_event == b.has_event
+                && a.has_content == b.has_content
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use desktop_runtime::SessionSummary;
+
+    use super::*;
+
+    /// Page equality skipped the all-day flag, so an event switching between timed and all-day
+    /// over the same midnight bounds left Home showing it the old way.
+    #[test]
+    fn a_note_whose_event_turns_all_day_is_a_changed_page() {
+        let page = |event_all_day| LibraryPage {
+            items: [SessionSummary {
+                id: SessionId("note".into()),
+                title: "Offsite".into(),
+                updated_at: "2026-12-01T10:00:00Z".into(),
+                created_at: "2026-12-01T10:00:00Z".into(),
+                folder_path: "".into(),
+                tag_line: "".into(),
+                event_start: "2026-12-10T00:00:00Z".into(),
+                event_end: "2026-12-11T00:00:00Z".into(),
+                event_all_day,
+                has_event: true,
+                has_content: false,
+            }]
+            .into(),
+            offset: 0,
+            has_more: false,
+        };
+        assert!(!same_page(&page(false), &page(true)));
     }
 }
