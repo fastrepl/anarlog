@@ -297,12 +297,12 @@ fn library_sql(filter: &str, oldest: bool) -> String {
             has_related_content,
             CASE WHEN has_related_content = 0 THEN COALESCE(
                 (SELECT d.body FROM session_documents d
-                    WHERE d.session_id = timed.id AND d.kind = 'note' AND d.deleted_at IS NULL
+                    WHERE d.session_id = timed.id AND +d.kind = 'note' AND d.deleted_at IS NULL
                     ORDER BY CASE WHEN d.id = d.session_id THEN 0 ELSE 1 END, d.created_at, d.id LIMIT 1), '')
             ELSE '' END AS note_body,
             CASE WHEN has_related_content = 0 THEN COALESCE(
                 (SELECT d.body_format FROM session_documents d
-                    WHERE d.session_id = timed.id AND d.kind = 'note' AND d.deleted_at IS NULL
+                    WHERE d.session_id = timed.id AND +d.kind = 'note' AND d.deleted_at IS NULL
                     ORDER BY CASE WHEN d.id = d.session_id THEN 0 ELSE 1 END, d.created_at, d.id LIMIT 1), '')
             ELSE '' END AS note_format
         FROM timed

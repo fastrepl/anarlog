@@ -438,8 +438,8 @@ impl WorkspaceView {
                 Ok(()) => {
                     crate::startup_timing::mark("runtime_ready");
                     this.ready = true;
-                    this.picker.update(cx, |picker, cx| picker.load(cx));
                     this.reload(cx);
+                    this.picker.update(cx, |picker, cx| picker.load(cx));
                     this.watch(cx);
                     this.watch_events(cx);
                     this.tick(cx);

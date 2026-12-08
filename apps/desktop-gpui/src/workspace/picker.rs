@@ -75,12 +75,12 @@ SELECT kind, id, title, created_at, event_start, event_end, has_event, has_relat
         s.created_at, s.event_start, s.event_end, s.has_event, s.has_related_content,
         CASE WHEN s.has_related_content = 0 THEN COALESCE(
             (SELECT d.body FROM session_documents d
-                WHERE d.session_id = s.id AND d.kind = 'note' AND d.deleted_at IS NULL
+                WHERE d.session_id = s.id AND +d.kind = 'note' AND d.deleted_at IS NULL
                 ORDER BY CASE WHEN d.id = d.session_id THEN 0 ELSE 1 END, d.created_at, d.id LIMIT 1), '')
         ELSE '' END AS note_body,
         CASE WHEN s.has_related_content = 0 THEN COALESCE(
             (SELECT d.body_format FROM session_documents d
-                WHERE d.session_id = s.id AND d.kind = 'note' AND d.deleted_at IS NULL
+                WHERE d.session_id = s.id AND +d.kind = 'note' AND d.deleted_at IS NULL
                 ORDER BY CASE WHEN d.id = d.session_id THEN 0 ELSE 1 END, d.created_at, d.id LIMIT 1), '')
         ELSE '' END AS note_format
     FROM local_sessions s
