@@ -468,46 +468,62 @@ impl SharePopover {
         .detach();
     }
 
-    /// Follows the stored recap footer preference, which another device can change.
+    /// Follows the stored recap footer preference, which another device can change. Like the
+    /// app lock's watch, any read error drops the subscription and a fresh one reads again.
     fn watch_recap_footer(runtime: RuntimeHandle, cx: &mut Context<Self>) -> Task<()> {
-        let reply = settings::watch(&runtime);
+        const RETRY: Duration = Duration::from_millis(500);
+        const MAX_RETRY: Duration = Duration::from_secs(10);
         cx.spawn(async move |this, cx| {
-            if let Ok(mut watch) = async { reply?.receive().await }.await {
-                loop {
-                    // A failed read bumps the sequence without new rows, so only a clean read
-                    // is applied; the watch keeps going until it ends.
-                    let snapshot = watch.snapshots.borrow_and_update().clone();
-                    if watch.terminal_error().is_some() {
-                        break;
-                    }
-                    let mut failed = false;
-                    while watch.errors.try_recv().is_ok() {
-                        failed = true;
-                    }
-                    if !failed
-                        && snapshot.sequence > 0
-                        && this
-                            .update(cx, |this, cx| {
-                                if let Some(setting) = settings::decode(&snapshot.rows)
-                                    .ok()
-                                    .and_then(|mut snapshot| snapshot.remove(RECAP_FOOTER))
-                                {
-                                    this.recap_footer = Some(setting);
+            let mut pause = RETRY;
+            while crate::runtime_bridge::ready(&runtime).await {
+                if let Ok(mut watch) = async { settings::watch(&runtime)?.receive().await }.await {
+                    loop {
+                        // Read the snapshot first, so the error behind its bump is already
+                        // queued, and never apply a failed read's rows.
+                        let snapshot = watch.snapshots.borrow_and_update().clone();
+                        if watch
+                            .terminal_error()
+                            .or_else(|| watch.errors.try_recv().ok())
+                            .is_some()
+                        {
+                            break;
+                        }
+                        if snapshot.sequence > 0 {
+                            pause = RETRY;
+                            let setting = settings::decode(&snapshot.rows)
+                                .ok()
+                                .and_then(|mut snapshot| snapshot.remove(RECAP_FOOTER));
+                            let applied = this.update(cx, |this, cx| {
+                                if setting.is_some() {
+                                    this.recap_footer = setting;
                                 }
                                 this.recap_footer_loaded = true;
                                 cx.notify();
-                            })
-                            .is_err()
-                    {
-                        break;
+                            });
+                            if applied.is_err() {
+                                let _ = watch.unsubscribe().await;
+                                return;
+                            }
+                        }
+                        if watch.snapshots.changed().await.is_err() {
+                            break;
+                        }
                     }
-                    if watch.snapshots.changed().await.is_err() {
-                        break;
-                    }
+                    let _ = watch.unsubscribe().await;
                 }
-                let _ = watch.unsubscribe().await;
+                // Send goes ahead with the last choice read, or the default, while it retries.
+                if this
+                    .update(cx, |this, cx| {
+                        this.recap_footer_loaded = true;
+                        cx.notify();
+                    })
+                    .is_err()
+                {
+                    return;
+                }
+                cx.background_executor().timer(pause).await;
+                pause = (pause * 2).min(MAX_RETRY);
             }
-            // Without a readable preference, Send uses the last one read or the default.
             let _ = this.update(cx, |this, cx| {
                 this.recap_footer_loaded = true;
                 cx.notify();
