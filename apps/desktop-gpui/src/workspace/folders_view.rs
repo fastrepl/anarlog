@@ -52,6 +52,8 @@ enum Dialog {
 /// The selected folder's fields.
 struct Editor {
     path: Arc<str>,
+    /// The folder's catalog id when it has one, so only its own rename moves this editor.
+    id: Option<Arc<str>>,
     name: Entity<TextInput>,
     instructions: Entity<TextInput>,
     saved_instructions: Arc<str>,
@@ -175,27 +177,30 @@ impl FoldersView {
                 match rows {
                     Ok(rows) => {
                         this.message.clear();
-                        let library = folders::decode_library(&rows);
-                        this.icon_overrides
-                            .retain(|path, icon| library.icon(path) != *icon);
-                        this.library = Arc::new(library);
-                        this.follow_route(cx);
-                        // A folder deleted elsewhere takes its editor along unsaved: saving it
-                        // would create the folder again.
-                        if this
-                            .editor
-                            .as_ref()
-                            .is_some_and(|editor| !this.library.paths.contains(&editor.path))
-                        {
-                            this.editor = None;
-                        }
-                        this.sync_editor(cx);
+                        this.apply_library(folders::decode_library(&rows), cx);
                     }
                     Err(error) => this.message = format!("Could not load folders: {error}"),
                 }
                 cx.notify();
             },
         );
+    }
+
+    fn apply_library(&mut self, library: Library, cx: &mut Context<Self>) {
+        self.icon_overrides
+            .retain(|path, icon| library.icon(path) != *icon);
+        self.library = Arc::new(library);
+        self.follow_route(cx);
+        // A folder deleted elsewhere takes its editor along unsaved: saving it would create the
+        // folder again.
+        if self
+            .editor
+            .as_ref()
+            .is_some_and(|editor| !self.library.paths.contains(&editor.path))
+        {
+            self.editor = None;
+        }
+        self.sync_editor(cx);
     }
 
     pub fn suspend(&mut self, cx: &mut Context<Self>) {
@@ -254,12 +259,14 @@ impl FoldersView {
             self.leave_route(cx);
             return;
         };
-        let old = self.selected.replace(path.clone());
-        // Retargeting keeps typed context, which would otherwise save under the old path.
+        self.selected = Some(path.clone());
+        // Retargeting keeps typed context, which would otherwise save under the old path. Only
+        // the routed folder's own editor moves: another folder's is still open while a new
+        // route's path is read.
         if let Some(editor) = self
             .editor
             .as_mut()
-            .filter(|editor| editor.path != path && old.as_ref() == Some(&editor.path))
+            .filter(|editor| editor.id.as_ref() == Some(id) && editor.path != path)
         {
             editor.path = path.clone();
             editor.name.update(cx, |input, cx| {
@@ -355,6 +362,7 @@ impl FoldersView {
         })];
         let editor = Editor {
             path: path.clone(),
+            id: self.library.ids.get(&path).cloned(),
             name,
             instructions,
             saved_instructions: "".into(),
@@ -1382,6 +1390,76 @@ mod tests {
         assert!(
             live.is_empty(),
             "unsaved context never recreates a deleted folder"
+        );
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// A folder list arriving while a new folder route's path was still being read moved the
+    /// previous folder's editor, with its context, onto the new folder's page.
+    #[gpui::test]
+    fn switching_folder_routes_opens_the_next_folder_instead_of_moving_the_open_one(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        for (name, context) in [
+            ("Archive", "Archive context"),
+            ("Clients", "Client context"),
+        ] {
+            block_on(folders::create(&runtime, name.into()).unwrap().receive()).unwrap();
+            let update = Update::Instructions(context.into());
+            block_on(
+                folders::update(&runtime, name.into(), update)
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap();
+        }
+        let view = cx.new(|cx| FoldersView::new(runtime.clone(), cx));
+        view.update(cx, |view, cx| view.watch(cx));
+        settle(cx, &runtime, &view, |view| view.library.ids.len() == 2);
+        let (archive, clients) = view.read_with(cx, |view, _| {
+            (
+                view.library.ids["Archive"].clone(),
+                view.library.ids["Clients"].clone(),
+            )
+        });
+        let shown = |view: &FoldersView, cx: &gpui::App| {
+            view.editor.as_ref().map(|editor| {
+                (
+                    editor.path.to_string(),
+                    editor.instructions.read(cx).buffer.text.to_string(),
+                )
+            })
+        };
+        let showing = |cx: &mut gpui::TestAppContext, path: &str, context: &str| {
+            for _ in 0..2000 {
+                block_on(runtime.flush().unwrap().receive()).unwrap();
+                cx.run_until_parked();
+                let expected = Some((path.to_string(), context.to_string()));
+                if view.read_with(cx, |view, cx| shown(view, cx)) == expected {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+        view.update(cx, |view, cx| view.set_route(Some(archive), cx));
+        showing(cx, "Archive", "Archive context");
+
+        view.update(cx, |view, cx| {
+            view.set_route(Some(clients), cx);
+            let library = (*view.library).clone();
+            view.apply_library(library, cx);
+        });
+        showing(cx, "Clients", "Client context");
+        assert_eq!(
+            view.read_with(cx, |view, cx| shown(view, cx)),
+            Some(("Clients".into(), "Client context".into()))
         );
         block_on(runtime.shutdown()).unwrap();
     }
