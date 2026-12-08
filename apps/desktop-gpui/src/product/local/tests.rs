@@ -2115,6 +2115,62 @@ async fn calendar_refresh_rejects_stale_response_after_calendar_moves_to_replace
     runtime.shutdown().await.unwrap();
 }
 
+/// Onboarding's on-device choice leaves a signed-out profile with models that record and
+/// summarize, and never replaces a choice managed settings lock.
+#[tokio::test]
+async fn onboarding_on_device_choice_saves_apple_speech_and_intelligence_unless_managed() {
+    use crate::product::onboarding;
+    async fn choices(runtime: &RuntimeHandle) -> [String; 4] {
+        let preferences = crate::meeting::config::preferences(runtime).await.unwrap();
+        [
+            "current_stt_provider",
+            "current_stt_model",
+            "current_llm_provider",
+            "current_llm_model",
+        ]
+        .map(|key| preferences.text(key))
+    }
+    let root = tempfile::tempdir().unwrap();
+    let fresh = runtime(root.path()).await;
+    onboarding::use_on_device(&fresh).await.unwrap();
+    assert_eq!(
+        choices(&fresh).await,
+        [
+            "apple_speech",
+            "apple-speech",
+            "apple_foundation",
+            "System Language Model"
+        ]
+    );
+    fresh.shutdown().await.unwrap();
+
+    let root = tempfile::tempdir().unwrap();
+    let managed = runtime(root.path()).await;
+    managed
+        .submit(|services| async move {
+            for table in ["app_settings", "managed_app_settings"] {
+                services
+                    .executor
+                    .execute(
+                        format!(
+                            "INSERT INTO {table} (id, value_json) VALUES ('current_llm_provider', '\"ollama\"')"
+                        ),
+                        vec![],
+                    )
+                    .await
+                    .map_err(super::failure)?;
+            }
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    onboarding::use_on_device(&managed).await.unwrap();
+    assert_eq!(choices(&managed).await, ["", "", "ollama", ""]);
+    managed.shutdown().await.unwrap();
+}
+
 async fn runtime(root: &std::path::Path) -> RuntimeHandle {
     let (runtime, ready) = RuntimeHandle::start(Profile {
         database: root.join("library.sqlite"),

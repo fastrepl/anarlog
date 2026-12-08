@@ -7,6 +7,8 @@ use std::{
     sync::{Arc, LazyLock, Mutex},
 };
 
+use crate::product::local::failure;
+
 mod bgm;
 mod view;
 
@@ -364,6 +366,145 @@ pub fn connect_action(signed_in: bool, opening: bool) -> ConnectAction {
     } else {
         ConnectAction::Connect
     }
+}
+
+/// The account step's other way to transcripts and summaries, offered where both run on the
+/// Mac: Apple Speech and Apple Intelligence, with no account.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OnDevice {
+    Offered,
+    /// Waiting for Apple Speech's model for the system language, with its download progress
+    /// when macOS reports one.
+    Preparing(Option<u8>),
+    Failed,
+    Chosen,
+}
+
+const AI_KEYS: [&str; 4] = [
+    "current_stt_provider",
+    "current_stt_model",
+    "current_llm_provider",
+    "current_llm_model",
+];
+
+/// Whether to offer [`OnDevice`]: Apple Speech supports a language added in System Settings,
+/// Apple Intelligence is on, and managed settings lock neither model choice.
+pub async fn on_device_offered(runtime: &desktop_runtime::RuntimeHandle) -> bool {
+    if !cfg!(target_os = "macos") {
+        return false;
+    }
+    let checked = async {
+        let speech = runtime
+            .service(|_| async {
+                tokio::task::spawn_blocking(|| {
+                    anlg_transcribe_speechanalyzer::AppleSpeechModel::Default
+                        .is_available_on_current_platform()
+                        && anlg_transcribe_speechanalyzer::settings_locale().is_ok()
+                })
+                .await
+                .map_err(failure)
+            })?
+            .receive()
+            .await?;
+        let intelligence = runtime
+            .service(|_| async {
+                Ok(matches!(
+                    crate::meeting::foundation::availability().await,
+                    crate::meeting::foundation::Availability::Available
+                ))
+            })?
+            .receive()
+            .await?;
+        let managed = runtime
+            .submit(|services| async move {
+                services
+                    .executor
+                    .execute(
+                        "SELECT id FROM managed_app_settings WHERE id IN (?,?,?,?) LIMIT 1".into(),
+                        AI_KEYS.iter().map(|key| serde_json::json!(key)).collect(),
+                    )
+                    .await
+                    .map_err(failure)
+            })?
+            .receive()
+            .await?;
+        desktop_runtime::Result::Ok(speech && intelligence && managed.is_empty())
+    };
+    checked.await.unwrap_or(false)
+}
+
+/// Checks Apple Speech's model for the system language and starts its download when nothing
+/// is fetching it. Returns `None` once it's installed, else the download's progress. After
+/// this offer `started` one, a failed download is an error instead of a reason to start again.
+pub async fn prepare_apple_speech(
+    runtime: &desktop_runtime::RuntimeHandle,
+    started: bool,
+) -> desktop_runtime::Result<Option<Option<u8>>> {
+    runtime
+        .service(move |_| async move {
+            tokio::task::spawn_blocking(move || {
+                use anlg_transcribe_speechanalyzer as speech;
+                let locale = speech::settings_locale().map_err(failure)?;
+                let state = speech::model_download_state(&locale).map_err(failure)?;
+                match state.status.as_str() {
+                    "ready" => Ok(None),
+                    "downloading" => Ok(Some(state.progress_percent)),
+                    "error" if started => Err(failure(state.error.unwrap_or_else(|| {
+                        "Apple Speech couldn't download its language model.".into()
+                    }))),
+                    _ => {
+                        speech::start_model_download(&locale).map_err(failure)?;
+                        Ok(Some(None))
+                    }
+                }
+            })
+            .await
+            .map_err(failure)?
+        })?
+        .receive()
+        .await
+}
+
+/// Saves Apple Speech and Apple Intelligence as the transcription and language models, the
+/// rows Settings' choices write. Managed settings keep their choice.
+pub async fn use_on_device(
+    runtime: &desktop_runtime::RuntimeHandle,
+) -> desktop_runtime::Result<()> {
+    runtime
+        .submit(|services| async move {
+            let statements = [
+                ("current_stt_provider", "apple_speech"),
+                (
+                    "current_stt_model",
+                    anlg_transcribe_speechanalyzer::MODEL_ID,
+                ),
+                ("current_llm_provider", "apple_foundation"),
+                (
+                    "current_llm_model",
+                    crate::product::provider_catalog::APPLE_FOUNDATION_MODEL,
+                ),
+                ("current_llm_reasoning_effort", "default"),
+            ]
+            .into_iter()
+            .map(|(key, value)| anlg_db_execute::TransactionStatement {
+                sql: "INSERT INTO app_settings (id,value_json,updated_at) SELECT ?1,?2,strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE NOT EXISTS (SELECT 1 FROM managed_app_settings WHERE id IN (SELECT value FROM json_each(?3))) ON CONFLICT(id) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at".into(),
+                params: vec![
+                    serde_json::json!(key),
+                    serde_json::json!(serde_json::json!(value).to_string()),
+                    serde_json::json!(serde_json::json!(AI_KEYS).to_string()),
+                ],
+                expected_rows_affected: None,
+            })
+            .collect();
+            services
+                .executor
+                .execute_transaction(statements)
+                .await
+                .map_err(failure)?;
+            Ok(())
+        })?
+        .receive()
+        .await
 }
 
 #[cfg(test)]
