@@ -256,7 +256,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       onStateChange: syncSideEffectsForState,
       onSignOutStarted: () => {
         suspendMobileSync();
-        captureAnalytics("user_signed_out");
         resetAnalytics();
       },
       onNeedsStartupRestore: () => runStartupRestore(client),
@@ -523,6 +522,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!operations) {
       return;
     }
+    captureAnalytics("user_signed_out");
     await operations.signOut();
   }, []);
 
