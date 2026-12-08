@@ -21,6 +21,7 @@ Every Anarlog plan can keep meeting capture, transcription, summarization, and n
 - **Fleet lockdown:** Combine local/VPC models with [Managed deployment and MDM](/enterprise/managed-deployment) to lock `cloud_sync_enabled: false`, `telemetry_consent: false`, `crash_reporting_consent: false`, and your internal transcription endpoint with `current_stt_provider: "custom"` and `ai_provider:stt:custom` (Anarlog Desktop 2.0.4 or later).
   - The legacy `stt:custom` key does not lock the URL, because no desktop release reads it. Replace it with `ai_provider:stt:custom`.
   - Releases 1.4.31 to 2.0.3 accept only `stt:custom` and fail closed on `ai_provider:stt:custom`, so they cannot lock the transcription URL. Update devices to 2.0.4 or later before you deploy the new key.
+  - The policy locks only the URL and sets `api_key` to `""`. Each device sends the Custom STT API key from its system keyring, where Anarlog stores keys entered under **Settings → Transcription**. A key that exists only in plaintext settings from an older release is not used after the policy applies, so re-enter it there before you deploy.
 
 See [Use Anarlog offline](/offline) and [Models and providers](/models-and-providers) for model compatibility and network details.
 
