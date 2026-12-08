@@ -6640,6 +6640,120 @@ async fn summaries_reject_notes_active_capture_and_stale_targets() {
     fixture.close().await;
 }
 
+/// Apple Intelligence's on-device model: a request over its window fails instead of truncating.
+struct SmallWindowProvider(Arc<std::sync::Mutex<Vec<String>>>);
+
+impl ProviderAdapter for SmallWindowProvider {
+    fn stream(
+        &self,
+        request: Request,
+    ) -> BoxFuture<
+        'static,
+        desktop_runtime::Result<BoxStream<'static, desktop_runtime::Result<ProviderEvent>>>,
+    > {
+        let prompt = request
+            .messages
+            .iter()
+            .flat_map(|message| &message.parts)
+            .filter_map(|part| match part {
+                Part::Text { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        self.0.lock().unwrap().push(prompt.clone());
+        Box::pin(async move {
+            if prompt.len() / 4 + 300 > 4096 {
+                return Err(super::model::failure("Exceeded model context window size"));
+            }
+            let reply = if prompt.contains("# Transcript") {
+                "# Pricing\n- Bob owns the pricing page"
+            } else {
+                "- Bob owns the pricing page"
+            };
+            Ok(futures::stream::iter([Ok(ProviderEvent::Text(reply.into()))]).boxed())
+        })
+    }
+
+    fn context_window(&self) -> Option<usize> {
+        Some(4096)
+    }
+}
+
+#[tokio::test]
+async fn small_context_models_summarize_hour_long_meetings_from_condensed_parts() {
+    let fixture = Fixture::new().await;
+    let base = fixture
+        .runtime
+        .open_session(fixture.session.clone(), CancellationToken::new())
+        .unwrap()
+        .receive()
+        .await
+        .unwrap()
+        .note
+        .unwrap();
+    fixture
+        .sql(
+            "UPDATE session_documents SET kind = 'summary' WHERE id = ?",
+            vec![json!(base.id)],
+        )
+        .await;
+    let prompts = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let provider: Arc<dyn ProviderAdapter> = Arc::new(SmallWindowProvider(prompts.clone()));
+    let services = AiServices::new(
+        fixture.runtime.clone(),
+        Arc::new(move |_| {
+            let provider = provider.clone();
+            Box::pin(async move { Ok(provider) })
+        }),
+        Arc::new(|_, _, _| Box::pin(async { Ok(json!({})) })),
+        Arc::new(|_| false),
+    )
+    .unwrap();
+
+    let short = services
+        .summarize(
+            base,
+            summary_context(),
+            CancellationToken::new(),
+            Arc::new(|_| {}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(prompts.lock().unwrap().len(), 1);
+
+    let mut context = summary_context();
+    let mut segments: Vec<anlg_template_app::Segment> = (0..600)
+        .map(|index| anlg_template_app::Segment {
+            text: format!("Item {index}: Bob will own the pricing page and report back on Thursday with numbers."),
+            speaker: ["Alice", "Bob"][index % 2].into(),
+            start_ms: None,
+        })
+        .collect();
+    segments.push(anlg_template_app::Segment {
+        text: "가격 페이지 논의 ".repeat(400),
+        speaker: "Chen".into(),
+        start_ms: None,
+    });
+    context.user.transcripts = vec![anlg_template_app::Transcript {
+        segments,
+        started_at: None,
+        ended_at: None,
+        now_ms: None,
+    }];
+    prompts.lock().unwrap().clear();
+    let saved = services
+        .summarize(short, context, CancellationToken::new(), Arc::new(|_| {}))
+        .await
+        .unwrap();
+    assert!(saved.body.contains("Pricing"));
+    let prompts = prompts.lock().unwrap().clone();
+    assert!(prompts.len() > 2);
+    assert!(prompts.iter().all(|prompt| prompt.len() / 4 + 300 <= 4096));
+    assert!(prompts.last().unwrap().contains("Notes on part 1 of"));
+    fixture.close().await;
+}
+
 #[test]
 fn generated_summaries_leave_a_blank_line_before_each_section_that_follows_content() {
     let markdown = "# Weekly sync\n## Decisions\n- Ship the pricing page\n\nLegal signs off first.\n### Open questions\n- Reseller terms\n## Action items\n1. Maya sends the copy";
