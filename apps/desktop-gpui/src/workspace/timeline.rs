@@ -37,9 +37,9 @@ macro_rules! event_filter {
 /// Events Upcoming can show: not over yet and starting before the end of its last day in any
 /// timezone. An all-day event ends on a local midnight, up to a day after its UTC one. Events
 /// that already have a note, matched as Calendar matches them, are shown through that note
-/// instead; a note saved without its calendar can't be scoped, so its tracking id alone still
-/// matches. The outer join always returns a row, so the watch also sees a calendar being
-/// connected or removed.
+/// instead. A note without the provider's ids is scoped to its linked event's calendar, else the
+/// one it saved; only a note with neither still matches by tracking id alone. The outer join
+/// always returns a row, so the watch also sees a calendar being connected or removed.
 const EVENT_QUERY: &str = concat!(
     "SELECT EXISTS(SELECT 1 FROM calendars WHERE enabled = 1 AND deleted_at IS NULL) AS connected,
         e.* FROM (SELECT 1) LEFT JOIN (
@@ -48,10 +48,13 @@ const EVENT_QUERY: &str = concat!(
         COALESCE(c.color,'') AS color
     FROM events e LEFT JOIN calendars c ON c.id = e.calendar_id AND c.deleted_at IS NULL WHERE ",
     event_filter!(),
-    " AND NOT EXISTS(SELECT 1 FROM sessions s WHERE s.deleted_at IS NULL AND (s.event_id = e.id
+    " AND NOT EXISTS(SELECT 1 FROM sessions s LEFT JOIN events linked ON linked.id = s.event_id
+        WHERE s.deleted_at IS NULL AND (s.event_id = e.id
         OR (e.tracking_id_event <> '' AND s.external_event_id = '' AND CASE WHEN json_valid(s.event_json)
-            THEN COALESCE(json_extract(s.event_json,'$.calendar_id'),'') = ''
-                AND json_extract(s.event_json,'$.tracking_id') = e.tracking_id_event END)))
+            THEN json_extract(s.event_json,'$.tracking_id') = e.tracking_id_event
+                AND COALESCE(NULLIF(linked.calendar_id,''),
+                    NULLIF(json_extract(s.event_json,'$.calendar_id'),''),
+                    e.calendar_id) = e.calendar_id END)))
     AND NOT EXISTS(SELECT 1 ",
     super::calendar::note_by_identity!(),
     ")
@@ -1098,7 +1101,19 @@ mod tests {
                     strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+2 hours')),
                 ('evt-gym', 'gym', 'cal-home', 'google', 'Gym',
                     strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+3 hours'),
-                    strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+4 hours'))",
+                    strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+4 hours')),
+                ('evt-linked-work', 'linked', 'cal-work', 'google', 'Linked work',
+                    strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+1 hour'),
+                    strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+2 hours')),
+                ('evt-linked-home', 'linked', 'cal-home', 'google', 'Linked home',
+                    strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+1 hour'),
+                    strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+2 hours')),
+                ('evt-saved-work', 'saved', 'cal-work', 'google', 'Saved work',
+                    strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+1 hour'),
+                    strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+2 hours')),
+                ('evt-saved-home', 'saved', 'cal-home', 'google', 'Saved home',
+                    strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+1 hour'),
+                    strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+2 hours'))",
             // One note made here from the work event, and one synced from another device for
             // the gym event, whose local event id it never had.
             "INSERT INTO sessions (id, title, event_id, external_event_id, external_provider, event_json)
@@ -1107,8 +1122,14 @@ mod tests {
                     '{\"tracking_id\":\"shared\",\"calendar_id\":\"cal-work\"}'),
                 ('gym-notes', 'Gym', '', 'gym', 'google',
                     '{\"tracking_id\":\"gym\",\"calendar_id\":\"cal-home\"}')",
+            // Older notes without the provider's ids: one linked to its event but saved with the
+            // tracking id alone, and one saved with its calendar but no event link.
+            "INSERT INTO sessions (id, title, event_id, event_json) VALUES
+                ('linked-notes', 'Linked work', 'evt-linked-work', '{\"tracking_id\":\"linked\"}'),
+                ('saved-notes', 'Saved work', '',
+                    '{\"tracking_id\":\"saved\",\"calendar_id\":\"cal-work\"}')",
         ]);
-        assert_eq!(titles, ["Home review"]);
+        assert_eq!(titles, ["Home review", "Linked home", "Saved home"]);
     }
 
     /// Upcoming read 200 events before dropping the finished ones, so a day of finished
