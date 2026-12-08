@@ -35,8 +35,10 @@ macro_rules! event_filter {
 }
 
 /// Events Upcoming can show: not over yet and starting before the end of its last day in any
-/// timezone. Events that already have a note are shown through that note instead. The outer
-/// join always returns a row, so the watch also sees a calendar being connected or removed.
+/// timezone. Events that already have a note, matched as Calendar matches them, are shown
+/// through that note instead; a note saved without its calendar can't be scoped, so its
+/// tracking id alone still matches. The outer join always returns a row, so the watch also
+/// sees a calendar being connected or removed.
 const EVENT_QUERY: &str = concat!(
     "SELECT EXISTS(SELECT 1 FROM calendars WHERE enabled = 1 AND deleted_at IS NULL) AS connected,
         e.* FROM (SELECT 1) LEFT JOIN (
@@ -46,8 +48,12 @@ const EVENT_QUERY: &str = concat!(
     FROM events e LEFT JOIN calendars c ON c.id = e.calendar_id AND c.deleted_at IS NULL WHERE ",
     event_filter!(),
     " AND NOT EXISTS(SELECT 1 FROM sessions s WHERE s.deleted_at IS NULL AND (s.event_id = e.id
-        OR (e.tracking_id_event <> '' AND s.event_json <> ''
-            AND CASE WHEN json_valid(s.event_json) THEN json_extract(s.event_json,'$.tracking_id') END = e.tracking_id_event)))
+        OR (e.tracking_id_event <> '' AND s.external_event_id = '' AND CASE WHEN json_valid(s.event_json)
+            THEN COALESCE(json_extract(s.event_json,'$.calendar_id'),'') = ''
+                AND json_extract(s.event_json,'$.tracking_id') = e.tracking_id_event END)))
+    AND NOT EXISTS(SELECT 1 ",
+    super::calendar::note_by_identity!(),
+    ")
     AND julianday(COALESCE(NULLIF(e.ended_at,''), e.started_at)) > julianday('now','-1 day')
     AND julianday(e.started_at) < julianday('now','+5 days')
     ORDER BY e.started_at, e.id LIMIT 200) e ON 1
@@ -1002,6 +1008,70 @@ mod tests {
             labels(&timeline, &sessions, &events),
             ["## Upcoming", "12-10 Holiday", "12-11 Retreat notes"]
         );
+    }
+
+    fn events_after(statements: &[&'static str]) -> Vec<String> {
+        use futures::executor::block_on;
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        for &statement in statements {
+            let reply = runtime.submit(move |services| async move {
+                services
+                    .executor
+                    .execute(statement.into(), vec![])
+                    .await
+                    .map_err(failure)
+            });
+            block_on(reply.unwrap().receive()).unwrap();
+        }
+        let events = block_on(
+            load_events(&runtime, CancellationToken::new())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        block_on(runtime.shutdown()).unwrap();
+        events
+            .events
+            .iter()
+            .map(|event| event.title.to_string())
+            .collect()
+    }
+
+    /// Upcoming hid every event sharing a note's tracking id, so the same meeting id in another
+    /// calendar vanished along with the event the note was made from.
+    #[test]
+    fn a_note_hides_only_its_own_event_when_calendars_share_a_tracking_id() {
+        let titles = events_after(&[
+            "INSERT INTO calendars (id, tracking_id_calendar, enabled, provider) VALUES
+                ('cal-work', 'work@example.com', 1, 'google'),
+                ('cal-home', 'home@example.com', 1, 'google')",
+            "INSERT INTO events (id, tracking_id_event, calendar_id, provider, title, started_at, ended_at)
+             VALUES
+                ('evt-work', 'shared', 'cal-work', 'google', 'Work review',
+                    strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+1 hour'),
+                    strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+2 hours')),
+                ('evt-home', 'shared', 'cal-home', 'google', 'Home review',
+                    strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+1 hour'),
+                    strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+2 hours')),
+                ('evt-gym', 'gym', 'cal-home', 'google', 'Gym',
+                    strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+3 hours'),
+                    strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+4 hours'))",
+            // One note made here from the work event, and one synced from another device for
+            // the gym event, whose local event id it never had.
+            "INSERT INTO sessions (id, title, event_id, external_event_id, external_provider, event_json)
+             VALUES
+                ('work-notes', 'Work review', 'evt-work', 'shared', 'google',
+                    '{\"tracking_id\":\"shared\",\"calendar_id\":\"cal-work\"}'),
+                ('gym-notes', 'Gym', '', 'gym', 'google',
+                    '{\"tracking_id\":\"gym\",\"calendar_id\":\"cal-home\"}')",
+        ]);
+        assert_eq!(titles, ["Home review"]);
     }
 
     #[test]
