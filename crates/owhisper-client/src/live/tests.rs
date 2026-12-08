@@ -578,3 +578,75 @@ async fn keyless_deepgram_live_handshake_omits_authorization_header() {
         Some("Token dg-secret")
     );
 }
+
+#[tokio::test]
+async fn request_headers_follow_consent_revoked_before_a_handshake_retry() {
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    };
+    use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
+    use tokio_tungstenite::tungstenite::http::StatusCode;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("ws://{}/listen", listener.local_addr().unwrap());
+    let shared = Arc::new(AtomicBool::new(true));
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let server = tokio::spawn({
+        let shared = shared.clone();
+        let seen = seen.clone();
+        async move {
+            for attempt in 0..2 {
+                let (socket, _) = listener.accept().await.unwrap();
+                let shared = shared.clone();
+                let seen = seen.clone();
+                let accepted = tokio_tungstenite::accept_hdr_async(
+                    socket,
+                    move |request: &Request, response: Response| {
+                        seen.lock().unwrap().push(
+                            request
+                                .headers()
+                                .get("x-anarlog-usage-data")
+                                .map(|value| value.to_str().unwrap().to_owned()),
+                        );
+                        if attempt == 0 {
+                            shared.store(false, Ordering::SeqCst);
+                            let mut busy = ErrorResponse::new(None);
+                            *busy.status_mut() = StatusCode::SERVICE_UNAVAILABLE;
+                            return Err(busy);
+                        }
+                        Ok(response)
+                    },
+                )
+                .await;
+                assert_eq!(accepted.is_ok(), attempt == 1);
+            }
+        }
+    });
+
+    let consent = shared.clone();
+    let client = ListenClient::builder()
+        .adapter::<TestAdapter>()
+        .api_base(base)
+        .connect_policy(anlg_ws_client::client::WebSocketConnectPolicy {
+            connect_timeout: Duration::from_secs(1),
+            max_attempts: 2,
+            retry_delay: Duration::from_millis(10),
+        })
+        .request_headers(move |_| {
+            if consent.load(Ordering::SeqCst) {
+                return Vec::new();
+            }
+            vec![("x-anarlog-usage-data".into(), "off".into())]
+        })
+        .build_single()
+        .await
+        .unwrap();
+    let (_output, _handle) = client
+        .from_realtime_audio(futures_util::stream::pending())
+        .await
+        .unwrap();
+    server.await.unwrap();
+
+    assert_eq!(*seen.lock().unwrap(), [None, Some("off".to_string())]);
+}

@@ -566,17 +566,14 @@ async fn spawn_rx_task_single_with_adapter<A: RealtimeSttAdapter>(
 
     let (tx, rx) = tokio::sync::mpsc::channel::<MixedMessage<Bytes, ControlMessage>>(32);
 
-    let mut builder = owhisper_client::ListenClient::builder()
+    let client = owhisper_client::ListenClient::builder()
         .adapter::<A>()
         .api_base(args.base_url.clone())
         .api_key(args.api_key.clone())
         .params(build_listen_params(&args))
         .connect_policy(desktop_connect_policy())
-        .extra_header(DEVICE_FINGERPRINT_HEADER, anlg_host::fingerprint());
-    if let Some((name, value)) = anlg_host::usage_data_header() {
-        builder = builder.extra_header(name, value);
-    }
-    let client = builder
+        .extra_header(DEVICE_FINGERPRINT_HEADER, anlg_host::fingerprint())
+        .request_headers(anlg_host::usage_data_headers)
         .build_single()
         .await
         .map_err(|error| client_build_error(&args, error))?;
@@ -621,17 +618,14 @@ async fn spawn_rx_task_dual_with_adapter<A: RealtimeSttAdapter>(
 
     let (tx, rx) = tokio::sync::mpsc::channel::<MixedMessage<(Bytes, Bytes), ControlMessage>>(32);
 
-    let mut builder = owhisper_client::ListenClient::builder()
+    let client = owhisper_client::ListenClient::builder()
         .adapter::<A>()
         .api_base(args.base_url.clone())
         .api_key(args.api_key.clone())
         .params(build_listen_params(&args))
         .connect_policy(desktop_connect_policy())
-        .extra_header(DEVICE_FINGERPRINT_HEADER, anlg_host::fingerprint());
-    if let Some((name, value)) = anlg_host::usage_data_header() {
-        builder = builder.extra_header(name, value);
-    }
-    let client = builder
+        .extra_header(DEVICE_FINGERPRINT_HEADER, anlg_host::fingerprint())
+        .request_headers(anlg_host::usage_data_headers)
         .build_dual()
         .await
         .map_err(|error| client_build_error(&args, error))?;

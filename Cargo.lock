@@ -6416,6 +6416,7 @@ version = "0.1.0"
 dependencies = [
  "machine-uid",
  "sysinfo",
+ "url",
 ]
 
 [[package]]
@@ -9678,6 +9679,7 @@ dependencies = [
  "deepgram",
  "futures-util",
  "hound",
+ "http 1.4.0",
  "language",
  "observability",
  "openai-transcription",

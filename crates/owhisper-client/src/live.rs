@@ -13,6 +13,7 @@ use owhisper_interface::ListenParams;
 use owhisper_interface::stream::StreamResponse;
 use owhisper_interface::{ControlMessage, MixedMessage};
 
+use crate::http_client::RequestHeaders;
 use crate::{
     DeepgramAdapter, RealtimeSttAdapter, append_provider_param, is_anarlog_proxy,
     normalize_listen_params,
@@ -23,6 +24,7 @@ pub struct ListenClientBuilder<A: RealtimeSttAdapter = DeepgramAdapter> {
     pub(crate) api_key: Option<String>,
     pub(crate) params: Option<ListenParams>,
     pub(crate) extra_headers: Vec<(String, String)>,
+    pub(crate) request_headers: Option<RequestHeaders>,
     pub(crate) connect_policy: Option<anlg_ws_client::client::WebSocketConnectPolicy>,
     pub(crate) _marker: PhantomData<A>,
 }
@@ -34,6 +36,7 @@ impl Default for ListenClientBuilder {
             api_key: None,
             params: None,
             extra_headers: Vec::new(),
+            request_headers: None,
             connect_policy: None,
             _marker: PhantomData,
         }
@@ -61,6 +64,16 @@ impl<A: RealtimeSttAdapter> ListenClientBuilder<A> {
         self
     }
 
+    /// Adds headers chosen for each connection attempt from the handshake's destination at the
+    /// moment it is made, unlike `extra_header`, which is fixed when the client is built.
+    pub fn request_headers(
+        mut self,
+        headers: impl Fn(&url::Url) -> Vec<(String, String)> + Send + Sync + 'static,
+    ) -> Self {
+        self.request_headers = Some(Arc::new(headers));
+        self
+    }
+
     pub fn connect_policy(
         mut self,
         policy: anlg_ws_client::client::WebSocketConnectPolicy,
@@ -75,6 +88,7 @@ impl<A: RealtimeSttAdapter> ListenClientBuilder<A> {
             api_key: self.api_key,
             params: self.params,
             extra_headers: self.extra_headers,
+            request_headers: self.request_headers,
             connect_policy: self.connect_policy,
             _marker: PhantomData,
         }
@@ -156,6 +170,7 @@ impl<A: RealtimeSttAdapter> ListenClientBuilder<A> {
             request,
             initial_message,
             connect_policy: self.connect_policy,
+            request_headers: self.request_headers,
         })
     }
 
@@ -190,6 +205,7 @@ impl<A: RealtimeSttAdapter> ListenClientBuilder<A> {
             mic_adapter,
             initial_message,
             connect_policy: self.connect_policy,
+            request_headers: self.request_headers,
             api_key: self.api_key,
             params,
         })
@@ -205,6 +221,7 @@ pub struct ListenClient<A: RealtimeSttAdapter = DeepgramAdapter> {
     pub(crate) request: ClientRequestBuilder,
     pub(crate) initial_message: Option<Message>,
     pub(crate) connect_policy: Option<anlg_ws_client::client::WebSocketConnectPolicy>,
+    pub(crate) request_headers: Option<RequestHeaders>,
 }
 
 #[derive(Clone)]
@@ -215,6 +232,7 @@ pub struct ListenClientDual<A: RealtimeSttAdapter> {
     pub(crate) mic_adapter: Option<A>,
     pub(crate) initial_message: Option<Message>,
     pub(crate) connect_policy: Option<anlg_ws_client::client::WebSocketConnectPolicy>,
+    pub(crate) request_headers: Option<RequestHeaders>,
     pub(crate) api_key: Option<String>,
     pub(crate) params: ListenParams,
 }
@@ -400,8 +418,12 @@ impl<A: RealtimeSttAdapter> ListenClient<A> {
         anlg_ws_client::Error,
     > {
         let finalize_message = finalize_message_factory(&self.adapter);
-        let ws =
-            websocket_client_with_keep_alive(&self.request, &self.adapter, self.connect_policy);
+        let ws = websocket_client_with_keep_alive(
+            &self.request,
+            &self.adapter,
+            self.connect_policy,
+            self.request_headers.as_ref(),
+        );
 
         // Transform audio stream to use adapter's audio_to_message method
         let adapter_for_transform = self.adapter.clone();
@@ -456,8 +478,12 @@ impl<A: RealtimeSttAdapter> ListenClientDual<A> {
         stream: impl Stream<Item = ListenClientDualInput> + Send + Unpin + 'static,
     ) -> Result<(DualOutputStream, DualHandle), anlg_ws_client::Error> {
         let finalize_message = finalize_message_factory(&self.adapter);
-        let ws =
-            websocket_client_with_keep_alive(&self.request, &self.adapter, self.connect_policy);
+        let ws = websocket_client_with_keep_alive(
+            &self.request,
+            &self.adapter,
+            self.connect_policy,
+            self.request_headers.as_ref(),
+        );
 
         // Transform audio stream to use adapter's audio_to_message method
         let adapter_for_transform = self.adapter.clone();
@@ -509,9 +535,14 @@ impl<A: RealtimeSttAdapter> ListenClientDual<A> {
             self.mic_request.as_ref().unwrap_or(&self.request),
             &mic_adapter,
             self.connect_policy.clone(),
+            self.request_headers.as_ref(),
         );
-        let spk_ws =
-            websocket_client_with_keep_alive(&self.request, &spk_adapter, self.connect_policy);
+        let spk_ws = websocket_client_with_keep_alive(
+            &self.request,
+            &spk_adapter,
+            self.connect_policy,
+            self.request_headers.as_ref(),
+        );
 
         let mic_outbound = tokio_stream::wrappers::ReceiverStream::new(mic_rx);
         let spk_outbound = tokio_stream::wrappers::ReceiverStream::new(spk_rx);
@@ -648,8 +679,16 @@ fn websocket_client_with_keep_alive<A: RealtimeSttAdapter>(
     request: &ClientRequestBuilder,
     adapter: &A,
     connect_policy: Option<anlg_ws_client::client::WebSocketConnectPolicy>,
+    request_headers: Option<&RequestHeaders>,
 ) -> WebSocketClient {
     let mut client = WebSocketClient::new(request.clone());
+    if let Some(headers) = request_headers.cloned() {
+        client = client.with_request_headers(move |uri| {
+            url::Url::parse(&uri.to_string())
+                .map(|url| headers(&url))
+                .unwrap_or_default()
+        });
+    }
     if let Some(event_type) = adapter.initial_response_type() {
         client = client
             .with_initial_response_type(event_type)

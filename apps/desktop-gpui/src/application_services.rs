@@ -212,6 +212,7 @@ impl NativeServices {
         host: Arc<NativeHost>,
     ) -> Result<Self> {
         let api = std::env::var("VITE_API_URL").unwrap_or_else(|_| "https://api.anarlog.so".into());
+        anlg_host::set_first_party_api(&api);
         let cloud_config = config(&runtime, &storage, &api).await;
         let provider_fingerprint = cloud_config
             .as_ref()

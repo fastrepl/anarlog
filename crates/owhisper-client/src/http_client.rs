@@ -1,6 +1,13 @@
+use std::sync::Arc;
+
 use anlg_http::ANARLOG_USER_AGENT;
-use reqwest_middleware::{ClientBuilder, ClientWithMiddleware};
+use futures_util::future::BoxFuture;
+use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
+use reqwest_middleware::{ClientBuilder, ClientWithMiddleware, Next};
 use reqwest_tracing::TracingMiddleware;
+
+/// Headers chosen for one outbound request from its destination, when the request is sent.
+pub(crate) type RequestHeaders = Arc<dyn Fn(&url::Url) -> Vec<(String, String)> + Send + Sync>;
 
 pub(crate) fn build_reqwest_client() -> reqwest::Client {
     reqwest::Client::builder()
@@ -10,44 +17,82 @@ pub(crate) fn build_reqwest_client() -> reqwest::Client {
 }
 
 pub fn create_client() -> ClientWithMiddleware {
-    create_client_with_headers(&[])
+    create_client_with_headers(&[], None)
 }
 
-pub fn create_client_with_headers(extra_headers: &[(String, String)]) -> ClientWithMiddleware {
+pub fn create_client_with_headers(
+    extra_headers: &[(String, String)],
+    request_headers: Option<RequestHeaders>,
+) -> ClientWithMiddleware {
     let mut builder = reqwest::Client::builder().user_agent(ANARLOG_USER_AGENT);
-    if !extra_headers.is_empty() {
-        let mut headers = reqwest::header::HeaderMap::new();
-        for (name, value) in extra_headers {
-            if let (Ok(name), Ok(value)) = (
-                reqwest::header::HeaderName::from_bytes(name.as_bytes()),
-                reqwest::header::HeaderValue::from_str(value),
-            ) {
-                headers.insert(name, value);
+    let mut headers = HeaderMap::new();
+    insert_headers(&mut headers, extra_headers);
+    let proxy_headers = !headers.is_empty();
+    if proxy_headers {
+        builder = builder.default_headers(headers);
+    }
+    if proxy_headers || request_headers.is_some() {
+        let request_headers = request_headers.clone();
+        builder = builder.redirect(reqwest::redirect::Policy::custom(move |attempt| {
+            if attempt.previous().len() >= 10 {
+                return attempt.error("too many redirects");
             }
-        }
-        if !headers.is_empty() {
-            builder = builder
-                .default_headers(headers)
-                .redirect(reqwest::redirect::Policy::custom(|attempt| {
-                    if attempt.previous().len() >= 10 {
-                        return attempt.error("too many redirects");
-                    }
-                    let next = attempt.url();
-                    let same_proxy_origin = attempt.previous().first().is_some_and(|origin| {
-                        origin.host() == next.host()
-                            && origin.port_or_known_default() == next.port_or_known_default()
-                            && (next.scheme() == origin.scheme()
-                                || (origin.scheme() == "http" && next.scheme() == "https"))
-                    });
-                    if same_proxy_origin && crate::adapter::is_anarlog_proxy(next.as_str()) {
-                        attempt.follow()
-                    } else {
-                        attempt.error("redirect to non-proxy destination blocked")
-                    }
-                }));
+            let next = attempt.url();
+            let first = attempt.previous().first();
+            let same_proxy_origin = first.is_some_and(|origin| {
+                origin.host() == next.host()
+                    && origin.port_or_known_default() == next.port_or_known_default()
+                    && (next.scheme() == origin.scheme()
+                        || (origin.scheme() == "http" && next.scheme() == "https"))
+            });
+            let leaves_proxy = proxy_headers
+                && !(same_proxy_origin && crate::adapter::is_anarlog_proxy(next.as_str()));
+            let leaves_request_headers_origin = first.is_some_and(|first| {
+                first.origin() != next.origin()
+                    && request_headers
+                        .as_ref()
+                        .is_some_and(|headers| !headers(first).is_empty())
+            });
+            if leaves_proxy || leaves_request_headers_origin {
+                attempt.error("redirect to non-proxy destination blocked")
+            } else {
+                attempt.follow()
+            }
+        }));
+    }
+    let mut client = ClientBuilder::new(builder.build().unwrap_or_else(|_| build_reqwest_client()))
+        .with(TracingMiddleware::default());
+    if let Some(request_headers) = request_headers {
+        client = client.with(middleware(move |mut request, extensions, next| {
+            let headers = request_headers(request.url());
+            insert_headers(request.headers_mut(), &headers);
+            Box::pin(next.run(request, extensions))
+        }));
+    }
+    client.build()
+}
+
+fn insert_headers(map: &mut HeaderMap, headers: &[(String, String)]) {
+    for (name, value) in headers {
+        if let (Ok(name), Ok(value)) = (
+            HeaderName::from_bytes(name.as_bytes()),
+            HeaderValue::from_str(value),
+        ) {
+            map.insert(name, value);
         }
     }
-    ClientBuilder::new(builder.build().unwrap_or_else(|_| build_reqwest_client()))
-        .with(TracingMiddleware::default())
-        .build()
+}
+
+fn middleware<F>(handle: F) -> F
+where
+    F: for<'a> Fn(
+            reqwest::Request,
+            &'a mut http::Extensions,
+            Next<'a>,
+        ) -> BoxFuture<'a, reqwest_middleware::Result<reqwest::Response>>
+        + Send
+        + Sync
+        + 'static,
+{
+    handle
 }

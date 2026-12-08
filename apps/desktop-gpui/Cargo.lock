@@ -5741,6 +5741,7 @@ version = "0.1.0"
 dependencies = [
  "machine-uid",
  "sysinfo 0.38.4",
+ "url",
 ]
 
 [[package]]
@@ -8974,6 +8975,7 @@ dependencies = [
  "bytes",
  "futures-util",
  "hound",
+ "http 1.4.0",
  "language",
  "observability",
  "openai-transcription",

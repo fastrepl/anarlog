@@ -157,10 +157,9 @@ async fn listen<A: RealtimeSttAdapter>(
         .api_key(config.api_key)
         .params(config.params);
     if config.provider == "anarlog" {
-        builder = builder.extra_header("x-device-fingerprint", anlg_host::fingerprint());
-        if let Some((name, value)) = anlg_host::usage_data_header() {
-            builder = builder.extra_header(name, value);
-        }
+        builder = builder
+            .extra_header("x-device-fingerprint", anlg_host::fingerprint())
+            .request_headers(anlg_host::usage_data_headers);
     }
     let client = builder.build_single().await.map_err(|_| ())?;
     let (ended_tx, mut ended_rx) = tokio::sync::oneshot::channel();

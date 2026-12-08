@@ -1,5 +1,6 @@
 use std::marker::PhantomData;
 use std::path::Path;
+use std::sync::Arc;
 
 use owhisper_interface::ListenParams;
 use owhisper_interface::batch::Response as BatchResponse;
@@ -7,7 +8,7 @@ use reqwest_middleware::ClientWithMiddleware;
 
 use crate::adapter::{BatchSttAdapter, append_provider_param, is_anarlog_proxy};
 use crate::error::Error;
-use crate::http_client::{create_client, create_client_with_headers};
+use crate::http_client::{RequestHeaders, create_client_with_headers};
 use crate::{DeepgramAdapter, ListenClientBuilder, normalize_listen_params};
 
 pub struct BatchClientBuilder<A: BatchSttAdapter = DeepgramAdapter> {
@@ -15,6 +16,7 @@ pub struct BatchClientBuilder<A: BatchSttAdapter = DeepgramAdapter> {
     api_key: Option<String>,
     params: Option<ListenParams>,
     extra_headers: Vec<(String, String)>,
+    request_headers: Option<RequestHeaders>,
     _marker: PhantomData<A>,
 }
 
@@ -25,6 +27,7 @@ impl Default for BatchClientBuilder {
             api_key: None,
             params: None,
             extra_headers: Vec::new(),
+            request_headers: None,
             _marker: PhantomData,
         }
     }
@@ -51,12 +54,23 @@ impl<A: BatchSttAdapter> BatchClientBuilder<A> {
         self
     }
 
+    /// Adds headers chosen for every request the client sends, from that request's destination
+    /// at the moment it is sent, including uploads to other origins and later attempts.
+    pub fn request_headers(
+        mut self,
+        headers: impl Fn(&url::Url) -> Vec<(String, String)> + Send + Sync + 'static,
+    ) -> Self {
+        self.request_headers = Some(Arc::new(headers));
+        self
+    }
+
     pub fn adapter<B: BatchSttAdapter>(self) -> BatchClientBuilder<B> {
         BatchClientBuilder {
             api_base: self.api_base,
             api_key: self.api_key,
             params: self.params,
             extra_headers: self.extra_headers,
+            request_headers: self.request_headers,
             _marker: PhantomData,
         }
     }
@@ -67,6 +81,7 @@ impl<A: BatchSttAdapter> BatchClientBuilder<A> {
             self.api_key.unwrap_or_default(),
             self.params.unwrap_or_default(),
             self.extra_headers,
+            self.request_headers,
         )
     }
 }
@@ -98,25 +113,28 @@ impl<A: BatchSttAdapter> BatchClient<A> {
             api_key: None,
             params: None,
             extra_headers: Vec::new(),
+            request_headers: None,
             _marker: PhantomData,
         }
     }
 
     pub fn new(api_base: String, api_key: String, params: ListenParams) -> Self {
-        Self::new_with_headers(api_base, api_key, params, Vec::new())
+        Self::new_with_headers(api_base, api_key, params, Vec::new(), None)
     }
 
-    pub fn new_with_headers(
+    pub(crate) fn new_with_headers(
         api_base: String,
         api_key: String,
         params: ListenParams,
         extra_headers: Vec<(String, String)>,
+        request_headers: Option<RequestHeaders>,
     ) -> Self {
-        let client = if !extra_headers.is_empty() && is_anarlog_proxy(&api_base) {
-            create_client_with_headers(&extra_headers)
+        let extra_headers = if is_anarlog_proxy(&api_base) {
+            extra_headers
         } else {
-            create_client()
+            Vec::new()
         };
+        let client = create_client_with_headers(&extra_headers, request_headers);
         let api_base = Self::normalize_api_base(api_base);
         let params = normalize_listen_params(params);
 
@@ -154,6 +172,7 @@ impl<A: crate::RealtimeSttAdapter + BatchSttAdapter> ListenClientBuilder<A> {
             self.api_key.unwrap_or_default(),
             params,
             self.extra_headers,
+            self.request_headers,
         )
     }
 }
@@ -386,6 +405,139 @@ mod tests {
             .transcribe_file(anlg_data::english_1::AUDIO_PATH)
             .await
             .expect("same-origin proxy redirect should succeed");
+    }
+
+    fn usage_data_off_unless(
+        shared: Arc<std::sync::atomic::AtomicBool>,
+        first_party: url::Origin,
+    ) -> impl Fn(&url::Url) -> Vec<(String, String)> + Send + Sync + 'static {
+        move |destination| {
+            if shared.load(std::sync::atomic::Ordering::SeqCst)
+                || destination.origin() != first_party
+            {
+                return Vec::new();
+            }
+            vec![("x-anarlog-usage-data".into(), "off".into())]
+        }
+    }
+
+    fn usage_data_headers(requests: Vec<wiremock::Request>) -> Vec<Option<String>> {
+        requests
+            .iter()
+            .map(|request| {
+                request
+                    .headers
+                    .get("x-anarlog-usage-data")
+                    .map(|value| value.to_str().unwrap().to_owned())
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn request_headers_stay_off_a_storage_upload_to_another_origin() {
+        use wiremock::matchers::{method, path, path_regex};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let api = MockServer::start().await;
+        let storage = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path_regex("/media/input$"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(
+                    serde_json::json!({ "url": format!("{}/upload", storage.uri()) }),
+                ),
+            )
+            .mount(&api)
+            .await;
+        Mock::given(method("PUT"))
+            .and(path("/upload"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&storage)
+            .await;
+        Mock::given(method("POST"))
+            .and(path_regex("/diarize$"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({ "jobId": "job-1", "status": "created" })),
+            )
+            .mount(&api)
+            .await;
+        Mock::given(method("GET"))
+            .and(path_regex("/jobs/job-1$"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                serde_json::json!({ "jobId": "job-1", "status": "succeeded", "output": {} }),
+            ))
+            .mount(&api)
+            .await;
+
+        let first_party = url::Url::parse(&api.uri()).unwrap().origin();
+        let shared = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        BatchClient::<crate::PyannoteAdapter>::builder()
+            .api_base(api.uri())
+            .api_key("test-key")
+            .request_headers(usage_data_off_unless(shared, first_party))
+            .build()
+            .transcribe_file(anlg_data::english_1::AUDIO_PATH)
+            .await
+            .unwrap();
+
+        let off = Some("off".to_string());
+        assert_eq!(
+            usage_data_headers(api.received_requests().await.unwrap()),
+            [off.clone(), off.clone(), off]
+        );
+        assert_eq!(
+            usage_data_headers(storage.received_requests().await.unwrap()),
+            [None]
+        );
+    }
+
+    #[tokio::test]
+    async fn request_headers_follow_consent_revoked_before_a_retry() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/listen"))
+            .respond_with(ResponseTemplate::new(429))
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/v1/listen"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "metadata": {},
+                "results": { "channels": [] }
+            })))
+            .with_priority(2)
+            .mount(&server)
+            .await;
+
+        let first_party = url::Url::parse(&server.uri()).unwrap().origin();
+        let shared = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let client = BatchClient::<DeepgramAdapter>::builder()
+            .api_base(format!("{}/v1", server.uri()))
+            .api_key("test-key")
+            .request_headers(usage_data_off_unless(shared.clone(), first_party))
+            .build();
+        assert!(
+            client
+                .transcribe_file(anlg_data::english_1::AUDIO_PATH)
+                .await
+                .is_err()
+        );
+        shared.store(false, std::sync::atomic::Ordering::SeqCst);
+        client
+            .transcribe_file(anlg_data::english_1::AUDIO_PATH)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            usage_data_headers(server.received_requests().await.unwrap()),
+            [None, Some("off".to_string())]
+        );
     }
 
     #[tokio::test]
