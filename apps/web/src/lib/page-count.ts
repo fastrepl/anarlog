@@ -12,7 +12,8 @@ const pageCountSchema = z.discriminatedUnion("type", [
     pathname: z
       .string()
       .max(256)
-      .regex(/^\/[^?#\s]*$/),
+      .regex(/^\/[^?#\s]*$/)
+      .optional(),
     analytics_consent: z.enum(["granted", "denied", "pending"]),
     landing: z.boolean(),
   }),
@@ -39,7 +40,10 @@ function parsePayload(body: string): PageCountPayload | null {
   }
 }
 
-function toAnonymousEvent(payload: PageCountPayload): AnonymousEvent {
+function toAnonymousEvent(
+  payload: PageCountPayload,
+  route: string | undefined,
+): AnonymousEvent {
   if (payload.type === "banner_choice") {
     return {
       event: "cookie_banner_choice",
@@ -53,7 +57,8 @@ function toAnonymousEvent(payload: PageCountPayload): AnonymousEvent {
   return {
     event: "anonymous_pageview",
     properties: {
-      $pathname: payload.pathname,
+      // PostHog path properties allow :param, not TanStack's $param.
+      ...(route && { $pathname: route.replaceAll("$", ":") }),
       analytics_consent: payload.analytics_consent,
       landing: payload.landing,
     },
@@ -66,6 +71,7 @@ function toAnonymousEvent(payload: PageCountPayload): AnonymousEvent {
 export async function handlePageCountRequest(
   request: Request,
   capture: (event: AnonymousEvent) => Promise<void>,
+  matchRoute: (pathname: string) => Promise<string | undefined>,
 ) {
   const headers = { "cache-control": "no-store" };
   const noContent = () => new Response(null, { status: 204, headers });
@@ -85,14 +91,23 @@ export async function handlePageCountRequest(
   if (!payload) {
     return new Response("Invalid payload", { status: 400, headers });
   }
-  if (
-    payload.type === "pageview" &&
-    (payload.analytics_consent === "denied" ||
-      isTelemetryPrivateLocation(payload.pathname))
-  ) {
-    return noContent();
+  let route: string | undefined;
+  if (payload.type === "pageview") {
+    if (payload.analytics_consent === "denied") return noContent();
+    // Clients send route templates such as /invite/$code, older ones the raw
+    // path. Only the template of the route it matches is recorded, so no value
+    // from an address is forwarded; an unknown path is counted without one.
+    if (payload.pathname) {
+      route = await matchRoute(payload.pathname).catch(() => undefined);
+      if (
+        isTelemetryPrivateLocation(payload.pathname) ||
+        (route && isTelemetryPrivateLocation(route))
+      ) {
+        return noContent();
+      }
+    }
   }
 
-  await capture(toAnonymousEvent(payload)).catch(() => {});
+  await capture(toAnonymousEvent(payload, route)).catch(() => {});
   return noContent();
 }

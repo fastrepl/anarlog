@@ -43,44 +43,43 @@ function publish(value: typeof snapshot) {
   listeners.forEach((listener) => listener());
 }
 export function preferencesFromStoredValue(stored: string | null) {
-  try {
-    const value: unknown = stored ? JSON.parse(stored) : {};
-    const preferences =
-      value && typeof value === "object"
-        ? (value as Record<string, unknown>)
-        : {};
-    return {
-      analytics: preferences.analytics !== false,
-      errorReports: preferences.errorReports !== false,
-      appLock: preferences.appLock === true,
-      aiConsentedRecipients: normalizeConsentedRecipients(
-        preferences.aiConsentedRecipients,
-      ),
-      corrupt: false,
-    };
-  } catch {
+  if (stored === null) {
     return {
       analytics: true,
       errorReports: true,
       appLock: false,
       aiConsentedRecipients: [] as string[],
-      corrupt: true,
     };
   }
+  let value: unknown = null;
+  try {
+    value = JSON.parse(stored);
+  } catch {}
+  const preferences =
+    value && typeof value === "object" && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : {};
+  // Every build has saved both sharing flags as booleans, so anything else
+  // may hide an earlier opt-out: usage data stays off until the user chooses
+  // again. Records saved before AI consent existed have no
+  // aiConsentedRecipients, which means no consent.
+  const sharingSaved =
+    typeof preferences.analytics === "boolean" &&
+    typeof preferences.errorReports === "boolean";
+  return {
+    analytics: sharingSaved && preferences.analytics === true,
+    errorReports: sharingSaved && preferences.errorReports === true,
+    appLock: preferences.appLock === true,
+    aiConsentedRecipients: normalizeConsentedRecipients(
+      preferences.aiConsentedRecipients,
+    ),
+  };
 }
 
 export function loadPrivacyPreferences(): Promise<void> {
   loading ??= (async () => {
     const stored = await AsyncStorage.getItem(STORAGE_KEY);
-    const { corrupt, ...preferences } = preferencesFromStoredValue(stored);
-    if (corrupt) {
-      try {
-        await AsyncStorage.removeItem(STORAGE_KEY);
-      } catch {
-        // Notes must still open if cleanup fails.
-      }
-    }
-    publish({ ready: true, ...preferences });
+    publish({ ready: true, ...preferencesFromStoredValue(stored) });
   })().catch((error) => {
     // A failed read must not look like a first install: keep sharing off
     // until a later call reads the saved choices.

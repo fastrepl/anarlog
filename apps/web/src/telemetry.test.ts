@@ -131,3 +131,95 @@ test("browser tracing stays off without analytics consent and aborts when revoke
   assert.equal(fakeWindow.__anarlogWebOtelSdk, undefined);
   assert.equal(shutdowns, 1);
 });
+
+test("browser tracing leaves errors to Sentry and keeps URLs to their origin and route", async (t) => {
+  const fakeWindow = {
+    location: {
+      origin: "https://anarlog.so",
+      pathname: "/pricing",
+      search: "",
+    },
+    __anarlogWebOtelSdk: undefined as unknown,
+  };
+  const fakeDocument = {
+    cookie: consentCookie(["necessary", "analytics"]),
+    baseURI: "https://anarlog.so/nested/page",
+  };
+  for (const [key, value] of [
+    ["window", fakeWindow],
+    ["document", fakeDocument],
+  ] as const) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { configurable: true, value });
+    t.after(() => {
+      if (previous) Object.defineProperty(globalThis, key, previous);
+      else Reflect.deleteProperty(globalThis, key);
+    });
+  }
+  t.after(() => stopBrowserTelemetry());
+
+  let options: Record<string, any> = {};
+  class FakeSdk {
+    constructor(value?: Record<string, any>) {
+      options = value ?? {};
+    }
+    start() {}
+    async shutdown() {}
+  }
+  await bootstrapBrowserTelemetry({
+    deploymentEnvironment: "production",
+    endpoint: "https://otel.example.com",
+    loadModules: async () => ({
+      HoneycombWebSDK: FakeSdk,
+      getWebAutoInstrumentations: () => [],
+    }),
+  });
+
+  assert.equal(options.globalErrorsInstrumentationConfig?.enabled, false);
+  assert.equal(options.entryPageAttributes?.referrer, false);
+
+  const invite = "/invite/0123456789abcdef01234567";
+  const span = {
+    attributes: {
+      "page.url": `https://anarlog.so${invite}?utm_source=x#top`,
+      "page.route": invite,
+      "page.search": "?utm_source=x",
+      "page.hash": "#top",
+      "http.url":
+        "https://api.anarlog.so/v1/notes/550e8400-e29b-41d4-a716-446655440000?token=secret",
+      "entry_page.referrer": "https://www.google.com/search?q=anarlog",
+      "http.status_code": 200,
+      "http.status_text": "aborted /Users/alice/notes?token=secret",
+      "lcp.url": "/images/hero.webp?w=640",
+      "lcp.element": "#alice@example.com",
+      "cls.element": "#alice@example.com",
+      "http.target": `https://anarlog.so${invite}?token=secret`,
+      target_xpath: '//*[@id="alice@example.com"]',
+      "resource.url": "data:text/plain,secret",
+    } as Record<string, unknown>,
+    events: [
+      {
+        attributes: {
+          "http.url": "https://static.anarlog.so/a.png?w=640",
+          "resource.url": "images/hero.png?token=secret",
+          "blob.source":
+            "blob:https://anarlog.so/550e8400-e29b-41d4-a716-446655440000",
+        },
+      },
+    ],
+  };
+  for (const processor of options.spanProcessors) processor.onEnding?.(span);
+
+  assert.deepEqual(span.attributes, {
+    "page.url": "https://anarlog.so/invite/:id",
+    "page.route": "/invite/:id",
+    "http.url": "https://api.anarlog.so/v1/notes/:id",
+    "http.status_code": 200,
+    "lcp.url": "https://anarlog.so/images/hero.webp",
+    "http.target": "/invite/:id",
+  });
+  assert.deepEqual(span.events[0].attributes, {
+    "http.url": "https://static.anarlog.so/a.png",
+    "resource.url": "https://anarlog.so/nested/images/hero.png",
+  });
+});

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { DatabaseSync } from "node:sqlite";
@@ -27,6 +28,8 @@ const providerValidationUrl = new URL(
   "../../../../packages/provider-validation/src/index.ts",
   import.meta.url,
 ).href;
+// Error reporting loads the analytics module, which reads Metro's __DEV__ global on import.
+globalThis.__DEV__ = false;
 const fixture = (globalThis.mobileSettingsFixture = {
   db: null,
   keys: new Map(),
@@ -1170,13 +1173,12 @@ test("invalid autosaved edits preserve the last working provider configuration",
 test("corrupt privacy JSON does not enable app lock", async () => {
   const { preferencesFromStoredValue } = await import("./privacy-store.ts");
   assert.deepEqual(preferencesFromStoredValue("{not-json"), {
-    analytics: true,
-    errorReports: true,
+    analytics: false,
+    errorReports: false,
     appLock: false,
     aiConsentedRecipients: [],
-    corrupt: true,
   });
-  assert.equal(preferencesFromStoredValue(null).corrupt, false);
+  assert.equal(preferencesFromStoredValue(null).analytics, true);
   assert.equal(preferencesFromStoredValue('{"appLock":true}').appLock, true);
 });
 
@@ -1667,6 +1669,7 @@ test("analytics opt-out aborts in-flight requests and prevents subsequent events
 });
 
 test("signed-in analytics join the account and sign-out starts a fresh anonymous id", async () => {
+  const userId = randomUUID();
   globalThis.__DEV__ = false;
   const { captureAnalytics, identifyAnalytics, resetAnalytics } =
     await import("../lib/analytics.ts");
@@ -1690,17 +1693,17 @@ test("signed-in analytics join the account and sign-out starts a fresh anonymous
     captureAnalytics("before_sign_in");
     const anonymousId = (await sentEvent("before_sign_in")).distinct_id;
 
-    identifyAnalytics("user-1");
+    identifyAnalytics(userId);
     captureAnalytics("while_signed_in");
     const identify = await sentEvent("$identify");
-    assert.equal(identify.distinct_id, "user-1");
+    assert.equal(identify.distinct_id, userId);
     assert.equal(identify.$anon_distinct_id, anonymousId);
-    assert.equal((await sentEvent("while_signed_in")).distinct_id, "user-1");
+    assert.equal((await sentEvent("while_signed_in")).distinct_id, userId);
 
     resetAnalytics();
     captureAnalytics("after_sign_out");
     const signedOutId = (await sentEvent("after_sign_out")).distinct_id;
-    assert.notEqual(signedOutId, "user-1");
+    assert.notEqual(signedOutId, userId);
     assert.notEqual(signedOutId, anonymousId);
   } finally {
     globalThis.fetch = originalFetch;
@@ -1752,28 +1755,30 @@ async function signInOnLaunch(launch, sentEvent, userId) {
 
 test("switching accounts without signing out does not reuse the previous account's anonymous id or session", () =>
   withRecordedAnalytics(async (sentEvent) => {
+    const [accountA, accountB] = [randomUUID(), randomUUID()];
     const { captureAnalytics, identifyAnalytics } =
       await launchAnalytics("switch");
     identifyAnalytics(null);
     captureAnalytics("before_sign_in");
-    identifyAnalytics("account-a");
-    identifyAnalytics("account-b");
+    identifyAnalytics(accountA);
+    identifyAnalytics(accountB);
     captureAnalytics("after_switch");
     const beforeSignIn = await sentEvent("before_sign_in");
-    const first = await sentEvent("$identify", "account-a");
-    const second = await sentEvent("$identify", "account-b");
+    const first = await sentEvent("$identify", accountA);
+    const second = await sentEvent("$identify", accountB);
     const afterSwitch = await sentEvent("after_switch");
 
     assert.equal(first.$anon_distinct_id, beforeSignIn.distinct_id);
     assert.notEqual(second.$anon_distinct_id, first.$anon_distinct_id);
     assert.notEqual(second.$session_id, first.$session_id);
-    assert.equal(afterSwitch.distinct_id, "account-b");
+    assert.equal(afterSwitch.distinct_id, accountB);
     assert.equal(afterSwitch.$session_id, second.$session_id);
   }));
 
 test("a warm relaunch with the account still signed in keeps every event on the account without relinking", () =>
   withRecordedAnalytics(async (sentEvent, sent) => {
-    await signInOnLaunch("warm-first", sentEvent, "warm-account");
+    const account = randomUUID();
+    await signInOnLaunch("warm-first", sentEvent, account);
     const analyticsStorage = () =>
       [...fixture.storage].filter(([key]) =>
         key.startsWith("anarlog:analytics:"),
@@ -1783,7 +1788,7 @@ test("a warm relaunch with the account still signed in keeps every event on the 
     const { captureAnalytics, identifyAnalytics } =
       await launchAnalytics("warm-second");
     captureAnalytics("warm_before_restore");
-    identifyAnalytics("warm-account");
+    identifyAnalytics(account);
     captureAnalytics("warm_after_restore");
     const beforeRestore = await sentEvent("warm_before_restore");
     const afterRestore = await sentEvent("warm_after_restore");
@@ -1791,14 +1796,14 @@ test("a warm relaunch with the account still signed in keeps every event on the 
       await new Promise(setImmediate);
     }
 
-    assert.equal(beforeRestore.distinct_id, "warm-account");
-    assert.equal(afterRestore.distinct_id, "warm-account");
+    assert.equal(beforeRestore.distinct_id, account);
+    assert.equal(afterRestore.distinct_id, account);
     assert.equal(afterRestore.$session_id, beforeRestore.$session_id);
     assert.equal(
       sent.filter(
         (event) =>
           event.event === "$identify" &&
-          event.properties.distinct_id === "warm-account",
+          event.properties.distinct_id === account,
       ).length,
       1,
     );
@@ -1807,10 +1812,11 @@ test("a warm relaunch with the account still signed in keeps every event on the 
 
 test("a signed-out launch never sends events under the anonymous id linked to the previous account", () =>
   withRecordedAnalytics(async (sentEvent) => {
+    const account = randomUUID();
     const previous = await signInOnLaunch(
       "signed-out-first",
       sentEvent,
-      "signed-out-account",
+      account,
     );
 
     const second = await launchAnalytics("signed-out-second");
@@ -1824,35 +1830,33 @@ test("a signed-out launch never sends events under the anonymous id linked to th
     third.captureAnalytics("signed_out_next_launch");
     const nextLaunch = await sentEvent("signed_out_next_launch");
 
-    assert.equal(beforeRestore.distinct_id, "signed-out-account");
+    assert.equal(beforeRestore.distinct_id, account);
     assert.notEqual(signedOut.distinct_id, previous.$anon_distinct_id);
-    assert.notEqual(signedOut.distinct_id, "signed-out-account");
+    assert.notEqual(signedOut.distinct_id, account);
     assert.notEqual(signedOut.$session_id, beforeRestore.$session_id);
     assert.equal(nextLaunch.distinct_id, signedOut.distinct_id);
   }));
 
 test("signing into another account after a restart keeps its first events on its own identity and session", () =>
   withRecordedAnalytics(async (sentEvent) => {
-    const previous = await signInOnLaunch(
-      "handoff-first",
-      sentEvent,
-      "handoff-account-a",
-    );
+    const [accountA, accountB] = [randomUUID(), randomUUID()];
+    const previous = await signInOnLaunch("handoff-first", sentEvent, accountA);
 
     const { captureAnalytics, identifyAnalytics } =
       await launchAnalytics("handoff-second");
-    identifyAnalytics("handoff-account-b");
+    identifyAnalytics(accountB);
     captureAnalytics("user_signed_in");
-    const identify = await sentEvent("$identify", "handoff-account-b");
+    const identify = await sentEvent("$identify", accountB);
     const signedIn = await sentEvent("user_signed_in");
 
     assert.notEqual(identify.$anon_distinct_id, previous.$anon_distinct_id);
-    assert.equal(signedIn.distinct_id, "handoff-account-b");
+    assert.equal(signedIn.distinct_id, accountB);
     assert.equal(signedIn.$session_id, identify.$session_id);
   }));
 
 test("an anonymous id is linked to an account only after that link is saved", () =>
   withRecordedAnalytics(async (sentEvent) => {
+    const [accountA, accountB] = [randomUUID(), randomUUID()];
     const first = await launchAnalytics("unsaved-first");
     first.identifyAnalytics(null);
     first.captureAnalytics("unsaved_first_opened");
@@ -1862,15 +1866,15 @@ test("an anonymous id is linked to an account only after that link is saved", ()
     };
     let unsaved;
     try {
-      first.identifyAnalytics("unsaved-account-a");
-      unsaved = await sentEvent("$identify", "unsaved-account-a");
+      first.identifyAnalytics(accountA);
+      unsaved = await sentEvent("$identify", accountA);
     } finally {
       delete fixture.storage.set;
     }
 
     const second = await launchAnalytics("unsaved-second");
-    second.identifyAnalytics("unsaved-account-b");
-    const saved = await sentEvent("$identify", "unsaved-account-b");
+    second.identifyAnalytics(accountB);
+    const saved = await sentEvent("$identify", accountB);
 
     assert.equal(unsaved.$anon_distinct_id, undefined);
     assert.equal(saved.$anon_distinct_id, anonymousId);
@@ -1878,6 +1882,7 @@ test("an anonymous id is linked to an account only after that link is saved", ()
 
 test("an upgraded install keeps its legacy anonymous id and links it at the first sign-in", () =>
   withRecordedAnalytics(async (sentEvent) => {
+    const account = randomUUID();
     for (const key of [...fixture.storage.keys()]) {
       if (key.startsWith("anarlog:analytics:")) fixture.storage.delete(key);
     }
@@ -1888,8 +1893,8 @@ test("an upgraded install keeps its legacy anonymous id and links it at the firs
     upgraded.identifyAnalytics(null);
     upgraded.captureAnalytics("legacy_opened");
     const opened = await sentEvent("legacy_opened");
-    upgraded.identifyAnalytics("legacy-account");
-    const identify = await sentEvent("$identify", "legacy-account");
+    upgraded.identifyAnalytics(account);
+    const identify = await sentEvent("$identify", account);
 
     assert.equal(opened.distinct_id, legacyId);
     assert.equal(identify.$anon_distinct_id, legacyId);

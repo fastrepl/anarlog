@@ -1652,3 +1652,125 @@ fn only_error_events_carry_the_signed_in_account_id() {
         assert!(!serialized.contains(not_an_account));
     }
 }
+
+fn observe_one_request(
+    router: Router,
+    request: Request<Body>,
+) -> (axum::body::Bytes, Vec<sentry::Envelope>) {
+    let env: &'static Env = Box::leak(Box::new(deserialize_api_env([])));
+    let mut body = None;
+    let envelopes = sentry::test::with_captured_envelopes_options(
+        || {
+            body = Some(
+                tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap()
+                    .block_on(async {
+                        let response = observe_requests(router, env)
+                            .oneshot(request)
+                            .await
+                            .unwrap();
+                        to_bytes(response.into_body(), usize::MAX).await.unwrap()
+                    }),
+            );
+        },
+        sentry::ClientOptions {
+            traces_sample_rate: 1.0,
+            ..Default::default()
+        },
+    );
+    (body.unwrap(), envelopes)
+}
+
+fn transactions(envelopes: &[sentry::Envelope]) -> Vec<&sentry::protocol::Transaction<'static>> {
+    envelopes
+        .iter()
+        .flat_map(|envelope| envelope.items())
+        .filter_map(|item| match item {
+            sentry::protocol::EnvelopeItem::Transaction(transaction) => Some(transaction),
+            _ => None,
+        })
+        .collect()
+}
+
+fn serialized(envelopes: &[sentry::Envelope]) -> String {
+    let mut serialized = Vec::new();
+    for envelope in envelopes {
+        envelope.to_writer(&mut serialized).unwrap();
+    }
+    String::from_utf8(serialized).unwrap()
+}
+
+#[test]
+fn transactions_carry_no_client_request_headers() {
+    let (body, envelopes) = observe_one_request(
+        Router::new().route(
+            "/usage",
+            get(|headers: axum::http::HeaderMap| async move {
+                headers
+                    .get(anlg_analytics::USAGE_DATA_HEADER)
+                    .and_then(|value| value.to_str().ok())
+                    .unwrap_or_default()
+                    .to_string()
+            }),
+        ),
+        Request::get("/usage")
+            .header(anlg_analytics::USAGE_DATA_HEADER, "off")
+            .header("x-device-fingerprint", "synthetic-device-fingerprint")
+            .header(header::USER_AGENT, "synthetic-agent")
+            .body(Body::empty())
+            .unwrap(),
+    );
+
+    assert_eq!(&body[..], b"off");
+    assert_eq!(transactions(&envelopes).len(), 1);
+    let serialized = serialized(&envelopes);
+    assert!(!serialized.contains(anlg_analytics::USAGE_DATA_HEADER));
+    assert!(!serialized.contains("synthetic-device-fingerprint"));
+    assert!(!serialized.contains("synthetic-agent"));
+}
+
+#[test]
+fn transactions_carry_no_request_query() {
+    let (body, envelopes) = observe_one_request(
+        Router::new().route(
+            "/listen",
+            get(|uri: Uri| async move { uri.query().unwrap_or_default().to_string() }),
+        ),
+        Request::get("/listen?keyword=Alice&language=en")
+            .header(header::HOST, "api.anarlog.test")
+            .body(Body::empty())
+            .unwrap(),
+    );
+
+    assert_eq!(&body[..], b"keyword=Alice&language=en");
+    let captured = transactions(&envelopes);
+    assert_eq!(captured.len(), 1);
+    assert_eq!(captured[0].name.as_deref(), Some("GET /listen"));
+    let request = captured[0].request.as_ref().unwrap();
+    assert_eq!(
+        request.url.as_ref().map(|url| url.as_str()),
+        Some("http://api.anarlog.test/listen")
+    );
+    let payload = serialized(&envelopes);
+    assert!(!payload.contains("Alice"));
+    assert!(!payload.contains("keyword"));
+
+    let (body, envelopes) = observe_one_request(
+        Router::new().route("/listen", get(|uri: Uri| async move { uri.to_string() })),
+        Request::get("https://api.anarlog.test/listen?keyword=Alice")
+            .body(Body::empty())
+            .unwrap(),
+    );
+    assert_eq!(&body[..], b"https://api.anarlog.test/listen?keyword=Alice");
+    assert_eq!(
+        transactions(&envelopes)[0]
+            .request
+            .as_ref()
+            .and_then(|request| request.url.as_ref())
+            .map(|url| url.as_str()),
+        Some("https://api.anarlog.test/listen")
+    );
+    assert!(!serialized(&envelopes).contains("Alice"));
+}

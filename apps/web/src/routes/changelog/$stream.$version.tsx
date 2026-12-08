@@ -3,7 +3,6 @@ import { createFileRoute, Link, notFound } from "@tanstack/react-router";
 import { ChangelogContent } from "@anlg/changelog";
 import { ArrowLeft } from "@anlg/ui/components/icons";
 
-import { ChangelogAvailability } from "@/components/changelog-availability";
 import { SiteFooter } from "@/components/site-footer";
 import { formatChangelogDate, getChangelogEntry } from "@/lib/changelog";
 import { changelogStreamLabel, isChangelogStream } from "@/lib/changelog-path";
@@ -95,7 +94,6 @@ function Component() {
           <h1 className="text-fg mt-5 text-3xl leading-[1.08] font-semibold tracking-[-0.025em] text-balance md:text-5xl">
             Anarlog {changelogStreamLabel(entry.stream)} v{entry.version}
           </h1>
-          <ChangelogAvailability entry={entry} />
           {entry.summary && (
             <p className="text-brand-dark mt-6 max-w-[720px] text-xl leading-8 md:text-2xl md:leading-9">
               {entry.summary}

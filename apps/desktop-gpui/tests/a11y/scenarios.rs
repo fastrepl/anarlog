@@ -357,7 +357,7 @@ fn every_page_names_its_controls() {
 
 #[test]
 fn onboarding_steps_have_headings_and_named_actions() {
-    use desktop_gpui::product::onboarding::{Access, OnboardingPreview, State, Step};
+    use desktop_gpui::product::onboarding::{Access, OnDevice, OnboardingPreview, State, Step};
 
     let app = Harness::start();
     let preview = |step, state: State| {
@@ -477,6 +477,27 @@ fn onboarding_steps_have_headings_and_named_actions() {
         "{}",
         tree.outline()
     );
+    // Where Apple Speech and Apple Intelligence run, the account step offers them instead of an
+    // account, and once chosen the step says so rather than "Skipped".
+    preview(
+        Step::Login,
+        State {
+            on_device: Some(OnDevice::Offered),
+            ..State::default()
+        },
+    );
+    app.settle();
+    app.tree().find(Role::Button, "Use on-device AI");
+    preview(
+        Step::Calendar,
+        State {
+            on_device: Some(OnDevice::Chosen),
+            skipped_login: true,
+            ..State::default()
+        },
+    );
+    app.settle();
+    app.tree().find(Role::Heading, "Using on-device AI");
 }
 
 #[test]

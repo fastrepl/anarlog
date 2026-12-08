@@ -62,7 +62,14 @@ type EventIdentity = {
 
 let identity: Promise<AnalyticsIdentity> | null = null;
 let accountUserId: string | null | undefined;
+let accountChanges = 0;
 let lifecycleStarted = false;
+
+// Only UUIDs become distinct ids, so a corrupted value such as an email
+// never reaches PostHog or Sentry.
+function validId(value: unknown) {
+  return typeof value === "string" && UUID_PATTERN.test(value) ? value : null;
+}
 
 function newSession(): AnalyticsSession {
   return { id: randomUUID(), lastEventAt: Date.now() };
@@ -88,27 +95,26 @@ async function loadIdentity(): Promise<AnalyticsIdentity> {
   if (stored) {
     try {
       const record = JSON.parse(stored);
-      if (typeof record?.anonymousId === "string") {
+      const anonymousId = validId(record?.anonymousId);
+      if (anonymousId) {
         return {
           ...unreadable,
-          anonymousId: record.anonymousId,
+          anonymousId,
           linkedUserId:
             typeof record.linkedUserId === "string"
               ? record.linkedUserId
               : null,
-          accountUserId:
-            typeof record.accountUserId === "string"
-              ? record.accountUserId
-              : null,
+          accountUserId: validId(record.accountUserId),
         };
       }
     } catch {}
     return unreadable;
   }
-  if (legacyAnonymousId) {
+  const legacyId = validId(legacyAnonymousId);
+  if (legacyId) {
     return {
       ...unreadable,
-      anonymousId: legacyAnonymousId,
+      anonymousId: legacyId,
       linkedUserId: null,
     };
   }
@@ -166,13 +172,43 @@ function eventIdentity(current: AnalyticsIdentity): EventIdentity {
   };
 }
 
-async function captureIdentity() {
-  const current = await updateIdentity((current) =>
+function currentIdentity() {
+  return updateIdentity((current) =>
     current.accountUserId === null && current.linkedUserId !== null
       ? startAnonymousIdentity(null)
       : current,
   );
-  return eventIdentity(current);
+}
+
+async function captureIdentity() {
+  return eventIdentity(await currentIdentity());
+}
+
+// Changes whenever the account changes. Undefined while no identity may be
+// attached: analytics off, PostHog not configured, or auth restore not yet
+// reported, since the saved account may be stale.
+export function analyticsIdentityGeneration() {
+  return enabled &&
+    accountUserId !== undefined &&
+    getPrivacyPreferences().analytics
+    ? accountChanges
+    : undefined;
+}
+
+// The distinct id events would use now, without sending an event or touching
+// the session, while the identity is still the one `generation` was taken
+// under.
+export async function analyticsDistinctId(generation: unknown) {
+  if (
+    generation === undefined ||
+    generation !== analyticsIdentityGeneration()
+  ) {
+    return undefined;
+  }
+  const current = await currentIdentity();
+  return generation === analyticsIdentityGeneration()
+    ? (current.accountUserId ?? current.anonymousId)
+    : undefined;
 }
 
 function sanitizeAnalyticsProperties(properties: Record<string, unknown>) {
@@ -292,9 +328,11 @@ export function screenAnalytics(pathname: string) {
   });
 }
 
-export function identifyAnalytics(userId: string | null) {
+export function identifyAnalytics(id: string | null) {
+  const userId = validId(id);
   if (userId === accountUserId) return;
   accountUserId = userId;
+  accountChanges++;
   if (!userId) {
     void updateIdentity((current) =>
       current.accountUserId === null ? current : startAnonymousIdentity(null),
@@ -330,6 +368,7 @@ export function identifyAnalytics(userId: string | null) {
 
 export function resetAnalytics() {
   accountUserId = null;
+  accountChanges++;
   void updateIdentity(() => startAnonymousIdentity(null));
 }
 

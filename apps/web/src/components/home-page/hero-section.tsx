@@ -17,7 +17,6 @@ import {
   getOrderedDownloadSections,
 } from "@/lib/download";
 import {
-  simpleIconsAndroid,
   simpleIconsApple,
   simpleIconsLinux,
   simpleIconsWindows,
@@ -429,23 +428,6 @@ function DownloadButton() {
                 return null;
               }
 
-              if (!section.available) {
-                return (
-                  <div
-                    key={download.url}
-                    role="menuitem"
-                    aria-disabled="true"
-                    className="text-color-muted flex cursor-not-allowed items-center gap-3 rounded-full px-3.5 py-2.5 opacity-60"
-                  >
-                    {getPlatformIcon(section.platform, 20)}
-                    <span>{section.name}</span>
-                    <span className="border-color-subtle ml-auto rounded-full border px-2 py-0.5 text-[11px] leading-none font-medium tracking-wide uppercase">
-                      {section.status}
-                    </span>
-                  </div>
-                );
-              }
-
               return (
                 <a
                   key={download.url}
@@ -494,9 +476,7 @@ function getPlatformIcon(platform: DownloadPlatform, size: number) {
       ? simpleIconsWindows
       : platform === "linux"
         ? simpleIconsLinux
-        : platform === "android"
-          ? simpleIconsAndroid
-          : simpleIconsApple;
+        : simpleIconsApple;
   return (
     <Icon
       icon={icon}
@@ -512,8 +492,6 @@ function getDownloadOptionLabel(
   platform: DownloadPlatform,
   downloadName: string,
 ) {
-  if (platform === "ios") return "iOS";
-  if (platform === "android") return "Android";
   if (platform === "macos" && downloadName === "Intel") return "Apple Intel";
   const label = downloadName.replace(/ x64$/, "");
   if (platform === "linux") return `Linux ${label}`;

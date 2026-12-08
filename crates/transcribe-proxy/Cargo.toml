@@ -46,6 +46,7 @@ owhisper-interface = { workspace = true, features = ["openapi"] }
 
 hound = { workspace = true }
 rodio = { workspace = true }
+sentry = { workspace = true, features = ["test", "tracing"] }
 tokio-stream = { workspace = true }
 tracing-subscriber = { workspace = true }
 
