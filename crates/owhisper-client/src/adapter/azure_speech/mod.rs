@@ -116,11 +116,16 @@ fn transcription_definition(params: &ListenParams) -> serde_json::Value {
 }
 
 /// MAI-Transcribe runs through fast transcription's `enhancedMode`. It takes at most one ISO 639-1
-/// locale and detects the language, including code switching, when none is set:
+/// locale and detects the language, including code switching, when none is set. Its timestamps
+/// default to none, which leaves `phrases[].words` empty, so it asks for word timestamps:
 /// https://learn.microsoft.com/en-us/azure/ai-services/speech-service/mai-transcribe
 fn mai_transcribe_definition(model: &str, params: &ListenParams) -> serde_json::Value {
     let mut definition = serde_json::json!({
-        "enhancedMode": { "enabled": true, "model": model },
+        "enhancedMode": {
+            "enabled": true,
+            "model": model,
+            "modelOptions": { "timestamps": "word" },
+        },
         "diarization": { "enabled": true },
     });
     if let [language] = params.languages.as_slice() {
@@ -337,7 +342,7 @@ mod tests {
     }
 
     #[test]
-    fn mai_transcribe_uses_enhanced_mode_with_at_most_one_locale() {
+    fn mai_transcribe_uses_enhanced_mode_with_word_timestamps_and_at_most_one_locale() {
         let definition = |languages: Vec<anlg_language::Language>| {
             transcription_definition(&ListenParams {
                 model: Some("MAI-Transcribe-2.5".to_string()),
@@ -350,7 +355,11 @@ mod tests {
         assert_eq!(
             definition(vec![anlg_language::ISO639::Ko.into()]),
             serde_json::json!({
-                "enhancedMode": { "enabled": true, "model": "MAI-Transcribe-2.5" },
+                "enhancedMode": {
+                    "enabled": true,
+                    "model": "MAI-Transcribe-2.5",
+                    "modelOptions": { "timestamps": "word" }
+                },
                 "diarization": { "enabled": true },
                 "locales": ["ko"]
             })
@@ -361,7 +370,11 @@ mod tests {
                 anlg_language::ISO639::Ko.into()
             ]),
             serde_json::json!({
-                "enhancedMode": { "enabled": true, "model": "MAI-Transcribe-2.5" },
+                "enhancedMode": {
+                    "enabled": true,
+                    "model": "MAI-Transcribe-2.5",
+                    "modelOptions": { "timestamps": "word" }
+                },
                 "diarization": { "enabled": true }
             })
         );
