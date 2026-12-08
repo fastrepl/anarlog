@@ -158,30 +158,39 @@ fn path_parts(path: &str) -> Vec<&str> {
         .collect()
 }
 
-/// A frame's source file below a root whose layout is known: this workspace
-/// (`apps/api/src/main.rs`), Cargo's registry (`registry/src/<index>/tokio-1.47.1/src/lib.rs`
-/// keeps `tokio-1.47.1/src/lib.rs`) or its git checkouts (`<repo>-<hash>/<rev>/...`). Any other
-/// path keeps only its file name, never a directory the build machine chose.
+/// Cargo's home on the build machine, where it unpacks dependency sources.
+fn cargo_home() -> Vec<&'static str> {
+    match (option_env!("CARGO_HOME"), option_env!("HOME")) {
+        (Some(cargo_home), _) => path_parts(cargo_home),
+        (None, Some(home)) => path_parts(home).into_iter().chain([".cargo"]).collect(),
+        (None, None) => Vec::new(),
+    }
+}
+
+fn strip_root<'a>(parts: &'a [&'a str], root: &[&'a str]) -> Option<&'a [&'a str]> {
+    if root.is_empty() {
+        return None;
+    }
+    parts.strip_prefix(root)
+}
+
+/// A frame's source file below a build-time root whose layout is known: this workspace
+/// (`apps/api/src/main.rs`), Cargo's registry (`<cargo home>/registry/src/<index>/tokio-1.47.1/...`
+/// keeps `tokio-1.47.1/...`) or its git checkouts (`<repo>-<hash>/<rev>/...`). Any other path
+/// keeps only its file name, never a directory the build machine chose.
 fn source_file(path: &str) -> Option<String> {
     let parts = path_parts(path);
     // This crate is built from `<workspace>/crates/user-error`.
     let workspace = path_parts(env!("CARGO_MANIFEST_DIR"));
     let workspace = &workspace[..workspace.len().saturating_sub(2)];
-    let root_end = if !workspace.is_empty() && parts.starts_with(workspace) {
-        Some(workspace.len())
-    } else if let Some(registry) = parts
-        .windows(2)
-        .rposition(|pair| pair == ["registry", "src"])
-    {
-        Some(registry + 3)
-    } else {
-        parts
-            .windows(2)
-            .rposition(|pair| pair == ["git", "checkouts"])
-            .map(|git| git + 2)
+    let relative = match strip_root(&parts, &cargo_home()) {
+        Some(["registry", "src", _index, dependency @ ..]) => Some(dependency),
+        Some(["git", "checkouts", dependency @ ..]) => Some(dependency),
+        Some(_) => None,
+        None => strip_root(&parts, workspace),
     };
-    let relative = match root_end.and_then(|end| parts.get(end..)) {
-        Some(below) if !below.is_empty() && !below.contains(&"..") => below.join("/"),
+    let relative = match relative {
+        Some(relative) if !relative.is_empty() && !relative.contains(&"..") => relative.join("/"),
         _ => parts.last()?.to_string(),
     };
     is_safe_identifier(&relative).then_some(relative)
@@ -455,6 +464,7 @@ mod tests {
             .nth(2)
             .unwrap()
             .join("apps/api/src/routes/sync/push.rs");
+        let cargo_file = |path: &str| format!("/{}/{path}", cargo_home().join("/"));
         let frame = |function: &str, filename: &str, abs_path: &str| Frame {
             function: Some(function.to_string()),
             filename: Some(filename.to_string()),
@@ -480,13 +490,15 @@ mod tests {
                         frame(
                             "<tokio::runtime::task::Task<T> as core::future::future::Future>::poll",
                             "mod.rs",
-                            "/usr/local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/tokio-1.47.1/src/runtime/task/mod.rs",
+                            &cargo_file("registry/src/index.crates.io-1949cf8c6b5b557f/tokio-1.47.1/src/runtime/task/mod.rs"),
                         ),
                         frame(
                             "gpui::app::App::update",
                             "app.rs",
-                            "/home/runner/.cargo/git/checkouts/zed-a1b2c3d4e5f60718/f00dfee/crates/gpui/src/app.rs",
+                            &cargo_file("git/checkouts/zed-a1b2c3d4e5f60718/f00dfee/crates/gpui/src/app.rs"),
                         ),
+                        frame("ffi_call", "ffi.c", "/srv/git/checkouts/alice/side-project/ffi.c"),
+                        frame("ffi_call", "ffi.c", "/srv/registry/src/owners/alice/private/ffi.c"),
                         frame(
                             "build_script_build::main",
                             "build.rs",
@@ -538,6 +550,8 @@ mod tests {
                     None,
                     None
                 ),
+                (Some("ffi_call"), Some("ffi.c"), None, None),
+                (Some("ffi_call"), Some("ffi.c"), None, None),
                 (
                     Some("build_script_build::main"),
                     Some("build.rs"),
