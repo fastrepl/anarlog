@@ -1478,3 +1478,84 @@ fn toast_localized_action_keeps_its_own_language_over_english_fallback_title() {
     assert_eq!(action.raw().language(), Some("ko"));
     assert_eq!(action.effective_language(), Some("ko"));
 }
+
+/// Launches with the lock setting and the note list both read before the main window opened,
+/// as `main` usually manages, and returns the tree of the window's first frame.
+#[cfg(debug_assertions)]
+fn launch_with_lock_setting(lock: desktop_runtime::Result<bool>) -> (Harness, crate::tree::Tree) {
+    use desktop_gpui::{
+        application::lock::StartupLock, platform::device_auth, workspace::StartupNoteList,
+    };
+    use desktop_runtime::{CancellationToken, LibraryQuery};
+
+    /// Leaves every prompt open, so a locked app stays locked.
+    struct Unanswered(std::sync::Mutex<Vec<futures::channel::oneshot::Sender<bool>>>);
+
+    impl device_auth::DeviceAuth for Unanswered {
+        fn available(&self) -> bool {
+            true
+        }
+
+        fn authenticate(&self, _: &str) -> futures::channel::oneshot::Receiver<bool> {
+            let (sender, receiver) = futures::channel::oneshot::channel();
+            self.0.lock().unwrap().push(sender);
+            receiver
+        }
+    }
+
+    Harness::first_frame(move |runtime, cx| {
+        cx.set_global(device_auth::Installed(std::sync::Arc::new(Unanswered(
+            Default::default(),
+        ))));
+        cx.set_global(StartupLock::finished(lock));
+        let notes = runtime
+            .library(
+                LibraryQuery {
+                    limit: u32::MAX,
+                    ..LibraryQuery::default()
+                },
+                CancellationToken::new(),
+            )
+            .unwrap();
+        cx.set_global(StartupNoteList::finished(futures::executor::block_on(
+            notes.receive(),
+        )));
+    })
+}
+
+#[cfg(debug_assertions)]
+fn shows_a_note(tree: &crate::tree::Tree) -> bool {
+    tree.all().iter().any(|node| {
+        node.label().contains("Weekly product sync")
+            || node
+                .value()
+                .is_some_and(|value| value.contains("Weekly product sync"))
+    })
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn the_first_frame_lists_the_notes_when_the_lock_is_off() {
+    let (_app, tree) = launch_with_lock_setting(Ok(false));
+    assert!(shows_a_note(&tree), "{}", tree.outline());
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn the_first_frame_shows_the_lock_screen_and_no_notes_when_the_lock_is_on() {
+    let (_app, tree) = launch_with_lock_setting(Ok(true));
+    tree.find(Role::Heading, "Anarlog is Locked");
+    assert!(!shows_a_note(&tree), "{}", tree.outline());
+}
+
+/// Fails closed: a lock setting the launch could not read hides the notes until the watch
+/// reads it, here as off.
+#[cfg(debug_assertions)]
+#[test]
+fn an_unread_lock_setting_keeps_the_first_frame_blank() {
+    let (app, tree) =
+        launch_with_lock_setting(Err(desktop_runtime::ServiceError::Failed("unread".into())));
+    assert!(!shows_a_note(&tree), "{}", tree.outline());
+    app.settle();
+    assert!(shows_a_note(&app.tree()), "{}", app.tree().outline());
+}

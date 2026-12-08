@@ -133,6 +133,14 @@ impl StartupNoteList {
             });
         Self(receiver)
     }
+
+    /// A read that finished before the main window opened.
+    #[cfg(debug_assertions)]
+    pub fn finished(result: desktop_runtime::Result<LibraryPage>) -> Self {
+        let (sender, receiver) = futures::channel::oneshot::channel();
+        let _ = sender.send(result);
+        Self(receiver)
+    }
 }
 
 async fn read_when_open(runtime: &RuntimeHandle) -> desktop_runtime::Result<LibraryPage> {
