@@ -554,6 +554,7 @@ pub(super) async fn run_direct_batch_with_timeout<A: BatchSttAdapter>(
             .api_base(params.base_url.clone())
             .api_key(params.api_key.clone())
             .params(listen_params)
+            .request_headers(anlg_host::usage_data_headers)
             .build();
 
         tracing::debug!("transcribing file");

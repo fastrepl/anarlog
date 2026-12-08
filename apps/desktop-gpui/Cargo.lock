@@ -5747,6 +5747,7 @@ version = "0.1.0"
 dependencies = [
  "machine-uid",
  "sysinfo 0.38.4",
+ "url",
 ]
 
 [[package]]
@@ -7102,6 +7103,7 @@ dependencies = [
  "bytes",
  "device-monitor",
  "futures-util",
+ "host",
  "hound",
  "language",
  "mp3",
@@ -7135,6 +7137,7 @@ dependencies = [
  "audio-utils",
  "embedding",
  "futures-util",
+ "host",
  "hound",
  "language",
  "mp3",
@@ -8987,6 +8990,7 @@ dependencies = [
  "bytes",
  "futures-util",
  "hound",
+ "http 1.4.0",
  "language",
  "observability",
  "openai-transcription",

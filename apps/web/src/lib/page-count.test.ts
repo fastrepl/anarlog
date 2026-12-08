@@ -141,6 +141,8 @@ test("page counts drop GPC, rejected, bot, private-route, and query-string reque
     [pageCountRequest(pageview, { "user-agent": "Googlebot/2.1" }), 204],
     [pageCountRequest({ ...pageview, pathname: "/app/account/" }), 204],
     [pageCountRequest({ ...pageview, pathname: "/share/abc/" }), 204],
+    [pageCountRequest({ ...pageview, pathname: "//reset-password/" }), 204],
+    [pageCountRequest({ ...pageview, pathname: "/callback//auth/" }), 204],
     [pageCountRequest({ ...pageview, pathname: "/?code=secret" }), 400],
     [pageCountRequest("not json"), 400],
   ] as const) {

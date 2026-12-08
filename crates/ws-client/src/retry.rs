@@ -6,10 +6,11 @@ use backon::{ConstantBuilder, Retryable};
 use hyper_util::client::proxy::matcher::{Intercept, Matcher};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
-use tokio_tungstenite::tungstenite::http::{HeaderMap, HeaderValue, Uri};
+use tokio_tungstenite::tungstenite::http::{HeaderMap, HeaderName, HeaderValue, Uri};
 use tokio_tungstenite::{client_async_tls, connect_async, tungstenite::client::IntoClientRequest};
 
 pub type WebSocketRetryCallback = Arc<dyn Fn(WebSocketRetryEvent) + Send + Sync>;
+pub(crate) type RequestHeaders = Arc<dyn Fn(&Uri) -> Vec<(String, String)> + Send + Sync>;
 
 #[derive(Debug, Clone)]
 pub struct WebSocketConnectPolicy {
@@ -40,13 +41,22 @@ pub(crate) async fn connect_with_retry(
     policy: &WebSocketConnectPolicy,
     proxy: &Matcher,
     on_retry: Option<&WebSocketRetryCallback>,
+    request_headers: Option<&RequestHeaders>,
 ) -> Result<
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
     crate::Error,
 > {
     let max_attempts = policy.max_attempts.max(1);
     if max_attempts == 1 {
-        return try_connect(request, proxy, policy.connect_timeout, 1, max_attempts).await;
+        return try_connect(
+            request,
+            request_headers,
+            proxy,
+            policy.connect_timeout,
+            1,
+            max_attempts,
+        )
+        .await;
     }
 
     let attempts_made = Arc::new(AtomicUsize::new(0));
@@ -59,6 +69,7 @@ pub(crate) async fn connect_with_retry(
             let attempt = attempts_ref.fetch_add(1, Ordering::SeqCst) + 1;
             try_connect(
                 request,
+                request_headers,
                 proxy,
                 policy.connect_timeout,
                 attempt,
@@ -123,6 +134,7 @@ pub(crate) async fn connect_with_retry(
 
 async fn try_connect(
     req: tokio_tungstenite::tungstenite::ClientRequestBuilder,
+    request_headers: Option<&RequestHeaders>,
     proxy: &Matcher,
     timeout: std::time::Duration,
     attempt: usize,
@@ -134,6 +146,14 @@ async fn try_connect(
     let mut req = req
         .into_client_request()
         .map_err(|error| crate::Error::invalid_request(error.to_string()))?;
+    for (name, value) in request_headers.map_or_else(Vec::new, |headers| headers(req.uri())) {
+        if let (Ok(name), Ok(value)) = (
+            HeaderName::from_bytes(name.as_bytes()),
+            HeaderValue::from_str(&value),
+        ) {
+            req.headers_mut().insert(name, value);
+        }
+    }
 
     // AWS WAF and similar firewalls reject WebSocket upgrades without a User-Agent.
     if !req.headers().contains_key("user-agent") {

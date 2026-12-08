@@ -349,6 +349,9 @@ impl ProviderAdapter for HttpProvider {
                     "enhance"
                 },
             );
+            if let Some((name, value)) = anlg_host::usage_data_header() {
+                builder = builder.header(name, value);
+            }
         }
         let subscription_provider = subscription
             .is_some()

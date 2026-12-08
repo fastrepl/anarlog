@@ -1006,6 +1006,18 @@ impl ApplicationView {
             Phase::Idle => {
                 if let Some(session) = self.capture_session.take() {
                     crate::telemetry::track("recording_completed", &[]);
+                    if let Some(stopped_at_ms) = update.audio_stopped_at_ms {
+                        crate::telemetry::track(
+                            "recording_failed",
+                            &[
+                                ("failure_stage", serde_json::json!("capture")),
+                                ("error_code", serde_json::json!("capture_interrupted")),
+                                ("retryable", serde_json::json!(false)),
+                                ("attempt", serde_json::json!(1)),
+                            ],
+                        );
+                        self.audio_stopped(stopped_at_ms, cx);
+                    }
                     lock::capture_ended(&session, cx);
                     crate::meeting::automation::capture_completed(cx);
                     if !self.closing && !self.shutdown_begun() {
@@ -1960,7 +1972,7 @@ impl ApplicationView {
                         }
                     }
                     Err(error) => {
-                        let _ = this.update(cx, |this, cx| this.status(&error.to_string(), cx));
+                        let _ = this.update(cx, |this, cx| this.capture_failed(&error, cx));
                     }
                 },
             )
@@ -1990,7 +2002,7 @@ impl ApplicationView {
                 MeetingEvent::OpenSession(id) => this
                     .workspace
                     .update(cx, |workspace, cx| workspace.open_session(id.clone(), cx)),
-                MeetingEvent::Failed(error) => this.status(&error.to_string(), cx),
+                MeetingEvent::Failed(error) => this.capture_failed(error, cx),
             }
         }));
         self.meeting = Some(meeting);

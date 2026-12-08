@@ -177,6 +177,9 @@ impl Transport {
                     "x-anarlog-client-version",
                     format!("desktop@{}", crate::platform::package::VERSION),
                 );
+                if let Some((name, value)) = anlg_host::usage_data_header() {
+                    request = request.header(name, value);
+                }
             }
         }
         for (key, value) in headers {
