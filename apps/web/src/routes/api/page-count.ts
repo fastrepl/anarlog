@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 
 import { handlePageCountRequest } from "@/lib/page-count";
+import { routeTemplate } from "@/lib/route-template";
 import { captureAnonymousWebEvent } from "@/lib/server-analytics";
 
 let router: ReturnType<typeof loadRouter> | undefined;
@@ -11,9 +12,7 @@ function loadRouter() {
 
 function matchRoute(pathname: string) {
   router ??= loadRouter();
-  return router.then(
-    (router) => router.getMatchedRoutes(pathname)[2]?.fullPath,
-  );
+  return router.then((router) => routeTemplate(router, pathname));
 }
 
 export const Route = createFileRoute("/api/page-count")({

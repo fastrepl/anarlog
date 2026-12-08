@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { handlePageCountRequest } from "./page-count.ts";
+import { routeTemplate } from "./route-template.ts";
 import { sendServerAnalytics } from "./server-analytics-capture.ts";
 
 const BROWSER_USER_AGENT =
@@ -28,8 +29,7 @@ const router = createRouter({
   ]),
   trailingSlash: "always",
 });
-const matchRoute = async (pathname: string) =>
-  router.getMatchedRoutes(pathname)[2]?.fullPath;
+const matchRoute = async (pathname: string) => routeTemplate(router, pathname);
 
 function pageCountRequest(body: unknown, headers: Record<string, string> = {}) {
   return new Request("https://anarlog.so/api/page-count", {
@@ -179,6 +179,7 @@ test("page counts record only the template of a known route, never a value from 
     "/invite/$code",
     "/invite/0123456789abcdef01234567/",
     "/blog/example-person-27/",
+    "/blog/example-person-27/missing/",
     "/alice-example/",
     undefined,
   ]) {
@@ -195,6 +196,7 @@ test("page counts record only the template of a known route, never a value from 
       ["/invite/:code", true],
       ["/invite/:code", true],
       ["/blog/:slug", true],
+      [undefined, true],
       [undefined, true],
       [undefined, true],
     ],
