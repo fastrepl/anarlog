@@ -203,9 +203,20 @@ const declineClassByCode = new Map(
 
 // Expects `payments.data.payment.payment_intent` expanded. Only the class
 // leaves this function: decline codes, messages and card details stay here.
-// An invoice can hold several payments, so only an unpaid attempt with an
-// error is classified; anything ambiguous or since paid is "unknown".
-export function getDeclineClass(invoice: Stripe.Invoice) {
+// The invoice is retrieved after the webhook, so it is "unknown" once paid or
+// on a different attempt than the event. An invoice can hold several
+// payments, so only an unpaid attempt with an error is classified.
+export function getDeclineClass(
+  invoice: Stripe.Invoice,
+  eventAttemptCount: number,
+) {
+  if (
+    invoice.status === "paid" ||
+    invoice.attempt_count !== eventAttemptCount
+  ) {
+    return "unknown";
+  }
+
   const payments = invoice.payments?.data ?? [];
   if (payments.length === 0) {
     return "no_payment_method";

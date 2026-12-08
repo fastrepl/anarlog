@@ -106,7 +106,11 @@ describe("getDeclineClass", () => {
     payment: { type: "payment_intent", payment_intent: paymentIntent },
   });
   const invoiceWith = (...payments: ReturnType<typeof payment>[]) =>
-    ({ payments: { data: payments } }) as unknown as Stripe.Invoice;
+    ({
+      status: "open",
+      attempt_count: 1,
+      payments: { data: payments },
+    }) as unknown as Stripe.Invoice;
   const failedPayment = (lastPaymentError: Record<string, unknown>) =>
     payment({
       status: "requires_payment_method",
@@ -207,8 +211,18 @@ describe("getDeclineClass", () => {
       "unknown",
       invoiceWith(paidPayment(true)),
     ],
+    [
+      "a paid invoice without payment entries",
+      "unknown",
+      { ...invoiceWith(), status: "paid" },
+    ],
+    [
+      "an invoice already on a later attempt",
+      "unknown",
+      { ...invoiceWith(expiredCard), attempt_count: 2 },
+    ],
   ] as const)("maps %s to %s", (_label, expected, invoice) => {
-    expect(getDeclineClass(invoice)).toBe(expected);
+    expect(getDeclineClass(invoice, 1)).toBe(expected);
   });
 });
 
@@ -253,7 +267,8 @@ it("sends subscription_payment_failed with only a decline class for account owne
         lookups.push(id);
         assert.deepEqual(params, { expand: ["payments.data.payment.payment_intent"] });
         if (id === "in_unreachable") throw new Error("Stripe unavailable");
-        return { id, payments: { data: [{ is_default: true, status: "open", ...failedPayment }] } };
+        const attempt_count = id === "in_retried" ? 3 : 2;
+        return { id, status: "open", attempt_count, payments: { data: [{ is_default: true, status: "open", ...failedPayment }] } };
       } },
     } }));
     const { captureBillingEvent } = await import("./src/analytics");
@@ -261,20 +276,22 @@ it("sends subscription_payment_failed with only a decline class for account owne
     const send = (id, type, object) => captureBillingEvent({ id: "evt_" + id, created: 1, type, data: { object: { ...invoice, id, ...object } } });
     await send("in_declined", "invoice.payment_failed");
     await send("in_unreachable", "invoice.payment_failed");
+    await send("in_retried", "invoice.payment_failed");
     await send("in_not_an_account", "invoice.payment_failed", { customer: "cus_email" });
     await send("in_paid", "invoice.paid", { amount_paid: 2000 });
-    assert.deepEqual(lookups, ["in_declined", "in_unreachable"]);
-    assert.deepEqual(captured.map((message) => message.distinctId), [owners.cus_account, owners.cus_account, owners.cus_account]);
-    assert.equal(captured[2].event, "subscription_payment_succeeded");
-    assert.equal("decline_class" in captured[2].properties, false);
+    assert.deepEqual(lookups, ["in_declined", "in_unreachable", "in_retried"]);
+    assert.deepEqual(captured.map((message) => message.distinctId), Array(4).fill(owners.cus_account));
+    assert.equal(captured[3].event, "subscription_payment_succeeded");
+    assert.equal("decline_class" in captured[3].properties, false);
     const expected = (id, declineClass) => ({
       plan: "pro", amount_paid: 0, amount_due: 2000, currency: "usd", billing_reason: "subscription_cycle",
       attempt_count: 2, stripe_invoice_id: id, decline_class: declineClass, $insert_id: "stripe-event:evt_" + id,
       source: "stripe", surface: "stripe", analytics_schema_version: 1, stripe_event_id: "evt_" + id,
     });
-    assert.deepEqual(captured.slice(0, 2).map((message) => message.properties), [
+    assert.deepEqual(captured.slice(0, 3).map((message) => message.properties), [
       expected("in_declined", "fraud_suspected"),
       expected("in_unreachable", "unknown"),
+      expected("in_retried", "unknown"),
     ]);
     const sent = JSON.stringify(captured);
     for (const cardData of ["4242", "visa", "fp_card", "pm_card", "stolen_card", "Your card was declined."]) {

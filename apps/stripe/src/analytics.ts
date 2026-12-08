@@ -54,9 +54,7 @@ export async function captureBillingEvent(event: Stripe.Event) {
     event.type === "invoice.payment_failed"
       ? {
           ...payload.properties,
-          decline_class: await getFailedInvoiceDeclineClass(
-            event.data.object.id,
-          ),
+          decline_class: await getFailedInvoiceDeclineClass(event.data.object),
         }
       : payload.properties;
 
@@ -79,16 +77,16 @@ export async function captureBillingEvent(event: Stripe.Event) {
   await posthog.flush();
 }
 
-async function getFailedInvoiceDeclineClass(invoiceId: string) {
+async function getFailedInvoiceDeclineClass(eventInvoice: Stripe.Invoice) {
   try {
     const { stripe } = await import("./integration/stripe");
     // The webhook awaits this optional lookup before acknowledging Stripe.
     const invoice = await stripe.invoices.retrieve(
-      invoiceId,
+      eventInvoice.id,
       { expand: ["payments.data.payment.payment_intent"] },
       { timeout: 1_000, maxNetworkRetries: 0 },
     );
-    return getDeclineClass(invoice);
+    return getDeclineClass(invoice, eventInvoice.attempt_count);
   } catch (error) {
     captureOperationalError(error, {
       operation: "billing_analytics_decline_lookup",
