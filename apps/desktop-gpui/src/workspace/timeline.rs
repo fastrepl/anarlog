@@ -35,11 +35,12 @@ macro_rules! event_filter {
 }
 
 /// Events Upcoming can show: not over yet and starting before the end of its last day in any
-/// timezone. An all-day event ends on a local midnight, up to a day after its UTC one. Events
-/// that already have a note, matched as Calendar matches them, are shown through that note
-/// instead. A note without the provider's ids is scoped to its linked event's calendar, else the
-/// one it saved; only a note with neither still matches by tracking id alone. The outer join
-/// always returns a row, so the watch also sees a calendar being connected or removed.
+/// timezone. An all-day event is over once its last date has ended everywhere, by noon UTC the
+/// day after. Events that already have a note, matched as Calendar matches them, are shown
+/// through that note instead. A note without the provider's ids is scoped to its linked event's
+/// calendar, else the one it saved; only a note with neither still matches by tracking id alone.
+/// The outer join always returns a row, so the watch also sees a calendar being connected or
+/// removed.
 const EVENT_QUERY: &str = concat!(
     "SELECT EXISTS(SELECT 1 FROM calendars WHERE enabled = 1 AND deleted_at IS NULL) AS connected,
         e.* FROM (SELECT 1) LEFT JOIN (
@@ -58,8 +59,10 @@ const EVENT_QUERY: &str = concat!(
     AND NOT EXISTS(SELECT 1 ",
     super::calendar::note_by_identity!(),
     ")
-    AND julianday(COALESCE(NULLIF(e.ended_at,''), e.started_at))
-        > julianday('now') - CASE WHEN e.is_all_day = 1 THEN 1 ELSE 0 END
+    AND CASE WHEN e.is_all_day = 1
+        THEN date(substr(COALESCE(NULLIF(e.ended_at,''), e.started_at),1,19),'-1 second')
+            >= date('now','-12 hours')
+        ELSE julianday(COALESCE(NULLIF(e.ended_at,''), e.started_at)) > julianday('now') END
     AND julianday(e.started_at) < julianday('now','+5 days')
     ORDER BY e.started_at, e.id LIMIT 200) e ON 1
     ORDER BY e.started_at, e.id"
@@ -1233,6 +1236,24 @@ mod tests {
              SELECT 'done-' || i, 'Done',
                 strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-3 hours'),
                 strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 hours')
+             FROM n",
+            "INSERT INTO events (id, title, started_at, ended_at) VALUES
+                ('next', 'Next',
+                    strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+1 hour'),
+                    strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+2 hours'))",
+        ]);
+        assert_eq!(titles, ["Next"]);
+    }
+
+    /// Upcoming gave every all-day event a day's grace before its 200-event limit, so all-day
+    /// events already over in every timezone could still hide the next meeting.
+    #[test]
+    fn ended_all_day_events_do_not_crowd_the_next_one_out_of_upcoming() {
+        let titles = events_after(&[
+            "INSERT INTO events (id, title, is_all_day, started_at, ended_at)
+             WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 200)
+             SELECT 'over-' || i, 'Over', 1,
+                date('now', '-12 hours', '-1 day'), date('now', '-12 hours')
              FROM n",
             "INSERT INTO events (id, title, started_at, ended_at) VALUES
                 ('next', 'Next',
