@@ -408,6 +408,12 @@ impl ApplicationView {
         })
     }
 
+    /// The capture phase the Dock's recording badge follows.
+    pub fn dock_phase(&self) -> Phase {
+        self.capture_phase()
+            .map_or(Phase::Idle, |(phase, ..)| phase)
+    }
+
     pub fn tray_model(&self) -> TrayModel {
         let (phase, session, degraded) = self.capture_phase().unwrap_or((Phase::Idle, None, false));
         let recording = matches!(phase, Phase::Loading | Phase::Listening);
@@ -959,6 +965,10 @@ impl ApplicationView {
                         None
                     }
                     Err(error) => {
+                        crate::telemetry::track(
+                            "update_failed",
+                            &crate::telemetry::failure_properties(&error, "download"),
+                        );
                         // Shipping's toast shows the download error; its tray, a dialog.
                         let message = if from_tray {
                             "Failed to download update.".into()
@@ -1122,6 +1132,10 @@ impl ApplicationView {
                         )
                     }
                     Err(error) => {
+                        crate::telemetry::track(
+                            "update_failed",
+                            &crate::telemetry::failure_properties(&error, "install"),
+                        );
                         // The verified bytes were consumed; Retry downloads the release again.
                         this.lifecycle.update =
                             UpdateMenu::Failed(version, error.to_string().into());

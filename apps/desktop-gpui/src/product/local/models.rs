@@ -24,6 +24,10 @@ pub struct EngineResources {
 
 pub const UNAVAILABLE_ON_PLATFORM: &str = "Unavailable on this platform";
 pub const NOT_IN_BUILD: &str = "Not available in this build";
+pub(crate) const MODEL_NOT_DOWNLOADED: &str =
+    "Download the model in Manage local models before starting it";
+pub(crate) const NEEDS_APPLE_SILICON: &str =
+    "This model requires Apple Silicon; choose a cloud transcription provider on this platform";
 
 struct DownloadRuntime {
     directory: PathBuf,
@@ -151,9 +155,7 @@ impl ModelService {
 
     fn ensure_available(&self, model: &LocalModel) -> Result<()> {
         match self.unavailable(model) {
-            Some(UNAVAILABLE_ON_PLATFORM) => Err(failure(
-                "This model requires Apple Silicon; choose a cloud transcription provider on this platform",
-            )),
+            Some(UNAVAILABLE_ON_PLATFORM) => Err(failure(NEEDS_APPLE_SILICON)),
             Some(_) => Err(failure(format!(
                 "{} is not available in this build of Anarlog; choose another model or provider",
                 model.display_name()
@@ -323,18 +325,14 @@ impl ModelService {
             LocalModel::Soniqo(_) => {
                 self.ensure_available(&model)?;
                 if !self.state(model).await?.installed {
-                    return Err(failure(
-                        "Download the model in Manage local models before starting it",
-                    ));
+                    return Err(failure(MODEL_NOT_DOWNLOADED));
                 }
                 Ok(anlg_transcribe_soniqo::LOCAL_BASE_URL.into())
             }
             LocalModel::AppleSpeech(_) => {
                 self.ensure_available(&model)?;
                 if !self.state(model).await?.installed {
-                    return Err(failure(
-                        "Download the model in Manage local models before starting it",
-                    ));
+                    return Err(failure(MODEL_NOT_DOWNLOADED));
                 }
                 Ok(anlg_transcribe_speechanalyzer::LOCAL_BASE_URL.into())
             }
@@ -345,9 +343,7 @@ impl ModelService {
     pub async fn start(&self, model: LocalModel, cancel: CancellationToken) -> Result<String> {
         self.ensure_available(&model)?;
         if !self.state(model.clone()).await?.installed {
-            return Err(failure(
-                "Download the model in Manage local models before starting it",
-            ));
+            return Err(failure(MODEL_NOT_DOWNLOADED));
         }
         let mut running = self.running.lock().await;
         let running = &mut running[model_slot(&model)];
