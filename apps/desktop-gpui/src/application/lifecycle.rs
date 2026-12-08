@@ -4408,6 +4408,12 @@ mod tests {
         });
         // The summary request follows, as after any recording.
         wait_until(cx, |_| transcribed.lock().unwrap().contains(&session));
+
+        let _ = cx.update(|cx| {
+            let _ = cx.update_window(fixture.detached_window, |_, win, _| win.remove_window());
+            cx.update_window(fixture.main_window, |_, win, _| win.remove_window())
+        });
+        let _ = futures::executor::block_on(fixture.runtime.shutdown());
     }
 
     #[gpui::test]
