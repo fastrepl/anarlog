@@ -263,7 +263,7 @@ impl ArgmaxAdapter {
         let (listen_stream, _handle) = client
             .from_realtime_audio(Box::pin(outbound))
             .await
-            .map_err(|e| Error::WebSocket(format!("{:?}", e)))?;
+            .map_err(connect_error)?;
 
         let mapped_stream = StreamExt::map(listen_stream, move |result| {
             result
@@ -275,6 +275,23 @@ impl ArgmaxAdapter {
         });
 
         Ok(Box::pin(mapped_stream))
+    }
+}
+
+fn connect_error(error: anlg_ws_client::Error) -> Error {
+    let (status, retryable) = match &error {
+        anlg_ws_client::Error::ConnectFailed {
+            status_code,
+            retryable,
+            ..
+        } => (*status_code, *retryable),
+        anlg_ws_client::Error::InvalidRequest { .. } => (None, false),
+        _ => (None, true),
+    };
+    Error::ProviderFailure {
+        message: format!("{error:?}"),
+        retryable,
+        status: status.and_then(|status| reqwest::StatusCode::from_u16(status).ok()),
     }
 }
 
@@ -483,6 +500,33 @@ mod tests {
 
         assert!(chunk_bytes <= MAX_STREAMING_CHUNK_BYTES);
         assert_eq!(chunk_bytes % (8 * size_of::<i16>()), 0);
+    }
+
+    #[tokio::test]
+    async fn a_rejected_stream_handshake_keeps_its_http_status() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(401))
+            .mount(&server)
+            .await;
+
+        let error = match ArgmaxAdapter::transcribe_file_streaming(
+            &server.uri(),
+            "test-key",
+            &ListenParams::default(),
+            anlg_data::english_1::AUDIO_PATH,
+            None,
+        )
+        .await
+        {
+            Ok(_) => panic!("a rejected handshake must fail"),
+            Err(error) => error,
+        };
+
+        assert!(
+            matches!(&error, Error::ProviderFailure { status: Some(status), .. } if status.as_u16() == 401),
+            "{error:?}"
+        );
     }
 
     #[tokio::test]
