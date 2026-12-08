@@ -5909,16 +5909,18 @@ async fn retention_never_expires_audio_recorded_without_a_transcript_once_discar
         super::retention::session_directory(&fixture.directory, &fixture.session).unwrap();
     std::fs::create_dir_all(&directory).unwrap();
     std::fs::write(directory.join("audio.wav"), b"RIFF-audio-only").unwrap();
-    super::upload::catalog_session_audio(
+    super::upload::catalog_session_audio_file(
         &fixture.runtime,
-        directory.clone(),
+        directory.join("audio.wav"),
         fixture.session.clone(),
+        true,
     )
     .await
     .unwrap();
+    // The flag, not the processing status, is what keeps it.
     fixture
         .sql(
-            "UPDATE session_attachments SET metadata_json = '{\"transcript_status\":\"discarded\",\"untranscribed_audio\":true}' WHERE session_id = ?",
+            "UPDATE session_attachments SET metadata_json = json_set(metadata_json, '$.transcript_status', 'discarded') WHERE session_id = ?",
             vec![json!(fixture.session)],
         )
         .await;
