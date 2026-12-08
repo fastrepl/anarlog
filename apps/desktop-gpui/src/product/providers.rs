@@ -757,11 +757,29 @@ impl ProviderView {
         self.manual_model = false;
         self.effort_menu = false;
         self.refresh_on_device(cx);
+        self.refresh_model_catalog(cx);
         let active = self.provider();
         if !active.is_empty() {
             self.ensure_models(active, false, cx);
         }
         self.restore(cx);
+    }
+
+    /// Checks for newer model lists while a list is on screen, at most once a day.
+    fn refresh_model_catalog(&self, cx: &mut Context<Self>) {
+        let Ok(reply) = self
+            .services
+            .runtime
+            .service(|_| async { Ok(super::catalog_remote::refresh_if_due().await) })
+        else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            if matches!(reply.receive().await, Ok(true)) {
+                let _ = this.update(cx, |_, cx| cx.notify());
+            }
+        })
+        .detach();
     }
 
     pub fn new(services: ProviderServices, cx: &mut Context<Self>) -> Self {
@@ -4712,7 +4730,7 @@ mod tests {
         assert_eq!(fixture.setting("current_stt_provider").unwrap(), "deepgram");
         assert_eq!(
             fixture.setting("current_stt_model").unwrap(),
-            "flux-general-multi"
+            "nova-3-general"
         );
         assert!(fixture.view.read_with(cx, |view, cx| !view.has_unsaved(cx)));
         // A language model provider whose models are typed waits for one, without

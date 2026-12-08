@@ -1,6 +1,7 @@
 pub mod account;
 mod account_view;
 pub mod assets;
+pub mod catalog_remote;
 pub mod cloud;
 mod controls;
 pub mod crm;

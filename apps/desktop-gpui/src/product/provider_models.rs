@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use crate::meeting::config::ProviderKind;
 
-use super::provider_catalog;
+use super::{catalog_remote, provider_catalog};
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
 const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
@@ -106,6 +106,32 @@ pub fn supports_live_models(kind: ProviderKind, provider: &str) -> bool {
 }
 
 pub fn fallback_models(kind: ProviderKind, provider: &str) -> Vec<ModelEntry> {
+    fallback_models_in(&catalog_remote::effective(), kind, provider)
+}
+
+/// `provider`'s models in the model catalog, or the built-in list when the catalog has none.
+fn fallback_models_in(
+    catalog: &catalog_remote::Catalog,
+    kind: ProviderKind,
+    provider: &str,
+) -> Vec<ModelEntry> {
+    let catalog_kind = match kind {
+        ProviderKind::Llm => catalog_remote::Kind::Llm,
+        ProviderKind::Stt => catalog_remote::Kind::Stt,
+    };
+    let listed = dedupe_entries(
+        catalog
+            .models(catalog_kind, provider)
+            .into_iter()
+            .map(|(id, label)| ModelEntry {
+                id: id.to_owned(),
+                label: label.to_owned(),
+            })
+            .collect(),
+    );
+    if !listed.is_empty() {
+        return listed;
+    }
     let ids_as_entries = |ids: &[&str]| -> Vec<ModelEntry> {
         ids.iter()
             .map(|id| ModelEntry {
@@ -2473,6 +2499,61 @@ mod tests {
             )
             .await
             .is_empty()
+        );
+    }
+
+    #[test]
+    fn catalog_lists_replace_builtin_lists_with_the_preselected_model_first() {
+        let model = |id: &str, kind: &str, label: &str, route: Value, listed: bool| {
+            json!({
+                "id": id,
+                "kind": kind,
+                "label": label,
+                "route_ids": { "deepgram": route },
+                "listed": { "anarlog": listed, "char": true },
+                "deprecated": null
+            })
+        };
+        let catalog: catalog_remote::Catalog = serde_json::from_value(json!({
+            "schema_version": 1,
+            "models": [
+                model("deepgram/flux", "stt", "Flux", json!("flux-general-en"), true),
+                model("deepgram/nova-3", "stt", "Nova 3", json!("nova-3-general"), true),
+                model("deepgram/nova-2", "stt", "Nova 2", json!("nova-2"), false),
+                model("deepgram/whisper", "stt", "Whisper", Value::Null, true),
+                model("deepgram/chat", "llm", "Chat", json!("chat"), true),
+            ],
+            "defaults": { "anarlog": {
+                "llm": null,
+                "stt_live": null,
+                "stt_recorded": null,
+                "providers": { "deepgram": { "stt": "nova-3-general" } }
+            } }
+        }))
+        .unwrap();
+
+        assert_eq!(
+            fallback_models_in(&catalog, ProviderKind::Stt, "deepgram"),
+            vec![
+                ModelEntry {
+                    id: "nova-3-general".into(),
+                    label: "Nova 3".into()
+                },
+                ModelEntry {
+                    id: "flux-general-en".into(),
+                    label: "Flux".into()
+                },
+            ]
+        );
+        assert_eq!(
+            fallback_models_in(&catalog, ProviderKind::Llm, "claude"),
+            CLAUDE_SUBSCRIPTION_FALLBACK_MODELS
+                .iter()
+                .map(|id| ModelEntry {
+                    id: (*id).into(),
+                    label: (*id).into()
+                })
+                .collect::<Vec<_>>()
         );
     }
 }
