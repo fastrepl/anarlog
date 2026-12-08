@@ -588,6 +588,31 @@ mod tests {
     }
 
     #[test]
+    fn sanitizer_keeps_only_the_account_id_of_a_signed_in_user() {
+        let account = "6f9619ff-8b86-4d01-b42d-00cf4fc964ff";
+        let event = Event {
+            message: Some("database_write_failed".to_string()),
+            user: Some(sentry::User {
+                id: Some(account.to_string()),
+                email: Some("patient@example.com".to_string()),
+                ip_address: Some("203.0.113.7".parse().unwrap()),
+                username: Some("patient".to_string()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        let sanitized = sanitize_sentry_event(event).unwrap();
+        assert_eq!(
+            sanitized.user,
+            Some(sentry::User {
+                id: Some(account.to_string()),
+                ..Default::default()
+            })
+        );
+    }
+
+    #[test]
     fn sanitizer_removes_identity_and_free_text_but_keeps_safe_diagnostics() {
         let event = Event {
             message: Some("patient@example.com".to_string()),
