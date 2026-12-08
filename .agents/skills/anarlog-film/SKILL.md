@@ -19,7 +19,7 @@ Posting and platform specs live in the `anarlog-film-publish` skill.
    - Recipes for each scene type are in [references/scenes.md](references/scenes.md).
 4. **Check frames as you go.** `node scripts/render.mjs film.html shots shots <times>`, then `uv run --with pillow python3 scripts/sheet.py shots 3`, and read `shots/sheet.png`. Never ship a frame you have not looked at. See [references/verify.md](references/verify.md).
 5. **Narrate, then time the film to the take.** One take in John's voice clone; map its line onsets with `scripts/voice-lines.py`; add `TIME_MAP` anchors so each beat lands on its words. Never cut, stretch or normalize the take. Each take costs credits: get John's OK before generating.
-6. **Music.** Lay the shared Anarlog theme under the take with `scripts/music.py bed`. See [references/music.md](references/music.md).
+6. **Music.** Lay the shared Anarlog theme under the take with `scripts/music.py bed`. The theme is still a proposal: until John approves a take, ship the voice-only mux. See [references/music.md](references/music.md).
 7. **Render and mux.** `node scripts/render.mjs film.html frames frames`, then `MUSIC=music.wav scripts/mux.sh frames film.mp4 narration.mp3 <NARRATION_AT>`.
 8. **Vertical cut** for Reels, Shorts and TikTok, rendered natively at 1080x1920, never cropped: `scripts/captions.py` writes the SRT from the voice-only MP4, `scripts/vertical-page.py` flips the page's `FORMAT` and draws the captions, then render and mux it the same way.
 
@@ -65,6 +65,6 @@ Swiss-technical, Bloomberg-terminal, forensic dossier. Nothing from Char's films
 
 - [references/scenes.md](references/scenes.md): recipes for the egress map, local SQLite inspector, zero-bot capture timeline, `managed_settings.json` policy lock, BYOK/EU router, polarity split-screen, and product exhibits of the real desktop UI: the note page, chat composer, dictation bar, Dock and menu bar, and app icons.
 - [references/narration.md](references/narration.md): script rules, John's ElevenLabs voice and its v4 editor gotcha, mapping the take, building `TIME_MAP`.
-- [references/music.md](references/music.md): the Anarlog theme, the Suno prompt, cutting and laying the parts.
+- [references/music.md](references/music.md): the proposed Anarlog theme (mood, tempo, key, instrumentation, bar map and parts), the Suno prompt, cutting and laying the parts.
 - [references/verify.md](references/verify.md): commands, review checklist, sync check, delivery.
 - [references/sume-parody.md](references/sume-parody.md): AI skits and recurring parody series on sume.com, with credit caps and disclosure rules.
