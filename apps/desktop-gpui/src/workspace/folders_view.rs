@@ -1304,6 +1304,7 @@ mod tests {
         cx: &mut gpui::TestAppContext,
         runtime: &RuntimeHandle,
         view: &Entity<FoldersView>,
+        condition: &str,
         done: impl Fn(&FoldersView) -> bool,
     ) {
         for _ in 0..2000 {
@@ -1314,6 +1315,7 @@ mod tests {
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
+        panic!("timed out waiting until {condition}");
     }
 
     /// Another client renaming the open folder moved its route onto the folder sorted first, and
@@ -1349,13 +1351,13 @@ mod tests {
             .detach();
         });
         view.update(cx, |view, cx| view.watch(cx));
-        settle(cx, &runtime, &view, |view| {
+        settle(cx, &runtime, &view, "Clients is listed", |view| {
             view.library.ids.contains_key("Clients")
         });
         let id = view.read_with(cx, |view, _| view.library.ids["Clients"].clone());
         view.update(cx, |view, cx| view.set_route(Some(id), cx));
         let editing = |view: &FoldersView| view.editor.as_ref().map(|editor| editor.path.clone());
-        settle(cx, &runtime, &view, |view| {
+        settle(cx, &runtime, &view, "the editor opens Clients", |view| {
             editing(view).as_deref() == Some("Clients")
         });
 
@@ -1365,7 +1367,7 @@ mod tests {
                 .receive(),
         )
         .unwrap();
-        settle(cx, &runtime, &view, |view| {
+        settle(cx, &runtime, &view, "Customers is listed", |view| {
             view.library.ids.contains_key("Customers")
         });
         view.read_with(cx, |view, _| {
@@ -1385,7 +1387,9 @@ mod tests {
                 .receive(),
         )
         .unwrap();
-        settle(cx, &runtime, &view, |_| left.get());
+        settle(cx, &runtime, &view, "the folder route is left", |_| {
+            left.get()
+        });
         assert!(left.get(), "a deleted folder leaves its route");
         block_on(runtime.flush().unwrap().receive()).unwrap();
         let live = block_on(
@@ -1412,7 +1416,7 @@ mod tests {
 
         let archive = view.read_with(cx, |view, _| view.library.ids["Archive"].clone());
         view.update(cx, |view, cx| view.set_route(Some(archive.clone()), cx));
-        settle(cx, &runtime, &view, |view| {
+        settle(cx, &runtime, &view, "the editor opens Archive", |view| {
             editing(view).as_deref() == Some("Archive")
         });
         view.update(cx, |view, cx| {
@@ -1450,7 +1454,7 @@ mod tests {
                 .receive(),
         )
         .unwrap();
-        settle(cx, &runtime, &view, |view| {
+        settle(cx, &runtime, &view, "Archive is replaced", |view| {
             view.library
                 .ids
                 .get("Archive")
@@ -1469,11 +1473,17 @@ mod tests {
             "Replacement context",
             "unsaved context never overwrites the folder that took its path"
         );
-        settle(cx, &runtime, &view, |view| {
-            view.editor
-                .as_ref()
-                .is_some_and(|editor| &*editor.saved_instructions == "Replacement context")
-        });
+        settle(
+            cx,
+            &runtime,
+            &view,
+            "the replacement's context loads",
+            |view| {
+                view.editor
+                    .as_ref()
+                    .is_some_and(|editor| &*editor.saved_instructions == "Replacement context")
+            },
+        );
         view.read_with(cx, |view, cx| {
             let editor = view.editor.as_ref().unwrap();
             assert_eq!(
@@ -1503,7 +1513,7 @@ mod tests {
         .unwrap();
         let view = cx.new(|cx| FoldersView::new(runtime.clone(), cx));
         view.update(cx, |view, cx| view.watch(cx));
-        settle(cx, &runtime, &view, |view| {
+        settle(cx, &runtime, &view, "Clients opens with its id", |view| {
             view.editor
                 .as_ref()
                 .is_some_and(|editor| &*editor.path == "Clients" && editor.id.is_some())
@@ -1521,7 +1531,7 @@ mod tests {
                 .receive(),
         )
         .unwrap();
-        settle(cx, &runtime, &view, |view| {
+        settle(cx, &runtime, &view, "Customers is listed", |view| {
             view.library.ids.contains_key("Customers")
         });
         block_on(runtime.flush().unwrap().receive()).unwrap();
@@ -1610,11 +1620,17 @@ mod tests {
         )
         .unwrap();
         view.update(cx, |view, cx| view.apply_library(library(), cx));
-        settle(cx, &runtime, &view, |view| {
-            view.editor.as_ref().is_some_and(|editor| {
-                !editor.saved_instructions.is_empty() && !editor.materials.is_empty()
-            })
-        });
+        settle(
+            cx,
+            &runtime,
+            &view,
+            "its context and materials load",
+            |view| {
+                view.editor.as_ref().is_some_and(|editor| {
+                    !editor.saved_instructions.is_empty() && !editor.materials.is_empty()
+                })
+            },
+        );
         let shown = view.read_with(cx, |view, cx| {
             view.editor.as_ref().map(|editor| {
                 (
@@ -1667,7 +1683,9 @@ mod tests {
         }
         let view = cx.new(|cx| FoldersView::new(runtime.clone(), cx));
         view.update(cx, |view, cx| view.watch(cx));
-        settle(cx, &runtime, &view, |view| view.library.ids.len() == 2);
+        settle(cx, &runtime, &view, "both folders are listed", |view| {
+            view.library.ids.len() == 2
+        });
         let (archive, clients) = view.read_with(cx, |view, _| {
             (
                 view.library.ids["Archive"].clone(),
@@ -1692,6 +1710,7 @@ mod tests {
                 }
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
+            panic!("timed out waiting until {path} shows {context:?}");
         };
         view.update(cx, |view, cx| view.set_route(Some(archive), cx));
         showing(cx, "Archive", "Archive context");
