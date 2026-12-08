@@ -23,6 +23,7 @@ pub use crate::cloudsync::{
     cloudsync_receive_error,
 };
 use crate::cloudsync::{CloudsyncInterruptHandle, CloudsyncRuntimeState};
+pub use anlg_cloudsync::report_initialization_failures as report_cloudsync_initialization_failures;
 
 #[derive(Clone, Copy, Debug)]
 pub enum DbStorage<'a> {

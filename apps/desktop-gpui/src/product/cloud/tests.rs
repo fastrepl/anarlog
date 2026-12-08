@@ -1012,6 +1012,48 @@ async fn transport_does_not_follow_redirects_with_credentials() {
     assert!(second.received_requests().await.unwrap().is_empty());
 }
 
+#[test]
+fn hosted_api_requests_opt_out_of_analytics_while_usage_data_is_off() {
+    let _consent = crate::telemetry::consent_test_guard();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let server = runtime.block_on(MockServer::start());
+    let transport = Transport::new(config(&server, "usage-data")).unwrap();
+    let url = transport
+        .config
+        .api
+        .join("/subscription/start-trial")
+        .unwrap();
+    let send = || {
+        runtime
+            .block_on(transport.send(
+                reqwest::Method::POST,
+                url.clone(),
+                Some("fixture-token"),
+                None,
+                &[],
+            ))
+            .unwrap();
+    };
+    crate::telemetry::set_telemetry_enabled(false);
+    send();
+    crate::telemetry::set_telemetry_enabled(true);
+    send();
+    let requests = runtime.block_on(server.received_requests()).unwrap();
+    let opt_out: Vec<_> = requests
+        .iter()
+        .map(|request| {
+            request
+                .headers
+                .get("x-anarlog-usage-data")
+                .and_then(|value| value.to_str().ok())
+        })
+        .collect();
+    assert_eq!(opt_out, [Some("off"), None]);
+}
+
 #[tokio::test]
 async fn transport_reports_http_status_instead_of_malformed_json_for_non_json_error_responses() {
     let server = MockServer::start().await;

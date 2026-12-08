@@ -1483,7 +1483,7 @@ impl WorkspaceView {
             cx.stop_propagation();
             return;
         }
-        if !modifiers.secondary(cx) {
+        if !modifiers.secondary(cx) || event.prefer_character_input {
             return;
         }
         match event.keystroke.key.as_str() {

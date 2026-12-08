@@ -1,5 +1,4 @@
-use anlg_analytics::DeviceFingerprint;
-use axum::{Extension, Json, extract::State};
+use axum::{Extension, Json, extract::State, http::HeaderMap};
 use serde::Serialize;
 use serde_json::json;
 use utoipa::ToSchema;
@@ -44,10 +43,9 @@ pub struct CanStartTrialResponse {
 pub async fn can_start_trial(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthContext>,
-    device_fingerprint: Option<Extension<DeviceFingerprint>>,
+    headers: HeaderMap,
 ) -> Json<CanStartTrialResponse> {
-    let device_fingerprint =
-        device_fingerprint.map(|Extension(DeviceFingerprint(fingerprint))| fingerprint);
+    let device_fingerprint = super::device_fingerprint(&headers);
 
     let result: std::result::Result<bool, _> = state
         .supabase

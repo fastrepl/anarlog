@@ -18,6 +18,7 @@ import {
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { useAuth } from "@/auth/context";
 import { SessionCard } from "@/components/session-card";
 import { IconButton } from "@/components/ui/icon-button";
 import { NativeIcon } from "@/components/ui/native-icon";
@@ -61,7 +62,11 @@ export function SearchPalette({
   const [query, setQuery] = useState("");
   const [settledQuery, setSettledQuery] = useState("");
   const isSettled = settledQuery === query.trim();
-  const search = useSessionSearch(isSettled ? settledQuery : "");
+  const auth = useAuth();
+  const search = useSessionSearch(
+    isSettled ? settledQuery : "",
+    auth.session?.user.id ?? null,
+  );
   const inputRef = useRef<TextInput>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hasQuery = query.trim() !== "";

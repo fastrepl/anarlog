@@ -1187,6 +1187,46 @@ fn select_all_clears_selected_image_and_macos_shifted_list_shortcuts_work(cx: &m
 }
 
 #[gpui::test]
+fn windows_altgr_text_is_typed_instead_of_running_ctrl_shortcuts(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(cx, vec![paragraph("Note")]);
+    let editor = fixture.editor.clone();
+    editor.update_in(cx, |e, window, cx| {
+        e.focus.focus(window, cx);
+        let model = e.model.as_mut().unwrap();
+        let end = model.document.edge_caret(true);
+        model.select(super::model::Selection::caret(end));
+    });
+    let mut altgr = Modifiers {
+        alt: true,
+        ..Modifiers::none()
+    };
+    if cfg!(target_os = "macos") {
+        altgr.platform = true;
+    } else {
+        altgr.control = true;
+    }
+    // Windows reports AltGr as Ctrl+Alt (Polish `ą`, Spanish `@`) and inserts the
+    // character through WM_CHAR after the key event.
+    for (key, typed) in [("a", "ą"), ("2", "@")] {
+        cx.simulate_event(gpui::KeyDownEvent {
+            keystroke: gpui::Keystroke {
+                modifiers: altgr,
+                key: key.into(),
+                key_char: Some(typed.into()),
+            },
+            is_held: false,
+            prefer_character_input: true,
+        });
+        editor.update_in(cx, |e, window, cx| {
+            gpui::EntityInputHandler::replace_text_in_range(e, None, typed, window, cx)
+        });
+        frame(cx);
+    }
+    assert_eq!(texts(&editor, cx), ["Noteą@"]);
+    assert_eq!(body(&editor, cx)["content"][0]["type"], "paragraph");
+}
+
+#[gpui::test]
 fn spellcheck_discards_stale_menu_and_invalidates_on_formatting_and_generation(
     cx: &mut TestAppContext,
 ) {

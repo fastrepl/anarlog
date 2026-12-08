@@ -8,6 +8,31 @@ export type AccountAnalyticsEvent = {
 };
 
 const ACCOUNT_GROUP_TYPE = "account";
+const INTERNAL_EMAIL_DOMAINS = ["fastrepl.com", "hyprnote.com", "anarlog.so"];
+
+// The outbox row carries the email for is_internal only; the email itself never reaches PostHog.
+function accountProperties(event: AccountAnalyticsEvent) {
+  const { $set, ...properties } = event.properties;
+  const { email, ...setProperties } =
+    $set && typeof $set === "object" && !Array.isArray($set)
+      ? ($set as Record<string, unknown>)
+      : {};
+  const domain =
+    typeof email === "string" ? email.split("@").pop()?.toLowerCase() : null;
+  const isInternal =
+    domain === null
+      ? undefined
+      : INTERNAL_EMAIL_DOMAINS.some((internal) => internal === domain);
+  return {
+    properties: {
+      ...properties,
+      is_internal: isInternal,
+      $set: { ...setProperties, is_internal: isInternal },
+    },
+    setProperties,
+    isInternal,
+  };
+}
 
 function eventUuid(insertId: string) {
   const bytes = createHash("sha256").update(insertId).digest().subarray(0, 16);
@@ -49,11 +74,13 @@ export async function sendPostHogBatch({
       api_key: projectToken,
       historical_migration: events.every((event) => event.historical),
       batch: events.flatMap((event) => {
+        const { properties, setProperties, isInternal } =
+          accountProperties(event);
         const capturedEvent = {
           event: event.event_name,
           uuid: eventUuid(`${event.event_name}:${event.user_id}`),
           properties: {
-            ...event.properties,
+            ...properties,
             distinct_id: event.user_id,
             $groups: {
               [ACCOUNT_GROUP_TYPE]: event.user_id,
@@ -67,17 +94,6 @@ export async function sendPostHogBatch({
           return [capturedEvent];
         }
 
-        const setProperties =
-          event.properties["$set"] &&
-          typeof event.properties["$set"] === "object" &&
-          !Array.isArray(event.properties["$set"])
-            ? (event.properties["$set"] as Record<string, unknown>)
-            : {};
-        const email =
-          typeof setProperties["email"] === "string"
-            ? setProperties["email"]
-            : null;
-
         return [
           {
             event: "$groupidentify",
@@ -87,8 +103,8 @@ export async function sendPostHogBatch({
               $group_type: ACCOUNT_GROUP_TYPE,
               $group_key: event.user_id,
               $group_set: {
-                name: email ?? event.user_id,
-                email,
+                name: event.user_id,
+                is_internal: isInternal,
                 created_at:
                   setProperties["account_created_at"] ?? event.occurred_at,
               },

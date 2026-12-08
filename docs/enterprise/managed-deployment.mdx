@@ -1,9 +1,9 @@
 ---
 title: "Managed deployment and MDM"
-description: "Lock down desktop and mobile settings across managed devices with managed_settings.json."
+description: "Lock down Anarlog settings across managed devices with managed_settings.json."
 ---
 
-IT teams can lock critical desktop and mobile settings on managed endpoints by deploying a JSON policy file named `managed_settings.json` alongside Anarlog's application database (`app.db`).
+IT teams can lock critical Anarlog settings on managed endpoints by deploying a JSON policy file named `managed_settings.json` alongside Anarlog's application database (`app.db`).
 
 ## How managed configuration works
 
@@ -37,8 +37,8 @@ For default Stable desktop installations, place `managed_settings.json` in the a
 
 | Key | Allowed value | Effect when set |
 | --- | --- | --- |
-| `telemetry_consent` | `false` | Locks PostHog product analytics off on desktop (mobile analytics uses the app's device privacy store rather than this key) |
-| `crash_reporting_consent` | `false` | Locks sanitized Sentry error and crash reporting off on desktop (mobile crash reporting uses the app's device privacy store rather than this key) |
+| `telemetry_consent` | `false` | Locks PostHog product analytics off on desktop |
+| `crash_reporting_consent` | `false` | Locks sanitized Sentry error and crash reporting off on desktop |
 | `cloud_sync_enabled` | `false` | Locks Cloud Sync off so notes remain local-only |
 | `automatic_updates` | `false` | Locks automatic app updates off for IT-managed rollouts |
 | `intelligence_disabled` | `true` or `false` | Disables (`true`) or explicitly re-enables (`false`) Intelligence features (summaries, chat, title generation). Set `"intelligence_disabled": false` when migrating devices off an offline policy, since removing the key only unlocks the stored `true` value |

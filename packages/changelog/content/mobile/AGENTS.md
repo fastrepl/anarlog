@@ -30,9 +30,10 @@ The record contains `version`, the full 40-character candidate `sourceSha`,
 - `evidenceUrl`: an HTTPS link to the exact store/build/rollout evidence.
 
 Record only available platforms. Add the second platform when it becomes
-available, preserving the first platform's original publication time. The
-website labels the actual destinations; it never infers one platform's
-availability from the other. Build numbers, source SHA, and
+available, preserving the first platform's original publication time. Record
+the actual destinations; never infer one platform's availability from the
+other. The public changelog currently shows no destination labels, so the
+record gates which notes publish. Build numbers, source SHA, and
 private evidence links remain build-time data and are excluded from public
 website bundles.
 

@@ -1,4 +1,4 @@
-import type { CaptureResult } from "posthog-js";
+import type { CaptureResult, PostHog } from "posthog-js";
 
 const SENSITIVE_PROPERTY_KEYS = new Set([
   "account_id",
@@ -47,6 +47,7 @@ const URL_PROPERTY_KEYS = new Set([
   "$initial_referrer",
   "$pathname",
   "$referrer",
+  "$session_entry_referrer",
 ]);
 const POSTHOG_TEXT_PROPERTY_KEYS = new Set([
   "$os",
@@ -214,7 +215,9 @@ function isSensitivePropertyKey(key: string) {
     normalized.endsWith("_email") ||
     normalized.endsWith("_id") ||
     normalized.endsWith("_path") ||
-    normalized.endsWith("_url")
+    normalized.endsWith("_url") ||
+    // Search terms posthog-js extracts from a search engine referrer.
+    normalized.endsWith("ph_keyword")
   );
 }
 
@@ -226,6 +229,7 @@ function sanitizeAnalyticsValue(key: string, value: unknown): unknown {
     return Number.isFinite(value) ? value : undefined;
   }
   if (typeof value === "string") {
+    if (isReferrerPropertyKey(key)) return normalizeReferrer(value);
     return isSafeAnalyticsString(key, value) ? value : undefined;
   }
   if (Array.isArray(value)) {
@@ -248,9 +252,7 @@ function isSafeAnalyticsString(key: string, value: string) {
     return value.length <= 128 && SAFE_TOKEN_PATTERN.test(value);
   }
   if (URL_PROPERTY_KEYS.has(key.toLowerCase())) {
-    if (value === "$direct") {
-      return isReferrerPropertyKey(key);
-    }
+    if (value === "$direct") return false;
     return (
       value.length <= 256 &&
       SAFE_URL_PATTERN.test(value) &&
@@ -269,7 +271,11 @@ function isSafeAnalyticsString(key: string, value: string) {
 
 function isReferrerPropertyKey(key: string) {
   const normalized = key.toLowerCase();
-  return normalized === "$referrer" || normalized === "$initial_referrer";
+  return (
+    normalized === "$referrer" ||
+    normalized === "$initial_referrer" ||
+    normalized === "$session_entry_referrer"
+  );
 }
 
 const SLUG_SEGMENT_PATTERN = /^[a-z0-9]{1,24}(?:-[a-z0-9]{1,24})+$/;
@@ -288,7 +294,7 @@ function isIdentifierPathSegment(decoded: string) {
   return decoded.length > 32 && !SLUG_SEGMENT_PATTERN.test(decoded);
 }
 
-function normalizePath(pathname: string) {
+export function normalizePath(pathname: string) {
   return pathname
     .split("/")
     .map((segment) => {
@@ -327,7 +333,7 @@ function normalizePathProperty(value: string) {
     : undefined;
 }
 
-function normalizeUrl(value: string, origin: string, keepSearch: boolean) {
+function normalizeUrl(value: string, origin: string) {
   let url: URL;
   try {
     url = new URL(value, origin);
@@ -338,7 +344,23 @@ function normalizeUrl(value: string, origin: string, keepSearch: boolean) {
   if (location.length > 256 || !SAFE_URL_PATTERN.test(location)) {
     return undefined;
   }
-  return `${location}${keepSearch ? normalizeSearch(url.search) : ""}`;
+  return `${location}${normalizeSearch(url.search)}`;
+}
+
+// Referrers keep only the referring site, so the page someone came from (a
+// search, a thread, a profile) never reaches analytics.
+function normalizeReferrer(value: string, origin?: string) {
+  if (value === "$direct") return value;
+  if (!value.trim()) return undefined;
+  let url: URL;
+  try {
+    url = new URL(value, origin);
+  } catch {
+    return undefined;
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") return undefined;
+  const referrer = `${url.origin}/`;
+  return referrer.length <= 256 ? referrer : undefined;
 }
 
 function isPostHogTextValue(value: unknown, maxLength: number) {
@@ -389,7 +411,7 @@ function sanitizePostHogHeatmapData(value: unknown, origin: string) {
   }
   const sanitized: Record<string, unknown> = {};
   for (const [pageUrl, entries] of Object.entries(value)) {
-    const url = normalizeUrl(pageUrl, origin, true);
+    const url = normalizeUrl(pageUrl, origin);
     if (url === undefined || !Array.isArray(entries)) continue;
     const safeEntries = entries.flatMap((entry) =>
       entry && typeof entry === "object" && !Array.isArray(entry)
@@ -428,11 +450,9 @@ function sanitizePostHogProperties(
   for (const [key, value] of Object.entries(properties)) {
     if (isPostHogUrlPropertyKey(key)) {
       if (typeof value !== "string") continue;
-      if (isReferrerPropertyKey(key) && value === "$direct") {
-        sanitized[key] = value;
-        continue;
-      }
-      const url = normalizeUrl(value, origin, !isReferrerPropertyKey(key));
+      const url = isReferrerPropertyKey(key)
+        ? normalizeReferrer(value, origin)
+        : normalizeUrl(value, origin);
       if (url !== undefined) sanitized[key] = url;
       continue;
     }
@@ -447,11 +467,11 @@ function sanitizePostHogProperties(
         const info: Record<string, unknown> = {};
         const { r, u } = value as Record<string, unknown>;
         if (typeof r === "string") {
-          const referrer = r === "$direct" ? r : normalizeUrl(r, origin, false);
+          const referrer = normalizeReferrer(r, origin);
           if (referrer !== undefined) info.r = referrer;
         }
         if (typeof u === "string") {
-          const url = normalizeUrl(u, origin, true);
+          const url = normalizeUrl(u, origin);
           if (url !== undefined) info.u = url;
         }
         sanitized[key] = info;
@@ -517,5 +537,50 @@ export function sanitizePostHogEvent(
       // PostHog authenticates capture with this public project key in the body.
       token: projectToken,
     },
+    ...(event.$set && { $set: sanitizePostHogProperties(event.$set, origin) }),
+    ...(event.$set_once && {
+      $set_once: sanitizePostHogProperties(event.$set_once, origin),
+    }),
   };
+}
+
+// posthog-js sends the stored landing referrer and URL, plus any person
+// property overrides from $set, with every /flags/ request, which before_send
+// never sees. Its search term comes from the live document.referrer whenever
+// the stored referrer is a search engine, so flags get it overridden instead.
+export function sanitizePostHogPersistence(client: PostHog, origin: string) {
+  const persistence = client.persistence;
+  if (!persistence) return;
+  const update: Record<string, unknown> = {};
+  for (const key of ["$initial_person_info", "$initial_referrer_info"]) {
+    const value = persistence.get_property(key);
+    if (value) {
+      Object.assign(
+        update,
+        sanitizePostHogProperties({ [key]: value }, origin),
+      );
+    }
+  }
+  const overrides: Record<string, unknown> = {
+    ...persistence.get_property("$stored_person_properties"),
+    $initial_ph_keyword: null,
+  };
+  for (const [key, value] of Object.entries(overrides)) {
+    if (key.toLowerCase().endsWith("ph_keyword")) {
+      overrides[key] = null;
+    } else if (isReferrerPropertyKey(key)) {
+      const referrer =
+        typeof value === "string"
+          ? normalizeReferrer(value, origin)
+          : undefined;
+      if (referrer === undefined) delete overrides[key];
+      else overrides[key] = referrer;
+    }
+  }
+  update.$stored_person_properties = overrides;
+  const changed = Object.entries(update).filter(
+    ([key, value]) =>
+      JSON.stringify(value) !== JSON.stringify(persistence.get_property(key)),
+  );
+  if (changed.length > 0) persistence.register(Object.fromEntries(changed));
 }

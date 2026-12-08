@@ -10,7 +10,7 @@ date: "2026-11-28"
 
 The best **TicNote alternative** depends on whether you actually need a **dedicated AI hardware recorder** clipped to your phone or whether **software already running on your laptop and phone** can capture the same conversations without extra hardware or metered cloud minutes.
 
-If you want a slim magnetic hardware recorder for away-from-desk phone calls and in-person meetings, **Plaud Note** (or **Plaud Note Pro**) is TicNote's closest direct competitor. If most of your calls happen on Zoom, Google Meet, Microsoft Teams, or at a desk - and you do not want another gadget to charge or a monthly minute cap - **Anarlog** (MIT-licensed local-first desktop app + mobile companion), **Granola** (bot-free active cloud notepad), or **MacWhisper** (one-time-purchase offline Mac file transcriber) are stronger fits.
+If you want a slim magnetic hardware recorder for away-from-desk phone calls and in-person meetings, **Plaud Note** (or **Plaud Note Pro**) is TicNote's closest direct competitor. If most of your calls happen on Zoom, Google Meet, Microsoft Teams, or at a desk - and you do not want another gadget to charge or a monthly minute cap - **Anarlog** (MIT-licensed local-first desktop app), **Granola** (bot-free active cloud notepad), or **MacWhisper** (one-time-purchase offline Mac file transcriber) are stronger fits.
 
 **Disclosure:** I co-founded [Anarlog](/) (built by Fastrepl and separate from [Char](https://char.com)). Product specifications, minute caps, and pricing below were checked against public product documentation on **November 28, 2026**. Hardware promotions and regional cloud pricing change frequently, so confirm current terms at checkout before ordering.
 
@@ -20,7 +20,7 @@ TicNote alternatives fall into two distinct architectures: pocket hardware paire
 
 | Tool | Category | Capture workflow | Where data lives & AI runs | Starting hardware & subscription cost | Main tradeoff |
 | --- | --- | --- | --- | --- | --- |
-| **Anarlog** | Cross-platform desktop + mobile software | Bot-free OS system audio + mic on desktop; audio file import; mobile companion | Canonical local SQLite (`app.db`) + clean Markdown export; on-device Apple Silicon STT + Ollama/LM Studio, BYOK, or Pro cloud | $0 hardware; Free unlimited local/BYOK; Pro $14/person/month or $140/person/year | No dedicated MagSafe vibration sensor for cellular phone earpieces away from your computer |
+| **Anarlog** | Cross-platform desktop software | Bot-free OS system audio + mic on desktop; audio file import | Canonical local SQLite (`app.db`) + clean Markdown export; on-device Apple Silicon STT + Ollama/LM Studio, BYOK, or Pro cloud | $0 hardware; Free unlimited local/BYOK; Pro $14/person/month or $140/person/year | No dedicated MagSafe vibration sensor for cellular phone earpieces away from your computer |
 | **Plaud Note / Note Pro** | Magnetic hardware recorder + bound desktop app | Phone call vibration pickup + room mic; Mac/Windows desktop app requires bound device | Plaud cloud transcription & summaries; exports audio, transcript, and summary | $159 Note ($189 Note Pro); Starter 300 min/mo free; Pro $99.99/yr (1,200 min/mo); Unlimited $239.99/yr | Requires hardware purchase + cloud processing; unused monthly minutes expire |
 | **Granola** | Bot-free AI meeting notepad | Background device capture paired with notes you type | Managed Granola cloud workspace (desktop audio discarded after transcription) | $0 hardware; Free Basic (30-day visible history); Business $14/user/month | Cloud workspace only; not open source or local-first |
 | **MacWhisper** | Mac offline file transcriber | Drag-and-drop audio/video files; meeting recording in Pro | Local Whisper models on Mac by default; optional cloud APIs | $0 hardware; Free (smaller models); Pro €64 one-time | macOS only; no cross-device mobile sync or meeting-notes SQLite workflow |
@@ -49,16 +49,16 @@ Both devices share the same two structural limits: **you still have to carry and
 
 If 80% or more of your meetings happen on Zoom, Google Meet, Microsoft Teams, Slack, or across a desk near your laptop, software already on your computer captures cleaner audio with zero hardware friction and zero per-minute transcription billing.
 
-[Anarlog](/) is a native Rust + GPUI (`2.0`) desktop meeting notepad for **macOS, Windows, and Linux**, paired with **iOS and Android companion apps**. Its community desktop client (`apps/desktop-gpui`) is MIT-licensed on [GitHub](https://github.com/fastrepl/anarlog), while commercial `enterprise/` components are licensed separately.
+[Anarlog](/) is a native Rust + GPUI (`2.0`) desktop meeting notepad for **macOS, Windows, and Linux**. Its community desktop client (`apps/desktop-gpui`) is MIT-licensed on [GitHub](https://github.com/fastrepl/anarlog), while commercial `enterprise/` components are licensed separately.
 
 Here is where Anarlog replaces a pocket recorder workflow:
 
 - **Direct digital system-audio capture:** Instead of picking up speaker output acoustically across a desk, Anarlog captures your microphone and OS system audio directly without adding a bot participant to your call.
 - **Local SQLite ownership + Markdown export:** Canonical sessions, notes, transcripts, and metadata live in **local SQLite** (`app.db`) with audio files stored alongside them locally. Export clean Markdown whenever you want to publish or archive elsewhere.
 - **No metered monthly minutes for local or BYOK usage:** On Apple Silicon Macs, built-in Soniqo Parakeet Streaming/Batch, Apple Speech (macOS 26), and `whisper.cpp` models transcribe locally with no monthly quota. Pair with local Ollama or LM Studio models, or Bring Your Own Key (OpenAI, Anthropic, Google Gemini, Mistral, OpenRouter, Deepgram). On Windows, Linux, and Intel Macs, use a local Deepgram-compatible server, BYOK, or Anarlog Pro.
-- **Unlimited-device E2EE Cloud Sync on Pro:** If you want managed cloud transcription and LLM, system-wide dictation, note sharing, automations, and encrypted sync across your desktop and mobile devices, Anarlog Pro is **$14/person/month or $140/person/year**.
+- **Unlimited-device E2EE Cloud Sync on Pro:** If you want managed cloud transcription and LLM, system-wide dictation, note sharing, automations, and encrypted sync across your devices, Anarlog Pro is **$14/person/month or $140/person/year**.
 
-**Honest boundary:** Software cannot replace a magnetic vibration-conduction recorder when you walk out of the office, leave your laptop behind, and take unscheduled cellular calls straight against your ear. Anarlog works best at your computer, with imported field recordings, or alongside mobile capture.
+**Honest boundary:** Software cannot replace a magnetic vibration-conduction recorder when you walk out of the office, leave your laptop behind, and take unscheduled cellular calls straight against your ear. Anarlog works best at your computer or with imported field recordings.
 
 ## How do Granola and MacWhisper compare as software alternatives to TicNote?
 

@@ -144,7 +144,7 @@ pub(super) async fn open_segmented_stream(
             // Leaving without a completion event lets the stream loop report the
             // missing result rather than silently returning a partial transcript.
             if !completed {
-                tracing::error!(segment = index, "segmented batch stream ended without a result");
+                tracing::warn!(segment = index, "segmented batch stream ended without a result");
                 return;
             }
         }
