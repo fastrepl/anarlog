@@ -23,7 +23,7 @@ We make Anarlog, an open-source local-first meeting notetaker (formerly Hyprnote
 | AI stack | You pick on-device, BYOK, or Anarlog Cloud. | Granola-managed models. Bring-your-own models are not available. |
 | Model training | Fastrepl does not train on meetings. A hosted or BYOK provider follows that provider's policy. | On by default for anonymized data on Basic and Business. Off by default on Enterprise. Third-party providers are not allowed to train. |
 | Open source | Desktop client is MIT-licensed on GitHub. | No open-source license on Granola's pricing or security pages. |
-| Platforms | macOS 15+. Windows and Linux desktop builds are in beta. Mobile is in beta. | macOS 14.2+, Windows 10+, iOS, Android, and Apple Watch. |
+| Platforms | macOS 15+. Windows and Linux desktop builds are in beta. | macOS 14.2+, Windows 10+, iOS, Android, and Apple Watch. |
 | Compliance badges | None claimed. No SOC 2, ISO 27001, or HIPAA. | SOC 2 Type II. HIPAA for Enterprise with a BAA. No ISO 27001. Data on AWS in the United States. |
 | Listed price (Dec 2026) | Free local/BYOK. Pro $14/person/month or $140/person/year. | Basic $0 with 30-day visible history. Business $14/user/month. Enterprise from $35. |
 
@@ -90,7 +90,7 @@ Be precise about the gaps, not only the architecture.
 - **No certified EU Anarlog Cloud.** Optional Cloud runs in the US. EU teams that cannot send meeting content to US-hosted AI should stay local or pin a contracted EU/BYOK endpoint in `managed_settings.json`.
 - **Built-in on-device speech is Apple Silicon only.** Windows, Linux, and Intel Macs need a local Deepgram-compatible server, Anarlog Cloud, or another configured provider.
 - **Windows and Linux desktop are still documented as beta.** macOS 15+ is the mature installer.
-- **Mobile is in beta** (TestFlight and Google Play). Granola ships iOS, Android, and Apple Watch apps on its plans.
+- **Granola ships iOS, Android, and Apple Watch apps** on its plans.
 - **No Granola-style managed enhanced-notes workspace.** Granola's product is the hosted notepad plus shared folders, recipes, and voice typing. Anarlog's product is the local database plus optional cloud features you turn on.
 - **2.0 is new.** The GPUI rebuild shipped in late November 2026. 2.0.9 (Dec 6, 2026) includes a macOS Apple Speech recording crash fix. Treat recent 2.0 releases as something to trial on your hardware, not as a finished reliability story.
 

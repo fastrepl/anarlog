@@ -20,7 +20,7 @@ Open-source note apps split into two distinct categories: meeting-capture tools 
 
 | App | Category | License | Local storage and export | Platforms | Sync / AI model |
 | --- | --- | --- | --- | --- | --- |
-| **Anarlog** | AI meeting notepad | MIT community desktop client (`apps/desktop-gpui`); commercial `enterprise/` separate | Local SQLite (`app.db`) + separate local audio files; clean Markdown export | macOS, Windows, Linux (native Rust + GPUI `2.0`); iOS & Android companion | Local Apple Silicon STT + Ollama/LM Studio, BYOK, or Pro ($14/mo) with hosted AI & E2EE Cloud Sync |
+| **Anarlog** | AI meeting notepad | MIT community desktop client (`apps/desktop-gpui`); commercial `enterprise/` separate | Local SQLite (`app.db`) + separate local audio files; clean Markdown export | macOS, Windows, Linux (native Rust + GPUI `2.0`) | Local Apple Silicon STT + Ollama/LM Studio, BYOK, or Pro ($14/mo) with hosted AI & E2EE Cloud Sync |
 | **Meetily** | AI meeting assistant | MIT Community edition; commercial Pro/Enterprise separate | Embedded SQLite; advanced exports (Markdown/PDF/DOCX) in Pro | macOS, Windows installers; Linux source build | Local Whisper/Parakeet + Ollama or BYOK; Pro ($10/user/mo annual) adds speaker ID & webhooks |
 | **Joplin** | Notebooks & encrypted notes | AGPL-3.0-or-later client; Joplin Server uses non-free Personal Use License | Local SQLite; Markdown + frontmatter & JEX import/export | macOS, Windows, Linux, iOS, Android, CLI | Optional E2EE sync via Joplin Cloud (2.99 EUR/mo+), Nextcloud, WebDAV, S3, Dropbox, OneDrive |
 | **Logseq** | Outliner & daily journal | AGPL-3.0 | OG uses `.md`/`.org` files; DB version transitions to SQLite with export | macOS, Windows, Linux, iOS, Android | Local-first graph; optional Logseq Sync (beta) or user-managed file sync on OG |
@@ -43,7 +43,7 @@ Only **Anarlog** and **Meetily** in this comparison are built specifically to ca
 
 ### 1. Anarlog: MIT-licensed meeting notepad with local SQLite and AI choice
 
-[Anarlog](/) is a native Rust and GPUI (`2.0`) desktop meeting notepad for macOS, Windows, and Linux, paired with iOS and Android companion apps. Its community desktop client (`apps/desktop-gpui`) and community packages are MIT-licensed on [GitHub](https://github.com/fastrepl/anarlog), while commercial `enterprise/` components are licensed separately.
+[Anarlog](/) is a native Rust and GPUI (`2.0`) desktop meeting notepad for macOS, Windows, and Linux. Its community desktop client (`apps/desktop-gpui`) and community packages are MIT-licensed on [GitHub](https://github.com/fastrepl/anarlog), while commercial `enterprise/` components are licensed separately.
 
 During a call, Anarlog captures your microphone and system audio locally at the OS level so no meeting bot ever asks to join. You take manual notes in the editor while a transcript runs alongside them, then Anarlog combines your observations with the transcript to produce a structured summary.
 
@@ -53,7 +53,7 @@ Anarlog decouples **Transcription** and **Intelligence** in Settings so your tea
 
 - **On-device local models:** On Apple Silicon Macs, built-in speech options include Soniqo Parakeet Streaming (live), Soniqo Parakeet Batch (post-call with speaker labels), Apple Speech (macOS 26), and whisper.cpp `.bin` files. Pair speech with local Intelligence via Ollama, LM Studio, Unsloth, or eligible Apple Intelligence. On Windows, Linux, and Intel Macs, configure a local Deepgram-compatible server for on-network speech.
 - **Bring Your Own Key (BYOK):** Send requests directly from the client using your own API keys for OpenAI, Anthropic, Google Gemini, Mistral, OpenRouter, Deepgram, or compatible internal gateways. Keys stay in your OS credential store.
-- **Optional Anarlog Pro:** At $14/person/month or $140/person/year on [Anarlog Pricing](/pricing/), Pro adds managed cloud transcription and LLM, E2EE Cloud Sync across unlimited desktop and mobile devices, system-wide dictation, note sharing, custom templates, and personal or team automations.
+- **Optional Anarlog Pro:** At $14/person/month or $140/person/year on [Anarlog Pricing](/pricing/), Pro adds managed cloud transcription and LLM, E2EE Cloud Sync across unlimited devices, system-wide dictation, note sharing, custom templates, and personal or team automations.
 
 **Tradeoffs to check:** Anarlog cannot join a meeting unattended when your computer is off, built-in on-device speech models require Apple Silicon, and enabling optional hosted AI, note sharing, or Cloud Sync introduces explicit network paths covered in [Data, privacy, and retention](https://docs.anarlog.so/data-and-privacy).
 
