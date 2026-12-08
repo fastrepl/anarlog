@@ -37,6 +37,7 @@ pub fn app_start_ms() -> u64 {
 
 pub fn set_telemetry_enabled(enabled: bool) {
     TELEMETRY_ENABLED.store(enabled, Ordering::SeqCst);
+    anlg_host::set_usage_data_shared(enabled);
     if enabled {
         analytics::sync_identity();
         analytics::sync_settings_properties_if_pending();
@@ -94,7 +95,7 @@ pub fn apply_consent(snapshot: &Snapshot) {
 /// Serializes tests that flip the process-wide consent flags or the global Sentry client, and
 /// clears revocations an earlier test left behind.
 #[cfg(test)]
-fn consent_test_guard() -> std::sync::MutexGuard<'static, ()> {
+pub(crate) fn consent_test_guard() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let guard = LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
     TELEMETRY_REVOKED.store(false, Ordering::SeqCst);
@@ -248,6 +249,15 @@ fn read_database_consent_rows(database: &Path) -> Option<Vec<Value>> {
 }
 
 pub fn init_sentry(channel: Option<Channel>) -> Option<::sentry::ClientInitGuard> {
+    desktop_runtime::report_cloudsync_initialization_failures(|failure| {
+        capture_operational_error_with_code(
+            "cloud_sync_initialize",
+            None,
+            "",
+            None,
+            Some(failure.as_str()),
+        )
+    });
     sentry::init(channel)
 }
 
@@ -276,6 +286,24 @@ pub fn capture_operational_error(
     sentry::capture_operational_error(operation, stage, error, provider, status_code);
 }
 
+/// `capture_operational_error` tagged with a content-free `error.code` when one is known.
+pub fn capture_operational_error_with_code(
+    operation: &'static str,
+    stage: Option<&'static str>,
+    error: &str,
+    provider: Option<&str>,
+    error_code: Option<&'static str>,
+) {
+    ::sentry::with_scope(
+        |scope| {
+            if let Some(code) = error_code {
+                scope.set_tag("error.code", code);
+            }
+        },
+        || sentry::capture_operational_error(operation, stage, error, provider, None),
+    );
+}
+
 pub fn track(event: impl Into<String>, props: &[(&str, Value)]) {
     analytics::track(event, props);
 }
@@ -284,12 +312,30 @@ pub fn set_properties(set: Map<String, Value>, set_once: Map<String, Value>) {
     analytics::set_properties(set, set_once);
 }
 
-pub fn identify(user_id: &str, plan: &str, trial_end: Option<i64>, created_at: Option<&str>) {
-    analytics::identify(user_id, plan, trial_end, created_at);
+/// Attributes analytics to the locally signed-in account as soon as it is known, before the
+/// account and its plan load. Only whether the email is on a team domain is kept.
+pub fn set_account(user_id: Option<&str>, email: Option<&str>) {
+    analytics::set_account(user_id, email);
+}
+
+pub fn identify(
+    user_id: &str,
+    email: Option<&str>,
+    plan: &str,
+    trial_end: Option<i64>,
+    created_at: Option<&str>,
+) {
+    analytics::identify(user_id, email, plan, trial_end, created_at);
 }
 
 pub fn sync_settings_properties(snapshot: &Snapshot) {
     analytics::sync_settings_properties(snapshot);
+}
+
+/// Startup has restored the saved sign-in, or found none. Settings are sent from then on, so
+/// they reach the person the restored session belongs to.
+pub fn restore_identity_finished() {
+    analytics::restore_identity_finished();
 }
 
 pub fn track_first_open_if_needed(shipping_store: Option<&Arc<StoreJson>>) {

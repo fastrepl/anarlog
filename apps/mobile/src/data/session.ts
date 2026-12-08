@@ -1,3 +1,4 @@
+import { ACCOUNT_SCOPE_CTE, visibleToAccount } from "@/data/account-scope";
 import {
   markdownWithTitle,
   plainTextToDoc,
@@ -151,6 +152,7 @@ export async function createSession(options?: {
 export type { SessionDetail } from "@/data/session-detail";
 
 const SESSION_DETAIL_SQL = `
+WITH ${ACCOUNT_SCOPE_CTE}
 SELECT
   sessions.id,
   sessions.title,
@@ -191,9 +193,13 @@ LEFT JOIN session_documents AS note
     )
   )
 WHERE sessions.id = ? AND sessions.deleted_at IS NULL
+  AND ${visibleToAccount("sessions")}
 `;
 
-export function useSessionDetail(sessionId: string): {
+export function useSessionDetail(
+  sessionId: string,
+  accountUserId: string | null = null,
+): {
   data: SessionDetail | null;
   isLoading: boolean;
 } {
@@ -202,7 +208,7 @@ export function useSessionDetail(sessionId: string): {
     SessionDetail | null
   >({
     sql: SESSION_DETAIL_SQL,
-    params: [sessionId],
+    params: [accountUserId, sessionId],
     mapRows: mapSessionDetailRows,
   });
   return { data: data ?? null, isLoading };

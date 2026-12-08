@@ -1,6 +1,9 @@
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
-use anlg_listener_core::{TranscriptionMode, actors::SessionParams};
+use anlg_listener_core::{
+    TranscriptionMode,
+    actors::{SessionParams, resolve_transcription_mode},
+};
 use anlg_listener2_core::{BatchParams, BatchProvider};
 use desktop_runtime::{Result, RuntimeHandle, ServiceError, SessionId};
 use futures::future::BoxFuture;
@@ -25,6 +28,59 @@ impl ProviderKind {
             Self::Stt => "stt",
             Self::Llm => "llm",
         }
+    }
+}
+
+/// The Anarlog account error a signed-out provider lookup returns.
+pub(crate) const SIGN_IN_FOR_AI: &str = "Sign in to use Anarlog AI";
+
+/// Transcription that can't start until the user changes a setting, unlike an error a retry
+/// may clear. The message is the start's error, so the app can recognize it and offer the fix.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Setup {
+    Provider,
+    SignIn,
+    Plan,
+    ApiKey,
+    Model,
+}
+
+impl Setup {
+    pub const fn message(self) -> &'static str {
+        match self {
+            Self::Provider => "Transcription isn't set up. Choose a provider in Settings.",
+            Self::SignIn => {
+                "Anarlog transcription needs you to sign in. Sign in, or choose another provider in Settings."
+            }
+            Self::Plan => {
+                "Anarlog transcription needs an active plan or trial. Choose on-device transcription or your own API key in Settings."
+            }
+            Self::ApiKey => "Your transcription provider needs an API key. Add it in Settings.",
+            Self::Model => {
+                "Your on-device transcription model isn't downloaded yet. Download it in Settings."
+            }
+        }
+    }
+
+    pub fn of(error: &ServiceError) -> Option<Self> {
+        let ServiceError::Failed(message) = error else {
+            return None;
+        };
+        [
+            Self::Provider,
+            Self::SignIn,
+            Self::Plan,
+            Self::ApiKey,
+            Self::Model,
+        ]
+        .into_iter()
+        .find(|setup| setup.message() == message.as_ref())
+    }
+}
+
+impl From<Setup> for ServiceError {
+    fn from(setup: Setup) -> Self {
+        failure(setup.message())
     }
 }
 
@@ -196,10 +252,29 @@ impl ProviderServices {
         batch: bool,
     ) -> Result<Connection> {
         let provider = preferences.text(&format!("current_{}_provider", kind.key()));
-        let model = preferences.text(&format!("current_{}_model", kind.key()));
-        if provider.is_empty() || model.is_empty() {
-            return Err(failure(NO_PROVIDER));
+        let mut model = preferences.text(&format!("current_{}_model", kind.key()));
+        if matches!(kind, ProviderKind::Stt) {
+            model = crate::product::provider_catalog::stt_model(&provider, &model).into();
         }
+        if provider.is_empty() || model.is_empty() {
+            return Err(match kind {
+                ProviderKind::Stt => Setup::Provider.into(),
+                ProviderKind::Llm => failure(NO_PROVIDER),
+            });
+        }
+        self.connect(preferences, kind, provider, model, batch)
+            .await
+    }
+
+    async fn connect(
+        &self,
+        preferences: &Preferences,
+        kind: ProviderKind,
+        provider: String,
+        model: String,
+        batch: bool,
+    ) -> Result<Connection> {
+        let stt = matches!(kind, ProviderKind::Stt);
         let config = preferences.provider(kind, &provider);
         let mut connection = Connection {
             provider,
@@ -209,11 +284,10 @@ impl ProviderServices {
             self_human_id: None,
             device_fingerprint: String::new(),
         };
-        let local = matches!(kind, ProviderKind::Stt)
-            && is_local(&connection.provider, &connection.model)
-            || matches!(kind, ProviderKind::Llm) && connection.provider == "local";
+        let local = stt && is_local(&connection.provider, &connection.model)
+            || !stt && connection.provider == "local";
         if local {
-            let file = if connection.provider == "local_file" || connection.model == "local-file" {
+            let file = if connection.model == "local-file" {
                 let path = preferences.text("local_stt_model_path");
                 if path.is_empty() {
                     return Err(failure(NO_LOCAL_MODEL_FILE));
@@ -227,7 +301,17 @@ impl ProviderServices {
                 file,
                 batch,
             })
-            .await?;
+            .await
+            .map_err(|error| match &error {
+                ServiceError::Failed(message)
+                    if stt
+                        && message.as_ref()
+                            == crate::product::local::models::MODEL_NOT_DOWNLOADED =>
+                {
+                    Setup::Model.into()
+                }
+                _ => error,
+            })?;
             if connection.base_url.is_empty() {
                 return Err(failure("The local model did not return a ready endpoint."));
             }
@@ -237,12 +321,25 @@ impl ProviderServices {
             return Ok(connection);
         }
         if connection.provider == "anarlog" || connection.provider == "hyprnote" {
-            let access = (self.cloud)().await?;
+            let access = (self.cloud)().await.map_err(|error| match &error {
+                ServiceError::Failed(message) if stt && message.as_ref() == SIGN_IN_FOR_AI => {
+                    Setup::SignIn.into()
+                }
+                _ => error,
+            })?;
             if access.access_token.is_empty() {
-                return Err(failure(SIGNED_OUT_CLOUD));
+                return Err(if stt {
+                    Setup::SignIn.into()
+                } else {
+                    failure(SIGNED_OUT_CLOUD)
+                });
             }
             if !access.is_paid {
-                return Err(failure(PLAN_LAPSED));
+                return Err(if stt {
+                    Setup::Plan.into()
+                } else {
+                    failure(PLAN_LAPSED)
+                });
             }
             // Hosted credentials only travel to the configured first-party API.
             connection.base_url = format!("{}/{}", self.api_url.trim_end_matches('/'), kind.key());
@@ -263,21 +360,36 @@ impl ProviderServices {
                 }
                 .ok_or_else(|| failure(MISSING_BASE_URL))?;
             }
-            connection.api_key = (self.secret)(kind, connection.provider.clone())
-                .await?
+            let key_optional = match kind {
+                ProviderKind::Stt => matches!(connection.provider.as_str(), "nvidia" | "custom"),
+                ProviderKind::Llm => matches!(
+                    connection.provider.as_str(),
+                    "ollama" | "lmstudio" | "custom" | "apple_foundation"
+                ),
+            };
+            let stored = match (self.secret)(kind, connection.provider.clone()).await {
+                Ok(stored) => stored,
+                // A keyless local server must work where no keyring runs, as on minimal Linux desktops.
+                Err(_)
+                    if key_optional
+                        && reqwest::Url::parse(&connection.base_url).is_ok_and(|url| {
+                            crate::product::providers::is_private_network_url(&url)
+                        }) =>
+                {
+                    None
+                }
+                Err(error) => return Err(error),
+            };
+            connection.api_key = stored
                 .unwrap_or_else(|| config["api_key"].as_str().unwrap_or_default().into())
                 .trim()
                 .into();
-            if connection.api_key.trim().is_empty()
-                && ((matches!(kind, ProviderKind::Stt)
-                    && !matches!(connection.provider.as_str(), "nvidia" | "custom"))
-                    || (matches!(kind, ProviderKind::Llm)
-                        && !matches!(
-                            connection.provider.as_str(),
-                            "ollama" | "lmstudio" | "custom" | "apple_foundation"
-                        )))
-            {
-                return Err(failure(MISSING_API_KEY));
+            if connection.api_key.is_empty() && !key_optional {
+                return Err(if stt {
+                    Setup::ApiKey.into()
+                } else {
+                    failure(MISSING_API_KEY)
+                });
             }
         }
         let url = reqwest::Url::parse(&connection.base_url)
@@ -297,9 +409,16 @@ impl ProviderServices {
 
     pub async fn capture(&self, session: SessionId) -> Result<CaptureConfig> {
         let preferences = preferences(&self.runtime).await?;
-        let connection = self
+        let connection = match self
             .connection(&preferences, ProviderKind::Stt, false)
-            .await?;
+            .await
+        {
+            Err(error) if Setup::of(&error).is_some() => self
+                .ready_on_device(&preferences, false)
+                .await
+                .ok_or(error)?,
+            connection => connection?,
+        };
         let (memo, participants, mut keywords) = self.session_hints(session.clone()).await?;
         let self_human_id = self
             .runtime
@@ -356,11 +475,119 @@ impl ProviderServices {
         })
     }
 
+    /// The first installed on-device engine, in the provider list's order, so a recording
+    /// whose chosen transcription needs setup still gets transcribed on this device. Repair
+    /// later resolves the chosen provider again, so it can use that provider once it is set up.
+    /// An engine counts only when the model and language it will run are already downloaded.
+    async fn ready_on_device(&self, preferences: &Preferences, batch: bool) -> Option<Connection> {
+        let installed = (self.on_device)().await.installed_stt_models;
+        // Capture start refuses a batch engine when the recording's audio isn't saved.
+        let live_only = !batch
+            && Retention::from_setting(preferences.value("audio_retention"))
+                .is_ok_and(|retention| retention == Retention::Never);
+        for provider in crate::product::provider_catalog::STT {
+            for model in crate::product::provider_catalog::stt_models(provider.id) {
+                // Soniqo's batch path runs its batch model, whose assets are downloaded separately.
+                let soniqo = model
+                    .parse::<anlg_transcribe_soniqo::SoniqoModel>()
+                    .ok()
+                    .filter(|_| provider.id == "soniqo")
+                    .map(|soniqo| if batch { soniqo.batch_model() } else { soniqo });
+                let model = soniqo.map_or(*model, |soniqo| soniqo.as_str());
+                if !is_local(provider.id, model) || !installed.contains(model) {
+                    continue;
+                }
+                if let Some(soniqo) = soniqo
+                    && !preferences
+                        .languages()
+                        .is_ok_and(|languages| soniqo.supports_languages(&languages))
+                {
+                    continue;
+                }
+                if provider.id == "local_file" {
+                    // Whisper always runs batch, so don't start its server for a recording that
+                    // can't use it.
+                    if live_only {
+                        continue;
+                    }
+                    if let Ok(anlg_local_model::LocalModel::Whisper(whisper)) =
+                        crate::product::local::models::ModelService::resolve(model)
+                    {
+                        let supported = whisper.supported_languages();
+                        if !preferences.languages().is_ok_and(|languages| {
+                            languages.iter().all(|language| {
+                                supported
+                                    .iter()
+                                    .any(|whisper| whisper.iso639() == language.iso639())
+                            })
+                        }) {
+                            continue;
+                        }
+                    }
+                }
+                // Apple Speech runs the meeting's language, which may differ from the one
+                // Settings downloaded.
+                if provider.id == "apple_speech" {
+                    let Ok(languages) = preferences.languages() else {
+                        continue;
+                    };
+                    let downloaded = tokio::task::spawn_blocking(move || {
+                        anlg_transcribe_speechanalyzer::resolve_session_locale(&languages)
+                            .is_some_and(|locale| {
+                                anlg_transcribe_speechanalyzer::is_model_downloaded(&locale)
+                                    .unwrap_or(false)
+                            })
+                    })
+                    .await
+                    .unwrap_or(false);
+                    if !downloaded {
+                        continue;
+                    }
+                }
+                if let Ok(connection) = self
+                    .connect(
+                        preferences,
+                        ProviderKind::Stt,
+                        provider.id.into(),
+                        model.into(),
+                        batch,
+                    )
+                    .await
+                {
+                    if live_only
+                        && preferences.languages().is_ok_and(|languages| {
+                            resolve_transcription_mode(
+                                if connection.provider == "local_file"
+                                    || connection.model == "local-file"
+                                {
+                                    TranscriptionMode::Batch
+                                } else {
+                                    TranscriptionMode::Live
+                                },
+                                &connection.base_url,
+                                &connection.model,
+                                &languages,
+                            ) == TranscriptionMode::Batch
+                        })
+                    {
+                        continue;
+                    }
+                    return Some(connection);
+                }
+            }
+        }
+        None
+    }
+
     pub async fn batch(&self, session: SessionId, path: PathBuf) -> Result<BatchParams> {
         let preferences = preferences(&self.runtime).await?;
-        let connection = self
-            .connection(&preferences, ProviderKind::Stt, true)
-            .await?;
+        let connection = match self.connection(&preferences, ProviderKind::Stt, true).await {
+            Err(error) if Setup::of(&error).is_some() => self
+                .ready_on_device(&preferences, true)
+                .await
+                .ok_or(error)?,
+            connection => connection?,
+        };
         let (_, _, mut keywords) = self.session_hints(session.clone()).await?;
         keywords.extend(preferences.strings("personalization_dictionary_terms")?);
         normalize_keywords(&mut keywords);

@@ -141,3 +141,112 @@ export function getInvoiceAnalyticsProperties(invoice: Stripe.Invoice) {
     stripe_invoice_id: invoice.id,
   };
 }
+
+const DECLINE_CODES_BY_CLASS = {
+  insufficient_funds: [
+    "insufficient_funds",
+    "card_velocity_exceeded",
+    "withdrawal_count_limit_exceeded",
+  ],
+  expired_card: ["expired_card"],
+  authentication_required: [
+    "authentication_required",
+    "authentication_not_handled",
+    "mobile_device_authentication_required",
+    "payment_intent_authentication_failure",
+  ],
+  incorrect_details: [
+    "incorrect_address",
+    "incorrect_cvc",
+    "incorrect_number",
+    "incorrect_pin",
+    "incorrect_zip",
+    "invalid_cvc",
+    "invalid_expiry_month",
+    "invalid_expiry_year",
+    "invalid_number",
+    "invalid_pin",
+  ],
+  fraud_suspected: [
+    "fraudulent",
+    "lost_card",
+    "merchant_blacklist",
+    "pickup_card",
+    "security_violation",
+    "stolen_card",
+  ],
+  processing_error: [
+    "approve_with_id",
+    "issuer_not_available",
+    "processing_error",
+    "reenter_transaction",
+    "try_again_later",
+  ],
+  generic_decline: [
+    "call_issuer",
+    "card_declined",
+    "card_not_supported",
+    "currency_not_supported",
+    "do_not_honor",
+    "generic_decline",
+    "not_permitted",
+    "restricted_card",
+    "transaction_not_allowed",
+  ],
+};
+
+const declineClassByCode = new Map(
+  Object.entries(DECLINE_CODES_BY_CLASS).flatMap(([declineClass, codes]) =>
+    codes.map((code) => [code, declineClass] as const),
+  ),
+);
+
+// Expects `payments.data.payment.payment_intent` expanded. Only the class
+// leaves this function: decline codes, messages and card details stay here.
+// The invoice is retrieved after the webhook, so it is "unknown" once paid or
+// when its retry count differs from the event's. Stripe doesn't count every
+// manual retry, so the class is best-effort. An invoice can hold several
+// payments, so only an unpaid attempt with an error is classified.
+export function getDeclineClass(
+  invoice: Stripe.Invoice,
+  eventAttemptCount: number,
+) {
+  if (
+    invoice.status === "paid" ||
+    invoice.attempt_count !== eventAttemptCount
+  ) {
+    return "unknown";
+  }
+
+  const payments = invoice.payments?.data ?? [];
+  if (payments.length === 0) {
+    return "no_payment_method";
+  }
+
+  const openIntents = payments.flatMap(({ is_default, status, payment }) =>
+    status === "open" &&
+    typeof payment.payment_intent === "object" &&
+    payment.payment_intent.status !== "succeeded"
+      ? [{ isDefault: is_default, intent: payment.payment_intent }]
+      : [],
+  );
+  const failed = openIntents.filter(({ intent }) => intent.last_payment_error);
+  if (failed.length === 0) {
+    return openIntents.length === 1 && !openIntents[0]?.intent.payment_method
+      ? "no_payment_method"
+      : "unknown";
+  }
+
+  const attempt =
+    failed.length === 1 ? failed[0] : failed.find(({ isDefault }) => isDefault);
+  const error = attempt?.intent.last_payment_error;
+  if (!error) {
+    return "unknown";
+  }
+
+  return (
+    declineClassByCode.get(error.decline_code ?? "") ??
+    declineClassByCode.get(error.code ?? "") ??
+    (error.type === "card_error" ? "generic_decline" : "other")
+  );
+}

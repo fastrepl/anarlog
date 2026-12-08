@@ -1,3 +1,9 @@
+import {
+  simpleIconsApple,
+  simpleIconsLinux,
+  simpleIconsWindows,
+} from "./icons/index.ts";
+
 const latestStableDownloadUrl =
   "https://desktop.anarlog.so/download/latest/platform";
 
@@ -17,59 +23,16 @@ export const appleIntelDownloadUrl = getStableDownloadUrl("dmg-x86_64");
 export const windowsStoreDownloadUrl =
   "https://apps.microsoft.com/detail/XPDLN196NKSW10";
 
-export const comingSoonPlatforms = ["Apple Watch", "Galaxy Watch"] as const;
-
 export const platformIcons = {
-  macOS: "simple-icons:apple",
-  Windows: "simple-icons:windows",
-  Linux: "simple-icons:linux",
-  iOS: "simple-icons:apple",
-  Android: "simple-icons:android",
+  macOS: simpleIconsApple,
+  Windows: simpleIconsWindows,
+  Linux: simpleIconsLinux,
 } as const;
-
-export const mobileLaunchLabel = "Coming October";
-
-export const mobileDownloadSections = [
-  {
-    platform: "ios",
-    name: "iOS",
-    status: mobileLaunchLabel,
-    available: false,
-    description: "The iPhone and iPad app launches in October.",
-    downloads: [
-      {
-        name: "TestFlight",
-        detail: "iPhone and iPad · Public beta",
-        url: "https://testflight.apple.com/join/y7WJCXvG",
-        actionLabel: "Join TestFlight",
-        showInMenu: true,
-      },
-    ],
-  },
-  {
-    platform: "android",
-    name: "Android",
-    status: mobileLaunchLabel,
-    available: false,
-    description: "The Android app launches in October on Google Play.",
-    downloads: [
-      {
-        name: "Google Play",
-        detail: "Android · Open beta",
-        url: "https://play.google.com/apps/testing/so.anarlog.mobile",
-        actionLabel: "Join open beta",
-        showInMenu: true,
-      },
-    ],
-  },
-] as const;
 
 export const desktopDownloadSections = [
   {
     platform: "macos",
     name: "macOS",
-    status: null,
-    available: true,
     description: "Choose the build that matches your Mac.",
     downloads: [
       {
@@ -89,8 +52,6 @@ export const desktopDownloadSections = [
   {
     platform: "windows",
     name: "Windows",
-    status: null,
-    available: true,
     description: "Choose a direct download or install from Microsoft Store.",
     downloads: [
       {
@@ -111,8 +72,6 @@ export const desktopDownloadSections = [
   {
     platform: "linux",
     name: "Linux",
-    status: null,
-    available: true,
     description:
       "APT, AppImage, and Debian packages for x64 and ARM64, plus a PKGBUILD for Arch.",
     downloads: [
@@ -181,9 +140,9 @@ export function detectDownloadPlatform(
 export function getOrderedDownloadSections(
   preferredPlatform: DownloadPlatform,
 ) {
-  const sections = [...desktopDownloadSections, ...mobileDownloadSections];
+  const sections = [...desktopDownloadSections];
   const preferred = sections.filter(
-    (section) => section.platform === preferredPlatform && section.available,
+    (section) => section.platform === preferredPlatform,
   );
   return [
     ...preferred,

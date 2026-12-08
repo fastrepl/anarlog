@@ -409,6 +409,13 @@ fn summary_ids(details: &[Value], session: &SessionId, transcript_done: bool) ->
     }
 }
 
+/// The empty body a generation creates before it writes anything.
+pub(crate) fn summary_unwritten(body_format: &str, body: &str) -> bool {
+    body_format == "prosemirror_json"
+        && serde_json::from_str::<Value>(body)
+            .is_ok_and(|body| body == json!({"type": "doc", "content": []}))
+}
+
 /// Shipping's `hasSummaryContent`: text or non-text content beyond a synthesized title heading.
 pub(crate) fn summary_has_content(body: &str, title: &str) -> bool {
     const TEXT_CONTAINER_TYPES: &[&str] = &[
@@ -2764,10 +2771,15 @@ impl NoteView {
                 first_line_title(&document.body).is_some()
             }
         });
+        let unwritten = !has_content
+            && document
+                .as_ref()
+                .is_some_and(|document| summary_unwritten(&document.body_format, &document.body));
         let title = session.summary.title.to_string();
         if let Some(state) = self.summary_state(
             document.as_ref().map(|document| &document.id),
             has_content,
+            unwritten,
             &title,
             colors,
             cx,
@@ -3549,7 +3561,16 @@ impl NoteView {
                 .into_any_element();
         }
         let recording = self.mode == SessionMode::Active;
-        let control = crate::i18n::t_resolved(if recording { "Stop" } else { "Record" }, cx);
+        let control = crate::i18n::t_resolved(
+            if recording {
+                "Stop"
+            } else if self.details.is_welcome == Some(true) {
+                "Join & record"
+            } else {
+                "Record"
+            },
+            cx,
+        );
         div()
             .id("record-note")
             .mx_1()
@@ -4517,6 +4538,83 @@ mod tests {
             summary.size.height > px(200.),
             "summary editor collapsed to {summary:?}"
         );
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn an_empty_summary_left_by_a_failed_run_offers_generate_after_a_restart(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let open = futures::executor::block_on(
+            runtime
+                .create_note("Welcome to Anarlog".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let session = open.summary.id.clone();
+        execute(
+            &runtime,
+            "INSERT OR REPLACE INTO app_settings (id, value_json) VALUES ('current_llm_provider', '\"ollama\"'), ('current_llm_model', '\"qwen3:1.7b\"')",
+            vec![],
+        );
+        // The row a generation leaves when it fails before writing anything.
+        execute(
+            &runtime,
+            "INSERT INTO session_documents (id, session_id, kind, template_id, title, body_format, body, sort_order)
+             VALUES ('failed-summary', ?, 'summary', '', 'Summary', 'prosemirror_json', '{\"type\":\"doc\",\"content\":[]}', 0)",
+            vec![json!(session.0)],
+        );
+        cx.update(crate::ui::theme::UiFonts::init);
+        let (note, cx) =
+            cx.add_window_view(|window, cx| NoteView::new(runtime.clone(), window, cx));
+        note.update(cx, |note, cx| note.open(session, cx));
+        let mut generate = None;
+        for _ in 0..400 {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+            generate = cx.debug_bounds("generate-summary");
+            if generate.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            generate.is_some(),
+            "the empty summary offers Generate summary"
+        );
+        assert!(cx.debug_bounds("summary-editor").is_none());
+
+        // A summary the user cleared keeps its editor.
+        let cleared =
+            futures::executor::block_on(runtime.create_note("Cleared".into()).unwrap().receive())
+                .unwrap();
+        execute(
+            &runtime,
+            "INSERT INTO session_documents (id, session_id, kind, template_id, title, body_format, body, sort_order)
+             VALUES ('cleared-summary', ?, 'summary', '', 'Summary', 'prosemirror_json', '{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\"}]}', 0)",
+            vec![json!(cleared.summary.id.0)],
+        );
+        note.update(cx, |note, cx| note.open(cleared.summary.id.clone(), cx));
+        let mut editor = None;
+        for _ in 0..400 {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+            editor = cx.debug_bounds("summary-editor");
+            if editor.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(editor.is_some(), "a cleared summary opens its editor");
+        assert!(cx.debug_bounds("generate-summary").is_none());
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
