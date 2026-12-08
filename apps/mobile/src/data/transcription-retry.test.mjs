@@ -1487,7 +1487,9 @@ test("a transcript of an older audio version leaves audio appended meanwhile pen
 
   const requests = fixture.requests;
   const run = transcribeSession("appended");
-  while (fixture.requests === requests) await new Promise(setImmediate);
+  for (let tick = 0; fixture.requests === requests && tick < 100; tick++)
+    await new Promise(setImmediate);
+  assert.equal(fixture.requests, requests + 1);
   // Another device appends audio recorded without transcription meanwhile.
   db.exec(`UPDATE session_attachments
     SET sha256 = 'newer', metadata_json = json_set(metadata_json, '$.untranscribed_audio', json('true'))
