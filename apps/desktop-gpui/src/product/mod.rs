@@ -1038,7 +1038,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn hub_pages_open_the_pages_kept_out_of_the_sidebar(cx: &mut TestAppContext) {
+    fn hub_pages_open_their_linked_pages(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
         cx.update(crate::ui::theme::UiFonts::init);
         let directory = tempfile::tempdir().unwrap();
@@ -1058,8 +1058,26 @@ mod tests {
             (
                 ProductRoute::Integrations,
                 "developers",
+                "calendar",
+                "page-link-calendar",
+            ),
+            (
+                ProductRoute::Integrations,
+                "developers",
                 "crm",
                 "page-link-crm",
+            ),
+            (
+                ProductRoute::Integrations,
+                "developers",
+                "imports",
+                "page-link-imports",
+            ),
+            (
+                ProductRoute::Integrations,
+                "developers",
+                "automations",
+                "page-link-automations",
             ),
         ] {
             let (pane, cx) = cx.add_window_view(|window, cx| {
@@ -1072,11 +1090,17 @@ mod tests {
                     cx,
                 )
             });
+            let opened = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let recorded = opened.clone();
+            let _subscription = cx.update(|_, cx| {
+                cx.subscribe(&pane, move |_, OpenWorkspaceSection(section), _| {
+                    recorded.lock().unwrap().push(*section);
+                })
+            });
             cx.simulate_resize(gpui::size(px(900.), px(4000.)));
             cx.update(|window, cx| window.draw(cx).clear(cx));
             cx.run_until_parked();
             assert_eq!(pane.read_with(cx, |pane, _| pane.active.id), hub);
-            assert!(!navigation::in_sidebar(navigation::page(link)));
             // Your info sits above the account links and grows once its profile read lands.
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
             while !pane.read_with(cx, |pane, cx| {
@@ -1098,7 +1122,12 @@ mod tests {
                 .unwrap_or_else(|| panic!("{hub} links to {link}"));
             cx.simulate_click(button.center(), Modifiers::none());
             cx.run_until_parked();
-            assert_eq!(pane.read_with(cx, |pane, _| pane.active.id), link);
+            if navigation::opens_workspace(navigation::page(link)) {
+                assert_eq!(*opened.lock().unwrap(), vec![link]);
+                assert_eq!(pane.read_with(cx, |pane, _| pane.active.id), hub);
+            } else {
+                assert_eq!(pane.read_with(cx, |pane, _| pane.active.id), link);
+            }
             drop(pane);
         }
 
