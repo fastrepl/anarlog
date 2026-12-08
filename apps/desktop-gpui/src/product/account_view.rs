@@ -1509,7 +1509,7 @@ impl ProductPane {
                 crate::telemetry::track(
                     "trial_checkout_started",
                     &[
-                        ("plan", serde_json::json!("pro")),
+                        ("target_plan", serde_json::json!("pro")),
                         ("period", serde_json::json!(period)),
                         ("source", serde_json::json!("settings")),
                     ],
@@ -1530,7 +1530,7 @@ impl ProductPane {
                 crate::telemetry::track(
                     "upgrade_clicked",
                     &[
-                        ("plan", serde_json::json!("pro")),
+                        ("target_plan", serde_json::json!("pro")),
                         ("period", serde_json::json!(period)),
                         ("source", serde_json::json!("settings")),
                     ],

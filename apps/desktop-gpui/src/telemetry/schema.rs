@@ -281,7 +281,10 @@ pub(super) const EVENTS: &[(&str, &[&str])] = &[
             "sentry_event_id",
         ],
     ),
-    ("trial_checkout_started", &["period", "plan", "source"]),
+    (
+        "trial_checkout_started",
+        &["period", "source", "target_plan"],
+    ),
     (
         "trial_flow_client_error",
         &[
@@ -314,7 +317,7 @@ pub(super) const EVENTS: &[(&str, &[&str])] = &[
             "sentry_event_id",
         ],
     ),
-    ("upgrade_clicked", &["period", "plan", "source"]),
+    ("upgrade_clicked", &["period", "source", "target_plan"]),
     ("user_signed_in", &["download_token"]),
     ("user_signed_out", &[]),
     ("welcome_meeting_note_completed", &[]),

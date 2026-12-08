@@ -906,21 +906,28 @@ mod tests {
 
         assert!(core.track("app_opened".into(), &[]));
         assert!(core.flush(Duration::from_secs(5)));
-        assert!(core.identify("user-1", "pro", None, None));
+        assert!(core.identify("user-1", "free", None, None));
         assert!(core.track("app_opened".into(), &[]));
+        assert!(core.track("upgrade_clicked".into(), &[("target_plan", json!("pro"))]));
         assert!(core.flush(Duration::from_secs(5)));
         core.clear_identity();
         assert!(core.track("app_opened".into(), &[]));
         assert!(core.flush(Duration::from_secs(5)));
 
-        let opened: Vec<Value> = rt
+        let events: Vec<Value> = rt
             .block_on(server.received_requests())
             .unwrap()
             .iter()
             .map(|request| serde_json::from_slice::<Value>(&request.body).unwrap())
-            .filter(|body| body["event"] == "app_opened")
-            .map(|body| body["properties"].clone())
             .collect();
+        let properties = |event: &str| -> Vec<Value> {
+            events
+                .iter()
+                .filter(|body| body["event"] == event)
+                .map(|body| body["properties"].clone())
+                .collect()
+        };
+        let opened = properties("app_opened");
         assert_eq!(opened.len(), 3);
         let first = &opened[0];
         assert_eq!(first["build_channel"], "nightly");
@@ -935,8 +942,11 @@ mod tests {
             first.get("plan").is_none(),
             "no plan before the account loads"
         );
-        assert_eq!(opened[1]["plan"], "pro");
+        assert_eq!(opened[1]["plan"], "free");
         assert_eq!(opened[2]["plan"], "signed_out");
+        let upgrade = &properties("upgrade_clicked")[0];
+        assert_eq!(upgrade["plan"], "free", "the current plan");
+        assert_eq!(upgrade["target_plan"], "pro", "the plan being bought");
     }
 
     #[test]

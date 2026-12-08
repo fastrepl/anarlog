@@ -24,7 +24,7 @@ Events go to PostHog only while "Share usage data" is on. Nothing here carries t
 | `cpu_class` | `apple_m1`, `apple_m2`, ... by Apple silicon generation (Pro, Max and Ultra count as their generation), `apple_other`, `intel`, `amd`, `arm_other`, `other`; never the CPU's name |
 | `ram_gb_bucket` | Installed memory rounded to the nearest common size: `8_or_less`, `16` (16 and 18 GB), `24`, `32` (32 and 36 GB), `48_64`, `96_plus`, `unknown` |
 | `locale` | System locale as language and region (`en-US`, `ko-KR`; `pt` when it has no region), `unknown` when unset |
-| `plan` | Account plan (`free`, `lite`, `trial`, `pro`, `enterprise`) or `signed_out`; absent until the account has loaded. `upgrade_clicked` and `trial_checkout_started` keep their own `plan`: the plan being bought |
+| `plan` | Account plan (`free`, `lite`, `trial`, `pro`, `enterprise`) or `signed_out`; absent until the account has loaded |
 | `$session_id` | PostHog session; rotates after 30 minutes idle or 24 hours |
 
 ## Person properties
@@ -114,7 +114,7 @@ Every failure event (`session_start_failed`, `recording_failed`, `transcription_
 | `tab_opened` | `view` | Tab opened |
 | `settings_changed` | | Settings saved |
 | `paywall_viewed` | `entry_point`, `feature` | Paywall shown |
-| `upgrade_clicked`, `trial_checkout_started` | `plan`, `period`, `source` | Checkout |
+| `upgrade_clicked`, `trial_checkout_started` | `target_plan` (the plan being bought), `period`, `source` | Checkout |
 | `trial_flow_skipped` | `reason` | Trial offer skipped |
 | `trial_flow_client_error` | failure properties | Trial flow failed in the app |
 | `trial_offer_kept_personal_email`, `trial_offer_switch_to_work_email` | | Trial offer choice |
@@ -141,4 +141,5 @@ Version 2 starts with the release that ships this schema. Compare across it with
 | `session_started` without `transcription_mode` | `transcription_mode` |
 | `os_version` and `plan` only as person properties; no build channel, device class or locale | `build_channel`, `os_version`, `plan`, `cpu_class`, `ram_gb_bucket`, `locale` on every event |
 | No timings | `app_start_ms`, `start_latency_ms`, `transcription_latency_ms`, `first_transcript_latency_ms`, `summary_latency_ms` |
+| `upgrade_clicked.plan`, `trial_checkout_started.plan`: the plan being bought | `target_plan`; `plan` is the account's current plan on every event |
 | Unlisted events and properties sent | Dropped by the client |
