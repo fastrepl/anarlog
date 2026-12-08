@@ -129,21 +129,32 @@ impl Engine {
 
     #[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
     async fn serve(&self, path: PathBuf) -> Result<String> {
+        self.serve_loadable(path, |path| {
+            anlg_whisper_local::LoadedWhisper::builder()
+                .model_path(path.to_string_lossy().into_owned())
+                .build()
+                .map(drop)
+                .map_err(|error| failure(format!("Could not load the whisper.cpp model: {error}")))
+        })
+        .await
+    }
+
+    /// `load` checks that whisper.cpp can load the file before its server starts.
+    #[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
+    async fn serve_loadable(
+        &self,
+        path: PathBuf,
+        load: impl FnOnce(PathBuf) -> Result<()> + Send + 'static,
+    ) -> Result<String> {
         let mut servers = self.servers.lock().await;
         servers.retain(|_, running| !running.task.is_finished());
         if let Some(running) = servers.get(&path) {
             return Ok(running.url.clone());
         }
-        let probe = path.to_string_lossy().into_owned();
-        tokio::task::spawn_blocking(move || {
-            anlg_whisper_local::LoadedWhisper::builder()
-                .model_path(probe)
-                .build()
-                .map(drop)
-        })
-        .await
-        .map_err(failure)?
-        .map_err(|error| failure(format!("Could not load the whisper.cpp model: {error}")))?;
+        let probe = path.clone();
+        tokio::task::spawn_blocking(move || load(probe))
+            .await
+            .map_err(failure)??;
         let router = anlg_transcribe_whisper_local::TranscribeService::builder()
             .model_path(path.clone())
             .build()
@@ -221,5 +232,24 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(error.contains("absolute"), "{error}");
+    }
+
+    #[cfg(not(all(target_os = "macos", target_arch = "x86_64")))]
+    #[tokio::test]
+    async fn choosing_another_model_file_keeps_the_earlier_files_server() {
+        let engine = Engine::default();
+        let first = engine
+            .serve_loadable(PathBuf::from("/models/first.bin"), |_| Ok(()))
+            .await
+            .unwrap();
+        let second = engine
+            .serve_loadable(PathBuf::from("/models/second.bin"), |_| Ok(()))
+            .await
+            .unwrap();
+        assert_ne!(first, second);
+
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        let address = first.trim_start_matches("http://").trim_end_matches("/v1");
+        tokio::net::TcpStream::connect(address).await.unwrap();
     }
 }
