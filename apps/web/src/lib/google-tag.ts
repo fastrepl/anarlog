@@ -1,4 +1,8 @@
 import { normalizePath } from "./analytics-sanitization.ts";
+import {
+  isAdminPathname,
+  isTelemetryPrivateLocation,
+} from "./auth-route-privacy.ts";
 import type { ConsentState } from "./cookie-consent.ts";
 
 export const GOOGLE_TAG_ID = "google-tag";
@@ -13,8 +17,10 @@ type GoogleTagWindow = Window &
 
 type GoogleTagState = {
   initialized: boolean;
+  consent: ConsentState;
   analyticsConfigured: boolean;
   adsConfigured: boolean;
+  loadedTags: Set<string>;
 };
 
 const tagStateByWindow = new WeakMap<Window, GoogleTagState>();
@@ -24,8 +30,10 @@ function getGoogleTagState(win: Window): GoogleTagState {
   if (!state) {
     state = {
       initialized: false,
+      consent: { analytics: false, marketing: false },
       analyticsConfigured: false,
       adsConfigured: false,
+      loadedTags: new Set(),
     };
     tagStateByWindow.set(win, state);
   }
@@ -42,18 +50,32 @@ function referringSite(referrer: string) {
   }
 }
 
-const AD_CLICK_ID_PARAMETERS = ["gclid", "gbraid", "wbraid"];
+// Google Ads reads these from the address itself to credit a conversion. They
+// are the only query keys it may see, so it stays off when any other is there.
+const AD_CLICK_PARAMETERS = [
+  "gclid",
+  "gbraid",
+  "wbraid",
+  "dclid",
+  "gclsrc",
+  "gad_source",
+  "gad_campaignid",
+];
+
+// Google Analytics' site search reads these from the address itself and
+// reports their values as search terms.
+const SITE_SEARCH_PARAMETERS = ["q", "s", "search", "query", "keyword"];
 
 // Google tags otherwise read the full address, which can carry codes, ids and
 // campaign parameters. They get the page with identifier-like path segments
-// masked and no query. Google Ads also gets its click ids, which it needs to
-// credit a conversion.
+// masked and no query. Google Ads also gets its click parameters, which it
+// needs to credit a conversion.
 function pageLocation({ clickIds }: { clickIds: boolean }) {
   const { origin, pathname, search } = window.location;
   const params = new URLSearchParams(search);
   const kept = new URLSearchParams();
   if (clickIds) {
-    for (const key of AD_CLICK_ID_PARAMETERS) {
+    for (const key of AD_CLICK_PARAMETERS) {
       const value = params.get(key);
       if (value) kept.set(key, value);
     }
@@ -102,6 +124,7 @@ export function setGoogleAnalyticsDisabled(disabled: boolean) {
 export function updateGoogleTagConsent(consent: ConsentState) {
   setGoogleAnalyticsDisabled(!consent.analytics);
   if (typeof window === "undefined") return;
+  getGoogleTagState(window).consent = consent;
   const analyticsWindow = window as GoogleTagWindow;
   analyticsWindow.gtag?.("consent", "update", buildGoogleConsentState(consent));
 }
@@ -136,8 +159,8 @@ export function configureGoogleTag({
     };
   const gtag = analyticsWindow.gtag;
 
-  const alreadyInitialized =
-    state.initialized || Boolean(document.getElementById(GOOGLE_TAG_ID));
+  const alreadyInitialized = state.initialized;
+  state.consent = { analytics: analyticsEnabled, marketing: marketingEnabled };
   gtag(
     "consent",
     alreadyInitialized ? "update" : "default",
@@ -176,18 +199,47 @@ export function updateGoogleTagRoute({
 
 // Google's tags report the real address in pings that ignore page_location:
 // Google Analytics' tag diagnostics send the path, and Google Ads' page-load
-// ping sends the path and the referrer's path. So the tags load only once the
-// current route has no identifier in its path, and Google Ads only when the
-// referrer is a bare site or one of our own routes without an identifier.
+// ping sends the path, the query and the referrer's path. So each tag loads,
+// and is configured once its script has loaded, only while the current route
+// has no identifier in its path and is neither private nor an admin page.
+// Google Analytics also waits for an address without site-search terms, and
+// Google Ads for one whose query holds only its click parameters and a
+// referrer that is a bare site or one of our own routes without an identifier.
 function hasIdentifier(pathname: string) {
   return (
     normalizePath(pathname) !== pathname || /^\/invite(\/|$)/i.test(pathname)
   );
 }
 
-export function googleAdsBlocked() {
-  if (typeof window === "undefined") return false;
-  if (hasIdentifier(window.location.pathname)) return true;
+function routeBlocked() {
+  const { pathname, search } = window.location;
+  return (
+    hasIdentifier(pathname) ||
+    isAdminPathname(pathname) ||
+    isTelemetryPrivateLocation(pathname, search)
+  );
+}
+
+function queryKeys() {
+  return [...new URLSearchParams(window.location.search).keys()];
+}
+
+function googleAnalyticsBlocked() {
+  return (
+    routeBlocked() ||
+    queryKeys().some((key) =>
+      SITE_SEARCH_PARAMETERS.includes(key.toLowerCase()),
+    )
+  );
+}
+
+function googleAdsRouteBlocked() {
+  if (
+    routeBlocked() ||
+    queryKeys().some((key) => !AD_CLICK_PARAMETERS.includes(key))
+  ) {
+    return true;
+  }
   try {
     const referrer = new URL(document.referrer);
     return referrer.origin === window.location.origin
@@ -198,42 +250,69 @@ export function googleAdsBlocked() {
   }
 }
 
+export function googleAdsBlocked() {
+  if (typeof window === "undefined") return false;
+  return !getGoogleTagState(window).adsConfigured || googleAdsRouteBlocked();
+}
+
 function configureGoogleAnalytics(gtag: (...args: unknown[]) => void) {
   const state = getGoogleTagState(window);
-  if (state.analyticsConfigured || hasIdentifier(window.location.pathname)) {
-    return;
-  }
-  const pageReferrer = referringSite(document.referrer);
-  gtag("config", GOOGLE_ANALYTICS_ID, {
-    send_page_view: false,
-    page_referrer: pageReferrer,
+  const blocked = () =>
+    state.analyticsConfigured ||
+    !state.consent.analytics ||
+    googleAnalyticsBlocked();
+  if (blocked()) return;
+  loadGoogleTagScript(GOOGLE_ANALYTICS_ID, () => {
+    if (blocked()) return;
+    const pageReferrer = referringSite(document.referrer);
+    gtag("config", GOOGLE_ANALYTICS_ID, {
+      send_page_view: false,
+      page_referrer: pageReferrer,
+    });
+    gtag("event", "page_view", {
+      send_to: GOOGLE_ANALYTICS_ID,
+      page_location: pageLocation({ clickIds: false }),
+      page_path: normalizePath(window.location.pathname),
+      page_referrer: pageReferrer,
+    });
+    state.analyticsConfigured = true;
   });
-  gtag("event", "page_view", {
-    send_to: GOOGLE_ANALYTICS_ID,
-    page_location: pageLocation({ clickIds: false }),
-    page_path: normalizePath(window.location.pathname),
-    page_referrer: pageReferrer,
-  });
-  state.analyticsConfigured = true;
-  loadGoogleTagScript(GOOGLE_ANALYTICS_ID);
 }
 
 function configureGoogleAds(gtag: (...args: unknown[]) => void) {
   const state = getGoogleTagState(window);
-  if (state.adsConfigured || googleAdsBlocked()) return;
-  gtag("config", GOOGLE_ADS_ID, {
-    send_page_view: false,
-    ...googleAdsPageFields(),
+  const blocked = () =>
+    state.adsConfigured || !state.consent.marketing || googleAdsRouteBlocked();
+  if (blocked()) return;
+  loadGoogleTagScript(GOOGLE_ADS_ID, () => {
+    if (blocked()) return;
+    gtag("config", GOOGLE_ADS_ID, {
+      send_page_view: false,
+      ...googleAdsPageFields(),
+    });
+    state.adsConfigured = true;
   });
-  state.adsConfigured = true;
-  loadGoogleTagScript(GOOGLE_ADS_ID);
 }
 
-function loadGoogleTagScript(tagId: string) {
-  if (document.getElementById(GOOGLE_TAG_ID)) return;
-  const script = document.createElement("script");
-  script.id = GOOGLE_TAG_ID;
-  script.src = `https://www.googletagmanager.com/gtag/js?id=${tagId}`;
-  script.async = true;
-  document.head.appendChild(script);
+// Each tag gets its own script, so its configuration is read only after the
+// script has loaded, by which time the visitor may be on another route.
+function loadGoogleTagScript(tagId: string, onLoad: () => void) {
+  const state = getGoogleTagState(window);
+  if (state.loadedTags.has(tagId)) {
+    onLoad();
+    return;
+  }
+  const id = `${GOOGLE_TAG_ID}-${tagId}`;
+  let script = document.getElementById(id) as HTMLScriptElement | null;
+  if (!script) {
+    script = document.createElement("script");
+    script.id = id;
+    script.src = `https://www.googletagmanager.com/gtag/js?id=${tagId}`;
+    script.async = true;
+    script.addEventListener("load", () => state.loadedTags.add(tagId), {
+      once: true,
+    });
+    document.head.appendChild(script);
+  }
+  script.addEventListener("load", onLoad, { once: true });
 }

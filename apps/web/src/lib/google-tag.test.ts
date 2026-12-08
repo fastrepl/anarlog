@@ -53,19 +53,39 @@ function dataLayerEntries(win: { dataLayer?: IArguments[] }) {
   return (win.dataLayer ?? []).map((entry) => Array.from(entry));
 }
 
+const ANALYTICS_SCRIPT_ID = `${GOOGLE_TAG_ID}-${GOOGLE_ANALYTICS_ID}`;
+const ADS_SCRIPT_ID = `${GOOGLE_TAG_ID}-${GOOGLE_ADS_ID}`;
+
+function scriptSource(id: string) {
+  return (document.getElementById(id) as HTMLScriptElement | null)?.src;
+}
+
+// jsdom never fetches the scripts, so finish loading every Google tag script.
+function loadTagScripts() {
+  for (const script of document.querySelectorAll(
+    `script[id^="${GOOGLE_TAG_ID}-"]`,
+  )) {
+    script.dispatchEvent(new window.Event("load"));
+  }
+}
+
+function tagCommands(win: { dataLayer?: IArguments[] }) {
+  return dataLayerEntries(win).filter(
+    (entry) => entry[0] === "config" || entry[0] === "event",
+  );
+}
+
 test("marketing-only consent initializes gtag for Google Ads download conversions without GA4", (t) => {
   const win = installDom(t, "https://anarlog.so/download/");
 
   configureGoogleTag({ analyticsEnabled: false, marketingEnabled: true });
+  loadTagScripts();
 
-  const script = document.getElementById(
-    GOOGLE_TAG_ID,
-  ) as HTMLScriptElement | null;
-  assert.ok(script);
   assert.equal(
-    script.src,
+    scriptSource(ADS_SCRIPT_ID),
     `https://www.googletagmanager.com/gtag/js?id=${GOOGLE_ADS_ID}`,
   );
+  assert.equal(scriptSource(ANALYTICS_SCRIPT_ID), undefined);
   assert.equal(
     (win as unknown as Record<string, unknown>)[
       `ga-disable-${GOOGLE_ANALYTICS_ID}`
@@ -113,15 +133,13 @@ test("analytics-only consent configures GA4 only and upgrading enables Ads witho
   const win = installDom(t, "https://anarlog.so/pricing/");
 
   configureGoogleTag({ analyticsEnabled: true, marketingEnabled: false });
+  loadTagScripts();
 
-  const script = document.getElementById(
-    GOOGLE_TAG_ID,
-  ) as HTMLScriptElement | null;
-  assert.ok(script);
   assert.equal(
-    script.src,
+    scriptSource(ANALYTICS_SCRIPT_ID),
     `https://www.googletagmanager.com/gtag/js?id=${GOOGLE_ANALYTICS_ID}`,
   );
+  assert.equal(scriptSource(ADS_SCRIPT_ID), undefined);
   assert.equal(
     (win as unknown as Record<string, unknown>)[
       `ga-disable-${GOOGLE_ANALYTICS_ID}`
@@ -155,7 +173,12 @@ test("analytics-only consent configures GA4 only and upgrading enables Ads witho
 
   // Upgrading to both updates consent and configures Ads without duplicating script or page_view.
   configureGoogleTag({ analyticsEnabled: true, marketingEnabled: true });
-  assert.equal(document.querySelectorAll(`#${GOOGLE_TAG_ID}`).length, 1);
+  loadTagScripts();
+  assert.equal(document.querySelectorAll(`#${ANALYTICS_SCRIPT_ID}`).length, 1);
+  assert.equal(
+    scriptSource(ADS_SCRIPT_ID),
+    `https://www.googletagmanager.com/gtag/js?id=${GOOGLE_ADS_ID}`,
+  );
 
   entries = dataLayerEntries(win);
   assert.equal(
@@ -257,6 +280,7 @@ test("consent mode never grants ad personalization, and Google Analytics gets on
   );
 
   configureGoogleTag({ analyticsEnabled: true, marketingEnabled: true });
+  loadTagScripts();
   for (const analytics of [true, false]) {
     for (const marketing of [true, false]) {
       updateGoogleTagConsent({ analytics, marketing });
@@ -287,14 +311,15 @@ test("consent mode never grants ad personalization, and Google Analytics gets on
   }
 });
 
-test("Google tags get the route without its query, and Google Ads only adds its click ids", (t) => {
+test("Google tags get the route without its query, and Google Ads keeps only its click parameters", (t) => {
   const win = installDom(
     t,
-    "https://anarlog.so/pricing/?gclid=CLICK1&wbraid=W2&utm_source=news&email=a%40b.example#top",
+    "https://anarlog.so/pricing/?gad_campaignid=9&gclid=CLICK1&wbraid=W2&dclid=D3&gclsrc=aw.ds&gad_source=1#top",
     "https://www.google.com/",
   );
 
   configureGoogleTag({ analyticsEnabled: true, marketingEnabled: true });
+  loadTagScripts();
   reportDownloadConversion(win.gtag);
 
   const entries = dataLayerEntries(win);
@@ -320,10 +345,128 @@ test("Google tags get the route without its query, and Google Ads only adds its 
     (entry: unknown[]) => entry[0] === "event" && entry[1] === "conversion",
   ]) {
     assert.deepEqual(fieldsOf(match), {
-      page_location: `${page}?gclid=CLICK1&wbraid=W2`,
+      page_location: `${page}?gclid=CLICK1&wbraid=W2&dclid=D3&gclsrc=aw.ds&gad_source=1&gad_campaignid=9`,
       page_referrer: referrer,
     });
   }
+});
+
+test("the Google Ads tag stays off while the query has any key besides its click parameters", (t) => {
+  for (const extra of [
+    "utm_source=news",
+    "email=a%40b.example",
+    "GCLID=CLICK2",
+    "gclid_extra=1",
+    "ref=abc",
+    "=x",
+  ]) {
+    const win = installDom(
+      t,
+      `https://anarlog.so/pricing/?gclid=CLICK1&${extra}`,
+      "https://www.google.com/",
+    );
+
+    configureGoogleTag({ analyticsEnabled: true, marketingEnabled: true });
+    loadTagScripts();
+    let navigated = false;
+    reportDownloadConversion(win.gtag, () => {
+      navigated = true;
+    });
+
+    assert.equal(navigated, true, extra);
+    assert.equal(scriptSource(ADS_SCRIPT_ID), undefined, extra);
+    assert.deepEqual(
+      tagCommands(win).map(([command, target]) => [command, target]),
+      [
+        ["config", GOOGLE_ANALYTICS_ID],
+        ["event", "page_view"],
+      ],
+      extra,
+    );
+  }
+});
+
+test("Google tags wait for an address without site-search terms", (t) => {
+  for (const key of ["q", "s", "search", "query", "keyword", "Q"]) {
+    const win = installDom(
+      t,
+      `https://anarlog.so/blog/?${key}=private+words`,
+      "https://www.google.com/",
+    );
+
+    configureGoogleTag({ analyticsEnabled: true, marketingEnabled: true });
+    loadTagScripts();
+
+    assert.equal(scriptSource(ANALYTICS_SCRIPT_ID), undefined, key);
+    assert.equal(scriptSource(ADS_SCRIPT_ID), undefined, key);
+    assert.deepEqual(tagCommands(win), [], key);
+
+    win.history.pushState(null, "", "/blog/");
+    updateGoogleTagRoute({ analyticsEnabled: true, marketingEnabled: true });
+    loadTagScripts();
+
+    assert.deepEqual(
+      tagCommands(win).map(([command, target]) => [command, target]),
+      [
+        ["config", GOOGLE_ANALYTICS_ID],
+        ["event", "page_view"],
+        ["config", GOOGLE_ADS_ID],
+      ],
+      key,
+    );
+  }
+});
+
+test("a tag script that finishes loading after navigation configures only on a route it may see", (t) => {
+  for (const blockedRoute of [
+    "/invite/0123456789abcdef01234567/",
+    "/admin/",
+    "/reset-password/?token=SECRET",
+    "/pricing/?utm_source=news",
+  ]) {
+    const win = installDom(t, "https://anarlog.so/pricing/");
+
+    configureGoogleTag({ analyticsEnabled: true, marketingEnabled: true });
+    win.history.pushState(null, "", blockedRoute);
+    updateGoogleTagRoute({ analyticsEnabled: true, marketingEnabled: true });
+    loadTagScripts();
+
+    const commands = () =>
+      tagCommands(win).map(([command, target]) => [command, target]);
+    assert.deepEqual(
+      commands(),
+      blockedRoute.includes("utm_source")
+        ? [
+            ["config", GOOGLE_ANALYTICS_ID],
+            ["event", "page_view"],
+          ]
+        : [],
+      blockedRoute,
+    );
+
+    win.history.pushState(null, "", "/download/");
+    updateGoogleTagRoute({ analyticsEnabled: true, marketingEnabled: true });
+
+    assert.deepEqual(
+      commands(),
+      [
+        ["config", GOOGLE_ANALYTICS_ID],
+        ["event", "page_view"],
+        ["config", GOOGLE_ADS_ID],
+      ],
+      blockedRoute,
+    );
+  }
+});
+
+test("a tag script that finishes loading after consent is withdrawn configures nothing", (t) => {
+  const win = installDom(t, "https://anarlog.so/pricing/");
+
+  configureGoogleTag({ analyticsEnabled: true, marketingEnabled: true });
+  disableGoogleTag();
+  loadTagScripts();
+
+  assert.deepEqual(tagCommands(win), []);
 });
 
 test("Google tags never load on a route with an identifier, and load after navigating to one without", (t) => {
@@ -337,8 +480,10 @@ test("Google tags never load on a route with an identifier, and load after navig
       dataLayerEntries(win).filter(
         (entry) => entry[0] === "config" || entry[0] === "event",
       );
-    const script = () =>
-      (document.getElementById(GOOGLE_TAG_ID) as HTMLScriptElement | null)?.src;
+    const scripts = () =>
+      [scriptSource(ANALYTICS_SCRIPT_ID), scriptSource(ADS_SCRIPT_ID)].filter(
+        Boolean,
+      );
 
     configureGoogleTag({ analyticsEnabled, marketingEnabled: true });
     let navigated = false;
@@ -348,16 +493,17 @@ test("Google tags never load on a route with an identifier, and load after navig
 
     assert.equal(navigated, true);
     assert.deepEqual(configs(), []);
-    assert.equal(script(), undefined);
+    assert.deepEqual(scripts(), []);
 
     win.history.pushState(null, "", "/download/");
     updateGoogleTagRoute({ analyticsEnabled, marketingEnabled: true });
+    loadTagScripts();
 
-    assert.equal(
-      script(),
-      `https://www.googletagmanager.com/gtag/js?id=${
-        analyticsEnabled ? GOOGLE_ANALYTICS_ID : GOOGLE_ADS_ID
-      }`,
+    assert.deepEqual(
+      scripts(),
+      [...(analyticsEnabled ? [GOOGLE_ANALYTICS_ID] : []), GOOGLE_ADS_ID].map(
+        (id) => `https://www.googletagmanager.com/gtag/js?id=${id}`,
+      ),
     );
     const page = {
       page_location: "https://anarlog.so/download/",
@@ -404,7 +550,7 @@ test("the Google Ads tag never loads when the referrer has a path it would repor
     });
 
     assert.equal(navigated, true);
-    assert.equal(document.getElementById(GOOGLE_TAG_ID), null);
+    assert.equal(document.getElementById(ADS_SCRIPT_ID), null);
     assert.equal(
       dataLayerEntries(win).some(
         (entry) => entry[0] === "config" || entry[0] === "event",
