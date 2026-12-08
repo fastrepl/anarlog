@@ -62,6 +62,7 @@ type EventIdentity = {
 
 let identity: Promise<AnalyticsIdentity> | null = null;
 let accountUserId: string | null | undefined;
+let accountChanges = 0;
 let lifecycleStarted = false;
 
 function newSession(): AnalyticsSession {
@@ -189,8 +190,11 @@ export async function analyticsDistinctId() {
   ) {
     return undefined;
   }
+  const changes = accountChanges;
   const current = await currentIdentity();
-  return current.accountUserId ?? current.anonymousId;
+  return changes === accountChanges && getPrivacyPreferences().analytics
+    ? (current.accountUserId ?? current.anonymousId)
+    : undefined;
 }
 
 function sanitizeAnalyticsProperties(properties: Record<string, unknown>) {
@@ -313,6 +317,7 @@ export function screenAnalytics(pathname: string) {
 export function identifyAnalytics(userId: string | null) {
   if (userId === accountUserId) return;
   accountUserId = userId;
+  accountChanges++;
   if (!userId) {
     void updateIdentity((current) =>
       current.accountUserId === null ? current : startAnonymousIdentity(null),
@@ -348,6 +353,7 @@ export function identifyAnalytics(userId: string | null) {
 
 export function resetAnalytics() {
   accountUserId = null;
+  accountChanges++;
   void updateIdentity(() => startAnonymousIdentity(null));
 }
 

@@ -10,12 +10,14 @@ const fixture = (globalThis.errorReportingFixture = {
   readError: null,
   starts: 0,
   analytics: [],
+  heldReads: new Map(),
 });
 const mocks = {
   "@react-native-async-storage/async-storage": `const f = globalThis.errorReportingFixture;
     export default {
       getItem: async (key) => {
         if (f.readError) throw f.readError;
+        await f.heldReads.get(key);
         return f.storage.get(key) ?? null;
       },
       setItem: async (key, value) => { f.storage.set(key, value); },
@@ -144,5 +146,28 @@ test("error reports carry the PostHog distinct id, and no account until auth res
     const distinctId = (await sentEvent(step)).distinct_id;
     if (userId) assert.equal(distinctId, userId);
     assert.deepEqual((await report()).user, { id: distinctId }, step);
+  }
+});
+
+test("a report in flight drops its user when analytics are turned off or the account changes first", async () => {
+  const [accountA, accountB] = [randomUUID(), randomUUID()];
+  for (const [step, change] of [
+    ["analytics_off", (app) => app.setPrivacyPreference("analytics", false)],
+    ["signed_out", (app) => app.identifyAnalytics(null)],
+    ["switched", (app) => app.identifyAnalytics(accountB)],
+  ]) {
+    fixture.storage.set(PRIVACY_KEY, SHARING_ON);
+    const app = await launch(`in-flight-${step}`);
+    let release;
+    fixture.heldReads.set(
+      IDENTITY_KEY,
+      new Promise((resolve) => (release = resolve)),
+    );
+    app.identifyAnalytics(accountA);
+    const sending = report();
+    await change(app);
+    fixture.heldReads.delete(IDENTITY_KEY);
+    release();
+    assert.equal((await sending).user, undefined, step);
   }
 });
