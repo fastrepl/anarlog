@@ -2133,16 +2133,14 @@ impl Recovery {
                 });
             }
         }
-        if words.is_empty() && gaps.iter().any(|gap| gap.end > gap.start) {
-            return Err(failure(
-                "Recovery provider returned no words; chunk retained for retry.",
-            ));
+        // A chunk without speech has nothing to repair and is released, as 1.x did.
+        if !words.is_empty() {
+            self.check(generation)?;
+            store
+                .repair(transcript, before, words, hints, gaps)?
+                .receive()
+                .await?;
         }
-        self.check(generation)?;
-        store
-            .repair(transcript, before, words, hints, gaps)?
-            .receive()
-            .await?;
         self.check(generation)?;
         let directory = path
             .parent()
