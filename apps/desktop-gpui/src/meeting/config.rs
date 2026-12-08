@@ -490,7 +490,11 @@ impl ProviderServices {
     /// whose chosen transcription needs setup still gets transcribed on this device. Repair
     /// later resolves the chosen provider again, so it can use that provider once it is set up.
     /// An engine counts only when the model and language it will run are already downloaded.
-    async fn ready_on_device(&self, preferences: &Preferences, batch: bool) -> Option<Connection> {
+    pub(crate) async fn ready_on_device(
+        &self,
+        preferences: &Preferences,
+        batch: bool,
+    ) -> Option<Connection> {
         let installed = (self.on_device)().await.installed_stt_models;
         // Capture start refuses a batch engine when the recording's audio isn't saved.
         let live_only = !batch

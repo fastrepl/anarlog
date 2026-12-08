@@ -62,7 +62,8 @@ pub fn choose(selected: Selected, fallback: Option<Target>) -> Result<Target> {
                 selected.label,
                 match fallback.provider {
                     BatchProvider::Anarlog => "Pro cloud transcription",
-                    _ => "Soniqo batch transcription",
+                    BatchProvider::Soniqo => "Soniqo batch transcription",
+                    _ => "on-device transcription",
                 }
             )),
             ..fallback
@@ -84,16 +85,6 @@ pub fn choose(selected: Selected, fallback: Option<Target>) -> Result<Target> {
 }
 
 const LOCAL_AVAILABLE: bool = cfg!(all(target_os = "macos", target_arch = "aarch64"));
-const SONIQO_BATCH: &str = "soniqo-parakeet-batch";
-
-/// Without a provider choice, the on-device fallback runs only a model that is already
-/// downloaded rather than starting a download nobody asked for.
-fn local_fallback_ready(
-    setup: Option<Setup>,
-    installed: &std::collections::BTreeSet<String>,
-) -> bool {
-    setup != Some(Setup::Provider) || installed.contains(SONIQO_BATCH)
-}
 
 fn language_provider(provider: &str) -> &str {
     match provider {
@@ -193,39 +184,53 @@ pub(crate) async fn target(services: &ProviderServices, request: &Request) -> Re
     )
     .unwrap_or(true);
     let supported = target.is_some() && languages_supported;
-    let cloud = (services.cloud)()
-        .await
-        .ok()
-        .filter(|access| access.is_paid && !access.access_token.is_empty());
-    let local_fallback = cloud.is_none()
-        && LOCAL_AVAILABLE
-        && local_fallback_ready(setup, &(services.on_device)().await.installed_stt_models);
-    let fallback = match cloud {
-        Some(access) => Some(Target {
-            provider: BatchProvider::Anarlog,
-            model: "cloud".into(),
-            base_url: format!("{}/stt", services.api_url.trim_end_matches('/')),
-            api_key: access.access_token,
-            replaced: None,
-        }),
-        None if local_fallback => Some(Target {
-            provider: BatchProvider::Soniqo,
-            model: SONIQO_BATCH.into(),
-            base_url: "soniqo://local".into(),
-            api_key: String::new(),
-            replaced: None,
-        }),
-        None => None,
+    let fallback = if setup == Some(Setup::Provider) {
+        // Without a provider choice, only an engine already on this device that handles the
+        // languages may run, as when Record starts: never Pro cloud, and never a download.
+        services
+            .ready_on_device(preferences, true)
+            .await
+            .and_then(|connection| {
+                Some(Target {
+                    provider: batch_provider(&connection.provider, &connection.model).ok()?,
+                    model: connection.model,
+                    base_url: connection.base_url,
+                    api_key: connection.api_key,
+                    replaced: None,
+                })
+            })
+    } else {
+        let cloud = (services.cloud)()
+            .await
+            .ok()
+            .filter(|access| access.is_paid && !access.access_token.is_empty());
+        match cloud {
+            Some(access) => Some(Target {
+                provider: BatchProvider::Anarlog,
+                model: "cloud".into(),
+                base_url: format!("{}/stt", services.api_url.trim_end_matches('/')),
+                api_key: access.access_token,
+                replaced: None,
+            }),
+            None if LOCAL_AVAILABLE => Some(Target {
+                provider: BatchProvider::Soniqo,
+                model: "soniqo-parakeet-batch".into(),
+                base_url: "soniqo://local".into(),
+                api_key: String::new(),
+                replaced: None,
+            }),
+            None => None,
+        }
     };
-    // Without a provider choice, or for an on-device model that only needs downloading, the
-    // audio must not go to Pro cloud.
-    if let Some(setup @ (Setup::Provider | Setup::Model)) = setup
-        && (setup == Setup::Provider || is_local(&provider, &model) && languages_supported)
+    // An on-device model that only needs downloading must not send the audio to Pro cloud.
+    if setup == Some(Setup::Model)
+        && is_local(&provider, &model)
+        && languages_supported
         && fallback
             .as_ref()
             .is_some_and(|fallback| matches!(fallback.provider, BatchProvider::Anarlog))
     {
-        return Err(setup.into());
+        return Err(Setup::Model.into());
     }
     choose(
         Selected {
@@ -337,16 +342,6 @@ mod tests {
             supported,
             unavailable_here: false,
         }
-    }
-
-    #[test]
-    fn without_a_provider_choice_the_on_device_fallback_never_starts_a_download() {
-        let none = std::collections::BTreeSet::new();
-        let installed = std::collections::BTreeSet::from([SONIQO_BATCH.to_owned()]);
-        assert!(!local_fallback_ready(Some(Setup::Provider), &none));
-        assert!(local_fallback_ready(Some(Setup::Provider), &installed));
-        assert!(local_fallback_ready(None, &none));
-        assert!(local_fallback_ready(Some(Setup::ApiKey), &none));
     }
 
     #[test]

@@ -4082,6 +4082,41 @@ async fn transcribe_now_without_a_provider_choice_does_not_upload_to_pro_cloud()
 }
 
 #[tokio::test]
+async fn transcribe_now_without_a_provider_choice_uses_an_installed_engine_for_its_languages() {
+    let fixture = Fixture::new().await;
+    let mut services = fixture.providers("http://cloud.invalid");
+    services.local = Arc::new(|_| Box::pin(async { Ok("soniqo://local".into()) }));
+    services.on_device = Arc::new(|| {
+        Box::pin(async {
+            super::config::OnDeviceStatus {
+                installed_stt_models: ["soniqo-parakeet-batch".to_owned()].into(),
+                ..Default::default()
+            }
+        })
+    });
+    let target = async |language: &str| {
+        fixture.setting("ai_language", json!(language)).await;
+        let request = crate::dictation::transcribe::Request {
+            preferences: super::config::preferences(&fixture.runtime).await.unwrap(),
+        };
+        crate::dictation::transcribe::target(&services, &request)
+            .await
+            .map(|target| target.provider)
+    };
+
+    assert!(matches!(
+        target("en").await,
+        Ok(anlg_listener2_core::BatchProvider::Soniqo)
+    ));
+    assert_eq!(
+        super::config::Setup::of(&target("ja").await.unwrap_err()),
+        Some(super::config::Setup::Provider),
+        "Parakeet can't transcribe Japanese, and Pro cloud was never chosen"
+    );
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn dictation_keeps_an_undownloaded_on_device_model_off_pro_cloud() {
     use super::config::Setup;
 
