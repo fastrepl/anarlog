@@ -363,13 +363,72 @@ impl Render for WorkspaceView {
                         Route::Edit(id) => view.child(self.edit_review(id.clone(), cx)),
                         Route::Changelog => view.child(self.changelog(window, cx)),
                         Route::Home => view.child(self.home(window, cx)),
-                        Route::Settings(_) => view.child(
-                            div()
-                                .p_6()
-                                .text_sm()
-                                .text_color(colors.muted_foreground)
-                                .child("Loading settings…"),
-                        ),
+                        Route::Settings(_) => match self.native_startup.clone() {
+                            Some(Err(error)) => {
+                                // Retry is the page's only action, so keyboard users land on it.
+                                if self.focus.is_focused(window) {
+                                    self.startup_retry.focus(window, cx);
+                                }
+                                let message = format!("Native services failed to start: {error}");
+                                let retry = crate::i18n::t_resolved("Retry", cx);
+                                view.child(
+                                    div()
+                                        .p_6()
+                                        .flex()
+                                        .flex_col()
+                                        .items_start()
+                                        .gap_3()
+                                        .text_sm()
+                                        .child(
+                                            div()
+                                                .id("native-startup-error")
+                                                .a11y_status(message.clone(), true)
+                                                .text_color(colors.destructive)
+                                                .child(message),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_color(colors.muted_foreground)
+                                                .child("Retry restarts Anarlog."),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("native-startup-retry")
+                                                .debug_selector(|| "native-startup-retry".into())
+                                                .track_focus(&self.startup_retry)
+                                                .a11y_button(retry.text)
+                                                .a11y_language(retry.locale)
+                                                .h(px(32.))
+                                                .px_4()
+                                                .flex()
+                                                .items_center()
+                                                .rounded(radius::FULL)
+                                                .border_1()
+                                                .border_color(
+                                                    if self.startup_retry.is_focused(window) {
+                                                        colors.ring
+                                                    } else {
+                                                        colors.border
+                                                    },
+                                                )
+                                                .text_color(colors.foreground)
+                                                .cursor_pointer()
+                                                .hover(|style| style.bg(colors.accent))
+                                                .child(retry.text)
+                                                .on_click(cx.listener(|_, _, _, cx| {
+                                                    cx.emit(WorkspaceAction::RetryStartup)
+                                                })),
+                                        ),
+                                )
+                            }
+                            _ => view.child(
+                                div()
+                                    .p_6()
+                                    .text_sm()
+                                    .text_color(colors.muted_foreground)
+                                    .child("Loading settings…"),
+                            ),
+                        },
                         _ => view.child(div().p_6().text_sm().child(format!(
                             "{} content has not been connected to the workspace.",
                             route.localized_label(cx).text

@@ -10,6 +10,7 @@ use crate::types::{ChatCompletionRequest, UsageInfo};
 use super::{GenerationMetadata, Provider, ProviderError, StreamAccumulator};
 
 pub const OPENROUTER_URL: &str = "https://openrouter.ai/api/v1/chat/completions";
+pub const OPENROUTER_EU_URL: &str = "https://eu.openrouter.ai/api/v1/chat/completions";
 
 // App attribution per https://openrouter.ai/docs/app-attribution
 pub const APP_REFERER: &str = "https://anarlog.so";
@@ -172,9 +173,15 @@ impl Provider for OpenRouterProvider {
         let client = client.clone();
         let api_key = api_key.to_string();
         let generation_id = generation_id.to_string();
+        let api_base = self
+            .base_url
+            .trim_end_matches("/chat/completions")
+            .to_string();
 
         Box::pin(async move {
-            let openrouter = OpenRouterClient::new(api_key).with_http_client(client);
+            let openrouter = OpenRouterClient::new(api_key)
+                .with_base_url(api_base)
+                .with_http_client(client);
 
             match openrouter
                 .generation_total_cost_with_retry(&generation_id, 3)

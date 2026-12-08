@@ -34,6 +34,7 @@ pub struct SttProxyConfig {
     pub anarlog_routing: Option<AnarlogRoutingConfig>,
     pub supabase: SupabaseConfig,
     pub callback: CallbackConfig,
+    pub eu_residency: bool,
 }
 
 impl SttProxyConfig {
@@ -54,6 +55,7 @@ impl SttProxyConfig {
                 api_base_url: Some(env.callback.api_base_url.clone()),
                 secret: env.callback.callback_secret.clone(),
             },
+            eu_residency: false,
         }
     }
 
@@ -84,6 +86,21 @@ impl SttProxyConfig {
 
     pub fn with_anarlog_routing(mut self, config: AnarlogRoutingConfig) -> Self {
         self.anarlog_routing = Some(config);
+        self
+    }
+
+    /// Serves only Anarlog routing, to providers with an EU endpoint, on that endpoint.
+    /// Direct provider requests and async jobs are refused: the former pass client query
+    /// flags through, and the latter store audio and transcripts in Supabase (US).
+    pub fn with_eu_residency(mut self) -> Self {
+        self.api_keys
+            .retain(|provider, _| provider.eu_api_base().is_some());
+        self.upstream_urls = self
+            .api_keys
+            .keys()
+            .filter_map(|provider| Some((*provider, provider.eu_api_base()?.to_string())))
+            .collect();
+        self.eu_residency = true;
         self
     }
 

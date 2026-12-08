@@ -12,7 +12,7 @@ use futures::{
 };
 use gpui::{
     AnyView, App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent,
-    Subscription, Task, Window,
+    SharedString, Subscription, Task, Window,
 };
 
 use super::{
@@ -42,6 +42,8 @@ pub enum WorkspaceAction {
     PinnedChanged(Arc<[Route]>),
     /// The note menu's "Open floating panel".
     OpenFloatingPanel,
+    /// Settings' "Retry" after native services failed to start.
+    RetryStartup,
 }
 
 #[derive(Clone)]
@@ -88,6 +90,9 @@ pub struct WorkspaceView {
     viewer: Option<Arc<str>>,
     auto_start: Option<SessionId>,
     pub(super) route_content: Option<(Route, AnyView)>,
+    /// Native services' startup: `None` while starting, then its outcome.
+    pub(super) native_startup: Option<Result<(), SharedString>>,
+    pub(crate) startup_retry: FocusHandle,
     pub(super) pin_persistence: bool,
     pub(super) deletions: Vec<super::undo_delete::Pending>,
     /// Shipping asks before deleting a multi-selection.
@@ -215,6 +220,16 @@ impl WorkspaceView {
         })
         .detach();
     }
+    /// Settings waits on native services; a failed start shows its error there instead.
+    pub fn set_native_startup(
+        &mut self,
+        outcome: Result<(), SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        self.native_startup = Some(outcome);
+        cx.notify();
+    }
+
     /// The host's calendar account services, once native services are ready.
     pub fn set_calendar_accounts(
         &mut self,
@@ -477,6 +492,8 @@ impl WorkspaceView {
             viewer: None,
             auto_start: None,
             route_content: None,
+            native_startup: None,
+            startup_retry: cx.focus_handle().tab_stop(true),
             pin_persistence: false,
             deletions: Vec::new(),
             confirm_delete: None,

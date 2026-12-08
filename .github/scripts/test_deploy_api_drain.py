@@ -973,6 +973,34 @@ def test_idle_legacy_stripe_retirement_requires_cordon_and_healthy_capacity():
             api.assert_not_called()
 
 
+def test_eu_ai_profile_requires_eu_readiness():
+    config = deploy_api_drain.desired_runtime_config(
+        "anarlog-eu-inference", "apps/api/fly.eu-ai.toml"
+    )
+    assert config["env"]["ANARLOG_SERVICE"] == "ai"
+    assert config["env"]["ANARLOG_REGION"] == "eu"
+    (service,) = config["services"]
+    assert service["checks"][0]["path"] == "/health/ready/eu-ai"
+    assert service["min_machines_running"] == 2
+
+
+def test_eu_ai_rollback_accepts_its_own_registry():
+    image = "registry.fly.io/anarlog-eu-inference@sha256:" + "a" * 64
+    with patch.object(deploy_api_drain, "list_machines", return_value=[]):
+        try:
+            deploy_api_drain.deploy(
+                "anarlog-eu-inference",
+                "apps/api/fly.eu-ai.toml",
+                "Dockerfile",
+                "test",
+                image,
+            )
+        except DeployError as error:
+            assert "no verified session drain support" in str(error)
+        else:
+            raise AssertionError("unverified EU image was accepted")
+
+
 def test_unknown_override_does_not_inherit_drain_support():
     machine = {
         "id": "old",
@@ -1139,6 +1167,8 @@ if __name__ == "__main__":
     test_adoption_of_a_verified_candidate_requires_the_exact_digest()
     test_idle_legacy_api_retirement_sends_only_graceful_signal()
     test_override_support_is_verified_before_cleanup()
+    test_eu_ai_profile_requires_eu_readiness()
+    test_eu_ai_rollback_accepts_its_own_registry()
     test_unknown_override_does_not_inherit_drain_support()
     test_idle_legacy_stripe_retirement_requires_cordon_and_healthy_capacity()
     test_bootstrap_preserves_source_revision_and_marks_healthy_machines()
