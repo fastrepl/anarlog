@@ -965,6 +965,10 @@ impl ApplicationView {
                         None
                     }
                     Err(error) => {
+                        crate::telemetry::track(
+                            "update_failed",
+                            &crate::telemetry::failure_properties(&error, "download"),
+                        );
                         // Shipping's toast shows the download error; its tray, a dialog.
                         let message = if from_tray {
                             "Failed to download update.".into()
@@ -1128,6 +1132,10 @@ impl ApplicationView {
                         )
                     }
                     Err(error) => {
+                        crate::telemetry::track(
+                            "update_failed",
+                            &crate::telemetry::failure_properties(&error, "install"),
+                        );
                         // The verified bytes were consumed; Retry downloads the release again.
                         this.lifecycle.update =
                             UpdateMenu::Failed(version, error.to_string().into());
