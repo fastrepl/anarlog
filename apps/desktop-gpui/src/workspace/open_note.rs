@@ -493,6 +493,35 @@ pub(crate) fn summary_has_content(body: &str, title: &str) -> bool {
         .any(has_meaningful_content)
 }
 
+/// Whether a summary shows more than a leading heading, whatever the heading says, so a
+/// title-only summary doesn't count as one the person has seen.
+fn summary_has_body(body_format: &str, body: &str) -> bool {
+    if body_format == "markdown" {
+        let mut lines = body.lines().map(str::trim).filter(|line| !line.is_empty());
+        let Some(first) = lines.next() else {
+            return false;
+        };
+        let level = first.len() - first.trim_start_matches('#').len();
+        let heading = (1..=6).contains(&level)
+            && first[level..]
+                .chars()
+                .next()
+                .is_none_or(char::is_whitespace);
+        return !heading || lines.next().is_some();
+    }
+    let Ok(mut document) = serde_json::from_str::<Value>(body) else {
+        return summary_has_content(body, "");
+    };
+    if let Some(blocks) = document.get_mut("content").and_then(Value::as_array_mut)
+        && blocks
+            .first()
+            .is_some_and(|block| block["type"] == "heading")
+    {
+        blocks.remove(0);
+    }
+    summary_has_content(&document.to_string(), "")
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum MenuAction {
     MeetingInfo,
@@ -2787,7 +2816,7 @@ impl NoteView {
             return Some(state);
         }
         let document = document?;
-        let viewed = summary_has_content(&document.body, &title);
+        let viewed = summary_has_body(&document.body_format, &document.body);
         // A clean editor opened before a generated revision landed reopens on it.
         let editor = match self.summary_editors.get(&document.id) {
             Some(summary)
@@ -2798,7 +2827,9 @@ impl NoteView {
             }
             _ => self.open_summary_editor(&session.summary.id, document, title, window, cx),
         };
-        if viewed {
+        // Render runs again when the editor's background load finishes, so a summary that fails
+        // to load, or is left before it loads, is never counted.
+        if viewed && editor.read(cx).is_loaded() {
             crate::telemetry::track_first_summary_viewed(self.details.is_welcome != Some(false));
         }
         Some(
@@ -4374,6 +4405,45 @@ impl Render for NoteView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_summary_with_only_its_heading_is_not_counted_as_viewed() {
+        let heading = |text: &str| {
+            json!({
+                "type": "heading",
+                "attrs": {"level": 1},
+                "content": [{"type": "text", "text": text}],
+            })
+        };
+        let paragraph =
+            json!({"type": "paragraph", "content": [{"type": "text", "text": "Shipped"}]});
+        let doc = |blocks: Vec<Value>| json!({"type": "doc", "content": blocks}).to_string();
+        for (body_format, body, viewed) in [
+            ("markdown", "# Standup".to_owned(), false),
+            ("markdown", "\n## Standup  \n\n".to_owned(), false),
+            ("markdown", "# Standup\n\n- Shipped".to_owned(), true),
+            ("markdown", "#hashtag only".to_owned(), true),
+            ("markdown", "  \n".to_owned(), false),
+            (
+                "prosemirror_json",
+                doc(vec![heading("Renamed since")]),
+                false,
+            ),
+            (
+                "prosemirror_json",
+                doc(vec![heading("Standup"), paragraph.clone()]),
+                true,
+            ),
+            ("prosemirror_json", doc(vec![paragraph]), true),
+            (
+                "prosemirror_json",
+                doc(vec![json!({"type": "paragraph"})]),
+                false,
+            ),
+        ] {
+            assert_eq!(summary_has_body(body_format, &body), viewed, "{body}");
+        }
+    }
 
     #[test]
     fn note_tabs_follow_shipping_switcher_rules() {
