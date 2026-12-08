@@ -2,8 +2,12 @@ use serde::Serialize;
 use serde_json::Value;
 use sqlx::{Sqlite, SqlitePool, Transaction};
 
-use super::replica_storage::{table_columns, update_field};
-use super::{E2EE_DOMAIN_TABLES, E2eeReplicaError, E2eeReplicaResult};
+use super::library::LibraryIdentity;
+use super::replica_apply::field_keeps_conflict_copies;
+use super::replica_storage::{read_field, table_columns, update_field};
+use super::{
+    DecryptedRecord, E2EE_DOMAIN_TABLES, E2eeReplicaError, E2eeReplicaResult, ROW_MANIFEST_FIELD,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ConflictLoser {
@@ -63,6 +67,88 @@ pub(super) async fn record_conflict(
     .await?
     .rows_affected();
     Ok(inserted > 0)
+}
+
+/// A note moved to another home leaves tombstones in the old one, but another
+/// device can still edit it there before they arrive. Records for a row this
+/// device moved out of \`workspace_id\` never write into either home; values
+/// edited after the move are kept as conflicts on the moved note instead.
+/// \`None\` when the row was not moved away.
+pub(super) async fn keep_edits_to_moved_row(
+    transaction: &mut Transaction<'_, Sqlite>,
+    workspace_id: &str,
+    table: &str,
+    row_id: &str,
+    records: &[DecryptedRecord],
+) -> E2eeReplicaResult<Option<u64>> {
+    let session_column = match table {
+        "sessions" => "id",
+        "action_items"
+        | "session_attachments"
+        | "session_documents"
+        | "session_participants"
+        | "session_tags"
+        | "transcripts" => "session_id",
+        _ => return Ok(None),
+    };
+    let identity = LibraryIdentity::load(&mut **transaction, workspace_id).await?;
+    let row_id = identity.local_row_id(table, row_id);
+    let Some((home, moved_at_ms)): Option<(String, i64)> =
+        sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT row.workspace_id,
+               CAST((julianday(moved.created_at) - 2440587.5) * 86400000 AS INTEGER)
+             FROM {table} AS row
+             JOIN note_home_moves AS moved ON moved.session_id = row.{session_column}
+             WHERE row.id = ?1 AND row.workspace_id != ?2 AND moved.from_workspace_id = ?2
+             ORDER BY moved.created_at DESC LIMIT 1"
+        )))
+        .bind(row_id)
+        .bind(&identity.local_workspace_id)
+        .fetch_optional(&mut **transaction)
+        .await?
+    else {
+        return Ok(None);
+    };
+    let mut recorded = 0;
+    for record in records {
+        let field = &record.field;
+        let edited_after_move = field.edited_at_ms.is_some_and(|edited_at_ms| {
+            i64::try_from(edited_at_ms).unwrap_or(i64::MAX) > moved_at_ms
+        });
+        if field.field == ROW_MANIFEST_FIELD
+            || field.deleted
+            || !edited_after_move
+            || !field_keeps_conflict_copies(&field.field)
+        {
+            continue;
+        }
+        let value = identity.to_local(table, &field.field, field.value.clone());
+        if read_field(transaction, table, &home, row_id, &field.field).await? == Some(value.clone())
+        {
+            continue;
+        }
+        let kept = record_conflict(
+            transaction,
+            &ConflictCopy {
+                id: format!("{}:{}", record.record_id, record.payload_hash),
+                workspace_id: &home,
+                table_name: table,
+                row_id,
+                field_name: &field.field,
+                lost_side: ConflictLoser::Remote,
+                writer_id: &field.writer_id,
+                revision: i64::try_from(field.revision)
+                    .map_err(|_| E2eeReplicaError::InvalidRow)?,
+                edited_at_ms: field
+                    .edited_at_ms
+                    .map(|ms| i64::try_from(ms).unwrap_or(i64::MAX)),
+                value: &value,
+            },
+        )
+        .await?;
+        recorded += u64::from(kept);
+    }
+    Ok(Some(recorded))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, sqlx::FromRow)]
