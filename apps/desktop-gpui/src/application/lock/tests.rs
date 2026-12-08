@@ -1406,10 +1406,8 @@ fn a_library_closed_before_the_lock_reads_it_keeps_the_gate_closed(cx: &mut Test
         cx.set_global(AppLock::default());
         watch(&runtime, cx);
     });
-    for _ in 0..40 {
-        cx.run_until_parked();
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
+    // The runtime is already closed, so the watch reports `Closed` on its first poll.
+    cx.run_until_parked();
     assert!(cx.read(is_gated));
 }
 
