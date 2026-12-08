@@ -642,15 +642,14 @@ impl AnalyticsCore {
             set_props = set_props.set("trial_end_date", date.clone());
             group_props.insert("trial_end_date".into(), json!(date));
         }
-        let mut payload = set_props.build();
-        payload
-            .set
-            .retain(|key, _| super::schema::PERSON.contains(&key.as_str()));
-        payload.group = Some(AnalyticsGroup {
-            r#type: "account".into(),
-            key: user_id.clone(),
-            properties: group_props,
-        });
+        let payload = identify_payload(
+            set_props.build(),
+            AnalyticsGroup {
+                r#type: "account".into(),
+                key: user_id.clone(),
+                properties: group_props,
+            },
+        );
         let client = self.client.clone();
         let last_identify = self.last_identify.clone();
         self.runtime.spawn(async move {
@@ -807,6 +806,15 @@ impl AnalyticsCore {
     fn flush(&self, timeout: Duration) -> bool {
         self.in_flight.wait_idle(timeout)
     }
+}
+
+/// `$identify` sets only the person properties the schema lists, and names the account group.
+fn identify_payload(mut person: PropertiesPayload, group: AnalyticsGroup) -> PropertiesPayload {
+    person
+        .set
+        .retain(|key, _| super::schema::PERSON.contains(&key.as_str()));
+    person.group = Some(group);
+    person
 }
 
 fn settings_properties_map(snapshot: &Snapshot) -> Map<String, Value> {
@@ -1021,6 +1029,23 @@ mod tests {
         assert!(!core.sync_identity());
         assert_ne!(core.distinct_id(), "user-1");
         assert!(core.last_identify.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn identify_drops_person_properties_missing_from_the_schema() {
+        let payload = identify_payload(
+            PropertiesPayload::builder()
+                .set("plan", "pro")
+                .set("favorite_color", "blue")
+                .build(),
+            AnalyticsGroup {
+                r#type: "account".into(),
+                key: "user-1".into(),
+                properties: HashMap::new(),
+            },
+        );
+        assert_eq!(payload.set.get("plan"), Some(&json!("pro")));
+        assert!(!payload.set.contains_key("favorite_color"));
     }
 
     #[test]
