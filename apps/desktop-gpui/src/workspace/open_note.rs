@@ -2819,7 +2819,7 @@ impl NoteView {
             return Some(state);
         }
         let document = document?;
-        let viewed = summary_has_body(&document.body_format, &document.body, &title);
+        let (body_format, body) = (document.body_format.clone(), document.body.clone());
         // A clean editor opened before a generated revision landed reopens on it.
         let editor = match self.summary_editors.get(&document.id) {
             Some(summary)
@@ -2832,7 +2832,10 @@ impl NoteView {
         };
         // Render runs again when the editor's background load finishes, so a summary that fails
         // to load, or is left before it loads, is never counted.
-        if viewed && editor.read(cx).is_loaded() {
+        if editor.read(cx).is_loaded()
+            && crate::telemetry::first_summary_viewed_pending()
+            && summary_has_body(&body_format, &body, &session.summary.title)
+        {
             crate::telemetry::track_first_summary_viewed(self.details.is_welcome != Some(false));
         }
         Some(

@@ -819,10 +819,15 @@ impl AnalyticsCore {
         true
     }
 
-    /// Called on every render of a displayed summary, so it costs an atomic load once sent.
+    /// Whether `first_summary_viewed` can still be sent, so callers skip deciding it otherwise.
+    fn first_summary_viewed_pending(&self) -> bool {
+        self.store.is_some()
+            && !self.first_summary_viewed.load(Ordering::Acquire)
+            && (self.enabled)()
+    }
+
     fn track_first_summary_viewed(&self, onboarding_demo: bool) -> bool {
-        if onboarding_demo || self.first_summary_viewed.load(Ordering::Acquire) || !(self.enabled)()
-        {
+        if onboarding_demo || !self.first_summary_viewed_pending() {
             return false;
         }
         let Some(store) = self.store.clone() else {
@@ -990,6 +995,12 @@ pub(super) fn track_first_open_if_needed(shipping_store: Option<&Arc<StoreJson>>
     if let Some(holder) = ANALYTICS.get() {
         let _ = holder.core.track_first_open_if_needed(shipping_store);
     }
+}
+
+pub(super) fn first_summary_viewed_pending() -> bool {
+    ANALYTICS
+        .get()
+        .is_some_and(|holder| holder.core.first_summary_viewed_pending())
 }
 
 pub(super) fn track_first_summary_viewed(onboarding_demo: bool) {
@@ -2051,9 +2062,12 @@ mod tests {
 
         let core = launch();
         assert!(!core.track_first_summary_viewed(true));
+        assert!(core.first_summary_viewed_pending());
         assert!(core.track_first_summary_viewed(false));
+        assert!(!core.first_summary_viewed_pending());
         assert!(!core.track_first_summary_viewed(false));
         assert!(core.flush(Duration::from_secs(5)));
+        assert!(!launch().first_summary_viewed_pending());
         assert!(!launch().track_first_summary_viewed(false));
 
         let sent = rt

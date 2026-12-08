@@ -330,6 +330,11 @@ pub fn track_first_open_if_needed(shipping_store: Option<&Arc<StoreJson>>) {
     analytics::track_first_open_if_needed(shipping_store);
 }
 
+/// Whether `first_summary_viewed` can still be sent; cheap enough to check on every render.
+pub fn first_summary_viewed_pending() -> bool {
+    analytics::first_summary_viewed_pending()
+}
+
 /// Sends `first_summary_viewed` once per install, skipping the onboarding demo note.
 pub fn track_first_summary_viewed(onboarding_demo: bool) {
     analytics::track_first_summary_viewed(onboarding_demo);
