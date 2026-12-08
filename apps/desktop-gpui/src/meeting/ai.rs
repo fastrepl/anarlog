@@ -15,6 +15,8 @@ use tokio::sync::{mpsc, oneshot, watch};
 use super::model::{MAX_TEXT, failure};
 use super::store::{statement, string};
 
+const WELCOME_TRACKING_ID: &str = "anarlog-onboarding-demo-v1";
+
 #[allow(clippy::large_enum_variant)]
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
@@ -520,10 +522,48 @@ impl AiServices {
         if cancellation.is_cancelled() {
             return Err(ServiceError::Cancelled);
         }
-        self.runtime
+        let session = base.session_id.clone();
+        let saved = self
+            .runtime
             .save_document(SaveDocument { base, body })?
             .receive()
+            .await?;
+        if crate::telemetry::telemetry_enabled() {
+            crate::telemetry::track(
+                meeting_note_completion_event(&self.runtime, session).await,
+                &[],
+            );
+        }
+        Ok(saved)
+    }
+}
+
+/// Same names as 1.x so the onboarding funnel keeps the welcome demo's note out of real meetings.
+pub(super) async fn meeting_note_completion_event(
+    runtime: &RuntimeHandle,
+    session: SessionId,
+) -> &'static str {
+    let welcome = async {
+        runtime
+            .read(CancellationToken::new(), move |services| async move {
+                let rows = services
+                    .executor
+                    .execute(
+                        "SELECT 1 FROM sessions WHERE id = ? AND CASE WHEN json_valid(event_json) THEN json_extract(event_json, '$.tracking_id') END = ?".into(),
+                        vec![json!(session), json!(WELCOME_TRACKING_ID)],
+                    )
+                    .await
+                    .map_err(failure)?;
+                Ok(!rows.is_empty())
+            })?
+            .receive()
             .await
+    }
+    .await;
+    if welcome.unwrap_or(false) {
+        "welcome_meeting_note_completed"
+    } else {
+        "meeting_note_completed"
     }
 }
 

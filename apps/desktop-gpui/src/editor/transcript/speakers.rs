@@ -582,6 +582,15 @@ impl TranscriptView {
                     return;
                 }
                 picker.assigning = true;
+                let scope = if selection {
+                    "selection"
+                } else if all {
+                    "all"
+                } else {
+                    "segment"
+                };
+                let word_count: usize = targets.iter().map(|target| target.word_ids.len()).sum();
+                let created_speaker = new_name.is_some();
                 let reply = TranscriptStore(self.runtime.clone()).assign_participants(
                     self.session.clone(),
                     assignments,
@@ -593,6 +602,25 @@ impl TranscriptView {
                     let _ = this.update(cx, |this, cx| {
                         match result {
                             Ok(()) => {
+                                crate::telemetry::track(
+                                    "participant_assigned",
+                                    &[
+                                        ("assignment_scope", serde_json::json!(scope)),
+                                        ("word_count", serde_json::json!(word_count)),
+                                    ],
+                                );
+                                if created_speaker {
+                                    crate::telemetry::track(
+                                        "contact_created",
+                                        &[
+                                            (
+                                                "entry_point",
+                                                serde_json::json!("speaker_assignment"),
+                                            ),
+                                            ("has_email", serde_json::json!(false)),
+                                        ],
+                                    );
+                                }
                                 if this
                                     .picker
                                     .as_ref()
