@@ -200,6 +200,8 @@ pub(super) fn refresh_session() {
 }
 
 /// Ends the session and sends what is queued, for quits that exit before `main` drops the guard.
+/// Returns within `timeout`: a stalled transport can block Sentry's flush for longer, so that runs
+/// on its own thread.
 pub(super) fn close(timeout: Duration) {
     let release_health = RELEASE_HEALTH
         .lock()
@@ -208,11 +210,20 @@ pub(super) fn close(timeout: Duration) {
     let Some(ReleaseHealth { hub, running }) = release_health else {
         return;
     };
-    if running.is_some() {
-        hub.end_session();
-    }
-    if let Some(client) = hub.client() {
-        client.flush(Some(timeout));
+    let (closed, done) = std::sync::mpsc::channel();
+    let closing = std::thread::Builder::new()
+        .name("sentry-close".into())
+        .spawn(move || {
+            if running.is_some() {
+                hub.end_session();
+            }
+            if let Some(client) = hub.client() {
+                client.flush(Some(timeout));
+            }
+            let _ = closed.send(());
+        });
+    if closing.is_ok() {
+        let _ = done.recv_timeout(timeout);
     }
 }
 
@@ -1228,6 +1239,37 @@ mod tests {
         let dids = outbox.dids(0);
         assert!(dids.contains(&Some("account-b".to_owned())));
         assert!(!dids.contains(&Some("account-a".to_owned())));
+    }
+
+    #[test]
+    fn closing_returns_on_time_while_the_transport_stalls() {
+        struct Stalled(Mutex<std::sync::mpsc::Receiver<()>>);
+
+        impl Transport for Stalled {
+            fn send_envelope(&self, _: Envelope) {}
+
+            fn flush(&self, _: Duration) -> bool {
+                let _ = self.0.lock().unwrap().recv_timeout(Duration::from_secs(10));
+                true
+            }
+        }
+
+        let _consent = super::super::consent_test_guard();
+        super::super::set_crash_reporting_enabled(true);
+        let (release, stalled) = std::sync::mpsc::channel();
+        let guard = start(
+            "https://public@example.ingest.sentry.io/123456"
+                .parse()
+                .unwrap(),
+            Channel::Stable,
+            Arc::new(Arc::new(Stalled(Mutex::new(stalled)))),
+        );
+        let closing = std::time::Instant::now();
+        close(Duration::from_millis(100));
+        assert!(closing.elapsed() < Duration::from_secs(5));
+        drop(release);
+        drop(guard);
+        super::super::set_crash_reporting_enabled(false);
     }
 
     #[test]
