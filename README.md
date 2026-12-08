@@ -97,14 +97,14 @@ Linux and Windows results, the test fixture, and caveats are in [Rebuilding Anar
 
 ## What runs where
 
-| Part of the workflow         | Where it happens                                                                                                               |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| Audio capture and recording  | Your device                                                                                                                    |
-| Transcription                | Your device with an on-device model or local server, or the provider you select                                                |
-| Notes and transcript storage | Local SQLite plus local files                                                                                                  |
-| AI summaries and chat        | Your choice: local model, your own API key, or optional Anarlog Cloud (US)                                                     |
-| Sync                         | Local only without Pro. With Pro, encrypted CloudSync starts by default on a fresh sign-in; turn it off in **Settings → Sync** |
-| Sharing                      | Only when you share a note or a folder: an online copy of the summary, plus the recording if you turn on **Share audio**       |
+| Part of the workflow         | Where it happens                                                                                                                                                                                                                                                                             |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Audio capture and recording  | Your device                                                                                                                                                                                                                                                                                  |
+| Transcription                | Your device with an on-device model or local server, or the provider you select                                                                                                                                                                                                              |
+| Notes and transcript storage | Local SQLite plus local files                                                                                                                                                                                                                                                                |
+| AI summaries and chat        | Your choice: local model, your own API key, or optional Anarlog Cloud (US)                                                                                                                                                                                                                   |
+| Sync                         | Local only without Pro. With Pro, encrypted CloudSync starts by default on a fresh sign-in; turn it off in **Settings → Sync**                                                                                                                                                               |
+| Sharing                      | Only when you share, or set a folder to share new notes. A note share sends a copy of the summary, plus the recording if you turn on **Share audio**. A folder share sends its instructions and every note inside it (the summary, or the note text when there is none), without recordings. |
 
 ## How AI works
 
