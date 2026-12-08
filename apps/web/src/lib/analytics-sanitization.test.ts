@@ -50,6 +50,7 @@ test("keeps anonymous PostHog identifiers but rejects URL secrets", () => {
     {
       distinct_id: "019c1234-abcd-7000-8000-123456789abc",
       $current_url: "https://anarlog.so/pricing",
+      $referrer: "https://example.com/",
     },
   );
 });
@@ -68,13 +69,7 @@ test("keeps normalized paths and direct referrers", () => {
 });
 
 test("applies the 256-character URL limit independently of other strings", () => {
-  for (const key of [
-    "$pathname",
-    "$current_url",
-    "$initial_current_url",
-    "$referrer",
-    "$initial_referrer",
-  ]) {
+  for (const key of ["$pathname", "$current_url", "$initial_current_url"]) {
     for (const length of [128, 129, 256, 257]) {
       const prefix = key === "$pathname" ? "/" : "https://anarlog.so/";
       const value = prefix.padEnd(length, "a");
@@ -103,7 +98,7 @@ test("applies the 256-character URL limit independently of other strings", () =>
 });
 
 test("rejects unsafe URL values without relaxing non-URL properties", () => {
-  for (const key of ["$pathname", "$current_url", "$referrer"]) {
+  for (const key of ["$pathname", "$current_url"]) {
     for (const value of [
       "",
       "/pricing?token=secret",
@@ -127,6 +122,78 @@ test("rejects unsafe URL values without relaxing non-URL properties", () => {
     }),
     {},
   );
+});
+
+test("reduces every referrer key to the referring site at any depth", () => {
+  const referrer = "https://www.google.com/search?q=privatekeyword";
+  assert.deepEqual(
+    sanitizeAnalyticsProperties({
+      $referrer: "https://github.com/fastrepl/anarlog/issues/1",
+      $ReFeRrEr: referrer,
+      $session_entry_referrer: referrer,
+      nested: { $initial_referrer: referrer, provider: "openai" },
+      ph_keyword: "privatekeyword",
+      $session_entry_ph_keyword: "privatekeyword",
+      $initial_ph_keyword: "privatekeyword",
+    }),
+    {
+      $referrer: "https://github.com/",
+      $ReFeRrEr: "https://www.google.com/",
+      $session_entry_referrer: "https://www.google.com/",
+      nested: {
+        $initial_referrer: "https://www.google.com/",
+        provider: "openai",
+      },
+    },
+  );
+  for (const value of [
+    "",
+    " ",
+    "/pricing?token=secret",
+    "patient@example.com",
+    "/private meeting",
+    "$secret",
+    "javascript:alert(1)",
+    "about:blank",
+  ]) {
+    assert.deepEqual(sanitizeAnalyticsProperties({ $referrer: value }), {});
+  }
+  assert.deepEqual(
+    sanitizeAnalyticsProperties({
+      $referrer: `https://anarlog.so/${"a".repeat(300)}?token=secret#secret`,
+      $initial_referrer: "http://[::1]:8080/private/path",
+    }),
+    {
+      $referrer: "https://anarlog.so/",
+      $initial_referrer: "http://[::1]:8080/",
+    },
+  );
+});
+
+test("sanitizes person properties outside event properties", () => {
+  const origin = "https://anarlog.so";
+  const referrer = "https://www.google.com/search?q=privatekeyword";
+  const sanitized = sanitizePostHogEvent(
+    {
+      event: "$identify",
+      uuid: "test-event",
+      properties: { $referrer: referrer, $session_entry_ph_keyword: "secret" },
+      $set: { $referrer: referrer, email: "patient@example.com" },
+      $set_once: {
+        $initial_referrer: referrer,
+        $initial_ph_keyword: "privatekeyword",
+        $initial_current_url: `${origin}/pricing?token=secret`,
+      },
+    },
+    origin,
+    "phc_test_project",
+  );
+  assert.deepEqual(sanitized?.$set, { $referrer: "https://www.google.com/" });
+  assert.deepEqual(sanitized?.$set_once, {
+    $initial_referrer: "https://www.google.com/",
+    $initial_current_url: `${origin}/pricing`,
+  });
+  assert.equal(JSON.stringify(sanitized).includes("privatekeyword"), false);
 });
 
 test("preserves page attribution through PostHog URL normalization", () => {
