@@ -727,19 +727,54 @@ impl ApplicationView {
         let Some(setup) = Setup::of(error) else {
             return self.status(&error.to_string(), cx);
         };
+        let message = crate::i18n::t_resolved(setup.message(), cx);
+        let toast = toasts::Toast::error(message.text).locale(message.locale);
+        self.setup_toast(toast, setup, cx);
+    }
+
+    /// A recording that started without transcription says so. Settings can't open while it
+    /// records, so only signing in is offered until it ends.
+    pub(super) fn recording_without_transcript(&mut self, setup: Setup, cx: &mut Context<Self>) {
+        let title = crate::i18n::t_resolved("Recording without a transcript", cx);
+        let toast = toasts::Toast::warning(title.text)
+            .locale(title.locale)
+            .description(setup.saved_audio_message(cx))
+            .sticky();
+        if setup == Setup::SignIn {
+            self.setup_toast(toast, setup, cx);
+        } else {
+            toasts::show(toast.id(CAPTURE_SETUP_TOAST), cx);
+        }
+    }
+
+    /// A failed recording saved no audio, so its notice that the audio is saved goes away.
+    pub(super) fn recording_without_transcript_failed(&mut self, cx: &mut Context<Self>) {
+        toasts::dismiss(CAPTURE_SETUP_TOAST, cx);
+    }
+
+    /// Once that recording ends, its fix is one click away.
+    pub(super) fn recorded_without_transcript(&mut self, setup: Setup, cx: &mut Context<Self>) {
+        let title = crate::i18n::t_resolved("Recording saved without a transcript", cx);
+        let toast = toasts::Toast::warning(title.text)
+            .locale(title.locale)
+            .description(crate::i18n::t(setup.message(), cx))
+            .sticky();
+        self.setup_toast(toast, setup, cx);
+    }
+
+    fn setup_toast(&mut self, toast: toasts::Toast, setup: Setup, cx: &mut Context<Self>) {
         let (label, act) = match setup {
             Setup::SignIn => ("Sign in", Act::SignIn),
             _ => ("Open Settings", Act::Transcription),
         };
-        let message = crate::i18n::t_resolved(setup.message(), cx);
         let view = cx.entity().downgrade();
         toasts::show(
-            toasts::Toast::error(message.text)
-                .locale(message.locale)
-                .id(CAPTURE_SETUP_TOAST)
-                .localized_action(crate::i18n::t_resolved(label, cx), move |window, cx| {
+            toast.id(CAPTURE_SETUP_TOAST).localized_action(
+                crate::i18n::t_resolved(label, cx),
+                move |window, cx| {
                     let _ = view.update(cx, |this, cx| this.notice_action(act, window, cx));
-                }),
+                },
+            ),
             cx,
         );
     }

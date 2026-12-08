@@ -869,6 +869,7 @@ fn revealing_locked_note_resumes_deferred_recovery_and_unblocks_recording() {
                     retention: Retention::Forever,
                     memo: String::new(),
                     recovery: Some(recovery),
+                    setup: None,
                 })
             })
         })
@@ -1211,6 +1212,7 @@ fn permanent_unlock_keeps_discard_toast_across_app_relock() {
                     retention: Retention::Forever,
                     memo: String::new(),
                     recovery: Some(recovery),
+                    setup: None,
                 })
             })
         })

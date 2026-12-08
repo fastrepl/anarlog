@@ -138,6 +138,8 @@ pub struct ApplicationView {
     toasts: Entity<toasts::Toasts>,
     meeting_open: bool,
     capture_session: Option<SessionId>,
+    /// Why the current recording is made without transcription.
+    capture_setup: Option<crate::meeting::config::Setup>,
     /// The last active phase seen for `capture_session`, so a failure reports where it stopped.
     capture_phase: Phase,
     closing: bool,
@@ -757,6 +759,7 @@ impl ApplicationView {
             lifecycle: lifecycle::Lifecycle::new(tray_settings),
             toasts,
             capture_session: None,
+            capture_setup: None,
             capture_phase: Phase::Idle,
             meeting_open: false,
             closing: false,
@@ -1002,12 +1005,20 @@ impl ApplicationView {
                         &[("provider", serde_json::json!(update.provider.as_ref()))],
                     );
                 }
+                if let Some(setup) = update.setup
+                    && self.capture_setup.replace(setup).is_none()
+                {
+                    self.recording_without_transcript(setup, cx);
+                }
                 self.capture_session = update.session;
                 self.capture_phase = update.phase;
             }
             Phase::Idle => {
                 if let Some(session) = self.capture_session.take() {
                     crate::telemetry::track("recording_completed", &[]);
+                    if let Some(setup) = self.capture_setup.take() {
+                        self.recorded_without_transcript(setup, cx);
+                    }
                     if let Some(stopped_at_ms) = update.audio_stopped_at_ms {
                         crate::telemetry::track(
                             "recording_failed",
@@ -1036,23 +1047,28 @@ impl ApplicationView {
                     });
                 }
             }
-            Phase::Failed => {
-                if let Some(session) = self.capture_session.take() {
-                    let stage = match self.capture_phase {
-                        Phase::Loading => "start",
-                        Phase::Listening => "recording",
-                        _ => "finalize",
-                    };
-                    let properties = update.error.as_ref().map_or(
-                        crate::telemetry::failure_code_properties(stage, "unknown"),
-                        |error| crate::telemetry::failure_properties(error, stage),
-                    );
-                    crate::telemetry::track("recording_failed", &properties);
-                    lock::capture_ended(&session, cx);
-                }
-            }
+            Phase::Failed => self.capture_phase_failed(update.error.as_ref(), cx),
         }
         self.schedule_capture_phase(cx);
+    }
+
+    fn capture_phase_failed(&mut self, error: Option<&ServiceError>, cx: &mut Context<Self>) {
+        if self.capture_setup.take().is_some() {
+            self.recording_without_transcript_failed(cx);
+        }
+        if let Some(session) = self.capture_session.take() {
+            let stage = match self.capture_phase {
+                Phase::Loading => "start",
+                Phase::Listening => "recording",
+                _ => "finalize",
+            };
+            let properties = error.map_or(
+                crate::telemetry::failure_code_properties(stage, "unknown"),
+                |error| crate::telemetry::failure_properties(error, stage),
+            );
+            crate::telemetry::track("recording_failed", &properties);
+            lock::capture_ended(&session, cx);
+        }
     }
 
     pub(super) fn has_window_chrome(&self) -> bool {
