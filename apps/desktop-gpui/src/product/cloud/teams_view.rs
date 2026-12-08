@@ -2192,10 +2192,13 @@ impl TeamsView {
             let allowed = setting.is_some()
                 && busy.is_none()
                 && ((domain.is_some() && unverified.is_none()) || enabled);
+            // On Enterprise a verified domain also brings new sign-ups into the team, so
+            // Enterprise verifies under Admin, which says so.
+            let verify = unverified.clone().filter(|_| !caps.sso);
             let claim = panel
                 .auto_join_claim
                 .clone()
-                .filter(|claim| unverified.as_ref() == Some(&claim.domain));
+                .filter(|claim| verify.as_ref() == Some(&claim.domain));
             let error = panel.auto_join_error.clone().or_else(|| {
                 panel
                     .auto_join
@@ -2222,9 +2225,7 @@ impl TeamsView {
                     .a11y_disabled_language(!allowed, auto_join_label.locale),
                     colors,
                 ))
-                // On Enterprise a verified domain also brings new sign-ups into the team, so
-                // Enterprise verifies under Admin, which says so.
-                .when(unverified.is_some() && !caps.sso, |view| {
+                .when(verify.is_some(), |view| {
                     let idle = busy.is_none();
                     view.child(
                         div().flex().child(
