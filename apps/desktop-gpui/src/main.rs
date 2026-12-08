@@ -176,18 +176,20 @@ fn main() -> anyhow::Result<()> {
         );
         match result {
             Ok(main) => {
+                let mut dock = desktop_gpui::platform::dock::DockIndicator::default();
                 cx.spawn(async move |cx| {
                     loop {
                         cx.background_executor()
                             .timer(std::time::Duration::from_millis(100))
                             .await;
                         let done = cx.update(|cx| {
-                            let Ok((tray, update)) = main.update(cx, |view, _, cx| {
+                            let Ok((tray, update, phase)) = main.update(cx, |view, _, cx| {
                                 view.native_tick(cx);
-                                (view.tray_model(), view.update_menu())
+                                (view.tray_model(), view.update_menu(), view.dock_phase())
                             }) else {
                                 return true;
                             };
+                            dock.sync(phase);
                             let locale = desktop_gpui::i18n::current_locale(cx);
                             let fullscreen = cx
                                 .active_window()

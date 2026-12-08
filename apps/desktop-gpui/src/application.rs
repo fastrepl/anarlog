@@ -135,6 +135,8 @@ pub struct ApplicationView {
     toasts: Entity<toasts::Toasts>,
     meeting_open: bool,
     capture_session: Option<SessionId>,
+    /// The last active phase seen for `capture_session`, so a failure reports where it stopped.
+    capture_phase: Phase,
     closing: bool,
     drain_timed_out: bool,
     drained: bool,
@@ -755,6 +757,7 @@ impl ApplicationView {
             lifecycle: lifecycle::Lifecycle::new(tray_settings),
             toasts,
             capture_session: None,
+            capture_phase: Phase::Idle,
             meeting_open: false,
             closing: false,
             drain_timed_out: false,
@@ -1021,7 +1024,8 @@ impl ApplicationView {
                         &[("provider", serde_json::json!(update.provider.as_ref()))],
                     );
                 }
-                self.capture_session = update.session
+                self.capture_session = update.session;
+                self.capture_phase = update.phase;
             }
             Phase::Idle => {
                 if let Some(session) = self.capture_session.take() {
@@ -1044,7 +1048,16 @@ impl ApplicationView {
             }
             Phase::Failed => {
                 if let Some(session) = self.capture_session.take() {
-                    crate::telemetry::track("recording_failed", &[]);
+                    let stage = match self.capture_phase {
+                        Phase::Loading => "start",
+                        Phase::Listening => "recording",
+                        _ => "finalize",
+                    };
+                    let properties = update.error.as_ref().map_or(
+                        crate::telemetry::failure_code_properties(stage, "unknown"),
+                        |error| crate::telemetry::failure_properties(error, stage),
+                    );
+                    crate::telemetry::track("recording_failed", &properties);
                     lock::capture_ended(&session, cx);
                 }
             }
@@ -1605,6 +1618,10 @@ impl ApplicationView {
         });
         self.startup_failed_toast(format!("Meeting startup failed: {error}"), cx);
         self.startup_error = Some(error);
+        // The update feed and "Automatically install updates" don't need native services, so a
+        // build that can't start them can still update to one that can.
+        self.watch_preferences(cx);
+        self.watch_updates(cx);
     }
 
     /// Native services start once per launch, so retrying relaunches the app.

@@ -1,5 +1,6 @@
 mod analytics;
 mod device;
+mod reason;
 mod schema;
 mod sentry;
 
@@ -12,6 +13,8 @@ use anlg_desktop_identity::{Channel, store_json::StoreJson};
 use serde_json::{Map, Value, json};
 
 use crate::product::settings::{self, Snapshot};
+
+pub use reason::{failure_code_properties, failure_properties, failure_properties_text};
 
 static CRASH_REPORTING_ENABLED: AtomicBool = AtomicBool::new(false);
 static TELEMETRY_ENABLED: AtomicBool = AtomicBool::new(false);
