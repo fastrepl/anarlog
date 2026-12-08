@@ -340,12 +340,40 @@ pub fn timestamp(
     if precision == Precision::Time {
         return time;
     }
-    let date = date.format(if date.year() == current_year {
+    format!("{}, {time}", day_label(date.date_naive(), current_year))
+}
+
+/// A Past notes row's time. An all-day item has no clock time: it shows its date where its
+/// bucket needs one, else nothing.
+pub fn item_time(
+    item: &Item,
+    all_day: bool,
+    timezone: Option<Tz>,
+    current_year: i32,
+    use_24_hour_time: bool,
+) -> String {
+    let Some(start) = item.start else {
+        return String::new();
+    };
+    match (all_day, item.precision) {
+        (false, precision) => timestamp(
+            local_time(start, timezone),
+            precision,
+            current_year,
+            use_24_hour_time,
+        ),
+        (true, Precision::Time) => String::new(),
+        (true, Precision::Date) => day_label(start.date_naive(), current_year),
+    }
+}
+
+fn day_label(day: NaiveDate, current_year: i32) -> String {
+    day.format(if day.year() == current_year {
         "%b %-d"
     } else {
         "%b %-d, %Y"
-    });
-    format!("{date}, {time}")
+    })
+    .to_string()
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -685,9 +713,14 @@ pub fn build_for_locale(
         }
     }
 
+    // An all-day note has no time of its own, so it goes by its date, at the start of it.
     past.sort_by(|&left, &right| {
         let (left, right) = (&items[left], &items[right]);
-        let order = left.start.cmp(&right.start);
+        let on = |item: &Item| item.start.map(|start| date(item, start));
+        let order = on(left)
+            .cmp(&on(right))
+            .then_with(|| all_day(right).cmp(&all_day(left)))
+            .then_with(|| left.start.cmp(&right.start));
         let order = match view.ordering {
             Ordering::Newest => order.reverse(),
             Ordering::Oldest => order,
@@ -1048,6 +1081,64 @@ mod tests {
             ["## Upcoming", "12-10 Holiday", "12-10 Offsite"]
         );
         assert_eq!(shown("2026-12-11T08:00:00Z"), Vec::<String>::new());
+    }
+
+    /// Past notes sorted an all-day note by its date's UTC midnight among real times, so west of
+    /// UTC its date's heading came twice and its row showed that midnight as a local time.
+    #[test]
+    fn all_day_past_notes_sit_on_their_own_date_without_a_time() {
+        let los_angeles = Some(chrono_tz::America::Los_Angeles);
+        // Noon on December 12 in Los Angeles.
+        let now = at("2026-12-12T20:00:00Z");
+        let sessions = [
+            (
+                "a",
+                "Morning",
+                "2026-12-10T18:00:00Z",
+                "2026-12-10T19:00:00Z",
+            ),
+            ("b", "Holiday", "2026-12-10", "2026-12-11"),
+            (
+                "c",
+                "Evening",
+                "2026-12-10T01:00:00Z",
+                "2026-12-10T02:00:00Z",
+            ),
+        ]
+        .map(|(id, title, start, end)| {
+            let mut note = session(id, title, "2026-12-01T10:00:00Z", "");
+            note.has_event = true;
+            note.has_content = true;
+            note.event_all_day = !start.contains('T');
+            note.event_start = start.into();
+            note.event_end = end.into();
+            note
+        });
+        let events = window(vec![]);
+        let timeline = build(&sessions, &events, View::default(), now, los_angeles);
+        assert_eq!(
+            labels(&timeline, &sessions, &events),
+            [
+                "## Past notes",
+                "# 2 days ago",
+                "Morning",
+                "Holiday",
+                "# 3 days ago",
+                "Evening"
+            ]
+        );
+        let mut holiday = timeline
+            .items
+            .iter()
+            .find(|item| item.source == Source::Session(1))
+            .unwrap()
+            .clone();
+        assert_eq!(item_time(&holiday, true, los_angeles, 2026, false), "");
+        holiday.precision = Precision::Date;
+        assert_eq!(
+            item_time(&holiday, true, los_angeles, 2026, false),
+            "Dec 10"
+        );
     }
 
     fn events_after(statements: &[&'static str]) -> Vec<String> {

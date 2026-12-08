@@ -10,9 +10,7 @@ use gpui::{
 };
 
 pub(super) use super::timeline::folder_label;
-use super::timeline::{
-    self, EventWindow, Grouping, Row, Source, Timeline, View, local_time, timestamp,
-};
+use super::timeline::{self, EventWindow, Grouping, Row, Source, Timeline, View, local_time};
 use crate::meeting::{
     live::{LiveState, SessionMode},
     widgets::{dancing_sticks, spinner as spinner_icon},
@@ -964,17 +962,17 @@ impl LibraryView {
         let entry = self.timeline.items[item].clone();
         let now = self.timeline.now.unwrap_or_else(Utc::now);
         let today = local_time(now, self.timezone).date_naive();
-        let time = entry
-            .start
-            .map(|start| {
-                timestamp(
-                    local_time(start, self.timezone),
-                    entry.precision,
-                    today.year(),
-                    self.use_24_hour_time,
-                )
-            })
-            .unwrap_or_default();
+        let all_day = match entry.source {
+            Source::Session(index) => self.page.items[index].event_all_day,
+            Source::Event(index) => self.events.events[index].all_day,
+        };
+        let time = timeline::item_time(
+            &entry,
+            all_day,
+            self.timezone,
+            today.year(),
+            self.use_24_hour_time,
+        );
         let event_opening = match entry.source {
             Source::Event(index) => self.opening.as_ref() == Some(&self.events.events[index].id),
             Source::Session(_) => false,
