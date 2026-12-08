@@ -4200,6 +4200,10 @@ msgstr "Older files that differ from your current data were kept as recovery cop
 msgid "Oldest"
 msgstr "Oldest"
 
+#: src/product/pages.rs
+msgid "On this device"
+msgstr "On this device"
+
 #: src/session/components/note-input/enhanced/streaming.tsx
 msgid "On-device models can take a few minutes to warm up before text appears."
 msgstr "On-device models can take a few minutes to warm up before text appears."
@@ -4588,6 +4592,10 @@ msgstr "Primary recording device"
 #: src/settings/general/app-settings.tsx
 msgid "Privacy"
 msgstr "Privacy"
+
+#: src/product/pages.rs
+msgid "Privacy and data"
+msgstr "Privacy and data"
 
 #: src/settings/ai/stt/select.tsx
 msgid "Pro"
@@ -5479,6 +5487,10 @@ msgstr "Shared screens"
 #: src/session/components/note-input/header-shared-note.tsx
 msgid "Shared summary"
 msgstr "Shared summary"
+
+#: src/product/pages.rs
+msgid "Shared with Anarlog"
+msgstr "Shared with Anarlog"
 
 #: src/resource-sharing/library.tsx
 msgid "Shared with me"

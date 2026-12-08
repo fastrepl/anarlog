@@ -2080,7 +2080,7 @@ impl PreferencesView {
     pub(super) fn privacy(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = theme(window);
         let lock_label = i18n::t_resolved("Lock app", cx);
-        page(i18n::t_resolved("Privacy", cx), 32.)
+        page(i18n::t_resolved("Privacy and data", cx), 32.)
             .children(self.lock_banner(
                 &["telemetry_consent", "crash_reporting_consent"],
                 &colors,
@@ -2088,9 +2088,33 @@ impl PreferencesView {
             ))
             .child(
                 div()
-                    .flex()
-                    .flex_col()
-                    .gap_4()
+                    .child(section_title(i18n::t_resolved("Shared with Anarlog", cx)).mb_4())
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_4()
+                            .child(self.switch_row(
+                                "telemetry_consent",
+                                i18n::t_resolved("Share usage data", cx),
+                                None,
+                                true,
+                                &colors,
+                                cx,
+                            ))
+                            .child(self.switch_row(
+                                "crash_reporting_consent",
+                                i18n::t_resolved("Share error reports", cx),
+                                None,
+                                true,
+                                &colors,
+                                cx,
+                            )),
+                    ),
+            )
+            .child(
+                div()
+                    .child(section_title(i18n::t_resolved("On this device", cx)).mb_4())
                     .child({
                         let available = self.lock_available;
                         let checked = self.flag("lock_app") && available;
@@ -2114,23 +2138,7 @@ impl PreferencesView {
                             .aria_label(lock_label.text),
                             &colors,
                         )
-                    })
-                    .child(self.switch_row(
-                        "telemetry_consent",
-                        i18n::t_resolved("Share usage data", cx),
-                        None,
-                        true,
-                        &colors,
-                        cx,
-                    ))
-                    .child(self.switch_row(
-                        "crash_reporting_consent",
-                        i18n::t_resolved("Share error reports", cx),
-                        None,
-                        true,
-                        &colors,
-                        cx,
-                    )),
+                    }),
             )
             .into_any_element()
     }

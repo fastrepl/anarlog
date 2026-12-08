@@ -71,6 +71,8 @@ pub struct ProductPane {
     preferences_root: Option<Entity<crate::i18n::LocalizedRoot<PreferencesView>>>,
     providers: Option<Entity<providers::ProviderView>>,
     service: Option<Entity<SurfaceView>>,
+    /// The Permissions surface shown at the end of Privacy and data.
+    permissions: Option<(Entity<SurfaceView>, Subscription)>,
     active: navigation::Page,
     account_ui: account_view::AccountUi,
     profile: Option<(profile::ProfileKey, Entity<profile::ProfileCard>)>,
@@ -157,6 +159,7 @@ impl ProductPane {
             preferences_root: None,
             providers,
             service: None,
+            permissions: None,
             active: navigation::page("app"),
             account_ui: Default::default(),
             profile: None,
@@ -245,7 +248,7 @@ impl ProductPane {
             ProductRoute::Account => ("account", None),
             ProductRoute::Billing => ("billing", None),
             ProductRoute::CloudSync => ("sync", Some(Surface::CloudSync)),
-            ProductRoute::Permissions => ("permissions", Some(Surface::Permissions)),
+            ProductRoute::Permissions => ("privacy", None),
             ProductRoute::Share(_) => ("account", Some(Surface::Sharing)),
             ProductRoute::Export(_) => ("app", Some(Surface::Exports)),
             ProductRoute::Import => ("imports", None),
@@ -312,6 +315,9 @@ impl ProductPane {
 
     fn show_surface(&mut self, surface: Option<Surface>, cx: &mut Context<Self>) {
         if let Some(previous) = self.service.take() {
+            previous.update(cx, |view, cx| view.suspend(cx));
+        }
+        if let Some((previous, _)) = self.permissions.take() {
             previous.update(cx, |view, cx| view.suspend(cx));
         }
         self.service_subscription = None;
@@ -390,6 +396,21 @@ impl ProductPane {
             if let Some(view) = &self.preferences {
                 view.update(cx, |view, cx| view.select(self.active.id, cx));
             }
+            if self.active.id == "privacy" {
+                let view = cx.new(|cx| {
+                    SurfaceView::new(
+                        self.services.clone(),
+                        self.cloud.clone(),
+                        Surface::Permissions,
+                        self.scope.clone(),
+                        cx,
+                    )
+                });
+                let subscription = cx.subscribe(&view, |_, _, event: &ProductEvent, cx| {
+                    cx.emit(event.clone())
+                });
+                self.permissions = Some((view, subscription));
+            }
         }
         self.notice.clear();
         cx.notify();
@@ -425,7 +446,6 @@ impl ProductPane {
         let surface = match page.id {
             "team" => Some(Surface::Teams),
             "sync" => Some(Surface::CloudSync),
-            "permissions" => Some(Surface::Permissions),
             "developers" => Some(Surface::Developers),
             "changelog" => {
                 cx.emit(OpenWorkspaceSection("changelog"));
@@ -817,10 +837,12 @@ impl ProductPane {
                     | "todo"
             );
         if preferences && let Some(view) = self.preferences.clone() {
+            let permissions = self.permissions.as_ref().map(|(view, _)| view.clone());
+            let page = div().flex().flex_col().gap_8();
             if let Some(localized) = self.preferences_root.clone() {
-                return div().child(localized);
+                return page.child(localized).children(permissions);
             }
-            return div().child(view);
+            return page.child(view).children(permissions);
         }
         let surface = self.service.as_ref().map(|view| view.read(cx).surface);
         if matches!(surface, None | Some(Surface::Teams | Surface::CloudSync))
@@ -836,7 +858,7 @@ impl ProductPane {
             cx,
         );
         // These surfaces lay out their own title row, like shipping's pages.
-        let titled = matches!(surface, Some(Surface::Permissions | Surface::Developers))
+        let titled = matches!(surface, Some(Surface::Developers))
             || self
                 .service
                 .as_ref()
