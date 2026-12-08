@@ -2116,7 +2116,8 @@ async fn calendar_refresh_rejects_stale_response_after_calendar_moves_to_replace
 }
 
 /// Onboarding's on-device choice leaves a signed-out profile with models that record and
-/// summarize, and never replaces a choice managed settings lock.
+/// summarize. It never replaces a choice made after it read the rows (signing in applies the
+/// account's models) or one managed settings lock, and it fails rather than claim success.
 #[tokio::test]
 async fn onboarding_on_device_choice_saves_apple_speech_and_intelligence_unless_managed() {
     use crate::product::onboarding;
@@ -2130,9 +2131,47 @@ async fn onboarding_on_device_choice_saves_apple_speech_and_intelligence_unless_
         ]
         .map(|key| preferences.text(key))
     }
+    async fn insert(
+        runtime: &RuntimeHandle,
+        tables: &'static [&'static str],
+        id: &'static str,
+        value: &'static str,
+    ) {
+        runtime
+            .submit(move |services| async move {
+                for table in tables {
+                    services
+                        .executor
+                        .execute(
+                            format!(
+                                "INSERT OR REPLACE INTO {table} (id, value_json) VALUES (?, ?)"
+                            ),
+                            vec![json!(id), json!(value)],
+                        )
+                        .await
+                        .map_err(super::failure)?;
+                }
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+    }
     let root = tempfile::tempdir().unwrap();
     let fresh = runtime(root.path()).await;
-    onboarding::use_on_device(&fresh).await.unwrap();
+    let read = onboarding::on_device_rows(&fresh).await.unwrap();
+    insert(
+        &fresh,
+        &["app_settings"],
+        "current_llm_provider",
+        "\"anarlog\"",
+    )
+    .await;
+    assert!(onboarding::use_on_device(&fresh, read).await.is_err());
+    assert_eq!(choices(&fresh).await, ["", "", "anarlog", ""]);
+    let read = onboarding::on_device_rows(&fresh).await.unwrap();
+    onboarding::use_on_device(&fresh, read).await.unwrap();
     assert_eq!(
         choices(&fresh).await,
         [
@@ -2146,28 +2185,18 @@ async fn onboarding_on_device_choice_saves_apple_speech_and_intelligence_unless_
 
     let root = tempfile::tempdir().unwrap();
     let managed = runtime(root.path()).await;
-    managed
-        .submit(|services| async move {
-            for table in ["app_settings", "managed_app_settings"] {
-                services
-                    .executor
-                    .execute(
-                        format!(
-                            "INSERT INTO {table} (id, value_json) VALUES ('current_llm_provider', '\"ollama\"')"
-                        ),
-                        vec![],
-                    )
-                    .await
-                    .map_err(super::failure)?;
-            }
-            Ok(())
-        })
-        .unwrap()
-        .receive()
-        .await
-        .unwrap();
-    onboarding::use_on_device(&managed).await.unwrap();
+    insert(
+        &managed,
+        &["app_settings", "managed_app_settings"],
+        "current_llm_provider",
+        "\"ollama\"",
+    )
+    .await;
+    let read = onboarding::on_device_rows(&managed).await.unwrap();
+    assert!(onboarding::use_on_device(&managed, read).await.is_err());
     assert_eq!(choices(&managed).await, ["", "", "ollama", ""]);
+    insert(&managed, &["app_settings"], "intelligence_disabled", "true").await;
+    assert!(onboarding::on_device_rows(&managed).await.is_err());
     managed.shutdown().await.unwrap();
 }
 

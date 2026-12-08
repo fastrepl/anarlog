@@ -355,13 +355,15 @@ impl OnboardingView {
         self.state.on_device = Some(OnDevice::Preparing(None));
         let runtime = self.runtime.clone();
         cx.spawn(async move |this, cx| {
+            // Auth publishes a sign-in before the view's identity watcher catches up.
             let signed_in = |this: &gpui::WeakEntity<Self>, cx: &mut gpui::AsyncApp| {
                 let signed_in = this.update(cx, |this, cx| {
-                    if this.state.signed_in {
+                    let signed_in = this.state.signed_in || this.account().is_some();
+                    if signed_in {
                         this.state.on_device = Some(OnDevice::Offered);
                         cx.notify();
                     }
-                    this.state.signed_in
+                    signed_in
                 });
                 signed_in.unwrap_or(true)
             };
@@ -371,9 +373,18 @@ impl OnboardingView {
                     return;
                 }
                 match super::prepare_apple_speech(&runtime, started).await {
-                    // Signing in while this waited wins: the account's models apply instead.
-                    Ok(None) if signed_in(&this, cx) => return,
-                    Ok(None) => break super::use_on_device(&runtime).await,
+                    // Signing in while this waited wins: the account's models apply instead. The
+                    // rows are read before the check so a sign-in after it fails the save.
+                    Ok(None) => {
+                        let read = super::on_device_rows(&runtime).await;
+                        if signed_in(&this, cx) {
+                            return;
+                        }
+                        break match read {
+                            Ok(read) => super::use_on_device(&runtime, read).await,
+                            Err(error) => Err(error),
+                        };
+                    }
                     Ok(Some(progress)) => {
                         started = true;
                         let _ = this.update(cx, |this, cx| {

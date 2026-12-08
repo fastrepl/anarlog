@@ -373,8 +373,7 @@ pub fn connect_action(signed_in: bool, opening: bool) -> ConnectAction {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OnDevice {
     Offered,
-    /// Waiting for Apple Speech's model for the system language, with its download progress
-    /// when macOS reports one.
+    /// Waiting for Apple Speech's models, with download progress when macOS reports one.
     Preparing(Option<u8>),
     Failed,
     Chosen,
@@ -387,8 +386,24 @@ const AI_KEYS: [&str; 4] = [
     "current_llm_model",
 ];
 
+/// The rows [`use_on_device`] writes, the same ones Settings' model choices write.
+const ON_DEVICE: [(&str, &str); 5] = [
+    ("current_stt_provider", "apple_speech"),
+    (
+        "current_stt_model",
+        anlg_transcribe_speechanalyzer::MODEL_ID,
+    ),
+    ("current_llm_provider", "apple_foundation"),
+    (
+        "current_llm_model",
+        crate::product::provider_catalog::APPLE_FOUNDATION_MODEL,
+    ),
+    ("current_llm_reasoning_effort", "default"),
+];
+
 /// Whether to offer [`OnDevice`]: Apple Speech can transcribe the language recordings use,
-/// Apple Intelligence is on, and managed settings lock neither model choice.
+/// Apple Intelligence is on, Anarlog's AI isn't turned off, and managed settings lock neither
+/// model choice.
 pub async fn on_device_offered(runtime: &desktop_runtime::RuntimeHandle) -> bool {
     if !cfg!(target_os = "macos") {
         return false;
@@ -405,7 +420,7 @@ pub async fn on_device_offered(runtime: &desktop_runtime::RuntimeHandle) -> bool
             })?
             .receive()
             .await?
-            && apple_speech_locale(runtime).await?.is_some();
+            && apple_speech_locales(runtime).await?.is_some();
         let intelligence = runtime
             .service(|_| async {
                 Ok(matches!(
@@ -428,23 +443,40 @@ pub async fn on_device_offered(runtime: &desktop_runtime::RuntimeHandle) -> bool
             })?
             .receive()
             .await?;
-        desktop_runtime::Result::Ok(speech && intelligence && managed.is_empty())
+        desktop_runtime::Result::Ok(
+            speech && intelligence && managed.is_empty() && !intelligence_disabled(runtime).await?,
+        )
     };
     checked.await.unwrap_or(false)
 }
 
-/// The locale Apple Speech records in: the app's meeting languages matched against the
-/// languages added in System Settings, as the recording itself resolves them.
-async fn apple_speech_locale(
+/// Anarlog's effective "AI off" setting, which leaves summaries unconfigured whatever the model.
+async fn intelligence_disabled(
     runtime: &desktop_runtime::RuntimeHandle,
-) -> desktop_runtime::Result<Option<String>> {
+) -> desktop_runtime::Result<bool> {
+    Ok(crate::meeting::config::preferences(runtime)
+        .await?
+        .value("intelligence_disabled")
+        == &serde_json::Value::Bool(true))
+}
+
+/// The locales Apple Speech needs installed: the one a recording transcribes in (the app's
+/// meeting languages matched against the languages added in System Settings) and the primary
+/// System Settings language, whose model recording checks before it starts.
+async fn apple_speech_locales(
+    runtime: &desktop_runtime::RuntimeHandle,
+) -> desktop_runtime::Result<Option<Vec<String>>> {
     let languages = crate::meeting::config::preferences(runtime)
         .await?
         .languages()?;
     runtime
         .service(move |_| async move {
             tokio::task::spawn_blocking(move || {
-                anlg_transcribe_speechanalyzer::resolve_session_locale(&languages)
+                use anlg_transcribe_speechanalyzer as speech;
+                let meeting = speech::resolve_session_locale(&languages)?;
+                let primary =
+                    speech::resolve_session_locale(&[]).filter(|primary| *primary != meeting);
+                Some([Some(meeting), primary].into_iter().flatten().collect())
             })
             .await
             .map_err(failure)
@@ -453,32 +485,64 @@ async fn apple_speech_locale(
         .await
 }
 
-/// Checks Apple Speech's model for the recording language and starts its download when nothing
-/// is fetching it. Returns `None` once it's installed, else the download's progress. After
-/// this offer `started` one, a failed download is an error instead of a reason to start again.
+/// What a check of one locale's Apple Speech model leads to.
+#[derive(Debug, PartialEq)]
+enum SpeechModel {
+    Ready,
+    Downloading(Option<u8>),
+    Start,
+    Failed(String),
+}
+
+/// After this offer `started` the downloads, a model that is neither installed nor downloading
+/// failed: macOS reports a failed download as idle on the next check, which must not start it
+/// again.
+fn speech_model(
+    status: &str,
+    progress: Option<u8>,
+    error: Option<String>,
+    started: bool,
+) -> SpeechModel {
+    match status {
+        "ready" => SpeechModel::Ready,
+        "downloading" => SpeechModel::Downloading(progress),
+        _ if started => SpeechModel::Failed(
+            error.unwrap_or_else(|| "Apple Speech couldn't download its language model.".into()),
+        ),
+        _ => SpeechModel::Start,
+    }
+}
+
+/// Checks Apple Speech's models for [`apple_speech_locales`] and starts the downloads nothing
+/// is fetching. Returns `None` once all are installed, else a download's progress.
 pub async fn prepare_apple_speech(
     runtime: &desktop_runtime::RuntimeHandle,
     started: bool,
 ) -> desktop_runtime::Result<Option<Option<u8>>> {
-    let locale = apple_speech_locale(runtime).await?.ok_or_else(|| {
+    let locales = apple_speech_locales(runtime).await?.ok_or_else(|| {
         failure("Apple Speech can't transcribe the meeting language on this Mac.")
     })?;
     runtime
         .service(move |_| async move {
             tokio::task::spawn_blocking(move || {
                 use anlg_transcribe_speechanalyzer as speech;
-                let state = speech::model_download_state(&locale).map_err(failure)?;
-                match state.status.as_str() {
-                    "ready" => Ok(None),
-                    "downloading" => Ok(Some(state.progress_percent)),
-                    "error" if started => Err(failure(state.error.unwrap_or_else(|| {
-                        "Apple Speech couldn't download its language model.".into()
-                    }))),
-                    _ => {
-                        speech::start_model_download(&locale).map_err(failure)?;
-                        Ok(Some(None))
+                let mut waiting = None;
+                for locale in &locales {
+                    let state = speech::model_download_state(locale).map_err(failure)?;
+                    match speech_model(&state.status, state.progress_percent, state.error, started)
+                    {
+                        SpeechModel::Ready => {}
+                        SpeechModel::Downloading(progress) => {
+                            waiting.get_or_insert(progress);
+                        }
+                        SpeechModel::Start => {
+                            speech::start_model_download(locale).map_err(failure)?;
+                            waiting.get_or_insert(None);
+                        }
+                        SpeechModel::Failed(error) => return Err(failure(error)),
                     }
                 }
+                Ok(waiting)
             })
             .await
             .map_err(failure)?
@@ -487,37 +551,65 @@ pub async fn prepare_apple_speech(
         .await
 }
 
-/// Saves Apple Speech and Apple Intelligence as the transcription and language models, the
-/// rows Settings' choices write. Managed settings keep their choice.
+/// The rows [`use_on_device`] writes, as they stand now. Fails when Anarlog's AI is turned
+/// off, since the welcome note couldn't end in a summary.
+pub async fn on_device_rows(
+    runtime: &desktop_runtime::RuntimeHandle,
+) -> desktop_runtime::Result<Vec<Option<String>>> {
+    if intelligence_disabled(runtime).await? {
+        return Err(failure("Anarlog's AI features are turned off."));
+    }
+    let rows = runtime
+        .submit(|services| async move {
+            services
+                .executor
+                .execute(
+                    "SELECT id, value_json FROM app_settings WHERE id IN (?,?,?,?,?)".into(),
+                    ON_DEVICE
+                        .iter()
+                        .map(|(key, _)| serde_json::json!(key))
+                        .collect(),
+                )
+                .await
+                .map_err(failure)
+        })?
+        .receive()
+        .await?;
+    Ok(ON_DEVICE
+        .iter()
+        .map(|(key, _)| {
+            rows.iter()
+                .find(|row| row["id"] == *key)
+                .and_then(|row| row["value_json"].as_str())
+                .map(str::to_owned)
+        })
+        .collect())
+}
+
+/// Saves Apple Speech and Apple Intelligence as the transcription and language models while
+/// every row still holds what [`on_device_rows`] read and managed settings lock neither model.
+/// Otherwise nothing is written and it fails, so a choice made meanwhile (signing in applies
+/// the account's models) or a managed one stands.
 pub async fn use_on_device(
     runtime: &desktop_runtime::RuntimeHandle,
+    read: Vec<Option<String>>,
 ) -> desktop_runtime::Result<()> {
     runtime
-        .submit(|services| async move {
-            let statements = [
-                ("current_stt_provider", "apple_speech"),
-                (
-                    "current_stt_model",
-                    anlg_transcribe_speechanalyzer::MODEL_ID,
-                ),
-                ("current_llm_provider", "apple_foundation"),
-                (
-                    "current_llm_model",
-                    crate::product::provider_catalog::APPLE_FOUNDATION_MODEL,
-                ),
-                ("current_llm_reasoning_effort", "default"),
-            ]
-            .into_iter()
-            .map(|(key, value)| anlg_db_execute::TransactionStatement {
-                sql: "INSERT INTO app_settings (id,value_json,updated_at) SELECT ?1,?2,strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE NOT EXISTS (SELECT 1 FROM managed_app_settings WHERE id IN (SELECT value FROM json_each(?3))) ON CONFLICT(id) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at".into(),
-                params: vec![
-                    serde_json::json!(key),
-                    serde_json::json!(serde_json::json!(value).to_string()),
-                    serde_json::json!(serde_json::json!(AI_KEYS).to_string()),
-                ],
-                expected_rows_affected: None,
-            })
-            .collect();
+        .submit(move |services| async move {
+            let statements = ON_DEVICE
+                .into_iter()
+                .zip(read)
+                .map(|((key, value), read)| anlg_db_execute::TransactionStatement {
+                    sql: "INSERT INTO app_settings (id,value_json,updated_at) SELECT ?1,?2,strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE (SELECT value_json FROM app_settings WHERE id=?1) IS ?3 AND NOT EXISTS (SELECT 1 FROM managed_app_settings WHERE id IN (SELECT value FROM json_each(?4))) ON CONFLICT(id) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at".into(),
+                    params: vec![
+                        serde_json::json!(key),
+                        serde_json::json!(serde_json::json!(value).to_string()),
+                        serde_json::json!(read),
+                        serde_json::json!(serde_json::json!(AI_KEYS).to_string()),
+                    ],
+                    expected_rows_affected: Some(1),
+                })
+                .collect();
             services
                 .executor
                 .execute_transaction(statements)
@@ -532,6 +624,25 @@ pub async fn use_on_device(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_started_apple_speech_download_that_comes_back_idle_failed() {
+        assert_eq!(speech_model("idle", None, None, false), SpeechModel::Start);
+        assert_eq!(
+            speech_model("downloading", Some(40), None, true),
+            SpeechModel::Downloading(Some(40))
+        );
+        assert_eq!(
+            speech_model(
+                "idle",
+                None,
+                Some("The network connection was lost.".into()),
+                true
+            ),
+            SpeechModel::Failed("The network connection was lost.".into())
+        );
+        assert_eq!(speech_model("ready", None, None, true), SpeechModel::Ready);
+    }
 
     #[test]
     fn fresh_profiles_need_onboarding_until_it_is_finished() {
