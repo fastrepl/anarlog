@@ -138,6 +138,9 @@ impl Identity {
     }
 }
 
+/// A distinct id and the settings sent to it.
+type SentSettings = (String, Map<String, Value>);
+
 struct AnalyticsCore {
     client: AnalyticsClient,
     permits: Arc<Semaphore>,
@@ -149,8 +152,8 @@ struct AnalyticsCore {
     first_open_recorded: Arc<AtomicBool>,
     first_open_claimed: Arc<AtomicBool>,
     session: Mutex<SessionTracker>,
-    last_identify: Mutex<Option<String>>,
-    last_settings: Mutex<Option<(String, Map<String, Value>)>>,
+    last_identify: Arc<Mutex<Option<String>>>,
+    last_settings: Arc<Mutex<Option<SentSettings>>>,
     pending_settings: Mutex<Option<Map<String, Value>>>,
     /// Set once startup has restored the saved sign-in or found none; settings wait for it.
     identity_restored: AtomicBool,
@@ -270,8 +273,8 @@ impl AnalyticsCore {
             first_open_recorded: Arc::new(AtomicBool::new(false)),
             first_open_claimed: Arc::new(AtomicBool::new(false)),
             session: Mutex::new(SessionTracker::new(SystemTime::now())),
-            last_identify: Mutex::new(None),
-            last_settings: Mutex::new(None),
+            last_identify: Arc::default(),
+            last_settings: Arc::default(),
             pending_settings: Mutex::new(None),
             identity_restored: AtomicBool::new(false),
             runtime,
@@ -400,7 +403,7 @@ impl AnalyticsCore {
     }
 
     fn set_properties(&self, set: Map<String, Value>, set_once: Map<String, Value>) -> bool {
-        self.send_properties(self.distinct_id(), set, set_once)
+        self.send_properties(self.distinct_id(), set, set_once, || {})
     }
 
     fn send_properties(
@@ -408,6 +411,7 @@ impl AnalyticsCore {
         distinct_id: String,
         set: Map<String, Value>,
         set_once: Map<String, Value>,
+        failed: impl FnOnce() + Send + 'static,
     ) -> bool {
         if !(self.enabled)() {
             return false;
@@ -432,6 +436,7 @@ impl AnalyticsCore {
             let _permit = permit;
             let _guard = guard;
             if let Err(error) = client.set_properties(distinct_id, payload).await {
+                failed();
                 tracing::debug!(%error, "analytics properties delivery failed");
             }
         });
@@ -550,7 +555,7 @@ impl AnalyticsCore {
             return false;
         };
         let guard = self.in_flight.acquire();
-        *last = Some(signature);
+        *last = Some(signature.clone());
         {
             let mut identity = self
                 .identity
@@ -597,10 +602,17 @@ impl AnalyticsCore {
             properties: group_props,
         });
         let client = self.client.clone();
+        let last_identify = self.last_identify.clone();
         self.runtime.spawn(async move {
             let _permit = permit;
             let _guard = guard;
             if let Err(error) = client.identify(user_id, device_id, payload).await {
+                let mut last = last_identify
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner());
+                if last.as_deref() == Some(signature.as_str()) {
+                    *last = None;
+                }
                 tracing::debug!(%error, "analytics identify delivery failed");
             }
         });
@@ -647,7 +659,17 @@ impl AnalyticsCore {
         if last.as_ref() == Some(&sent) {
             return false;
         }
-        if !self.send_properties(sent.0.clone(), sent.1.clone(), Map::new()) {
+        let last_settings = self.last_settings.clone();
+        let failed_sent = sent.clone();
+        let failed = move || {
+            let mut last = last_settings
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            if last.as_ref() == Some(&failed_sent) {
+                *last = None;
+            }
+        };
+        if !self.send_properties(sent.0.clone(), sent.1.clone(), Map::new(), failed) {
             return false;
         }
         *last = Some(sent);
@@ -1410,6 +1432,20 @@ mod tests {
             })
             .collect();
         assert_eq!(events, ["$identify"]);
+
+        enabled.store(true, Ordering::SeqCst);
+        assert!(core.sync_identity());
+        assert!(core.flush(Duration::from_secs(5)));
+        let events: Vec<String> = rt
+            .block_on(server.received_requests())
+            .unwrap()
+            .iter()
+            .map(|request| {
+                let body: Value = serde_json::from_slice(&request.body).unwrap();
+                body["event"].as_str().unwrap_or_default().to_owned()
+            })
+            .collect();
+        assert_eq!(events, ["$identify", "$identify", "$groupidentify"]);
     }
 
     #[test]
