@@ -24,7 +24,8 @@ pub struct EngineResources {
 
 pub const UNAVAILABLE_ON_PLATFORM: &str = "Unavailable on this platform";
 pub const NOT_IN_BUILD: &str = "Not available in this build";
-pub const NOT_DOWNLOADED: &str = "Download the model in Manage local models before starting it";
+pub const MODEL_NOT_DOWNLOADED: &str =
+    "Download the model in Manage local models before starting it";
 
 struct DownloadRuntime {
     directory: PathBuf,
@@ -324,14 +325,14 @@ impl ModelService {
             LocalModel::Soniqo(_) => {
                 self.ensure_available(&model)?;
                 if !self.state(model).await?.installed {
-                    return Err(failure(NOT_DOWNLOADED));
+                    return Err(failure(MODEL_NOT_DOWNLOADED));
                 }
                 Ok(anlg_transcribe_soniqo::LOCAL_BASE_URL.into())
             }
             LocalModel::AppleSpeech(_) => {
                 self.ensure_available(&model)?;
                 if !self.state(model).await?.installed {
-                    return Err(failure(NOT_DOWNLOADED));
+                    return Err(failure(MODEL_NOT_DOWNLOADED));
                 }
                 Ok(anlg_transcribe_speechanalyzer::LOCAL_BASE_URL.into())
             }
@@ -342,7 +343,7 @@ impl ModelService {
     pub async fn start(&self, model: LocalModel, cancel: CancellationToken) -> Result<String> {
         self.ensure_available(&model)?;
         if !self.state(model.clone()).await?.installed {
-            return Err(failure(NOT_DOWNLOADED));
+            return Err(failure(MODEL_NOT_DOWNLOADED));
         }
         let mut running = self.running.lock().await;
         let running = &mut running[model_slot(&model)];

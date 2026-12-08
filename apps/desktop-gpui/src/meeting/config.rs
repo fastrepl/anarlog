@@ -298,7 +298,9 @@ impl ProviderServices {
             .await
             .map_err(|error| match &error {
                 ServiceError::Failed(message)
-                    if stt && message.as_ref() == crate::product::local::models::NOT_DOWNLOADED =>
+                    if stt
+                        && message.as_ref()
+                            == crate::product::local::models::MODEL_NOT_DOWNLOADED =>
                 {
                     Setup::Model.into()
                 }
