@@ -306,6 +306,29 @@ test("batch models and missing keys keep local recording without attempting a li
   assert.equal(fixture.failures.length, 0);
 });
 
+test("on-device transcription records locally, even for Pro, and leaves the audio for transcription after Stop", async () => {
+  fixture.session = session({
+    subscription_status: "active",
+    entitlements: ["hyprnote_pro"],
+  });
+  fixture.provider = {
+    provider: "apple_speech",
+    baseUrl: "",
+    model: "apple-speech",
+  };
+  const updates = [];
+  const live = new SessionLiveTranscription("note-a", 16000, 1, (update) =>
+    updates.push(update),
+  );
+  await settle();
+  live.sendAudio(new ArrayBuffer(16));
+  assert.equal(updates.at(-1).status, "fallback");
+  assert.equal(await live.stop(), false);
+  assert.equal(fixture.sockets.length, 0);
+  assert.equal(fixture.native.length, 0);
+  assert.equal(fixture.failures.length, 0);
+});
+
 test("a full connect backlog of unaligned frames fits the native audio queue without losing PCM", async (t) => {
   providerSession();
   let connected;

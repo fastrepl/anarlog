@@ -116,10 +116,14 @@ Pinned tabs are restored and saved with CAS: a sandbox profile through
 `desktop.PinnedTabs`. Malformed persisted pin data disables pin writes.
 Title/editor/product drafts gate navigation and quit. Closing the main window
 hides it and the app keeps running in the tray; Quit (⌘Q / Ctrl+Q, the app
-menu, or the tray) quits immediately through the drain: it flushes all note
-windows, stops/finalizes capture and awaits runtime drain. Failed saves retain
-drafts and keep windows open. OS-forced termination remains outside this
-guarantee; GPUI's generic shutdown callback has a 100 ms timeout.
+menu, or the tray) quits immediately through the drain, without progress UI: it
+flushes all note windows, stops/finalizes capture and awaits runtime drain.
+Quitting during a recording asks first (on Linux, only when zenity can show the
+question); once confirmed, the windows hide while capture finalizes for up to
+30 s, and the next launch recovers anything still unfinalized. Failed saves
+retain drafts and keep (or bring back) windows.
+OS-forced termination remains outside this guarantee; GPUI's generic shutdown
+callback has a 100 ms timeout.
 
 GPUI is pinned to an upstream `zed-industries/zed` revision without a fork or patch;
 crates.io `gpui` 0.2.2 predates upstream's accessibility integration. On Linux, GPUI needs
@@ -307,9 +311,11 @@ The native app uses calibrated, consistent corner radii from `ui::theme::radius`
 `SM` 4 px, `MD` 6 px, `LG` 8 px, `XL` 12 px, `FULL` pill/circle) while leaving full-window
 roots, split-pane dividers, edge-to-edge banners, and hairlines sharp. Single-line interactive
 controls (buttons, icon buttons, single-line inputs/search, selects, segmented controls,
-chips/badges, collapsed chat bar) and single-line nav/menu rows use `radius::FULL`
-(pills/circles), while containers (cards, popovers, dialogs, textareas, multi-line rows) keep
-calibrated rounded-rectangle radii (`SM`–`XL`). `clippy.toml` disallows GPUI's uncalibrated
+chips/badges) and single-line nav/menu rows use `radius::FULL` (pills/circles), while
+containers (cards, popovers, dialogs, textareas, multi-line rows) keep calibrated
+rounded-rectangle radii (`SM`–`XL`). The chat input has one shape collapsed, open and docked: a
+pill whose corners stay at half its one-line height as the draft grows, and the floating panel's
+corners add its inset so the two stay concentric. `clippy.toml` disallows GPUI's uncalibrated
 Tailwind rounding shortcuts (`rounded_sm`, `rounded_md`, etc.) so rounded surfaces go through
 `ui::theme::radius`. Motion remains near-instant: functional transitions, such as a toast
 entering or leaving and the chat panel's reveal, take 70 ms with linear easing; decorative

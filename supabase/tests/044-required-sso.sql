@@ -48,8 +48,8 @@ select throws_ok(
     )
   $$,
   '22023',
-  'claim an email domain before requiring SSO',
-  'Require SSO cannot be enabled before a domain is claimed'
+  'verify an email domain before requiring SSO',
+  'Require SSO cannot be enabled before a domain is verified'
 );
 
 select lives_ok(
@@ -61,6 +61,22 @@ select lives_ok(
   $$,
   'The owner claims the company email domain'
 );
+
+select tests.clear_authentication();
+select tests.authenticate_as_service_role();
+
+select public.mark_workspace_domain_verified(
+  claimed.workspace_id,
+  claimed.domain,
+  claimed.verification_token
+)
+from public.workspace_verified_domains as claimed
+where claimed.workspace_id = (
+  select workspace_id from required_sso_test_state where name = 'hq'
+);
+
+select tests.clear_authentication();
+select tests.authenticate_as_hyprnote_pro('sso_owner');
 
 select lives_ok(
   $$
@@ -74,7 +90,7 @@ select lives_ok(
       true
     )
   $$,
-  'Require SSO can be enabled after a domain is claimed'
+  'Require SSO can be enabled after a domain is verified'
 );
 
 select tests.clear_authentication();

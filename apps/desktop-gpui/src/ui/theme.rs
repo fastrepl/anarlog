@@ -14,7 +14,7 @@ pub mod radius {
     pub const SM: Pixels = px(4.);
     /// Multiline textareas, multi-line list rows, compact cards and inner frames.
     pub const MD: Pixels = px(6.);
-    /// Cards, popovers/menus, chat composer, callouts/banners, code blocks and tables.
+    /// Cards, popovers/menus, callouts/banners, code blocks and tables.
     pub const LG: Pixels = px(8.);
     /// Toast notification cards, modals/dialogs/overlays, major floating panels.
     pub const XL: Pixels = px(12.);

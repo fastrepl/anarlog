@@ -22,6 +22,7 @@ pub enum Error {
     ConnectRetriesExhausted {
         attempts: usize,
         last_error: String,
+        status_code: Option<u16>,
         retry_after_secs: Option<u64>,
     },
     #[error("remote closed websocket{code_suffix}: {reason}")]
@@ -79,10 +80,11 @@ impl std::fmt::Debug for Error {
             Error::ConnectRetriesExhausted {
                 attempts,
                 last_error,
+                status_code,
                 retry_after_secs,
             } => write!(
                 f,
-                "ConnectRetriesExhausted({attempts}, retry_after={retry_after_secs:?}, {last_error})"
+                "ConnectRetriesExhausted({attempts}, status={status_code:?}, retry_after={retry_after_secs:?}, {last_error})"
             ),
             Error::RemoteClosed { code, reason, .. } => {
                 write!(f, "RemoteClosed(code={code:?}, reason={reason})")
@@ -137,6 +139,14 @@ impl Error {
         }
     }
 
+    pub fn status_code(&self) -> Option<u16> {
+        match self {
+            Error::ConnectFailed { status_code, .. }
+            | Error::ConnectRetriesExhausted { status_code, .. } => *status_code,
+            _ => None,
+        }
+    }
+
     pub fn retry_after_secs(&self) -> Option<u64> {
         match self {
             Error::ConnectFailed {
@@ -152,11 +162,13 @@ impl Error {
     pub fn connect_retries_exhausted(
         attempts: usize,
         last_error: impl Into<String>,
+        status_code: Option<u16>,
         retry_after_secs: Option<u64>,
     ) -> Self {
         Self::ConnectRetriesExhausted {
             attempts,
             last_error: last_error.into(),
+            status_code,
             retry_after_secs,
         }
     }
@@ -181,6 +193,23 @@ impl Error {
             status_code: http_status(error),
             retryable: is_retryable_handshake_error(error),
             retry_after_secs: extract_retry_after(error),
+        }
+    }
+
+    pub fn proxy_refused(
+        attempt: usize,
+        max_attempts: usize,
+        status: u16,
+        retry_after_secs: Option<u64>,
+    ) -> Self {
+        Self::ConnectFailed {
+            attempt,
+            max_attempts,
+            message: format!("proxy refused CONNECT with HTTP {status}"),
+            is_auth: false,
+            status_code: None,
+            retryable: is_retryable_http_status(status),
+            retry_after_secs: retry_after_secs.map(clamp_retry_after),
         }
     }
 
@@ -249,9 +278,13 @@ fn extract_retry_after(error: &tokio_tungstenite::tungstenite::Error) -> Option<
             .get("retry-after")
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.parse::<u64>().ok())
-            .map(|seconds| seconds.clamp(1, MAX_RETRY_AFTER_SECONDS));
+            .map(clamp_retry_after);
     }
     None
+}
+
+fn clamp_retry_after(seconds: u64) -> u64 {
+    seconds.clamp(1, MAX_RETRY_AFTER_SECONDS)
 }
 
 fn is_retryable_handshake_error(error: &tokio_tungstenite::tungstenite::Error) -> bool {

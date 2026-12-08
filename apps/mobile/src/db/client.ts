@@ -405,16 +405,109 @@ export function inspectE2eeDeviceEnrollmentKey(keyCode: string): string {
   }
 }
 
-export function sealE2eeDeviceEnrollment(
-  accountUserId: string,
-  requestId: string,
-  recoveryKey: string,
-  publicKey: string,
-): { ephemeralPublicKey: string; nonce: string; ciphertext: string } {
+export function generateE2eeDeviceEnrollmentApprover(): {
+  approverKey: string;
+  approverPublicKey: string;
+} {
+  try {
+    const approverKey = getBridge().generateE2eeDeviceEnrollmentApprover();
+    const approverPublicKey =
+      getBridge().inspectE2eeDeviceEnrollmentApprover(approverKey);
+    if (!/^[A-Za-z0-9_-]{43}$/.test(approverPublicKey)) {
+      throw new Error("Unexpected device enrollment approver key");
+    }
+    return { approverKey, approverPublicKey };
+  } catch (error) {
+    captureOperationalError(error, {
+      operation: "database_device_enrollment_approver_generate",
+    });
+    throw error;
+  }
+}
+
+export function generateE2eeDeviceEnrollmentNonce(): string {
+  try {
+    return getBridge().generateE2eeDeviceEnrollmentNonce();
+  } catch (error) {
+    captureOperationalError(error, {
+      operation: "database_device_enrollment_nonce_generate",
+    });
+    throw error;
+  }
+}
+
+export function prepareE2eeDeviceEnrollment(
+  keyCode: string,
+  nonce: string,
+): { commitment: string; pickupToken: string } {
+  try {
+    const value: unknown = JSON.parse(
+      getBridge().prepareE2eeDeviceEnrollment(keyCode, nonce),
+    );
+    const candidate = (value ?? {}) as Record<string, unknown>;
+    if (
+      typeof candidate.commitment !== "string" ||
+      !/^[A-Za-z0-9_-]{43}$/.test(candidate.commitment) ||
+      typeof candidate.pickupToken !== "string" ||
+      !/^[A-Za-z0-9_-]{43}$/.test(candidate.pickupToken)
+    ) {
+      throw new Error("Unexpected device enrollment request");
+    }
+    return {
+      commitment: candidate.commitment,
+      pickupToken: candidate.pickupToken,
+    };
+  } catch (error) {
+    captureOperationalError(error, {
+      operation: "database_device_enrollment_prepare",
+    });
+    throw error;
+  }
+}
+
+export function deriveE2eeDeviceEnrollmentCode({
+  accountUserId,
+  requestId,
+  publicKey,
+  commitment,
+  approverPublicKey,
+  requesterNonce,
+}: {
+  accountUserId: string;
+  requestId: string;
+  publicKey: string;
+  commitment: string;
+  approverPublicKey: string;
+  requesterNonce: string;
+}): string {
+  return getBridge().deriveE2eeDeviceEnrollmentCode(
+    accountUserId,
+    requestId,
+    publicKey,
+    commitment,
+    approverPublicKey,
+    requesterNonce,
+  );
+}
+
+export function sealE2eeDeviceEnrollment({
+  accountUserId,
+  requestId,
+  approverKey,
+  recoveryKey,
+  publicKey,
+}: {
+  accountUserId: string;
+  requestId: string;
+  approverKey: string;
+  recoveryKey: string;
+  publicKey: string;
+}): { ephemeralPublicKey: string; nonce: string; ciphertext: string } {
   return JSON.parse(
     getBridge().sealE2eeDeviceEnrollment(
       accountUserId,
       requestId,
+      approverKey,
       recoveryKey,
       publicKey,
     ),
@@ -425,11 +518,13 @@ export function openE2eeDeviceEnrollment({
   accountUserId,
   requestId,
   keyCode,
+  approverPublicKey,
   packageValue,
 }: {
   accountUserId: string;
   requestId: string;
   keyCode: string;
+  approverPublicKey: string;
   packageValue: {
     ephemeralPublicKey: string;
     nonce: string;
@@ -441,6 +536,7 @@ export function openE2eeDeviceEnrollment({
       accountUserId,
       requestId,
       keyCode,
+      approverPublicKey,
       JSON.stringify(packageValue),
     );
   } catch (error) {
@@ -538,20 +634,6 @@ export async function stopSync(): Promise<void> {
     getBridge().stopCloudsync();
   } catch (error) {
     captureOperationalError(error, { operation: "database_sync_stop" });
-    throw error;
-  }
-}
-
-export async function connectLocalLibrary(
-  accountUserId: string,
-  expectedLibraryWorkspaceId: string,
-): Promise<void> {
-  try {
-    getBridge().connectLocalLibrary(accountUserId, expectedLibraryWorkspaceId);
-  } catch (error) {
-    captureOperationalError(error, {
-      operation: "database_local_library_connect",
-    });
     throw error;
   }
 }

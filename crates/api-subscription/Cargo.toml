@@ -22,6 +22,7 @@ tracing = { workspace = true }
 
 chrono = { workspace = true }
 futures-util = { workspace = true }
+hickory-resolver = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

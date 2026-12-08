@@ -10,6 +10,7 @@ use crate::types::{ChatCompletionRequest, UsageInfo};
 use super::{GenerationMetadata, Provider, ProviderError, StreamAccumulator};
 
 pub const OPENROUTER_URL: &str = "https://openrouter.ai/api/v1/chat/completions";
+pub const OPENROUTER_EU_URL: &str = "https://eu.openrouter.ai/api/v1/chat/completions";
 
 // App attribution per https://openrouter.ai/docs/app-attribution
 pub const APP_REFERER: &str = "https://anarlog.so";
@@ -73,6 +74,7 @@ fn parse_sse_data_line(line: &str, accumulator: &mut StreamAccumulator) {
     {
         accumulator.input_tokens = usage.input_tokens();
         accumulator.output_tokens = usage.output_tokens();
+        accumulator.cost = usage.cost;
     }
 }
 
@@ -141,6 +143,7 @@ impl Provider for OpenRouterProvider {
                 .as_ref()
                 .map(|u| u.output_tokens())
                 .unwrap_or(0),
+            cost: parsed.usage.as_ref().and_then(|u| u.cost),
         })
     }
 
@@ -170,9 +173,15 @@ impl Provider for OpenRouterProvider {
         let client = client.clone();
         let api_key = api_key.to_string();
         let generation_id = generation_id.to_string();
+        let api_base = self
+            .base_url
+            .trim_end_matches("/chat/completions")
+            .to_string();
 
         Box::pin(async move {
-            let openrouter = OpenRouterClient::new(api_key).with_http_client(client);
+            let openrouter = OpenRouterClient::new(api_key)
+                .with_base_url(api_base)
+                .with_http_client(client);
 
             match openrouter
                 .generation_total_cost_with_retry(&generation_id, 3)
@@ -211,7 +220,7 @@ mod tests {
         ": OPENROUTER PROCESSING\n\n",
         "data: {\"id\":\"gen-1\",\"model\":\"provider/モデル-1\"}\n\n",
         "data: {\"id\":\"gen-ignored\",\"choices\":[{\"delta\":{\"content\":\"héllo\"}}]}\n\n",
-        "data: {\"id\":\"gen-1\",\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":42}}\n\n",
+        "data: {\"id\":\"gen-1\",\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":42,\"cost\":0.25}}\n\n",
         "data: [DONE]\n\n",
     );
 
@@ -220,6 +229,7 @@ mod tests {
         assert_eq!(accumulator.model.as_deref(), Some("provider/モデル-1"));
         assert_eq!(accumulator.input_tokens, 11);
         assert_eq!(accumulator.output_tokens, 42);
+        assert_eq!(accumulator.cost, Some(0.25));
     }
 
     // Feeding one byte at a time exercises every possible chunk boundary,

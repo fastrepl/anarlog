@@ -15,6 +15,7 @@ import {
   DEFAULT_DESKTOP_SCHEME,
   desktopSchemeSchema,
   desktopAuthStateSchema,
+  desktopCodeChallengeSchema,
 } from "@/functions/desktop-flow";
 import {
   resolveAuthFlowContext,
@@ -39,6 +40,7 @@ const validateSearch = z.object({
   flow: z.enum(["desktop", "web"]).optional(),
   scheme: desktopSchemeSchema.optional(),
   desktop_state: desktopAuthStateSchema.optional(),
+  code_challenge: desktopCodeChallengeSchema.optional(),
   redirect: z.string().optional(),
   redirect_to: z.string().max(2048).optional(),
   method: z.enum(authSignInMethods).optional(),
@@ -62,6 +64,7 @@ function Component() {
     flow: search.flow,
     scheme: search.scheme,
     desktop_state: search.desktop_state,
+    code_challenge: search.code_challenge,
     redirect: search.redirect,
     redirectTo: search.redirect_to,
   });
@@ -116,6 +119,7 @@ function Component() {
         context.scheme ?? DEFAULT_DESKTOP_SCHEME,
         search.method,
         context.desktop_state,
+        context.code_challenge,
       );
     },
   });

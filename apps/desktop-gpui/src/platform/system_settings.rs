@@ -777,8 +777,7 @@ fn set_dock_icon(name: &str) -> Result<()> {
         let allocated: Allocated<AnyObject> = msg_send![class!(NSImage), alloc];
         let image: Option<Retained<AnyObject>> = msg_send![allocated, initWithContentsOfFile: path];
         let image = image.ok_or_else(|| failure(format!("Failed to load icon: {name}")))?;
-        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
-        let _: () = msg_send![app, setApplicationIconImage: &*image];
+        super::dock::set_icon(image);
     }
     Ok(())
 }

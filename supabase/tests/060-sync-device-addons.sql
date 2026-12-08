@@ -37,7 +37,7 @@ end$$;
 select results_eq(
   format(
     $$select allowed, enrollment_status, device_count
-      from public.register_e2ee_device_enrollment(%L, 'addon-device-9', 'Phone', %L, null)$$,
+      from public.register_e2ee_device_enrollment(%L, 'addon-device-9', 'Phone', 'ios', %L, rpad('K', 43, 'K'), rpad('T', 43, 'T'), null)$$,
     tests.get_supabase_uid('addon_pro'),
     rpad('A', 43, 'A')
   ),
@@ -56,7 +56,7 @@ select is((select allowed from public.claim_sync_device(tests.get_supabase_uid('
   'Removing legacy add-on items preserves existing device connections');
 select is((select allowed from public.claim_sync_device(tests.get_supabase_uid('addon_pro'), 'addon-device-11')), true,
   'Removing legacy add-on items still allows new device claims');
-select is((select allowed from public.register_e2ee_device_enrollment(tests.get_supabase_uid('addon_pro'), 'addon-device-12', 'Phone', rpad('B', 43, 'B'), 'addon-device-1')), true,
+select is((select allowed from public.register_e2ee_device_enrollment(tests.get_supabase_uid('addon_pro'), 'addon-device-12', 'Phone', 'ios', rpad('B', 43, 'B'), rpad('K', 43, 'K'), rpad('T', 43, 'T'), 'addon-device-1')), true,
   'Explicit replacement deletes the replaced device and enrolls the new one');
 select is((select count(*) from public.sync_devices where user_id = tests.get_supabase_uid('addon_pro')), 10::bigint,
   'Replacement leaves the remaining connected devices intact');

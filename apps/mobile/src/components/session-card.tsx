@@ -60,6 +60,7 @@ export function SessionCard({
       accessibilityLabel={accessibilityLabel}
       accessibilityRole="button"
       onPress={onPress}
+      testID="note-card"
       style={({ pressed }) => [
         styles.card,
         styles.cardContent,

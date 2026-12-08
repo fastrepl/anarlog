@@ -474,6 +474,7 @@ impl Render for NoteWindow {
                 .into_any_element()
         } else {
             let route = Route::Session(self.id.clone());
+            let chat_panel = crate::chat::right_panel(&self.chat, window, cx);
             div()
                 .id("note-window")
                 .relative()
@@ -526,6 +527,8 @@ impl Render for NoteWindow {
                                 .overflow_hidden()
                                 .bg(colors.card)
                                 .border_1()
+                                // The chat panel's own border divides them.
+                                .when(chat_panel.is_some(), |card| card.border_r_0())
                                 .border_color(colors.border)
                                 .child(div().flex_1().min_h_0().child(self.note.clone()))
                                 .when(!self.status.is_empty(), |card| {
@@ -540,7 +543,7 @@ impl Render for NoteWindow {
                                 })
                                 .children(crate::chat::overlay(&self.chat, &route, window, cx)),
                         )
-                        .children(crate::chat::right_panel(&self.chat, window, cx))
+                        .children(chat_panel)
                         .when(input_blocked, |view| {
                             view.child(
                                 div()

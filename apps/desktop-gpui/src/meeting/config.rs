@@ -134,7 +134,7 @@ impl Preferences {
 pub async fn preferences(runtime: &RuntimeHandle) -> Result<Preferences> {
     runtime.submit(|services| async move {
         let rows = services.executor.execute(
-            "SELECT id, CASE WHEN length(CAST(value_json AS BLOB)) <= 524288 THEN value_json END AS value_json, length(CAST(value_json AS BLOB)) > 524288 AS oversized, 0 AS source_rank FROM app_settings WHERE id NOT LIKE 'capture_%' AND id NOT LIKE 'gpui_%' AND id NOT LIKE 'session_audio_retention_exempt:%' UNION ALL SELECT id, CASE WHEN length(CAST(value_json AS BLOB)) <= 524288 THEN value_json END, length(CAST(value_json AS BLOB)) > 524288, 1 FROM synced_preferences".into(),
+            format!("SELECT id, CASE WHEN length(CAST(value_json AS BLOB)) <= 524288 THEN value_json END AS value_json, length(CAST(value_json AS BLOB)) > 524288 AS oversized, 0 AS source_rank FROM app_settings WHERE id NOT LIKE 'capture_%' AND id NOT LIKE 'gpui_%' AND id NOT LIKE 'session_audio_retention_exempt:%' UNION ALL SELECT id, CASE WHEN length(CAST(value_json AS BLOB)) <= 524288 THEN value_json END, length(CAST(value_json AS BLOB)) > 524288, 1 FROM synced_preferences WHERE {} UNION ALL SELECT id, NULL, 0, 2 FROM managed_app_settings", settings::OWN_SYNCED_PREFERENCES),
             vec![],
         ).await.map_err(failure)?;
         let values = settings::decode(&rows)?;
@@ -214,9 +214,12 @@ impl ProviderServices {
         batch: bool,
     ) -> Result<Connection> {
         let provider = preferences.text(&format!("current_{}_provider", kind.key()));
-        let model = preferences.text(&format!("current_{}_model", kind.key()));
+        let mut model = preferences.text(&format!("current_{}_model", kind.key()));
+        if matches!(kind, ProviderKind::Stt) {
+            model = crate::product::provider_catalog::stt_model(&provider, &model).into();
+        }
         if provider.is_empty() || model.is_empty() {
-            return Err(failure("Choose a provider and model in settings."));
+            return Err(failure(NO_PROVIDER));
         }
         let config = preferences.provider(kind, &provider);
         let mut connection = Connection {
@@ -231,10 +234,10 @@ impl ProviderServices {
             && is_local(&connection.provider, &connection.model)
             || matches!(kind, ProviderKind::Llm) && connection.provider == "local";
         if local {
-            let file = if connection.provider == "local_file" || connection.model == "local-file" {
+            let file = if connection.model == "local-file" {
                 let path = preferences.text("local_stt_model_path");
                 if path.is_empty() {
-                    return Err(failure("Choose a local transcription model file."));
+                    return Err(failure(NO_LOCAL_MODEL_FILE));
                 }
                 Some(PathBuf::from(path))
             } else {
@@ -257,10 +260,10 @@ impl ProviderServices {
         if connection.provider == "anarlog" || connection.provider == "hyprnote" {
             let access = (self.cloud)().await?;
             if access.access_token.is_empty() {
-                return Err(failure("Sign in to use Anarlog AI."));
+                return Err(failure(SIGNED_OUT_CLOUD));
             }
             if !access.is_paid {
-                return Err(failure("Anarlog AI requires an active paid plan or trial."));
+                return Err(failure(PLAN_LAPSED));
             }
             // Hosted credentials only travel to the configured first-party API.
             connection.base_url = format!(
@@ -285,23 +288,34 @@ impl ProviderServices {
                     ProviderKind::Stt => stt_base(&connection.provider),
                     ProviderKind::Llm => super::provider::default_base(&connection.provider),
                 }
-                .ok_or_else(|| failure("Configure this provider's base URL."))?;
+                .ok_or_else(|| failure(MISSING_BASE_URL))?;
             }
-            connection.api_key = (self.secret)(kind, connection.provider.clone())
-                .await?
+            let key_optional = match kind {
+                ProviderKind::Stt => matches!(connection.provider.as_str(), "nvidia" | "custom"),
+                ProviderKind::Llm => matches!(
+                    connection.provider.as_str(),
+                    "ollama" | "lmstudio" | "custom" | "apple_foundation"
+                ),
+            };
+            let stored = match (self.secret)(kind, connection.provider.clone()).await {
+                Ok(stored) => stored,
+                // A keyless local server must work where no keyring runs, as on minimal Linux desktops.
+                Err(_)
+                    if key_optional
+                        && reqwest::Url::parse(&connection.base_url).is_ok_and(|url| {
+                            crate::product::providers::is_private_network_url(&url)
+                        }) =>
+                {
+                    None
+                }
+                Err(error) => return Err(error),
+            };
+            connection.api_key = stored
                 .unwrap_or_else(|| config["api_key"].as_str().unwrap_or_default().into())
                 .trim()
                 .into();
-            if connection.api_key.trim().is_empty()
-                && ((matches!(kind, ProviderKind::Stt)
-                    && !matches!(connection.provider.as_str(), "nvidia" | "custom"))
-                    || (matches!(kind, ProviderKind::Llm)
-                        && !matches!(
-                            connection.provider.as_str(),
-                            "ollama" | "lmstudio" | "custom" | "apple_foundation"
-                        )))
-            {
-                return Err(failure("Save this provider's API key in secure settings."));
+            if connection.api_key.is_empty() && !key_optional {
+                return Err(failure(MISSING_API_KEY));
             }
         }
         let url = reqwest::Url::parse(&connection.base_url)
@@ -337,9 +351,7 @@ impl ProviderServices {
         let retention = Retention::from_setting(preferences.value("audio_retention"))?;
         let languages = preferences.languages()?;
         if connection.provider == "nvidia" && languages.len() > 1 {
-            return Err(ServiceError::Unsupported(
-                "NVIDIA Speech NIM live transcription supports at most one spoken language.".into(),
-            ));
+            return Err(ServiceError::Unsupported(NVIDIA_ONE_LANGUAGE.into()));
         }
         let mut base_url = connection.base_url;
         if connection.provider == "nvidia"
@@ -442,6 +454,16 @@ impl ProviderServices {
         })?.receive().await
     }
 }
+
+pub(crate) const NO_PROVIDER: &str = "Choose a provider and model in settings.";
+pub(crate) const NO_LOCAL_MODEL_FILE: &str = "Choose a local transcription model file.";
+pub(crate) const SIGNED_OUT_CLOUD: &str = "Sign in to use Anarlog AI.";
+pub(crate) const PLAN_LAPSED: &str = "Anarlog AI requires an active paid plan or trial.";
+pub(crate) const MISSING_BASE_URL: &str = "Configure this provider's base URL.";
+pub(crate) const MISSING_API_KEY: &str = "Save this provider's API key in secure settings.";
+pub(crate) const NVIDIA_ONE_LANGUAGE: &str =
+    "NVIDIA Speech NIM live transcription supports at most one spoken language.";
+pub(crate) const NEEDS_SAVED_AUDIO: &str = "This provider needs saved audio for batch transcription. Choose a live provider for Don’t save.";
 
 pub(crate) fn normalize_keywords(values: &mut Vec<String>) {
     let mut seen = std::collections::HashSet::new();

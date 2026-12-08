@@ -122,6 +122,18 @@ pub fn message_dialog() -> rfd::AsyncMessageDialog {
     dialog
 }
 
+/// Whether a `message_dialog` can be seen: on Linux rfd shows it with zenity and, without
+/// zenity, answers it as cancelled. Headless, dialogs answer without showing.
+pub fn message_dialogs_available() -> bool {
+    #[cfg(target_os = "linux")]
+    if !headless() {
+        return std::env::var_os("PATH").is_some_and(|paths| {
+            std::env::split_paths(&paths).any(|dir| dir.join("zenity").is_file())
+        });
+    }
+    true
+}
+
 #[cfg(any(target_os = "windows", target_os = "linux", test))]
 mod dialog_parents {
     #[cfg(any(target_os = "windows", target_os = "linux"))]

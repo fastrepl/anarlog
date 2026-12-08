@@ -5,7 +5,13 @@ import {
   type Session,
   type SupabaseClient,
 } from "@supabase/supabase-js";
-import { randomUUID } from "expo-crypto";
+import {
+  CryptoDigestAlgorithm,
+  CryptoEncoding,
+  digestStringAsync,
+  getRandomBytes,
+  randomUUID,
+} from "expo-crypto";
 import * as Linking from "expo-linking";
 import * as WebBrowser from "expo-web-browser";
 import {
@@ -19,7 +25,10 @@ import {
 } from "react";
 
 import {
+  base64ToBase64Url,
+  codeVerifierFromBytes,
   consumeAuthCallback,
+  exchangeAuthCode,
   pendingAuthStorageKey,
 } from "@/auth/auth-callback";
 import {
@@ -57,6 +66,7 @@ import {
 import { useMountEffect } from "@/lib/use-mount-effect";
 import {
   refreshMobileSyncSession,
+  removeMobileSyncDeviceKeys,
   suspendMobileSync,
 } from "@/sync/mobile-sync";
 import { updateWatchAccount } from "@/watch-connectivity";
@@ -70,7 +80,7 @@ export type AuthState = {
   lastSignInMethod: SignInMethod | null;
   signIn: (method: SignInMethod) => Promise<void>;
   refreshBilling: () => Promise<boolean>;
-  signOut: () => Promise<void>;
+  signOut: (options?: { removeRecoveryKey?: boolean }) => Promise<void>;
 };
 
 const AuthContext = createContext<AuthState | null>(null);
@@ -247,6 +257,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       storage: AsyncStorage,
       storageKey: authStorageKey,
       onStateChange: syncSideEffectsForState,
+      removeDeviceKeys: removeMobileSyncDeviceKeys,
       onSignOutStarted: () => {
         suspendMobileSync();
         captureAnalytics("user_signed_out");
@@ -275,30 +286,35 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           level: "warning",
         });
       },
+      onDeviceKeyRemovalError: (error) => {
+        captureOperationalError(error, {
+          operation: "auth_sign_out_device_keys",
+          level: "warning",
+        });
+      },
     });
   }
 
-  const acceptAuthTokens = useCallback(
-    async (accessToken: string, refreshToken: string): Promise<boolean> => {
-      const operations = operationsRef.current;
-      if (!operations) {
-        return false;
-      }
-      return operations.installDeepLinkSession(accessToken, refreshToken);
-    },
-    [],
-  );
-
   const handleCompletedAuthCallback = useCallback(
     async (url: string, expectedSignInMethod?: SignInMethod) => {
-      const tokens = await consumeAuthCallback({
+      const grant = await consumeAuthCallback({
         url,
         scheme: env.appScheme,
         storage: AsyncStorage,
-        installSession: ({ accessToken, refreshToken }) =>
-          acceptAuthTokens(accessToken, refreshToken),
+        installSession: async (grant) => {
+          const operations = operationsRef.current;
+          if (!operations) return false;
+          const signOutEpoch = operations.signOutEpoch();
+          const tokens = await exchangeAuthCode({ appUrl: env.appUrl, grant });
+          if (!tokens) return false;
+          return operations.installDeepLinkSession(
+            tokens.accessToken,
+            tokens.refreshToken,
+            signOutEpoch,
+          );
+        },
       });
-      if (!tokens) return false;
+      if (!grant) return false;
 
       const signInMethod =
         parseAuthCallbackSignInMethod(url) ?? expectedSignInMethod;
@@ -315,7 +331,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       return true;
     },
-    [acceptAuthTokens],
+    [],
   );
 
   useMountEffect(() => {
@@ -412,9 +428,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       });
       try {
         const state = randomUUID();
+        const codeVerifier = codeVerifierFromBytes(getRandomBytes(43));
+        const codeChallenge = base64ToBase64Url(
+          await digestStringAsync(CryptoDigestAlgorithm.SHA256, codeVerifier, {
+            encoding: CryptoEncoding.BASE64,
+          }),
+        );
         await AsyncStorage.setItem(
           pendingAuthStorageKey,
-          JSON.stringify({ state, createdAt: Date.now() }),
+          JSON.stringify({ state, codeVerifier, createdAt: Date.now() }),
         );
         const result = await WebBrowser.openAuthSessionAsync(
           buildSignInUrl(
@@ -423,6 +445,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             env.appScheme,
             state,
             iosCompanion ? "ios" : undefined,
+            codeChallenge,
           ),
           `${env.appScheme}://auth/callback`,
         );
@@ -505,13 +528,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return task;
   }, [syncSideEffectsForState]);
 
-  const signOut = useCallback(async () => {
-    const operations = operationsRef.current;
-    if (!operations) {
-      return;
-    }
-    await operations.signOut();
-  }, []);
+  const signOut = useCallback(
+    async (options?: { removeRecoveryKey?: boolean }) => {
+      const operations = operationsRef.current;
+      if (!operations) {
+        return;
+      }
+      await operations.signOut(options);
+    },
+    [],
+  );
 
   const session = bypass ? null : machineState.session;
   const accessToken = session?.access_token ?? null;

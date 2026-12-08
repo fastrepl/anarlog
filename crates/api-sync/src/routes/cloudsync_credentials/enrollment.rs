@@ -19,6 +19,11 @@ use crate::{
 
 const MAX_DEVICE_NAME_BYTES: usize = 128;
 const MAX_ENROLLMENT_CIPHERTEXT_BYTES: usize = 2_048;
+const DEVICE_PLATFORMS: [&str; 5] = ["macos", "windows", "linux", "ios", "android"];
+/// Clients that ask the user to approve each new device, with a verification code, send this
+/// header when listing devices. Only they see pending requests.
+pub(in crate::routes) const DEVICE_APPROVAL_HEADER: &str = "x-anarlog-device-approval";
+const EXPLICIT_DEVICE_APPROVAL: &str = "explicit-v1";
 
 #[derive(Debug, Clone, Deserialize, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -32,7 +37,27 @@ pub struct E2eeDeviceEnrollmentPackage {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RegisterE2eeDeviceEnrollmentRequest {
     public_key: String,
+    /// Commitment to the requesting device's verification nonce, sent together with
+    /// `pickupToken`. Clients that omit both predate explicit approval: they can still set up an
+    /// account's first device (409 `e2ee_enrollment_requires_existing_key`), and get 426
+    /// `cloudsync_upgrade_required` once the account has a recovery key.
+    commitment: Option<String>,
+    pickup_token: Option<String>,
+    platform: Option<String>,
     replace_fingerprint: Option<String>,
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StartE2eeDeviceEnrollmentApprovalRequest {
+    approver_public_key: String,
+}
+
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RevealE2eeDeviceEnrollmentNonceRequest {
+    pickup_token: String,
+    nonce: String,
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -46,6 +71,7 @@ pub struct ConsumeE2eeDeviceEnrollmentRequest {
 pub enum E2eeDeviceEnrollmentStatus {
     Pending,
     Sealed,
+    Denied,
     Consumed,
 }
 
@@ -55,6 +81,7 @@ pub struct RegisterE2eeDeviceEnrollmentResponse {
     request_id: String,
     expires_at: String,
     status: E2eeDeviceEnrollmentStatus,
+    approver_public_key: Option<String>,
     package: Option<E2eeDeviceEnrollmentPackage>,
 }
 
@@ -64,7 +91,11 @@ pub struct E2eeDeviceEnrollmentSummary {
     request_id: String,
     device_fingerprint: String,
     device_name: Option<String>,
+    platform: Option<String>,
     public_key: String,
+    commitment: String,
+    approver_public_key: Option<String>,
+    revealed_nonce: Option<String>,
     created_at: String,
     expires_at: String,
     status: E2eeDeviceEnrollmentStatus,
@@ -75,7 +106,10 @@ struct RegisterEnrollmentRpcRequest<'a> {
     p_actor_user_id: &'a str,
     p_device_fingerprint: &'a str,
     p_device_name: Option<&'a str>,
+    p_platform: Option<&'a str>,
     p_recipient_public_key: &'a str,
+    p_commitment: Option<&'a str>,
+    p_pickup_token: Option<&'a str>,
     p_replace_device_fingerprint: Option<&'a str>,
 }
 
@@ -83,13 +117,16 @@ struct RegisterEnrollmentRpcRequest<'a> {
 struct RegisterEnrollmentRpcRow {
     allowed: bool,
     requires_existing_key: bool,
+    conflict: bool,
     request_id: Option<String>,
     expires_at: Option<String>,
     enrollment_status: Option<String>,
+    approver_public_key: Option<String>,
     ephemeral_public_key: Option<String>,
     nonce: Option<String>,
     ciphertext: Option<String>,
     device_count: i64,
+    upgrade_required: bool,
 }
 
 #[derive(Serialize)]
@@ -101,8 +138,29 @@ struct SealEnrollmentRpcRequest<'a> {
     p_ciphertext: &'a str,
 }
 
+#[derive(Serialize)]
+struct StartApprovalRpcRequest<'a> {
+    p_actor_user_id: &'a str,
+    p_request_id: &'a str,
+    p_approver_public_key: &'a str,
+}
+
+#[derive(Serialize)]
+struct RevealNonceRpcRequest<'a> {
+    p_actor_user_id: &'a str,
+    p_request_id: &'a str,
+    p_pickup_token: &'a str,
+    p_nonce: &'a str,
+}
+
+#[derive(Serialize)]
+struct DenyEnrollmentRpcRequest<'a> {
+    p_actor_user_id: &'a str,
+    p_request_id: &'a str,
+}
+
 #[derive(Deserialize)]
-struct SealEnrollmentRpcRow {
+struct EnrollmentResultRpcRow {
     result: String,
 }
 
@@ -124,7 +182,11 @@ struct EnrollmentRow {
     id: String,
     device_fingerprint: String,
     device_name: Option<String>,
+    platform: Option<String>,
     recipient_public_key: String,
+    commitment: String,
+    approver_public_key: Option<String>,
+    reveal_nonce: Option<String>,
     created_at: String,
     expires_at: String,
     sealed_at: Option<String>,
@@ -145,7 +207,8 @@ struct EnrollmentRow {
         (status = 400, description = "Invalid device enrollment"),
         (status = 401, description = "Authentication required"),
         (status = 403, description = "Anarlog Pro or a free device slot is required"),
-        (status = 409, description = "An existing device must establish encrypted sync first"),
+        (status = 409, description = "An existing device must establish encrypted sync first, or the enrollment key belongs to another request"),
+        (status = 426, description = "Client predates explicit device approval"),
         (status = 502, description = "Enrollment service unavailable")
     )
 )]
@@ -182,7 +245,7 @@ pub(super) async fn register_e2ee_device_enrollment(
         (status = 401, description = "Authentication required"),
         (status = 403, description = "Anarlog Pro subscription required"),
         (status = 404, description = "Enrollment request unavailable"),
-        (status = 409, description = "Enrollment request already sealed"),
+        (status = 409, description = "Enrollment request is not verified, was denied, or is already sealed"),
         (status = 502, description = "Enrollment service unavailable")
     )
 )]
@@ -196,6 +259,134 @@ pub(super) async fn seal_e2ee_device_enrollment(
         return Err(SyncError::ProPlanRequired);
     }
     seal_enrollment(&state, &auth.claims.sub, &request_id, &package).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(
+    post,
+    path = "/e2ee/device-enrollments/{request_id}/approval",
+    tag = "sync",
+    params(("request_id" = String, Path, description = "Enrollment request ID")),
+    request_body = StartE2eeDeviceEnrollmentApprovalRequest,
+    responses(
+        (status = 204, description = "Approver key recorded"),
+        (status = 400, description = "Invalid approver key"),
+        (status = 401, description = "Authentication required"),
+        (status = 403, description = "Anarlog Pro subscription required"),
+        (status = 404, description = "Enrollment request unavailable"),
+        (status = 409, description = "Another device is approving this request, or it is no longer pending"),
+        (status = 502, description = "Enrollment service unavailable")
+    )
+)]
+pub(super) async fn start_e2ee_device_enrollment_approval(
+    Extension(auth): Extension<AuthContext>,
+    State(state): State<ReplicaState>,
+    Path(request_id): Path<String>,
+    Json(request): Json<StartE2eeDeviceEnrollmentApprovalRequest>,
+) -> Result<StatusCode> {
+    if !auth.claims.is_pro() {
+        return Err(SyncError::ProPlanRequired);
+    }
+    validate_request_id(&request_id)?;
+    if !is_valid_base64url(&request.approver_public_key, 43) {
+        return Err(SyncError::BadRequest(
+            "E2EE device enrollment approval is invalid".to_string(),
+        ));
+    }
+    enrollment_result_rpc(
+        &state,
+        "start_e2ee_device_enrollment_approval",
+        &StartApprovalRpcRequest {
+            p_actor_user_id: &auth.claims.sub,
+            p_request_id: &request_id,
+            p_approver_public_key: &request.approver_public_key,
+        },
+        "started",
+    )
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(
+    post,
+    path = "/e2ee/device-enrollments/{request_id}/reveal",
+    tag = "sync",
+    params(("request_id" = String, Path, description = "Enrollment request ID")),
+    request_body = RevealE2eeDeviceEnrollmentNonceRequest,
+    responses(
+        (status = 204, description = "Requester nonce recorded"),
+        (status = 400, description = "Invalid requester nonce"),
+        (status = 401, description = "Authentication required"),
+        (status = 403, description = "Anarlog Pro subscription required"),
+        (status = 404, description = "Enrollment request unavailable"),
+        (status = 409, description = "No approver key yet, or a different nonce was revealed"),
+        (status = 502, description = "Enrollment service unavailable")
+    )
+)]
+pub(super) async fn reveal_e2ee_device_enrollment_nonce(
+    Extension(auth): Extension<AuthContext>,
+    State(state): State<ReplicaState>,
+    Path(request_id): Path<String>,
+    Json(request): Json<RevealE2eeDeviceEnrollmentNonceRequest>,
+) -> Result<StatusCode> {
+    if !auth.claims.is_pro() {
+        return Err(SyncError::ProPlanRequired);
+    }
+    validate_request_id(&request_id)?;
+    if !is_valid_base64url(&request.pickup_token, 43) || !is_valid_base64url(&request.nonce, 43) {
+        return Err(SyncError::BadRequest(
+            "E2EE device enrollment nonce is invalid".to_string(),
+        ));
+    }
+    enrollment_result_rpc(
+        &state,
+        "reveal_e2ee_device_enrollment_nonce",
+        &RevealNonceRpcRequest {
+            p_actor_user_id: &auth.claims.sub,
+            p_request_id: &request_id,
+            p_pickup_token: &request.pickup_token,
+            p_nonce: &request.nonce,
+        },
+        "revealed",
+    )
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(
+    post,
+    path = "/e2ee/device-enrollments/{request_id}/deny",
+    tag = "sync",
+    params(("request_id" = String, Path, description = "Enrollment request ID")),
+    responses(
+        (status = 204, description = "Enrollment request denied"),
+        (status = 400, description = "Invalid enrollment request"),
+        (status = 401, description = "Authentication required"),
+        (status = 403, description = "Anarlog Pro subscription required"),
+        (status = 404, description = "Enrollment request unavailable"),
+        (status = 409, description = "Enrollment request is already approved"),
+        (status = 502, description = "Enrollment service unavailable")
+    )
+)]
+pub(super) async fn deny_e2ee_device_enrollment(
+    Extension(auth): Extension<AuthContext>,
+    State(state): State<ReplicaState>,
+    Path(request_id): Path<String>,
+) -> Result<StatusCode> {
+    if !auth.claims.is_pro() {
+        return Err(SyncError::ProPlanRequired);
+    }
+    validate_request_id(&request_id)?;
+    enrollment_result_rpc(
+        &state,
+        "deny_e2ee_device_enrollment",
+        &DenyEnrollmentRpcRequest {
+            p_actor_user_id: &auth.claims.sub,
+            p_request_id: &request_id,
+        },
+        "denied",
+    )
+    .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -246,7 +437,18 @@ async fn register_enrollment(
     device_name: Option<&str>,
     request: RegisterE2eeDeviceEnrollmentRequest,
 ) -> Result<RegisterE2eeDeviceEnrollmentResponse> {
+    let commitment = request.commitment.as_deref();
+    let pickup_token = request.pickup_token.as_deref();
     if !is_valid_base64url(&request.public_key, 43)
+        || commitment.is_some() != pickup_token.is_some()
+        || [commitment, pickup_token]
+            .into_iter()
+            .flatten()
+            .any(|value| !is_valid_base64url(value, 43))
+        || request
+            .platform
+            .as_deref()
+            .is_some_and(|platform| !DEVICE_PLATFORMS.contains(&platform))
         || request
             .replace_fingerprint
             .as_deref()
@@ -269,7 +471,10 @@ async fn register_enrollment(
             p_actor_user_id: account_user_id,
             p_device_fingerprint: fingerprint,
             p_device_name: device_name,
+            p_platform: request.platform.as_deref(),
             p_recipient_public_key: &request.public_key,
+            p_commitment: commitment,
+            p_pickup_token: pickup_token,
             p_replace_device_fingerprint: request.replace_fingerprint.as_deref(),
         })
         .send()
@@ -299,6 +504,12 @@ async fn register_enrollment(
     if row.requires_existing_key {
         return Err(SyncError::E2eeEnrollmentRequiresExistingKey);
     }
+    if row.upgrade_required {
+        return Err(SyncError::CloudsyncUpgradeRequired);
+    }
+    if row.conflict {
+        return Err(SyncError::E2eeEnrollmentConflict);
+    }
     if !row.allowed {
         if row.device_count > 0 {
             return Err(SyncError::SyncDeviceLimitReached);
@@ -321,6 +532,13 @@ fn validate_registration_row(
         return Err(SyncError::Upstream);
     }
     let status = parse_status(row.enrollment_status.as_deref())?;
+    if row
+        .approver_public_key
+        .as_deref()
+        .is_some_and(|nonce| !is_valid_base64url(nonce, 43))
+    {
+        return Err(SyncError::Upstream);
+    }
     let package = parse_package(
         row.ephemeral_public_key,
         row.nonce,
@@ -331,6 +549,7 @@ fn validate_registration_row(
         request_id,
         expires_at,
         status,
+        approver_public_key: row.approver_public_key,
         package,
     })
 }
@@ -343,40 +562,56 @@ async fn seal_enrollment(
 ) -> Result<()> {
     validate_request_id(request_id)?;
     validate_package(package)?;
-    let response = state
-        .client
-        .post(format!(
-            "{}/rest/v1/rpc/seal_e2ee_device_enrollment",
-            state.config.supabase_url
-        ))
-        .header("apikey", &state.config.supabase_service_role_key)
-        .bearer_auth(&state.config.supabase_service_role_key)
-        .timeout(SUPABASE_REQUEST_TIMEOUT)
-        .json(&SealEnrollmentRpcRequest {
+    enrollment_result_rpc(
+        state,
+        "seal_e2ee_device_enrollment",
+        &SealEnrollmentRpcRequest {
             p_actor_user_id: account_user_id,
             p_request_id: request_id,
             p_ephemeral_public_key: &package.ephemeral_public_key,
             p_nonce: &package.nonce,
             p_ciphertext: &package.ciphertext,
-        })
+        },
+        "sealed",
+    )
+    .await
+}
+
+/// Calls an enrollment RPC that answers `success`, `conflict` or `unavailable`.
+async fn enrollment_result_rpc(
+    state: &ReplicaState,
+    function: &str,
+    body: &impl Serialize,
+    success: &str,
+) -> Result<()> {
+    let response = state
+        .client
+        .post(format!(
+            "{}/rest/v1/rpc/{function}",
+            state.config.supabase_url
+        ))
+        .header("apikey", &state.config.supabase_service_role_key)
+        .bearer_auth(&state.config.supabase_service_role_key)
+        .timeout(SUPABASE_REQUEST_TIMEOUT)
+        .json(body)
         .send()
         .await
         .map_err(|error| {
-            tracing::warn!(%error, "Supabase E2EE device enrollment seal failed");
+            tracing::warn!(%error, function, "Supabase E2EE device enrollment call failed");
             SyncError::Upstream
         })?;
     if !response.status().is_success() {
         return Err(SyncError::Upstream);
     }
     let mut rows = response
-        .json::<Vec<SealEnrollmentRpcRow>>()
+        .json::<Vec<EnrollmentResultRpcRow>>()
         .await
         .map_err(|_| SyncError::Upstream)?;
     if rows.len() != 1 {
         return Err(SyncError::Upstream);
     }
     match rows.pop().expect("row count was checked").result.as_str() {
-        "sealed" => Ok(()),
+        result if result == success => Ok(()),
         "conflict" => Err(SyncError::E2eeEnrollmentConflict),
         "unavailable" => Err(SyncError::E2eeEnrollmentUnavailable),
         _ => Err(SyncError::Upstream),
@@ -434,6 +669,13 @@ async fn consume_enrollment(
     }
 }
 
+pub(super) fn client_approves_devices_explicitly(headers: &HeaderMap) -> bool {
+    headers
+        .get(DEVICE_APPROVAL_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.trim() == EXPLICIT_DEVICE_APPROVAL)
+}
+
 pub(super) async fn list_e2ee_device_enrollments(
     state: &ReplicaState,
     account_user_id: &str,
@@ -449,9 +691,10 @@ pub(super) async fn list_e2ee_device_enrollments(
         .query(&[
             ("user_id", format!("eq.{account_user_id}")),
             ("consumed_at", "is.null".to_string()),
+            ("denied_at", "is.null".to_string()),
             (
                 "select",
-                "id,device_fingerprint,device_name,recipient_public_key,created_at,expires_at,sealed_at,consumed_at".to_string(),
+                "id,device_fingerprint,device_name,platform,recipient_public_key,commitment,approver_public_key,reveal_nonce,created_at,expires_at,sealed_at,consumed_at".to_string(),
             ),
             ("order", "created_at.desc".to_string()),
         ])
@@ -482,6 +725,15 @@ fn validate_enrollment_rows(rows: Vec<EnrollmentRow>) -> Result<Vec<E2eeDeviceEn
         validate_request_id(&row.id).map_err(|_| SyncError::Upstream)?;
         if !is_valid_device_fingerprint(&row.device_fingerprint)
             || !is_valid_base64url(&row.recipient_public_key, 43)
+            || !is_valid_base64url(&row.commitment, 43)
+            || [&row.approver_public_key, &row.reveal_nonce]
+                .into_iter()
+                .flatten()
+                .any(|nonce| !is_valid_base64url(nonce, 43))
+            || row
+                .platform
+                .as_deref()
+                .is_some_and(|platform| !DEVICE_PLATFORMS.contains(&platform))
             || row
                 .device_name
                 .as_ref()
@@ -501,7 +753,11 @@ fn validate_enrollment_rows(rows: Vec<EnrollmentRow>) -> Result<Vec<E2eeDeviceEn
             request_id: row.id,
             device_fingerprint: row.device_fingerprint,
             device_name: row.device_name,
+            platform: row.platform,
             public_key: row.recipient_public_key,
+            commitment: row.commitment,
+            approver_public_key: row.approver_public_key,
+            revealed_nonce: row.reveal_nonce,
             created_at: row.created_at,
             expires_at: row.expires_at,
             status,
@@ -536,6 +792,7 @@ fn parse_status(value: Option<&str>) -> Result<E2eeDeviceEnrollmentStatus> {
     match value {
         Some("pending") => Ok(E2eeDeviceEnrollmentStatus::Pending),
         Some("sealed") => Ok(E2eeDeviceEnrollmentStatus::Sealed),
+        Some("denied") => Ok(E2eeDeviceEnrollmentStatus::Denied),
         Some("consumed") => Ok(E2eeDeviceEnrollmentStatus::Consumed),
         _ => Err(SyncError::Upstream),
     }

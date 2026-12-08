@@ -732,9 +732,7 @@ impl ChatView {
                 .map(|reference| reference.id.clone())
                 .collect(),
             pro: crate::product::account::is_pro(cx),
-            review: Some(Arc::new(move |id| {
-                let _ = reviews.unbounded_send(id);
-            })),
+            review: Some(Arc::new(move |id| reviews.unbounded_send(id).is_ok())),
             user_metadata_json: Some(store::user_metadata_json(&user.refs)),
         }
     }
@@ -803,9 +801,11 @@ impl ChatView {
                 }
             }
             Err(error) => {
+                let [failure_stage, error_code, retryable, attempt] =
+                    crate::telemetry::failure_properties(&error, "response_stream");
                 crate::telemetry::track(
                     "chat_response_failed",
-                    &[("failure_stage", serde_json::json!("response_stream"))],
+                    &[failure_stage, error_code, retryable, attempt],
                 );
                 crate::telemetry::capture_operational_error(
                     "chat_response",

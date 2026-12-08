@@ -563,6 +563,16 @@ async fn failed_publication_retries_the_identical_mutation_then_publishes_later_
         .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
         .mount(&server)
         .await;
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/list_session_share_recap_recipients"))
+        .and(body_json(
+            json!({"p_share_id":SHARE,"p_emails":["lee@northwind.example"]}),
+        ))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!([{"email":"lee@northwind.example"}])),
+        )
+        .mount(&server)
+        .await;
     restored
         .share_command(
             scope,
@@ -785,30 +795,70 @@ async fn concurrent_expired_leases_refresh_once_and_persist_rotation() {
 }
 
 #[tokio::test]
-async fn sign_in_handoff_checks_state_before_exchange_and_rejects_replayed_callback() {
+async fn sign_in_handoff_redeems_only_a_code_with_its_pkce_verifier_and_rejects_replay() {
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+    use sha2::{Digest, Sha256};
+
     let server = MockServer::start().await;
+    let store = Arc::new(MemoryStore::default());
     let auth = Auth::new(
         Transport::new(config(&server, "handoff")).unwrap(),
-        Arc::new(MemoryStore::default()),
+        store.clone(),
     )
     .await
     .unwrap();
+    let callback = |pairs: &[(&str, &str)]| -> reqwest::Url {
+        let mut url: reqwest::Url = "anarlog-dev://auth/callback".parse().unwrap();
+        url.query_pairs_mut().extend_pairs(pairs);
+        url
+    };
+    store
+        .write(
+            "handoff:pending-sign-in".into(),
+            Zeroizing::new(json!({"state": "legacy", "started": now()}).to_string()),
+        )
+        .await
+        .unwrap();
+    assert!(
+        auth.deep_link(callback(&[("code", "fixture-code"), ("state", "legacy")]))
+            .await
+            .is_err()
+    );
+
     let login = auth.begin_sign_in().await.unwrap();
     assert_eq!(login.path(), "/auth");
     let pairs = login.query_pairs().collect::<HashMap<_, _>>();
     assert_eq!(pairs["flow"], "desktop");
     assert_eq!(pairs["scheme"], "anarlog-dev");
+    for secret in ["access_token", "refresh_token", "code_verifier"] {
+        assert!(!pairs.contains_key(secret), "{secret}");
+    }
     let state = pairs["desktop_state"].to_string();
-    let callback = |state: &str| -> reqwest::Url {
-        let mut url: reqwest::Url = "anarlog-dev://auth/callback".parse().unwrap();
-        url.query_pairs_mut()
-            .append_pair("access_token", "handed-off")
-            .append_pair("refresh_token", "fixture-refresh")
-            .append_pair("state", state);
-        url
-    };
-    assert!(auth.deep_link(callback("wrong")).await.is_err());
+    let challenge = pairs["code_challenge"].to_string();
+    assert!(
+        auth.deep_link(callback(&[("code", "fixture-code"), ("state", "wrong")]))
+            .await
+            .is_err()
+    );
+    assert!(
+        auth.deep_link(callback(&[
+            ("access_token", "handed-off"),
+            ("refresh_token", "fixture-refresh"),
+            ("state", &state),
+        ]))
+        .await
+        .is_err()
+    );
     assert!(server.received_requests().await.unwrap().is_empty());
+    Mock::given(method("POST"))
+        .and(path("/api/desktop-auth/token"))
+        .and(body_partial_json(json!({"code": "fixture-code"})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            json!({"access_token": "handed-off", "refresh_token": "fixture-refresh"}),
+        ))
+        .expect(1)
+        .mount(&server)
+        .await;
     Mock::given(method("POST"))
         .and(path("/auth/v1/token"))
         .and(query_param("grant_type", "refresh_token"))
@@ -819,15 +869,75 @@ async fn sign_in_handoff_checks_state_before_exchange_and_rejects_replayed_callb
         .expect(1)
         .mount(&server)
         .await;
+    let redeem = callback(&[("code", "fixture-code"), ("state", &state)]);
     assert_eq!(
-        auth.deep_link(callback(&state))
+        auth.deep_link(redeem.clone())
             .await
             .unwrap()
             .account_id
             .as_deref(),
         Some(ACCOUNT)
     );
-    assert!(auth.deep_link(callback(&state)).await.is_err());
+    let requests = server.received_requests().await.unwrap();
+    let exchange = requests
+        .iter()
+        .find(|request| request.url.path() == "/api/desktop-auth/token")
+        .unwrap();
+    let verifier = serde_json::from_slice::<Value>(&exchange.body).unwrap()["code_verifier"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes())),
+        challenge
+    );
+    assert!(!login.as_str().contains(&verifier));
+    assert!(auth.deep_link(redeem).await.is_err());
+}
+
+#[tokio::test]
+async fn rejected_sign_in_code_exchange_stores_no_session() {
+    let server = MockServer::start().await;
+    let store = Arc::new(MemoryStore::default());
+    let auth = Auth::new(
+        Transport::new(config(&server, "rejected")).unwrap(),
+        store.clone(),
+    )
+    .await
+    .unwrap();
+    let login = auth.begin_sign_in().await.unwrap();
+    let state = login
+        .query_pairs()
+        .find(|(key, _)| key == "desktop_state")
+        .unwrap()
+        .1
+        .to_string();
+    Mock::given(method("POST"))
+        .and(path("/api/desktop-auth/token"))
+        .respond_with(ResponseTemplate::new(400).set_body_json(json!({"error": "invalid_grant"})))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/auth/v1/token"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(session(now() + 3600, "fixture-token")),
+        )
+        .mount(&server)
+        .await;
+    let mut callback: reqwest::Url = "anarlog-dev://auth/callback".parse().unwrap();
+    callback
+        .query_pairs_mut()
+        .append_pair("code", "burned-code")
+        .append_pair("state", &state);
+    assert!(auth.deep_link(callback).await.is_err());
+    assert!(auth.identity().account_id.is_none());
+    assert!(
+        store
+            .read("rejected:session".into())
+            .await
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[tokio::test]
@@ -1960,6 +2070,16 @@ async fn share_popover_publishes_later_edits_before_sharing_or_emailing_them() {
     // The recap email carries the published note as Markdown. It was sent once, so a failed
     // read-back of the share afterwards doesn't report it as failed and invite a second send.
     Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/list_session_share_recap_recipients"))
+        .and(body_json(
+            json!({"p_share_id":SHARE,"p_emails":["lee@northwind.example"]}),
+        ))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!([{"email":"lee@northwind.example"}])),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
         .and(path(format!("/shared-notes/{SHARE}/recap/email")))
         .and(body_partial_json(
             json!({"recipients": ["lee@northwind.example"],
@@ -1983,6 +2103,336 @@ async fn share_popover_publishes_later_edits_before_sharing_or_emailing_them() {
         .await
         .unwrap();
     assert!(refreshed.is_err());
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn recap_invites_only_recipients_the_api_wont_email_and_stops_if_an_invite_fails() {
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("cloud.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server, Arc::new(MemoryStore::default())).await;
+    let document = json!({"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Decisions"}]}]});
+    let scope = seed_summary(&runtime, document.clone()).await;
+    create_share_rpc(&server).await;
+    Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE}/snapshot")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(snapshot(1, document)))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/get_session_share_management"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!([{"share_id":SHARE,
+            "general_scope":"restricted","general_workspace_id":null,"has_active_link":false}])),
+        )
+        .mount(&server)
+        .await;
+    // A grant, a pending invitation and a workspace admin who manages the share can be emailed.
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/list_session_share_access"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/list_session_share_recap_recipients"))
+        .and(body_json(json!({"p_share_id":SHARE,"p_emails":[
+            "maya@northwind.example","jordan@contoso.example","admin@lumen.example",
+            "sam@contoso.example","lee@northwind.example"]})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            {"email":"maya@northwind.example"},
+            {"email":"jordan@contoso.example"},
+            {"email":"admin@lumen.example"}])))
+        .mount(&server)
+        .await;
+    let recipients: Vec<String> = [
+        "Fixture@Example.invalid",
+        "MAYA@northwind.example",
+        "jordan@contoso.example",
+        "Admin@Lumen.example",
+        "sam@contoso.example",
+        "lee@northwind.example",
+    ]
+    .map(Into::into)
+    .into();
+    let failed_invite = Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/create_session_access_invitation"))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    let no_recap = Mock::given(method("POST"))
+        .and(path(format!("/shared-notes/{SHARE}/recap/email")))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(0)
+        .mount_as_scoped(&server)
+        .await;
+    let error = cloud
+        .share_command(scope.clone(), ShareCommand::EmailRecap(recipients.clone()))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&error, ServiceError::Failed(message)
+            if message.as_ref() == "Could not invite everyone, so the meeting notes were not sent."),
+        "{error}"
+    );
+    drop(failed_invite);
+    drop(no_recap);
+
+    let sam = uuid::Uuid::new_v4().to_string();
+    let lee = uuid::Uuid::new_v4().to_string();
+    for (email, invitation) in [
+        ("sam@contoso.example", &sam),
+        ("lee@northwind.example", &lee),
+    ] {
+        Mock::given(method("POST"))
+            .and(path("/rest/v1/rpc/create_session_access_invitation"))
+            .and(body_json(
+                json!({"p_share_id":SHARE,"p_invitee_email":email,"p_capability":"viewer"}),
+            ))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(
+                    json!([{"invitation_id":invitation,"invite_token":"a".repeat(43)}]),
+                ),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path(format!(
+                "/shared-notes/invitations/{invitation}/email"
+            )))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(1)
+            .mount(&server)
+            .await;
+    }
+    Mock::given(method("POST"))
+        .and(path(format!("/shared-notes/{SHARE}/recap/email")))
+        .and(body_partial_json(json!({"recipients": recipients})))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let before = server.received_requests().await.unwrap().len();
+    cloud
+        .share_command(scope, ShareCommand::EmailRecap(recipients))
+        .await
+        .unwrap()
+        .unwrap();
+    let sent: Vec<String> = server.received_requests().await.unwrap()[before..]
+        .iter()
+        .map(|request| request.url.path().to_owned())
+        .filter(|path| path.contains("invitation") || path.ends_with("/recap/email"))
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            "/rest/v1/rpc/create_session_access_invitation".to_owned(),
+            format!("/shared-notes/invitations/{sam}/email"),
+            "/rest/v1/rpc/create_session_access_invitation".to_owned(),
+            format!("/shared-notes/invitations/{lee}/email"),
+            format!("/shared-notes/{SHARE}/recap/email"),
+        ]
+    );
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn recap_rejections_explain_missing_access_and_the_daily_email_limit() {
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("cloud.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server, Arc::new(MemoryStore::default())).await;
+    let document = json!({"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Decisions"}]}]});
+    let scope = seed_summary(&runtime, document.clone()).await;
+    create_share_rpc(&server).await;
+    Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE}/snapshot")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(snapshot(1, document)))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/list_session_share_recap_recipients"))
+        .and(body_json(
+            json!({"p_share_id":SHARE,"p_emails":["lee@northwind.example"]}),
+        ))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!([{"email":"lee@northwind.example"}])),
+        )
+        .mount(&server)
+        .await;
+    for (status, code, message) in [
+        (
+            400,
+            "shared_note_recap_recipient_not_invited",
+            "Some recipients don't have access to this note yet. Invite them, then email the notes.",
+        ),
+        (
+            429,
+            "email_quota_exceeded",
+            "You've reached today's email limit. Try again tomorrow.",
+        ),
+    ] {
+        let rejected = Mock::given(method("POST"))
+            .and(path(format!("/shared-notes/{SHARE}/recap/email")))
+            .respond_with(
+                ResponseTemplate::new(status)
+                    .set_body_json(json!({"error": {"code": code, "message": "Rejected"}})),
+            )
+            .expect(1)
+            .mount_as_scoped(&server)
+            .await;
+        let error = cloud
+            .share_command(
+                scope.clone(),
+                ShareCommand::EmailRecap(vec!["lee@northwind.example".into()]),
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&error, ServiceError::Failed(text) if text.as_ref() == message),
+            "{code}: {error}"
+        );
+        drop(rejected);
+    }
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn recap_invites_nobody_when_the_api_predates_recap_recipients() {
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("cloud.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server, Arc::new(MemoryStore::default())).await;
+    let document = json!({"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Decisions"}]}]});
+    let scope = seed_summary(&runtime, document.clone()).await;
+    create_share_rpc(&server).await;
+    Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE}/snapshot")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(snapshot(1, document)))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/get_session_share_management"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!([{"share_id":SHARE,
+            "general_scope":"restricted","general_workspace_id":null,"has_active_link":false}])),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/list_session_share_access"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/list_session_share_recap_recipients"))
+        .and(body_json(
+            json!({"p_share_id":SHARE,"p_emails":["lee@northwind.example"]}),
+        ))
+        .respond_with(ResponseTemplate::new(404).set_body_json(json!({"code":"PGRST202",
+            "message":"Could not find the function public.list_session_share_recap_recipients(p_emails, p_share_id) in the schema cache"})))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/create_session_access_invitation"))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(0)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(format!("/shared-notes/{SHARE}/recap/email")))
+        .and(body_partial_json(
+            json!({"recipients": ["lee@northwind.example"]}),
+        ))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server)
+        .await;
+    cloud
+        .share_command(
+            scope.clone(),
+            ShareCommand::EmailRecap(vec!["lee@northwind.example".into()]),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        cloud
+            .recap_recipients(scope, vec!["lee@northwind.example".into()])
+            .await
+            .unwrap(),
+        None
+    );
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn recap_of_a_note_that_cannot_be_emailed_invites_nobody() {
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("cloud.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server, Arc::new(MemoryStore::default())).await;
+    let document = json!({"type":"doc","content":[{"type":"paragraph"}]});
+    let scope = seed_summary(&runtime, document.clone()).await;
+    create_share_rpc(&server).await;
+    Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE}/snapshot")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(snapshot(1, document)))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/list_session_share_access"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/list_session_share_recap_recipients"))
+        .and(body_json(
+            json!({"p_share_id":SHARE,"p_emails":["lee@northwind.example"]}),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/create_session_access_invitation"))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(0)
+        .mount(&server)
+        .await;
+    let error = cloud
+        .share_command(
+            scope,
+            ShareCommand::EmailRecap(vec!["lee@northwind.example".into()]),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&error, ServiceError::Failed(message)
+            if message.as_ref() == "The published note cannot be emailed"),
+        "{error}"
+    );
     runtime.shutdown().await.unwrap();
 }
 
@@ -2626,9 +3076,20 @@ async fn workspace_keys_are_granted_to_members_with_an_identity_without_waiting_
     runtime.shutdown().await.unwrap();
 }
 
+/// Requests to paths ending in `suffix`, oldest first.
+async fn received(server: &MockServer, suffix: &str) -> Vec<Value> {
+    server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|request| request.url.path().ends_with(suffix))
+        .map(|request| request.body_json::<Value>().unwrap_or(Value::Null))
+        .collect()
+}
+
 #[tokio::test]
-async fn devices_waiting_for_approval_keep_waiting_and_syncing_devices_approve_them() {
-    use super::calls::{CloudCalls, SyncBlock};
+async fn pending_devices_are_offered_for_review_and_never_sealed_without_approval() {
     let server = MockServer::start().await;
     let directory = tempfile::tempdir().unwrap();
     let (runtime, ready) = RuntimeHandle::start(Profile {
@@ -2638,65 +3099,856 @@ async fn devices_waiting_for_approval_keep_waiting_and_syncing_devices_approve_t
     ready.receive().await.unwrap();
     let store = Arc::new(MemoryStore::default());
     let cloud = fixture_cloud(&runtime, &server, store.clone()).await;
-    let slot = |name: &str| format!("fixture:{ACCOUNT}:{name}");
-    let enrollment = anlg_e2ee::DeviceEnrollmentKey::generate().unwrap();
     store
-        .write(slot("enrollment"), enrollment.expose_code())
+        .write(
+            format!("fixture:{ACCOUNT}:recovery"),
+            anlg_e2ee::RecoveryKey::generate().unwrap().expose_code(),
+        )
         .await
         .unwrap();
-    // This device asked for approval earlier: each refresh checks again and keeps waiting.
     let expires = (chrono::Utc::now() + chrono::Duration::minutes(10)).to_rfc3339();
-    Mock::given(method("POST"))
-        .and(path("/sync/e2ee/device-enrollments"))
-        .and(body_partial_json(json!({"publicKey": enrollment.public_key()})))
+    let request = |fingerprint: &str, approver: Option<String>, expires: &str| {
+        json!({"requestId": uuid::Uuid::new_v4().to_string(), "deviceFingerprint": fingerprint,
+            "deviceName": "Alex's iPhone", "platform": "ios",
+            "publicKey": anlg_e2ee::DeviceEnrollmentKey::generate().unwrap().public_key(),
+            "commitment": "c".repeat(43), "approverPublicKey": approver, "revealedNonce": null,
+            "createdAt": "2026-12-04T03:00:00Z", "expiresAt": expires, "status": "pending"})
+    };
+    let open = request("new-device", None, &expires);
+    let reviewing = anlg_e2ee::DeviceEnrollmentApprover::generate()
+        .unwrap()
+        .public_key();
+    // The API lists pending requests only to clients that approve them explicitly.
+    Mock::given(method("GET"))
+        .and(path("/sync/devices"))
+        .and(wiremock::matchers::header(
+            "x-anarlog-device-approval",
+            "explicit-v1",
+        ))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "requestId": uuid::Uuid::new_v4().to_string(), "status": "pending", "expiresAt": expires,
+            "devices": [], "maxDevices": 3,
+            "pendingDevices": [open, request("new-device", Some(reviewing), &expires),
+                request("fixture-device", None, &expires),
+                request("new-device", None, "2026-01-01T00:00:00Z")],
         })))
-        .expect(1)
         .mount(&server)
         .await;
-    assert!(cloud.refresh(false).await.is_err());
+    Mock::given(method("POST"))
+        .and(wiremock::matchers::path_regex("/seal$"))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(0)
+        .mount(&server)
+        .await;
+    let lease = cloud.core.auth.lease(ACCOUNT, false).await.unwrap();
+
+    let requests = cloud
+        .core
+        .sync
+        .device_requests(&cloud.core, &lease)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        requests
+            .iter()
+            .map(|request| (request.request_id.as_ref(), request.platform))
+            .collect::<Vec<_>>(),
+        [(open["requestId"].as_str().unwrap(), Some("iOS"))]
+    );
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn approving_seals_with_the_sent_approver_key_to_the_listed_key_only_after_a_verified_code() {
+    use super::calls::{CloudCalls, REQUEST_CHANGED, SyncCommand, UNVERIFIED_DEVICE};
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("cloud.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let store = Arc::new(MemoryStore::default());
+    let cloud = fixture_cloud(&runtime, &server, store.clone()).await;
+    let recovery = anlg_e2ee::RecoveryKey::generate().unwrap();
+    store
+        .write(
+            format!("fixture:{ACCOUNT}:recovery"),
+            recovery.expose_code(),
+        )
+        .await
+        .unwrap();
+    let id = uuid::Uuid::new_v4().to_string();
+    let requester = anlg_e2ee::DeviceEnrollmentKey::generate().unwrap();
+    let nonce = anlg_e2ee::DeviceEnrollmentNonce::generate().unwrap();
+    let commitment = requester.commitment(&nonce);
+    let listing = Arc::new(std::sync::Mutex::new(Value::Null));
+    let list = |public_key: &str,
+                commitment: &str,
+                approver: Option<&str>,
+                revealed: Option<&str>| {
+        *listing.lock().unwrap() = json!({"devices": [], "maxDevices": 3, "pendingDevices": [{
+            "requestId": id, "deviceFingerprint": "new-device", "deviceName": null, "platform": "linux",
+            "publicKey": public_key, "commitment": commitment, "approverPublicKey": approver,
+            "revealedNonce": revealed, "createdAt": "2026-12-04T03:00:00Z",
+            "expiresAt": "2099-01-01T00:00:00Z", "status": "pending"}]});
+    };
+    let served = listing.clone();
+    Mock::given(method("GET"))
+        .and(path("/sync/devices"))
+        .respond_with(move |_: &wiremock::Request| {
+            ResponseTemplate::new(200).set_body_json(served.lock().unwrap().clone())
+        })
+        .mount(&server)
+        .await;
+    for step in ["approval", "seal"] {
+        Mock::given(method("POST"))
+            .and(path(format!("/sync/e2ee/device-enrollments/{id}/{step}")))
+            .respond_with(ResponseTemplate::new(204))
+            .mount(&server)
+            .await;
+    }
+    let sent_approver = || async {
+        received(&server, "/approval").await.last().unwrap()["approverPublicKey"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let code = |id: &str| cloud.sync(SyncCommand::DeviceCode(id.into()));
+    let approve = |id: &str| cloud.sync(SyncCommand::ApproveDevice(id.into()));
+    let public_key = requester.public_key();
+
+    list(&public_key, &commitment, None, None);
+    cloud
+        .sync(SyncCommand::ReviewDevice(id.clone()))
+        .await
+        .unwrap();
+    let first = sent_approver().await;
+    assert!(approve(&id).await.is_err());
+    list(&public_key, &commitment, Some(&first), None);
+    assert!(code(&id).await.unwrap().is_none());
+    // Another key listed after the review started ends it, even with a matching reveal.
+    let substitute = anlg_e2ee::DeviceEnrollmentKey::generate().unwrap();
+    list(
+        &substitute.public_key(),
+        &substitute.commitment(&nonce),
+        Some(&first),
+        Some(&nonce.encode()),
+    );
+    assert_eq!(code(&id).await.unwrap_err().to_string(), REQUEST_CHANGED);
+    assert!(approve(&id).await.is_err());
+    // A revealed nonce that doesn't open the commitment gets no code.
+    list(&public_key, &commitment, None, None);
+    cloud
+        .sync(SyncCommand::ReviewDevice(id.clone()))
+        .await
+        .unwrap();
+    let wrong = anlg_e2ee::DeviceEnrollmentNonce::generate().unwrap();
+    list(
+        &public_key,
+        &commitment,
+        Some(&sent_approver().await),
+        Some(&wrong.encode()),
+    );
+    assert_eq!(code(&id).await.unwrap_err().to_string(), UNVERIFIED_DEVICE);
+    assert!(approve(&id).await.is_err());
+    assert!(received(&server, "/seal").await.is_empty());
+
+    list(&public_key, &commitment, None, None);
+    cloud
+        .sync(SyncCommand::ReviewDevice(id.clone()))
+        .await
+        .unwrap();
+    let approver = sent_approver().await;
+    list(
+        &public_key,
+        &commitment,
+        Some(&approver),
+        Some(&nonce.encode()),
+    );
+    let shown = code(&id).await.unwrap().unwrap();
+    approve(&id).await.unwrap();
+
+    let expected = anlg_e2ee::device_enrollment_code(
+        ACCOUNT,
+        &id,
+        &public_key,
+        &commitment,
+        &approver,
+        &nonce.encode(),
+    )
+    .unwrap();
+    assert_eq!(shown.as_str(), expected);
+    let seals = received(&server, "/seal").await;
+    assert_eq!(seals.len(), 1);
+    let package: anlg_e2ee::DeviceEnrollmentPackage =
+        serde_json::from_value(seals[0].clone()).unwrap();
+    let opened = requester
+        .open_approved_recovery_key(ACCOUNT, &id, &approver, &package)
+        .unwrap();
+    assert_eq!(opened.key_id(), recovery.key_id());
+    runtime.shutdown().await.unwrap();
+}
+
+/// A device waiting for another device's approval. Registering answers with `response`,
+/// which starts as the pending request offered to `approver`; the first refresh registers.
+/// The waiting device's keychain, which refuses writes while `locked` is set.
+#[derive(Default)]
+struct Keychain {
+    store: MemoryStore,
+    locked: std::sync::atomic::AtomicBool,
+}
+
+impl SecureStore for Keychain {
+    fn read(
+        &self,
+        key: String,
+    ) -> BoxFuture<'static, desktop_runtime::Result<Option<Zeroizing<String>>>> {
+        self.store.read(key)
+    }
+    fn write(
+        &self,
+        key: String,
+        value: Zeroizing<String>,
+    ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+        if self.locked.load(std::sync::atomic::Ordering::SeqCst) {
+            return Box::pin(async { Err(ServiceError::Failed("Keychain is locked".into())) });
+        }
+        self.store.write(key, value)
+    }
+    fn remove(&self, key: String) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+        self.store.remove(key)
+    }
+}
+
+struct WaitingDevice {
+    _directory: tempfile::TempDir,
+    runtime: RuntimeHandle,
+    server: MockServer,
+    store: Arc<Keychain>,
+    cloud: CloudServices,
+    key: anlg_e2ee::DeviceEnrollmentKey,
+    id: String,
+    response: Arc<std::sync::Mutex<Value>>,
+}
+
+impl WaitingDevice {
+    async fn new(approver: Option<String>) -> Self {
+        let server = MockServer::start().await;
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("cloud.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let store = Arc::new(Keychain::default());
+        let cloud = fixture_cloud(&runtime, &server, store.clone()).await;
+        let key = anlg_e2ee::DeviceEnrollmentKey::generate().unwrap();
+        store
+            .write(format!("fixture:{ACCOUNT}:enrollment"), key.expose_code())
+            .await
+            .unwrap();
+        let id = uuid::Uuid::new_v4().to_string();
+        let response = Arc::new(std::sync::Mutex::new(json!({
+            "requestId": id, "status": "pending", "expiresAt": "2099-01-01T00:00:00Z",
+            "approverPublicKey": approver, "package": null,
+        })));
+        let served = response.clone();
+        Mock::given(method("POST"))
+            .and(path("/sync/e2ee/device-enrollments"))
+            .respond_with(move |_: &wiremock::Request| {
+                ResponseTemplate::new(200).set_body_json(served.lock().unwrap().clone())
+            })
+            .mount(&server)
+            .await;
+        for step in ["reveal", "consume"] {
+            Mock::given(method("POST"))
+                .and(path(format!("/sync/e2ee/device-enrollments/{id}/{step}")))
+                .respond_with(ResponseTemplate::new(204))
+                .mount(&server)
+                .await;
+        }
+        assert!(cloud.refresh(false).await.is_err());
+        Self {
+            _directory: directory,
+            runtime,
+            server,
+            store,
+            cloud,
+            key,
+            id,
+            response,
+        }
+    }
+
+    fn respond(&self, update: impl FnOnce(&mut Value)) {
+        update(&mut self.response.lock().unwrap());
+    }
+
+    fn seal(&self, approver: &str, sealed_by: &anlg_e2ee::DeviceEnrollmentApprover) -> String {
+        let recovery = anlg_e2ee::RecoveryKey::generate().unwrap();
+        let package = sealed_by
+            .seal_recovery_key(&recovery, &self.key.public_key(), ACCOUNT, &self.id)
+            .unwrap();
+        self.respond(|response| {
+            response["status"] = json!("sealed");
+            response["approverPublicKey"] = json!(approver);
+            response["package"] = serde_json::to_value(package).unwrap();
+        });
+        recovery.key_id().to_owned()
+    }
+
+    async fn saved_recovery(&self) -> Option<String> {
+        self.store
+            .read(format!("fixture:{ACCOUNT}:recovery"))
+            .await
+            .unwrap()
+            .map(|code| {
+                anlg_e2ee::RecoveryKey::parse(&code)
+                    .unwrap()
+                    .key_id()
+                    .to_owned()
+            })
+    }
+
+    async fn state(&self) -> super::calls::SyncState {
+        use super::calls::CloudCalls;
+        self.cloud.sync_state().await.unwrap()
+    }
+}
+
+#[tokio::test]
+async fn waiting_device_reveals_its_nonce_for_one_approver_key_only() {
+    use super::calls::{CloudCalls, SyncBlock, SyncCommand};
+    let device = WaitingDevice::new(None).await;
+    let state = device.state().await;
+    assert_eq!(
+        (state.block, state.approval),
+        (Some(SyncBlock::ApprovalPending), None)
+    );
+    let approver = || {
+        anlg_e2ee::DeviceEnrollmentApprover::generate()
+            .unwrap()
+            .public_key()
+    };
+    let first = approver();
+    device.respond(|response| response["approverPublicKey"] = json!(first));
+    device.cloud.poll_enrollment().await.unwrap();
+    let registration = received(&device.server, "/device-enrollments")
+        .await
+        .pop()
+        .unwrap();
+    let reveals = received(&device.server, "/reveal").await;
+    assert_eq!(reveals.len(), 1);
+    assert_eq!(reveals[0]["pickupToken"], device.key.pickup_token());
+    assert_eq!(registration["platform"], std::env::consts::OS);
+    let code = anlg_e2ee::device_enrollment_code(
+        ACCOUNT,
+        &device.id,
+        &device.key.public_key(),
+        registration["commitment"].as_str().unwrap(),
+        &first,
+        reveals[0]["nonce"].as_str().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        device.state().await.approval.map(|approval| approval.code),
+        Some(code.into())
+    );
+
+    // A different approver key interrupts the request without another reveal.
+    device.respond(|response| response["approverPublicKey"] = json!(approver()));
+    device.cloud.poll_enrollment().await.unwrap();
+    let state = device.state().await;
+    assert_eq!(
+        (state.block, state.approval),
+        (Some(SyncBlock::ApprovalInterrupted), None)
+    );
+    assert_eq!(received(&device.server, "/reveal").await.len(), 1);
+    // Nothing registers again until the user starts over.
+    let registrations = received(&device.server, "/device-enrollments").await.len();
+    assert!(device.cloud.refresh(false).await.is_err());
+    assert_eq!(
+        received(&device.server, "/device-enrollments").await.len(),
+        registrations
+    );
+    device.respond(|response| response["approverPublicKey"] = Value::Null);
+    device
+        .cloud
+        .sync(SyncCommand::RequestApproval)
+        .await
+        .unwrap();
+    let again = received(&device.server, "/device-enrollments")
+        .await
+        .pop()
+        .unwrap();
+    assert_ne!(again["publicKey"], registration["publicKey"]);
+    assert_ne!(again["commitment"], registration["commitment"]);
+    assert_eq!(device.state().await.block, Some(SyncBlock::ApprovalPending));
+    device.runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn waiting_device_opens_the_recovery_key_only_after_the_user_confirms_the_code() {
+    use super::calls::{CloudCalls, SyncBlock, SyncCommand};
+    let approver = anlg_e2ee::DeviceEnrollmentApprover::generate().unwrap();
+    let device = WaitingDevice::new(Some(approver.public_key())).await;
+    let shown = device.state().await.approval.unwrap();
+    assert!(!shown.confirmed);
+    let recovery = device.seal(&approver.public_key(), &approver);
+
+    // The package arrived before the user confirmed the code, so it stays unopened.
+    device.cloud.poll_enrollment().await.unwrap();
+    assert_eq!(device.saved_recovery().await, None);
+    assert!(received(&device.server, "/consume").await.is_empty());
+    assert_eq!(device.state().await.block, Some(SyncBlock::ApprovalPending));
+
+    device
+        .cloud
+        .sync(SyncCommand::ConfirmCode(shown.code.to_string()))
+        .await
+        .unwrap();
+    // Opening it starts sync, which needs credentials this test doesn't serve.
+    let _ = device.cloud.poll_enrollment().await;
+    assert_eq!(device.saved_recovery().await, Some(recovery));
+    assert_eq!(received(&device.server, "/consume").await.len(), 1);
+    device.runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn waiting_device_refuses_a_recovery_key_sealed_by_another_approver_key() {
+    use super::calls::{CloudCalls, SyncBlock, SyncCommand};
+    let approver = anlg_e2ee::DeviceEnrollmentApprover::generate().unwrap();
+    let device = WaitingDevice::new(Some(approver.public_key())).await;
+    let shown = device.state().await.approval.unwrap();
+    device
+        .cloud
+        .sync(SyncCommand::ConfirmCode(shown.code.to_string()))
+        .await
+        .unwrap();
+    let other = anlg_e2ee::DeviceEnrollmentApprover::generate().unwrap();
+    device.seal(&approver.public_key(), &other);
+
+    device.cloud.poll_enrollment().await.unwrap();
+
+    assert_eq!(device.saved_recovery().await, None);
+    assert!(received(&device.server, "/consume").await.is_empty());
+    assert_eq!(
+        device.state().await.block,
+        Some(SyncBlock::ApprovalInterrupted)
+    );
+    device.runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn waiting_device_never_opens_a_package_that_arrives_after_cancel() {
+    use super::calls::{CloudCalls, SyncBlock, SyncCommand};
+    let approver = anlg_e2ee::DeviceEnrollmentApprover::generate().unwrap();
+    let device = WaitingDevice::new(Some(approver.public_key())).await;
+    let shown = device.state().await.approval.unwrap();
+    device
+        .cloud
+        .sync(SyncCommand::ConfirmCode(shown.code.to_string()))
+        .await
+        .unwrap();
+    device.seal(&approver.public_key(), &approver);
+    // The check that brings the sealed package is still in flight when the user cancels.
+    let (arrived, mut in_flight) = tokio::sync::mpsc::unbounded_channel();
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let held = std::sync::Mutex::new(held);
+    let response = device.response.clone();
+    Mock::given(method("POST"))
+        .and(path("/sync/e2ee/device-enrollments"))
+        .respond_with(move |_: &wiremock::Request| {
+            let _ = arrived.send(());
+            let _ = held
+                .lock()
+                .unwrap()
+                .recv_timeout(std::time::Duration::from_secs(10));
+            ResponseTemplate::new(200).set_body_json(response.lock().unwrap().clone())
+        })
+        .with_priority(1)
+        .up_to_n_times(1)
+        .mount(&device.server)
+        .await;
+
+    let (polled, ()) = tokio::join!(device.cloud.poll_enrollment(), async {
+        in_flight.recv().await.unwrap();
+        device
+            .cloud
+            .sync(SyncCommand::CancelApproval)
+            .await
+            .unwrap();
+        release.send(()).unwrap();
+    });
+    polled.unwrap();
+    device.cloud.poll_enrollment().await.unwrap();
+
+    assert_eq!(device.saved_recovery().await, None);
+    assert!(received(&device.server, "/consume").await.is_empty());
+    assert_eq!(
+        device.state().await.block,
+        Some(SyncBlock::ApprovalCancelled)
+    );
+    device.runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn cancel_stops_a_waiting_device_whose_recovery_key_could_not_be_saved() {
+    use super::calls::{CloudCalls, SyncBlock, SyncCommand};
+    let approver = anlg_e2ee::DeviceEnrollmentApprover::generate().unwrap();
+    let device = WaitingDevice::new(Some(approver.public_key())).await;
+    let shown = device.state().await.approval.unwrap();
+    device
+        .cloud
+        .sync(SyncCommand::ConfirmCode(shown.code.to_string()))
+        .await
+        .unwrap();
+    device.seal(&approver.public_key(), &approver);
+    device
+        .store
+        .locked
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+
+    assert!(device.cloud.poll_enrollment().await.is_err());
+    device
+        .cloud
+        .sync(SyncCommand::CancelApproval)
+        .await
+        .unwrap();
+
+    assert_eq!(device.saved_recovery().await, None);
+    assert!(received(&device.server, "/consume").await.is_empty());
+    assert_eq!(
+        device.state().await.block,
+        Some(SyncBlock::ApprovalCancelled)
+    );
+    device.runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn cancel_stops_a_waiting_device_whose_sealed_package_is_unreadable() {
+    use super::calls::{CloudCalls, SyncBlock, SyncCommand};
+    let approver = anlg_e2ee::DeviceEnrollmentApprover::generate().unwrap();
+    let device = WaitingDevice::new(Some(approver.public_key())).await;
+    let shown = device.state().await.approval.unwrap();
+    device
+        .cloud
+        .sync(SyncCommand::ConfirmCode(shown.code.to_string()))
+        .await
+        .unwrap();
+    {
+        let mut response = device.response.lock().unwrap();
+        response["status"] = json!("sealed");
+        response["package"] = json!({ "ciphertext": 1 });
+    }
+
+    assert!(device.cloud.poll_enrollment().await.is_err());
+    device
+        .cloud
+        .sync(SyncCommand::CancelApproval)
+        .await
+        .unwrap();
+
+    assert_eq!(device.saved_recovery().await, None);
+    assert_eq!(
+        device.state().await.block,
+        Some(SyncBlock::ApprovalCancelled)
+    );
+    device.runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn approving_or_denying_a_request_that_changed_says_so() {
+    use super::calls::{CloudCalls, REQUEST_CHANGED, SyncCommand};
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("cloud.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let store = Arc::new(MemoryStore::default());
+    let cloud = fixture_cloud(&runtime, &server, store.clone()).await;
+    store
+        .write(
+            format!("fixture:{ACCOUNT}:recovery"),
+            anlg_e2ee::RecoveryKey::generate().unwrap().expose_code(),
+        )
+        .await
+        .unwrap();
+    let id = uuid::Uuid::new_v4().to_string();
+    let requester = anlg_e2ee::DeviceEnrollmentKey::generate().unwrap();
+    let nonce = anlg_e2ee::DeviceEnrollmentNonce::generate().unwrap();
+    let commitment = requester.commitment(&nonce);
+    let listing = Arc::new(std::sync::Mutex::new(Value::Null));
+    let list = |approver: Option<&str>, revealed: Option<&str>| {
+        *listing.lock().unwrap() = json!({"devices": [], "maxDevices": 3,
+            "pendingDevices": [{"requestId": id, "deviceFingerprint": "new-device",
+            "deviceName": null, "platform": "linux", "publicKey": requester.public_key(),
+            "commitment": commitment, "approverPublicKey": approver, "revealedNonce": revealed,
+            "createdAt": "2026-12-04T03:00:00Z", "expiresAt": "2099-01-01T00:00:00Z",
+            "status": "pending"}]});
+    };
+    let served = listing.clone();
+    Mock::given(method("GET"))
+        .and(path("/sync/devices"))
+        .respond_with(move |_: &wiremock::Request| {
+            ResponseTemplate::new(200).set_body_json(served.lock().unwrap().clone())
+        })
+        .mount(&server)
+        .await;
+    for (step, status) in [("approval", 204), ("seal", 409), ("deny", 404)] {
+        Mock::given(method("POST"))
+            .and(path(format!("/sync/e2ee/device-enrollments/{id}/{step}")))
+            .respond_with(ResponseTemplate::new(status))
+            .mount(&server)
+            .await;
+    }
+    list(None, None);
+    cloud
+        .sync(SyncCommand::ReviewDevice(id.clone()))
+        .await
+        .unwrap();
+    let approver = received(&server, "/approval").await[0]["approverPublicKey"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    list(Some(&approver), Some(&nonce.encode()));
+    assert!(
+        cloud
+            .sync(SyncCommand::DeviceCode(id.clone()))
+            .await
+            .unwrap()
+            .is_some()
+    );
+
+    // The new device restarted its request after the code was shown.
+    let refused = |command| async { cloud.sync(command).await.unwrap_err().to_string() };
+    assert_eq!(
+        refused(SyncCommand::ApproveDevice(id.clone())).await,
+        REQUEST_CHANGED
+    );
+    assert_eq!(
+        refused(SyncCommand::DenyDevice(id.clone())).await,
+        REQUEST_CHANGED
+    );
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_fresh_desktop_asks_another_device_for_approval_and_turns_sync_on_once_approved() {
+    use super::calls::{CloudCalls, SyncBlock, SyncCommand};
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("cloud.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let store = Arc::new(MemoryStore::default());
+    let cloud = fixture_cloud(&runtime, &server, store.clone()).await;
+    let id = uuid::Uuid::new_v4().to_string();
+    let response = Arc::new(std::sync::Mutex::new(json!({
+        "requestId": id, "status": "pending", "expiresAt": "2099-01-01T00:00:00Z",
+        "approverPublicKey": null, "package": null,
+    })));
+    let served = response.clone();
+    Mock::given(method("POST"))
+        .and(path("/sync/e2ee/device-enrollments"))
+        .respond_with(move |_: &wiremock::Request| {
+            ResponseTemplate::new(200).set_body_json(served.lock().unwrap().clone())
+        })
+        .mount(&server)
+        .await;
+    for step in ["reveal", "consume"] {
+        Mock::given(method("POST"))
+            .and(path(format!("/sync/e2ee/device-enrollments/{id}/{step}")))
+            .respond_with(ResponseTemplate::new(204))
+            .mount(&server)
+            .await;
+    }
+    // Sync was turned off before; turning it on without a recovery key asks for setup.
+    cloud.sync(SyncCommand::SetEnabled(false)).await.unwrap();
+    cloud.sync(SyncCommand::SetEnabled(true)).await.unwrap();
+    assert_eq!(
+        cloud.sync_state().await.unwrap().block,
+        Some(SyncBlock::SetupRequired)
+    );
+
+    cloud.sync(SyncCommand::RequestApproval).await.unwrap();
+
+    let state = cloud.sync_state().await.unwrap();
+    assert_eq!(
+        (state.block, state.enabled),
+        (Some(SyncBlock::ApprovalPending), false)
+    );
+    assert_eq!(received(&server, "/device-enrollments").await.len(), 1);
+    // A background refresh while sync is still off keeps the request waiting.
+    cloud.refresh(false).await.unwrap();
     assert_eq!(
         cloud.sync_state().await.unwrap().block,
         Some(SyncBlock::ApprovalPending)
     );
-    // A syncing device approves the account's other open requests.
-    let recovery = anlg_e2ee::RecoveryKey::generate().unwrap();
-    store
-        .write(slot("recovery"), recovery.expose_code())
+    let key = store
+        .read(format!("fixture:{ACCOUNT}:enrollment"))
+        .await
+        .unwrap()
+        .map(|code| anlg_e2ee::DeviceEnrollmentKey::parse(&code).unwrap())
+        .unwrap();
+    let approver = anlg_e2ee::DeviceEnrollmentApprover::generate().unwrap();
+    response.lock().unwrap()["approverPublicKey"] = json!(approver.public_key());
+    cloud.poll_enrollment().await.unwrap();
+    let shown = cloud.sync_state().await.unwrap().approval.unwrap();
+    cloud
+        .sync(SyncCommand::ConfirmCode(shown.code.to_string()))
         .await
         .unwrap();
-    let request = |status: &str, expires: String| {
-        json!({"requestId": uuid::Uuid::new_v4().to_string(), "deviceFingerprint": "device-fingerprint",
-            "publicKey": anlg_e2ee::DeviceEnrollmentKey::generate().unwrap().public_key(),
-            "status": status, "expiresAt": expires})
+    let recovery = anlg_e2ee::RecoveryKey::generate().unwrap();
+    let package = approver
+        .seal_recovery_key(&recovery, &key.public_key(), ACCOUNT, &id)
+        .unwrap();
+    {
+        let mut response = response.lock().unwrap();
+        response["status"] = json!("sealed");
+        response["package"] = serde_json::to_value(package).unwrap();
+    }
+    // Opening it starts sync, which needs credentials this test doesn't serve.
+    let _ = cloud.poll_enrollment().await;
+
+    let saved = store
+        .read(format!("fixture:{ACCOUNT}:recovery"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        anlg_e2ee::RecoveryKey::parse(&saved).unwrap().key_id(),
+        recovery.key_id()
+    );
+    assert!(cloud.sync_state().await.unwrap().enabled);
+    // A Cancel the Sync page sent before it saw the approval finish changes nothing.
+    let before = cloud.sync_state().await.unwrap().block;
+    cloud.sync(SyncCommand::CancelApproval).await.unwrap();
+    assert_eq!(cloud.sync_state().await.unwrap().block, before);
+    assert_ne!(before, Some(SyncBlock::ApprovalCancelled));
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn cancelling_during_a_background_refresh_keeps_the_device_from_asking_again() {
+    use super::calls::{CloudCalls, SyncBlock, SyncCommand};
+    let device = WaitingDevice::new(None).await;
+    // The next refresh is registering the request again when the user cancels.
+    let (arrived, mut in_flight) = tokio::sync::mpsc::unbounded_channel();
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let held = std::sync::Mutex::new(held);
+    let response = device.response.clone();
+    Mock::given(method("POST"))
+        .and(path("/sync/e2ee/device-enrollments"))
+        .respond_with(move |_: &wiremock::Request| {
+            let _ = arrived.send(());
+            let _ = held
+                .lock()
+                .unwrap()
+                .recv_timeout(std::time::Duration::from_secs(10));
+            ResponseTemplate::new(200).set_body_json(response.lock().unwrap().clone())
+        })
+        .with_priority(1)
+        .up_to_n_times(1)
+        .mount(&device.server)
+        .await;
+    let _ = tokio::join!(device.cloud.refresh(false), async {
+        in_flight.recv().await.unwrap();
+        device
+            .cloud
+            .sync(SyncCommand::CancelApproval)
+            .await
+            .unwrap();
+        release.send(()).unwrap();
+    });
+    let registrations = received(&device.server, "/device-enrollments").await.len();
+
+    let _ = device.cloud.refresh(false).await;
+
+    assert_eq!(
+        received(&device.server, "/device-enrollments").await.len(),
+        registrations
+    );
+    assert_eq!(
+        device.state().await.block,
+        Some(SyncBlock::ApprovalCancelled)
+    );
+    device.runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn reviewing_device_keeps_its_approver_key_through_a_failed_check() {
+    use super::calls::{CloudCalls, SyncCommand};
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("cloud.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server, Arc::new(MemoryStore::default())).await;
+    let id = uuid::Uuid::new_v4().to_string();
+    let requester = anlg_e2ee::DeviceEnrollmentKey::generate().unwrap();
+    let nonce = anlg_e2ee::DeviceEnrollmentNonce::generate().unwrap();
+    let commitment = requester.commitment(&nonce);
+    let list = |approver: Option<&str>, revealed: Option<&str>| {
+        ResponseTemplate::new(200).set_body_json(json!({"devices": [], "maxDevices": 3,
+            "pendingDevices": [{"requestId": id, "deviceFingerprint": "new-device",
+            "deviceName": null, "platform": "linux", "publicKey": requester.public_key(),
+            "commitment": commitment, "approverPublicKey": approver, "revealedNonce": revealed,
+            "createdAt": "2026-12-04T03:00:00Z", "expiresAt": "2099-01-01T00:00:00Z",
+            "status": "pending"}]}))
     };
-    let open = request("pending", expires.clone());
+    let listing = Arc::new(std::sync::Mutex::new(list(None, None)));
+    let served = listing.clone();
     Mock::given(method("GET"))
         .and(path("/sync/devices"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(
-            json!({"devices": [], "maxDevices": 3,
-            "pendingDevices": [open, request("sealed", expires),
-                request("pending", "2026-01-01T00:00:00Z".into())]}),
-        ))
+        .respond_with(move |_: &wiremock::Request| served.lock().unwrap().clone())
         .mount(&server)
         .await;
     Mock::given(method("POST"))
-        .and(path(format!(
-            "/sync/e2ee/device-enrollments/{}/seal",
-            open["requestId"].as_str().unwrap()
-        )))
+        .and(path(format!("/sync/e2ee/device-enrollments/{id}/approval")))
         .respond_with(ResponseTemplate::new(204))
         .expect(1)
         .mount(&server)
         .await;
-    let lease = cloud.core.auth.lease(ACCOUNT, false).await.unwrap();
+    let serve = |response: ResponseTemplate| *listing.lock().unwrap() = response;
+    let code = || cloud.sync(SyncCommand::DeviceCode(id.clone()));
     cloud
-        .core
-        .sync
-        .seal_open_requests(&cloud.core, &lease)
+        .sync(SyncCommand::ReviewDevice(id.clone()))
         .await
         .unwrap();
+    let approver = received(&server, "/approval").await[0]["approverPublicKey"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    serve(ResponseTemplate::new(503));
+    assert!(code().await.unwrap().is_none());
+    serve(list(Some(&approver), Some(&nonce.encode())));
+    let expected = anlg_e2ee::device_enrollment_code(
+        ACCOUNT,
+        &id,
+        &requester.public_key(),
+        &commitment,
+        &approver,
+        &nonce.encode(),
+    )
+    .unwrap();
+    assert_eq!(
+        code().await.unwrap().map(|code| code.to_string()),
+        Some(expected)
+    );
+    serve(ResponseTemplate::new(401));
+    assert_eq!(
+        code().await.unwrap_err().to_string(),
+        super::SESSION_EXPIRED
+    );
     runtime.shutdown().await.unwrap();
 }
 
@@ -3174,8 +4426,16 @@ async fn channel_sign_in_keeps_the_session_in_shippings_store_and_no_sandbox_nam
         .1
         .to_string();
     Mock::given(method("POST"))
+        .and(path("/api/desktop-auth/token"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            json!({"access_token": "handed-off", "refresh_token": "fixture-refresh"}),
+        ))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
         .and(path("/auth/v1/token"))
         .and(query_param("grant_type", "refresh_token"))
+        .and(body_json(json!({"refresh_token": "fixture-refresh"})))
         .respond_with(
             ResponseTemplate::new(200).set_body_json(session(now() + 3600, "fixture-token")),
         )
@@ -3185,8 +4445,7 @@ async fn channel_sign_in_keeps_the_session_in_shippings_store_and_no_sandbox_nam
     let mut callback: reqwest::Url = "anarlog://auth/callback".parse().unwrap();
     callback
         .query_pairs_mut()
-        .append_pair("access_token", "handed-off")
-        .append_pair("refresh_token", "fixture-refresh")
+        .append_pair("code", "fixture-code")
         .append_pair("state", &state);
     auth.deep_link(callback).await.unwrap();
 
@@ -3616,6 +4875,151 @@ async fn sync_stop_wipes_all_decrypted_workspace_keys_without_recaching() {
 }
 
 #[tokio::test]
+async fn sign_out_removes_the_enrollment_key_and_keeps_recovery_keys_unless_asked() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/auth/v1/logout"))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(&server)
+        .await;
+    let keys = ["recovery", "candidate-recovery", "enrollment"]
+        .map(|key| format!("fixture:{ACCOUNT}:{key}"));
+    for remove_recovery_key in [false, true] {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("sign-out-keys.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let store = Arc::new(MemoryStore::default());
+        store
+            .write(
+                "fixture:session".into(),
+                Zeroizing::new(session_for_account(ACCOUNT, now() + 3600, "token-a").to_string()),
+            )
+            .await
+            .unwrap();
+        for key in &keys {
+            store
+                .write(key.clone(), Zeroizing::new("key".into()))
+                .await
+                .unwrap();
+        }
+        let cloud = CloudServices::new(
+            runtime.clone(),
+            config(&server, "fixture"),
+            store.clone(),
+            Arc::new(FixtureHost),
+        )
+        .await
+        .unwrap();
+        let fields: Vec<(Arc<str>, Arc<str>)> = if remove_recovery_key {
+            vec![("remove_recovery_key".into(), "true".into())]
+        } else {
+            Vec::new()
+        };
+        cloud
+            .perform(
+                Surface::Account,
+                RequestGate::default().next(cloud.scope()),
+                Mutation {
+                    operation: super::panels::operation(Action::SignOut, "Sign out"),
+                    fields: fields.into(),
+                },
+            )
+            .await
+            .unwrap();
+        let mut kept = Vec::new();
+        for key in &keys {
+            kept.push(store.read(key.clone()).await.unwrap().is_some());
+        }
+        assert_eq!(kept, [!remove_recovery_key, !remove_recovery_key, false]);
+        cloud.shutdown().await.unwrap();
+        runtime.shutdown().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_recovery_key_whose_claim_lost_its_response_survives_sign_out() {
+    use super::calls::{CloudCalls, SyncCommand};
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/auth/v1/logout"))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(&server)
+        .await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("lost-claim.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let store = Arc::new(MemoryStore::default());
+    let cloud = fixture_cloud(&runtime, &server, store.clone()).await;
+    let shown = cloud
+        .sync(SyncCommand::CreateRecoveryKey)
+        .await
+        .unwrap()
+        .unwrap();
+    let key = anlg_e2ee::RecoveryKey::parse(&shown).unwrap();
+    // The server records the claim, but its response never reaches this device.
+    Mock::given(method("PUT"))
+        .and(path("/sync/e2ee/identity"))
+        .respond_with(ResponseTemplate::new(502))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    assert!(
+        cloud
+            .sync(SyncCommand::UseRecoveryKey(shown.clone()))
+            .await
+            .is_err()
+    );
+    cloud
+        .perform(
+            Surface::Account,
+            RequestGate::default().next(cloud.scope()),
+            Mutation {
+                operation: super::panels::operation(Action::SignOut, "Sign out"),
+                fields: Arc::from([]),
+            },
+        )
+        .await
+        .unwrap();
+    cloud.shutdown().await.unwrap();
+
+    // Signed in again, setup shows the same key, and the server accepts it as the one it holds.
+    let cloud = fixture_cloud(&runtime, &server, store.clone()).await;
+    let again = cloud
+        .sync(SyncCommand::CreateRecoveryKey)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(again.as_str(), shown.as_str());
+    Mock::given(method("PUT"))
+        .and(path("/sync/e2ee/identity"))
+        .and(body_json(json!({"keyId": key.key_id()})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"keyId": key.key_id()})))
+        .mount(&server)
+        .await;
+    cloud
+        .sync(SyncCommand::UseRecoveryKey(again.clone()))
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .read(format!("fixture:{ACCOUNT}:recovery"))
+            .await
+            .unwrap()
+            .unwrap()
+            .as_str(),
+        shown.as_str()
+    );
+    cloud.shutdown().await.unwrap();
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn update_required_block_on_account_a_does_not_lock_out_account_b_after_account_switch() {
     use super::calls::{CloudCalls, SyncBlock};
 
@@ -3700,8 +5104,17 @@ async fn update_required_block_on_account_a_does_not_lock_out_account_b_after_ac
         .unwrap()
         .to_owned();
     Mock::given(method("POST"))
+        .and(path("/api/desktop-auth/token"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"access_token": "hand-off", "refresh_token": "refresh-b"})),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
         .and(path("/auth/v1/token"))
         .and(query_param("grant_type", "refresh_token"))
+        .and(body_json(json!({"refresh_token": "refresh-b"})))
         .respond_with(
             ResponseTemplate::new(200).set_body_json(session_for_account(
                 ACCOUNT_B,
@@ -3712,11 +5125,10 @@ async fn update_required_block_on_account_a_does_not_lock_out_account_b_after_ac
         .expect(1)
         .mount(&server)
         .await;
-    let callback: reqwest::Url = format!(
-        "anarlog-dev://auth/callback?state={pending_state}&access_token=hand-off&refresh_token=refresh-b"
-    )
-    .parse()
-    .unwrap();
+    let callback: reqwest::Url =
+        format!("anarlog-dev://auth/callback?code=fixture-code&state={pending_state}")
+            .parse()
+            .unwrap();
     let identity_b = cloud.handle_deep_link(callback).await.unwrap();
     assert_eq!(identity_b.account_id.as_deref(), Some(ACCOUNT_B));
 
@@ -6979,8 +8391,31 @@ async fn open_integration_surfaces_plain_text_auth_and_pro_errors_and_handles_re
         Some("hubspot")
     );
     assert!(!pairs.contains_key("connection_id"));
-    assert_eq!(urls[0].fragment(), Some("session_token=fresh-token"));
+    assert!(!pairs.contains_key("handoff"));
+    assert_eq!(urls[0].fragment(), None);
+    assert_eq!(pairs.get("account_id").map(String::as_str), Some(ACCOUNT));
+    let state = pairs["state"].clone();
     drop(urls);
+
+    // The page's callback counts only once, and only with the state this app sent.
+    let callback = |query: &str| match desktop_runtime::deeplink::DeepLink::parse(&format!(
+        "anarlog://integration/callback?integration_id=hubspot&status=success{query}"
+    ))
+    .unwrap()
+    {
+        desktop_runtime::deeplink::DeepLink::Integration(callback) => callback,
+        _ => unreachable!(),
+    };
+    assert!(!super::accept_integration_callback(&callback("")));
+    assert!(!super::accept_integration_callback(&callback(
+        "&state=not-the-state"
+    )));
+    assert!(super::accept_integration_callback(&callback(&format!(
+        "&state={state}"
+    ))));
+    assert!(!super::accept_integration_callback(&callback(&format!(
+        "&state={state}"
+    ))));
 
     // 4. Calendar reconnect fallback persists a reconnect-replacement marker; in-place reconnect does not.
     let calendar_fallback_mock = Mock::given(method("POST"))

@@ -51,9 +51,9 @@ test("configures distinct app identities for every build profile", () => {
       assert.equal(config.scheme, expected.scheme);
       assert.equal(config.ios.bundleIdentifier, expected.bundleIdentifier);
       assert.equal(config.ios.icon, expected.icon);
-      assert.equal(
+      assert.deepEqual(
         config.ios.infoPlist.BGTaskSchedulerPermittedIdentifiers,
-        undefined,
+        [`${expected.bundleIdentifier}.transcription.*`],
       );
       assert.equal(config.android.package, expected.bundleIdentifier);
       assert.equal(config.android.icon, expected.icon);
@@ -108,12 +108,17 @@ test("defaults local builds to dev and rejects unknown variants", () => {
   }
 });
 
-test("defines dev, staging, and stable EAS build profiles", () => {
+test("defines dev, staging, e2e, and stable EAS build profiles", () => {
   const easConfig = JSON.parse(
     readFileSync(new URL("./eas.json", import.meta.url), "utf8"),
   );
 
-  assert.deepEqual(Object.keys(easConfig.build), ["dev", "staging", "stable"]);
+  assert.deepEqual(Object.keys(easConfig.build), [
+    "dev",
+    "staging",
+    "e2e",
+    "stable",
+  ]);
   for (const appVariant of Object.keys(expectedVariants)) {
     assert.equal(easConfig.build[appVariant].env.APP_VARIANT, appVariant);
   }

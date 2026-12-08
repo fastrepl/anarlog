@@ -55,7 +55,10 @@ export function NoteScreen({
   const Colors = useColors();
   const router = useRouter();
   const auth = useAuth();
-  const { data, isLoading } = useSessionDetail(id);
+  const { data, isLoading } = useSessionDetail(
+    id,
+    auth.session?.user.id ?? null,
+  );
   const noteAttachments = useNoteAttachments(id);
   const transcriptState = useSessionHasTranscript(id);
   const audio = useNoteAudio(id, transcriptState.data === true);
@@ -307,6 +310,7 @@ export function NoteScreen({
           icon="more"
           iconSize={22}
           onPress={handleMoreActions}
+          testID="note-actions"
           tone="muted"
         />
       </View>

@@ -128,6 +128,7 @@ impl HostEffects for Effects {
             let (kind, provider) = match &model {
                 anlg_local_model::LocalModel::Soniqo(_) => ("stt", "soniqo"),
                 anlg_local_model::LocalModel::AppleSpeech(_) => ("stt", "apple_speech"),
+                anlg_local_model::LocalModel::Whisper(_) => ("stt", "local_file"),
                 anlg_local_model::LocalModel::GgufLlm(_) => ("llm", "local"),
                 _ => ("stt", "anarlog"),
             };
@@ -307,12 +308,7 @@ impl NativeServices {
                     runtime
                         .service(move |services| async move {
                             if let Some(path) = request.file {
-                                if !path.is_file() {
-                                    return Err(failure(
-                                        "The selected local model file does not exist",
-                                    ));
-                                }
-                                return Ok(path.to_string_lossy().into_owned());
+                                return models.start_file(&path).await;
                             }
                             let model = ModelService::resolve(&request.model)?;
                             let cancel = services.shutdown_requested.clone();
@@ -348,6 +344,7 @@ impl NativeServices {
                                         model,
                                         anlg_local_model::LocalModel::Soniqo(_)
                                             | anlg_local_model::LocalModel::AppleSpeech(_)
+                                            | anlg_local_model::LocalModel::Whisper(_)
                                     ) && models
                                         .state(model.clone())
                                         .await

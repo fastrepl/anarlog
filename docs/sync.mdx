@@ -44,7 +44,7 @@ See [Data, privacy, and retention](/data-and-privacy) for what can leave your co
 
 ## Recovery keys
 
-Anarlog creates your first sync key automatically and stores it on your device. An existing synced device transfers the key to new devices through an encrypted package. Anarlog cannot read or recover the key.
+Anarlog creates your first sync key automatically and stores it on your device. When you approve a new device on an existing synced device, that device sends the key to it in an encrypted package. Anarlog cannot read or recover the key.
 
 If you saved a recovery key during an earlier setup, keep it in your password manager. On a new desktop device, **Use recovery key instead** lets you connect while your other devices are offline.
 
@@ -55,9 +55,14 @@ If you saved a recovery key during an earlier setup, keep it in your password ma
 ## Add another device
 
 1. Install Anarlog and sign in with the same Pro account on the new device.
-2. Keep Anarlog open and sync enabled on an existing synced device. It transfers the key automatically; no approval button is required.
-3. Keep the new device open while it connects and downloads your notes. If all existing devices are offline, setup waits until one comes online.
-4. Re-enter any Transcription or Intelligence API keys you use on this computer, then select those models under **Settings → Transcription** and **Settings → Intelligence**.
+2. On the new device, choose **Approve from another device**.
+3. On an existing synced device, open Anarlog. It asks **Approve new device?** and names the device. Select **Continue** and check that both devices show the same code. Select **Codes match** on the new device and **Approve** on the existing one. Approve only if the codes match. If you chose **Not now**, select **Review** next to the pending device in **Settings → Sync**.
+4. Keep the new device open while it connects and downloads your notes. If no other device is available, use **Use recovery key instead** with a recovery key you saved.
+5. Re-enter any Transcription or Intelligence API keys you use on this computer, then select those models under **Settings → Transcription** and **Settings → Intelligence**.
+
+Device approval requires Anarlog 2.0.8 or later on both desktops.
+
+Signing out removes this device's sync enrollment and keeps its recovery key, so signing back in doesn't ask for the key again. To remove the recovery key too, select **Also remove this device's recovery key** in the sign-out confirmation. You'll then need the key, or another signed-in device, to sync again.
 
 A device where you explicitly paused sync stays paused until you resume it. Connecting a local library previously used with another account still requires the **Connect library** choice below.
 

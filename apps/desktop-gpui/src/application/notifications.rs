@@ -195,7 +195,7 @@ fn configured_stt(provider: &str, model: &str) -> bool {
         }
         "soniqo" => model.starts_with("soniqo-"),
         "apple_speech" => model == "apple-speech",
-        "local_file" => model == "local-file",
+        "local_file" => model == "local-file" || model.starts_with("whisper-"),
         _ => true,
     }
 }
@@ -288,7 +288,7 @@ fn registry(inputs: &Inputs) -> Vec<Notice> {
     let authed = inputs.signed_in == Some(true);
     let has_stt = configured_stt(inputs.stt.0, inputs.stt.1);
     let has_llm = !inputs.llm.0.is_empty() && !inputs.llm.1.is_empty();
-    let pro_stt = inputs.stt == ("anarlog", "cloud");
+    let pro_stt = matches!(inputs.stt, ("anarlog" | "hyprnote", "cloud"));
     let pro_llm = inputs.llm.0 == "anarlog";
     let usable_stt = has_stt && (loading || authed || !pro_stt);
     let usable_llm = has_llm && (loading || authed || !pro_llm);
@@ -448,6 +448,9 @@ fn choice<'a>(snapshot: &'a Snapshot, key: &str) -> &'a str {
 
 impl ApplicationView {
     pub(super) fn watch_preferences(&mut self, cx: &mut Context<Self>) {
+        if self.preferences_task.is_some() {
+            return;
+        }
         let reply = settings::watch(&self.runtime);
         let runtime = self.runtime.clone();
         let shipping = crate::shipping_store::ShippingStore::get(cx);
@@ -505,6 +508,9 @@ impl ApplicationView {
                                     choice(&snapshot, "week_start"),
                                     crate::product::locale::system_time_locale().as_deref(),
                                 );
+                                this.device_approval.update(cx, |approval, _| {
+                                    approval.set_clock(use_24_hour_time, timezone)
+                                });
                                 this.workspace.update(cx, |workspace, cx| {
                                     workspace.set_timeline_clock(use_24_hour_time, timezone, cx);
                                     workspace.set_timeline_metadata(show_folder, show_tags, cx);
@@ -594,23 +600,34 @@ impl ApplicationView {
                 .remove("downloading-model");
         }
         self.notifications.downloading = !downloads.is_empty();
-        let notices = registry(&Inputs {
-            signed_in,
-            stt: (
-                choice(&snapshot, "current_stt_provider"),
-                choice(&snapshot, "current_stt_model"),
-            ),
-            llm: (
-                choice(&snapshot, "current_llm_provider"),
-                choice(&snapshot, "current_llm_model"),
-            ),
-            section,
-            live: self.meeting_live(),
-            downloads: &downloads,
-            update: &update,
-            installing: self.update_installing(),
-            locale: crate::i18n::current_locale(cx),
-        });
+        let locale = crate::i18n::current_locale(cx);
+        // After a failed native startup, setup nudges would bury its error; only an update helps.
+        let notices = if self.startup_error.is_some() {
+            update_notice(&update, self.update_installing(), locale)
+                .into_iter()
+                .collect()
+        } else {
+            registry(&Inputs {
+                signed_in,
+                stt: (
+                    choice(&snapshot, "current_stt_provider"),
+                    crate::product::provider_catalog::stt_model(
+                        choice(&snapshot, "current_stt_provider"),
+                        choice(&snapshot, "current_stt_model"),
+                    ),
+                ),
+                llm: (
+                    choice(&snapshot, "current_llm_provider"),
+                    choice(&snapshot, "current_llm_model"),
+                ),
+                section,
+                live: self.meeting_live(),
+                downloads: &downloads,
+                update: &update,
+                installing: self.update_installing(),
+                locale,
+            })
+        };
         self.notifications.current(notices, now_ms())
     }
 
@@ -807,6 +824,13 @@ mod tests {
         };
         assert_eq!(
             ids(&registry(&signed_out)),
+            ["sign-in-benefits", "missing-stt"]
+        );
+        assert_eq!(
+            ids(&registry(&Inputs {
+                signed_in: Some(false),
+                ..inputs(("hyprnote", "cloud"), byok)
+            })),
             ["sign-in-benefits", "missing-stt"]
         );
         let update = UpdateMenu::Available("1.2.0".into());

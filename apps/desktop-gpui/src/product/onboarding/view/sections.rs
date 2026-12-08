@@ -19,7 +19,7 @@ use crate::{
         controls::{dropdown, icon, menu_panel, switch},
         onboarding::{
             Access, PRO_TRIAL_DAYS, Permission, Section, Step, TrialPhase, login_completed_title,
-            section,
+            optional_completed_title, section,
         },
     },
     ui::theme::{Theme, radius, system_font, theme},
@@ -1512,7 +1512,10 @@ impl Render for OnboardingView {
                 Step::Calendar,
                 Heading {
                     title: "Connect calendar",
-                    completed: "Calendar connected",
+                    completed: optional_completed_title(
+                        self.state.enabled_calendars > 0,
+                        "Calendar connected",
+                    ),
                     description: Some(calendar_description.into_any_element()),
                     skippable: true,
                 },
@@ -1524,7 +1527,10 @@ impl Render for OnboardingView {
                 Step::Imports,
                 Heading {
                     title: "Bring your meeting history",
-                    completed: "Meeting history imported",
+                    completed: optional_completed_title(
+                        self.state.imported.is_some(),
+                        "Meeting history imported",
+                    ),
                     description: Some(imports_description.into_any_element()),
                     skippable: true,
                 },

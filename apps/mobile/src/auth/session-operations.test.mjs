@@ -12,7 +12,7 @@ function fakeSession(userId, accessToken) {
   };
 }
 
-test("new session installation waits for failing sign-out storage fallback so account B credentials are not wiped", async () => {
+test("new session installation waits for account A's key removal and failing sign-out storage fallback so account B credentials are not wiped", async () => {
   const storageKey = "anarlog.auth.token";
   const storageMap = new Map([
     [storageKey, JSON.stringify(fakeSession("user-a", "token-a"))],
@@ -79,6 +79,10 @@ test("new session installation waits for failing sign-out storage fallback so ac
       events.push("sign_out_error");
     },
     onStorageClearError() {},
+    async removeDeviceKeys(accountUserId, { recovery }) {
+      events.push(`remove_keys:${accountUserId}:${recovery}`);
+    },
+    onDeviceKeyRemovalError() {},
   });
 
   // Sign out of account A: in-memory state and sync suspend synchronously
@@ -117,6 +121,11 @@ test("new session installation waits for failing sign-out storage fallback so ac
   );
   assert.ok(
     events.indexOf("stop_auto_refresh") < events.indexOf("set_session:token-b"),
+  );
+  assert.ok(
+    events.indexOf("remove_keys:user-a:false") >= 0 &&
+      events.indexOf("remove_keys:user-a:false") <
+        events.indexOf("set_session:token-b"),
   );
 });
 
@@ -163,6 +172,8 @@ test("sign-out triggered while a deep-link session installation is pending cance
     onSetSessionError() {},
     onSignOutError() {},
     onStorageClearError() {},
+    async removeDeviceKeys() {},
+    onDeviceKeyRemovalError() {},
   });
 
   const firstSignOut = operations.signOut();
@@ -251,6 +262,8 @@ test("duplicate SDK SIGNED_OUT events during a draining logout do not discard a 
     onSetSessionError() {},
     onSignOutError() {},
     onStorageClearError() {},
+    async removeDeviceKeys() {},
+    onDeviceKeyRemovalError() {},
   });
 
   const firstSignOut = operations.signOut();
@@ -351,6 +364,8 @@ test("sign-out triggered while setSession is actively in flight runs afterward a
     onSetSessionError() {},
     onSignOutError() {},
     onStorageClearError() {},
+    async removeDeviceKeys() {},
+    onDeviceKeyRemovalError() {},
   });
 
   const installPromise = operations.installDeepLinkSession(
@@ -380,4 +395,49 @@ test("sign-out triggered while setSession is actively in flight runs afterward a
   assert.ok(
     events.indexOf("set_session_persisted") < events.indexOf("sdk_sign_out"),
   );
+});
+
+test("sign-out during the sign-in code exchange cancels the session install", async () => {
+  let setSessionCalls = 0;
+  const machine = new AuthSessionMachine();
+  const operations = new AuthSessionOperations({
+    machine,
+    client: {
+      auth: {
+        async signOut() {
+          return { error: null };
+        },
+        stopAutoRefresh() {},
+        async setSession() {
+          setSessionCalls += 1;
+          return {
+            data: { session: fakeSession("user-a", "token-a") },
+            error: null,
+          };
+        },
+      },
+    },
+    storage: { async removeItem() {} },
+    storageKey: "anarlog.auth.token",
+    onStateChange() {},
+    onSignOutStarted() {},
+    onNeedsStartupRestore() {},
+    onSetSessionError() {},
+    onSignOutError() {},
+    onStorageClearError() {},
+    async removeDeviceKeys() {},
+    onDeviceKeyRemovalError() {},
+  });
+
+  const signOutEpoch = operations.signOutEpoch();
+  await operations.signOut();
+  const installed = await operations.installDeepLinkSession(
+    "token-a",
+    "refresh-token-a",
+    signOutEpoch,
+  );
+
+  assert.equal(installed, false);
+  assert.equal(setSessionCalls, 0);
+  assert.equal(machine.getState().status, "signed_out");
 });
