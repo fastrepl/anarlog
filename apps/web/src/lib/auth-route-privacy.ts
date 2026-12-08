@@ -149,8 +149,21 @@ export function consumeDesktopAuthHandoff(
   return null;
 }
 
+// Admin pages load no third-party tags.
+export function isAdminPathname(pathname: string) {
+  return canonicalPath(pathname).startsWith("/admin");
+}
+
+// The router matches paths percent-decoded, case-insensitively and without
+// trailing slashes, so /RESET-PASSWORD/ renders the reset page. Compare the
+// same way, or such an address would count as public.
 function canonicalPath(pathname: string) {
-  return pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
+  let path = pathname;
+  try {
+    path = decodeURI(pathname);
+  } catch {}
+  path = path.toLowerCase();
+  return path.length > 1 ? path.replace(/\/+$/, "") : path;
 }
 
 function hasSearchKey(search: SearchValue, key: string) {
