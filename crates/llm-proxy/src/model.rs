@@ -13,7 +13,6 @@ pub(crate) const MODEL_LATEST_SONNET: &str = "~anthropic/claude-sonnet-latest";
 pub const SELECTABLE_MODELS: &[&str] = &[
     MODEL_LATEST_SONNET,
     "~anthropic/claude-opus-latest",
-    "~anthropic/claude-fable-latest",
     "~anthropic/claude-haiku-latest",
     "~openai/gpt-sol-latest",
     "~openai/gpt-astra-latest",
@@ -89,13 +88,6 @@ pub const ANARLOG_MODELS: &[SelectableModel] = &[
     SelectableModel {
         id: "~anthropic/claude-opus-latest",
         label: "Claude Opus",
-        input_modalities: &["text", "image"],
-        object: "model",
-        owned_by: "anthropic",
-    },
-    SelectableModel {
-        id: "~anthropic/claude-fable-latest",
-        label: "Claude Fable",
         input_modalities: &["text", "image"],
         object: "model",
         owned_by: "anthropic",

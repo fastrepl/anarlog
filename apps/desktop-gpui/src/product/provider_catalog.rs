@@ -1020,7 +1020,6 @@ pub const ANARLOG_LLM_MODELS: &[(&str, &str)] = &[
     ("Auto", "Pro (Cloud)"),
     ("~anthropic/claude-sonnet-latest", "Claude Sonnet"),
     ("~anthropic/claude-opus-latest", "Claude Opus"),
-    ("~anthropic/claude-fable-latest", "Claude Fable"),
     ("~anthropic/claude-haiku-latest", "Claude Haiku"),
     ("~openai/gpt-sol-latest", "GPT Sol"),
     ("~openai/gpt-astra-latest", "GPT Astra"),
