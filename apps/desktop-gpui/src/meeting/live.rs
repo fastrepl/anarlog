@@ -282,6 +282,7 @@ mod tests {
             degraded: None,
             stalled: false,
             provider: "deepgram".into(),
+            audio_stopped_at_ms: None,
         }
     }
 

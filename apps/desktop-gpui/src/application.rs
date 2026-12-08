@@ -1006,6 +1006,18 @@ impl ApplicationView {
             Phase::Idle => {
                 if let Some(session) = self.capture_session.take() {
                     crate::telemetry::track("recording_completed", &[]);
+                    if let Some(stopped_at_ms) = update.audio_stopped_at_ms {
+                        crate::telemetry::track(
+                            "recording_failed",
+                            &[
+                                ("failure_stage", serde_json::json!("capture")),
+                                ("error_code", serde_json::json!("capture_interrupted")),
+                                ("retryable", serde_json::json!(false)),
+                                ("attempt", serde_json::json!(1)),
+                            ],
+                        );
+                        self.audio_stopped(stopped_at_ms, cx);
+                    }
                     lock::capture_ended(&session, cx);
                     crate::meeting::automation::capture_completed(cx);
                     if !self.closing && !self.shutdown_begun() {

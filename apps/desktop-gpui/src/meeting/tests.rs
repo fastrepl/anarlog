@@ -3278,6 +3278,147 @@ async fn interrupted_mock_capture_recovers_through_configured_batch_provider() {
     fixture.close().await;
 }
 
+/// Mock audio whose capture loses both channels after a few frames and never gets them back.
+struct LosesAudio(anlg_audio_mock::MockAudio);
+
+impl anlg_audio::AudioProvider for LosesAudio {
+    fn open_capture(
+        &self,
+        config: anlg_audio::CaptureConfig,
+    ) -> Result<anlg_audio::CaptureStream, anlg_audio::Error> {
+        let lost = [
+            anlg_audio::CaptureChannel::Speaker,
+            anlg_audio::CaptureChannel::Mic,
+        ]
+        .map(|channel| {
+            Ok(anlg_audio::CaptureEvent::ChannelFailed {
+                channel,
+                error: anlg_audio::Error::SpeakerStreamSetupFailed,
+            })
+        });
+        let events = futures::stream::unfold(self.0.open_capture(config)?, |mut capture| async {
+            capture.next_event().await.map(|event| (event, capture))
+        });
+        Ok(anlg_audio::CaptureStream::with_events(
+            events
+                .take(5)
+                .chain(futures::stream::iter(lost))
+                .chain(futures::stream::pending()),
+        ))
+    }
+    fn open_speaker_capture(
+        &self,
+        sample_rate: u32,
+        chunk_size: usize,
+    ) -> Result<anlg_audio::CaptureStream, anlg_audio::Error> {
+        self.0.open_speaker_capture(sample_rate, chunk_size)
+    }
+    fn open_mic_capture(
+        &self,
+        device: Option<String>,
+        sample_rate: u32,
+        chunk_size: usize,
+    ) -> Result<anlg_audio::CaptureStream, anlg_audio::Error> {
+        self.0.open_mic_capture(device, sample_rate, chunk_size)
+    }
+    fn default_device_name(&self) -> String {
+        self.0.default_device_name()
+    }
+    fn list_mic_devices(&self) -> Vec<String> {
+        self.0.list_mic_devices()
+    }
+    fn play_silence(&self) -> std::sync::mpsc::Sender<()> {
+        self.0.play_silence()
+    }
+    fn play_bytes(&self, bytes: &'static [u8]) -> std::sync::mpsc::Sender<()> {
+        self.0.play_bytes(bytes)
+    }
+    fn probe_mic(&self, device: Option<String>) -> Result<(), anlg_audio::Error> {
+        self.0.probe_mic(device)
+    }
+    fn probe_speaker(&self) -> Result<(), anlg_audio::Error> {
+        self.0.probe_speaker()
+    }
+}
+
+#[tokio::test]
+async fn audio_lost_for_the_rest_of_a_recording_keeps_what_was_captured() {
+    let _lock = super::capture::CAPTURE_TEST_LOCK.lock().await;
+    let fixture = Fixture::new().await;
+    let server = provider_fixture().await;
+    fixture
+        .setting("current_stt_provider", json!("deepgram"))
+        .await;
+    fixture.setting("current_stt_model", json!("nova-3")).await;
+    fixture.setting("spoken_languages", json!("[\"en\"]")).await;
+    fixture
+        .setting("ai_provider:stt:deepgram", json!({"base_url": server.url}))
+        .await;
+    let capture = super::capture::CaptureService::spawn(
+        fixture.runtime.clone(),
+        Arc::new(LosesAudio(anlg_audio_mock::MockAudio::new(1))),
+        Arc::new(FixtureStorage(fixture.directory.clone())),
+        fixture.providers(&server.url).start_resolver(),
+    )
+    .unwrap();
+    capture
+        .start(fixture.session.clone())
+        .unwrap()
+        .await
+        .unwrap()
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        while capture.take_update(0).health.mic != Some(false) {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+    capture.stop().unwrap().await.unwrap().unwrap();
+    let update = tokio::time::timeout(std::time::Duration::from_secs(40), async {
+        loop {
+            let update = capture.take_update(0);
+            assert_ne!(
+                update.phase,
+                super::capture::Phase::Failed,
+                "{:?}",
+                update.error
+            );
+            if update.phase == super::capture::Phase::Idle {
+                break update;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(update.audio_stopped_at_ms.is_some());
+    assert!(
+        fixture
+            .sql(
+                "SELECT id FROM app_settings WHERE id LIKE 'capture_lifecycle_pending:%'",
+                vec![]
+            )
+            .await
+            .is_empty()
+    );
+    let loaded = fixture
+        .store
+        .load(fixture.session.clone(), CancellationToken::new())
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert!(loaded.transcripts.iter().any(|transcript| {
+        transcript
+            .words
+            .iter()
+            .any(|word| word.text.trim() == "résumé")
+    }));
+    drop(capture);
+    fixture.close().await;
+}
+
 #[tokio::test]
 async fn batch_capture_saves_its_recording_when_a_chunk_has_no_speech() {
     use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
