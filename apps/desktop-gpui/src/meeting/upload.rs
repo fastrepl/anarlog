@@ -372,26 +372,30 @@ pub(crate) async fn catalog_session_audio(
             .map_err(failure)?
             .map_err(failure)?
             .ok_or_else(|| failure("audio_path_not_found"))?;
-    catalog_session_audio_metadata(runtime, metadata, session).await
+    catalog_session_audio_metadata(runtime, metadata, session, false).await
 }
 
 /// Catalogs a specific validated finalized recording file path as `session-audio:{session_id}`.
+/// `untranscribed` records, in the same transaction, that the archive holds audio recorded
+/// without transcription.
 pub(crate) async fn catalog_session_audio_file(
     runtime: &RuntimeHandle,
     audio_path: PathBuf,
     session: SessionId,
+    untranscribed: bool,
 ) -> Result<()> {
     let metadata = tokio::task::spawn_blocking(move || audio_file_metadata(&audio_path))
         .await
         .map_err(failure)?
         .map_err(failure)?;
-    catalog_session_audio_metadata(runtime, metadata, session).await
+    catalog_session_audio_metadata(runtime, metadata, session, untranscribed).await
 }
 
 async fn catalog_session_audio_metadata(
     runtime: &RuntimeHandle,
     metadata: anlg_fs_sync_core::audio::AudioFileMetadata,
     session: SessionId,
+    untranscribed: bool,
 ) -> Result<()> {
     runtime
         .submit(move |services| async move {
@@ -461,6 +465,15 @@ async fn catalog_session_audio_metadata(
             )
             .await
             .map_err(failure)?;
+            if untranscribed {
+                sqlx::query(
+                    "UPDATE session_attachments SET metadata_json = json_set(metadata_json, '$.untranscribed_audio', json('true')) WHERE id = ? AND json_valid(metadata_json)",
+                )
+                .bind(&attachment)
+                .execute(&mut *transaction)
+                .await
+                .map_err(failure)?;
+            }
             transaction.commit().await.map_err(failure)
         })?
         .receive()
@@ -497,26 +510,6 @@ pub(crate) async fn mark_session_audio_transcription_complete(
                 .map_err(failure)?;
             }
             transaction.commit().await.map_err(failure)
-        })?
-        .receive()
-        .await
-}
-
-/// Records that the archive holds audio recorded without transcription.
-pub(crate) async fn mark_session_audio_untranscribed(
-    runtime: &RuntimeHandle,
-    session: SessionId,
-) -> Result<()> {
-    runtime
-        .submit(move |services| async move {
-            sqlx::query(
-                "UPDATE session_attachments SET metadata_json = json_set(CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END, '$.untranscribed_audio', json('true')) WHERE id = 'session-audio:' || ? AND source_type = 'session_audio' AND source_id = 'primary' AND deleted_at IS NULL",
-            )
-            .bind(session.0.as_ref())
-            .execute(services.db.pool())
-            .await
-            .map(|_| ())
-            .map_err(failure)
         })?
         .receive()
         .await
@@ -2392,10 +2385,7 @@ mod tests {
         let audio = fixture.audio_directory().join("audio.wav");
         std::fs::create_dir_all(fixture.audio_directory()).unwrap();
         std::fs::copy(fixture.wav(), &audio).unwrap();
-        catalog_session_audio_file(&fixture.runtime, audio, fixture.session.clone())
-            .await
-            .unwrap();
-        mark_session_audio_untranscribed(&fixture.runtime, fixture.session.clone())
+        catalog_session_audio_file(&fixture.runtime, audio, fixture.session.clone(), true)
             .await
             .unwrap();
         let path = fixture.directory.join("meeting.srt");

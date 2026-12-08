@@ -1052,6 +1052,7 @@ async fn recover_marker_row(
                         runtime,
                         validated_path,
                         session.clone(),
+                        false,
                     )
                     .await
                 {

@@ -748,6 +748,9 @@ struct State {
     post_prepare_hook: Option<Box<dyn FnOnce() + Send>>,
     #[cfg(test)]
     before_root_start_hook: Option<Box<dyn FnOnce() + Send>>,
+    /// Stops finishing right after the recovery chunks are released, as an app exit would.
+    #[cfg(test)]
+    exit_after_release: bool,
 }
 
 struct Adapter {
@@ -2512,6 +2515,103 @@ mod callback_tests {
         assert!(finished.is_err(), "a recording with no saved audio failed");
         assert!(chunk.is_file());
         assert_eq!(count_prepared_rows(&runtime, &session_id).await.0, 1);
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_exit_while_finishing_audio_only_keeps_the_archive_out_of_retention() {
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: dir.path().join("audio-only-exit.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let session = runtime
+            .create_note("Audio only, app exits".into())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+            .summary
+            .id;
+        let session_id = session.0.to_string();
+        let storage: Arc<dyn StorageRuntime> = Arc::new(DirStorage(dir.path().to_path_buf()));
+        let audio_dir = session_directory(&storage.vault_base().unwrap(), &session).unwrap();
+        std::fs::create_dir_all(&audio_dir).unwrap();
+        let audio_file = audio_dir.join("audio.wav");
+        std::fs::write(&audio_file, b"RIFF-audio-only-recording").unwrap();
+        let (_meeting_runtime, meeting_router) = test_meeting();
+        let activities = Activities::default();
+        let state = prepare_listening_state(
+            &runtime,
+            &session,
+            audio_dir.clone(),
+            "cap-exit",
+            &activities,
+            false,
+            0,
+        )
+        .await;
+        {
+            let mut state = state.lock().unwrap();
+            state.exit_after_release = true;
+            let active = state.lifecycle.active_mut().unwrap();
+            active.setup = Some(super::super::config::Setup::Provider);
+            active.apply_active_event(
+                TranscriptionMode::Batch,
+                TranscriptionMode::Batch,
+                None,
+                true,
+            );
+        }
+        assert!(
+            handle_lifecycle(
+                &runtime,
+                &state,
+                &meeting_router,
+                &storage,
+                SessionLifecycleEvent::Inactive {
+                    session_id: session_id.clone(),
+                    audio_path: Some(audio_file.to_string_lossy().into_owned()),
+                    error: None,
+                },
+                Some("cap-exit".into()),
+            )
+            .await
+            .is_err()
+        );
+        drop(state);
+        assert_eq!(count_prepared_rows(&runtime, &session_id).await.0, 1);
+
+        let resolver: RecoveryResolver =
+            Arc::new(|_, _| Box::pin(async { Err(failure("transcription isn't set up")) }));
+        super::super::recovery::recover_startup(
+            &runtime,
+            storage.vault_base().unwrap(),
+            Activities::default(),
+            resolver,
+        )
+        .await
+        .unwrap();
+
+        let query_id = session_id.clone();
+        let status: String = runtime
+            .submit(move |services| async move {
+                sqlx::query_scalar(
+                    "SELECT json_extract(metadata_json, '$.transcript_status')
+                     FROM session_attachments
+                     WHERE session_id = ? AND source_type = 'session_audio' AND deleted_at IS NULL",
+                )
+                .bind(&query_id)
+                .fetch_one(services.db.pool())
+                .await
+                .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert_eq!(status, "processing");
         runtime.shutdown().await.unwrap();
     }
 
@@ -6597,8 +6697,13 @@ async fn finish_inner(
     };
     let mut audio_cataloged = false;
     if let Some(validated_path) = validated_audio.clone() {
-        match super::upload::catalog_session_audio_file(runtime, validated_path, session.clone())
-            .await
+        match super::upload::catalog_session_audio_file(
+            runtime,
+            validated_path,
+            session.clone(),
+            !snapshot.transcribed,
+        )
+        .await
         {
             Ok(()) => audio_cataloged = true,
             Err(catalog_error) => tracing::warn!(
@@ -6676,6 +6781,14 @@ async fn finish_inner(
         return Err(failure(error));
     }
     release_chunks(shared, true).await?;
+    #[cfg(test)]
+    if shared
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .exit_after_release
+    {
+        return Err(ServiceError::Closed);
+    }
     let unresolved = inherited_chunks_remain(&snapshot.repair, &snapshot.transcript).await?;
     let inherited: Vec<Arc<str>> = snapshot
         .repair
@@ -6736,9 +6849,10 @@ async fn finish_inner(
     // current retained archive or settled a pending retained attempt that owned it — never merely
     // because an older (for example, discarded) archive on disk was preserved.
     // Audio recorded without transcription stays `processing`, so retention keeps it until then.
-    if !snapshot.transcribed {
-        super::upload::mark_session_audio_untranscribed(runtime, session.clone()).await?;
-    } else if (validated_audio.is_some() || settles_retained_inherited) && !unresolved {
+    if snapshot.transcribed
+        && (validated_audio.is_some() || settles_retained_inherited)
+        && !unresolved
+    {
         super::upload::mark_session_audio_transcription_complete(runtime, session.clone()).await?;
     }
     let transcript = snapshot.transcript.clone();
