@@ -7151,6 +7151,55 @@ fn playback_centers_both_recording_channels_without_clipping() {
 }
 
 #[tokio::test]
+async fn local_models_resolve_without_a_desktop_keyring() {
+    let fixture = Fixture::new().await;
+    let mut services = fixture.providers("http://127.0.0.1:9");
+    services.secret = Arc::new(|_, _| {
+        Box::pin(async {
+            Err(super::model::failure(
+                "Linux Secret Service is unavailable. Start your desktop keyring service, then try again.",
+            ))
+        })
+    });
+
+    for (provider, base_url) in [
+        ("ollama", "http://127.0.0.1:11434/v1"),
+        ("lmstudio", "http://127.0.0.1:1234/v1"),
+    ] {
+        fixture
+            .setting("current_llm_provider", json!(provider))
+            .await;
+        fixture.setting("current_llm_model", json!("qwen3")).await;
+        let prefs = super::config::preferences(&fixture.runtime).await.unwrap();
+        let connection = services
+            .connection(&prefs, super::config::ProviderKind::Llm, false)
+            .await
+            .unwrap();
+        assert_eq!(connection.base_url, base_url);
+        assert_eq!(connection.api_key, "");
+    }
+
+    fixture
+        .setting(
+            "ai_provider:llm:ollama",
+            json!({"base_url": "https://ollama.example.com/v1"}),
+        )
+        .await;
+    for provider in ["ollama", "openai"] {
+        fixture
+            .setting("current_llm_provider", json!(provider))
+            .await;
+        let prefs = super::config::preferences(&fixture.runtime).await.unwrap();
+        let error = services
+            .connection(&prefs, super::config::ProviderKind::Llm, false)
+            .await
+            .err()
+            .unwrap();
+        assert!(error.to_string().contains("Secret Service is unavailable"));
+    }
+}
+
+#[tokio::test]
 async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
     let fixture = Fixture::new().await;
     let server = provider_fixture().await;
