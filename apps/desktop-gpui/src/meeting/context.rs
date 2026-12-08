@@ -73,19 +73,19 @@ pub async fn load_summary(
 
 /// [`load_summary`] for Generate on a summary an earlier run left unwritten: unless `target`
 /// still holds the empty body a generation creates, returns `Ok(None)` without mutating it, so
-/// anything saved since, even a cleared summary, stands.
+/// anything saved since, even a cleared summary, stands. The summary keeps its own template, so
+/// the checked revision is the generation base, with no metadata update or reread in between.
 pub async fn load_unwritten_summary(
     runtime: &RuntimeHandle,
     session: SessionId,
     target: DocumentId,
-    template: Option<Option<String>>,
 ) -> Result<Option<(DocumentSnapshot, SummaryContext)>> {
     prepare_summary(
         runtime,
         session,
         SummaryRequest::Prepare {
             target: Some(target),
-            template,
+            template: None,
             if_empty: false,
             if_unwritten: true,
         },
@@ -382,7 +382,12 @@ async fn snapshot(
                 template,
                 if_empty,
                 if_unwritten,
-            } => (target, Some(template), if_empty, if_unwritten),
+            } => (
+                target,
+                (!if_unwritten).then_some(template),
+                if_empty,
+                if_unwritten,
+            ),
         };
         let chosen = match &target {
             Some(id) => Some(docs.iter().find(|document| document["id"] == json!(id) && is_summary(document)).ok_or(ServiceError::Conflict)?),
@@ -491,14 +496,6 @@ async fn snapshot(
             }
             (None, false) => None,
         };
-        // The template update above rereads the summary; a sync since the check changes it.
-        if if_unwritten
-            && summary.as_ref().is_some_and(|summary| {
-                !crate::workspace::summary_unwritten(&summary.body_format, &summary.body)
-            })
-        {
-            return Ok(None);
-        }
         let participants = services.executor.execute("SELECT COALESCE(NULLIF(h.name, ''), p.display_name) AS name, h.job_title FROM session_participants p LEFT JOIN humans h ON h.id = p.human_id AND h.deleted_at IS NULL WHERE p.session_id = ? AND p.source <> 'excluded' AND p.deleted_at IS NULL ORDER BY p.id LIMIT 500".into(), vec![json!(session)]).await.map_err(failure)?
             .into_iter().map(|row| Participant { name: row["name"].as_str().unwrap_or_default().into(), job_title: row["job_title"].as_str().map(str::to_owned) }).collect();
         let chat = services.executor.execute(super::schedule::records::CHAT_SQL.into(), vec![json!(session)]).await.map_err(failure)?;

@@ -1180,7 +1180,7 @@ impl SummaryJobs {
             }
             let loaded = match target {
                 Some(target) if if_unwritten => {
-                    context::load_unwritten_summary(&runtime, id.clone(), target, template).await?
+                    context::load_unwritten_summary(&runtime, id.clone(), target).await?
                 }
                 target => {
                     context::load_summary(&runtime, id.clone(), target, template, if_empty).await?
@@ -2921,6 +2921,53 @@ mod tests {
         assert_eq!(after_regen["template_id"].as_str(), Some("tpl-1"));
         assert!(
             after_regen["body"]
+                .as_str()
+                .is_some_and(|body| body.contains("Replacement summary"))
+        );
+
+        // Generate on an unwritten summary fills it with its own template, keeping its metadata.
+        sql(
+            "UPDATE session_documents SET kind = 'summary', template_id = '', title = 'Summary', body = ? WHERE id = 'd'",
+            vec![json!(empty_body)],
+        );
+        cx.update(|cx| {
+            jobs.update(cx, |jobs, cx| {
+                assert!(
+                    jobs.generate(
+                        runtime.clone(),
+                        session.clone(),
+                        Some(DocumentId("d".into())),
+                        None,
+                        SummaryTrigger::ManualIfUnwritten,
+                        cx,
+                    )
+                    .is_started()
+                );
+            });
+        });
+        wait_until(cx, |cx| {
+            cx.read(|cx| {
+                if let Some(failed) = jobs.read(cx).failed(&session) {
+                    panic!(
+                        "generate into unwritten failed unexpectedly: {}",
+                        failed.error
+                    );
+                }
+                !jobs.read(cx).has_job(&session)
+            })
+        });
+        assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
+        let after_unwritten = sql(
+            "SELECT kind, template_id, body FROM session_documents WHERE id = 'd'",
+            vec![],
+        )
+        .into_iter()
+        .next()
+        .unwrap();
+        assert_eq!(after_unwritten["kind"].as_str(), Some("summary"));
+        assert_eq!(after_unwritten["template_id"].as_str(), Some(""));
+        assert!(
+            after_unwritten["body"]
                 .as_str()
                 .is_some_and(|body| body.contains("Replacement summary"))
         );
