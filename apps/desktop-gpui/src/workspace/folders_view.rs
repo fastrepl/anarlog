@@ -274,16 +274,20 @@ impl FoldersView {
         // Retargeting keeps typed context, which would otherwise save under the old path. Only
         // the routed folder's own editor moves: another folder's is still open while a new
         // route's path is read.
-        if let Some(editor) = self
+        let Some(editor) = self
             .editor
             .as_mut()
             .filter(|editor| editor.id.as_ref() == Some(id) && editor.path != path)
-        {
-            editor.path = path.clone();
-            editor.name.update(cx, |input, cx| {
-                input.set_text(folders::display_name(&path).into(), cx)
-            });
-        }
+        else {
+            return;
+        };
+        editor.path = path.clone();
+        editor.name.update(cx, |input, cx| {
+            input.set_text(folders::display_name(&path).into(), cx)
+        });
+        // Reads still in flight for the old path are dropped when they arrive.
+        self.load_instructions(path.clone(), cx);
+        self.refresh_materials(path, cx);
     }
 
     fn leave_route(&mut self, cx: &mut Context<Self>) {
@@ -380,16 +384,17 @@ impl FoldersView {
             materials: Vec::new(),
             _subscriptions: subscriptions,
         };
+        self.load_instructions(path.clone(), cx);
+        self.refresh_materials(path, cx);
+        editor
+    }
+
+    fn load_instructions(&mut self, path: Arc<str>, cx: &mut Context<Self>) {
         let reply = folders::instructions(&self.runtime, path.clone());
-        let for_instructions = path.clone();
         self.run(
             reply,
             move |this, text, cx| {
-                if let Some(editor) = this
-                    .editor
-                    .as_mut()
-                    .filter(|editor| editor.path == for_instructions)
-                {
+                if let Some(editor) = this.editor.as_mut().filter(|editor| editor.path == path) {
                     // Text typed before the first read arrives is kept; it saves on blur.
                     let typed = editor.instructions.read(cx).buffer.text.as_str();
                     if typed.is_empty() && editor.saved_instructions.is_empty() {
@@ -404,8 +409,6 @@ impl FoldersView {
             },
             cx,
         );
-        self.refresh_materials(path, cx);
-        editor
     }
 
     fn refresh_materials(&mut self, path: Arc<str>, cx: &mut Context<Self>) {
@@ -1529,6 +1532,110 @@ mod tests {
         )
         .unwrap();
         assert_eq!(saved.as_ref(), "Unsaved context");
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// Retargeting the routed folder's editor after a rename elsewhere dropped its first reads,
+    /// still in flight for the old path, so it showed no context or materials until the next sync.
+    #[gpui::test]
+    fn a_rename_during_the_first_read_still_shows_the_folders_context_and_materials(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        block_on(
+            folders::create(&runtime, "Clients".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let stored = Update::Instructions("Stored context".into());
+        block_on(
+            folders::update(&runtime, "Clients".into(), stored)
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        block_on(
+            runtime
+                .submit(|services| async move {
+                    services
+                        .executor
+                        .execute(
+                            "INSERT INTO folder_attachments (id, folder_path, filename)
+                             VALUES ('brief', 'Clients', 'Brief.pdf')"
+                                .into(),
+                            vec![],
+                        )
+                        .await
+                        .map_err(super::super::mutations::failure)
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let library = || {
+            let rows = block_on(
+                runtime
+                    .read(CancellationToken::new(), |services| async move {
+                        services
+                            .executor
+                            .execute(folders::LIBRARY_SQL.into(), vec![])
+                            .await
+                            .map_err(super::super::mutations::failure)
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap();
+            folders::decode_library(&rows)
+        };
+        let view = cx.new(|cx| FoldersView::new(runtime.clone(), cx));
+        view.update(cx, |view, cx| {
+            view.apply_library(library(), cx);
+            let id = view.library.ids["Clients"].clone();
+            view.set_route(Some(id), cx);
+            view.select("Clients".into(), cx);
+        });
+        // The rename arrives before the editor's first reads are delivered.
+        block_on(
+            folders::rename(&runtime, "Clients".into(), "Customers".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        view.update(cx, |view, cx| view.apply_library(library(), cx));
+        settle(cx, &runtime, &view, |view| {
+            view.editor.as_ref().is_some_and(|editor| {
+                !editor.saved_instructions.is_empty() && !editor.materials.is_empty()
+            })
+        });
+        let shown = view.read_with(cx, |view, cx| {
+            view.editor.as_ref().map(|editor| {
+                (
+                    editor.path.to_string(),
+                    editor.instructions.read(cx).buffer.text.to_string(),
+                    editor
+                        .materials
+                        .iter()
+                        .map(|material| material.name.to_string())
+                        .collect::<Vec<_>>(),
+                )
+            })
+        });
+        assert_eq!(
+            shown,
+            Some((
+                "Customers".into(),
+                "Stored context".into(),
+                vec!["Brief.pdf".into()]
+            ))
+        );
         block_on(runtime.shutdown()).unwrap();
     }
 
