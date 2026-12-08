@@ -50,6 +50,8 @@ pub struct AppLock {
     hidden: bool,
     /// The library failed to open, so nothing was read that the gate could hide.
     library_failed: bool,
+    /// Turned on here and not yet read back, so an older read cannot turn it off.
+    turning_on: bool,
 }
 
 impl Global for AppLock {}
@@ -347,10 +349,11 @@ pub fn unlock_app(cx: &mut App) -> Task<bool> {
 }
 
 /// Turning the lock on applies at once instead of when the settings watch reads the write
-/// back, so a failed read cannot leave the app open.
+/// back, so a failed or older read cannot leave the app open.
 pub fn turn_on(cx: &mut App) {
     lock_app(cx);
     set_enabled(Some(true), cx);
+    update(cx, |lock| lock.turning_on = true);
 }
 
 pub fn lock_app(cx: &mut App) {
@@ -581,7 +584,10 @@ pub(crate) fn resume_deferred_recovery(session: SessionId, cx: &mut App) {
 /// nothing can be read from a closed library either.
 fn set_enabled(enabled: Option<bool>, cx: &mut App) {
     let has_pending = update(cx, |lock| {
-        lock.enabled = enabled.or(lock.enabled);
+        if !(lock.turning_on && enabled == Some(false)) {
+            lock.enabled = enabled.or(lock.enabled);
+        }
+        lock.turning_on &= enabled != Some(true);
         !lock.pending_recoveries.is_empty()
     });
     prompt_if_due(cx);
