@@ -3595,16 +3595,12 @@ mod callback_tests {
         runtime.shutdown().await.unwrap();
     }
 
-    #[tokio::test]
-    #[allow(clippy::await_holding_lock)]
-    async fn a_failed_finalizing_repair_sends_one_report_tagged_with_its_kind() {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    type SentryReports = Arc<std::sync::Mutex<Vec<::sentry::protocol::Event<'static>>>>;
 
-        let _lock = CAPTURE_TEST_LOCK.lock().await;
-        let _consent = crate::telemetry::consent_test_guard();
-        let reports = Arc::new(std::sync::Mutex::new(Vec::new()));
+    fn capture_sentry_reports() -> (SentryReports, ::sentry::ClientInitGuard) {
+        let reports = SentryReports::default();
         let sink = reports.clone();
-        let _sentry = ::sentry::init((
+        let guard = ::sentry::init((
             "https://public@example.ingest.sentry.io/123456",
             ::sentry::ClientOptions {
                 before_send: Some(Arc::new(move |event| {
@@ -3614,16 +3610,16 @@ mod callback_tests {
                 ..Default::default()
             },
         ));
-        let dir = tempfile::tempdir().unwrap();
-        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
-            database: dir.path().join("finalizing-failure.sqlite"),
-        })
-        .unwrap();
-        ready.receive().await.unwrap();
+        (reports, guard)
+    }
+
+    /// A batch provider that answers every request with 503 once it has read the body.
+    async fn serve_unavailable_provider() -> (String, tokio::task::JoinHandle<()>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let server_url = format!("http://{}", listener.local_addr().unwrap());
-        let server_task = tokio::spawn(async move {
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let task = tokio::spawn(async move {
             while let Ok((mut stream, _)) = listener.accept().await {
                 let mut request = Vec::new();
                 let mut buffer = [0; 4096];
@@ -3648,6 +3644,61 @@ mod callback_tests {
                     .unwrap();
             }
         });
+        (url, task)
+    }
+
+    fn deepgram_resolver(base_url: String) -> RecoveryResolver {
+        Arc::new(move |session, path| {
+            let base_url = base_url.clone();
+            Box::pin(async move {
+                Ok(anlg_listener2_core::BatchParams {
+                    session_id: session.0.to_string(),
+                    provider: anlg_listener2_core::BatchProvider::Deepgram,
+                    file_path: path.to_string_lossy().into_owned(),
+                    model: Some("nova-3".into()),
+                    base_url,
+                    api_key: "fixture-key".into(),
+                    languages: Vec::new(),
+                    keywords: Vec::new(),
+                    num_speakers: None,
+                    min_speakers: None,
+                    max_speakers: None,
+                    known_speakers: Vec::new(),
+                })
+            })
+        })
+    }
+
+    fn write_silent_chunk(path: PathBuf) {
+        let mut writer = hound::WavWriter::create(
+            path,
+            hound::WavSpec {
+                channels: 1,
+                sample_rate: 16_000,
+                bits_per_sample: 16,
+                sample_format: hound::SampleFormat::Int,
+            },
+        )
+        .unwrap();
+        for _ in 0..3_200 {
+            writer.write_sample(0_i16).unwrap();
+        }
+        writer.finalize().unwrap();
+    }
+
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn a_failed_finalizing_repair_sends_one_report_tagged_with_its_kind() {
+        let _lock = CAPTURE_TEST_LOCK.lock().await;
+        let _consent = crate::telemetry::consent_test_guard();
+        let (reports, _sentry) = capture_sentry_reports();
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: dir.path().join("finalizing-failure.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let (server_url, server_task) = serve_unavailable_provider().await;
 
         let storage: Arc<dyn StorageRuntime> = Arc::new(DirStorage(dir.path().to_path_buf()));
         let (_meeting_runtime, meeting_router) = test_meeting();
@@ -3666,45 +3717,13 @@ mod callback_tests {
             0,
         )
         .await;
-        let resolver: RecoveryResolver = Arc::new(move |session, path| {
-            let base_url = server_url.clone();
-            Box::pin(async move {
-                Ok(anlg_listener2_core::BatchParams {
-                    session_id: session.0.to_string(),
-                    provider: anlg_listener2_core::BatchProvider::Deepgram,
-                    file_path: path.to_string_lossy().into_owned(),
-                    model: Some("nova-3".into()),
-                    base_url,
-                    api_key: "fixture-key".into(),
-                    languages: Vec::new(),
-                    keywords: Vec::new(),
-                    num_speakers: None,
-                    min_speakers: None,
-                    max_speakers: None,
-                    known_speakers: Vec::new(),
-                })
-            })
-        });
         let started = {
             let mut guard = state.lock().unwrap();
             let active = guard.lifecycle.active_mut().unwrap();
-            active.repair.resolver = Some(resolver);
+            active.repair.resolver = Some(deepgram_resolver(server_url));
             active.repair.started
         };
-        let mut writer = hound::WavWriter::create(
-            chunks.join(format!("{started}-0-1000-0.mp3")),
-            hound::WavSpec {
-                channels: 1,
-                sample_rate: 16_000,
-                bits_per_sample: 16,
-                sample_format: hound::SampleFormat::Int,
-            },
-        )
-        .unwrap();
-        for _ in 0..3_200 {
-            writer.write_sample(0_i16).unwrap();
-        }
-        writer.finalize().unwrap();
+        write_silent_chunk(chunks.join(format!("{started}-0-1000-0.mp3")));
 
         crate::telemetry::set_crash_reporting_enabled(true);
         for event in [
@@ -3750,6 +3769,84 @@ mod callback_tests {
         let reports = std::mem::take(&mut *reports.lock().unwrap());
         assert_eq!(reports.len(), 1);
         assert_eq!(reports[0].message.as_deref(), Some("transcription"));
+        assert_eq!(
+            reports[0].tags.get("error.code").map(String::as_str),
+            Some("provider_unavailable")
+        );
+    }
+
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn a_failed_inherited_repair_sends_one_report_tagged_with_its_kind() {
+        let _lock = CAPTURE_TEST_LOCK.lock().await;
+        let _consent = crate::telemetry::consent_test_guard();
+        let (reports, _sentry) = capture_sentry_reports();
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: dir.path().join("inherited-failure.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let (server_url, server_task) = serve_unavailable_provider().await;
+
+        let storage: Arc<dyn StorageRuntime> = Arc::new(DirStorage(dir.path().to_path_buf()));
+        let activities = Activities::default();
+        let session = SessionId(format!("s-inh-fail-{}", uuid::Uuid::new_v4()).into());
+        let session_dir = session_directory(&storage.vault_base().unwrap(), &session).unwrap();
+        let chunks = session_dir.join("audio-recovery");
+        std::fs::create_dir_all(&chunks).unwrap();
+        let state = prepare_listening_state(
+            &runtime,
+            &session,
+            session_dir,
+            "cap-inh-fail",
+            &activities,
+            false,
+            0,
+        )
+        .await;
+        let target = |transcript: Arc<str>, started: u64| CaptureTarget {
+            transcript,
+            started: started as i64,
+            provider: "deepgram".into(),
+            model: "nova-3".into(),
+            memo: String::new(),
+            created_at: None,
+            owner_user_id: String::new(),
+            retained: false,
+            exact_chunk_stamp: true,
+            allow_legacy_pre_start: false,
+        };
+        let (repair, primary, earlier) = {
+            let mut guard = state.lock().unwrap();
+            let active = guard.lifecycle.active_mut().unwrap();
+            let earlier = active.repair.started - 60_000;
+            active.repair.resolver = Some(deepgram_resolver(server_url));
+            active.repair.earliest = earlier;
+            active.repair.inherited = vec![target(
+                format!("t-inherited-{}", uuid::Uuid::new_v4()).into(),
+                earlier,
+            )];
+            let primary = target(active.transcript.clone(), active.repair.started);
+            (active.repair.clone(), primary, earlier)
+        };
+        write_silent_chunk(chunks.join(format!("{earlier}-0-1000-0.mp3")));
+
+        crate::telemetry::set_crash_reporting_enabled(true);
+        repair_inherited_once(&runtime, &session, &repair, &primary).await;
+        crate::telemetry::set_crash_reporting_enabled(false);
+        server_task.abort();
+        runtime.shutdown().await.unwrap();
+
+        let reports = std::mem::take(&mut *reports.lock().unwrap());
+        assert_eq!(reports.len(), 1);
+        assert_eq!(
+            reports[0]
+                .tags
+                .get("anarlog.error.stage")
+                .map(String::as_str),
+            Some("inherited_repair")
+        );
         assert_eq!(
             reports[0].tags.get("error.code").map(String::as_str),
             Some("provider_unavailable")
@@ -6686,7 +6783,14 @@ async fn repair_inherited_once(
                     error: ServiceError::Cancelled,
                     ..
                 }) => return,
-                Err(_) => {
+                Err(TranscriptionError { error, kind }) => {
+                    crate::telemetry::capture_operational_error_with_code(
+                        "transcription",
+                        Some("inherited_repair"),
+                        &error.to_string(),
+                        Some(&target.provider),
+                        kind.map(BatchFailureKind::as_str),
+                    );
                     failed_targets.insert(target.transcript.clone());
                 }
             }
