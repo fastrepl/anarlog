@@ -204,13 +204,32 @@ fn safe_identifier(value: &str) -> Option<&str> {
     .then_some(value)
 }
 
+/// Keeps demangled Rust names such as `<T as Trait>::poll` and `run::{{closure}}`, which carry no
+/// runtime data, but nothing that could hold a path.
 fn safe_frame_symbol(value: String) -> Option<String> {
     (!value.is_empty()
-        && value.len() <= 160
+        && value.len() <= 512
         && value
             .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"_:.$<>-[]".contains(&byte)))
+            .all(|byte| byte.is_ascii_alphanumeric() || b"_:.$<>-[]{}(),&*'#! ".contains(&byte)))
     .then_some(value)
+}
+
+/// A frame's source file from the crate directory down, such as
+/// `tokio-1.47.1/src/runtime/park.rs`, else its file name: never a directory above the crate.
+fn source_file(path: &str, home_dir: Option<&str>) -> Option<String> {
+    let path = home_dir
+        .and_then(|home| path.strip_prefix(home))
+        .unwrap_or(path);
+    let parts = path
+        .split(['/', '\\'])
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>();
+    let relative = match parts.iter().rposition(|part| *part == "src") {
+        Some(src) => parts[src.saturating_sub(1)..].join("/"),
+        None => parts.last()?.to_string(),
+    };
+    safe_identifier(&relative).map(str::to_owned)
 }
 
 fn safe_tag_value(value: &Value) -> Option<String> {
@@ -256,11 +275,15 @@ fn redact_sensitive_text(value: &str, home_dir: Option<&str>) -> String {
         .into_owned()
 }
 
-fn sanitize_stacktrace(stacktrace: &mut Stacktrace) {
+fn sanitize_stacktrace(stacktrace: &mut Stacktrace, home_dir: Option<&str>) {
     for frame in &mut stacktrace.frames {
         frame.function = frame.function.take().and_then(safe_frame_symbol);
-        frame.filename = Some("source".to_string());
-        frame.abs_path = None;
+        frame.filename = frame
+            .abs_path
+            .take()
+            .or(frame.filename.take())
+            .and_then(|path| source_file(&path, home_dir))
+            .or_else(|| Some("source".to_string()));
         frame.module = None;
         frame.package = None;
         frame.symbol = None;
@@ -372,21 +395,21 @@ fn sanitize_sentry_event_with_home(
             mechanism.data.clear();
         }
         if let Some(stacktrace) = &mut exception.stacktrace {
-            sanitize_stacktrace(stacktrace);
+            sanitize_stacktrace(stacktrace, home_dir);
         }
         if let Some(stacktrace) = &mut exception.raw_stacktrace {
-            sanitize_stacktrace(stacktrace);
+            sanitize_stacktrace(stacktrace, home_dir);
         }
     }
     if let Some(stacktrace) = &mut event.stacktrace {
-        sanitize_stacktrace(stacktrace);
+        sanitize_stacktrace(stacktrace, home_dir);
     }
     for thread in &mut event.threads {
         if let Some(stacktrace) = &mut thread.stacktrace {
-            sanitize_stacktrace(stacktrace);
+            sanitize_stacktrace(stacktrace, home_dir);
         }
         if let Some(stacktrace) = &mut thread.raw_stacktrace {
-            sanitize_stacktrace(stacktrace);
+            sanitize_stacktrace(stacktrace, home_dir);
         }
     }
     if let Some(template) = &mut event.template {
@@ -750,6 +773,69 @@ mod tests {
             }
             other => panic!("unexpected image variant: {other:?}"),
         }
+    }
+
+    #[test]
+    fn stack_frames_keep_function_names_and_only_crate_relative_source_files() {
+        let frame = |function: &str, abs_path: &str| Frame {
+            function: Some(function.into()),
+            filename: abs_path.rsplit(['/', '\\']).next().map(str::to_owned),
+            abs_path: Some(abs_path.into()),
+            ..Default::default()
+        };
+        let event = Event {
+            exception: vec![Exception {
+                ty: "panic".into(),
+                stacktrace: Some(Stacktrace {
+                    frames: vec![
+                        frame(
+                            "desktop_gpui::meeting::capture::run::{{closure}}",
+                            "/Users/runner/work/anarlog/anarlog/apps/desktop-gpui/src/meeting/capture.rs",
+                        ),
+                        frame(
+                            "<tokio::runtime::task::Task<T> as core::future::future::Future>::poll",
+                            "/Users/alice/.cargo/registry/src/index.crates.io-6f17d22bba15001f/tokio-1.47.1/src/runtime/task/mod.rs",
+                        ),
+                        frame("main", "/Users/alice/src/main.rs"),
+                        frame(
+                            "{closure@/Users/alice/notes.rs:1:1}",
+                            "C:\\Users\\alice\\build\\bindings.rs",
+                        ),
+                    ],
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }]
+            .into(),
+            ..Default::default()
+        };
+
+        let sanitized = sanitize_sentry_event_with_home(event, Some("/Users/alice"));
+        let frames = &sanitized.exception[0].stacktrace.as_ref().unwrap().frames;
+        assert_eq!(
+            frames
+                .iter()
+                .map(|frame| (
+                    frame.function.as_deref(),
+                    frame.filename.as_deref(),
+                    frame.abs_path.as_deref()
+                ))
+                .collect::<Vec<_>>(),
+            [
+                (
+                    Some("desktop_gpui::meeting::capture::run::{{closure}}"),
+                    Some("desktop-gpui/src/meeting/capture.rs"),
+                    None
+                ),
+                (
+                    Some("<tokio::runtime::task::Task<T> as core::future::future::Future>::poll"),
+                    Some("tokio-1.47.1/src/runtime/task/mod.rs"),
+                    None
+                ),
+                (Some("main"), Some("src/main.rs"), None),
+                (None, Some("bindings.rs"), None),
+            ]
+        );
     }
 
     #[test]
