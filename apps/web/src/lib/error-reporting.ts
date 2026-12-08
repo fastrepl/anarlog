@@ -88,11 +88,13 @@ type ErrorStacktrace = NonNullable<ErrorException["stacktrace"]>;
 // A built bundle served from this page's own origin holds no page or user data, and Sentry needs
 // its URL to match the frame to the source map uploaded under the bundle's debug ID.
 function isBundleAsset(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    BUNDLE_ASSET_RE.test(value) &&
-    new URL(value).origin === globalThis.location?.origin
-  );
+  if (typeof value !== "string" || !BUNDLE_ASSET_RE.test(value)) return false;
+  // A throw here makes Sentry send its own report without beforeSend.
+  try {
+    return new URL(value).origin === globalThis.location?.origin;
+  } catch {
+    return false;
+  }
 }
 
 function sanitizeStacktrace(stacktrace: ErrorStacktrace) {

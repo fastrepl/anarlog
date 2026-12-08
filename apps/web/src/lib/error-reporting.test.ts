@@ -188,6 +188,37 @@ test("keeps bundle frames only from the page's own origin", (t) => {
   assert.deepEqual(event.debug_meta?.images, []);
 });
 
+test("a malformed bundle URL becomes source instead of throwing", (t) => {
+  setPageOrigin(t, "https://anarlog.so");
+  const malformed = "https://anarlog.so:99999/assets/app.js";
+  const event = sanitizeErrorEvent({
+    type: undefined,
+    exception: {
+      values: [
+        {
+          type: "Error",
+          stacktrace: { frames: [{ filename: malformed, lineno: 3 }] },
+        },
+      ],
+    },
+    debug_meta: {
+      images: [
+        {
+          type: "sourcemap",
+          code_file: malformed,
+          debug_id: "64a8ba5a-6799-5465-8c8b-6b4417379ca2",
+        },
+      ],
+    },
+  });
+
+  assert.equal(
+    event.exception?.values?.[0]?.stacktrace?.frames?.[0]?.filename,
+    "source",
+  );
+  assert.deepEqual(event.debug_meta?.images, []);
+});
+
 test("release-health sessions wait for analytics consent and withdrawal reloads the page", (t) => {
   let cookie = "";
   let reloads = 0;
