@@ -228,7 +228,11 @@ impl WorkspaceView {
         } else {
             new_note.text
         };
-        let control = if !expanded && self.current_route().note() {
+        let route = self.current_route();
+        // A custom sidebar can't be hidden, so its routes get no toggle.
+        let control = if route.custom_sidebar() {
+            None
+        } else if !expanded && route.note() {
             let home = crate::i18n::t_resolved("Home", cx);
             let icon = |path| {
                 svg()
@@ -237,27 +241,29 @@ impl WorkspaceView {
                     .text_color(colors.muted_foreground)
                     .group_hover("back-home", |style| style.text_color(colors.foreground))
             };
-            div()
-                .id("back-home")
-                .group("back-home")
-                .relative()
-                .h(px(28.))
-                .px_2()
-                .rounded(radius::FULL)
-                .border_1()
-                .border_color(colors.border)
-                .flex()
-                .items_center()
-                .gap(px(2.))
-                .cursor_pointer()
-                .hover(|style| style.bg(colors.accent))
-                .a11y_button(home.text)
-                .a11y_language(home.locale)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.navigate(Navigate::Open(Route::Home, false), cx)
-                }))
-                .child(icon("workspace/ArrowLeft01Icon.svg").size(px(14.)))
-                .child(icon("workspace/Home03Icon.svg").size(px(16.)))
+            Some(
+                div()
+                    .id("back-home")
+                    .group("back-home")
+                    .relative()
+                    .h(px(28.))
+                    .px_2()
+                    .rounded(radius::FULL)
+                    .border_1()
+                    .border_color(colors.border)
+                    .flex()
+                    .items_center()
+                    .gap(px(2.))
+                    .cursor_pointer()
+                    .hover(|style| style.bg(colors.accent))
+                    .a11y_button(home.text)
+                    .a11y_language(home.locale)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.navigate(Navigate::Open(Route::Home, false), cx)
+                    }))
+                    .child(icon("workspace/ArrowLeft01Icon.svg").size(px(14.)))
+                    .child(icon("workspace/Home03Icon.svg").size(px(16.))),
+            )
         } else {
             let (id, icon, label) = if expanded {
                 (
@@ -273,34 +279,38 @@ impl WorkspaceView {
                 )
             };
             let label = crate::i18n::t_resolved(label, cx);
-            chrome_button(id, icon, 16., false, colors)
-                .a11y_button(label.text)
-                .a11y_language(label.locale)
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)))
+            Some(
+                chrome_button(id, icon, 16., false, colors)
+                    .a11y_button(label.text)
+                    .a11y_language(label.locale)
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
+            )
         };
         let upcoming = !expanded && self.library.read(cx).has_upcoming_meeting();
         div()
             .flex()
             .items_center()
-            .child(control.when(upcoming, |control| {
-                control.child(
-                    div()
-                        .absolute()
-                        .top(px(2.))
-                        .right(px(2.))
-                        .size(px(10.))
-                        .rounded(radius::FULL)
-                        .bg(colors.background)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(
-                            div()
-                                .size(px(6.))
-                                .rounded(radius::FULL)
-                                .bg(gpui::rgb(0xfb2c36)),
-                        ),
-                )
+            .children(control.map(|control| {
+                control.when(upcoming, |control| {
+                    control.child(
+                        div()
+                            .absolute()
+                            .top(px(2.))
+                            .right(px(2.))
+                            .size(px(10.))
+                            .rounded(radius::FULL)
+                            .bg(colors.background)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                div()
+                                    .size(px(6.))
+                                    .rounded(radius::FULL)
+                                    .bg(gpui::rgb(0xfb2c36)),
+                            ),
+                    )
+                })
             }))
             .child(
                 chrome_button("open-picker", "Search01Icon.svg", 15., false, colors)

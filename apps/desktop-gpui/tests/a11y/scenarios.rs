@@ -233,6 +233,10 @@ fn a_failed_native_startup_shows_retry_on_settings_selected_in_the_navigation() 
         navigation.find(Role::Button, "Home").selected(),
         Some(false)
     );
+    // Settings keeps its sidebar, so the top row offers no toggle that would do nothing.
+    for toggle in ["Hide sidebar", "Show sidebar"] {
+        assert!(tree.try_find(Role::Button, toggle).is_none(), "{toggle}");
+    }
 }
 
 #[test]
