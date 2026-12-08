@@ -141,3 +141,80 @@ export function getInvoiceAnalyticsProperties(invoice: Stripe.Invoice) {
     stripe_invoice_id: invoice.id,
   };
 }
+
+const DECLINE_CODES_BY_CLASS = {
+  insufficient_funds: [
+    "insufficient_funds",
+    "card_velocity_exceeded",
+    "withdrawal_count_limit_exceeded",
+  ],
+  expired_card: ["expired_card"],
+  authentication_required: [
+    "authentication_required",
+    "authentication_not_handled",
+    "mobile_device_authentication_required",
+    "payment_intent_authentication_failure",
+  ],
+  incorrect_details: [
+    "incorrect_address",
+    "incorrect_cvc",
+    "incorrect_number",
+    "incorrect_pin",
+    "incorrect_zip",
+    "invalid_cvc",
+    "invalid_expiry_month",
+    "invalid_expiry_year",
+    "invalid_number",
+    "invalid_pin",
+  ],
+  fraud_suspected: [
+    "fraudulent",
+    "lost_card",
+    "merchant_blacklist",
+    "pickup_card",
+    "security_violation",
+    "stolen_card",
+  ],
+  processing_error: [
+    "approve_with_id",
+    "issuer_not_available",
+    "processing_error",
+    "reenter_transaction",
+    "try_again_later",
+  ],
+  generic_decline: [
+    "call_issuer",
+    "card_declined",
+    "card_not_supported",
+    "currency_not_supported",
+    "do_not_honor",
+    "generic_decline",
+    "not_permitted",
+    "restricted_card",
+    "transaction_not_allowed",
+  ],
+};
+
+const declineClassByCode = new Map(
+  Object.entries(DECLINE_CODES_BY_CLASS).flatMap(([declineClass, codes]) =>
+    codes.map((code) => [code, declineClass] as const),
+  ),
+);
+
+// Expects `payments.data.payment.payment_intent` expanded. Only the class
+// leaves this function: decline codes, messages and card details stay here.
+export function getDeclineClass(invoice: Stripe.Invoice) {
+  const paymentIntent = invoice.payments?.data
+    .map(({ payment }) => payment.payment_intent)
+    .find((intent) => typeof intent === "object");
+  const error = paymentIntent?.last_payment_error;
+  if (!error) {
+    return paymentIntent?.payment_method ? "other" : "no_payment_method";
+  }
+
+  return (
+    declineClassByCode.get(error.decline_code ?? "") ??
+    declineClassByCode.get(error.code ?? "") ??
+    (error.type === "card_error" ? "generic_decline" : "other")
+  );
+}

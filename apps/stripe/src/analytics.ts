@@ -1,13 +1,17 @@
 import { PostHog } from "posthog-node";
 import Stripe from "stripe";
 
-import { getBillingAnalyticsPayload } from "./analytics-payload";
+import {
+  getBillingAnalyticsPayload,
+  getDeclineClass,
+} from "./analytics-payload";
 import {
   getCustomerId,
   getStripeCustomer,
   getUserIdFromCustomer,
 } from "./billing-bridge";
 import { env } from "./env";
+import { captureOperationalError } from "./error-reporting";
 import { sendReferralOutcome } from "./referral-analytics";
 
 const posthog = env.POSTHOG_API_KEY
@@ -43,6 +47,16 @@ export async function captureBillingEvent(event: Stripe.Event) {
     return;
   }
 
+  const properties =
+    event.type === "invoice.payment_failed"
+      ? {
+          ...payload.properties,
+          decline_class: await getFailedInvoiceDeclineClass(
+            event.data.object.id,
+          ),
+        }
+      : payload.properties;
+
   posthog.capture({
     distinctId: userId,
     event: payload.event,
@@ -51,7 +65,7 @@ export async function captureBillingEvent(event: Stripe.Event) {
     },
     timestamp: new Date(event.created * 1000),
     properties: {
-      ...payload.properties,
+      ...properties,
       $insert_id: `stripe-event:${event.id}`,
       source: "stripe",
       surface: "stripe",
@@ -60,6 +74,22 @@ export async function captureBillingEvent(event: Stripe.Event) {
     },
   });
   await posthog.flush();
+}
+
+async function getFailedInvoiceDeclineClass(invoiceId: string) {
+  try {
+    const { stripe } = await import("./integration/stripe");
+    const invoice = await stripe.invoices.retrieve(invoiceId, {
+      expand: ["payments.data.payment.payment_intent"],
+    });
+    return getDeclineClass(invoice);
+  } catch (error) {
+    captureOperationalError(error, {
+      operation: "billing_analytics_decline_lookup",
+      level: "warning",
+    });
+    return "unknown";
+  }
 }
 
 export async function captureTrialEndingEmailSent({
