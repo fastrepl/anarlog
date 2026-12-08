@@ -386,7 +386,7 @@ fn matches_terms<'a>(
         return true;
     }
     let locale = crate::i18n::resolve_display_locale(locale);
-    let mut parts: Vec<&str> = Vec::new();
+    let mut parts: Vec<&str> = Vec::with_capacity(entries.size_hint().0 * 2);
     for &entry in entries {
         parts.push(entry);
         let translated = crate::i18n::t_static(locale, entry);
