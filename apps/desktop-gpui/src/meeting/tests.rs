@@ -252,6 +252,99 @@ async fn canonical_provider_settings_cloud_admission_and_local_paths() {
     fixture.close().await;
 }
 
+/// FAS-282: Record failed with a bare "Choose a provider" toast when no transcription was set
+/// up or Anarlog's was unusable (signed out, lapsed plan), even with an on-device engine ready.
+#[tokio::test]
+async fn start_needing_transcription_setup_uses_a_ready_on_device_engine_or_names_the_fix() {
+    use super::config::{CloudAccess, OnDeviceStatus, SIGN_IN_FOR_AI, Setup};
+
+    let fixture = Fixture::new().await;
+    let mut services = fixture.providers("http://127.0.0.1:4321");
+    let setup = |result: desktop_runtime::Result<super::capture::CaptureConfig>| {
+        Setup::of(&result.err().expect("start should need setup"))
+    };
+    assert_eq!(
+        setup(services.capture(fixture.session.clone()).await),
+        Some(Setup::Provider)
+    );
+    services.local = Arc::new(|request| {
+        Box::pin(async move {
+            assert_eq!(request.model, "soniqo-parakeet-streaming");
+            Ok(anlg_transcribe_soniqo::LOCAL_BASE_URL.into())
+        })
+    });
+    services.on_device = Arc::new(|| {
+        Box::pin(async {
+            OnDeviceStatus {
+                installed_stt_models: ["soniqo-parakeet-streaming".to_owned()].into(),
+                ..Default::default()
+            }
+        })
+    });
+    let fallback = services.capture(fixture.session.clone()).await.unwrap();
+    assert_eq!(fallback.provider, "soniqo");
+    assert_eq!(
+        fallback.params.base_url,
+        anlg_transcribe_soniqo::LOCAL_BASE_URL
+    );
+
+    fixture
+        .setting("current_stt_provider", json!("anarlog"))
+        .await;
+    fixture.setting("current_stt_model", json!("cloud")).await;
+    services.cloud = Arc::new(|| {
+        Box::pin(async {
+            Ok(CloudAccess {
+                access_token: "fixture".into(),
+                user_id: "owner".into(),
+                is_paid: false,
+            })
+        })
+    });
+    assert_eq!(
+        services
+            .capture(fixture.session.clone())
+            .await
+            .unwrap()
+            .provider,
+        "soniqo"
+    );
+    services.cloud = Arc::new(|| Box::pin(async { Err(ServiceError::Failed("offline".into())) }));
+    assert!(
+        Setup::of(
+            &services
+                .capture(fixture.session.clone())
+                .await
+                .err()
+                .unwrap()
+        )
+        .is_none(),
+        "a transient error is not a setup step and keeps its cause"
+    );
+
+    services.on_device = Arc::new(|| Box::pin(async { Default::default() }));
+    services.cloud =
+        Arc::new(|| Box::pin(async { Err(ServiceError::Failed(SIGN_IN_FOR_AI.into())) }));
+    assert_eq!(
+        setup(services.capture(fixture.session.clone()).await),
+        Some(Setup::SignIn)
+    );
+    services.cloud = Arc::new(|| {
+        Box::pin(async {
+            Ok(CloudAccess {
+                access_token: "fixture".into(),
+                user_id: "owner".into(),
+                is_paid: false,
+            })
+        })
+    });
+    assert_eq!(
+        setup(services.capture(fixture.session.clone()).await),
+        Some(Setup::Plan)
+    );
+    fixture.close().await;
+}
+
 #[tokio::test]
 async fn canonical_context_http_stream_and_tool_approval_persist() {
     let fixture = Fixture::new().await;

@@ -7,17 +7,20 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use desktop_runtime::ServiceError;
 use gpui::{Context, SharedString, Window};
 use serde_json::{Value, json};
 
 use super::{ApplicationView, toasts};
 use crate::{
     contracts::ProductRoute,
+    meeting::config::Setup,
     platform::tray::UpdateMenu,
     product::settings::{self, Snapshot},
 };
 
 const DISMISSALS_KEY: &str = "gpui_toast_dismissals";
+const CAPTURE_SETUP_TOAST: &str = "capture-setup";
 const DAY_MS: i64 = 24 * 60 * 60 * 1_000;
 
 #[derive(Default)]
@@ -668,6 +671,28 @@ impl ApplicationView {
         toast.on_dismiss(move |_, cx| {
             let _ = view.update(cx, |this, cx| this.dismiss_notice(&notice, cx));
         })
+    }
+
+    /// A recording that can't start until a setting changes gets a toast that opens it.
+    pub(super) fn capture_failed(&mut self, error: &ServiceError, cx: &mut Context<Self>) {
+        let Some(setup) = Setup::of(error) else {
+            return self.status(&error.to_string(), cx);
+        };
+        let (label, act) = match setup {
+            Setup::SignIn => ("Sign in", Act::SignIn),
+            _ => ("Open Settings", Act::Transcription),
+        };
+        let message = crate::i18n::t_resolved(setup.message(), cx);
+        let view = cx.entity().downgrade();
+        toasts::show(
+            toasts::Toast::error(message.text)
+                .locale(message.locale)
+                .id(CAPTURE_SETUP_TOAST)
+                .localized_action(crate::i18n::t_resolved(label, cx), move |window, cx| {
+                    let _ = view.update(cx, |this, cx| this.notice_action(act, window, cx));
+                }),
+            cx,
+        );
     }
 
     fn notice_action(&mut self, act: Act, window: &mut Window, cx: &mut Context<Self>) {

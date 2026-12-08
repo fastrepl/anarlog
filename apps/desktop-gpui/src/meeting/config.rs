@@ -28,6 +28,59 @@ impl ProviderKind {
     }
 }
 
+/// The Anarlog account error a signed-out provider lookup returns.
+pub(crate) const SIGN_IN_FOR_AI: &str = "Sign in to use Anarlog AI";
+
+/// Transcription that can't start until the user changes a setting, unlike an error a retry
+/// may clear. The message is the start's error, so the app can recognize it and offer the fix.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Setup {
+    Provider,
+    SignIn,
+    Plan,
+    ApiKey,
+    Model,
+}
+
+impl Setup {
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::Provider => "Transcription isn't set up. Choose a provider in Settings.",
+            Self::SignIn => {
+                "Anarlog transcription needs you to sign in. Sign in, or choose another provider in Settings."
+            }
+            Self::Plan => {
+                "Anarlog transcription needs an active plan or trial. Choose on-device transcription or your own API key in Settings."
+            }
+            Self::ApiKey => "Your transcription provider needs an API key. Add it in Settings.",
+            Self::Model => {
+                "Your on-device transcription model isn't downloaded yet. Download it in Settings."
+            }
+        }
+    }
+
+    pub fn of(error: &ServiceError) -> Option<Self> {
+        let ServiceError::Failed(message) = error else {
+            return None;
+        };
+        [
+            Self::Provider,
+            Self::SignIn,
+            Self::Plan,
+            Self::ApiKey,
+            Self::Model,
+        ]
+        .into_iter()
+        .find(|setup| setup.message() == message.as_ref())
+    }
+}
+
+impl From<Setup> for ServiceError {
+    fn from(setup: Setup) -> Self {
+        failure(setup.message())
+    }
+}
+
 pub struct CloudAccess {
     pub access_token: String,
     pub user_id: String,
@@ -198,8 +251,24 @@ impl ProviderServices {
         let provider = preferences.text(&format!("current_{}_provider", kind.key()));
         let model = preferences.text(&format!("current_{}_model", kind.key()));
         if provider.is_empty() || model.is_empty() {
-            return Err(failure("Choose a provider and model in settings."));
+            return Err(match kind {
+                ProviderKind::Stt => Setup::Provider.into(),
+                ProviderKind::Llm => failure("Choose a provider and model in settings."),
+            });
         }
+        self.connect(preferences, kind, provider, model, batch)
+            .await
+    }
+
+    async fn connect(
+        &self,
+        preferences: &Preferences,
+        kind: ProviderKind,
+        provider: String,
+        model: String,
+        batch: bool,
+    ) -> Result<Connection> {
+        let stt = matches!(kind, ProviderKind::Stt);
         let config = preferences.provider(kind, &provider);
         let mut connection = Connection {
             provider,
@@ -209,9 +278,8 @@ impl ProviderServices {
             self_human_id: None,
             device_fingerprint: String::new(),
         };
-        let local = matches!(kind, ProviderKind::Stt)
-            && is_local(&connection.provider, &connection.model)
-            || matches!(kind, ProviderKind::Llm) && connection.provider == "local";
+        let local = stt && is_local(&connection.provider, &connection.model)
+            || !stt && connection.provider == "local";
         if local {
             let file = if connection.provider == "local_file" || connection.model == "local-file" {
                 let path = preferences.text("local_stt_model_path");
@@ -227,7 +295,15 @@ impl ProviderServices {
                 file,
                 batch,
             })
-            .await?;
+            .await
+            .map_err(|error| match &error {
+                ServiceError::Failed(message)
+                    if stt && message.as_ref() == crate::product::local::models::NOT_DOWNLOADED =>
+                {
+                    Setup::Model.into()
+                }
+                _ => error,
+            })?;
             if connection.base_url.is_empty() {
                 return Err(failure("The local model did not return a ready endpoint."));
             }
@@ -237,12 +313,25 @@ impl ProviderServices {
             return Ok(connection);
         }
         if connection.provider == "anarlog" || connection.provider == "hyprnote" {
-            let access = (self.cloud)().await?;
+            let access = (self.cloud)().await.map_err(|error| match &error {
+                ServiceError::Failed(message) if stt && message.as_ref() == SIGN_IN_FOR_AI => {
+                    Setup::SignIn.into()
+                }
+                _ => error,
+            })?;
             if access.access_token.is_empty() {
-                return Err(failure("Sign in to use Anarlog AI."));
+                return Err(if stt {
+                    Setup::SignIn.into()
+                } else {
+                    failure("Sign in to use Anarlog AI.")
+                });
             }
             if !access.is_paid {
-                return Err(failure("Anarlog AI requires an active paid plan or trial."));
+                return Err(if stt {
+                    Setup::Plan.into()
+                } else {
+                    failure("Anarlog AI requires an active paid plan or trial.")
+                });
             }
             // Hosted credentials only travel to the configured first-party API.
             connection.base_url = format!("{}/{}", self.api_url.trim_end_matches('/'), kind.key());
@@ -269,15 +358,18 @@ impl ProviderServices {
                 .trim()
                 .into();
             if connection.api_key.trim().is_empty()
-                && ((matches!(kind, ProviderKind::Stt)
-                    && !matches!(connection.provider.as_str(), "nvidia" | "custom"))
-                    || (matches!(kind, ProviderKind::Llm)
+                && ((stt && !matches!(connection.provider.as_str(), "nvidia" | "custom"))
+                    || (!stt
                         && !matches!(
                             connection.provider.as_str(),
                             "ollama" | "lmstudio" | "custom" | "apple_foundation"
                         )))
             {
-                return Err(failure("Save this provider's API key in secure settings."));
+                return Err(if stt {
+                    Setup::ApiKey.into()
+                } else {
+                    failure("Save this provider's API key in secure settings.")
+                });
             }
         }
         let url = reqwest::Url::parse(&connection.base_url)
@@ -297,9 +389,16 @@ impl ProviderServices {
 
     pub async fn capture(&self, session: SessionId) -> Result<CaptureConfig> {
         let preferences = preferences(&self.runtime).await?;
-        let connection = self
+        let connection = match self
             .connection(&preferences, ProviderKind::Stt, false)
-            .await?;
+            .await
+        {
+            Err(error) if Setup::of(&error).is_some() => self
+                .ready_on_device(&preferences, false)
+                .await
+                .ok_or(error)?,
+            connection => connection?,
+        };
         let (memo, participants, mut keywords) = self.session_hints(session.clone()).await?;
         let self_human_id = self
             .runtime
@@ -358,11 +457,40 @@ impl ProviderServices {
         })
     }
 
+    /// The first installed on-device engine, in the provider list's order, so a recording
+    /// whose chosen transcription needs setup still gets transcribed without leaving the device.
+    async fn ready_on_device(&self, preferences: &Preferences, batch: bool) -> Option<Connection> {
+        let installed = (self.on_device)().await.installed_stt_models;
+        for provider in crate::product::provider_catalog::STT {
+            for model in crate::product::provider_catalog::stt_models(provider.id) {
+                if is_local(provider.id, model)
+                    && installed.contains(*model)
+                    && let Ok(connection) = self
+                        .connect(
+                            preferences,
+                            ProviderKind::Stt,
+                            provider.id.into(),
+                            (*model).into(),
+                            batch,
+                        )
+                        .await
+                {
+                    return Some(connection);
+                }
+            }
+        }
+        None
+    }
+
     pub async fn batch(&self, session: SessionId, path: PathBuf) -> Result<BatchParams> {
         let preferences = preferences(&self.runtime).await?;
-        let connection = self
-            .connection(&preferences, ProviderKind::Stt, true)
-            .await?;
+        let connection = match self.connection(&preferences, ProviderKind::Stt, true).await {
+            Err(error) if Setup::of(&error).is_some() => self
+                .ready_on_device(&preferences, true)
+                .await
+                .ok_or(error)?,
+            connection => connection?,
+        };
         let (_, _, mut keywords) = self.session_hints(session.clone()).await?;
         keywords.extend(preferences.strings("personalization_dictionary_terms")?);
         normalize_keywords(&mut keywords);
