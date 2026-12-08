@@ -87,7 +87,7 @@ The active row also gets a yellow sweep behind its label. Only list providers th
 
 A `.panel` headed `managed_settings.json` / `MDM · SCHEMA 1`, with `.code-line`s (line number, source, lock cell). Type the JSON fast (90 chars/s) so it is complete before the voice says "lock"; then, key by key on the word, a `LOCKED` badge wipes in and a yellow sweep runs under the line. Close with the `.repo` bar (`github.com/fastrepl/anarlog` + `MIT`).
 
-Only use keys `crates/db-app/src/managed_settings.rs` accepts, with their allowed values: `cloud_sync_enabled: false`, `telemetry_consent: false`, `crash_reporting_consent: false`, `automatic_updates: false`, `intelligence_disabled: true`, `save_recordings`, `auto_start_scheduled_meetings`, `audio_retention: "forever"`, `current_stt_provider: "custom"` with `stt:custom`. The policy file never contains an API key.
+Only use keys `crates/db-app/src/managed_settings.rs` accepts, with their allowed values: `cloud_sync_enabled: false`, `telemetry_consent: false`, `crash_reporting_consent: false`, `automatic_updates: false`, `intelligence_disabled: true`, `save_recordings`, `auto_start_scheduled_meetings`, `audio_retention: "forever"`, `current_stt_provider: "custom"` with `ai_provider:stt:custom` (`{ "type": "stt", "base_url": "https://...", "api_key": "" }`). The policy file never contains an API key: `api_key` is always `""`.
 
 ## Polarity split-screen
 
