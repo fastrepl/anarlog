@@ -332,6 +332,10 @@ async fn forward(State(proxy): State<Arc<Proxy>>, mut request: Request, _next: N
         .await;
     let response = match response {
         Ok(response) => response,
+        Err(error) if request_body_failed(&error) => {
+            tracing::warn!(error = %error.without_url(), "service_proxy_request_body_failed");
+            return (StatusCode::BAD_REQUEST, "Request body interrupted").into_response();
+        }
         Err(error) => {
             tracing::error!(error = %error.without_url(), "service_proxy_failed");
             return (StatusCode::BAD_GATEWAY, "Upstream unavailable").into_response();
@@ -381,6 +385,13 @@ async fn forward(State(proxy): State<Arc<Proxy>>, mut request: Request, _next: N
         Body::from_stream(stream),
     )
         .into_response()
+}
+
+/// The client's request body broke off (it disconnected or sent a malformed body) before the
+/// upstream service answered.
+fn request_body_failed(error: &reqwest::Error) -> bool {
+    std::iter::successors(std::error::Error::source(error), |cause| cause.source())
+        .any(|cause| cause.is::<axum::Error>())
 }
 
 pub mod client_ip;

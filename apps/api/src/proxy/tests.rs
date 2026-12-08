@@ -5,6 +5,7 @@ use axum::{
 };
 use futures_util::SinkExt;
 use tokio_util::sync::CancellationToken;
+use tower::ServiceExt;
 
 async fn serve(router: Router, shutdown: CancellationToken) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -453,5 +454,41 @@ async fn event_stream_requests_hold_permits_and_are_replayed_during_drain() {
     tokio::time::timeout(Duration::from_secs(2), gate.wait_until_idle())
         .await
         .unwrap();
+    stop.cancel();
+}
+
+#[tokio::test]
+async fn an_interrupted_request_body_is_a_client_error() {
+    let stop = CancellationToken::new();
+    let upstream = serve(
+        Router::new().route(
+            "/upload",
+            any(|request: Request| async move {
+                axum::body::to_bytes(request.into_body(), usize::MAX)
+                    .await
+                    .map(|_| "stored")
+                    .map_err(|_| StatusCode::BAD_REQUEST)
+            }),
+        ),
+        stop.clone(),
+    )
+    .await;
+    let gateway = route(
+        Router::new().route("/{*path}", any(|| async { StatusCode::IM_A_TEAPOT })),
+        &Some(upstream),
+        &SessionGate::new(),
+        "test-signing-key",
+    );
+    let body = Body::from_stream(futures_util::stream::iter([
+        Ok(Bytes::from_static(b"partial")),
+        Err(std::io::Error::other("client disconnected")),
+    ]));
+
+    let response = gateway
+        .oneshot(Request::post("/upload").body(body).unwrap())
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     stop.cancel();
 }
