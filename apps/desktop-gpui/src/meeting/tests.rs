@@ -240,6 +240,18 @@ async fn canonical_provider_settings_cloud_admission_and_local_paths() {
         .setting("current_stt_model", json!("local-file"))
         .await;
     assert!(services.capture(fixture.session.clone()).await.is_err());
+    // A downloaded Whisper model needs no file of the person's own.
+    fixture
+        .setting("current_stt_model", json!("whisper-small"))
+        .await;
+    let downloaded = services.capture(fixture.session.clone()).await.unwrap();
+    assert!(matches!(
+        downloaded.params.effective_transcription_mode(),
+        anlg_listener_core::TranscriptionMode::Batch
+    ));
+    fixture
+        .setting("current_stt_model", json!("local-file"))
+        .await;
     fixture
         .setting("local_stt_model_path", json!("/fixture/model.bin"))
         .await;
