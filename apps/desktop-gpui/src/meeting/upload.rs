@@ -1216,7 +1216,17 @@ async fn apply_retention(
     let session_for_check = session.clone();
     let processed = runtime
         .submit(move |services| async move {
-            anlg_db_app::session_audio_is_processed(services.db.pool(), &session_for_check.0)
+            let pool = services.db.pool();
+            // Audio recorded without transcription is kept until it is transcribed.
+            let untranscribed: bool = sqlx::query_scalar(HAS_UNTRANSCRIBED_AUDIO)
+                .bind(session_for_check.0.as_ref())
+                .fetch_one(pool)
+                .await
+                .map_err(failure)?;
+            if untranscribed {
+                return Ok(false);
+            }
+            anlg_db_app::session_audio_is_processed(pool, &session_for_check.0)
                 .await
                 .map_err(failure)
         })?
@@ -2215,6 +2225,76 @@ mod tests {
         let rows = fixture.rows("SELECT a.deleted_at IS NOT NULL AS deleted, l.availability FROM session_attachments a JOIN attachment_local_state l ON l.attachment_id = a.id WHERE a.session_id = ?").await;
         assert_eq!(rows[0]["deleted"], 1);
         assert_eq!(rows[0]["availability"], "absent");
+    }
+
+    #[tokio::test]
+    async fn dont_save_audio_keeps_a_transcribed_archive_while_it_holds_untranscribed_audio() {
+        let fixture = Fixture::new().await;
+        let directory = fixture.audio_directory();
+        import_audio(
+            &fixture.runtime,
+            directory.clone(),
+            fixture.session.clone(),
+            fixture.wav(),
+            quiet(),
+        )
+        .await
+        .unwrap();
+        let words =
+            json!([{"id": "w1", "text": "hello", "start_ms": 0, "end_ms": 400, "channel": 0}])
+                .to_string();
+        let session_id = fixture.session.0.to_string();
+        fixture
+            .runtime
+            .submit(move |services| async move {
+                let pool = services.db.pool();
+                sqlx::query(
+                    "INSERT INTO app_settings (id, value_json) VALUES ('audio_retention', '\"none\"')",
+                )
+                .execute(pool)
+                .await
+                .map_err(failure)?;
+                sqlx::query(
+                    "INSERT INTO transcripts (id, session_id, started_at_ms, words_json)
+                     VALUES ('t1', ?, 0, ?)",
+                )
+                .bind(&session_id)
+                .bind(&words)
+                .execute(pool)
+                .await
+                .map_err(failure)?;
+                sqlx::query(
+                    "UPDATE session_attachments
+                     SET metadata_json = '{\"transcript_status\":\"complete\",\"untranscribed_audio\":true}'
+                     WHERE session_id = ? AND source_type = 'session_audio'",
+                )
+                .bind(&session_id)
+                .execute(pool)
+                .await
+                .map_err(failure)?;
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+
+        assert!(
+            !apply_retention(&fixture.runtime, directory.clone(), fixture.session.clone())
+                .await
+                .unwrap()
+        );
+        assert!(directory.join("audio.mp3").exists());
+
+        fixture
+            .rows("UPDATE session_attachments SET metadata_json = json_remove(metadata_json, '$.untranscribed_audio') WHERE session_id = ?")
+            .await;
+        assert!(
+            apply_retention(&fixture.runtime, directory.clone(), fixture.session.clone())
+                .await
+                .unwrap()
+        );
+        assert!(!directory.join("audio.mp3").exists());
     }
 
     #[tokio::test]
