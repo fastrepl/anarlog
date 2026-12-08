@@ -10,7 +10,8 @@ use owhisper_interface::batch::Response;
 
 use super::preview::PreviewConfig;
 use crate::meeting::config::{
-    Preferences, ProviderKind, ProviderServices, batch_provider, is_local, normalize_keywords,
+    Preferences, ProviderKind, ProviderServices, Setup, batch_provider, is_local,
+    normalize_keywords,
 };
 
 fn failed(message: impl Into<String>) -> ServiceError {
@@ -148,18 +149,27 @@ pub(crate) async fn target(services: &ProviderServices, request: &Request) -> Re
     };
     let unavailable_here = is_local(&provider, &model) && !LOCAL_AVAILABLE;
     let batch = batch_provider(&provider, &model).ok();
+    // Without a fallback, a choice that needs setup names its fix.
+    let mut setup = provider.is_empty().then_some(Setup::Provider);
     let target = match (&batch, unavailable_here) {
-        (Some(batch), false) => services
-            .connection(preferences, ProviderKind::Stt, true)
-            .await
-            .ok()
-            .map(|connection| Target {
-                provider: batch.clone(),
-                model: connection.model,
-                base_url: connection.base_url,
-                api_key: connection.api_key,
-                replaced: None,
-            }),
+        (Some(batch), false) => {
+            match services
+                .connection(preferences, ProviderKind::Stt, true)
+                .await
+            {
+                Ok(connection) => Some(Target {
+                    provider: batch.clone(),
+                    model: connection.model,
+                    base_url: connection.base_url,
+                    api_key: connection.api_key,
+                    replaced: None,
+                }),
+                Err(error) => {
+                    setup = setup.or(Setup::of(&error));
+                    None
+                }
+            }
+        }
         _ => None,
     };
     let supported = target.is_some()
@@ -199,6 +209,7 @@ pub(crate) async fn target(services: &ProviderServices, request: &Request) -> Re
         },
         fallback,
     )
+    .map_err(|error| setup.map_or(error, Into::into))
 }
 
 struct Batch(CancellationToken);

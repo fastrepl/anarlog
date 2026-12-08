@@ -42,6 +42,8 @@ pub struct CaptureConfig {
     pub retention: Retention,
     pub memo: String,
     pub recovery: Option<RecoveryResolver>,
+    /// Why transcription can't run yet: the meeting is recorded without one, to transcribe later.
+    pub setup: Option<super::config::Setup>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,6 +86,7 @@ pub struct CaptureUpdate {
     pub degraded: Option<DegradedError>,
     pub stalled: bool,
     pub provider: Arc<str>,
+    pub setup: Option<super::config::Setup>,
 }
 
 #[derive(Clone)]
@@ -336,6 +339,7 @@ struct ActiveCapture {
     requested_live: Option<bool>,
     live_active: Option<bool>,
     degraded: Option<DegradedError>,
+    setup: Option<super::config::Setup>,
 }
 
 impl ActiveCapture {
@@ -374,6 +378,7 @@ impl ActiveCapture {
             requested_live: None,
             live_active: None,
             degraded: None,
+            setup: None,
         }
     }
 
@@ -387,6 +392,10 @@ impl ActiveCapture {
     }
 
     fn record_incident(&mut self, kind: IncidentKind) {
+        // A recording made without transcription has no transcript to repair.
+        if self.setup.is_some() {
+            return;
+        }
         let elapsed = self.capture_start.elapsed().as_millis() as u64;
         self.repair_progress.record_incident(elapsed, kind);
         self.repair.recovery.incident();
@@ -405,7 +414,7 @@ impl ActiveCapture {
         self.requested_live = Some(requested_transcription_mode == TranscriptionMode::Live);
         self.live_active = Some(current_transcription_mode == TranscriptionMode::Live);
         self.degraded = error.clone();
-        self.batch = current_transcription_mode == TranscriptionMode::Batch;
+        self.batch = current_transcription_mode == TranscriptionMode::Batch && self.setup.is_none();
         if self.batch {
             self.repair_progress.mark_batch();
         }
@@ -418,6 +427,7 @@ impl ActiveCapture {
 
 struct FinishSnapshot {
     capture_id: String,
+    transcribed: bool,
     retirer: PersistenceRetirer,
     transcript: Arc<str>,
     retained: bool,
@@ -538,7 +548,8 @@ impl Lifecycle {
         let Self::Listening(active) = self else {
             return false;
         };
-        active.audible.elapsed() < Duration::from_secs(45)
+        active.setup.is_none()
+            && active.audible.elapsed() < Duration::from_secs(45)
             && (active.last_activity.elapsed() > Duration::from_secs(45)
                 || active.last_final.elapsed() > Duration::from_secs(90))
     }
@@ -630,6 +641,7 @@ impl Lifecycle {
         };
         Some(FinishSnapshot {
             capture_id: active.capture.capture_id.clone(),
+            transcribed: active.setup.is_none(),
             retirer: active.persistence.retirer(),
             transcript: active.transcript.clone(),
             retained: active.retention != Retention::Never,
@@ -1177,6 +1189,7 @@ mod callback_tests {
             retention: Retention::Forever,
             memo: String::new(),
             recovery: None,
+            setup: None,
         };
         let prepared = prepare(runtime, session, transcript.clone(), &config, 0)
             .await
@@ -1635,6 +1648,7 @@ mod callback_tests {
                     retention: Retention::Forever,
                     memo: String::new(),
                     recovery: None,
+                    setup: None,
                 })
             })
         })
@@ -2337,6 +2351,103 @@ mod callback_tests {
     }
 
     #[tokio::test]
+    async fn recording_without_transcription_stops_cleanly_and_keeps_its_audio_to_transcribe_later()
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: dir.path().join("audio-only.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let session = runtime
+            .create_note("Audio only".into())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+            .summary
+            .id;
+        let session_id = session.0.to_string();
+        let storage: Arc<dyn StorageRuntime> = Arc::new(DirStorage(dir.path().to_path_buf()));
+        let audio_dir = session_directory(&storage.vault_base().unwrap(), &session).unwrap();
+        std::fs::create_dir_all(&audio_dir).unwrap();
+        let audio_file = audio_dir.join("audio.wav");
+        std::fs::write(&audio_file, b"RIFF-audio-only-recording").unwrap();
+        let (_meeting_runtime, meeting_router) = test_meeting();
+        let activities = Activities::default();
+        let state = prepare_listening_state(
+            &runtime,
+            &session,
+            audio_dir.clone(),
+            "cap-audio-only",
+            &activities,
+            false,
+            0,
+        )
+        .await;
+        {
+            let mut state = state.lock().unwrap();
+            let active = state.lifecycle.active_mut().unwrap();
+            active.setup = Some(super::super::config::Setup::Provider);
+            active.apply_active_event(
+                TranscriptionMode::Batch,
+                TranscriptionMode::Batch,
+                None,
+                true,
+            );
+            // A lost channel leaves no transcript to repair when none is being made.
+            active.record_incident(IncidentKind::AudioBoundary);
+            assert!(!active.repair_progress.is_incomplete());
+        }
+        assert_eq!(count_prepared_rows(&runtime, &session_id).await.0, 1);
+
+        handle_lifecycle(
+            &runtime,
+            &state,
+            &meeting_router,
+            &storage,
+            SessionLifecycleEvent::Inactive {
+                session_id: session_id.clone(),
+                audio_path: Some(audio_file.to_string_lossy().into_owned()),
+                error: None,
+            },
+            Some("cap-audio-only".into()),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(
+            count_prepared_rows(&runtime, &session_id).await.0,
+            0,
+            "startup recovery has nothing to retry"
+        );
+        assert!(audio_file.is_file());
+        let query_id = session_id.clone();
+        let status = runtime
+            .submit(move |services| async move {
+                services
+                    .executor
+                    .execute(
+                        "SELECT json_extract(metadata_json, '$.transcript_status') AS status
+                         FROM session_attachments WHERE session_id = ? AND source_type = 'session_audio'"
+                            .into(),
+                        vec![json!(query_id)],
+                    )
+                    .await
+                    .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert_eq!(
+            status[0]["status"], "processing",
+            "retention keeps the audio until it is transcribed"
+        );
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
     async fn live_capture_finalization_catalogs_retained_audio_marks_transcription_complete_and_deletes_cleanly()
      {
         let dir = tempfile::tempdir().unwrap();
@@ -3029,6 +3140,7 @@ mod callback_tests {
                         retention: Retention::Forever,
                         memo: String::new(),
                         recovery: Some(recovery),
+                        setup: None,
                     })
                 })
             }),
@@ -4659,6 +4771,7 @@ impl CaptureService {
                 degraded: None,
                 stalled: false,
                 provider: "".into(),
+                setup: None,
             },
             Lifecycle::Idle(IdleState::Saved { session, status }) => CaptureUpdate {
                 session: Some(session.clone()),
@@ -4676,6 +4789,7 @@ impl CaptureService {
                 degraded: None,
                 stalled: false,
                 provider: "".into(),
+                setup: None,
             },
             Lifecycle::Idle(IdleState::Failed {
                 session,
@@ -4697,6 +4811,7 @@ impl CaptureService {
                 degraded: None,
                 stalled: false,
                 provider: "".into(),
+                setup: None,
             },
             Lifecycle::Preparing { session, status } => CaptureUpdate {
                 session: Some(session.clone()),
@@ -4714,6 +4829,7 @@ impl CaptureService {
                 degraded: None,
                 stalled: false,
                 provider: "".into(),
+                setup: None,
             },
             Lifecycle::Starting(active)
             | Lifecycle::Listening(active)
@@ -4741,6 +4857,7 @@ impl CaptureService {
                     degraded: active.degraded.clone(),
                     stalled,
                     provider: active.provider.clone(),
+                    setup: active.setup,
                 }
             }
         }
@@ -5109,7 +5226,7 @@ async fn start(
         };
         {
             let mut state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
-            state.lifecycle = Lifecycle::Starting(ActiveCapture::new(
+            let mut active = ActiveCapture::new(
                 session.clone(),
                 capture_identity,
                 transcript.clone(),
@@ -5118,7 +5235,9 @@ async fn start(
                 repair_context.clone(),
                 config.retention,
                 config.provider.as_str().into(),
-            ));
+            );
+            active.setup = config.setup;
+            state.lifecycle = Lifecycle::Starting(active);
             state.changes.clear();
             state.history.clear();
         }
@@ -6065,7 +6184,11 @@ async fn finish_inner(
     // Only mark the primary session audio catalog row complete when this finish finalized the
     // current retained archive or settled a pending retained attempt that owned it — never merely
     // because an older (for example, discarded) archive on disk was preserved.
-    if (validated_audio.is_some() || settles_retained_inherited) && !unresolved {
+    // Audio recorded without transcription stays `processing`, so retention keeps it until then.
+    if (validated_audio.is_some() || settles_retained_inherited)
+        && !unresolved
+        && snapshot.transcribed
+    {
         super::upload::mark_session_audio_transcription_complete(runtime, session.clone()).await?;
     }
     let transcript = snapshot.transcript.clone();

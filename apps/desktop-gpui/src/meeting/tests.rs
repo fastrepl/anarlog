@@ -252,21 +252,56 @@ async fn canonical_provider_settings_cloud_admission_and_local_paths() {
     fixture.close().await;
 }
 
-/// FAS-282: Record failed with a bare "Choose a provider" toast when no transcription was set
-/// up or Anarlog's was unusable (signed out, lapsed plan), even with an on-device engine ready.
+/// 2.0 refused to record when transcription needed setup; 1.x recorded the audio anyway. A start
+/// now uses an installed on-device engine, else records audio only and names the fix, and with
+/// "Don't save audio" it still refuses since nothing could be transcribed later.
 #[tokio::test]
-async fn start_needing_transcription_setup_uses_a_ready_on_device_engine_or_names_the_fix() {
+async fn start_needing_transcription_setup_uses_on_device_or_records_audio_only() {
     use super::config::{CloudAccess, OnDeviceStatus, SIGN_IN_FOR_AI, Setup};
 
     let fixture = Fixture::new().await;
     let mut services = fixture.providers("http://127.0.0.1:4321");
-    let setup = |result: desktop_runtime::Result<super::capture::CaptureConfig>| {
-        Setup::of(&result.err().expect("start should need setup"))
+    let audio_only = |config: super::capture::CaptureConfig| {
+        assert_eq!(
+            config.params.transcription_mode,
+            anlg_listener_core::TranscriptionMode::Batch
+        );
+        assert_eq!(config.params.retain_audio, Some(true));
+        assert!(config.params.base_url.is_empty() && config.params.api_key.is_empty());
+        assert!(config.recovery.is_none());
+        config.setup
     };
     assert_eq!(
-        setup(services.capture(fixture.session.clone()).await),
+        audio_only(services.capture(fixture.session.clone()).await.unwrap()),
         Some(Setup::Provider)
     );
+    // "Transcribe now" before setup names the same fix where no on-device engine stands in.
+    if !cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        let mut signed_out = services.clone();
+        signed_out.cloud =
+            Arc::new(|| Box::pin(async { Err(ServiceError::Failed(SIGN_IN_FOR_AI.into())) }));
+        let request = crate::dictation::transcribe::Request {
+            preferences: super::config::preferences(&fixture.runtime).await.unwrap(),
+        };
+        let error = crate::dictation::transcribe::target(&signed_out, &request)
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(Setup::of(&error), Some(Setup::Provider));
+    }
+    fixture.setting("audio_retention", json!("none")).await;
+    assert_eq!(
+        Setup::of(
+            &services
+                .capture(fixture.session.clone())
+                .await
+                .err()
+                .unwrap()
+        ),
+        Some(Setup::Provider)
+    );
+    fixture.setting("audio_retention", json!("oneMonth")).await;
+
     services.local = Arc::new(|request| {
         Box::pin(async move {
             assert_eq!(request.model, "soniqo-parakeet-streaming");
@@ -283,6 +318,7 @@ async fn start_needing_transcription_setup_uses_a_ready_on_device_engine_or_name
     });
     let fallback = services.capture(fixture.session.clone()).await.unwrap();
     assert_eq!(fallback.provider, "soniqo");
+    assert_eq!(fallback.setup, None);
     assert_eq!(
         fallback.params.base_url,
         anlg_transcribe_soniqo::LOCAL_BASE_URL
@@ -326,7 +362,7 @@ async fn start_needing_transcription_setup_uses_a_ready_on_device_engine_or_name
     services.cloud =
         Arc::new(|| Box::pin(async { Err(ServiceError::Failed(SIGN_IN_FOR_AI.into())) }));
     assert_eq!(
-        setup(services.capture(fixture.session.clone()).await),
+        audio_only(services.capture(fixture.session.clone()).await.unwrap()),
         Some(Setup::SignIn)
     );
     services.cloud = Arc::new(|| {
@@ -339,7 +375,7 @@ async fn start_needing_transcription_setup_uses_a_ready_on_device_engine_or_name
         })
     });
     assert_eq!(
-        setup(services.capture(fixture.session.clone()).await),
+        audio_only(services.capture(fixture.session.clone()).await.unwrap()),
         Some(Setup::Plan)
     );
     fixture.close().await;
@@ -611,6 +647,8 @@ async fn first_chat_send_creates_its_group_without_creating_a_summary() {
 #[tokio::test]
 async fn provider_admission_failure_exits_preparing_and_allows_retry() {
     let fixture = Fixture::new().await;
+    // With saved audio, a missing provider records audio only instead of failing.
+    fixture.setting("audio_retention", json!("none")).await;
     let services = fixture.providers("http://127.0.0.1");
     let capture = super::capture::CaptureService::spawn(
         fixture.runtime.clone(),
@@ -662,6 +700,7 @@ async fn retrying_capture_prepare_replaces_the_lifecycle_marker() {
         retention: Retention::Forever,
         memo: String::new(),
         recovery: None,
+        setup: None,
     };
     let first: Arc<str> = uuid::Uuid::new_v4().to_string().into();
     let second: Arc<str> = uuid::Uuid::new_v4().to_string().into();
@@ -776,6 +815,7 @@ async fn retrying_after_a_backward_clock_keeps_the_earlier_pending_target() {
         retention: Retention::Forever,
         memo: String::new(),
         recovery: None,
+        setup: None,
     };
     let first: Arc<str> = uuid::Uuid::new_v4().to_string().into();
     let second: Arc<str> = uuid::Uuid::new_v4().to_string().into();
@@ -1548,6 +1588,7 @@ async fn same_millisecond_retry_assigns_distinct_chunk_stamp_and_preserves_earli
         retention: Retention::Forever,
         memo: String::new(),
         recovery: None,
+        setup: None,
     };
     let first: Arc<str> = uuid::Uuid::new_v4().to_string().into();
     let second: Arc<str> = uuid::Uuid::new_v4().to_string().into();
@@ -7014,6 +7055,7 @@ async fn native_capture_uses_fixture_audio_and_keeps_unresolved_batch_marker() {
                     retention: Retention::Forever,
                     memo: String::new(),
                     recovery: None,
+                    setup: None,
                 })
             })
         }),
@@ -7542,17 +7584,22 @@ async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
             else {
                 panic!("expected model service rejection for uninstalled {model_id}");
             };
-            // A model that isn't downloaded yet names its fix when recording starts.
+            // A model that isn't downloaded yet names its fix, and recording keeps the audio to
+            // transcribe once it is.
+            let capture = services.capture(fixture.session.clone()).await;
             let expected_error = match expected_error.to_string() {
                 error if error == crate::product::local::models::MODEL_NOT_DOWNLOADED => {
+                    assert_eq!(capture.unwrap().setup, Some(super::config::Setup::Model));
                     super::config::Setup::Model.message().to_owned()
                 }
-                error => error,
+                error => {
+                    let Err(capture_error) = capture else {
+                        panic!("expected local capture error for uninstalled {model_id}");
+                    };
+                    assert_eq!(capture_error.to_string(), error);
+                    error
+                }
             };
-            let Err(capture_error) = services.capture(fixture.session.clone()).await else {
-                panic!("expected local capture error for uninstalled {model_id}");
-            };
-            assert_eq!(capture_error.to_string(), expected_error);
             let Err(batch_error) = services
                 .batch(fixture.session.clone(), PathBuf::from("meeting.wav"))
                 .await

@@ -1978,6 +1978,7 @@ mod tests {
                         retention: Retention::Forever,
                         memo: String::new(),
                         recovery: Some(recovery),
+                        setup: None,
                     })
                 })
             })

@@ -122,6 +122,7 @@ pub struct ProviderServices {
     pub subscription_coordinator: super::subscription::CredentialCoordinator,
 }
 
+#[derive(Default)]
 pub struct Connection {
     pub provider: String,
     pub model: String,
@@ -391,15 +392,24 @@ impl ProviderServices {
 
     pub async fn capture(&self, session: SessionId) -> Result<CaptureConfig> {
         let preferences = preferences(&self.runtime).await?;
-        let connection = match self
+        let retention = Retention::from_setting(preferences.value("audio_retention"))?;
+        let (connection, setup) = match self
             .connection(&preferences, ProviderKind::Stt, false)
             .await
         {
-            Err(error) if Setup::of(&error).is_some() => self
-                .ready_on_device(&preferences, false)
-                .await
-                .ok_or(error)?,
-            connection => connection?,
+            Ok(connection) => (connection, None),
+            Err(error) => {
+                let Some(setup) = Setup::of(&error) else {
+                    return Err(error);
+                };
+                match self.ready_on_device(&preferences, false).await {
+                    Some(connection) => (connection, None),
+                    // Like 1.x, record the meeting anyway and transcribe its saved audio once
+                    // setup is fixed. With "Don't save audio" there would be nothing to transcribe.
+                    None if retention != Retention::Never => (Connection::default(), Some(setup)),
+                    None => return Err(error),
+                }
+            }
         };
         let (memo, participants, mut keywords) = self.session_hints(session.clone()).await?;
         let self_human_id = self
@@ -411,7 +421,6 @@ impl ProviderServices {
             .or(connection.self_human_id);
         keywords.extend(preferences.strings("personalization_dictionary_terms")?);
         normalize_keywords(&mut keywords);
-        let retention = Retention::from_setting(preferences.value("audio_retention"))?;
         let languages = preferences.languages()?;
         if connection.provider == "nvidia" && languages.len() > 1 {
             return Err(ServiceError::Unsupported(
@@ -431,7 +440,8 @@ impl ProviderServices {
             retain_audio: Some(retention != Retention::Never),
             languages,
             onboarding: false,
-            transcription_mode: if connection.provider == "local_file"
+            transcription_mode: if setup.is_some()
+                || connection.provider == "local_file"
                 || connection.model == "local-file"
             {
                 TranscriptionMode::Batch
@@ -455,7 +465,8 @@ impl ProviderServices {
             provider: connection.provider,
             retention,
             memo,
-            recovery: Some(self.recovery_resolver()),
+            recovery: setup.is_none().then(|| self.recovery_resolver()),
+            setup,
         })
     }
 

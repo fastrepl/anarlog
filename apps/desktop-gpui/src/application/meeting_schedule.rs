@@ -2928,6 +2928,7 @@ mod tests {
                     retention: crate::meeting::model::Retention::Forever,
                     memo: String::new(),
                     recovery: None,
+                    setup: None,
                 })
             })
         });

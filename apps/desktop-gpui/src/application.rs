@@ -135,6 +135,8 @@ pub struct ApplicationView {
     toasts: Entity<toasts::Toasts>,
     meeting_open: bool,
     capture_session: Option<SessionId>,
+    /// Why the current recording is made without transcription.
+    capture_setup: Option<crate::meeting::config::Setup>,
     closing: bool,
     drain_timed_out: bool,
     drained: bool,
@@ -749,6 +751,7 @@ impl ApplicationView {
             lifecycle: lifecycle::Lifecycle::new(tray_settings),
             toasts,
             capture_session: None,
+            capture_setup: None,
             meeting_open: false,
             closing: false,
             drain_timed_out: false,
@@ -1015,11 +1018,19 @@ impl ApplicationView {
                         &[("provider", serde_json::json!(update.provider.as_ref()))],
                     );
                 }
+                if let Some(setup) = update.setup
+                    && self.capture_setup.replace(setup).is_none()
+                {
+                    self.recording_without_transcript(setup, cx);
+                }
                 self.capture_session = update.session
             }
             Phase::Idle => {
                 if let Some(session) = self.capture_session.take() {
                     crate::telemetry::track("recording_completed", &[]);
+                    if let Some(setup) = self.capture_setup.take() {
+                        self.recorded_without_transcript(setup, cx);
+                    }
                     lock::capture_ended(&session, cx);
                     crate::meeting::automation::capture_completed(cx);
                     if !self.closing && !self.shutdown_begun() {
@@ -1037,6 +1048,7 @@ impl ApplicationView {
                 }
             }
             Phase::Failed => {
+                self.capture_setup = None;
                 if let Some(session) = self.capture_session.take() {
                     crate::telemetry::track("recording_failed", &[]);
                     lock::capture_ended(&session, cx);

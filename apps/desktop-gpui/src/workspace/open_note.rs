@@ -4170,6 +4170,9 @@ impl Render for NoteView {
                                         this.toggle_recording(cx)
                                     }
                                 }
+                                TranscriptEvent::OpenTranscriptionSettings => {
+                                    cx.emit(NoteEvent::Open(Route::settings("transcription")))
+                                }
                             }),
                             cx.observe(&transcript, |this, transcript, cx| {
                                 let view = transcript.read(cx);
