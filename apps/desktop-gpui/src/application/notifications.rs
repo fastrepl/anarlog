@@ -173,6 +173,8 @@ impl Notice {
 struct Inputs<'a> {
     /// `None` while auth is resolving, as it stays when cloud sign-in is not configured.
     signed_in: Option<bool>,
+    /// The signed-in account's plan is known to be Free, so Anarlog's hosted models refuse it.
+    free: bool,
     stt: (&'a str, &'a str),
     llm: (&'a str, &'a str),
     section: Option<&'a str>,
@@ -293,7 +295,7 @@ fn registry(inputs: &Inputs) -> Vec<Notice> {
     let has_llm = !inputs.llm.0.is_empty() && !inputs.llm.1.is_empty();
     let pro_stt = inputs.stt == ("anarlog", "cloud");
     let pro_llm = inputs.llm.0 == "anarlog";
-    let usable_stt = has_stt && (loading || authed || !pro_stt);
+    let usable_stt = has_stt && (!pro_stt || loading || (authed && !inputs.free));
     let usable_llm = has_llm && (loading || authed || !pro_llm);
     let signed_out = inputs.signed_in == Some(false);
     let mut notices = Vec::new();
@@ -580,10 +582,15 @@ impl ApplicationView {
             .native
             .as_ref()
             .is_some_and(|native| native.cloud.service.is_some());
-        let signed_in = cx
+        let account = cx
             .try_global::<crate::product::account::Account>()
-            .filter(|_| cloud)
-            .map(|account| account.signed_in());
+            .filter(|_| cloud);
+        let signed_in = account.map(|account| account.signed_in());
+        let free = account.is_some_and(|account| {
+            account.signed_in()
+                && account.tier(crate::product::account::now())
+                    == Some(crate::product::account::Tier::Free)
+        });
         let downloads = self.notifications.downloads.clone();
         let update = self.update_menu();
         // Session dismissals of a failed update or a finished download do not outlive them.
@@ -602,6 +609,7 @@ impl ApplicationView {
         self.notifications.downloading = !downloads.is_empty();
         let notices = registry(&Inputs {
             signed_in,
+            free,
             stt: (
                 choice(&snapshot, "current_stt_provider"),
                 choice(&snapshot, "current_stt_model"),
@@ -797,6 +805,7 @@ mod tests {
     fn inputs<'a>(stt: (&'a str, &'a str), llm: (&'a str, &'a str)) -> Inputs<'a> {
         Inputs {
             signed_in: None,
+            free: false,
             stt,
             llm,
             section: None,
@@ -837,6 +846,13 @@ mod tests {
             ids(&registry(&signed_out)),
             ["sign-in-benefits", "missing-stt"]
         );
+        // A lapsed plan can't record with Anarlog's hosted transcription either.
+        let free = Inputs {
+            signed_in: Some(true),
+            free: true,
+            ..inputs(cloud, byok)
+        };
+        assert_eq!(ids(&registry(&free)), ["missing-stt"]);
         let update = UpdateMenu::Available("1.2.0".into());
         let downloads = [("Parakeet".to_owned(), 40)];
         let busy = Inputs {
