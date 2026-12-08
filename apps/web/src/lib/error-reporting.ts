@@ -3,6 +3,11 @@ import type { ErrorEvent, SeverityLevel } from "@sentry/tanstackstart-react";
 
 import { isUserError, isUserErrorEvent } from "@anlg/user-error";
 
+import {
+  getCookieConsent,
+  subscribeCookieConsentChange,
+} from "./cookie-consent.ts";
+
 type ErrorContextValue = null | boolean | number | string;
 const SAFE_IDENTIFIER_RE = /^[a-zA-Z0-9_.:/-]{1,128}$/;
 const SAFE_STACK_FUNCTION_RE = /^[a-zA-Z0-9_$.[\]<>-]{1,128}$/;
@@ -205,6 +210,23 @@ export function captureOperationalError(
       scope.setContext("anarlog.operation", context);
     }
     return Sentry.captureException(exception);
+  });
+}
+
+// Release-health sessions count visits, so they start only with analytics consent. Session
+// tracking can't be removed once started, so withdrawing consent reloads the page.
+export function startSessionsWithAnalyticsConsent(startSessions: () => void) {
+  let started = false;
+  const start = () => {
+    if (started) return;
+    started = true;
+    startSessions();
+  };
+
+  if (getCookieConsent().analytics) start();
+  return subscribeCookieConsentChange(({ next }) => {
+    if (next.analytics) start();
+    else if (started) window.location.reload();
   });
 }
 

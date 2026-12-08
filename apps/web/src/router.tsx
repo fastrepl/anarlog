@@ -6,7 +6,10 @@ import { setupRouterSsrQueryIntegration } from "@tanstack/react-router-ssr-query
 import { ErrorPage } from "./components/error-page";
 import { env } from "./env";
 import { isTelemetryPrivateLocation } from "./lib/auth-route-privacy";
-import { createErrorEventFilter } from "./lib/error-reporting";
+import {
+  createErrorEventFilter,
+  startSessionsWithAnalyticsConsent,
+} from "./lib/error-reporting";
 import { prepareShareRoutePrivacy } from "./lib/share-route-privacy";
 import { routeTree } from "./routeTree.gen";
 
@@ -32,6 +35,10 @@ export function getRouter() {
       release: env.VITE_APP_VERSION
         ? `anarlog-web@${env.VITE_APP_VERSION}`
         : undefined,
+      integrations: (integrations) =>
+        integrations.filter(
+          (integration) => integration.name !== "BrowserSession",
+        ),
       sendDefaultPii: false,
       tracePropagationTargets: [],
       beforeSend: filterErrorEvent,
@@ -50,6 +57,9 @@ export function getRouter() {
         },
       },
     });
+    startSessionsWithAnalyticsConsent(() =>
+      Sentry.addIntegration(Sentry.browserSessionIntegration()),
+    );
   }
 
   setupRouterSsrQueryIntegration({ router, queryClient });

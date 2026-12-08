@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { refreshCookieConsent } from "./cookie-consent.ts";
 import {
   createErrorEventFilter,
   operationalErrorMetadata,
   sanitizeErrorEvent,
+  startSessionsWithAnalyticsConsent,
 } from "./error-reporting.ts";
 
 test("extracts only privacy-safe operational diagnostics", () => {
@@ -102,6 +104,53 @@ test("removes private error content while preserving exception diagnostics", () 
       },
     },
   ]);
+});
+
+test("release-health sessions wait for analytics consent and withdrawal reloads the page", (t) => {
+  let cookie = "";
+  let reloads = 0;
+  const consent = (categories: string[]) =>
+    `anlg_cookie_consent=${encodeURIComponent(JSON.stringify({ categories }))}`;
+  const globals = [
+    [
+      "window",
+      Object.assign(new EventTarget(), {
+        location: { reload: () => (reloads += 1) },
+      }),
+    ],
+    [
+      "document",
+      Object.defineProperty(new EventTarget(), "cookie", { get: () => cookie }),
+    ],
+    ["BroadcastChannel", undefined],
+  ] as const;
+  for (const [key, value] of globals) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { configurable: true, value });
+    t.after(() => {
+      if (previous) Object.defineProperty(globalThis, key, previous);
+      else Reflect.deleteProperty(globalThis, key);
+    });
+  }
+
+  let sessionStarts = 0;
+  t.after(startSessionsWithAnalyticsConsent(() => (sessionStarts += 1)));
+  assert.equal(sessionStarts, 0);
+
+  cookie = consent(["necessary", "marketing"]);
+  refreshCookieConsent();
+  assert.equal(sessionStarts, 0);
+
+  cookie = consent(["necessary", "analytics"]);
+  refreshCookieConsent();
+  cookie = consent(["necessary", "analytics", "marketing"]);
+  refreshCookieConsent();
+  assert.equal(sessionStarts, 1);
+  assert.equal(reloads, 0);
+
+  cookie = consent(["necessary"]);
+  refreshCookieConsent();
+  assert.equal(reloads, 1);
 });
 
 test("reports one grouped signal for repeated stackless promise rejections", () => {
