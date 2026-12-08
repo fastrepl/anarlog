@@ -314,14 +314,10 @@ impl OnboardingView {
         }
     }
 
-    fn skip(&mut self, cx: &mut Context<Self>) {
+    fn skip(&mut self, on_device: bool, cx: &mut Context<Self>) {
         if self.live {
             if self.current == Step::Login {
-                let choice = if self.state.on_device == Some(OnDevice::Chosen) {
-                    "on_device"
-                } else {
-                    "skip"
-                };
+                let choice = if on_device { "on_device" } else { "skip" };
                 crate::telemetry::track(
                     "onboarding_login_skipped",
                     &[("choice", serde_json::json!(choice))],
@@ -416,7 +412,7 @@ impl OnboardingView {
                     Ok(()) => {
                         this.state.on_device = Some(OnDevice::Chosen);
                         if this.current == Step::Login && !this.state.signed_in {
-                            this.skip(cx);
+                            this.skip(true, cx);
                         }
                     }
                     Err(error) => {

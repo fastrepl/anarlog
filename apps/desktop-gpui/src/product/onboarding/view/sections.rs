@@ -348,11 +348,9 @@ impl OnboardingView {
                                         .line_height(px(20.))
                                         .text_color(colors.muted_foreground)
                                         .cursor_pointer()
-                                        .on_click(
-                                            cx.listener(|this, _: &ClickEvent, _, cx| {
-                                                this.skip(cx)
-                                            }),
-                                        )
+                                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                            this.skip(false, cx)
+                                        }))
                                         .child(skip.text)
                                         .child(icon(
                                             "product/ArrowRight01Icon.svg",
@@ -1335,7 +1333,9 @@ impl OnboardingView {
                         secondary_button("onboarding-imports-skip", colors)
                             .a11y_button(skip_for_now.text)
                             .a11y_language(skip_for_now.locale)
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.skip(cx)))
+                            .on_click(
+                                cx.listener(|this, _: &ClickEvent, _, cx| this.skip(false, cx)),
+                            )
                             .child(skip_for_now.text),
                     ),
             )
