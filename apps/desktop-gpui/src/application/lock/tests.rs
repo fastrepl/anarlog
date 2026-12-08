@@ -1434,3 +1434,25 @@ fn turning_the_lock_on_holds_until_the_setting_is_read_back(cx: &mut TestAppCont
         assert!(!app_locked(cx), "once read back, turning it off applies");
     });
 }
+
+/// An unreadable setting acts as on: locked where device auth can unlock it, and as open as a
+/// stored on where it cannot.
+#[gpui::test]
+fn an_unreadable_lock_value_acts_as_on_with_and_without_device_auth(cx: &mut TestAppContext) {
+    let row = |value: &str| serde_json::json!({ "id": "lock_app", "value_json": value, "oversized": 0, "source_rank": 0 });
+    cx.update(|cx| {
+        cx.set_global(device_auth::Installed(Arc::new(FakeAuth::default())));
+        for available in [true, false] {
+            let gated = |value: &str, cx: &mut App| {
+                cx.set_global(AppLock {
+                    available,
+                    ..Default::default()
+                });
+                set_enabled(Some(lock_setting(&[row(value)])), cx);
+                is_gated(cx)
+            };
+            assert_eq!(gated("1", cx), gated("true", cx));
+            assert_eq!(gated("1", cx), available);
+        }
+    });
+}
