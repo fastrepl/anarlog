@@ -115,7 +115,7 @@ Version 2 starts with the release that ships this schema. Compare across it with
 | No `is_internal` | `is_internal` on every event and person |
 | Failure events without a cause (`recording_failed` had no properties) | `failure_stage`, `error_code`, `retryable`, `attempt` (and `sentry_event_id`) on every failure event |
 | `trial_flow_client_error.stage` | `trial_flow_client_error.failure_stage` |
-| `transcription_failed.error_code` always `unknown` for batch provider failures | Real `error_code` |
+| `transcription_failed.error_code` always `unknown`, and no `provider`, for batch provider failures | Real `error_code` and `provider` |
 | Setup failures reported under their pipeline stage | `failure_stage: setup` |
 | `cloud_sync_failed` on every background retry (every 5 s) | Once per failure streak, plus every manual sync failure |
 | `meeting_note_completed`, `welcome_meeting_note_completed`, `participant_assigned`, `contact_created` (speaker picker) missing | Sent again with the 1.x properties |
