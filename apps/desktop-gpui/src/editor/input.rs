@@ -210,6 +210,9 @@ impl EditorPane {
             }
             return;
         }
+        if event.prefer_character_input {
+            return;
+        }
 
         // Clipboard shortcuts.
         if modifiers.secondary(cx) && !modifiers.alt {
