@@ -474,39 +474,45 @@ impl SharePopover {
         cx.spawn(async move |this, cx| {
             let mut pause = RETRY;
             while crate::runtime_bridge::ready(&runtime).await {
-                if let Ok(mut watch) = async { settings::watch(&runtime)?.receive().await }.await {
-                    loop {
-                        // Read the snapshot first, so the error behind its bump is already
-                        // queued, and never apply a failed read's rows.
-                        let snapshot = watch.snapshots.borrow_and_update().clone();
-                        if watch
-                            .terminal_error()
-                            .or_else(|| watch.errors.try_recv().ok())
-                            .is_some()
-                        {
-                            break;
-                        }
-                        if snapshot.sequence > 0 {
-                            pause = RETRY;
-                            let setting = settings::decode(&snapshot.rows)
-                                .ok()
-                                .and_then(|mut snapshot| snapshot.remove(RECAP_FOOTER));
-                            let applied = this.update(cx, |this, cx| {
-                                if setting.is_some() {
-                                    this.recap_footer = setting;
-                                    cx.notify();
+                match async { settings::watch(&runtime)?.receive().await }.await {
+                    Ok(mut watch) => {
+                        loop {
+                            // Read the snapshot first, so the error behind its bump is already
+                            // queued, and never apply a failed read's rows.
+                            let snapshot = watch.snapshots.borrow_and_update().clone();
+                            if let Some(error) = watch
+                                .terminal_error()
+                                .or_else(|| watch.errors.try_recv().ok())
+                            {
+                                tracing::warn!(%error, "the recap footer setting is unavailable");
+                                break;
+                            }
+                            if snapshot.sequence > 0 {
+                                pause = RETRY;
+                                let setting = settings::decode(&snapshot.rows)
+                                    .inspect_err(|error| {
+                                        tracing::warn!(%error, "the recap footer setting is unavailable")
+                                    })
+                                    .ok()
+                                    .and_then(|mut snapshot| snapshot.remove(RECAP_FOOTER));
+                                let applied = this.update(cx, |this, cx| {
+                                    if setting.is_some() {
+                                        this.recap_footer = setting;
+                                        cx.notify();
+                                    }
+                                });
+                                if applied.is_err() {
+                                    let _ = watch.unsubscribe().await;
+                                    return;
                                 }
-                            });
-                            if applied.is_err() {
-                                let _ = watch.unsubscribe().await;
-                                return;
+                            }
+                            if watch.snapshots.changed().await.is_err() {
+                                break;
                             }
                         }
-                        if watch.snapshots.changed().await.is_err() {
-                            break;
-                        }
+                        let _ = watch.unsubscribe().await;
                     }
-                    let _ = watch.unsubscribe().await;
+                    Err(error) => tracing::warn!(%error, "the recap footer setting is unavailable"),
                 }
                 cx.background_executor().timer(pause).await;
                 pause = (pause * 2).min(MAX_RETRY);
@@ -2245,7 +2251,12 @@ impl SharePopover {
             .as_ref()
             .and_then(|setting| setting.value.as_bool())
             .unwrap_or(true);
-        let enabled = !disabled && !self.recap_footer_saving && self.recap_footer.is_some();
+        let enabled = !disabled
+            && !self.recap_footer_saving
+            && self
+                .recap_footer
+                .as_ref()
+                .is_some_and(|setting| setting.source != "Managed");
         div()
             .px(px(6.))
             .flex()
