@@ -14,7 +14,7 @@ mod upstream_url;
 
 pub use analytics::{SttAnalyticsReporter, SttEvent};
 pub use anarlog_routing::{AnarlogRouter, AnarlogRoutingConfig, RetryConfig, is_retryable_error};
-pub use anlg_analytics::{AuthenticatedUserId, DeviceFingerprint};
+pub use anlg_analytics::{AnalyticsOptOut, AuthenticatedUserId, DeviceFingerprint};
 pub use config::*;
 pub use env::{ApiKeys, CallbackEnv, Env, SttApiKeysEnv};
 pub use error::*;

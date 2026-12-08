@@ -1,4 +1,4 @@
-use anlg_analytics::{AnalyticsClient, DeviceFingerprint, ToAnalyticsPayload};
+use anlg_analytics::{AnalyticsClient, AnalyticsOptOut, DeviceFingerprint, ToAnalyticsPayload};
 use anlg_api_auth::AuthContext;
 use axum::{
     Extension,
@@ -28,7 +28,7 @@ use crate::trial::{Interval, StartTrialQuery, StartTrialResponse, TrialOffer, Tr
 )]
 #[tracing::instrument(
     name = "subscription.start_trial",
-    skip(state, query, auth, device_fingerprint),
+    skip(state, query, auth, device_fingerprint, analytics_opt_out),
     fields(anarlog.subsystem = "subscription")
 )]
 pub async fn start_trial(
@@ -36,8 +36,14 @@ pub async fn start_trial(
     Query(query): Query<StartTrialQuery>,
     Extension(auth): Extension<AuthContext>,
     device_fingerprint: Option<Extension<DeviceFingerprint>>,
+    analytics_opt_out: Option<Extension<AnalyticsOptOut>>,
 ) -> Response {
     let user_id = &auth.claims.sub;
+    let analytics = state
+        .config
+        .analytics
+        .as_deref()
+        .filter(|_| analytics_opt_out.is_none());
     let device_fingerprint =
         device_fingerprint.map(|Extension(DeviceFingerprint(fingerprint))| fingerprint);
 
@@ -68,7 +74,7 @@ pub async fn start_trial(
         Ok(v) => v,
         Err(e) => {
             return emit_and_respond(
-                state.config.analytics.as_deref(),
+                analytics,
                 user_id,
                 source,
                 TrialOutcome::RpcError(e.to_string()),
@@ -81,13 +87,7 @@ pub async fn start_trial(
         || chrono::DateTime::parse_from_rfc3339(&reservations[0].reserved_until).is_err()
         || uuid::Uuid::parse_str(&reservations[0].reservation_id).is_err()
     {
-        return emit_and_respond(
-            state.config.analytics.as_deref(),
-            user_id,
-            source,
-            TrialOutcome::NotEligible,
-        )
-        .await;
+        return emit_and_respond(analytics, user_id, source, TrialOutcome::NotEligible).await;
     }
     let reservation = reservations.pop().expect("reservation count was checked");
 
@@ -97,7 +97,7 @@ pub async fn start_trial(
             Ok(None) => {
                 release_trial_reservation(&state, user_id, &reservation.reservation_id).await;
                 return emit_and_respond(
-                    state.config.analytics.as_deref(),
+                    analytics,
                     user_id,
                     source,
                     TrialOutcome::CustomerError("customer not found".to_string()),
@@ -107,7 +107,7 @@ pub async fn start_trial(
             Err(e) => {
                 release_trial_reservation(&state, user_id, &reservation.reservation_id).await;
                 return emit_and_respond(
-                    state.config.analytics.as_deref(),
+                    analytics,
                     user_id,
                     source,
                     TrialOutcome::CustomerError(e.to_string()),
@@ -119,18 +119,12 @@ pub async fn start_trial(
     match customer_has_subscription_history(&state.stripe, &customer_id).await {
         Ok(true) => {
             release_trial_reservation(&state, user_id, &reservation.reservation_id).await;
-            return emit_and_respond(
-                state.config.analytics.as_deref(),
-                user_id,
-                source,
-                TrialOutcome::NotEligible,
-            )
-            .await;
+            return emit_and_respond(analytics, user_id, source, TrialOutcome::NotEligible).await;
         }
         Err(e) => {
             release_trial_reservation(&state, user_id, &reservation.reservation_id).await;
             return emit_and_respond(
-                state.config.analytics.as_deref(),
+                analytics,
                 user_id,
                 source,
                 TrialOutcome::StripeError(e.to_string()),
@@ -149,7 +143,7 @@ pub async fn start_trial(
         Err(e) => {
             release_trial_reservation(&state, user_id, &reservation.reservation_id).await;
             return emit_and_respond(
-                state.config.analytics.as_deref(),
+                analytics,
                 user_id,
                 source,
                 TrialOutcome::RpcError(e.to_string()),
@@ -167,7 +161,7 @@ pub async fn start_trial(
         Err(e) => {
             release_trial_reservation(&state, user_id, &reservation.reservation_id).await;
             return emit_and_respond(
-                state.config.analytics.as_deref(),
+                analytics,
                 user_id,
                 source,
                 TrialOutcome::StripeError(e.to_string()),
@@ -196,7 +190,7 @@ pub async fn start_trial(
         }
     };
 
-    emit_and_respond(state.config.analytics.as_deref(), user_id, source, outcome).await
+    emit_and_respond(analytics, user_id, source, outcome).await
 }
 
 async fn release_trial_reservation(state: &AppState, user_id: &str, reservation_id: &str) {
@@ -241,7 +235,7 @@ where
 mod tests {
     use std::sync::Arc;
 
-    use anlg_analytics::{AnalyticsClientBuilder, DeviceFingerprint};
+    use anlg_analytics::{AnalyticsClientBuilder, AnalyticsOptOut, DeviceFingerprint};
     use anlg_api_auth::{AuthContext, Claims};
     use anlg_api_env::{LoopsEnv, StripeEnv, SupabaseEnv};
     use axum::{
@@ -260,8 +254,7 @@ mod tests {
 
     const USER_ID: &str = "00000000-0000-4000-8000-000000000501";
 
-    #[tokio::test]
-    async fn desktop_trial_events_are_keyed_on_the_account_not_the_device() {
+    async fn start_trial_events(usage_data_off: bool) -> Vec<Value> {
         let supabase = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path("/rest/v1/rpc/reserve_pro_trial"))
@@ -293,7 +286,7 @@ mod tests {
         )
         .with_analytics(Arc::new(analytics));
 
-        let response = billing_router(config)
+        let mut router = billing_router(config)
             .layer(Extension(DeviceFingerprint(
                 "device-fingerprint".to_string(),
             )))
@@ -308,7 +301,11 @@ mod tests {
                     has_payment_method: None,
                     referral_extension: None,
                 },
-            }))
+            }));
+        if usage_data_off {
+            router = router.layer(Extension(AnalyticsOptOut));
+        }
+        let response = router
             .oneshot(
                 Request::builder()
                     .method(Method::POST)
@@ -320,17 +317,27 @@ mod tests {
             .unwrap();
 
         assert_eq!(response.status(), StatusCode::OK);
-        let events: Vec<Value> = posthog
+        posthog
             .received_requests()
             .await
             .unwrap()
             .iter()
             .map(|request| serde_json::from_slice(&request.body).unwrap())
-            .collect();
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn desktop_trial_events_are_keyed_on_the_account_not_the_device() {
+        let events = start_trial_events(false).await;
         assert_eq!(events.len(), 1);
         assert_eq!(events[0]["event"], "trial_skipped");
         assert_eq!(events[0]["$distinct_id"], USER_ID);
         assert_eq!(events[0]["properties"]["source"], "desktop");
         assert_eq!(events[0]["properties"]["$groups"]["account"], USER_ID);
+    }
+
+    #[tokio::test]
+    async fn trial_starts_with_usage_data_off_send_no_analytics() {
+        assert!(start_trial_events(true).await.is_empty());
     }
 }
