@@ -52,6 +52,7 @@ pub enum BatchProvider {
     AquaVoice,
     Cartesia,
     Cohere,
+    FishAudio,
     #[serde(rename = "aws_transcribe")]
     #[strum(serialize = "aws_transcribe")]
     AwsTranscribe,
@@ -94,6 +95,7 @@ impl BatchProvider {
             Self::AquaVoice => Some(AdapterKind::AquaVoice),
             Self::Cartesia => Some(AdapterKind::Cartesia),
             Self::Cohere => Some(AdapterKind::Cohere),
+            Self::FishAudio => Some(AdapterKind::FishAudio),
             Self::AwsTranscribe => Some(AdapterKind::AwsTranscribe),
             Self::AzureSpeech => Some(AdapterKind::AzureSpeech),
             Self::GoogleCloud => Some(AdapterKind::GoogleCloud),
