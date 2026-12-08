@@ -20,6 +20,7 @@ import { usePreferences } from "@/settings/preferences";
 import { createStyleHook } from "@/settings/theme-provider";
 import { useProviderAccess } from "@/settings/use-provider-access";
 
+import { DESKTOP_TRANSCRIPTION_NOTE } from "./note-summary";
 import type { useNoteAudio } from "./use-note-audio";
 
 function setupFailureAction(
@@ -91,6 +92,13 @@ export function RecordingDetails({
       {audio.data && !audio.availableLocally && (
         <RemoteAudioCard {...audio.restore} />
       )}
+      {audio.data &&
+        audio.data.transcriptStatus !== "complete" &&
+        audio.data.recordedWithoutTranscription && (
+          <Text style={styles.transcribeStatus}>
+            {DESKTOP_TRANSCRIPTION_NOTE}
+          </Text>
+        )}
       {audio.data &&
         audio.availableLocally &&
         audio.data.transcriptStatus !== "complete" &&

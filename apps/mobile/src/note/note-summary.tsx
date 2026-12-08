@@ -25,6 +25,10 @@ import { useProviderAccess } from "@/settings/use-provider-access";
 
 import type { useNoteAudio } from "./use-note-audio";
 
+/** For audio a desktop recorded without transcription, which only it transcribes. */
+export const DESKTOP_TRANSCRIPTION_NOTE =
+  "Your recording is saved. Transcribe it in the desktop app to get your summary.";
+
 export function NoteSummary({
   sessionId,
   active,
@@ -169,7 +173,7 @@ export function NoteSummary({
                 ? "Finishing transcription. Your summary will follow automatically."
                 : needsTranscription
                   ? leftToDesktop
-                    ? "Your recording is saved. Transcribe it in the desktop app to get your summary."
+                    ? DESKTOP_TRANSCRIPTION_NOTE
                     : "Your recording is saved. Finish transcription to get your summary."
                   : "Your meeting summary will appear here. Your memos are in the Memos tab."}
         </Text>
