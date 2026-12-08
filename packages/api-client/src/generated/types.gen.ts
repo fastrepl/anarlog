@@ -1312,6 +1312,10 @@ export type MeetingPage = {
 };
 
 export type MeetingRecapEmailRequest = {
+    /**
+     * Ends the email with a "Made with Anarlog" line. Senders can turn it off.
+     */
+    footer?: boolean;
     recipients: Array<string>;
 };
 

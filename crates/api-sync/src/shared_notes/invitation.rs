@@ -224,6 +224,7 @@ pub(super) async fn send_shared_note_recap_email(
 ) -> Result<StatusCode> {
     let share_id = canonical_uuid_v4(&share_id)
         .ok_or_else(|| SyncError::BadRequest("invalid share".to_string()))?;
+    let footer = input.footer;
     let recipients = recap_recipients(input.recipients)?;
     let actor_user_id = canonical_uuid(&auth.claims.sub).ok_or(SyncError::RecapEmailUnavailable)?;
     let owner_email = auth
@@ -258,6 +259,7 @@ pub(super) async fn send_shared_note_recap_email(
             owner_email,
             &note_title,
             note_body,
+            if footer { "footer" } else { "no-footer" },
         ]
         .into_iter()
         .chain(recipients.iter().map(String::as_str)),
@@ -280,6 +282,7 @@ pub(super) async fn send_shared_note_recap_email(
             owner_email,
             &note_title,
             note_body,
+            footer,
             &delivery_key,
         )
         .await

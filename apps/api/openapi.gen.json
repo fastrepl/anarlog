@@ -11106,6 +11106,11 @@
           "recipients"
         ],
         "properties": {
+          "footer": {
+            "type": "boolean",
+            "description": "Ends the email with a \"Made with Anarlog\" line. Senders can turn it off.",
+            "default": true
+          },
           "recipients": {
             "type": "array",
             "items": {
