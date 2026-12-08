@@ -28,6 +28,8 @@ fn is_voxtral_3_batch_model(model: &str) -> bool {
         model,
         "voxtral-mini-transcribe-3-0"
             | "voxtral-small-transcribe-3-0"
+            | "voxtral-mini-transcribe-3"
+            | "voxtral-small-transcribe-3"
             | "voxtral-mini-transcribe-latest"
             | "voxtral-small-transcribe-latest"
     )
@@ -167,7 +169,11 @@ mod tests {
         assert!(!MistralAdapter::is_supported_languages_live(
             std::slice::from_ref(&pl)
         ));
-        for model in [VOXTRAL_3_BATCH_MODEL, "voxtral-small-transcribe-3-0"] {
+        for model in [
+            VOXTRAL_3_BATCH_MODEL,
+            "voxtral-small-transcribe-3-0",
+            "voxtral-small-transcribe-3",
+        ] {
             assert!(MistralAdapter::is_supported_languages_batch(
                 std::slice::from_ref(&pl),
                 Some(model)

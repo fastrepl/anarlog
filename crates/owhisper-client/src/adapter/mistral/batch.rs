@@ -147,9 +147,11 @@ pub(super) fn resolve_batch_model(model: Option<&str>) -> &str {
     match model {
         Some(m) if is_meta_model(m) => default,
         Some(super::VOXTRAL_2_REALTIME_MODEL) => super::VOXTRAL_2_BATCH_MODEL,
-        Some(super::VOXTRAL_3_REALTIME_MODEL | "voxtral-mini-transcribe-realtime-latest") => {
-            super::VOXTRAL_3_BATCH_MODEL
-        }
+        Some(
+            super::VOXTRAL_3_REALTIME_MODEL
+            | "voxtral-mini-transcribe-realtime-3"
+            | "voxtral-mini-transcribe-realtime-latest",
+        ) => super::VOXTRAL_3_BATCH_MODEL,
         Some(m) => m,
         None => default,
     }
@@ -307,8 +309,16 @@ mod tests {
                 "voxtral-mini-transcribe-3-0",
             ),
             (
+                Some("voxtral-mini-transcribe-realtime-3"),
+                "voxtral-mini-transcribe-3-0",
+            ),
+            (
                 Some("voxtral-small-transcribe-3-0"),
                 "voxtral-small-transcribe-3-0",
+            ),
+            (
+                Some("voxtral-small-transcribe-3"),
+                "voxtral-small-transcribe-3",
             ),
             (Some("voxtral-mini-2602"), "voxtral-mini-2602"),
             (Some("cloud"), "voxtral-mini-transcribe-3-0"),
