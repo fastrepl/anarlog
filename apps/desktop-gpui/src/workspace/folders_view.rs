@@ -180,6 +180,15 @@ impl FoldersView {
                             .retain(|path, icon| library.icon(path) != *icon);
                         this.library = Arc::new(library);
                         this.follow_route(cx);
+                        // A folder deleted elsewhere takes its editor along unsaved: saving it
+                        // would create the folder again.
+                        if this
+                            .editor
+                            .as_ref()
+                            .is_some_and(|editor| !this.library.paths.contains(&editor.path))
+                        {
+                            this.editor = None;
+                        }
                         this.sync_editor(cx);
                     }
                     Err(error) => this.message = format!("Could not load folders: {error}"),
@@ -1338,6 +1347,12 @@ mod tests {
         });
         assert!(!left.get());
 
+        view.update(cx, |view, cx| {
+            let editor = view.editor.as_ref().unwrap();
+            editor
+                .instructions
+                .update(cx, |input, cx| input.set_text("Unsaved context".into(), cx));
+        });
         block_on(
             folders::delete(&runtime, "Customers".into())
                 .unwrap()
@@ -1346,6 +1361,28 @@ mod tests {
         .unwrap();
         settle(cx, &runtime, &view, |_| left.get());
         assert!(left.get(), "a deleted folder leaves its route");
+        block_on(runtime.flush().unwrap().receive()).unwrap();
+        let live = block_on(
+            runtime
+                .read(CancellationToken::new(), |services| async move {
+                    services
+                        .executor
+                        .execute(
+                            "SELECT id FROM folders WHERE path = 'Customers' AND deleted_at IS NULL"
+                                .into(),
+                            vec![],
+                        )
+                        .await
+                        .map_err(super::super::mutations::failure)
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        assert!(
+            live.is_empty(),
+            "unsaved context never recreates a deleted folder"
+        );
         block_on(runtime.shutdown()).unwrap();
     }
 }
