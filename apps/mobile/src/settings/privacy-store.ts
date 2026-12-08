@@ -43,26 +43,32 @@ function publish(value: typeof snapshot) {
   listeners.forEach((listener) => listener());
 }
 export function preferencesFromStoredValue(stored: string | null) {
-  let value: unknown = {};
-  try {
-    if (stored) value = JSON.parse(stored);
-  } catch {
-    value = null;
-  }
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    // A record that can't be read may hold an earlier opt-out, so usage data
-    // stays off until the user chooses again.
+  if (stored === null) {
     return {
-      analytics: false,
-      errorReports: false,
+      analytics: true,
+      errorReports: true,
       appLock: false,
       aiConsentedRecipients: [] as string[],
     };
   }
-  const preferences = value as Record<string, unknown>;
+  let value: unknown = null;
+  try {
+    value = JSON.parse(stored);
+  } catch {}
+  const preferences =
+    value && typeof value === "object" && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : {};
+  // Every build has saved both sharing flags as booleans, so anything else
+  // may hide an earlier opt-out: usage data stays off until the user chooses
+  // again. Records saved before AI consent existed have no
+  // aiConsentedRecipients, which means no consent.
+  const sharingSaved =
+    typeof preferences.analytics === "boolean" &&
+    typeof preferences.errorReports === "boolean";
   return {
-    analytics: preferences.analytics !== false,
-    errorReports: preferences.errorReports !== false,
+    analytics: sharingSaved && preferences.analytics === true,
+    errorReports: sharingSaved && preferences.errorReports === true,
     appLock: preferences.appLock === true,
     aiConsentedRecipients: normalizeConsentedRecipients(
       preferences.aiConsentedRecipients,

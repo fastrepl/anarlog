@@ -293,17 +293,33 @@ test("error reports keep only Expo's bundle names as file names in every stack a
   assert.doesNotMatch(JSON.stringify(event), /board-review|Containers/);
 });
 
-test("a malformed privacy record keeps error reports and analytics off on every launch", async () => {
-  for (const [index, record] of ['{"analytics":false,', "null"].entries()) {
+test("a malformed, empty or mistyped privacy record keeps usage data off until the user chooses again", async () => {
+  const records = [
+    '{"analytics":false,',
+    "null",
+    "",
+    '{"analytics":"false","errorReports":"false"}',
+  ];
+  for (const [index, record] of records.entries()) {
     fixture.storage.set(PRIVACY_KEY, record);
+    let app;
     for (const restart of [1, 2]) {
-      const app = await launch(`malformed-privacy-${index}-${restart}`);
+      app = await launch(`malformed-privacy-${index}-${restart}`);
       app.identifyAnalytics(null);
       app.captureAnalytics("malformed_privacy_opened");
-      assert.equal(await report(), null);
+      assert.equal(await report(), null, record);
       await new Promise(setImmediate);
-      assert.deepEqual(fixture.analytics, []);
+      assert.deepEqual(fixture.analytics, [], record);
     }
+
+    const starts = fixture.starts;
+    await app.setPrivacyPreference("errorReports", true);
+    for (let tick = 0; fixture.starts === starts && tick < 100; tick++) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    app.captureAnalytics("error_reports_chosen");
+    assert.equal((await report()).user, undefined, record);
+    assert.deepEqual(fixture.analytics, [], record);
   }
 });
 
