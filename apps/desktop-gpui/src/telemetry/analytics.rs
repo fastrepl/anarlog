@@ -1004,7 +1004,7 @@ mod tests {
         assert!(core.track("note_created".into(), &[]));
         assert!(core.flush(Duration::from_secs(5)));
         core.clear_identity();
-        assert!(core.track("app_closed".into(), &[]));
+        assert!(core.track("user_signed_out".into(), &[]));
         assert!(core.flush(Duration::from_secs(5)));
 
         let device = anlg_host::fingerprint();
@@ -1032,7 +1032,7 @@ mod tests {
                     Value::Null
                 ),
                 ("note_created".to_owned(), "user-1".to_owned(), json!(true)),
-                ("app_closed".to_owned(), device, json!(false)),
+                ("user_signed_out".to_owned(), device, json!(false)),
             ]
         );
     }
