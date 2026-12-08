@@ -85,8 +85,35 @@ pub fn install(runtime: &RuntimeHandle, window: &mut Window, cx: &mut App) -> Su
 }
 
 /// `lock_app` resolved like every setting, from its own and the legacy rows only, so another
-/// unreadable setting cannot turn the lock off. An unreadable lock setting keeps it on.
+/// unreadable setting cannot turn the lock off. An unreadable lock setting keeps it on, and so
+/// does a stored value this build cannot read, such as one a newer version wrote.
 fn lock_setting(rows: &[Value]) -> bool {
+    let stored = |id: &str| {
+        rows.iter()
+            .find(|row| row["id"] == id && row["source_rank"] == 0)
+            .and_then(|row| row["value_json"].as_str())
+            .map(serde_json::from_str::<Value>)
+    };
+    let unreadable = match stored("lock_app") {
+        Some(value) => !matches!(value, Ok(Value::Bool(_))),
+        None => [
+            (settings::LEGACY_SETTINGS, "/general/lock_app"),
+            (settings::LEGACY_MAIN, "/lock_app"),
+        ]
+        .into_iter()
+        .any(|(id, pointer)| {
+            stored(id).is_some_and(|document| {
+                document.map_or(true, |document| {
+                    document
+                        .pointer(pointer)
+                        .is_some_and(|value| !value.is_boolean())
+                })
+            })
+        }),
+    };
+    if unreadable {
+        return true;
+    }
     let rows = rows
         .iter()
         .filter(|row| {
@@ -115,8 +142,17 @@ fn locked_ids(rows: &[Value]) -> HashSet<SessionId> {
 
 /// Reads the lock setting and the locked notes, and follows them while the runtime runs.
 fn watch(runtime: &RuntimeHandle, cx: &mut App) {
+    let library = runtime.clone();
+    cx.spawn(async move |cx| {
+        // A library that never opened read no notes, so its startup error can show.
+        if !crate::runtime_bridge::ready(&library).await {
+            cx.update(|cx| set_enabled(Some(false), cx));
+        }
+    })
+    .detach();
     follow(runtime, settings::watch, cx, |rows, cx| match rows {
         Ok(rows) => set_enabled(Some(lock_setting(rows)), cx),
+        // Keeps the last read setting; one never read stays unknown, so the gate stays closed.
         Err(ServiceError::Closed) => set_enabled(None, cx),
         // The last known setting stays; until the first read the gate hides the content.
         Err(error) => tracing::warn!(%error, "the app lock setting is unavailable"),
@@ -512,7 +548,7 @@ pub(crate) fn resume_deferred_recovery(session: SessionId, cx: &mut App) {
 /// nothing can be read from a closed library either.
 fn set_enabled(enabled: Option<bool>, cx: &mut App) {
     let has_pending = update(cx, |lock| {
-        lock.enabled = enabled.or(lock.enabled).or(Some(false));
+        lock.enabled = enabled.or(lock.enabled);
         !lock.pending_recoveries.is_empty()
     });
     prompt_if_due(cx);
@@ -585,7 +621,7 @@ pub fn main_shown(cx: &mut App) {
 /// Whether the app lock gate currently hides the main window content.
 pub fn is_gated(cx: &App) -> bool {
     read(cx, |lock| {
-        (lock.available && lock.enabled.is_none()) || (lock.should_lock() && !lock.unlocked)
+        lock.enabled.is_none() || (lock.should_lock() && !lock.unlocked)
     })
 }
 
@@ -597,7 +633,7 @@ pub fn gate(window: &Window, cx: &App) -> Option<Div> {
         .size_full()
         .bg(colors.background)
         .text_color(colors.foreground);
-    if lock.available && lock.enabled.is_none() {
+    if lock.enabled.is_none() {
         return Some(root);
     }
     app_locked(cx).then(|| {

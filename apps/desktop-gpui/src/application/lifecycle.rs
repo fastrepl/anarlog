@@ -3334,6 +3334,10 @@ mod tests {
                 )))
             });
             let (_profile, runtime, window, app) = start_app(cx);
+            // The window stays blank until the lock setting is read.
+            wait_until(cx, |cx| {
+                cx.read(|cx| !crate::application::lock::is_gated(cx))
+            });
             let main_window: gpui::AnyWindowHandle = window.into();
             cx.update(|cx| {
                 app.update(cx, |app, cx| {
@@ -3397,6 +3401,10 @@ mod tests {
                 )))
             });
             let (_profile, runtime, window, app) = start_app(cx);
+            // The window stays blank until the lock setting is read.
+            wait_until(cx, |cx| {
+                cx.read(|cx| !crate::application::lock::is_gated(cx))
+            });
             let main_window: gpui::AnyWindowHandle = window.into();
             cx.update(|cx| {
                 app.update(cx, |app, cx| {
