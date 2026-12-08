@@ -1840,7 +1840,7 @@ fn right_click(cx: &mut HeadlessAppContext, window: WindowHandle<ApplicationView
     );
 }
 
-/// The empty state's key lift on hover and the live note's stop control on hover.
+/// The live note's stop control on hover.
 fn timeline_details(
     cx: &mut HeadlessAppContext,
     window: WindowHandle<ApplicationView>,
