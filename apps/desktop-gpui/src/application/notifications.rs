@@ -727,6 +727,11 @@ impl ApplicationView {
         }
     }
 
+    /// A failed recording saved no audio, so its notice that the audio is saved goes away.
+    pub(super) fn recording_without_transcript_failed(&mut self, cx: &mut Context<Self>) {
+        toasts::dismiss(CAPTURE_SETUP_TOAST, cx);
+    }
+
     /// Once that recording ends, its fix is one click away.
     pub(super) fn recorded_without_transcript(&mut self, setup: Setup, cx: &mut Context<Self>) {
         let title = crate::i18n::t_resolved("Recording saved without a transcript", cx);

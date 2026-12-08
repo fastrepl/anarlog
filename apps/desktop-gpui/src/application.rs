@@ -1033,24 +1033,28 @@ impl ApplicationView {
                     });
                 }
             }
-            Phase::Failed => {
-                self.capture_setup = None;
-                if let Some(session) = self.capture_session.take() {
-                    let stage = match self.capture_phase {
-                        Phase::Loading => "start",
-                        Phase::Listening => "recording",
-                        _ => "finalize",
-                    };
-                    let properties = update.error.as_ref().map_or(
-                        crate::telemetry::failure_code_properties(stage, "unknown"),
-                        |error| crate::telemetry::failure_properties(error, stage),
-                    );
-                    crate::telemetry::track("recording_failed", &properties);
-                    lock::capture_ended(&session, cx);
-                }
-            }
+            Phase::Failed => self.capture_phase_failed(update.error.as_ref(), cx),
         }
         self.schedule_capture_phase(cx);
+    }
+
+    fn capture_phase_failed(&mut self, error: Option<&ServiceError>, cx: &mut Context<Self>) {
+        if self.capture_setup.take().is_some() {
+            self.recording_without_transcript_failed(cx);
+        }
+        if let Some(session) = self.capture_session.take() {
+            let stage = match self.capture_phase {
+                Phase::Loading => "start",
+                Phase::Listening => "recording",
+                _ => "finalize",
+            };
+            let properties = error.map_or(
+                crate::telemetry::failure_code_properties(stage, "unknown"),
+                |error| crate::telemetry::failure_properties(error, stage),
+            );
+            crate::telemetry::track("recording_failed", &properties);
+            lock::capture_ended(&session, cx);
+        }
     }
 
     pub(super) fn has_window_chrome(&self) -> bool {

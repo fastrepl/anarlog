@@ -4195,6 +4195,33 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_failed_recording_without_transcription_drops_its_audio_saved_notice(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::meeting::config::Setup;
+
+        let fixture = open_app_with_detached_note(cx);
+        fixture.app_entity.update(cx, |app, cx| {
+            app.capture_setup = Some(Setup::Provider);
+            app.recording_without_transcript(Setup::Provider, cx);
+        });
+        cx.run_until_parked();
+        assert!(cx.read(|cx| crate::application::toasts::is_showing("capture-setup", cx)));
+
+        fixture
+            .app_entity
+            .update(cx, |app, cx| app.capture_phase_failed(None, cx));
+        cx.run_until_parked();
+        assert!(!cx.read(|cx| crate::application::toasts::is_showing("capture-setup", cx)));
+
+        let _ = cx.update(|cx| {
+            let _ = cx.update_window(fixture.detached_window, |_, win, _| win.remove_window());
+            cx.update_window(fixture.main_window, |_, win, _| win.remove_window())
+        });
+        let _ = futures::executor::block_on(fixture.runtime.shutdown());
+    }
+
+    #[gpui::test]
     fn recording_without_transcription_setup_keeps_its_audio_to_transcribe_once_set_up(
         cx: &mut gpui::TestAppContext,
     ) {
