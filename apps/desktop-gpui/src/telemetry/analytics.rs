@@ -18,6 +18,7 @@ const MAX_DURATION: Duration = Duration::from_secs(24 * 60 * 60);
 const ANALYTICS_STORE_SCOPE: &str = "analytics";
 const LEGACY_ALIAS_STORE_KEY: &str = "LegacyDistinctIdAliased";
 const FIRST_OPENED_STORE_KEY: &str = "AppFirstOpened";
+const DEVICE_ID_STORE_KEY: &str = "DeviceId";
 /// Signed-in accounts on these domains belong to the team; only the resulting flag is sent.
 const INTERNAL_EMAIL_DOMAINS: &[&str] = &["fastrepl.com", "hyprnote.com", "anarlog.so"];
 
@@ -115,6 +116,8 @@ struct AnalyticsCore {
     permits: Arc<Semaphore>,
     in_flight: InFlightTracker,
     legacy_aliased_at_startup: bool,
+    /// A random id kept in app data, so signed-out events identify an install, never the machine.
+    device_id: String,
     internal_build: bool,
     first_open_recorded: Arc<AtomicBool>,
     first_open_claimed: Arc<AtomicBool>,
@@ -167,6 +170,28 @@ pub(super) fn init(channel: Option<Channel>, shipping_store: Option<Arc<StoreJso
     });
 }
 
+/// This install's analytics id, kept in app data and created on first use; without a store, a
+/// fresh id for this run.
+fn device_id(store: Option<&StoreJson>) -> String {
+    let Some(store) = store else {
+        return uuid::Uuid::new_v4().to_string();
+    };
+    if let Ok(Some(Value::String(id))) = store.get(ANALYTICS_STORE_SCOPE, DEVICE_ID_STORE_KEY)
+        && uuid::Uuid::parse_str(&id).is_ok()
+    {
+        return id;
+    }
+    let id = uuid::Uuid::new_v4().to_string();
+    if let Err(error) = store.set(
+        ANALYTICS_STORE_SCOPE,
+        DEVICE_ID_STORE_KEY,
+        Value::String(id.clone()),
+    ) {
+        tracing::debug!(%error, "failed to persist the analytics device id");
+    }
+    id
+}
+
 impl AnalyticsCore {
     fn new(
         client: AnalyticsClient,
@@ -186,6 +211,7 @@ impl AnalyticsCore {
             permits: Arc::new(Semaphore::new(MAX_CONCURRENT_EVENTS)),
             in_flight: InFlightTracker::new(),
             legacy_aliased_at_startup,
+            device_id: device_id(shipping_store.as_deref()),
             internal_build: false,
             first_open_recorded: Arc::new(AtomicBool::new(false)),
             first_open_claimed: Arc::new(AtomicBool::new(false)),
@@ -201,13 +227,16 @@ impl AnalyticsCore {
     }
 
     /// The signed-in account's user id, so events join the account's person even on devices whose
-    /// own person can no longer merge into it; the device fingerprint while signed out.
+    /// own person can no longer merge into it; this install's random id while signed out.
     fn distinct_id(&self) -> String {
         self.pending_identity
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .as_ref()
-            .map_or_else(anlg_host::fingerprint, |identity| identity.user_id.clone())
+            .map_or_else(
+                || self.device_id.clone(),
+                |identity| identity.user_id.clone(),
+            )
     }
 
     fn is_internal(&self) -> bool {
@@ -428,11 +457,11 @@ impl AnalyticsCore {
             });
             let client = self.client.clone();
             let user_id = user_id.to_owned();
-            let machine_id = anlg_host::fingerprint();
+            let device_id = self.device_id.clone();
             self.runtime.spawn(async move {
                 let _permit = permit;
                 let _guard = guard;
-                if let Err(error) = client.identify(user_id, machine_id, payload).await {
+                if let Err(error) = client.identify(user_id, device_id, payload).await {
                     tracing::debug!(%error, "analytics identify delivery failed");
                 }
             });
@@ -976,6 +1005,27 @@ mod tests {
     }
 
     #[test]
+    fn signed_out_events_use_a_random_install_id_kept_in_app_data() {
+        let rt = runtime();
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(StoreJson::at(dir.path().join("store.json")));
+        let core = |store: Option<Arc<StoreJson>>| {
+            AnalyticsCore::new(
+                AnalyticsClientBuilder::default().build(),
+                rt.handle().clone(),
+                store,
+                Box::new(|| true),
+            )
+        };
+
+        let device = core(Some(store.clone())).distinct_id();
+        assert!(uuid::Uuid::parse_str(&device).is_ok());
+        assert_ne!(device, anlg_host::fingerprint());
+        assert_eq!(core(Some(store)).distinct_id(), device);
+        assert_ne!(core(None).distinct_id(), device);
+    }
+
+    #[test]
     fn signed_in_events_join_the_account_without_merging_the_device() {
         let rt = runtime();
         let server = rt.block_on(MockServer::start());
@@ -1007,7 +1057,7 @@ mod tests {
         assert!(core.track("user_signed_out".into(), &[]));
         assert!(core.flush(Duration::from_secs(5)));
 
-        let device = anlg_host::fingerprint();
+        let device = core.device_id.clone();
         let sent: Vec<(String, String, Value)> = rt
             .block_on(server.received_requests())
             .unwrap()
