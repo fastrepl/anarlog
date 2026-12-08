@@ -26,7 +26,9 @@ import { hasGlobalPrivacyControl } from "@/lib/global-privacy-control";
 import {
   configureGoogleTag,
   disableGoogleTag,
+  loadingGoogleTagForbids,
   updateGoogleTagConsent,
+  updateGoogleTagRoute,
 } from "@/lib/google-tag";
 import { countAnonymousPageview } from "@/lib/page-count-beacon";
 import { routeTemplate } from "@/lib/route-template";
@@ -37,6 +39,10 @@ import { bootstrapBrowserTelemetry, stopBrowserTelemetry } from "@/telemetry";
 const MICROSOFT_CLARITY_SCRIPT_ID = "microsoft-clarity-script";
 const MICROSOFT_CLARITY_TAG_ID = "wcjttoibok";
 const VISITOR_ID_SCRIPT_ID = "visitor-id-script";
+
+// Set once the page is reloading so a still-loading Google tag never runs at
+// the new address. The outgoing page then counts nothing more.
+let reloadingForGoogleTag = false;
 
 type ClarityWindow = Window &
   typeof globalThis & {
@@ -50,6 +56,8 @@ function GoogleTagScript({
   analyticsEnabled: boolean;
   marketingEnabled: boolean;
 }) {
+  const router = useRouter();
+
   useMountEffect(() => {
     if (
       typeof document === "undefined" ||
@@ -65,6 +73,29 @@ function GoogleTagScript({
     }
 
     configureGoogleTag({ analyticsEnabled, marketingEnabled });
+    // A tag script still loading runs Google's diagnostics against whatever
+    // address the page has once it arrives. When a link, a redirect, or back
+    // and forward takes the page to an address that tag must not see, stop the
+    // script and load that address in full instead.
+    const unwatch = router.history.subscribe(({ location }) => {
+      if (reloadingForGoogleTag || !loadingGoogleTagForbids(location.href)) {
+        return;
+      }
+      reloadingForGoogleTag = true;
+      // The history change has only queued the address update, so reload
+      // after it. A reload keeps any fragment and always loads a new document.
+      queueMicrotask(() => {
+        window.stop();
+        window.location.reload();
+      });
+    });
+    const unsubscribe = router.subscribe("onResolved", () =>
+      updateGoogleTagRoute({ analyticsEnabled, marketingEnabled }),
+    );
+    return () => {
+      unwatch();
+      unsubscribe();
+    };
   });
 
   return null;
@@ -219,6 +250,7 @@ function AnonymousPageCounter() {
     let countedPathname: string | undefined;
     const count = (location: ParsedLocation) => {
       if (
+        reloadingForGoogleTag ||
         location.pathname === countedPathname ||
         isTelemetryPrivateLocation(location.pathname, location.search)
       ) {
