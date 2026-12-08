@@ -3446,6 +3446,7 @@ dependencies = [
  "host",
  "hound",
  "html5ever",
+ "httpdate",
  "image",
  "keyring",
  "language",

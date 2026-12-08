@@ -12,6 +12,7 @@ use super::preview::PreviewConfig;
 use crate::meeting::config::{
     Preferences, ProviderKind, ProviderServices, batch_provider, is_local, normalize_keywords,
 };
+use crate::product::local::models::MODEL_NOT_DOWNLOADED;
 
 fn failed(message: impl Into<String>) -> ServiceError {
     ServiceError::Failed(message.into().into())
@@ -152,27 +153,38 @@ pub(crate) async fn target(services: &ProviderServices, request: &Request) -> Re
         is_local(&provider, &model) && !LOCAL_AVAILABLE
     };
     let batch = batch_provider(&provider, &model).ok();
+    let mut not_downloaded = None;
     let target = match (&batch, unavailable_here) {
-        (Some(batch), false) => services
-            .connection(preferences, ProviderKind::Stt, true)
-            .await
-            .ok()
-            .map(|connection| Target {
-                provider: batch.clone(),
-                model: connection.model,
-                base_url: connection.base_url,
-                api_key: connection.api_key,
-                replaced: None,
-            }),
+        (Some(batch), false) => {
+            match services
+                .connection(preferences, ProviderKind::Stt, true)
+                .await
+            {
+                Ok(connection) => Some(Target {
+                    provider: batch.clone(),
+                    model: connection.model,
+                    base_url: connection.base_url,
+                    api_key: connection.api_key,
+                    replaced: None,
+                }),
+                Err(ServiceError::Failed(message))
+                    if is_local(&provider, &model) && *message == *MODEL_NOT_DOWNLOADED =>
+                {
+                    not_downloaded = Some(ServiceError::Failed(message));
+                    None
+                }
+                Err(_) => None,
+            }
+        }
         _ => None,
     };
-    let supported = target.is_some()
-        && anlg_listener2_core::is_supported_languages_batch(
-            language_provider(&provider),
-            Some(&model),
-            &request.languages(),
-        )
-        .unwrap_or(true);
+    let languages_supported = anlg_listener2_core::is_supported_languages_batch(
+        language_provider(&provider),
+        Some(&model),
+        &request.languages(),
+    )
+    .unwrap_or(true);
+    let supported = target.is_some() && languages_supported;
     let cloud = (services.cloud)()
         .await
         .ok()
@@ -194,6 +206,15 @@ pub(crate) async fn target(services: &ProviderServices, request: &Request) -> Re
         }),
         None => None,
     };
+    // An on-device model that only needs downloading must not send the audio to Pro cloud.
+    if let Some(error) = not_downloaded
+        && languages_supported
+        && fallback
+            .as_ref()
+            .is_some_and(|fallback| matches!(fallback.provider, BatchProvider::Anarlog))
+    {
+        return Err(error);
+    }
     choose(
         Selected {
             target,

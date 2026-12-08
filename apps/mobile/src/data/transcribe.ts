@@ -28,6 +28,7 @@ import {
   assertAiDataSharingConsent,
   getPrivacyPreferences,
   subscribePrivacyPreferences,
+  usageDataHeaders,
 } from "@/settings/privacy-store";
 import { resolveProvider } from "@/settings/providers";
 import {
@@ -538,6 +539,7 @@ async function requestTranscription(
   const headers = {
     "Content-Type": contentType,
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(await usageDataHeaders()),
   };
   const controller = new AbortController();
   let revoked = false;
@@ -581,6 +583,7 @@ async function requestTranscription(
         headers,
         body: file,
         signal: controller.signal,
+        redirect: "error",
       });
       if (revoked) {
         await response.body?.cancel().catch(() => {});

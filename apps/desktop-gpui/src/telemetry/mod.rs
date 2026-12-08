@@ -1,5 +1,6 @@
 mod analytics;
 mod reason;
+mod schema;
 mod sentry;
 
 use std::path::Path;

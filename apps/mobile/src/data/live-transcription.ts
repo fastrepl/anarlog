@@ -19,6 +19,7 @@ import {
   checkAiDataSharingConsent,
   getPrivacyPreferences,
   subscribePrivacyPreferences,
+  usageDataHeaders,
 } from "@/settings/privacy-store";
 import { readProviderConfig, readProviderKey } from "@/settings/providers";
 import { ON_DEVICE_TRANSCRIPTION_PROVIDER } from "@/settings/providers-model";
@@ -366,6 +367,7 @@ export class SessionLiveTranscription {
         return;
       }
       this.updateBilling(token);
+      const usageData = await usageDataHeaders();
       if (this.stopping || this.connectAbort.signal.aborted) return;
 
       const Socket = WebSocket as unknown as NativeWebSocketConstructor;
@@ -373,7 +375,7 @@ export class SessionLiveTranscription {
         liveUrl(sampleRate, channels, preferences),
         null,
         {
-          headers: { Authorization: `Bearer ${token}` },
+          headers: { Authorization: `Bearer ${token}`, ...usageData },
         },
       );
       socket.binaryType = "arraybuffer";
