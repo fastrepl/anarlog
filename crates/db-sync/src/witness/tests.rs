@@ -4261,11 +4261,16 @@ async fn replica_sync_worker_emits_outcomes_for_idle_background_and_manual_syncs
         .await
         .expect("timed out waiting for manual completion")
         .unwrap();
-    assert_eq!(
-        event,
-        ReplicaSyncEvent::Completed {
-            trigger: ReplicaSyncTrigger::Manual
-        }
+    let ReplicaSyncEvent::Completed {
+        trigger: ReplicaSyncTrigger::Manual,
+        duration_ms,
+    } = event
+    else {
+        panic!("expected a manual completion, got {event:?}");
+    };
+    assert!(
+        duration_ms >= 120,
+        "manual completion must time the delayed sync, got {duration_ms} ms"
     );
     delay_get.store(false, std::sync::atomic::Ordering::Release);
 
@@ -4277,11 +4282,15 @@ async fn replica_sync_worker_emits_outcomes_for_idle_background_and_manual_syncs
         .await
         .expect("timed out waiting for background transfer completion")
         .unwrap();
-    assert_eq!(
-        event,
-        ReplicaSyncEvent::Completed {
-            trigger: ReplicaSyncTrigger::Background
-        }
+    assert!(
+        matches!(
+            event,
+            ReplicaSyncEvent::Completed {
+                trigger: ReplicaSyncTrigger::Background,
+                ..
+            }
+        ),
+        "{event:?}"
     );
     assert!(post_calls.load(std::sync::atomic::Ordering::Acquire) >= 1);
 
@@ -4308,14 +4317,17 @@ async fn replica_sync_worker_emits_outcomes_for_idle_background_and_manual_syncs
         .await
         .expect("timed out waiting for manual failure event")
         .unwrap();
-    assert_eq!(
-        event,
-        ReplicaSyncEvent::Failed {
-            trigger: ReplicaSyncTrigger::Manual,
-            message: "Accepted cloud read was rejected with status 500 Internal Server Error"
-                .to_string(),
-            first_in_streak: true,
-        }
+    assert!(
+        matches!(
+            &event,
+            ReplicaSyncEvent::Failed {
+                trigger: ReplicaSyncTrigger::Manual,
+                message,
+                first_in_streak: true,
+                ..
+            } if message == "Accepted cloud read was rejected with status 500 Internal Server Error"
+        ),
+        "{event:?}"
     );
 }
 
@@ -4433,11 +4445,15 @@ async fn replica_sync_worker_emits_background_completion_for_prequeued_startup_u
         .await
         .expect("timed out waiting for prequeued startup upload completion")
         .unwrap();
-    assert_eq!(
-        event,
-        ReplicaSyncEvent::Completed {
-            trigger: ReplicaSyncTrigger::Background
-        }
+    assert!(
+        matches!(
+            event,
+            ReplicaSyncEvent::Completed {
+                trigger: ReplicaSyncTrigger::Background,
+                ..
+            }
+        ),
+        "{event:?}"
     );
     assert!(post_calls.load(std::sync::atomic::Ordering::Acquire) >= 1);
 }

@@ -1353,14 +1353,23 @@ impl Sync {
             let telemetry_task = tokio::spawn(async move {
                 loop {
                     match events.recv().await {
-                        Ok(ReplicaSyncEvent::Completed { trigger }) => {
+                        Ok(ReplicaSyncEvent::Completed {
+                            trigger,
+                            duration_ms,
+                        }) => {
                             crate::telemetry::track(
                                 "cloud_sync_completed",
-                                &[("trigger", json!(trigger.as_str()))],
+                                &[
+                                    ("trigger", json!(trigger.as_str())),
+                                    ("sync_duration_ms", json!(duration_ms)),
+                                ],
                             );
                         }
                         Ok(ReplicaSyncEvent::Failed {
-                            trigger, message, ..
+                            trigger,
+                            message,
+                            duration_ms,
+                            ..
                         }) => {
                             let [failure_stage, error_code, retryable] =
                                 crate::telemetry::failure_properties_text(&message, "sync");
@@ -1368,6 +1377,7 @@ impl Sync {
                                 "cloud_sync_failed",
                                 &[
                                     ("trigger", json!(trigger.as_str())),
+                                    ("sync_duration_ms", json!(duration_ms)),
                                     failure_stage,
                                     error_code,
                                     retryable,

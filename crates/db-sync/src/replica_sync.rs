@@ -82,6 +82,7 @@ pub(crate) fn spawn_replica_sync_with_test_intervals(
         let mut waiting_for_remote = false;
         let mut active_trigger: Option<ReplicaSyncTrigger> = None;
         let mut active_transferred = false;
+        let mut active_elapsed = std::time::Duration::ZERO;
         let mut failure_streak: u32 = 0;
         loop {
             let witness_changed = hook.witness_changed.notified();
@@ -169,15 +170,20 @@ pub(crate) fn spawn_replica_sync_with_test_intervals(
             let generation = hook.config_generation();
             if hook.take_manual_sync_requested() {
                 active_trigger = Some(ReplicaSyncTrigger::Manual);
+                active_elapsed = std::time::Duration::ZERO;
             } else if active_trigger.is_none() {
                 active_trigger = Some(ReplicaSyncTrigger::Background);
+                active_elapsed = std::time::Duration::ZERO;
             }
             hook.replica_sync_started();
+            let pass_started = tokio::time::Instant::now();
             let result = tokio::select! {
                 biased;
                 _ = &mut shutdown_rx => return,
                 result = hook.sync_replica_transport_with_activity(db.pool()) => result,
             };
+            active_elapsed += pass_started.elapsed();
+            let duration_ms = u64::try_from(active_elapsed.as_millis()).unwrap_or(u64::MAX);
             if !hook.replica_transport_configured() || hook.config_generation() != generation {
                 waiting_for_remote = false;
                 active_trigger = None;
@@ -232,7 +238,10 @@ pub(crate) fn spawn_replica_sync_with_test_intervals(
                         .unwrap_or(ReplicaSyncTrigger::Background);
                     hook.replica_sync_succeeded();
                     if trigger == ReplicaSyncTrigger::Manual || did_transfer {
-                        hook.emit_replica_event(ReplicaSyncEvent::Completed { trigger });
+                        hook.emit_replica_event(ReplicaSyncEvent::Completed {
+                            trigger,
+                            duration_ms,
+                        });
                     }
                 }
                 Ok((ReplicaSyncOutcome::WaitingForRemote, transferred)) => {
@@ -257,6 +266,7 @@ pub(crate) fn spawn_replica_sync_with_test_intervals(
                         hook.emit_replica_event(ReplicaSyncEvent::Failed {
                             trigger,
                             message: error.to_string(),
+                            duration_ms,
                             first_in_streak,
                         });
                     }

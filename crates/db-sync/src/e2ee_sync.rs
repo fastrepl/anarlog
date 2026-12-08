@@ -111,14 +111,18 @@ impl ReplicaSyncTrigger {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReplicaSyncEvent {
+    /// `duration_ms` is the time spent syncing across the trigger's passes, excluding waits
+    /// between them.
     Completed {
         trigger: ReplicaSyncTrigger,
+        duration_ms: u64,
     },
     /// `message` is the sync error text, for classifying the failure; never send it as is.
     /// Background failures are emitted only when `first_in_streak`; manual ones always are.
     Failed {
         trigger: ReplicaSyncTrigger,
         message: String,
+        duration_ms: u64,
         first_in_streak: bool,
     },
 }
