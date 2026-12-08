@@ -1832,6 +1832,25 @@ test("an anonymous id is linked to an account only after that link is saved", ()
     assert.equal(saved.$anon_distinct_id, anonymousId);
   }));
 
+test("an upgraded install keeps its legacy anonymous id and links it at the first sign-in", () =>
+  withRecordedAnalytics(async (sentEvent) => {
+    for (const key of [...fixture.storage.keys()]) {
+      if (key.startsWith("anarlog:analytics:")) fixture.storage.delete(key);
+    }
+    const legacyId = "6f1d2c3b-4a5e-4f60-8b7c-9d0e1f2a3b4c";
+    fixture.storage.set("anarlog:analytics:distinct-id", legacyId);
+
+    const upgraded = await launchAnalytics("legacy-upgrade");
+    upgraded.identifyAnalytics(null);
+    upgraded.captureAnalytics("legacy_opened");
+    const opened = await sentEvent("legacy_opened");
+    upgraded.identifyAnalytics("legacy-account");
+    const identify = await sentEvent("$identify", "legacy-account");
+
+    assert.equal(opened.distinct_id, legacyId);
+    assert.equal(identify.$anon_distinct_id, legacyId);
+  }));
+
 test("first-run usage data opt-out stops analytics and error reports in one write", async () => {
   globalThis.__DEV__ = false;
   const { captureAnalytics } = await import("../lib/analytics.ts");
