@@ -343,10 +343,13 @@ impl LazyPosthogClient {
     }
 }
 
+type Consent = Arc<dyn Fn() -> bool + Send + Sync>;
+
 #[derive(Clone)]
 pub struct AnalyticsClient {
     posthog: Option<Arc<LazyPosthogClient>>,
     event_properties: HashMap<String, serde_json::Value>,
+    consent: Option<Consent>,
 }
 
 #[derive(Default)]
@@ -354,6 +357,7 @@ pub struct AnalyticsClientBuilder {
     posthog_key: Option<String>,
     posthog_endpoint: Option<String>,
     event_properties: HashMap<String, serde_json::Value>,
+    consent: Option<Consent>,
 }
 
 impl AnalyticsClientBuilder {
@@ -363,6 +367,12 @@ impl AnalyticsClientBuilder {
         value: impl Into<serde_json::Value>,
     ) -> Self {
         self.event_properties.insert(key.into(), value.into());
+        self
+    }
+
+    /// Checked before every request, so a call that sends several stops once consent is withdrawn.
+    pub fn with_consent(mut self, consent: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+        self.consent = Some(Arc::new(consent));
         self
     }
 
@@ -390,12 +400,16 @@ impl AnalyticsClientBuilder {
         AnalyticsClient {
             posthog,
             event_properties: sanitized_properties(&self.event_properties),
+            consent: self.consent,
         }
     }
 }
 
 impl AnalyticsClient {
     async fn capture(&self, state: &PosthogState, mut event: Event) -> Result<(), Error> {
+        if self.consent.as_ref().is_some_and(|consent| !consent()) {
+            return Err(Error::NoConsent);
+        }
         for (key, value) in &self.event_properties {
             let _ = event.insert_prop(key, value);
         }

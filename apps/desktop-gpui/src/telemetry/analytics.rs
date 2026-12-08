@@ -128,7 +128,7 @@ struct AnalyticsCore {
     last_settings: Mutex<Option<(String, Map<String, Value>)>>,
     pending_settings: Mutex<Option<Map<String, Value>>>,
     runtime: tokio::runtime::Handle,
-    enabled: Box<dyn Fn() -> bool + Send + Sync>,
+    enabled: Arc<dyn Fn() -> bool + Send + Sync>,
 }
 
 struct AnalyticsHolder {
@@ -156,7 +156,7 @@ pub(super) fn init(channel: Option<Channel>, shipping_store: Option<Arc<StoreJso
         builder = builder.with_posthog(key);
     }
     let mut core = AnalyticsCore::new(
-        builder.build(),
+        builder,
         runtime.handle().clone(),
         shipping_store,
         Box::new(super::telemetry_enabled),
@@ -193,12 +193,16 @@ fn device_id(store: Option<&StoreJson>) -> String {
 }
 
 impl AnalyticsCore {
+    /// The client checks `enabled` again before each request, so a call that sends several stops
+    /// as soon as usage data is turned off.
     fn new(
-        client: AnalyticsClient,
+        client: AnalyticsClientBuilder,
         runtime: tokio::runtime::Handle,
         shipping_store: Option<Arc<StoreJson>>,
         enabled: Box<dyn Fn() -> bool + Send + Sync>,
     ) -> Self {
+        let enabled: Arc<dyn Fn() -> bool + Send + Sync> = Arc::from(enabled);
+        let consent = enabled.clone();
         let legacy_aliased_at_startup = shipping_store.as_ref().is_some_and(|store| {
             store
                 .get(ANALYTICS_STORE_SCOPE, LEGACY_ALIAS_STORE_KEY)
@@ -207,7 +211,7 @@ impl AnalyticsCore {
                 == Some(Value::Bool(true))
         });
         Self {
-            client,
+            client: client.with_consent(move || consent()).build(),
             permits: Arc::new(Semaphore::new(MAX_CONCURRENT_EVENTS)),
             in_flight: InFlightTracker::new(),
             legacy_aliased_at_startup,
@@ -775,9 +779,8 @@ mod tests {
                 .mount(&server)
                 .await;
         });
-        let client = AnalyticsClientBuilder::default()
-            .with_posthog_endpoint("phc_test", server.uri())
-            .build();
+        let client =
+            AnalyticsClientBuilder::default().with_posthog_endpoint("phc_test", server.uri());
         let enabled = Arc::new(AtomicBool::new(false));
         let toggle = enabled.clone();
         let core = AnalyticsCore::new(
@@ -840,9 +843,8 @@ mod tests {
                 .mount(&server)
                 .await;
         });
-        let client = AnalyticsClientBuilder::default()
-            .with_posthog_endpoint("phc_test", server.uri())
-            .build();
+        let client =
+            AnalyticsClientBuilder::default().with_posthog_endpoint("phc_test", server.uri());
         let core = AnalyticsCore::new(
             client,
             rt.handle().clone(),
@@ -866,6 +868,7 @@ mod tests {
                 crate::product::settings::decode(&watch.snapshots.borrow().rows).unwrap();
             super::super::apply_consent(&snapshot);
             assert!(core.track("before_opt_out".into(), &[]));
+            assert!(core.flush(Duration::from_secs(5)));
 
             let saved = crate::product::settings::save(
                 &settings,
@@ -907,9 +910,8 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(StoreJson::at(dir.path().join("store.json")));
-        let client = AnalyticsClientBuilder::default()
-            .with_posthog_endpoint("phc_test", server.uri())
-            .build();
+        let client =
+            AnalyticsClientBuilder::default().with_posthog_endpoint("phc_test", server.uri());
         let core = AnalyticsCore::new(
             client,
             rt.handle().clone(),
@@ -1014,7 +1016,7 @@ mod tests {
         let store = Arc::new(StoreJson::at(dir.path().join("store.json")));
         let core = |store: Option<Arc<StoreJson>>| {
             AnalyticsCore::new(
-                AnalyticsClientBuilder::default().build(),
+                AnalyticsClientBuilder::default(),
                 rt.handle().clone(),
                 store,
                 Box::new(|| true),
@@ -1042,9 +1044,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(StoreJson::at(dir.path().join("store.json")));
         let core = AnalyticsCore::new(
-            AnalyticsClientBuilder::default()
-                .with_posthog_endpoint("phc_test", server.uri())
-                .build(),
+            AnalyticsClientBuilder::default().with_posthog_endpoint("phc_test", server.uri()),
             rt.handle().clone(),
             Some(store),
             Box::new(|| true),
@@ -1104,9 +1104,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(StoreJson::at(dir.path().join("store.json")));
         let core = AnalyticsCore::new(
-            AnalyticsClientBuilder::default()
-                .with_posthog_endpoint("phc_test", server.uri())
-                .build(),
+            AnalyticsClientBuilder::default().with_posthog_endpoint("phc_test", server.uri()),
             rt.handle().clone(),
             Some(store),
             Box::new(|| true),
@@ -1136,6 +1134,47 @@ mod tests {
     }
 
     #[test]
+    fn turning_usage_data_off_during_identify_stops_its_next_request() {
+        let rt = runtime();
+        let server = rt.block_on(MockServer::start());
+        rt.block_on(async {
+            Mock::given(method("POST"))
+                .and(path("/i/v0/e/"))
+                .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_millis(500)))
+                .mount(&server)
+                .await;
+        });
+        let enabled = Arc::new(AtomicBool::new(true));
+        let toggle = enabled.clone();
+        let core = AnalyticsCore::new(
+            AnalyticsClientBuilder::default().with_posthog_endpoint("phc_test", server.uri()),
+            rt.handle().clone(),
+            None,
+            Box::new(move || toggle.load(Ordering::SeqCst)),
+        );
+
+        assert!(core.identify("user-1", false, "pro", None, None));
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while rt.block_on(server.received_requests()).unwrap().is_empty() {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        enabled.store(false, Ordering::SeqCst);
+        assert!(core.flush(Duration::from_secs(5)));
+
+        let events: Vec<String> = rt
+            .block_on(server.received_requests())
+            .unwrap()
+            .iter()
+            .map(|request| {
+                let body: Value = serde_json::from_slice(&request.body).unwrap();
+                body["event"].as_str().unwrap_or_default().to_owned()
+            })
+            .collect();
+        assert_eq!(events, ["$identify"]);
+    }
+
+    #[test]
     fn failed_first_open_can_retry_until_persisted() {
         let rt = runtime();
         let server = rt.block_on(MockServer::start());
@@ -1155,9 +1194,8 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(StoreJson::at(dir.path().join("store.json")));
-        let client = AnalyticsClientBuilder::default()
-            .with_posthog_endpoint("phc_test", server.uri())
-            .build();
+        let client =
+            AnalyticsClientBuilder::default().with_posthog_endpoint("phc_test", server.uri());
         let core = AnalyticsCore::new(
             client,
             rt.handle().clone(),
@@ -1195,9 +1233,7 @@ mod tests {
             )
             .unwrap();
         let legacy_core = AnalyticsCore::new(
-            AnalyticsClientBuilder::default()
-                .with_posthog_endpoint("phc_test", server.uri())
-                .build(),
+            AnalyticsClientBuilder::default().with_posthog_endpoint("phc_test", server.uri()),
             rt.handle().clone(),
             Some(legacy_store.clone()),
             Box::new(|| true),
