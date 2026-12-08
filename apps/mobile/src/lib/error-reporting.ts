@@ -9,8 +9,10 @@ import { Platform } from "react-native";
 
 import { isUserError, isUserErrorEvent } from "@anlg/user-error";
 
+import { getAnonymousId } from "@/lib/analytics";
 import { env } from "@/lib/env";
 import {
+  errorReportingUser,
   normalizeOperationalError,
   operationalErrorMetadata,
   sanitizeBreadcrumb,
@@ -25,11 +27,22 @@ import {
 
 type ErrorContextValue = null | boolean | number | string;
 const capturedErrors = new WeakSet<object>();
+let accountUserId: string | null = null;
 
 export function sanitizeErrorEvent(event: ErrorEvent): ErrorEvent {
   return sanitizeMobileErrorEvent(
     event as unknown as MobileErrorEvent,
   ) as unknown as ErrorEvent;
+}
+
+async function withErrorReportingUser(event: ErrorEvent) {
+  const user = await errorReportingUser(
+    getPrivacyPreferences().analytics,
+    accountUserId,
+    getAnonymousId,
+  );
+  if (user) event.user = user;
+  return event;
 }
 
 function appDist(): string | undefined {
@@ -54,7 +67,7 @@ function startErrorReporting() {
     beforeSend: (event) =>
       !getPrivacyPreferences().errorReports || isUserErrorEvent(event)
         ? null
-        : sanitizeErrorEvent(event),
+        : withErrorReportingUser(sanitizeErrorEvent(event)),
     beforeBreadcrumb: (breadcrumb) =>
       sanitizeBreadcrumb(breadcrumb as Breadcrumb),
     // The native SDKs send their own reports without beforeSend, so those
@@ -165,6 +178,6 @@ export function addNavigationBreadcrumb(from: string | null, to: string) {
   });
 }
 
-export function setErrorReportingUser(_userId: string | null) {
-  Sentry.setUser(null);
+export function setErrorReportingUser(userId: string | null) {
+  accountUserId = userId;
 }

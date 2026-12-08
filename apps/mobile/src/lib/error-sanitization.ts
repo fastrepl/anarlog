@@ -99,16 +99,33 @@ function sanitizeTags(tags: Record<string, unknown> | undefined) {
   return Object.keys(safe).length > 0 ? safe : undefined;
 }
 
+const APP_BUNDLE_RE = /^app:\/\/\/[a-zA-Z0-9_.-]{1,128}$/;
+
+// The SDK rewrites bundle frames to app:///<bundle>, which holds no device path and is what
+// Sentry matches against the uploaded source maps.
 function sanitizeStacktrace(stacktrace: StacktraceLike): StacktraceLike {
   return {
     frames: stacktrace.frames?.map((frame) => ({
       colno: frame.colno,
-      filename: "source",
+      filename:
+        frame.filename && APP_BUNDLE_RE.test(frame.filename)
+          ? frame.filename
+          : "source",
       function: safeStackFunction(frame.function),
       in_app: frame.in_app,
       lineno: frame.lineno,
     })),
   };
+}
+
+/** Links a report to the PostHog distinct id only while usage analytics are allowed. */
+export async function errorReportingUser(
+  analyticsAllowed: boolean,
+  accountUserId: string | null,
+  installId: () => Promise<string>,
+): Promise<{ id: string } | undefined> {
+  if (!analyticsAllowed) return undefined;
+  return { id: accountUserId ?? (await installId()) };
 }
 
 export function sanitizeBreadcrumb<T extends BreadcrumbLike>(breadcrumb: T): T {

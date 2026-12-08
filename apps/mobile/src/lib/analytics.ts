@@ -49,7 +49,7 @@ let sessionId = randomUUID();
 let lastEventAt = Date.now();
 let lifecycleStarted = false;
 
-function getAnonymousId() {
+export function getAnonymousId() {
   anonymousIdPromise ??= (async () => {
     const stored = await AsyncStorage.getItem(DISTINCT_ID_KEY).catch(
       () => null,

@@ -27,6 +27,8 @@ const providerValidationUrl = new URL(
   "../../../../packages/provider-validation/src/index.ts",
   import.meta.url,
 ).href;
+// Error reporting loads the analytics module, which reads Metro's __DEV__ global on import.
+globalThis.__DEV__ = false;
 const fixture = (globalThis.mobileSettingsFixture = {
   db: null,
   keys: new Map(),

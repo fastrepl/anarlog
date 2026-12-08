@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  errorReportingUser,
   normalizeOperationalError,
   operationalErrorMetadata,
   sanitizeMobileErrorEvent,
@@ -132,5 +133,63 @@ test("normalizes messages without copying source paths", () => {
     code: "refresh_token_not_found",
     stage: "auth_bootstrap",
     status: 401,
+  });
+});
+
+test("keeps app bundle frames for source maps but no device paths", () => {
+  const event = sanitizeMobileErrorEvent({
+    exception: {
+      values: [
+        {
+          type: "Error",
+          stacktrace: {
+            frames: [
+              {
+                filename: "app:///index.android.bundle",
+                function: "saveSession",
+                lineno: 1,
+                colno: 2,
+              },
+              {
+                filename:
+                  "/private/var/containers/Bundle/Application/0A1B/Anarlog.app/main.jsbundle",
+                function: "loadSession",
+                lineno: 3,
+              },
+            ],
+          },
+        },
+      ],
+    },
+  });
+
+  assert.deepEqual(event.exception?.values?.[0]?.stacktrace?.frames, [
+    {
+      colno: 2,
+      filename: "app:///index.android.bundle",
+      function: "saveSession",
+      in_app: undefined,
+      lineno: 1,
+    },
+    {
+      colno: undefined,
+      filename: "source",
+      function: "loadSession",
+      in_app: undefined,
+      lineno: 3,
+    },
+  ]);
+});
+
+test("links reports to the PostHog distinct id only while analytics are allowed", async () => {
+  const installId = async () => "8b0f1c52-6f0e-4f3a-9c43-2d9a8a7d6e10";
+  const account = "6f9619ff-8b86-4d01-b42d-00cf4fc964ff";
+
+  assert.equal(await errorReportingUser(false, account, installId), undefined);
+  assert.deepEqual(await errorReportingUser(true, account, installId), {
+    id: account,
+  });
+  assert.deepEqual(await errorReportingUser(true, null, installId), {
+    id: "8b0f1c52-6f0e-4f3a-9c43-2d9a8a7d6e10",
   });
 });
