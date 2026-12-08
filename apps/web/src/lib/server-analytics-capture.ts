@@ -6,8 +6,14 @@ import {
 } from "./analytics-sanitization.ts";
 
 const SERVER_ANALYTICS_PROPERTY_KEYS = new Set([
+  "$pathname",
+  "analytics",
+  "analytics_consent",
   "checkout_type",
+  "choice",
   "entry_point",
+  "landing",
+  "marketing",
   "period",
   "plan",
 ]);
@@ -31,6 +37,7 @@ export async function sendServerAnalytics({
   timestamp,
   properties = {},
   insertId,
+  surface = "api",
   fetcher = fetch,
 }: {
   apiKey: string;
@@ -40,6 +47,7 @@ export async function sendServerAnalytics({
   timestamp: Date;
   properties?: Record<string, unknown>;
   insertId?: string;
+  surface?: "api" | "web";
   fetcher?: typeof fetch;
 }) {
   // Retries need the same UUID, distinct ID, event, and timestamp. The identity
@@ -66,7 +74,7 @@ export async function sendServerAnalytics({
         $insert_id: uuid,
         $process_person_profile: false,
         $geoip_disable: true,
-        surface: "api",
+        surface,
         analytics_schema_version: 1,
         app_version: appVersion,
       },

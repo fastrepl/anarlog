@@ -59,6 +59,7 @@ pub struct Toast {
     action: Option<ToastAction>,
     duration: Option<Duration>,
     dismissible: bool,
+    action_dismisses: bool,
     gauge: Option<(Instant, Duration)>,
     on_dismiss: Option<Handler>,
 }
@@ -77,6 +78,7 @@ impl Toast {
             action: None,
             duration,
             dismissible: true,
+            action_dismisses: true,
             gauge: None,
             on_dismiss: None,
         }
@@ -169,6 +171,13 @@ impl Toast {
     /// Without it the toast has no Dismiss button (`closeButton: false`).
     pub fn dismissible(mut self, dismissible: bool) -> Self {
         self.dismissible = dismissible;
+        self
+    }
+
+    /// Keeps the toast up after its action runs (`action.dismissOnClick: false`), for a
+    /// condition that only clears on its own, such as an expired session.
+    pub fn keep_on_action(mut self) -> Self {
+        self.action_dismisses = false;
         self
     }
 
@@ -407,22 +416,24 @@ pub(crate) fn trigger_action(id: &str, window: &mut Window, cx: &mut App) -> boo
     let Some(store) = cx.try_global::<ToastStore>().map(|store| store.0.clone()) else {
         return false;
     };
-    let handler = store.read(cx).items.iter().find_map(|item| {
+    let action = store.read(cx).items.iter().find_map(|item| {
         (item.toast.id.as_ref() == id && item.leaving.is_none())
             .then(|| {
                 item.toast
                     .action
                     .as_ref()
-                    .map(|action| action.handler.clone())
+                    .map(|action| (action.handler.clone(), item.toast.action_dismisses))
             })
             .flatten()
     });
-    let Some(handler) = handler else {
+    let Some((handler, close)) = action else {
         return false;
     };
     handler(window, cx);
-    let id = SharedString::from(id.to_owned());
-    store.update(cx, |this, cx| this.close(id, cx));
+    if close {
+        let id = SharedString::from(id.to_owned());
+        store.update(cx, |this, cx| this.close(id, cx));
+    }
     true
 }
 
@@ -547,14 +558,16 @@ impl Toasts {
         };
         // Handlers run outside this store's update: they may post or dismiss toasts.
         let store = cx.entity().downgrade();
-        let run = move |id: SharedString, handler: Option<Handler>| {
+        let run = move |id: SharedString, handler: Option<Handler>, close: bool| {
             let store = store.clone();
             move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
                 cx.stop_propagation();
                 if let Some(handler) = &handler {
                     handler(window, cx);
                 }
-                let _ = store.update(cx, |this, cx| this.close(id.clone(), cx));
+                if close {
+                    let _ = store.update(cx, |this, cx| this.close(id.clone(), cx));
+                }
             }
         };
         let mut actions = Vec::new();
@@ -568,7 +581,11 @@ impl Toasts {
                         &colors,
                     )
                     .when_some(action.locale, |button, locale| button.a11y_language(locale))
-                    .on_click(run(id.clone(), Some(action.handler))),
+                    .on_click(run(
+                        id.clone(),
+                        Some(action.handler),
+                        toast.action_dismisses,
+                    )),
                 );
             }
             if toast.dismissible {
@@ -581,7 +598,7 @@ impl Toasts {
                         &colors,
                     )
                     .a11y_language(dismiss.locale)
-                    .on_click(run(id.clone(), toast.on_dismiss.clone())),
+                    .on_click(run(id.clone(), toast.on_dismiss.clone(), true)),
                 );
             }
         }

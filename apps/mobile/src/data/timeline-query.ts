@@ -1,7 +1,9 @@
+import { ACCOUNT_SCOPE_CTE, visibleToAccount } from "./account-scope.ts";
+
 export const TIMELINE_PAGE_SIZE = 40;
 
 export const TIMELINE_SQL = `
-WITH dated_sessions AS (
+WITH ${ACCOUNT_SCOPE_CTE}, dated_sessions AS (
   SELECT id, title, created_at, event_json, folder_path,
     COALESCE(
       CASE WHEN json_valid(event_json) THEN
@@ -11,7 +13,7 @@ WITH dated_sessions AS (
       julianday(created_at)
     ) AS started_at_day
   FROM sessions
-  WHERE deleted_at IS NULL
+  WHERE deleted_at IS NULL AND ${visibleToAccount("sessions")}
 ), grouped_sessions AS (
   SELECT *, CASE WHEN started_at_day > julianday(?) THEN 0 ELSE 1 END AS time_group
   FROM dated_sessions

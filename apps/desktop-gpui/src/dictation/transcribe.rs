@@ -147,7 +147,11 @@ pub(crate) async fn target(services: &ProviderServices, request: &Request) -> Re
     } else {
         model.clone()
     };
-    let unavailable_here = is_local(&provider, &model) && !LOCAL_AVAILABLE;
+    let unavailable_here = if provider == "local_file" || model == "local-file" {
+        crate::product::local::whisper::unavailable().is_some()
+    } else {
+        is_local(&provider, &model) && !LOCAL_AVAILABLE
+    };
     let batch = batch_provider(&provider, &model).ok();
     // Without a fallback, a choice that needs setup names its fix.
     let mut setup = provider.is_empty().then_some(Setup::Provider);

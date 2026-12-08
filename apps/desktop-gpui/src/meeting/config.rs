@@ -1,6 +1,9 @@
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
-use anlg_listener_core::{TranscriptionMode, actors::SessionParams};
+use anlg_listener_core::{
+    TranscriptionMode,
+    actors::{SessionParams, resolve_transcription_mode},
+};
 use anlg_listener2_core::{BatchParams, BatchProvider};
 use desktop_runtime::{Result, RuntimeHandle, ServiceError, SessionId};
 use futures::future::BoxFuture;
@@ -43,7 +46,7 @@ pub enum Setup {
 }
 
 impl Setup {
-    pub fn message(self) -> &'static str {
+    pub const fn message(self) -> &'static str {
         match self {
             Self::Provider => "Transcription isn't set up. Choose a provider in Settings.",
             Self::SignIn => {
@@ -254,7 +257,7 @@ impl ProviderServices {
         if provider.is_empty() || model.is_empty() {
             return Err(match kind {
                 ProviderKind::Stt => Setup::Provider.into(),
-                ProviderKind::Llm => failure("Choose a provider and model in settings."),
+                ProviderKind::Llm => failure(NO_PROVIDER),
             });
         }
         self.connect(preferences, kind, provider, model, batch)
@@ -282,10 +285,10 @@ impl ProviderServices {
         let local = stt && is_local(&connection.provider, &connection.model)
             || !stt && connection.provider == "local";
         if local {
-            let file = if connection.provider == "local_file" || connection.model == "local-file" {
+            let file = if connection.model == "local-file" {
                 let path = preferences.text("local_stt_model_path");
                 if path.is_empty() {
-                    return Err(failure("Choose a local transcription model file."));
+                    return Err(failure(NO_LOCAL_MODEL_FILE));
                 }
                 Some(PathBuf::from(path))
             } else {
@@ -326,14 +329,14 @@ impl ProviderServices {
                 return Err(if stt {
                     Setup::SignIn.into()
                 } else {
-                    failure("Sign in to use Anarlog AI.")
+                    failure(SIGNED_OUT_CLOUD)
                 });
             }
             if !access.is_paid {
                 return Err(if stt {
                     Setup::Plan.into()
                 } else {
-                    failure("Anarlog AI requires an active paid plan or trial.")
+                    failure(PLAN_LAPSED)
                 });
             }
             // Hosted credentials only travel to the configured first-party API.
@@ -353,25 +356,37 @@ impl ProviderServices {
                     ProviderKind::Stt => stt_base(&connection.provider),
                     ProviderKind::Llm => super::provider::default_base(&connection.provider),
                 }
-                .ok_or_else(|| failure("Configure this provider's base URL."))?;
+                .ok_or_else(|| failure(MISSING_BASE_URL))?;
             }
-            connection.api_key = (self.secret)(kind, connection.provider.clone())
-                .await?
+            let key_optional = match kind {
+                ProviderKind::Stt => matches!(connection.provider.as_str(), "nvidia" | "custom"),
+                ProviderKind::Llm => matches!(
+                    connection.provider.as_str(),
+                    "ollama" | "lmstudio" | "custom" | "apple_foundation"
+                ),
+            };
+            let stored = match (self.secret)(kind, connection.provider.clone()).await {
+                Ok(stored) => stored,
+                // A keyless local server must work where no keyring runs, as on minimal Linux desktops.
+                Err(_)
+                    if key_optional
+                        && reqwest::Url::parse(&connection.base_url).is_ok_and(|url| {
+                            crate::product::providers::is_private_network_url(&url)
+                        }) =>
+                {
+                    None
+                }
+                Err(error) => return Err(error),
+            };
+            connection.api_key = stored
                 .unwrap_or_else(|| config["api_key"].as_str().unwrap_or_default().into())
                 .trim()
                 .into();
-            if connection.api_key.trim().is_empty()
-                && ((stt && !matches!(connection.provider.as_str(), "nvidia" | "custom"))
-                    || (!stt
-                        && !matches!(
-                            connection.provider.as_str(),
-                            "ollama" | "lmstudio" | "custom" | "apple_foundation"
-                        )))
-            {
+            if connection.api_key.is_empty() && !key_optional {
                 return Err(if stt {
                     Setup::ApiKey.into()
                 } else {
-                    failure("Save this provider's API key in secure settings.")
+                    failure(MISSING_API_KEY)
                 });
             }
         }
@@ -423,9 +438,7 @@ impl ProviderServices {
         normalize_keywords(&mut keywords);
         let languages = preferences.languages()?;
         if connection.provider == "nvidia" && languages.len() > 1 {
-            return Err(ServiceError::Unsupported(
-                "NVIDIA Speech NIM live transcription supports at most one spoken language.".into(),
-            ));
+            return Err(ServiceError::Unsupported(NVIDIA_ONE_LANGUAGE.into()));
         }
         let mut base_url = connection.base_url;
         if connection.provider == "nvidia"
@@ -472,22 +485,79 @@ impl ProviderServices {
 
     /// The first installed on-device engine, in the provider list's order, so a recording
     /// whose chosen transcription needs setup still gets transcribed without leaving the device.
+    /// An engine counts only when the model and language it will run are already downloaded.
     async fn ready_on_device(&self, preferences: &Preferences, batch: bool) -> Option<Connection> {
         let installed = (self.on_device)().await.installed_stt_models;
+        // Capture start refuses a batch engine when the recording's audio isn't saved.
+        let live_only = !batch
+            && Retention::from_setting(preferences.value("audio_retention"))
+                .is_ok_and(|retention| retention == Retention::Never);
         for provider in crate::product::provider_catalog::STT {
             for model in crate::product::provider_catalog::stt_models(provider.id) {
-                if is_local(provider.id, model)
-                    && installed.contains(*model)
-                    && let Ok(connection) = self
-                        .connect(
-                            preferences,
-                            ProviderKind::Stt,
-                            provider.id.into(),
-                            (*model).into(),
-                            batch,
-                        )
-                        .await
+                // Soniqo's batch path runs its batch model, whose assets are downloaded separately.
+                let soniqo = model
+                    .parse::<anlg_transcribe_soniqo::SoniqoModel>()
+                    .ok()
+                    .filter(|_| provider.id == "soniqo")
+                    .map(|soniqo| if batch { soniqo.batch_model() } else { soniqo });
+                let model = soniqo.map_or(*model, |soniqo| soniqo.as_str());
+                if !is_local(provider.id, model) || !installed.contains(model) {
+                    continue;
+                }
+                if let Some(soniqo) = soniqo
+                    && !preferences
+                        .languages()
+                        .is_ok_and(|languages| soniqo.supports_languages(&languages))
                 {
+                    continue;
+                }
+                // Apple Speech runs the meeting's language, which may differ from the one
+                // Settings downloaded.
+                if provider.id == "apple_speech" {
+                    let Ok(languages) = preferences.languages() else {
+                        continue;
+                    };
+                    let downloaded = tokio::task::spawn_blocking(move || {
+                        anlg_transcribe_speechanalyzer::resolve_session_locale(&languages)
+                            .is_some_and(|locale| {
+                                anlg_transcribe_speechanalyzer::is_model_downloaded(&locale)
+                                    .unwrap_or(false)
+                            })
+                    })
+                    .await
+                    .unwrap_or(false);
+                    if !downloaded {
+                        continue;
+                    }
+                }
+                if let Ok(connection) = self
+                    .connect(
+                        preferences,
+                        ProviderKind::Stt,
+                        provider.id.into(),
+                        model.into(),
+                        batch,
+                    )
+                    .await
+                {
+                    if live_only
+                        && preferences.languages().is_ok_and(|languages| {
+                            resolve_transcription_mode(
+                                if connection.provider == "local_file"
+                                    || connection.model == "local-file"
+                                {
+                                    TranscriptionMode::Batch
+                                } else {
+                                    TranscriptionMode::Live
+                                },
+                                &connection.base_url,
+                                &connection.model,
+                                &languages,
+                            ) == TranscriptionMode::Batch
+                        })
+                    {
+                        continue;
+                    }
                     return Some(connection);
                 }
             }
@@ -559,6 +629,16 @@ impl ProviderServices {
         })?.receive().await
     }
 }
+
+pub(crate) const NO_PROVIDER: &str = "Choose a provider and model in settings.";
+pub(crate) const NO_LOCAL_MODEL_FILE: &str = "Choose a local transcription model file.";
+pub(crate) const SIGNED_OUT_CLOUD: &str = "Sign in to use Anarlog AI.";
+pub(crate) const PLAN_LAPSED: &str = "Anarlog AI requires an active paid plan or trial.";
+pub(crate) const MISSING_BASE_URL: &str = "Configure this provider's base URL.";
+pub(crate) const MISSING_API_KEY: &str = "Save this provider's API key in secure settings.";
+pub(crate) const NVIDIA_ONE_LANGUAGE: &str =
+    "NVIDIA Speech NIM live transcription supports at most one spoken language.";
+pub(crate) const NEEDS_SAVED_AUDIO: &str = "This provider needs saved audio for batch transcription. Choose a live provider for Don’t save.";
 
 pub(crate) fn normalize_keywords(values: &mut Vec<String>) {
     let mut seen = std::collections::HashSet::new();

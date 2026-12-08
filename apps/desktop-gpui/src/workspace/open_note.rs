@@ -3549,7 +3549,16 @@ impl NoteView {
                 .into_any_element();
         }
         let recording = self.mode == SessionMode::Active;
-        let control = crate::i18n::t_resolved(if recording { "Stop" } else { "Record" }, cx);
+        let control = crate::i18n::t_resolved(
+            if recording {
+                "Stop"
+            } else if self.details.is_welcome == Some(true) {
+                "Join & record"
+            } else {
+                "Record"
+            },
+            cx,
+        );
         div()
             .id("record-note")
             .mx_1()
