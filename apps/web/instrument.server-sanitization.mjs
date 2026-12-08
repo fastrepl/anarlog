@@ -1,6 +1,6 @@
 const SAFE_IDENTIFIER_RE = /^[a-zA-Z0-9_.:/-]{1,128}$/;
 const SAFE_STACK_FUNCTION_RE = /^[a-zA-Z0-9_$.[\]<>-]{1,128}$/;
-const DEPLOYED_SOURCE_RE = /^\/(?!Users\/|home\/)[\w./@+[\]-]{1,256}\.m?js$/;
+const DEPLOYED_SOURCE_RE = /^\/var\/task\/[\w./@+[\]-]{1,256}\.m?js$/;
 const SAFE_TAGS = new Set([
   "anarlog.error.stage",
   "anarlog.operation",
@@ -19,7 +19,8 @@ function safeIdentifier(value) {
 }
 
 // A deployed bundle's path holds no request or user data, and Sentry needs it to match the frame
-// to the source map uploaded under the bundle's debug ID. Home directories only appear in local runs.
+// to the source map uploaded under the bundle's debug ID. Vercel runs the bundle from /var/task;
+// any other path belongs to a local or unknown machine.
 function isDeployedSource(value) {
   return typeof value === "string" && DEPLOYED_SOURCE_RE.test(value);
 }

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 
 import { refreshCookieConsent } from "./cookie-consent.ts";
 import {
@@ -8,6 +8,16 @@ import {
   sanitizeErrorEvent,
   startSessionsWithAnalyticsConsent,
 } from "./error-reporting.ts";
+
+function setPageOrigin(t: TestContext, origin: string) {
+  Object.defineProperty(globalThis, "location", {
+    value: { origin },
+    configurable: true,
+  });
+  t.after(() => {
+    delete (globalThis as { location?: unknown }).location;
+  });
+}
 
 test("extracts only privacy-safe operational diagnostics", () => {
   assert.deepEqual(
@@ -40,7 +50,8 @@ test("extracts only privacy-safe operational diagnostics", () => {
   );
 });
 
-test("removes private error content while preserving exception diagnostics", () => {
+test("removes private error content while preserving exception diagnostics", (t) => {
+  setPageOrigin(t, "https://anarlog.so");
   const event = sanitizeErrorEvent({
     type: undefined,
     message: "private note",
@@ -138,6 +149,43 @@ test("removes private error content while preserving exception diagnostics", () 
       debug_id: "64a8ba5a-6799-5465-8c8b-6b4417379ca2",
     },
   ]);
+});
+
+test("keeps bundle frames only from the page's own origin", (t) => {
+  setPageOrigin(t, "https://anarlog.so");
+  const event = sanitizeErrorEvent({
+    type: undefined,
+    exception: {
+      values: [
+        {
+          type: "Error",
+          stacktrace: {
+            frames: [
+              {
+                filename: "https://tenant.example/assets/report.js",
+                lineno: 3,
+              },
+            ],
+          },
+        },
+      ],
+    },
+    debug_meta: {
+      images: [
+        {
+          type: "sourcemap",
+          code_file: "https://tenant.example/assets/report.js",
+          debug_id: "64a8ba5a-6799-5465-8c8b-6b4417379ca2",
+        },
+      ],
+    },
+  });
+
+  assert.equal(
+    event.exception?.values?.[0]?.stacktrace?.frames?.[0]?.filename,
+    "source",
+  );
+  assert.deepEqual(event.debug_meta?.images, []);
 });
 
 test("release-health sessions wait for analytics consent and withdrawal reloads the page", (t) => {
