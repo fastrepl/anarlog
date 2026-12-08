@@ -1,0 +1,53 @@
+import { parseAnalyticsConsentStatus } from "./cookie-consent.ts";
+import { hasGlobalPrivacyControl } from "./global-privacy-control.ts";
+import type { PageCountPayload } from "./page-count.ts";
+
+const PAGE_COUNT_ENDPOINT = "/api/page-count";
+
+let landingCounted = false;
+
+function canCount() {
+  return typeof window !== "undefined" && !hasGlobalPrivacyControl();
+}
+
+function sendPageCount(payload: PageCountPayload) {
+  void fetch(PAGE_COUNT_ENDPOINT, {
+    method: "POST",
+    body: JSON.stringify(payload),
+    credentials: "omit",
+    keepalive: true,
+    referrerPolicy: "no-referrer",
+  }).catch(() => {});
+}
+
+export function countAnonymousPageview(pathname: string) {
+  if (!canCount()) return;
+  sendPageCount({
+    type: "pageview",
+    pathname,
+    analytics_consent: parseAnalyticsConsentStatus(document.cookie),
+    landing: !landingCounted,
+  });
+  landingCounted = true;
+}
+
+export function countCookieBannerChoice({
+  acceptType,
+  acceptedCategories,
+}: {
+  acceptType: "all" | "custom" | "necessary";
+  acceptedCategories: string[];
+}) {
+  if (!canCount()) return;
+  sendPageCount({
+    type: "banner_choice",
+    choice:
+      acceptType === "all"
+        ? "accept_all"
+        : acceptType === "necessary"
+          ? "reject_all"
+          : "custom",
+    analytics: acceptedCategories.includes("analytics"),
+    marketing: acceptedCategories.includes("marketing"),
+  });
+}

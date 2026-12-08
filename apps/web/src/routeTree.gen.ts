@@ -21,6 +21,7 @@ import { Route as SecurityRouteImport } from './routes/security'
 import { Route as TermsRouteImport } from './routes/terms'
 import { Route as UpdatePasswordRouteImport } from './routes/update-password'
 import { Route as ViewAppRouteRouteImport } from './routes/_view/app/route'
+import { Route as ApiPageCountRouteImport } from './routes/api/page-count'
 import { Route as ApiShortcutsRouteImport } from './routes/api/shortcuts'
 import { Route as ApiTemplatesRouteImport } from './routes/api/templates'
 import { Route as BlogIndexRouteImport } from './routes/blog/index'
@@ -125,6 +126,11 @@ const ViewAppRouteRoute = ViewAppRouteRouteImport.update({
   id: '/app',
   path: '/app',
   getParentRoute: () => ViewRouteRoute,
+} as any)
+const ApiPageCountRoute = ApiPageCountRouteImport.update({
+  id: '/api/page-count',
+  path: '/api/page-count',
+  getParentRoute: () => rootRouteImport,
 } as any)
 const ApiShortcutsRoute = ApiShortcutsRouteImport.update({
   id: '/api/shortcuts',
@@ -369,6 +375,7 @@ export interface FileRoutesByFullPath {
   '/terms': typeof TermsRoute
   '/update-password': typeof UpdatePasswordRoute
   '/app': typeof ViewAppRouteRouteWithChildren
+  '/api/page-count': typeof ApiPageCountRoute
   '/api/shortcuts': typeof ApiShortcutsRoute
   '/api/templates': typeof ApiTemplatesRoute
   '/blog/$slug': typeof BlogSlugRoute
@@ -426,6 +433,7 @@ export interface FileRoutesByTo {
   '/security': typeof SecurityRoute
   '/terms': typeof TermsRoute
   '/update-password': typeof UpdatePasswordRoute
+  '/api/page-count': typeof ApiPageCountRoute
   '/api/shortcuts': typeof ApiShortcutsRoute
   '/api/templates': typeof ApiTemplatesRoute
   '/blog/$slug': typeof BlogSlugRoute
@@ -486,6 +494,7 @@ export interface FileRoutesById {
   '/terms': typeof TermsRoute
   '/update-password': typeof UpdatePasswordRoute
   '/_view/app': typeof ViewAppRouteRouteWithChildren
+  '/api/page-count': typeof ApiPageCountRoute
   '/api/shortcuts': typeof ApiShortcutsRoute
   '/api/templates': typeof ApiTemplatesRoute
   '/blog/$slug': typeof BlogSlugRoute
@@ -546,6 +555,7 @@ export interface FileRouteTypes {
     | '/terms'
     | '/update-password'
     | '/app'
+    | '/api/page-count'
     | '/api/shortcuts'
     | '/api/templates'
     | '/blog/$slug'
@@ -603,6 +613,7 @@ export interface FileRouteTypes {
     | '/security'
     | '/terms'
     | '/update-password'
+    | '/api/page-count'
     | '/api/shortcuts'
     | '/api/templates'
     | '/blog/$slug'
@@ -662,6 +673,7 @@ export interface FileRouteTypes {
     | '/terms'
     | '/update-password'
     | '/_view/app'
+    | '/api/page-count'
     | '/api/shortcuts'
     | '/api/templates'
     | '/blog/$slug'
@@ -721,6 +733,7 @@ export interface RootRouteChildren {
   SecurityRoute: typeof SecurityRoute
   TermsRoute: typeof TermsRoute
   UpdatePasswordRoute: typeof UpdatePasswordRoute
+  ApiPageCountRoute: typeof ApiPageCountRoute
   ApiShortcutsRoute: typeof ApiShortcutsRoute
   ApiTemplatesRoute: typeof ApiTemplatesRoute
   BlogSlugRoute: typeof BlogSlugRoute
@@ -837,6 +850,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/app'
       preLoaderRoute: typeof ViewAppRouteRouteImport
       parentRoute: typeof ViewRouteRoute
+    }
+    '/api/page-count': {
+      id: '/api/page-count'
+      path: '/api/page-count'
+      fullPath: '/api/page-count'
+      preLoaderRoute: typeof ApiPageCountRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/api/shortcuts': {
       id: '/api/shortcuts'
@@ -1222,6 +1242,7 @@ const rootRouteChildren: RootRouteChildren = {
   SecurityRoute: SecurityRoute,
   TermsRoute: TermsRoute,
   UpdatePasswordRoute: UpdatePasswordRoute,
+  ApiPageCountRoute: ApiPageCountRoute,
   ApiShortcutsRoute: ApiShortcutsRoute,
   ApiTemplatesRoute: ApiTemplatesRoute,
   BlogSlugRoute: BlogSlugRoute,

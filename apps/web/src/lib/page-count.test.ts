@@ -1,0 +1,125 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { handlePageCountRequest } from "./page-count.ts";
+import { sendServerAnalytics } from "./server-analytics-capture.ts";
+
+const BROWSER_USER_AGENT =
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+function pageCountRequest(body: unknown, headers: Record<string, string> = {}) {
+  return new Request("https://anarlog.so/api/page-count", {
+    method: "POST",
+    headers: { "user-agent": BROWSER_USER_AGENT, ...headers },
+    body: typeof body === "string" ? body : JSON.stringify(body),
+  });
+}
+
+test("page counts reach PostHog with no identifier, IP address, or unlisted field", async () => {
+  const sent: { properties: Record<string, unknown>; event: string }[] = [];
+  const fetcher: typeof fetch = async (_url, init) => {
+    sent.push(JSON.parse(String(init?.body)));
+    return Response.json({ status: 1 });
+  };
+  const capture = (event: {
+    event: string;
+    properties: Record<string, unknown>;
+  }) =>
+    sendServerAnalytics({
+      ...event,
+      apiKey: "test-api-key",
+      host: "https://posthog.example.test",
+      appVersion: "1.0.0",
+      timestamp: new Date("2026-12-08T00:00:00.000Z"),
+      surface: "web",
+      fetcher,
+    });
+  const requestIdentity = {
+    "x-forwarded-for": "203.0.113.7",
+    cookie: "anlg_cookie_consent=x; ph_phc_test_posthog=visitor-cookie",
+    referer: "https://anarlog.so/pricing/?utm_source=newsletter",
+  };
+
+  for (const body of [
+    {
+      type: "pageview",
+      pathname: "/pricing/",
+      analytics_consent: "pending",
+      landing: true,
+      ip: "203.0.113.7",
+      email: "visitor@example.com",
+      distinct_id: "visitor-id",
+    },
+    {
+      type: "banner_choice",
+      choice: "reject_all",
+      analytics: false,
+      marketing: false,
+      $pathname: "/pricing/",
+    },
+  ]) {
+    const response = await handlePageCountRequest(
+      pageCountRequest(body, requestIdentity),
+      capture,
+    );
+    assert.equal(response.status, 204);
+  }
+
+  const anonymousFields = {
+    $process_person_profile: false,
+    $geoip_disable: true,
+    surface: "web",
+    analytics_schema_version: 1,
+    app_version: "1.0.0",
+  };
+  const [pageview, choice] = sent.map(
+    ({ event, properties: { distinct_id, $insert_id, ...properties } }) => {
+      assert.equal(distinct_id, $insert_id);
+      return { event, distinct_id, properties };
+    },
+  );
+  assert.deepEqual(pageview.properties, {
+    $pathname: "/pricing/",
+    analytics_consent: "pending",
+    landing: true,
+    ...anonymousFields,
+  });
+  assert.equal(pageview.event, "anonymous_pageview");
+  assert.deepEqual(choice.properties, {
+    choice: "reject_all",
+    analytics: false,
+    marketing: false,
+    ...anonymousFields,
+  });
+  assert.equal(choice.event, "cookie_banner_choice");
+  assert.notEqual(pageview.distinct_id, choice.distinct_id);
+  for (const value of ["203.0.113.7", "visitor", "utm_source"]) {
+    assert.ok(!JSON.stringify(sent).includes(value), value);
+  }
+});
+
+test("page counts drop GPC, bot, private-route, and query-string requests before PostHog", async () => {
+  const captured: unknown[] = [];
+  const capture = async (event: unknown) => {
+    captured.push(event);
+  };
+  const pageview = {
+    type: "pageview",
+    pathname: "/pricing/",
+    analytics_consent: "denied",
+    landing: false,
+  };
+
+  for (const [request, status] of [
+    [pageCountRequest(pageview, { "sec-gpc": "1" }), 204],
+    [pageCountRequest(pageview, { "user-agent": "Googlebot/2.1" }), 204],
+    [pageCountRequest({ ...pageview, pathname: "/app/account/" }), 204],
+    [pageCountRequest({ ...pageview, pathname: "/share/abc/" }), 204],
+    [pageCountRequest({ ...pageview, pathname: "/?code=secret" }), 400],
+    [pageCountRequest("not json"), 400],
+  ] as const) {
+    const response = await handlePageCountRequest(request, capture);
+    assert.equal(response.status, status);
+  }
+  assert.deepEqual(captured, []);
+});
