@@ -269,6 +269,7 @@ impl NativeServices {
             .map(PathBuf::from)
             .ok_or_else(|| failure("No home directory configured"))?;
         let capture_effects = Arc::downgrade(&effects);
+        let languages_runtime = runtime.clone();
         let models = Arc::new(
             ModelService::new(
                 profile.join("models"),
@@ -282,6 +283,14 @@ impl NativeServices {
                 capture_effects
                     .upgrade()
                     .is_some_and(|effects| effects.is_capturing())
+            }))
+            .with_meeting_languages(Arc::new(move || {
+                let runtime = languages_runtime.clone();
+                Box::pin(async move {
+                    crate::meeting::config::preferences(&runtime)
+                        .await?
+                        .languages()
+                })
             })),
         );
         let model_runtime = runtime.clone();

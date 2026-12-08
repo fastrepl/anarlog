@@ -3852,6 +3852,63 @@ async fn transcription_keeps_the_main_language_with_additional_ones() {
     fixture.close().await;
 }
 
+#[tokio::test]
+async fn dictation_keeps_an_undownloaded_on_device_model_off_pro_cloud() {
+    let fixture = Fixture::new().await;
+    fixture
+        .setting("current_stt_provider", json!("anarlog"))
+        .await;
+    fixture
+        .setting("current_stt_model", json!("local-file"))
+        .await;
+    fixture
+        .setting("local_stt_model_path", json!("/models/ggml-base.bin"))
+        .await;
+    let mut services = fixture.providers("http://cloud.invalid");
+    services.local = Arc::new(|_| {
+        Box::pin(async {
+            Err(crate::product::local::failure(
+                crate::product::local::models::MODEL_NOT_DOWNLOADED,
+            ))
+        })
+    });
+    let request = crate::dictation::transcribe::Request {
+        preferences: super::config::preferences(&fixture.runtime).await.unwrap(),
+    };
+    let error = crate::dictation::transcribe::target(&services, &request)
+        .await
+        .map(|target| target.provider)
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        crate::product::local::failure(crate::product::local::models::MODEL_NOT_DOWNLOADED)
+            .to_string()
+    );
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn apple_speech_readiness_targets_the_meeting_language_not_the_primary_locale() {
+    let fixture = Fixture::new().await;
+    fixture.setting("ai_language", json!("en")).await;
+    let preferences = super::config::preferences(&fixture.runtime).await.unwrap();
+    let german_primary = ["de-DE".to_owned(), "en-US".to_owned()];
+    assert_eq!(
+        crate::product::local::models::apple_speech_locale(
+            &german_primary,
+            &preferences.languages().unwrap(),
+        )
+        .unwrap(),
+        "en-US"
+    );
+    let korean: anlg_language::Language = "ko".parse().unwrap();
+    assert!(matches!(
+        crate::product::local::models::apple_speech_locale(&german_primary, &[korean]),
+        Err(anlg_transcribe_speechanalyzer::Error::NoSupportedSystemLanguage)
+    ));
+    fixture.close().await;
+}
+
 /// A tenth of a second of silence; recovery chunks keep their `.mp3` name, decoders probe content.
 fn silent_chunk(path: &std::path::Path) {
     let spec = hound::WavSpec {
