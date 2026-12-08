@@ -78,6 +78,27 @@ fn retry_delay(
     }
 }
 
+/// Whether a request that never reached the server is worth repeating: a refused or reset
+/// connection. Timeouts and TLS failures, such as an expired certificate, fail at once.
+fn retryable_connect_error(error: &reqwest::Error) -> bool {
+    if !error.is_connect() || error.is_timeout() {
+        return false;
+    }
+    let mut source = std::error::Error::source(error);
+    while let Some(cause) = source {
+        if let Some(io) = cause.downcast_ref::<std::io::Error>() {
+            return matches!(
+                io.kind(),
+                std::io::ErrorKind::ConnectionRefused
+                    | std::io::ErrorKind::ConnectionReset
+                    | std::io::ErrorKind::ConnectionAborted
+            );
+        }
+        source = cause.source();
+    }
+    false
+}
+
 #[derive(Clone, Copy)]
 enum Protocol {
     OpenAi,
@@ -347,9 +368,7 @@ impl ProviderAdapter for HttpProvider {
                 };
                 let delay = match &result {
                     Ok(response) => retry_delay(response.status(), response.headers(), retries),
-                    Err(error) if error.is_connect() && !error.is_timeout() => {
-                        Some(backoff(retries))
-                    }
+                    Err(error) if retryable_connect_error(error) => Some(backoff(retries)),
                     Err(_) => None,
                 };
                 match delay {
@@ -1261,6 +1280,33 @@ mod tests {
             }
         }
         assert_eq!(text, "ok");
+    }
+
+    #[tokio::test]
+    async fn refused_connections_retry_but_tls_failures_fail_at_once() {
+        use tokio::io::AsyncWriteExt;
+
+        let client = reqwest::Client::new();
+        let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let refused_url = format!("http://{}/", closed.local_addr().unwrap());
+        drop(closed);
+        let refused = client.get(refused_url).send().await.unwrap_err();
+        assert!(retryable_connect_error(&refused));
+
+        // A plain HTTP server behind an https URL fails the TLS handshake inside the connector.
+        let plain = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let tls_url = format!("https://{}/", plain.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let mut open = Vec::new();
+            while let Ok((mut socket, _)) = plain.accept().await {
+                let _ = socket.write_all(b"HTTP/1.1 200 OK\r\n\r\n").await;
+                open.push(socket);
+            }
+        });
+        let tls = client.get(tls_url).send().await.unwrap_err();
+        assert!(tls.is_connect());
+        assert!(!retryable_connect_error(&tls));
+        server.abort();
     }
 
     #[tokio::test]
