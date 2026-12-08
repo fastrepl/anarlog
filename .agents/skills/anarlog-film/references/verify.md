@@ -40,7 +40,7 @@ Render at least: the wordmark mid-wipe (~0.6s), the opening line mid-type and co
 
 Read every tile of the sheet, then crop to the demo for anything small.
 
-- **Brand.** Square corners everywhere except inside product exhibits; 1px borders; obsidian/crimson before the cut, newsprint/white/emerald/yellow after; no gradients, shadows, blur, serif type or rounded shapes outside an exhibit, and no shadows or blur inside one. Nothing resembles Char's films.
+- **Brand.** Square corners and 1px borders everywhere except inside product exhibits, which keep the app's radii and border widths at 2x; obsidian/crimson before the cut, newsprint/white/emerald/yellow after; no gradients, shadows, blur, serif type or rounded shapes outside an exhibit, and no shadows or blur inside one. Nothing resembles Char's films.
 - **Wordmark.** Proportions intact (1205x334), crisp in the rail at 30px tall, one continuous motion from centre to dock to end card, never overlapping rail text.
 - **Copy.** One tag + one headline per scene, the headline echoing the voice; lines break between sentences; no straight-quote or dash violations; nothing typed reflows.
 - **Layout.** Nothing clips, overflows its panel, overlaps unintentionally, or comes within 120px of the side edges; content stays between the rails. Waveforms, tables and code lines fit their panels at the widest state.
