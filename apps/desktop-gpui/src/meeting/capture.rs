@@ -383,6 +383,8 @@ struct ActiveCapture {
     live_active: Option<bool>,
     degraded: Option<DegradedError>,
     setup: Option<super::config::Setup>,
+    /// When the audio of a recording without transcription stopped and never came back.
+    audio_only_outage_since: Option<u64>,
 }
 
 impl ActiveCapture {
@@ -422,6 +424,7 @@ impl ActiveCapture {
             live_active: None,
             degraded: None,
             setup: None,
+            audio_only_outage_since: None,
         }
     }
 
@@ -435,11 +438,15 @@ impl ActiveCapture {
     }
 
     fn record_incident(&mut self, kind: IncidentKind) {
-        // A recording made without transcription has no transcript to repair.
+        let elapsed = self.capture_start.elapsed().as_millis() as u64;
+        // A recording made without transcription has no transcript to repair, only where its
+        // audio stopped.
         if self.setup.is_some() {
+            if kind == IncidentKind::SourceOutage {
+                self.audio_only_outage_since.get_or_insert(elapsed);
+            }
             return;
         }
-        let elapsed = self.capture_start.elapsed().as_millis() as u64;
         self.repair_progress.record_incident(elapsed, kind);
         self.repair.recovery.incident();
     }
@@ -939,6 +946,7 @@ impl ListenerRuntime for Adapter {
                     active.record_incident(kind);
                 } else if !health.is_capture_unavailable() {
                     active.repair_progress.mark_source_recovered();
+                    active.audio_only_outage_since = None;
                 }
                 state.revision += 1;
             }
@@ -2499,6 +2507,113 @@ mod callback_tests {
             status[0]["status"], "processing",
             "retention keeps the audio until it is transcribed"
         );
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn recording_without_transcription_reports_where_its_audio_stopped_for_good() {
+        let _lock = CAPTURE_TEST_LOCK.lock().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: dir.path().join("audio-only-outage.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let storage: Arc<dyn StorageRuntime> = Arc::new(DirStorage(dir.path().to_path_buf()));
+        for recovered in [false, true] {
+            let session = runtime
+                .create_note("Audio only outage".into())
+                .unwrap()
+                .receive()
+                .await
+                .unwrap()
+                .summary
+                .id;
+            let audio_dir = session_directory(&storage.vault_base().unwrap(), &session).unwrap();
+            std::fs::create_dir_all(&audio_dir).unwrap();
+            let audio_file = audio_dir.join("audio.wav");
+            std::fs::write(&audio_file, b"RIFF-eight-minutes-before-the-outage").unwrap();
+            let activities = Activities::default();
+            let state = prepare_listening_state(
+                &runtime,
+                &session,
+                audio_dir,
+                "cap-audio-only-outage",
+                &activities,
+                false,
+                0,
+            )
+            .await;
+            {
+                let mut state = state.lock().unwrap();
+                let active = state.lifecycle.active_mut().unwrap();
+                active.setup = Some(super::super::config::Setup::Provider);
+                active.apply_active_event(
+                    TranscriptionMode::Batch,
+                    TranscriptionMode::Batch,
+                    None,
+                    true,
+                );
+                active.capture_start = Instant::now()
+                    .checked_sub(Duration::from_secs(8 * 60))
+                    .unwrap_or_else(Instant::now);
+            }
+            let (events, _receiver) = mpsc::channel(4);
+            let (meeting_runtime, meeting_router) = test_meeting();
+            let adapter = Adapter {
+                runtime: None,
+                storage: storage.clone(),
+                state: state.clone(),
+                meeting_runtime,
+                meeting_router: meeting_router.clone(),
+                events,
+                overload: tokio::sync::Notify::new(),
+            };
+            let audio_event = |error: &str| SessionErrorEvent::AudioError {
+                session_id: session.0.to_string(),
+                error: error.into(),
+                device: None,
+                is_fatal: false,
+            };
+            adapter.emit_error(audio_event("audio_capture_unavailable"));
+            if recovered {
+                adapter.emit_error(audio_event("audio_capture_ready"));
+            }
+
+            handle_lifecycle(
+                &runtime,
+                &state,
+                &meeting_router,
+                &storage,
+                SessionLifecycleEvent::Inactive {
+                    session_id: session.0.to_string(),
+                    audio_path: Some(audio_file.to_string_lossy().into_owned()),
+                    error: None,
+                },
+                Some("cap-audio-only-outage".into()),
+            )
+            .await
+            .unwrap();
+
+            let lifecycle = &state.lock().unwrap().lifecycle;
+            if recovered {
+                assert!(matches!(
+                    lifecycle,
+                    Lifecycle::Idle(IdleState::Saved {
+                        audio_stopped_at_ms: None,
+                        ..
+                    })
+                ));
+            } else {
+                assert!(matches!(
+                    lifecycle,
+                    Lifecycle::Idle(IdleState::Saved {
+                        audio_stopped_at_ms: Some(480_000..),
+                        ..
+                    })
+                ));
+            }
+        }
         runtime.shutdown().await.unwrap();
     }
 
@@ -6957,7 +7072,10 @@ async fn finish_inner(
             .filter(|active| active.capture.capture_id == snapshot.capture_id)
         {
             Some(active) => {
-                let stopped_at = active.repair_progress.stopped_at();
+                let stopped_at = active
+                    .repair_progress
+                    .stopped_at()
+                    .or(active.audio_only_outage_since);
                 if stopped_at.is_some() {
                     active.repair_progress = RepairProgress::Complete;
                 }
