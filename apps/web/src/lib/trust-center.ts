@@ -67,7 +67,8 @@ export const architectureLayers = [
 export const subprocessors = [
   {
     name: "Vercel, Fly.io, Supabase, Render, Amazon Web Services, Cloudflare",
-    purpose: "Hosting, authentication, encrypted sync storage, and downloads",
+    purpose:
+      "Hosting, authentication, encrypted sync storage, downloads, and bot checks on sign-in forms",
     receives:
       "Account data, operational metadata, end-to-end encrypted Cloud Sync records, and any server-side records created by an enabled cloud feature",
   },
@@ -93,6 +94,18 @@ export const subprocessors = [
     purpose: "Product and website analytics",
     receives:
       "Pseudonymous usage events, page views, and optional website session replay — not meeting audio, transcripts, notes, or summaries",
+  },
+  {
+    name: "Google Ads",
+    purpose: "Ad conversion measurement on the marketing website",
+    receives:
+      "Ad clicks and sign-up conversions, only after a visitor accepts marketing cookies",
+  },
+  {
+    name: "GitHub (GitHub Pages)",
+    purpose: "Model list updates for the desktop app",
+    receives:
+      "The app's IP address when it checks for an updated model list, with no identifiers",
   },
   {
     name: "Sentry, Honeycomb",
