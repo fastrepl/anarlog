@@ -39,6 +39,8 @@
 
 anarlog is an open-source alternative to Granola. It takes notes in your meetings without sending a bot to join the call: it listens to your device audio, can transcribe on your machine, and keeps your notes in a local SQLite database.
 
+<a id="get-started"></a>
+
 ## Install
 
 | Platform                                     | How to install                                                                                                                       | Status |
@@ -90,18 +92,19 @@ Linux and Windows results, the test fixture, and caveats are in [Rebuilding Anar
 - **Local when you choose it.** On supported Apple Silicon Macs, built-in transcription models run on-device. Local Intelligence providers such as Ollama or LM Studio keep summaries and chat on your computer too.
 - **Your data, in a format you can read.** Notes and transcripts live in local SQLite, recordings are local files, and you can export Markdown whenever you want.
 - **Bring your own AI.** Use your own API key with a supported provider, or any OpenAI-compatible local server.
-- **Cloud is optional.** Hosted AI, encrypted CloudSync, and sharing are opt-in. Anarlog Cloud runs in the US, and nothing in the app depends on it.
+- **Cloud is optional.** Local recording and notes don't require an account. Hosted AI, encrypted CloudSync, and sharing come with an Anarlog account and run in the US. CloudSync starts when you sign in to Pro, and you can turn it off in **Settings → Sync**.
 - **MIT-licensed.** Fork it, audit it, or build it yourself.
 
 ## What runs where
 
-| Part of the workflow         | Where it happens                                                                 |
-| ---------------------------- | -------------------------------------------------------------------------------- |
-| Audio capture and recording  | Your device                                                                      |
-| Transcription                | Your device with an on-device model or local server, or the provider you select |
-| Notes and transcript storage | Local SQLite plus local files                                                    |
-| AI summaries and chat        | Your choice: local model, your own API key, or optional Anarlog Cloud (US)       |
-| Sync and sharing             | Off by default, opt-in encrypted CloudSync                                       |
+| Part of the workflow         | Where it happens                                                                                                         |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| Audio capture and recording  | Your device                                                                                                              |
+| Transcription                | Your device with an on-device model or local server, or the provider you select                                          |
+| Notes and transcript storage | Local SQLite plus local files                                                                                            |
+| AI summaries and chat        | Your choice: local model, your own API key, or optional Anarlog Cloud (US)                                               |
+| Sync                         | Local only without Pro. With Pro, encrypted CloudSync starts on sign-in; turn it off in **Settings → Sync**              |
+| Sharing                      | Only when you share a note or a folder: an online copy of the summary, plus the recording if you turn on **Share audio** |
 
 ## How AI works
 
@@ -112,11 +115,11 @@ anarlog keeps audio transcription separate from the language model used for summ
 | Audio → transcript                          | **Transcription** | Managed **Pro (Cloud)** prefers Soniox 6 for live and batch transcription, with Deepgram Nova 3 as primary fallback and other eligible fallbacks based on language and mode. | Soniqo or Apple Speech on supported Apple Silicon Macs, or your selected transcription provider and model |
 | Transcript + memo → summary, title, or chat | **Intelligence**  | Managed **Auto** (also shown as Pro (Cloud)) currently uses the latest Claude Sonnet alias through OpenRouter.                                                              | Your selected API, subscription, OpenAI-compatible server such as Ollama, or eligible Apple Intelligence  |
 
-The active provider and model are always visible under **Settings → Transcription** and **Settings → Intelligence**. Read [Models and providers](https://docs.anarlog.so/models-and-providers) for the current routes, local model list, and privacy boundaries.
+Your selected provider and model, or the managed route, are always visible under **Settings → Transcription** and **Settings → Intelligence**. Read [Models and providers](https://docs.anarlog.so/models-and-providers) for the current routes, local model list, and privacy boundaries.
 
 ## CLI and MCP
 
-The `anarlog` command is a CLI and a local MCP server in one executable. It reads the desktop app's local database, so agents can search and read your meetings without a cloud account. Install it from **Settings → Developers** in the desktop app, or build it from source:
+The `anarlog` command is a CLI and a local MCP server in one executable. It reads the desktop app's local database, so agents can search and read your meetings without a cloud account. Install it from **Settings → Developers** in direct-download builds of the desktop app. The Mac App Store build doesn't include it, so build it from source there:
 
 ```bash
 cargo install --locked --path apps/cli
@@ -199,7 +202,8 @@ Either way, it's yours.
 Pull requests and docs fixes are welcome.
 
 - Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
-- Report bugs and join the community on [Discord](https://anarlog.so/discord) or [r/anarlog](https://www.reddit.com/r/anarlog/).
+- Report bugs on [Discord](https://anarlog.so/discord).
+- Join the community on Discord or [r/anarlog](https://www.reddit.com/r/anarlog/).
 
 Contributions outside `enterprise/` are distributed under the MIT license.
 
