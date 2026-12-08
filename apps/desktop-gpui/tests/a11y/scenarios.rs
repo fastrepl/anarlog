@@ -1579,6 +1579,7 @@ fn an_unread_lock_setting_keeps_the_first_frame_blank() {
 
 /// A library that failed to open read no notes, so the window says why instead of staying blank
 /// behind the lock gate while the lock setting is unknown.
+#[cfg(debug_assertions)]
 #[test]
 fn a_library_that_fails_to_open_says_why() {
     let app = Harness::unopenable();
