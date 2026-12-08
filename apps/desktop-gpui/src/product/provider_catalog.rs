@@ -984,10 +984,21 @@ pub fn stt_model_label(model: &str) -> &str {
     }
 }
 
+/// The transcription model a saved choice means. Picking Anarlog while its hosted model was
+/// locked used to save no model, which no start could use even after the plan began.
+pub fn stt_model<'a>(provider: &str, model: &'a str) -> &'a str {
+    if model.is_empty() && matches!(provider, "anarlog" | "hyprnote") {
+        "cloud"
+    } else {
+        model
+    }
+}
+
 /// `getDefaultSttModel` (`stt/model-selection.ts`): the model a provider without a model list
 /// starts with.
 pub fn default_stt_model(provider: &str) -> Option<&'static str> {
     Some(match provider {
+        "anarlog" => "cloud",
         "soniqo" => "soniqo-parakeet-streaming",
         "apple_speech" => "apple-speech",
         "local_file" => "local-file",
