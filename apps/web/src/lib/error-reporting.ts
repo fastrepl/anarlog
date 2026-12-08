@@ -232,20 +232,23 @@ export function captureOperationalError(
   });
 }
 
-// Release-health sessions count visits, so they start only with analytics consent. Session
-// tracking can't be removed once started, so withdrawing consent reloads the page.
-export function startSessionsWithAnalyticsConsent(startSessions: () => void) {
+// Browser Sentry runs only with analytics consent. The SDK can't be fully torn
+// down once started, so withdrawing consent stops sending and reloads the page.
+export function startWithAnalyticsConsent(start: () => void, stop: () => void) {
   let started = false;
-  const start = () => {
+  const startOnce = () => {
     if (started) return;
     started = true;
-    startSessions();
+    start();
   };
 
-  if (getCookieConsent().analytics) start();
+  if (getCookieConsent().analytics) startOnce();
   return subscribeCookieConsentChange(({ next }) => {
-    if (next.analytics) start();
-    else if (started) window.location.reload();
+    if (next.analytics) startOnce();
+    else if (started) {
+      stop();
+      window.location.reload();
+    }
   });
 }
 

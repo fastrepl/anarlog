@@ -6,7 +6,7 @@ import {
   createErrorEventFilter,
   operationalErrorMetadata,
   sanitizeErrorEvent,
-  startSessionsWithAnalyticsConsent,
+  startWithAnalyticsConsent,
 } from "./error-reporting.ts";
 
 function setPageOrigin(t: TestContext, origin: string) {
@@ -219,7 +219,7 @@ test("a malformed bundle URL becomes source instead of throwing", (t) => {
   assert.deepEqual(event.debug_meta?.images, []);
 });
 
-test("release-health sessions wait for analytics consent and withdrawal reloads the page", (t) => {
+test("browser Sentry starts only with analytics consent and withdrawal stops it before reloading", (t) => {
   let cookie = "";
   let reloads = 0;
   const consent = (categories: string[]) =>
@@ -246,23 +246,32 @@ test("release-health sessions wait for analytics consent and withdrawal reloads 
     });
   }
 
-  let sessionStarts = 0;
-  t.after(startSessionsWithAnalyticsConsent(() => (sessionStarts += 1)));
-  assert.equal(sessionStarts, 0);
+  const calls: string[] = [];
+  t.after(
+    startWithAnalyticsConsent(
+      () => calls.push("start"),
+      () => calls.push(`stop after ${reloads} reloads`),
+    ),
+  );
+  assert.deepEqual(calls, []);
 
+  cookie = consent(["necessary"]);
+  refreshCookieConsent();
   cookie = consent(["necessary", "marketing"]);
   refreshCookieConsent();
-  assert.equal(sessionStarts, 0);
+  assert.deepEqual(calls, []);
+  assert.equal(reloads, 0);
 
   cookie = consent(["necessary", "analytics"]);
   refreshCookieConsent();
   cookie = consent(["necessary", "analytics", "marketing"]);
   refreshCookieConsent();
-  assert.equal(sessionStarts, 1);
+  assert.deepEqual(calls, ["start"]);
   assert.equal(reloads, 0);
 
   cookie = consent(["necessary"]);
   refreshCookieConsent();
+  assert.deepEqual(calls, ["start", "stop after 0 reloads"]);
   assert.equal(reloads, 1);
 });
 
