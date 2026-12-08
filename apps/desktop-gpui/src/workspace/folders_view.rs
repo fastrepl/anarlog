@@ -192,8 +192,9 @@ impl FoldersView {
             .retain(|path, icon| library.icon(path) != *icon);
         self.library = Arc::new(library);
         self.follow_route(cx);
-        // A folder deleted or replaced elsewhere takes its editor along unsaved: saving it would
-        // create the folder again or overwrite the one now at its path.
+        // A folder renamed, deleted or replaced elsewhere takes its editor along. Its unsaved
+        // context saves by catalog id, which follows a rename but reaches neither a deleted folder
+        // nor the one now at its path; without an id, saving would create the folder again.
         if self.editor.as_ref().is_some_and(|editor| {
             !self.library.paths.contains(&editor.path)
                 || editor
@@ -201,6 +202,13 @@ impl FoldersView {
                     .as_ref()
                     .is_some_and(|id| self.library.ids.get(&editor.path) != Some(id))
         }) {
+            if self
+                .editor
+                .as_ref()
+                .is_some_and(|editor| editor.id.is_some())
+            {
+                self.commit_instructions(cx);
+            }
             self.editor = None;
         }
         self.sync_editor(cx);
@@ -1470,6 +1478,57 @@ mod tests {
                 "Replacement context"
             );
         });
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// A rename on another device dropped the context typed for the folder open on the Folders
+    /// page, which follows no route, without saving it.
+    #[gpui::test]
+    fn a_rename_elsewhere_saves_the_open_folders_unsaved_context(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        block_on(
+            folders::create(&runtime, "Clients".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let view = cx.new(|cx| FoldersView::new(runtime.clone(), cx));
+        view.update(cx, |view, cx| view.watch(cx));
+        settle(cx, &runtime, &view, |view| {
+            view.editor
+                .as_ref()
+                .is_some_and(|editor| &*editor.path == "Clients" && editor.id.is_some())
+        });
+        view.update(cx, |view, cx| {
+            let editor = view.editor.as_ref().unwrap();
+            editor
+                .instructions
+                .update(cx, |input, cx| input.set_text("Unsaved context".into(), cx));
+        });
+
+        block_on(
+            folders::rename(&runtime, "Clients".into(), "Customers".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        settle(cx, &runtime, &view, |view| {
+            view.library.ids.contains_key("Customers")
+        });
+        block_on(runtime.flush().unwrap().receive()).unwrap();
+        let saved = block_on(
+            folders::instructions(&runtime, "Customers".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        assert_eq!(saved.as_ref(), "Unsaved context");
         block_on(runtime.shutdown()).unwrap();
     }
 
