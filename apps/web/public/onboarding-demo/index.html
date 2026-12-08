@@ -3,6 +3,9 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- The completion post goes from HTTPS to http://127.0.0.1, where the default policy sends
+         Origin: null; Anarlog only accepts this page's origin. -->
+    <meta name="referrer" content="origin" />
     <title>Anarlog demo meeting</title>
     <style>
       @font-face {
