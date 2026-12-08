@@ -78,6 +78,23 @@ fn provider_supports_model(
     }
 }
 
+/// The requested live model as telemetry may record it: an exact model ID this provider supports,
+/// never an open-ended client value.
+pub(super) fn telemetry_model(provider: Provider, model: Option<&str>) -> &str {
+    let Some(model) = model else {
+        return "default";
+    };
+    let open_ended = matches!(provider, Provider::Mistral | Provider::DashScope)
+        && model != provider.default_live_model()
+        && model != provider.default_batch_model();
+    if is_meta_model(model) || (!open_ended && provider_supports_model(provider, model, &[], false))
+    {
+        model
+    } else {
+        "other"
+    }
+}
+
 fn resolve_model_with_mode(provider: Provider, listen_params: &mut ListenParams, for_batch: bool) {
     let needs_resolution = match listen_params.model.as_deref() {
         None => true,
