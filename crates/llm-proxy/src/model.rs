@@ -312,8 +312,8 @@ impl Default for StaticModelResolver {
         models.insert(
             MODEL_KEY_AUDIO.to_owned(),
             vec![
-                "google/gemini-3.1-pro-preview".into(),
-                "google/gemini-3.6-flash".into(),
+                "google/gemini-4-hydrogen".into(),
+                "google/gemini-3.8-flash".into(),
                 "mistralai/voxtral-small-24b-2507".into(),
             ],
         );
@@ -466,8 +466,8 @@ mod tests {
                 true,
                 None,
                 &[
-                    "google/gemini-3.1-pro-preview",
-                    "google/gemini-3.6-flash",
+                    "google/gemini-4-hydrogen",
+                    "google/gemini-3.8-flash",
                     "mistralai/voxtral-small-24b-2507",
                 ],
             ),
@@ -478,8 +478,8 @@ mod tests {
                 true,
                 None,
                 &[
-                    "google/gemini-3.1-pro-preview",
-                    "google/gemini-3.6-flash",
+                    "google/gemini-4-hydrogen",
+                    "google/gemini-3.8-flash",
                     "mistralai/voxtral-small-24b-2507",
                 ],
             ),
