@@ -87,16 +87,16 @@ fn eu_trial_asks_before_processing_then_a_recorded_note_reaches_summary_and_mark
     });
     app.press(got_it);
 
-    // The question comes before anything is processed, holds focus and offers two named,
+    // The question comes before anything is processed, holds focus and offers three named,
     // described choices. The library already uses its own language model, so on every platform
-    // the second choice is the user's own provider.
+    // the last choice is the user's own provider.
     let own_provider = app.until("the processing choice", |tree| {
         let dialog = tree.try_find(Role::Dialog, "Where should your meetings be processed?")?;
         assert!(
             dialog
                 .raw()
                 .description()
-                .is_some_and(|text| text.contains("United States")),
+                .is_some_and(|text| text.contains("in the EU or the US")),
             "{}",
             dialog.outline()
         );
@@ -111,7 +111,14 @@ fn eu_trial_asks_before_processing_then_a_recorded_note_reaches_summary_and_mark
         );
         let choices = dialog.items(Role::Button);
         let names: Vec<_> = choices.iter().map(|choice| choice.label()).collect();
-        assert_eq!(names, ["Anarlog Cloud (US)", "Use my own provider"]);
+        assert_eq!(
+            names,
+            [
+                "Anarlog Cloud (EU)",
+                "Anarlog Cloud (US)",
+                "Use my own provider"
+            ]
+        );
         assert!(
             choices
                 .iter()
@@ -119,7 +126,7 @@ fn eu_trial_asks_before_processing_then_a_recorded_note_reaches_summary_and_mark
             "{}",
             dialog.outline()
         );
-        Some(choices[1].id)
+        Some(choices[2].id)
     });
     app.press(own_provider);
 
