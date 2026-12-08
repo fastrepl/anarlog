@@ -1505,10 +1505,6 @@ impl ProviderView {
             signature.push('|');
             signature.push_str(sub_tag);
         }
-        // A failed discovery stores the catalog's list, so a newer or switched-off catalog has to
-        // invalidate it.
-        signature.push('|');
-        signature.push_str(super::catalog_remote::effective().generated_at());
         signature
     }
 
@@ -5785,7 +5781,7 @@ mod tests {
             view.fetched_models.insert(
                 (ProviderKind::Llm, "openai".into()),
                 FetchedModels {
-                    signature: view.discovery_signature("openai", cx),
+                    signature: format!("https://one.example/v1|{raw_one}|false"),
                     request_id: 0,
                     models: vec![crate::product::provider_models::ModelEntry {
                         id: "stale-model".into(),
@@ -5816,45 +5812,6 @@ mod tests {
             }
             view.ensure_models("openai".into(), false, cx);
             assert!(!has_stale(view, cx));
-        });
-        fixture.shutdown();
-    }
-
-    #[gpui::test]
-    fn models_stored_under_an_older_model_catalog_are_not_shown(cx: &mut TestAppContext) {
-        let fixture = fixture(cx);
-        fixture.view.update(cx, |view, cx| {
-            view.select_kind(ProviderKind::Llm, cx);
-        });
-        fixture.settle(cx);
-
-        fixture.view.update(cx, |view, cx| {
-            let generation = crate::product::catalog_remote::effective()
-                .generated_at()
-                .to_owned();
-            let signature = view
-                .discovery_signature("openai", cx)
-                .replace(&generation, "2026-01-01T00:00:00Z");
-            view.fetched_models.insert(
-                (ProviderKind::Llm, "openai".into()),
-                FetchedModels {
-                    signature,
-                    request_id: 0,
-                    models: vec![crate::product::provider_models::ModelEntry {
-                        id: "stale-model".into(),
-                        label: "stale-model".into(),
-                    }],
-                    loading: false,
-                    loaded: true,
-                },
-            );
-
-            assert!(
-                !view
-                    .models("openai", cx)
-                    .iter()
-                    .any(|(id, ..)| id == "stale-model")
-            );
         });
         fixture.shutdown();
     }

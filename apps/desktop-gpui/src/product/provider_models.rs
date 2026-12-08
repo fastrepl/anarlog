@@ -185,6 +185,8 @@ fn fallback_models_in(
         .collect()
 }
 
+/// The models `provider` itself lists, or none when that fails. The picker shows the effective
+/// catalog's list in their place, so a cached failure never pins an older catalog.
 pub async fn fetch_models(
     kind: ProviderKind,
     provider: &str,
@@ -216,7 +218,7 @@ pub async fn fetch_models(
                         }
                     }
                 }
-                fallback_models(kind, provider)
+                Vec::new()
             }
             "google_vertex_ai" => {
                 if let (false, Some(key)) = (trimmed_base.is_empty(), trimmed_key) {
@@ -245,7 +247,7 @@ pub async fn fetch_models(
                         }
                     }
                 }
-                fallback_models(kind, provider)
+                Vec::new()
             }
             "cloudflare_workers_ai" => {
                 if let (false, Some(key)) = (trimmed_base.is_empty(), trimmed_key) {
@@ -266,7 +268,7 @@ pub async fn fetch_models(
                         }
                     }
                 }
-                fallback_models(kind, provider)
+                Vec::new()
             }
             "claude" => {
                 if let (false, Some(raw)) = (trimmed_base.is_empty(), trimmed_key) {
@@ -292,7 +294,7 @@ pub async fn fetch_models(
                         }
                     }
                 }
-                fallback_models(kind, provider)
+                Vec::new()
             }
             "chatgpt" => {
                 let Some(raw) = trimmed_key else {
@@ -368,7 +370,7 @@ pub async fn fetch_models(
                         }
                     }
                 }
-                fallback_models(kind, provider)
+                Vec::new()
             }
             "grok" | "kimi_code" => {
                 if let (false, Some(raw)) = (trimmed_base.is_empty(), trimmed_key) {
@@ -387,7 +389,7 @@ pub async fn fetch_models(
                         }
                     }
                 }
-                fallback_models(kind, provider)
+                Vec::new()
             }
             "anthropic" => {
                 let (false, Some(key)) = (trimmed_base.is_empty(), trimmed_key) else {
@@ -1495,7 +1497,7 @@ mod tests {
     };
 
     #[tokio::test]
-    async fn anarlog_llm_fetches_live_models_and_falls_back_on_error() {
+    async fn anarlog_llm_fetches_live_models_and_returns_none_on_error() {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path("/llm/models"))
@@ -1533,7 +1535,7 @@ mod tests {
             ]
         );
 
-        let fallback = fetch_models(
+        let failed = fetch_models(
             ProviderKind::Llm,
             "anarlog",
             "http://127.0.0.1:9",
@@ -1541,7 +1543,7 @@ mod tests {
             Some("tok-1"),
         )
         .await;
-        assert_eq!(fallback, fallback_models(ProviderKind::Llm, "anarlog"));
+        assert!(failed.is_empty());
     }
 
     #[tokio::test]

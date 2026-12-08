@@ -30,8 +30,6 @@ static REMOTE: OnceLock<Remote> = OnceLock::new();
 #[derive(Debug, Deserialize)]
 pub struct Catalog {
     schema_version: u32,
-    #[serde(default)]
-    generated_at: String,
     models: Vec<Model>,
     defaults: Defaults,
 }
@@ -83,11 +81,6 @@ struct ProviderDefaults {
 }
 
 impl Catalog {
-    /// When the catalog was built; it changes whenever the effective catalog does.
-    pub fn generated_at(&self) -> &str {
-        &self.generated_at
-    }
-
     /// Whether `provider` serves `id` only as a retired model.
     pub fn is_retired(&self, kind: Kind, provider: &str, id: &str) -> bool {
         let routed: Vec<&Model> = self
