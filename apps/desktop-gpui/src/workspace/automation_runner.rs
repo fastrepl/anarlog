@@ -2016,9 +2016,9 @@ fn write_export(step: &Value, export: &MeetingExport) -> Result<String> {
         Err(error) => return Err(failure(error)),
     };
     // The exporter keeps no record of earlier paths, so this note's file under the old name is
-    // found by recomputing that name. Only plain IDs are looked up, so it is one file name.
+    // found by recomputing that name. IDs with separators can't form a single old file name.
     let legacy = short_id
-        .is_none_or(|short_id| sanitize_file_name(short_id, "") == short_id)
+        .is_none_or(|short_id| !short_id.contains(['/', '\\', ':']))
         .then(|| directory.join(legacy_markdown_file_name(stem, short_id)))
         .filter(|legacy| *legacy != path && is_export_file(legacy, id));
     let mut temporary = tempfile::Builder::new()
@@ -2041,13 +2041,27 @@ fn write_export(step: &Value, export: &MeetingExport) -> Result<String> {
     } else {
         temporary.persist_noclobber(&path).map_err(failure)?;
     }
-    // Checked again in case a sync client replaced the file while the export was written.
-    if let Some(legacy) = legacy
-        && is_export_file(&legacy, id)
-        && let Err(error) = std::fs::remove_file(&legacy)
-        && error.kind() != std::io::ErrorKind::NotFound
-    {
-        return Err(failure(error));
+    if let Some(legacy) = legacy {
+        // Moved aside before the second check, so a file a sync client put there meanwhile is
+        // put back instead of removed.
+        let claimed = tempfile::Builder::new()
+            .prefix(".anlg-export-")
+            .tempfile_in(&directory)
+            .map_err(failure)?
+            .into_temp_path();
+        match std::fs::rename(&legacy, &claimed) {
+            Ok(()) if is_export_file(&claimed, id) => claimed.close().map_err(failure)?,
+            Ok(()) => {
+                if let Err(tempfile::PathPersistError { error, path }) =
+                    claimed.persist_noclobber(&legacy)
+                {
+                    let _ = path.keep();
+                    return Err(failure(error));
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(failure(error)),
+        }
     }
     Ok(path.to_string_lossy().into_owned())
 }
@@ -2061,18 +2075,19 @@ fn is_export_of(content: &str, id: &str) -> bool {
             .is_some_and(|line| line.starts_with("- Date: "))
 }
 
-/// Whether `path` is a regular file, not a link, that starts with this note's export header.
+/// Whether `path` is a regular file, not a link, that opens with this note's export header,
+/// after the ownership comment 1.4.x put on automatic exports when present.
 fn is_export_file(path: &Path, id: &str) -> bool {
-    let marker = format!("- ID: `{id}`");
+    let comment = format!("<!-- anarlog:legacy-markdown-export {id:?} -->\n\n");
+    let fields = format!("- ID: `{id}`\n- Date: ");
     std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file())
         && std::fs::read_to_string(path).is_ok_and(|content| {
-            let mut lines = content.lines();
-            lines.next().is_some_and(|line| line.starts_with("# "))
-                && lines.next() == Some("")
-                && lines.next() == Some(marker.as_str())
-                && lines
-                    .next()
-                    .is_some_and(|line| line.starts_with("- Date: "))
+            content
+                .strip_prefix(comment.as_str())
+                .unwrap_or(&content)
+                .strip_prefix("# ")
+                .and_then(|rest| rest.split_once("\n\n"))
+                .is_some_and(|(_, rest)| rest.starts_with(fields.as_str()))
         })
 }
 
@@ -2278,26 +2293,62 @@ mod tests {
         let legacy = directory
             .path()
             .join("2026-12-08 Weekly sync [0193a1b2].md");
-        let quoted = format!("From the export:\n\n- ID: `{NOTE_ID}`\n- Date: 2026-12-08\n");
-        std::fs::write(&legacy, &quoted).unwrap();
-        write_export(&step, &export).unwrap();
-        assert_eq!(std::fs::read_to_string(&legacy).unwrap(), quoted);
-
-        std::fs::write(&legacy, format!("{}\n", export.to_markdown())).unwrap();
+        let current = directory
+            .path()
+            .join("2026-12-08 Weekly sync (0193a1b2).md");
+        std::fs::write(&legacy, format!("{}\n\nEdited\n", export.to_markdown())).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&legacy, std::fs::Permissions::from_mode(0o640)).unwrap();
+        }
         write_export(&step, &export).unwrap();
         assert_eq!(
             file_names(directory.path()),
             ["2026-12-08 Weekly sync (0193a1b2).md"]
         );
+        assert_eq!(
+            std::fs::read_to_string(&current).unwrap(),
+            format!("{}\n", export.to_markdown())
+        );
         #[cfg(unix)]
         {
-            let current = directory
-                .path()
-                .join("2026-12-08 Weekly sync (0193a1b2).md");
-            std::os::unix::fs::symlink(current, &legacy).unwrap();
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&current).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o640);
+        }
+
+        let quoted = format!("From the export:\n\n- ID: `{NOTE_ID}`\n- Date: 2026-12-08\n");
+        std::fs::write(&legacy, &quoted).unwrap();
+        write_export(&step, &export).unwrap();
+        assert_eq!(std::fs::read_to_string(&legacy).unwrap(), quoted);
+        #[cfg(unix)]
+        {
+            std::fs::remove_file(&legacy).unwrap();
+            std::os::unix::fs::symlink(&current, &legacy).unwrap();
             write_export(&step, &export).unwrap();
             assert!(legacy.symlink_metadata().unwrap().is_symlink());
         }
+
+        // 1.4.x marked its automatic exports; imported IDs and multi-line titles still match.
+        let imported = note("ref#2026-import", "Weekly\nsync");
+        let old = directory
+            .path()
+            .join("2026-12-08 Weekly_sync [ref#2026].md");
+        std::fs::write(
+            &old,
+            format!(
+                "<!-- anarlog:legacy-markdown-export \"ref#2026-import\" -->\n\n{}\n",
+                imported.to_markdown()
+            ),
+        )
+        .unwrap();
+        let path = write_export(&step, &imported).unwrap();
+        assert!(!old.exists());
+        assert_eq!(
+            Path::new(&path).file_name().unwrap(),
+            "2026-12-08 Weekly_sync (ref_2026).md"
+        );
 
         let step = json!({
             "type": "markdown_export",
