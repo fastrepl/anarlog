@@ -236,6 +236,15 @@ fn read_database_consent_rows(database: &Path) -> Option<Vec<Value>> {
 }
 
 pub fn init_sentry(channel: Option<Channel>) -> Option<::sentry::ClientInitGuard> {
+    desktop_runtime::report_cloudsync_initialization_failures(|failure| {
+        capture_operational_error_with_code(
+            "cloud_sync_initialize",
+            None,
+            "",
+            None,
+            Some(failure.as_str()),
+        )
+    });
     sentry::init(channel)
 }
 

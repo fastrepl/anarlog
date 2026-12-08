@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::{Arc, OnceLock, RwLock, Weak};
 use std::time::Duration;
 
@@ -17,6 +18,60 @@ type ExtensionLoadLock = tokio::sync::Mutex<()>;
 
 static EXTENSION_LOAD_LOCKS: OnceLock<std::sync::Mutex<HashMap<PathBuf, Weak<ExtensionLoadLock>>>> =
     OnceLock::new();
+static INITIALIZATION_FAILURE_REPORTER: OnceLock<fn(InitializationFailure)> = OnceLock::new();
+static REPORTED_INITIALIZATION_FAILURES: AtomicU16 = AtomicU16::new(0);
+
+/// The connection-initialization step that failed, without the error's text.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum InitializationFailure {
+    ExtensionLoad,
+    Busy,
+    ExtensionVersion,
+    IncompleteSchema,
+    SettingsVersion,
+    SiteIdMismatch,
+    TableInit,
+    ChangesTable,
+    Other,
+}
+
+impl InitializationFailure {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ExtensionLoad => "extension_load",
+            Self::Busy => "busy",
+            Self::ExtensionVersion => "extension_version",
+            Self::IncompleteSchema => "incomplete_schema",
+            Self::SettingsVersion => "settings_version",
+            Self::SiteIdMismatch => "site_id_mismatch",
+            Self::TableInit => "table_init",
+            Self::ChangesTable => "changes_table",
+            Self::Other => "other",
+        }
+    }
+}
+
+/// sqlx retries a failed `after_connect` until the acquire deadline, so one deterministic
+/// failure repeats for as long as the pool tries to grow. `reporter` hears each kind once.
+pub fn report_initialization_failures(reporter: fn(InitializationFailure)) {
+    let _ = INITIALIZATION_FAILURE_REPORTER.set(reporter);
+}
+
+fn report_initialization_failure(failure: InitializationFailure) {
+    let Some(reporter) = INITIALIZATION_FAILURE_REPORTER.get() else {
+        return;
+    };
+    let bit = 1 << failure as u16;
+    if REPORTED_INITIALIZATION_FAILURES.fetch_or(bit, Ordering::Relaxed) & bit == 0 {
+        reporter(failure);
+    }
+}
+
+struct Failed(InitializationFailure, Error);
+
+fn failed<E: Into<Error>>(failure: InitializationFailure) -> impl FnOnce(E) -> Failed {
+    move |error| Failed(failure, error.into())
+}
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct CloudsyncTableSpec {
@@ -48,13 +103,29 @@ impl CloudsyncConnectionInitializer {
     }
 
     pub async fn initialize(&self, connection: &mut SqliteConnection) -> Result<(), Error> {
+        self.initialize_connection(connection)
+            .await
+            .map_err(|Failed(failure, error)| {
+                report_initialization_failure(if is_busy_error(&error) {
+                    InitializationFailure::Busy
+                } else {
+                    failure
+                });
+                error
+            })
+    }
+
+    async fn initialize_connection(&self, connection: &mut SqliteConnection) -> Result<(), Failed> {
         let extension_path = self.extension_path.read().unwrap().clone();
         let extension_load_lock = self.extension_load_lock.read().unwrap().clone();
         let _extension_load = match (&extension_path, extension_load_lock.as_ref()) {
             (Some(_), Some(lock)) => Some(lock.lock().await),
             (Some(_), None) => {
-                return Err(Error::ExtensionInitialization(
-                    "sqlite-sync extension load lock is not configured".to_string(),
+                return Err(Failed(
+                    InitializationFailure::Other,
+                    Error::ExtensionInitialization(
+                        "sqlite-sync extension load lock is not configured".to_string(),
+                    ),
                 ));
             }
             (None, _) => None,
@@ -65,26 +136,37 @@ impl CloudsyncConnectionInitializer {
 
         let tables = self.tables.read().unwrap().clone();
         for table in tables.iter().filter(|table| table.enabled) {
-            if !is_enabled(&mut *connection, &table.table_name).await? {
+            if !is_enabled(&mut *connection, &table.table_name)
+                .await
+                .map_err(failed(InitializationFailure::TableInit))?
+            {
                 init(
                     &mut *connection,
                     &table.table_name,
                     table.crdt_algo.as_deref(),
                     table.init_flags,
                 )
-                .await?;
+                .await
+                .map_err(failed(InitializationFailure::TableInit))?;
             }
-            if !is_enabled(&mut *connection, &table.table_name).await? {
-                return Err(Error::ExtensionInitialization(format!(
-                    "sqlite-sync did not initialize table '{}'",
-                    table.table_name
-                )));
+            if !is_enabled(&mut *connection, &table.table_name)
+                .await
+                .map_err(failed(InitializationFailure::TableInit))?
+            {
+                return Err(Failed(
+                    InitializationFailure::TableInit,
+                    Error::ExtensionInitialization(format!(
+                        "sqlite-sync did not initialize table '{}'",
+                        table.table_name
+                    )),
+                ));
             }
         }
         if tables.iter().any(|table| table.enabled) {
             sqlx::query("SELECT 1 FROM cloudsync_changes LIMIT 0")
                 .fetch_optional(&mut *connection)
-                .await?;
+                .await
+                .map_err(failed(InitializationFailure::ChangesTable))?;
         }
         if extension_path.is_some() {
             validate_extension(connection).await?;
@@ -110,20 +192,21 @@ fn extension_load_lock_for(database_path: PathBuf) -> Arc<ExtensionLoadLock> {
 async fn load_and_validate_extension(
     connection: &mut SqliteConnection,
     extension_path: &Path,
-) -> Result<(), Error> {
+) -> Result<(), Failed> {
     // Loading the extension is per-connection and does not need a reserved
     // lock. BEGIN IMMEDIATE here fights in-flight writers and makes sqlx log
     // after_connect SQLITE_BUSY while the pool grows.
     sqlx::query("PRAGMA busy_timeout = 50")
         .execute(&mut *connection)
-        .await?;
+        .await
+        .map_err(failed(InitializationFailure::Other))?;
 
     let deadline = tokio::time::Instant::now() + EXTENSION_LOAD_BUSY_TIMEOUT;
     let mut attempt = 0u32;
     let result = loop {
         match load_extension_and_validate(connection, extension_path).await {
             Ok(()) => break Ok(()),
-            Err(error) if is_busy_error(&error) => {
+            Err(error) if is_busy_error(&error.1) => {
                 let now = tokio::time::Instant::now();
                 if now >= deadline {
                     break Err(error);
@@ -135,15 +218,19 @@ async fn load_and_validate_extension(
             Err(error) => break Err(error),
         }
     };
-    restore_busy_timeout(connection).await?;
+    restore_busy_timeout(connection)
+        .await
+        .map_err(failed(InitializationFailure::Other))?;
     result
 }
 
 async fn load_extension_and_validate(
     connection: &mut SqliteConnection,
     extension_path: &Path,
-) -> Result<(), Error> {
-    load_extension(connection, extension_path).await?;
+) -> Result<(), Failed> {
+    load_extension(connection, extension_path)
+        .await
+        .map_err(failed(InitializationFailure::ExtensionLoad))?;
     validate_extension(connection).await
 }
 
@@ -176,13 +263,18 @@ async fn restore_busy_timeout(connection: &mut SqliteConnection) -> Result<(), E
     Ok(())
 }
 
-async fn validate_extension(connection: &mut SqliteConnection) -> Result<(), Error> {
-    let loaded_version = version(&mut *connection).await?;
+async fn validate_extension(connection: &mut SqliteConnection) -> Result<(), Failed> {
+    let loaded_version = version(&mut *connection)
+        .await
+        .map_err(failed(InitializationFailure::ExtensionVersion))?;
     if loaded_version != crate::CLOUDSYNC_VERSION {
-        return Err(Error::ExtensionInitialization(format!(
-            "expected sqlite-sync {}, loaded {loaded_version}",
-            crate::CLOUDSYNC_VERSION
-        )));
+        return Err(Failed(
+            InitializationFailure::ExtensionVersion,
+            Error::ExtensionInitialization(format!(
+                "expected sqlite-sync {}, loaded {loaded_version}",
+                crate::CLOUDSYNC_VERSION
+            )),
+        ));
     }
 
     let internal_table_count: i64 = sqlx::query_scalar(
@@ -197,35 +289,49 @@ async fn validate_extension(connection: &mut SqliteConnection) -> Result<(), Err
            )",
     )
     .fetch_one(&mut *connection)
-    .await?;
+    .await
+    .map_err(failed(InitializationFailure::IncompleteSchema))?;
     if internal_table_count == 0 {
         return Ok(());
     }
     if internal_table_count != 4 {
-        return Err(Error::ExtensionInitialization(format!(
-            "sqlite-sync internal schema is incomplete ({internal_table_count}/4 tables)"
-        )));
+        return Err(Failed(
+            InitializationFailure::IncompleteSchema,
+            Error::ExtensionInitialization(format!(
+                "sqlite-sync internal schema is incomplete ({internal_table_count}/4 tables)"
+            )),
+        ));
     }
 
     let stored_version: Option<String> = sqlx::query_scalar(
         "SELECT value FROM cloudsync_settings WHERE key = 'version' COLLATE NOCASE",
     )
     .fetch_optional(&mut *connection)
-    .await?;
+    .await
+    .map_err(failed(InitializationFailure::SettingsVersion))?;
     if stored_version.as_deref() != Some(crate::CLOUDSYNC_VERSION) {
-        return Err(Error::ExtensionInitialization(
-            "sqlite-sync settings version is missing or stale".to_string(),
+        return Err(Failed(
+            InitializationFailure::SettingsVersion,
+            Error::ExtensionInitialization(
+                "sqlite-sync settings version is missing or stale".to_string(),
+            ),
         ));
     }
 
     let stored_site_id: Vec<u8> =
         sqlx::query_scalar("SELECT site_id FROM cloudsync_site_id WHERE rowid = 0")
             .fetch_one(&mut *connection)
-            .await?;
-    let context_site_id = siteid(&mut *connection).await?;
+            .await
+            .map_err(failed(InitializationFailure::SiteIdMismatch))?;
+    let context_site_id = siteid(&mut *connection)
+        .await
+        .map_err(failed(InitializationFailure::SiteIdMismatch))?;
     if context_site_id != stored_site_id {
-        return Err(Error::ExtensionInitialization(
-            "sqlite-sync connection context does not match the persisted site ID".to_string(),
+        return Err(Failed(
+            InitializationFailure::SiteIdMismatch,
+            Error::ExtensionInitialization(
+                "sqlite-sync connection context does not match the persisted site ID".to_string(),
+            ),
         ));
     }
 
@@ -579,5 +685,30 @@ mod tests {
         assert!(!is_busy_error(&Error::ExtensionInitialization(
             "expected sqlite-sync 1.2.2, loaded 1.0.0".to_string(),
         )));
+    }
+
+    #[tokio::test]
+    async fn a_repeatedly_failing_initializer_reports_its_failure_kind_once() {
+        static REPORTS: std::sync::Mutex<Vec<InitializationFailure>> =
+            std::sync::Mutex::new(Vec::new());
+        report_initialization_failures(|failure| REPORTS.lock().unwrap().push(failure));
+        let dir = tempfile::tempdir().unwrap();
+        let initializer = CloudsyncConnectionInitializer::default();
+        initializer.set_extension_path(
+            dir.path().join("missing-cloudsync"),
+            dir.path().join("app.db"),
+        );
+        let mut connection = <SqliteConnection as sqlx::Connection>::connect("sqlite::memory:")
+            .await
+            .unwrap();
+
+        for _ in 0..3 {
+            initializer.initialize(&mut connection).await.unwrap_err();
+        }
+
+        assert_eq!(
+            *REPORTS.lock().unwrap(),
+            [InitializationFailure::ExtensionLoad]
+        );
     }
 }
