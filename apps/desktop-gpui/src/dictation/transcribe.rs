@@ -84,6 +84,16 @@ pub fn choose(selected: Selected, fallback: Option<Target>) -> Result<Target> {
 }
 
 const LOCAL_AVAILABLE: bool = cfg!(all(target_os = "macos", target_arch = "aarch64"));
+const SONIQO_BATCH: &str = "soniqo-parakeet-batch";
+
+/// Without a provider choice, the on-device fallback runs only a model that is already
+/// downloaded rather than starting a download nobody asked for.
+fn local_fallback_ready(
+    setup: Option<Setup>,
+    installed: &std::collections::BTreeSet<String>,
+) -> bool {
+    setup != Some(Setup::Provider) || installed.contains(SONIQO_BATCH)
+}
 
 fn language_provider(provider: &str) -> &str {
     match provider {
@@ -187,6 +197,9 @@ pub(crate) async fn target(services: &ProviderServices, request: &Request) -> Re
         .await
         .ok()
         .filter(|access| access.is_paid && !access.access_token.is_empty());
+    let local_fallback = cloud.is_none()
+        && LOCAL_AVAILABLE
+        && local_fallback_ready(setup, &(services.on_device)().await.installed_stt_models);
     let fallback = match cloud {
         Some(access) => Some(Target {
             provider: BatchProvider::Anarlog,
@@ -195,9 +208,9 @@ pub(crate) async fn target(services: &ProviderServices, request: &Request) -> Re
             api_key: access.access_token,
             replaced: None,
         }),
-        None if LOCAL_AVAILABLE => Some(Target {
+        None if local_fallback => Some(Target {
             provider: BatchProvider::Soniqo,
-            model: "soniqo-parakeet-batch".into(),
+            model: SONIQO_BATCH.into(),
             base_url: "soniqo://local".into(),
             api_key: String::new(),
             replaced: None,
@@ -324,6 +337,16 @@ mod tests {
             supported,
             unavailable_here: false,
         }
+    }
+
+    #[test]
+    fn without_a_provider_choice_the_on_device_fallback_never_starts_a_download() {
+        let none = std::collections::BTreeSet::new();
+        let installed = std::collections::BTreeSet::from([SONIQO_BATCH.to_owned()]);
+        assert!(!local_fallback_ready(Some(Setup::Provider), &none));
+        assert!(local_fallback_ready(Some(Setup::Provider), &installed));
+        assert!(local_fallback_ready(None, &none));
+        assert!(local_fallback_ready(Some(Setup::ApiKey), &none));
     }
 
     #[test]
