@@ -27,8 +27,6 @@ export const desktopDownloadSections = [
   {
     platform: "macos",
     name: "macOS",
-    status: null,
-    available: true,
     description: "Choose the build that matches your Mac.",
     downloads: [
       {
@@ -48,8 +46,6 @@ export const desktopDownloadSections = [
   {
     platform: "windows",
     name: "Windows",
-    status: null,
-    available: true,
     description: "Choose a direct download or install from Microsoft Store.",
     downloads: [
       {
@@ -70,8 +66,6 @@ export const desktopDownloadSections = [
   {
     platform: "linux",
     name: "Linux",
-    status: null,
-    available: true,
     description:
       "APT, AppImage, and Debian packages for x64 and ARM64, plus a PKGBUILD for Arch.",
     downloads: [
@@ -142,7 +136,7 @@ export function getOrderedDownloadSections(
 ) {
   const sections = [...desktopDownloadSections];
   const preferred = sections.filter(
-    (section) => section.platform === preferredPlatform && section.available,
+    (section) => section.platform === preferredPlatform,
   );
   return [
     ...preferred,
