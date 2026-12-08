@@ -1057,10 +1057,11 @@ pub async fn import_subtitle(
                  FROM sessions AS session WHERE session.id = ? AND session.deleted_at IS NULL AND (session.locked = 0 OR session.id IN (SELECT value FROM json_each(?)))",
                 vec![json!(transcript), json!(now.timestamp_millis()), json!(words), json!(created_at), json!(created_at), json!(session), super::access::param()],
                 Some(1),
+            ), statement(
+                "UPDATE session_attachments SET metadata_json = json_remove(json_set(CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END, '$.transcript_status', 'complete'), '$.untranscribed_audio'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? AND session_id = ? AND source_type = 'session_audio' AND source_id = 'primary' AND deleted_at IS NULL",
+                vec![json!(format!("session-audio:{}", session.0)), json!(session)],
+                None,
             )]).await.map_err(failure)?;
-            let mut transaction = services.db.pool().begin_with("BEGIN IMMEDIATE").await.map_err(failure)?;
-            mark_session_audio_archive_transcribed(&mut transaction, &session.0).await?;
-            transaction.commit().await.map_err(failure)?;
             Ok(count)
         })?
         .receive()
