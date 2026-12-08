@@ -220,10 +220,7 @@ impl ProductPane {
                 .preferences
                 .as_ref()
                 .is_some_and(|view| view.read(cx).has_unsaved(cx))
-            || self
-                .service
-                .as_ref()
-                .is_some_and(|view| view.read(cx).has_unsaved(cx))
+            || self.surface_busy(cx)
         {
             self.notice =
                 "Save or restore your edits and wait for pending work before leaving.".into();
@@ -417,6 +414,15 @@ impl ProductPane {
         cx.notify();
     }
 
+    /// Whether the open surface, or the Permissions section of Privacy and data, has edits or
+    /// a request in flight.
+    fn surface_busy(&self, cx: &gpui::App) -> bool {
+        self.service
+            .iter()
+            .chain(self.permissions.as_ref().map(|(view, _)| view))
+            .any(|view| view.read(cx).has_unsaved(cx))
+    }
+
     fn select_page(&mut self, page: navigation::Page, cx: &mut Context<Self>) {
         if self
             .providers
@@ -428,11 +434,7 @@ impl ProductPane {
             cx.notify();
             return;
         }
-        if self
-            .service
-            .as_ref()
-            .is_some_and(|view| view.read(cx).has_unsaved(cx))
-        {
+        if self.surface_busy(cx) {
             self.notice =
                 "Finish the current operation or restore form edits before changing pages.".into();
             cx.notify();
