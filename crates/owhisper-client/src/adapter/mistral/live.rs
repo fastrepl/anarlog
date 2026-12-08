@@ -381,6 +381,7 @@ mod tests {
             (Some("cloud"), realtime_3),
             (Some("voxtral-mini-transcribe-3-0"), realtime_3),
             (Some("voxtral-small-transcribe-3-0"), realtime_3),
+            (Some("voxtral-small-transcribe-3"), realtime_3),
             (Some(realtime_3), realtime_3),
             (Some("voxtral-mini-2602"), realtime_2),
             (Some(realtime_2), realtime_2),
