@@ -2017,12 +2017,12 @@ fn write_export(step: &Value, export: &MeetingExport) -> Result<String> {
         .then(|| directory.join(legacy_markdown_file_name(stem, short_id)))
         .filter(|legacy| *legacy != path)
         .and_then(|legacy| Some((export_permissions(&legacy, id, &header)?, legacy)));
+    if legacy.is_some() && std::fs::symlink_metadata(&path).is_ok() {
+        return Err(failure(
+            "Both the old and the new export filename exist; remove one",
+        ));
+    }
     let exists = match std::fs::read_to_string(&path) {
-        Ok(_) if legacy.is_some() => {
-            return Err(failure(
-                "Both the old and the new export filename exist; remove one",
-            ));
-        }
         Ok(content) if is_export_of(&content, id) => true,
         Ok(_) => return Err(failure("Export filename belongs to another file")),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
@@ -2077,8 +2077,11 @@ fn export_permissions(path: &Path, id: &str, header: &str) -> Option<std::fs::Pe
     let mut content = String::new();
     file.read_to_string(&mut content).ok()?;
     let comment = format!("<!-- anarlog:legacy-markdown-export {id:?} -->\n\n");
-    let content = content.strip_prefix(comment.as_str()).unwrap_or(&content);
-    if !content.starts_with(header) {
+    let date = content
+        .strip_prefix(comment.as_str())
+        .unwrap_or(&content)
+        .strip_prefix(header)?;
+    if !(date.is_empty() || date.starts_with([' ', '\n'])) {
         return None;
     }
     Some(file.metadata().ok()?.permissions())
