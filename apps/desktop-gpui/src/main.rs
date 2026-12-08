@@ -178,8 +178,12 @@ fn main() -> anyhow::Result<()> {
                 let mut dock = desktop_gpui::platform::dock::DockIndicator::default();
                 // The tray also follows the app lock at once instead of on the next tick.
                 let (lock_changed, mut lock_changes) = futures::channel::mpsc::unbounded();
-                cx.observe_global::<desktop_gpui::application::lock::AppLock>(move |_| {
-                    let _ = lock_changed.unbounded_send(());
+                let mut gated = None;
+                cx.observe_global::<desktop_gpui::application::lock::AppLock>(move |cx| {
+                    let now = desktop_gpui::application::lock::is_gated(cx);
+                    if gated.replace(now) != Some(now) {
+                        let _ = lock_changed.unbounded_send(());
+                    }
                 })
                 .detach();
                 cx.spawn(async move |cx| {
