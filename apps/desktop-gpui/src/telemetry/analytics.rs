@@ -918,49 +918,6 @@ mod tests {
     }
 
     #[test]
-    fn first_summary_viewed_is_sent_once_per_install_and_not_for_the_demo_note() {
-        let rt = runtime();
-        let server = rt.block_on(MockServer::start());
-        rt.block_on(async {
-            Mock::given(method("POST"))
-                .and(path("/i/v0/e/"))
-                .respond_with(ResponseTemplate::new(200))
-                .mount(&server)
-                .await;
-        });
-        let dir = tempfile::tempdir().unwrap();
-        let store = Arc::new(StoreJson::at(dir.path().join("store.json")));
-        let launch = || {
-            AnalyticsCore::new(
-                AnalyticsClientBuilder::default()
-                    .with_posthog_endpoint("phc_test", server.uri())
-                    .build(),
-                rt.handle().clone(),
-                Some(store.clone()),
-                Box::new(|| true),
-            )
-        };
-
-        let core = launch();
-        assert!(!core.track_first_summary_viewed(true));
-        assert!(core.track_first_summary_viewed(false));
-        assert!(!core.track_first_summary_viewed(false));
-        assert!(core.flush(Duration::from_secs(5)));
-        assert!(!launch().track_first_summary_viewed(false));
-
-        let sent = rt
-            .block_on(server.received_requests())
-            .unwrap()
-            .iter()
-            .filter(|request| {
-                serde_json::from_slice::<Value>(&request.body).unwrap()["event"]
-                    == "first_summary_viewed"
-            })
-            .count();
-        assert_eq!(sent, 1);
-    }
-
-    #[test]
     fn events_tracked_right_after_share_usage_data_is_turned_off_are_not_sent() {
         let _consent = super::super::consent_test_guard();
         let rt = runtime();
@@ -1283,5 +1240,48 @@ mod tests {
                 .unwrap(),
             Some(Value::Bool(true))
         );
+    }
+
+    #[test]
+    fn first_summary_viewed_is_sent_once_per_install_and_not_for_the_demo_note() {
+        let rt = runtime();
+        let server = rt.block_on(MockServer::start());
+        rt.block_on(async {
+            Mock::given(method("POST"))
+                .and(path("/i/v0/e/"))
+                .respond_with(ResponseTemplate::new(200))
+                .mount(&server)
+                .await;
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(StoreJson::at(dir.path().join("store.json")));
+        let launch = || {
+            AnalyticsCore::new(
+                AnalyticsClientBuilder::default()
+                    .with_posthog_endpoint("phc_test", server.uri())
+                    .build(),
+                rt.handle().clone(),
+                Some(store.clone()),
+                Box::new(|| true),
+            )
+        };
+
+        let core = launch();
+        assert!(!core.track_first_summary_viewed(true));
+        assert!(core.track_first_summary_viewed(false));
+        assert!(!core.track_first_summary_viewed(false));
+        assert!(core.flush(Duration::from_secs(5)));
+        assert!(!launch().track_first_summary_viewed(false));
+
+        let sent = rt
+            .block_on(server.received_requests())
+            .unwrap()
+            .iter()
+            .filter(|request| {
+                serde_json::from_slice::<Value>(&request.body).unwrap()["event"]
+                    == "first_summary_viewed"
+            })
+            .count();
+        assert_eq!(sent, 1);
     }
 }
