@@ -174,11 +174,8 @@ struct FishAudioSpeakerTurn {
 }
 
 fn build_batch_response(response: FishAudioResponse) -> BatchResponse {
-    let speaker_at = |time: f64| {
-        response
-            .speaker_turns
-            .iter()
-            .find(|turn| turn.start <= time && time <= turn.end)
+    let speaker_at = |segment: &FishAudioSegment| {
+        turn_at(&response.speaker_turns, segment)
             .and_then(|turn| turn.speaker.strip_prefix("speaker:")?.parse().ok())
     };
     let words = response
@@ -192,7 +189,7 @@ fn build_batch_response(response: FishAudioResponse) -> BatchResponse {
                 end: segment.end,
                 confidence: 1.0,
                 channel: MIXED_CAPTURE_CHANNEL,
-                speaker: speaker_at(segment.start),
+                speaker: speaker_at(segment),
                 punctuated_word: Some(text.to_string()),
             })
         })
@@ -215,6 +212,19 @@ fn build_batch_response(response: FishAudioResponse) -> BatchResponse {
             }],
         },
     }
+}
+
+/// Turns are ordered and can share a boundary, so a word belongs to the turn
+/// holding its midpoint rather than the first turn touching its start.
+fn turn_at<'a>(
+    turns: &'a [FishAudioSpeakerTurn],
+    segment: &FishAudioSegment,
+) -> Option<&'a FishAudioSpeakerTurn> {
+    let midpoint = (segment.start + segment.end) / 2.0;
+    turns
+        .iter()
+        .find(|turn| midpoint < turn.end)
+        .or(turns.last())
 }
 
 /// Pro models mark speaker changes inline as `<|speaker:N|>`.
@@ -318,5 +328,30 @@ mod tests {
             ]
         );
         assert_eq!(response.metadata["request_id"], "req-1");
+    }
+
+    #[test]
+    fn assigns_boundary_word_to_the_turn_it_overlaps() {
+        let response: FishAudioResponse = serde_json::from_value(serde_json::json!({
+            "text": "<|speaker:0|> Yes. <|speaker:1|> No.",
+            "segments": [
+                { "text": "Yes", "start": 0.2, "end": 1.0 },
+                { "text": "No", "start": 1.0, "end": 1.5 }
+            ],
+            "speaker_turns": [
+                { "speaker": "speaker:0", "text": "Yes.", "start": 0.0, "end": 1.0 },
+                { "speaker": "speaker:1", "text": "No.", "start": 1.0, "end": 2.0 }
+            ]
+        }))
+        .unwrap();
+
+        let response = build_batch_response(response);
+
+        let speakers: Vec<_> = response.results.channels[0].alternatives[0]
+            .words
+            .iter()
+            .map(|word| word.speaker)
+            .collect();
+        assert_eq!(speakers, [Some(0), Some(1)]);
     }
 }
