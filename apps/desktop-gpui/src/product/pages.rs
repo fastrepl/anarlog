@@ -117,7 +117,7 @@ impl PreferencesView {
                         "model_catalog_updates",
                         i18n::t_resolved("Update model lists", cx),
                         Some(i18n::t(
-                            "Download the latest provider model lists from GitHub once a day. Turn off to use the lists built into this version.",
+                            "Download the latest provider model lists from GitHub at most once a day, when model settings open. Turn off to use the lists built into this version.",
                             cx,
                         )),
                         true,
