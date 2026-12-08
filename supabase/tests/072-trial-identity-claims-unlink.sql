@@ -43,13 +43,13 @@ select is(
   0::bigint,
   'A new account on a deleted account''s device cannot reserve another trial'
 );
-select throws_ok(
-  $$ select public.purge_unlinked_trial_identity_claims() $$,
-  '42501',
-  null,
-  'Signed-in accounts cannot purge trial hashes'
-);
 reset role;
+select ok(
+  not has_function_privilege('anon', 'public.purge_unlinked_trial_identity_claims()', 'execute')
+    and not has_function_privilege('authenticated', 'public.purge_unlinked_trial_identity_claims()', 'execute')
+    and has_function_privilege('service_role', 'public.purge_unlinked_trial_identity_claims()', 'execute'),
+  'Only the service role can purge trial hashes'
+);
 
 update private.pro_trial_identity_claims
 set unlinked_at = case kind
