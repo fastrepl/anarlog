@@ -311,6 +311,11 @@ impl ProductPane {
     }
 
     fn show_surface(&mut self, surface: Option<Surface>, cx: &mut Context<Self>) {
+        if !matches!(self.active.id, "transcription" | "intelligence")
+            && let Some(providers) = &self.providers
+        {
+            providers.update(cx, |view, _| view.hide());
+        }
         if let Some(previous) = self.service.take() {
             previous.update(cx, |view, cx| view.suspend(cx));
         }

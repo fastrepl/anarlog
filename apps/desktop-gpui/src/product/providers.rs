@@ -739,6 +739,7 @@ pub struct ProviderView {
     discovery_seq: u64,
     secret_revisions: std::collections::HashMap<(ProviderKind, String), u64>,
     generation: u64,
+    model_lists_open: CancellationToken,
     operation: Option<Operation>,
     pending_reload: Option<ReloadRestore>,
     status: String,
@@ -747,6 +748,7 @@ pub struct ProviderView {
 
 impl Drop for ProviderView {
     fn drop(&mut self) {
+        self.model_lists_open.cancel();
         if let Some(active) = self.subscription_connect.take()
             && !matches!(active.phase, ConnectPhase::Saving | ConnectPhase::Repairing)
         {
@@ -756,6 +758,12 @@ impl Drop for ProviderView {
 }
 
 impl ProviderView {
+    /// The Transcription and Intelligence pages are no longer shown, so a model list check that
+    /// hasn't started is dropped.
+    pub fn hide(&mut self) {
+        self.model_lists_open.cancel();
+    }
+
     /// Shows `kind`'s page, starting from the saved choice unless edits are unsaved.
     pub fn select_kind(&mut self, kind: ProviderKind, cx: &mut Context<Self>) {
         if self.has_unsaved(cx) {
@@ -782,12 +790,14 @@ impl ProviderView {
     }
 
     /// Checks for newer model lists while a list is on screen, at most once a day.
-    fn refresh_model_catalog(&self, cx: &mut Context<Self>) {
-        let Ok(reply) = self
-            .services
-            .runtime
-            .service(|_| async { Ok(super::catalog_remote::refresh_if_due().await) })
-        else {
+    fn refresh_model_catalog(&mut self, cx: &mut Context<Self>) {
+        if self.model_lists_open.is_cancelled() {
+            self.model_lists_open = CancellationToken::new();
+        }
+        let open = self.model_lists_open.clone();
+        let Ok(reply) = self.services.runtime.service(move |_| async move {
+            Ok(super::catalog_remote::refresh_if_due(&open).await)
+        }) else {
             return;
         };
         cx.spawn(async move |this, cx| {
@@ -884,6 +894,7 @@ impl ProviderView {
             discovery_seq: 0,
             secret_revisions: std::collections::HashMap::new(),
             generation: 0,
+            model_lists_open: CancellationToken::new(),
             operation: None,
             pending_reload: None,
             status: String::new(),

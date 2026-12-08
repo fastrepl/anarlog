@@ -9,6 +9,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use desktop_runtime::CancellationToken;
 use serde::{Deserialize, Serialize};
 
 const MANIFEST_URL: &str = "https://fastrepl.github.io/model-catalog/v1/manifest.json";
@@ -168,12 +169,13 @@ pub fn effective() -> Arc<Catalog> {
     })
 }
 
-/// Checks for a newer catalog unless one was checked in the last day; true when one was stored.
-pub async fn refresh_if_due() -> bool {
+/// Checks for a newer catalog unless one was checked in the last day or `open`, the lifetime of
+/// the page showing model lists, has ended; true when one was stored.
+pub async fn refresh_if_due(open: &CancellationToken) -> bool {
     match REMOTE.get() {
         Some(remote) => {
             remote
-                .refresh_if_due(ENABLED.load(Ordering::SeqCst), SystemTime::now())
+                .refresh_if_due(ENABLED.load(Ordering::SeqCst), open, SystemTime::now())
                 .await
         }
         None => false,
@@ -247,8 +249,15 @@ impl Remote {
         })
     }
 
-    async fn refresh_if_due(&self, enabled: bool, now: SystemTime) -> bool {
-        if !enabled {
+    async fn refresh_if_due(
+        &self,
+        enabled: bool,
+        open: &CancellationToken,
+        now: SystemTime,
+    ) -> bool {
+        // Nothing awaits between here and the request, so a check queued behind other work and
+        // started after the page closed sends nothing.
+        if !enabled || open.is_cancelled() {
             return false;
         }
         let Ok(_refreshing) = self.refreshing.try_lock() else {
@@ -278,7 +287,7 @@ impl Remote {
         if write_meta(&self.dir, etag.clone(), checked_at).is_err() {
             return false;
         }
-        let Some((catalog, body, etag)) = self.fetch(etag.as_deref()).await else {
+        let Some((catalog, body, etag)) = self.fetch(etag.as_deref(), open).await else {
             return false;
         };
         if write_atomic(&self.dir, MANIFEST_FILE, &body).is_err() {
@@ -294,12 +303,18 @@ impl Remote {
 
     /// A plain GET: no user agent, cookies, or other identifiers; only `If-None-Match` when a
     /// stored catalog has an ETag. A 304, like any failure, keeps what is stored.
-    async fn fetch(&self, etag: Option<&str>) -> Option<(Catalog, Vec<u8>, Option<String>)> {
+    async fn fetch(
+        &self,
+        etag: Option<&str>,
+        open: &CancellationToken,
+    ) -> Option<(Catalog, Vec<u8>, Option<String>)> {
+        let open = open.clone();
         let client = reqwest::Client::builder()
             .timeout(self.timeout)
             .referer(false)
-            .redirect(reqwest::redirect::Policy::custom(|attempt| {
-                if follows_redirect(attempt.url(), attempt.previous().len()) {
+            .redirect(reqwest::redirect::Policy::custom(move |attempt| {
+                if !open.is_cancelled() && follows_redirect(attempt.url(), attempt.previous().len())
+                {
                     attempt.follow()
                 } else {
                     attempt.stop()
@@ -420,7 +435,11 @@ mod tests {
             .mount(server)
             .await;
         let remote = remote(server, dir, Duration::from_secs(5));
-        assert!(remote.refresh_if_due(true, at(Duration::ZERO)).await);
+        assert!(
+            remote
+                .refresh_if_due(true, &CancellationToken::new(), at(Duration::ZERO))
+                .await
+        );
         remote
     }
 
@@ -497,7 +516,11 @@ mod tests {
                 .expect(1)
                 .mount_as_scoped(&server)
                 .await;
-            assert!(!remote.refresh_if_due(true, at(DAY * day)).await);
+            assert!(
+                !remote
+                    .refresh_if_due(true, &CancellationToken::new(), at(DAY * day))
+                    .await
+            );
             assert_eq!(label(&remote.effective(true)), Some("Seeded"));
         }
         let restarted = self::remote(&server, dir.path(), Duration::from_secs(5));
@@ -517,7 +540,11 @@ mod tests {
             .await;
         let remote = remote(&server, dir.path(), Duration::from_secs(5));
 
-        assert!(!remote.refresh_if_due(true, at(Duration::ZERO)).await);
+        assert!(
+            !remote
+                .refresh_if_due(true, &CancellationToken::new(), at(Duration::ZERO))
+                .await
+        );
         assert!(Arc::ptr_eq(&remote.effective(true), &bundled()));
         assert!(!dir.path().join(MANIFEST_FILE).exists());
     }
@@ -537,7 +564,11 @@ mod tests {
             .await;
         let remote = remote(&server, dir.path(), Duration::from_millis(200));
 
-        assert!(!remote.refresh_if_due(true, at(DAY)).await);
+        assert!(
+            !remote
+                .refresh_if_due(true, &CancellationToken::new(), at(DAY))
+                .await
+        );
         assert_eq!(label(&remote.effective(true)), Some("Seeded"));
     }
 
@@ -553,7 +584,11 @@ mod tests {
             .mount_as_scoped(&server)
             .await;
 
-        assert!(!remote.refresh_if_due(true, at(DAY)).await);
+        assert!(
+            !remote
+                .refresh_if_due(true, &CancellationToken::new(), at(DAY))
+                .await
+        );
         assert_eq!(label(&remote.effective(true)), Some("Seeded"));
         let meta: Meta =
             serde_json::from_slice(&std::fs::read(dir.path().join(META_FILE)).unwrap()).unwrap();
@@ -581,7 +616,11 @@ mod tests {
             .await;
         let remote = remote(&server, dir.path(), Duration::from_secs(5));
 
-        assert!(!remote.refresh_if_due(true, at(Duration::ZERO)).await);
+        assert!(
+            !remote
+                .refresh_if_due(true, &CancellationToken::new(), at(Duration::ZERO))
+                .await
+        );
         assert!(Arc::ptr_eq(&remote.effective(true), &bundled()));
         let url = |raw: &str| reqwest::Url::parse(raw).unwrap();
         assert!(follows_redirect(&url(MANIFEST_URL), 1));
@@ -602,7 +641,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let remote = seeded(&server, dir.path()).await;
 
-        assert!(!remote.refresh_if_due(false, at(DAY * 2)).await);
+        assert!(
+            !remote
+                .refresh_if_due(false, &CancellationToken::new(), at(DAY * 2))
+                .await
+        );
         assert_eq!(requests(&server).await, 1);
         assert!(Arc::ptr_eq(&remote.effective(false), &bundled()));
     }
@@ -617,14 +660,26 @@ mod tests {
             .await;
         let remote = remote(&server, dir.path(), Duration::from_secs(5));
 
-        assert!(!remote.refresh_if_due(true, at(Duration::ZERO)).await);
         assert!(
             !remote
-                .refresh_if_due(true, at(DAY - Duration::from_secs(60)))
+                .refresh_if_due(true, &CancellationToken::new(), at(Duration::ZERO))
+                .await
+        );
+        assert!(
+            !remote
+                .refresh_if_due(
+                    true,
+                    &CancellationToken::new(),
+                    at(DAY - Duration::from_secs(60))
+                )
                 .await
         );
         assert_eq!(requests(&server).await, 1);
-        assert!(!remote.refresh_if_due(true, at(DAY)).await);
+        assert!(
+            !remote
+                .refresh_if_due(true, &CancellationToken::new(), at(DAY))
+                .await
+        );
         assert_eq!(requests(&server).await, 2);
     }
 
@@ -638,10 +693,42 @@ mod tests {
             .await;
         let remote = remote(&server, dir.path(), Duration::from_secs(5));
 
-        assert!(!remote.refresh_if_due(true, at(DAY)).await);
         assert!(
             !remote
-                .refresh_if_due(true, at(DAY - Duration::from_secs(1)))
+                .refresh_if_due(true, &CancellationToken::new(), at(DAY))
+                .await
+        );
+        assert!(
+            !remote
+                .refresh_if_due(
+                    true,
+                    &CancellationToken::new(),
+                    at(DAY - Duration::from_secs(1))
+                )
+                .await
+        );
+        assert_eq!(requests(&server).await, 1);
+    }
+
+    #[tokio::test]
+    async fn a_check_that_starts_after_the_page_closed_sends_nothing() {
+        let server = MockServer::start().await;
+        let dir = tempfile::tempdir().unwrap();
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(500))
+            .mount(&server)
+            .await;
+        let remote = remote(&server, dir.path(), Duration::from_secs(5));
+        let closed = CancellationToken::new();
+        closed.cancel();
+
+        assert!(!remote.refresh_if_due(true, &closed, at(DAY)).await);
+        assert_eq!(requests(&server).await, 0);
+
+        // The skipped check doesn't count as today's.
+        assert!(
+            !remote
+                .refresh_if_due(true, &CancellationToken::new(), at(DAY))
                 .await
         );
         assert_eq!(requests(&server).await, 1);
