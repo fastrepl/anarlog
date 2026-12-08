@@ -169,13 +169,13 @@ export function NoteSummary({
                 : "Your summary will be generated after the meeting."
             : summaryPending
               ? "Generating summary…"
-              : transcription === "running"
-                ? "Finishing transcription. Your summary will follow automatically."
-                : needsTranscription
-                  ? leftToDesktop
-                    ? DESKTOP_TRANSCRIPTION_NOTE
-                    : "Your recording is saved. Finish transcription to get your summary."
-                  : "Your meeting summary will appear here. Your memos are in the Memos tab."}
+              : needsTranscription && leftToDesktop
+                ? DESKTOP_TRANSCRIPTION_NOTE
+                : transcription === "running"
+                  ? "Finishing transcription. Your summary will follow automatically."
+                  : needsTranscription
+                    ? "Your recording is saved. Finish transcription to get your summary."
+                    : "Your meeting summary will appear here. Your memos are in the Memos tab."}
         </Text>
       )}
       {!active &&
