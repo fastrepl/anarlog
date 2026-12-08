@@ -1745,15 +1745,32 @@ fn transactions_carry_no_request_query() {
     );
 
     assert_eq!(&body[..], b"keyword=Alice&language=en");
-    let transactions = transactions(&envelopes);
-    assert_eq!(transactions.len(), 1);
-    assert_eq!(transactions[0].name.as_deref(), Some("GET /listen"));
-    let request = transactions[0].request.as_ref().unwrap();
+    let captured = transactions(&envelopes);
+    assert_eq!(captured.len(), 1);
+    assert_eq!(captured[0].name.as_deref(), Some("GET /listen"));
+    let request = captured[0].request.as_ref().unwrap();
     assert_eq!(
         request.url.as_ref().map(|url| url.as_str()),
         Some("http://api.anarlog.test/listen")
     );
-    let serialized = serialized(&envelopes);
-    assert!(!serialized.contains("Alice"));
-    assert!(!serialized.contains("keyword"));
+    let payload = serialized(&envelopes);
+    assert!(!payload.contains("Alice"));
+    assert!(!payload.contains("keyword"));
+
+    let (body, envelopes) = observe_one_request(
+        Router::new().route("/listen", get(|uri: Uri| async move { uri.to_string() })),
+        Request::get("https://api.anarlog.test/listen?keyword=Alice")
+            .body(Body::empty())
+            .unwrap(),
+    );
+    assert_eq!(&body[..], b"https://api.anarlog.test/listen?keyword=Alice");
+    assert_eq!(
+        transactions(&envelopes)[0]
+            .request
+            .as_ref()
+            .and_then(|request| request.url.as_ref())
+            .map(|url| url.as_str()),
+        Some("https://api.anarlog.test/listen")
+    );
+    assert!(!serialized(&envelopes).contains("Alice"));
 }

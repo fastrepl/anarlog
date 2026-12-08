@@ -214,10 +214,11 @@ async fn hide_request_from_sentry(mut request: Request<Body>) -> Request<Body> {
     for value in request.headers_mut().values_mut() {
         value.set_sensitive(true);
     }
-    if request.uri().query().is_some()
-        && let Ok(path) = Uri::try_from(request.uri().path())
-    {
-        let uri = std::mem::replace(request.uri_mut(), path);
+    if request.uri().query().is_some() {
+        let mut parts = request.uri().clone().into_parts();
+        parts.path_and_query = request.uri().path().parse().ok();
+        let without_query = Uri::from_parts(parts).unwrap_or_else(|_| Uri::from_static("/"));
+        let uri = std::mem::replace(request.uri_mut(), without_query);
         request.extensions_mut().insert(UriHiddenFromSentry(uri));
     }
     request
