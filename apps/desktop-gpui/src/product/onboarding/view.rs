@@ -374,7 +374,9 @@ impl OnboardingView {
                 }
                 match super::prepare_apple_speech(&runtime, started).await {
                     Ok(None) => {
-                        let cloud = this.update(cx, |this, _| this.cloud.clone()).ok().flatten();
+                        let Ok(cloud) = this.update(cx, |this, _| this.cloud.clone()) else {
+                            return;
+                        };
                         let account = move || {
                             cloud.is_some_and(|cloud| {
                                 cloud.auth_provider().identity().account_id.is_some()
