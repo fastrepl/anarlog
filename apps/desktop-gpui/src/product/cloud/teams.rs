@@ -356,6 +356,8 @@ pub mod client {
     pub struct AutoJoin {
         pub domain: Option<Arc<str>>,
         pub enabled: bool,
+        /// Whether the workspace has proven it owns `domain`; joining waits for it.
+        pub verified: bool,
     }
 
     /// A claimed email domain and the DNS TXT record that proves it.
@@ -606,6 +608,7 @@ pub mod client {
         Ok(AutoJoin {
             domain: optional(&row["domain"]),
             enabled: row["enabled"] == true,
+            verified: row["verified"] == true,
         })
     }
 

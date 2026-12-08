@@ -218,6 +218,7 @@ struct Panel {
     domain_claim: Option<client::DomainClaim>,
     auto_join: Load<AutoJoin>,
     auto_join_error: Option<String>,
+    auto_join_claim: Option<client::DomainClaim>,
     name: Entity<TextInput>,
     invite_email: Entity<TextInput>,
     slug: Option<SlugForm>,
@@ -425,6 +426,7 @@ impl TeamsView {
             domain_claim: None,
             auto_join: None,
             auto_join_error: None,
+            auto_join_claim: None,
             name,
             invite_email,
             slug: Some(SlugForm {
@@ -1025,6 +1027,32 @@ impl TeamsView {
         );
     }
 
+    fn verify_auto_join_domain(&mut self, cx: &mut Context<Self>) {
+        let Some(panel) = &self.panel else {
+            return;
+        };
+        let Some(domain) = panel
+            .auto_join
+            .as_ref()
+            .and_then(|value| value.as_ref().ok())
+            .and_then(|setting| setting.domain.clone())
+        else {
+            return;
+        };
+        let id = panel.workspace.id.clone();
+        let calls = self.calls.clone();
+        self.mutate(
+            Busy::Domain,
+            async move { client::verify_domain(&*calls, &id, &domain).await },
+            |this, claim, _| {
+                if let Some(panel) = &mut this.panel {
+                    panel.auto_join_claim = Some(claim);
+                }
+            },
+            cx,
+        );
+    }
+
     fn save_scim(&mut self, cx: &mut Context<Self>) {
         let Some(panel) = &self.panel else {
             return;
@@ -1336,7 +1364,8 @@ pub(super) fn button(
 }
 
 /// The DNS TXT record that proves a claimed email domain, or that it is already verified.
-fn domain_record(claim: &client::DomainClaim, colors: &Theme, cx: &App) -> Div {
+/// `instructions` names the record's purpose, with `{0}` for the domain.
+fn domain_record(claim: &client::DomainClaim, instructions: &str, colors: &Theme, cx: &App) -> Div {
     let note = |text: String| {
         div()
             .text_xs()
@@ -1399,11 +1428,7 @@ fn domain_record(claim: &client::DomainClaim, colors: &Theme, cx: &App) -> Div {
         .rounded(radius::LG)
         .border_1()
         .border_color(colors.border)
-        .child(note(i18n::tf(
-            "Add this TXT record to the DNS for {0}, then select Verify domain again. Once it's verified, new sign-ups on {0} join this team and you can turn on Require SSO.",
-            &[("0", &claim.domain)],
-            cx,
-        )))
+        .child(note(i18n::tf(instructions, &[("0", &claim.domain)], cx)))
         .child(row("domain-record-name", "Name", &claim.record_name))
         .child(row("domain-record-value", "Value", &claim.record_value))
 }
@@ -2121,10 +2146,28 @@ impl TeamsView {
         let auto_join = (primary && caps.manage_members).then(|| {
             let setting = panel.auto_join.as_ref().and_then(|value| value.as_ref().ok());
             let domain = setting.and_then(|setting| setting.domain.clone());
+            let enabled = setting.is_some_and(|setting| setting.enabled);
+            let verified = setting.is_some_and(|setting| setting.verified);
             let detail: Option<SharedString> = match (&domain, &panel.auto_join) {
-                (Some(domain), _) => Some(
+                (Some(domain), _) if verified => Some(
                     i18n::tf(
                         "People with a verified @{domain} email join this team when they sign in. Billing starts when they join and is prorated for the remaining billing period.",
+                        &[("domain", domain.as_ref())],
+                        cx,
+                    )
+                    .into(),
+                ),
+                (Some(domain), _) if enabled => Some(
+                    i18n::tf(
+                        "Paused: no one joins automatically until you verify that your team owns {domain}.",
+                        &[("domain", domain.as_ref())],
+                        cx,
+                    )
+                    .into(),
+                ),
+                (Some(domain), _) => Some(
+                    i18n::tf(
+                        "Verify that your team owns {domain} to let people with a verified @{domain} email join when they sign in.",
                         &[("domain", domain.as_ref())],
                         cx,
                     )
@@ -2136,10 +2179,14 @@ impl TeamsView {
                 )),
                 _ => None,
             };
-            let enabled = setting.is_some_and(|setting| setting.enabled);
             let allowed = setting.is_some()
                 && busy != Some(Busy::AutoJoin)
-                && (domain.is_some() || enabled);
+                && ((domain.is_some() && verified) || enabled);
+            let unverified = domain.clone().filter(|_| !verified);
+            let claim = panel
+                .auto_join_claim
+                .clone()
+                .filter(|claim| unverified.as_ref() == Some(&claim.domain));
             let error = panel.auto_join_error.clone().or_else(|| {
                 panel
                     .auto_join
@@ -2166,6 +2213,35 @@ impl TeamsView {
                     .a11y_disabled_language(!allowed, auto_join_label.locale),
                     colors,
                 ))
+                .when(unverified.is_some(), |view| {
+                    let idle = busy.is_none();
+                    view.child(
+                        div().flex().child(
+                            button(
+                                "auto-join-verify-domain",
+                                i18n::t("Verify domain", cx),
+                                Variant::Outline,
+                                true,
+                                None,
+                                idle,
+                                colors,
+                            )
+                            .when(idle, |view| {
+                                view.on_click(cx.listener(|this, _, _, cx| {
+                                    this.verify_auto_join_domain(cx)
+                                }))
+                            }),
+                        ),
+                    )
+                })
+                .when_some(claim, |view, claim| {
+                    view.child(domain_record(
+                        &claim,
+                        "Add this TXT record to the DNS for {0}, then select Verify domain again. Once it's verified, people with a verified @{0} email can join this team automatically.",
+                        colors,
+                        cx,
+                    ))
+                })
                 .children(error.map(|error| {
                     div()
                         .text_sm()
@@ -2806,7 +2882,14 @@ impl TeamsView {
                                 })),
                         ),
                 )
-                .when_some(domain_claim, |enterprise, claim| enterprise.child(domain_record(&claim, colors, cx)));
+                .when_some(domain_claim, |enterprise, claim| {
+                    enterprise.child(domain_record(
+                        &claim,
+                        "Add this TXT record to the DNS for {0}, then select Verify domain again. Once it's verified, new sign-ups on {0} join this team and you can turn on Require SSO.",
+                        colors,
+                        cx,
+                    ))
+                });
             div()
                 .flex()
                 .flex_col()
