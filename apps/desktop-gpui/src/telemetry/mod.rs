@@ -4,8 +4,8 @@ mod schema;
 mod sentry;
 
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use anlg_desktop_identity::{Channel, store_json::StoreJson};
@@ -28,6 +28,7 @@ static CRASH_REPORTING_FOLLOWS_TELEMETRY: AtomicBool = AtomicBool::new(true);
 pub fn set_telemetry_enabled(enabled: bool) {
     TELEMETRY_ENABLED.store(enabled, Ordering::SeqCst);
     anlg_host::set_usage_data_shared(enabled);
+    sentry::refresh_session();
     if enabled {
         analytics::sync_identity();
         analytics::sync_settings_properties_if_pending();
@@ -36,6 +37,7 @@ pub fn set_telemetry_enabled(enabled: bool) {
 
 pub fn set_crash_reporting_enabled(enabled: bool) {
     CRASH_REPORTING_ENABLED.store(enabled, Ordering::SeqCst);
+    sentry::refresh_session();
 }
 
 /// Called as a consent setting is written. Turning a consent off applies at once, before the
@@ -253,6 +255,17 @@ pub fn init_sentry(channel: Option<Channel>) -> Option<::sentry::ClientInitGuard
 
 pub fn init_analytics(channel: Option<Channel>, shipping_store: Option<Arc<StoreJson>>) {
     analytics::init(channel, shipping_store);
+    report_distinct_id();
+}
+
+/// Gives Sentry the distinct id analytics now sends as, once analytics has started. Reading and
+/// handing it over under one lock keeps a report racing a newer one from handing over an older id.
+fn report_distinct_id() {
+    static REPORTING: Mutex<()> = Mutex::new(());
+    let _reporting = REPORTING.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(id) = analytics::distinct_id() {
+        sentry::set_distinct_id(id);
+    }
 }
 
 pub fn sentry_tracing_layer<S>() -> impl tracing_subscriber::Layer<S>
@@ -274,6 +287,17 @@ pub fn capture_operational_error(
     status_code: Option<u16>,
 ) {
     sentry::capture_operational_error(operation, stage, error, provider, status_code);
+}
+
+/// Ends the release-health session and sends queued reports, waiting up to `timeout`.
+pub fn close_sentry(timeout: Duration) {
+    sentry::close(timeout);
+}
+
+/// Captures a Sentry event for a failure also reported to PostHog, while crash reporting is on,
+/// and returns its id for the event's `sentry_event_id` property. Takes codes, never error text.
+pub fn report_failure(event: &str, failure_stage: &str, error_code: &str) -> Option<String> {
+    sentry::report_failure(event, failure_stage, error_code)
 }
 
 /// `capture_operational_error` tagged with a content-free `error.code` when one is known.
@@ -306,6 +330,7 @@ pub fn set_properties(set: Map<String, Value>, set_once: Map<String, Value>) {
 /// account and its plan load. Only whether the email is on a team domain is kept.
 pub fn set_account(user_id: Option<&str>, email: Option<&str>) {
     analytics::set_account(user_id, email);
+    report_distinct_id();
 }
 
 pub fn identify(
@@ -316,6 +341,7 @@ pub fn identify(
     created_at: Option<&str>,
 ) {
     analytics::identify(user_id, email, plan, trial_end, created_at);
+    report_distinct_id();
 }
 
 pub fn sync_settings_properties(snapshot: &Snapshot) {
@@ -334,6 +360,7 @@ pub fn track_first_open_if_needed(shipping_store: Option<&Arc<StoreJson>>) {
 
 pub fn clear_identity() {
     analytics::clear_identity();
+    report_distinct_id();
 }
 
 pub fn flush(timeout: Duration) -> bool {

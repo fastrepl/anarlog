@@ -170,6 +170,8 @@ struct AnalyticsCore {
     identity_restored: AtomicBool,
     runtime: tokio::runtime::Handle,
     enabled: Arc<dyn Fn() -> bool + Send + Sync>,
+    /// Called once a send has replaced a linked install id and released the identity lock.
+    install_id_replaced: fn(),
 }
 
 struct AnalyticsHolder {
@@ -205,6 +207,7 @@ pub(super) fn init(channel: Option<Channel>, shipping_store: Option<Arc<StoreJso
     core.internal_build = matches!(channel, Some(Channel::Dev | Channel::Staging))
         || std::env::var_os("CI").is_some()
         || std::env::var_os("GITHUB_ACTIONS").is_some();
+    core.install_id_replaced = super::report_distinct_id;
     let _ = ANALYTICS.set(AnalyticsHolder {
         _runtime: runtime,
         core,
@@ -253,6 +256,20 @@ fn new_device_id(store: Option<&StoreJson>) -> String {
     id
 }
 
+/// The distinct id events go out under now, once analytics has started. `Some(None)` while a
+/// signed-out install id that an identify linked to an account waits for the next event to
+/// replace it, which this leaves to that event.
+pub(super) fn distinct_id() -> Option<Option<String>> {
+    let identity = ANALYTICS
+        .get()?
+        .core
+        .identity
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    let settled = identity.account.is_some() || identity.link == DeviceLink::Unlinked;
+    Some(settled.then(|| identity.distinct_id()))
+}
+
 impl AnalyticsCore {
     /// The client checks `enabled` again before each request, so a call that sends several stops
     /// as soon as usage data is turned off.
@@ -295,6 +312,7 @@ impl AnalyticsCore {
             identity_restored: AtomicBool::new(false),
             runtime,
             enabled,
+            install_id_replaced: || {},
         }
     }
 
@@ -312,10 +330,16 @@ impl AnalyticsCore {
             .identity
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        if identity.account.is_none() && identity.link != DeviceLink::Unlinked {
+        let replaced = identity.account.is_none() && identity.link != DeviceLink::Unlinked;
+        if replaced {
             self.replace_device_id(&mut identity);
         }
-        (identity.distinct_id(), identity.account.clone())
+        let sender = (identity.distinct_id(), identity.account.clone());
+        drop(identity);
+        if replaced {
+            (self.install_id_replaced)();
+        }
+        sender
     }
 
     fn distinct_id(&self) -> String {
@@ -1642,9 +1666,13 @@ mod tests {
         assert!(signed_in.identify("user-1", false, "pro", None, None));
         assert!(signed_in.flush(Duration::from_secs(5)));
 
-        let signed_out = launch();
+        static REPLACED: AtomicBool = AtomicBool::new(false);
+        let mut signed_out = launch();
+        signed_out.install_id_replaced = || REPLACED.store(true, Ordering::SeqCst);
         signed_out.restore_identity_finished();
+        assert!(!REPLACED.load(Ordering::SeqCst));
         assert!(signed_out.sync_settings_properties(&Snapshot::new()));
+        assert!(REPLACED.load(Ordering::SeqCst));
         assert!(signed_out.flush(Duration::from_secs(5)));
         assert!(signed_out.track("app_started".into(), &[]));
         assert!(signed_out.flush(Duration::from_secs(5)));
