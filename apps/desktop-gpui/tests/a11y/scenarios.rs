@@ -166,6 +166,48 @@ fn a_meeting_in_upcoming_opens_its_note_which_takes_its_place() {
     );
 }
 
+#[test]
+fn navigation_lists_folders_as_a_tree_and_keeps_an_open_folder_selected() {
+    let app = Harness::start();
+    let tree = app.tree();
+    let navigation = tree.find(Role::Navigation, "Workspace");
+    let clients = navigation.find(Role::Button, "Clients");
+    assert_eq!(
+        (clients.raw().level(), clients.expanded()),
+        (Some(1), Some(true))
+    );
+    let northwind = navigation.find(Role::Button, "Northwind");
+    assert_eq!(northwind.raw().level(), Some(2));
+    navigation.find(Role::Button, "Research");
+
+    // A folder opens its page beside the navigation, selected in it.
+    app.press(northwind.id);
+    let tree = app.tree();
+    let navigation = tree.find(Role::Navigation, "Workspace");
+    assert_eq!(
+        navigation.find(Role::Button, "Northwind").selected(),
+        Some(true)
+    );
+    assert_eq!(
+        navigation.find(Role::Button, "Home").selected(),
+        Some(false)
+    );
+    assert!(
+        tree.root()
+            .items(Role::TextInput)
+            .iter()
+            .any(|input| input.value() == Some("Northwind")),
+        "{}",
+        tree.outline()
+    );
+
+    // The Folders label opens the Folders page, with its own sidebar.
+    app.press(navigation.find(Role::Button, "Folders").id);
+    let tree = app.tree();
+    assert!(tree.try_find(Role::Navigation, "Workspace").is_none());
+    tree.find(Role::List, "Folders");
+}
+
 #[cfg(debug_assertions)]
 #[test]
 fn a_failed_native_startup_shows_retry_on_settings_selected_in_the_navigation() {

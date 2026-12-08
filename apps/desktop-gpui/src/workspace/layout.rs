@@ -273,7 +273,7 @@ impl Render for WorkspaceView {
                 self.templates
                     .update(cx, |templates, cx| templates.render_nav(window, cx)),
             ),
-            Route::Folders | Route::Folder(_) => Some(
+            Route::Folders => Some(
                 self.folders
                     .update(cx, |folders, cx| folders.render_nav(window, cx)),
             ),

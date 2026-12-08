@@ -3,10 +3,12 @@
 //! Home, search, new note, and Home's sort menu) and the navigation sidebar.
 
 use gpui::{
-    AnyElement, Context, KeyDownEvent, Window, anchored, deferred, div, prelude::*, px, svg,
+    AnyElement, Context, KeyDownEvent, SharedString, Transformation, Window, anchored, deferred,
+    div, percentage, prelude::*, px, svg,
 };
 
 use super::{
+    folders::{FolderNode, display_name, folder_tree},
     navigation::Route,
     shell::{Navigate, WorkspaceView},
     timeline::{Grouping, Ordering, View},
@@ -17,6 +19,8 @@ use crate::ui::theme::{Theme, radius, theme};
 const MENU_WIDTH: f32 = 224.;
 const SUBMENU_WIDTH: f32 = 176.;
 const MENU_ITEM_HEIGHT: f32 = 32.;
+/// Each level of subfolders indents by an icon's width.
+const FOLDER_INDENT: f32 = 16.;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct SortMenu {
@@ -129,6 +133,41 @@ fn chrome_button(
                 .text_color(color)
                 .group_hover(id, |style| style.text_color(colors.foreground)),
         )
+}
+
+/// A navigation row: the active fill, or a hover fill, behind its icon and label.
+fn nav_item(
+    id: impl Into<gpui::ElementId>,
+    active: bool,
+    colors: Theme,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .h(px(28.))
+        .px_2()
+        .flex()
+        .items_center()
+        .gap_2()
+        .rounded(radius::MD)
+        .text_size(px(13.))
+        .line_height(px(20.))
+        .text_color(if active {
+            colors.foreground
+        } else {
+            colors.muted_foreground
+        })
+        .cursor_pointer()
+        .when(active, |row| {
+            row.bg(colors.sidebar_accent)
+                .font_weight(crate::ui::theme::MEDIUM)
+        })
+        .when(!active, |row| {
+            row.hover(|style| {
+                style
+                    .bg(colors.sidebar_accent.opacity(0.5))
+                    .text_color(colors.foreground)
+            })
+        })
 }
 
 fn menu_item(
@@ -339,8 +378,8 @@ impl WorkspaceView {
         })
     }
 
-    /// The navigation that replaces the timeline in the sidebar: destinations, then Settings
-    /// pinned to the bottom.
+    /// The navigation that replaces the timeline in the sidebar: destinations and the folders,
+    /// which scroll, then Settings pinned to the bottom.
     pub(super) fn navigation(
         &self,
         route: &Route,
@@ -369,13 +408,8 @@ impl WorkspaceView {
                 "Contacts",
                 "workspace/UsersIcon.svg",
             ),
-            (
-                "nav-folders",
-                Route::Folders,
-                "Folders",
-                "workspace/Folder01Icon.svg",
-            ),
         ];
+        let folders = crate::i18n::t_resolved("Folders", cx);
         div()
             .id("navigation")
             .a11y_group(gpui::Role::Navigation, label.text)
@@ -391,7 +425,7 @@ impl WorkspaceView {
                     .min_h_0()
                     .overflow_y_scroll()
                     .px_2()
-                    .pt_2()
+                    .py_2()
                     .flex()
                     .flex_col()
                     .gap(px(2.))
@@ -401,7 +435,29 @@ impl WorkspaceView {
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.navigate(Navigate::Open(target.clone(), false), cx)
                             }))
-                    })),
+                    }))
+                    .child(
+                        div()
+                            .id("nav-folders")
+                            .a11y_row(folders.text, *route == Route::Folders)
+                            .a11y_language(folders.locale)
+                            .mt_3()
+                            .h(px(24.))
+                            .px_2()
+                            .flex()
+                            .items_center()
+                            .text_xs()
+                            .line_height(px(16.))
+                            .font_weight(crate::ui::theme::MEDIUM)
+                            .text_color(colors.muted_foreground)
+                            .cursor_pointer()
+                            .hover(|style| style.text_color(colors.foreground))
+                            .child(folders.text)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.navigate(Navigate::Open(Route::Folders, false), cx)
+                            })),
+                    )
+                    .children(self.folder_rows(route, colors, cx)),
             )
             .child(
                 div().flex_shrink_0().px_2().py_2().child(
@@ -435,32 +491,10 @@ impl WorkspaceView {
         } else {
             colors.muted_foreground
         };
-        div()
-            .id(id)
+        nav_item(id, active, colors)
             .group(id)
             .a11y_row(label.text, active)
             .a11y_language(label.locale)
-            .h(px(28.))
-            .px_2()
-            .flex()
-            .items_center()
-            .gap_2()
-            .rounded(radius::MD)
-            .text_size(px(13.))
-            .line_height(px(20.))
-            .text_color(tint)
-            .cursor_pointer()
-            .when(active, |row| {
-                row.bg(colors.sidebar_accent)
-                    .font_weight(crate::ui::theme::MEDIUM)
-            })
-            .when(!active, |row| {
-                row.hover(|style| {
-                    style
-                        .bg(colors.sidebar_accent.opacity(0.5))
-                        .text_color(colors.foreground)
-                })
-            })
             .child(
                 svg()
                     .path(icon)
@@ -470,6 +504,91 @@ impl WorkspaceView {
                     .group_hover(id, |style| style.text_color(colors.foreground)),
             )
             .child(div().flex_1().min_w_0().truncate().child(label.text))
+    }
+
+    /// The folder tree under the Folders label. A folder opens its page; one only notes or
+    /// materials reference has no page of its own, so it opens selected on the Folders page.
+    fn folder_rows(
+        &self,
+        route: &Route,
+        colors: Theme,
+        cx: &mut Context<Self>,
+    ) -> Vec<gpui::Stateful<gpui::Div>> {
+        let folders = self.folders.read(cx);
+        let library = folders.library();
+        let rows = folder_tree(&library.paths, &self.collapsed_folders)
+            .into_iter()
+            .map(|node| {
+                let id = library.ids.get(&node.path).cloned();
+                let glyph = folders.icon(&node.path).render(16.);
+                (node, id, glyph)
+            })
+            .collect::<Vec<_>>();
+        rows.into_iter()
+            .map(|(node, id, glyph)| {
+                let FolderNode {
+                    path,
+                    depth,
+                    has_children,
+                } = node;
+                let active = id
+                    .as_ref()
+                    .is_some_and(|id| *route == Route::Folder(id.clone()));
+                let expanded = !self.collapsed_folders.contains(&path);
+                let name = SharedString::from(display_name(&path).to_owned());
+                let toggle = path.clone();
+                nav_item(
+                    SharedString::from(format!("nav-folder-{path}")),
+                    active,
+                    colors,
+                )
+                .a11y_row(name.clone(), active)
+                .aria_level(depth + 1)
+                .when(has_children, |row| row.aria_expanded(expanded))
+                .pl(px(8. + FOLDER_INDENT * depth as f32))
+                .child(div().flex_shrink_0().child(glyph))
+                .child(div().flex_1().min_w_0().truncate().child(name))
+                .when(has_children, |row| {
+                    row.child(
+                        div()
+                            .id(SharedString::from(format!("nav-folder-toggle-{path}")))
+                            .size(px(20.))
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(radius::SM)
+                            .hover(|style| style.bg(colors.sidebar_accent))
+                            .child(
+                                svg()
+                                    .path("workspace/ArrowRight01Icon.svg")
+                                    .size(px(14.))
+                                    .text_color(colors.muted_foreground)
+                                    .when(expanded, |icon| {
+                                        icon.with_transformation(Transformation::rotate(
+                                            percentage(0.25),
+                                        ))
+                                    }),
+                            )
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                if !this.collapsed_folders.remove(&toggle) {
+                                    this.collapsed_folders.insert(toggle.clone());
+                                }
+                                cx.notify();
+                            })),
+                    )
+                })
+                .on_click(cx.listener(move |this, _, _, cx| match &id {
+                    Some(id) => this.navigate(Navigate::Open(Route::Folder(id.clone()), false), cx),
+                    None => {
+                        this.folders
+                            .update(cx, |folders, cx| folders.select(path.clone(), cx));
+                        this.navigate(Navigate::Open(Route::Folders, false), cx)
+                    }
+                }))
+            })
+            .collect()
     }
 
     fn sort_menu(

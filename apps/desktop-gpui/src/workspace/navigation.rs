@@ -59,6 +59,7 @@ impl Route {
         )
     }
 
+    /// A folder's page keeps the navigation, which lists it; the Folders page has its own.
     pub fn custom_sidebar(&self) -> bool {
         matches!(
             self,
@@ -68,7 +69,6 @@ impl Route {
                 | Self::Templates
                 | Self::Automations
                 | Self::Folders
-                | Self::Folder(_)
                 | Self::Calendar
                 | Self::Settings(_)
         )

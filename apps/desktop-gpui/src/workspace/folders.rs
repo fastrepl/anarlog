@@ -355,12 +355,12 @@ pub(super) async fn move_notes(
 }
 
 /// Every folder the library knows about: catalog rows, plus paths that only notes or
-/// materials still reference (shipping's `FOLDER_PATHS_SQL`).
-pub const LIBRARY_SQL: &str = "SELECT path AS folder_path, icon_json FROM folders
+/// materials still reference (shipping's `FOLDER_PATHS_SQL`). Only catalog rows have an id.
+pub const LIBRARY_SQL: &str = "SELECT id, path AS folder_path, icon_json FROM folders
         WHERE deleted_at IS NULL AND path != ''
-    UNION ALL SELECT DISTINCT folder_path, NULL FROM sessions
+    UNION ALL SELECT DISTINCT NULL, folder_path, NULL FROM sessions
         WHERE deleted_at IS NULL AND folder_path != ''
-    UNION ALL SELECT DISTINCT folder_path, NULL FROM folder_attachments
+    UNION ALL SELECT DISTINCT NULL, folder_path, NULL FROM folder_attachments
         WHERE deleted_at IS NULL AND folder_path != ''
     LIMIT 5000";
 
@@ -378,6 +378,9 @@ pub struct Library {
     /// Normalized paths and all their ancestors, in `localeCompare` order.
     pub paths: Vec<Arc<str>>,
     pub icons: std::collections::HashMap<Arc<str>, super::resource_list::Glyph>,
+    /// Catalog row ids by path, for `Route::Folder`; paths only notes or materials reference
+    /// have none.
+    pub ids: std::collections::HashMap<Arc<str>, Arc<str>>,
 }
 
 impl Library {
@@ -392,6 +395,7 @@ impl Library {
 pub fn decode_library(rows: &[Value]) -> Library {
     let mut paths = std::collections::BTreeSet::new();
     let mut icons = std::collections::HashMap::new();
+    let mut ids = std::collections::HashMap::new();
     for row in rows {
         let Some(path) = row["folder_path"]
             .as_str()
@@ -405,6 +409,10 @@ pub fn decode_library(rows: &[Value]) -> Library {
                 Arc::from(path.as_str()),
                 super::resource_list::Glyph::folder(raw),
             );
+        }
+        if let Some(id) = row["id"].as_str() {
+            ids.entry(Arc::from(path.as_str()))
+                .or_insert_with(|| Arc::from(id));
         }
         let mut ancestor = String::new();
         for segment in path.split('/') {
@@ -421,11 +429,63 @@ pub fn decode_library(rows: &[Value]) -> Library {
             .cmp(&b.to_lowercase())
             .then_with(|| b.cmp(a))
     });
-    Library { paths, icons }
+    Library { paths, icons, ids }
 }
 
 pub fn display_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
+}
+
+/// A folder in the sidebar's tree.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FolderNode {
+    pub path: Arc<str>,
+    pub depth: usize,
+    pub has_children: bool,
+}
+
+/// `paths` (with their ancestors, as `decode_library` lists them) as a tree: each folder
+/// followed by its subfolders, siblings in the folder list's order, without the subfolders of
+/// a `collapsed` folder.
+pub fn folder_tree(
+    paths: &[Arc<str>],
+    collapsed: &std::collections::HashSet<Arc<str>>,
+) -> Vec<FolderNode> {
+    let mut paths = paths.to_vec();
+    paths.sort_by(|a, b| {
+        let (mut left, mut right) = (a.split('/'), b.split('/'));
+        loop {
+            match (left.next(), right.next()) {
+                (Some(left), Some(right)) => {
+                    let order = left
+                        .to_lowercase()
+                        .cmp(&right.to_lowercase())
+                        .then_with(|| right.cmp(left));
+                    if order.is_ne() {
+                        return order;
+                    }
+                }
+                (left, right) => return left.is_some().cmp(&right.is_some()),
+            }
+        }
+    });
+    let mut nodes = Vec::new();
+    let mut hidden: Option<&Arc<str>> = None;
+    for (index, path) in paths.iter().enumerate() {
+        if hidden.is_some_and(|folder| is_in_folder(path, folder)) {
+            continue;
+        }
+        let has_children = paths
+            .get(index + 1)
+            .is_some_and(|next| next != path && is_in_folder(next, path));
+        hidden = (has_children && collapsed.contains(path)).then_some(path);
+        nodes.push(FolderNode {
+            path: path.clone(),
+            depth: path.matches('/').count(),
+            has_children,
+        });
+    }
+    nodes
 }
 
 /// Creates catalog rows for `path` and its ancestors when missing, then returns its row.
@@ -564,5 +624,47 @@ mod tests {
             super::super::resource_list::Glyph::folder_default()
         );
         assert_eq!(display_name("work/Projects"), "Projects");
+    }
+
+    #[test]
+    fn folder_tree_keeps_subfolders_under_their_parent_and_hides_collapsed_ones() {
+        let library = decode_library(&[
+            json!({"id": "f-work", "folder_path": "work", "icon_json": null}),
+            json!({"id": null, "folder_path": "work/Projects/2026", "icon_json": null}),
+            json!({"id": null, "folder_path": "work notes", "icon_json": null}),
+            json!({"id": "f-archive", "folder_path": "Archive", "icon_json": null}),
+        ]);
+        let tree = |collapsed: &[&str]| {
+            let collapsed = collapsed.iter().map(|path| Arc::from(*path)).collect();
+            folder_tree(&library.paths, &collapsed)
+                .into_iter()
+                .map(|node| format!("{}{}", "  ".repeat(node.depth), node.path))
+                .collect::<Vec<_>>()
+        };
+        // The folder list's path order puts "work notes" between "work" and its subfolders.
+        assert_eq!(
+            tree(&[]),
+            [
+                "Archive",
+                "work",
+                "  work/Projects",
+                "    work/Projects/2026",
+                "work notes"
+            ]
+        );
+        assert_eq!(
+            tree(&["work/Projects"]),
+            ["Archive", "work", "  work/Projects", "work notes"]
+        );
+        assert_eq!(tree(&["work"]), ["Archive", "work", "work notes"]);
+        assert_eq!(
+            folder_tree(&library.paths, &Default::default())
+                .iter()
+                .map(|node| node.has_children)
+                .collect::<Vec<_>>(),
+            [false, true, true, false, false]
+        );
+        assert_eq!(library.ids.get("work").map(AsRef::as_ref), Some("f-work"));
+        assert_eq!(library.ids.get("work/Projects"), None);
     }
 }

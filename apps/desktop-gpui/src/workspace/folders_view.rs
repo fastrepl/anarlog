@@ -160,9 +160,9 @@ impl FoldersView {
         cx.notify();
     }
 
-    pub fn activate(&mut self, cx: &mut Context<Self>) {
-        self.cancel.cancel();
-        self.cancel = CancellationToken::new();
+    /// Watches the folder list for the life of the workspace: the navigation sidebar lists it
+    /// too.
+    pub fn watch(&mut self, cx: &mut Context<Self>) {
         list::watch(
             &self.runtime,
             folders::LIBRARY_SQL,
@@ -186,7 +186,6 @@ impl FoldersView {
     }
 
     pub fn suspend(&mut self, cx: &mut Context<Self>) {
-        self.cancel.cancel();
         self.actions_open = false;
         self.commit_instructions(cx);
     }
@@ -220,7 +219,11 @@ impl FoldersView {
         );
     }
 
-    fn icon(&self, path: &str) -> Glyph {
+    pub(super) fn library(&self) -> &Library {
+        &self.library
+    }
+
+    pub(super) fn icon(&self, path: &str) -> Glyph {
         self.icon_overrides
             .get(path)
             .cloned()
@@ -259,7 +262,7 @@ impl FoldersView {
             .or_else(|| self.library.paths.first().cloned())
     }
 
-    fn select(&mut self, path: Arc<str>, cx: &mut Context<Self>) {
+    pub(super) fn select(&mut self, path: Arc<str>, cx: &mut Context<Self>) {
         self.selected = Some(path);
         self.actions_open = false;
         self.sync_editor(cx);

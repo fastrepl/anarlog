@@ -80,6 +80,8 @@ pub struct WorkspaceView {
     ready: bool,
     pub(super) picker_open: bool,
     pub(super) sort_menu: Option<super::sidebar::SortMenu>,
+    /// Folders whose subfolders the navigation sidebar hides.
+    pub(super) collapsed_folders: std::collections::HashSet<Arc<str>>,
     pub(super) return_focus: Option<FocusHandle>,
     pub(super) resizing: bool,
     pending: Option<Navigate>,
@@ -441,6 +443,7 @@ impl WorkspaceView {
                     this.reload(cx);
                     this.watch(cx);
                     this.watch_events(cx);
+                    this.folders.update(cx, |folders, cx| folders.watch(cx));
                     this.tick(cx);
                 }
                 Err(error) => {
@@ -482,6 +485,7 @@ impl WorkspaceView {
             ready: false,
             picker_open: false,
             sort_menu: None,
+            collapsed_folders: std::collections::HashSet::new(),
             return_focus: None,
             resizing: false,
             pending: None,
@@ -1098,14 +1102,9 @@ impl WorkspaceView {
                 templates.suspend(cx);
             }
         });
-        let folders_route = matches!(route, Route::Folders | Route::Folder(_));
-        self.folders.update(cx, |folders, cx| {
-            if folders_route {
-                folders.activate(cx);
-            } else {
-                folders.suspend(cx);
-            }
-        });
+        if !matches!(route, Route::Folders | Route::Folder(_)) {
+            self.folders.update(cx, |folders, cx| folders.suspend(cx));
+        }
         self.sync_contacts(&route, cx);
         let automations_route = route == Route::Automations;
         self.automations.update(cx, |automations, cx| {
