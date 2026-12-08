@@ -113,6 +113,17 @@ impl PreferencesView {
                         &colors,
                         cx,
                     ))
+                    .child(self.switch_row(
+                        "model_catalog_updates",
+                        i18n::t_resolved("Update model lists", cx),
+                        Some(i18n::t(
+                            "Download the latest provider model lists from GitHub once a day. Turn off to use the lists built into this version.",
+                            cx,
+                        )),
+                        true,
+                        &colors,
+                        cx,
+                    ))
                     .when(macos, |view| {
                         view.child(self.switch_row(
                             "show_app_in_dock",
