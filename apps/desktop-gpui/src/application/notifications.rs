@@ -288,7 +288,7 @@ fn registry(inputs: &Inputs) -> Vec<Notice> {
     let authed = inputs.signed_in == Some(true);
     let has_stt = configured_stt(inputs.stt.0, inputs.stt.1);
     let has_llm = !inputs.llm.0.is_empty() && !inputs.llm.1.is_empty();
-    let pro_stt = inputs.stt == ("anarlog", "cloud");
+    let pro_stt = matches!(inputs.stt, ("anarlog" | "hyprnote", "cloud"));
     let pro_llm = inputs.llm.0 == "anarlog";
     let usable_stt = has_stt && (loading || authed || !pro_stt);
     let usable_llm = has_llm && (loading || authed || !pro_llm);
@@ -824,6 +824,13 @@ mod tests {
         };
         assert_eq!(
             ids(&registry(&signed_out)),
+            ["sign-in-benefits", "missing-stt"]
+        );
+        assert_eq!(
+            ids(&registry(&Inputs {
+                signed_in: Some(false),
+                ..inputs(("hyprnote", "cloud"), byok)
+            })),
             ["sign-in-benefits", "missing-stt"]
         );
         let update = UpdateMenu::Available("1.2.0".into());
