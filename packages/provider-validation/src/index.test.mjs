@@ -334,7 +334,7 @@ for (const [provider, path, header, value, payload] of [
     "/apikey/self",
     "Authorization",
     "Bearer synthetic-key",
-    { key_type: "classic" },
+    { key_type: "classic", effective_scopes: ["stt:write", "tts:write"] },
   ],
   [
     "gladia",
@@ -380,6 +380,17 @@ test("a negative Cohere validity result is rejected despite HTTP 200", async () 
   await assert.rejects(
     verifyProviderCredentials({ ...credential, provider: "cohere" }, async () =>
       Response.json({ valid: false }),
+    ),
+    /did not confirm/,
+  );
+});
+
+test("a Fish Audio key without transcription scope is rejected", async () => {
+  await assert.rejects(
+    verifyProviderCredentials(
+      { ...credential, provider: "fishaudio" },
+      async () =>
+        Response.json({ key_type: "scoped", effective_scopes: ["tts:write"] }),
     ),
     /did not confirm/,
   );
