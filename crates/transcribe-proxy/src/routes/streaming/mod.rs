@@ -157,7 +157,7 @@ fn record_session_observability(
     } else {
         "direct"
     };
-    let model = params.get_first("model").unwrap_or("default");
+    let model = super::model_resolution::telemetry_model(provider, params.get_first("model"));
     let sample_rate: u32 = parse_param(params, "sample_rate", 16000);
     let channels: u8 = parse_param(params, "channels", 1);
     let languages = params.get_languages();
@@ -707,5 +707,59 @@ mod tests {
 
         assert!(build_on_close_callback(&config, Provider::Deepgram, &context(false)).is_some());
         assert!(build_on_close_callback(&config, Provider::Deepgram, &context(true)).is_none());
+    }
+
+    #[test]
+    fn stt_transactions_record_only_known_models() {
+        use tracing_subscriber::layer::SubscriberExt;
+
+        let transaction_for = |model: &str| {
+            let mut params = QueryParams::default();
+            params.insert("model".to_string(), QueryValue::Single(model.to_string()));
+            params.insert(
+                "keyword".to_string(),
+                QueryValue::Single("Alice Smith".to_string()),
+            );
+            let envelopes = sentry::test::with_captured_envelopes_options(
+                || {
+                    let subscriber = tracing_subscriber::registry()
+                        .with(sentry::integrations::tracing::layer().enable_span_attributes());
+                    tracing::subscriber::with_default(subscriber, || {
+                        let transaction = sentry::start_transaction(
+                            sentry::TransactionContext::new("GET /listen", "http.server"),
+                        );
+                        sentry::configure_scope(|scope| {
+                            scope.set_span(Some(transaction.clone().into()))
+                        });
+                        let span = tracing::info_span!(
+                            "stt.ws.upgrade",
+                            anarlog.stt.provider.name = tracing::field::Empty,
+                            anarlog.stt.routing_strategy = tracing::field::Empty,
+                            anarlog.stt.model = tracing::field::Empty,
+                            anarlog.stt.language_codes = tracing::field::Empty,
+                            anarlog.audio.sample_rate_hz = tracing::field::Empty,
+                            anarlog.audio.channel_count = tracing::field::Empty,
+                        );
+                        record_session_observability(&span, Provider::Deepgram, false, &params);
+                        drop(span);
+                        transaction.finish();
+                    });
+                },
+                sentry::ClientOptions {
+                    traces_sample_rate: 1.0,
+                    ..Default::default()
+                },
+            );
+            let mut serialized = Vec::new();
+            for envelope in &envelopes {
+                envelope.to_writer(&mut serialized).unwrap();
+            }
+            String::from_utf8(serialized).unwrap()
+        };
+
+        let unknown = transaction_for("Alice Smith");
+        assert!(unknown.contains(r#""anarlog.stt.model":"other""#));
+        assert!(!unknown.contains("Alice"));
+        assert!(transaction_for("nova-3").contains(r#""anarlog.stt.model":"nova-3""#));
     }
 }
