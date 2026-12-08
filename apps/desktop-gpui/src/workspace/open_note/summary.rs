@@ -518,7 +518,12 @@ pub enum SummaryEvent {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SummaryTrigger {
     Manual,
-    Auto { if_empty: bool },
+    /// Generate pressed on a summary an earlier run left unwritten: skipped if the summary has
+    /// content (synced or typed) by the time the queued job reads it.
+    ManualIfEmpty,
+    Auto {
+        if_empty: bool,
+    },
 }
 
 enum SummaryOutcome {
@@ -1140,7 +1145,10 @@ impl SummaryJobs {
             return GenerateOutcome::Unavailable;
         };
         let is_auto = matches!(trigger, SummaryTrigger::Auto { .. });
-        let if_empty = matches!(trigger, SummaryTrigger::Auto { if_empty: true });
+        let if_empty = matches!(
+            trigger,
+            SummaryTrigger::Auto { if_empty: true } | SummaryTrigger::ManualIfEmpty
+        );
         let stream = Arc::new(Mutex::new((String::new(), String::new())));
         let cancellation = self.root_cancel.child_token();
         let job_cancel = cancellation.clone();
@@ -1637,6 +1645,7 @@ impl NoteView {
         &mut self,
         document: Option<&DocumentId>,
         has_content: bool,
+        unwritten: bool,
         title: &str,
         colors: Theme,
         cx: &mut Context<Self>,
@@ -1666,7 +1675,7 @@ impl NoteView {
             Some(_) if config_error && !has_content => Some(self.config_error(colors, cx)),
             // A generation that failed or was cut off in an earlier run leaves an empty summary
             // behind; offer to generate it again instead of an empty editor.
-            Some(document) if !has_content && !self.summary_editors.contains_key(document) => {
+            Some(document) if unwritten && !self.summary_editors.contains_key(document) => {
                 Some(self.generate_screen(Some(document.clone()), colors, cx))
             }
             Some(_) => None,
@@ -1693,7 +1702,24 @@ impl NoteView {
                     .debug_selector(|| "generate-summary".into())
                     .a11y_language(label.locale)
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.generate_summary(target.clone(), None, cx)
+                        match &target {
+                            Some(target) => {
+                                if let Some(session) = this
+                                    .current
+                                    .as_ref()
+                                    .map(|session| session.summary.id.clone())
+                                {
+                                    this.generate_summary_with_trigger(
+                                        session,
+                                        Some(target.clone()),
+                                        None,
+                                        SummaryTrigger::ManualIfEmpty,
+                                        cx,
+                                    );
+                                }
+                            }
+                            None => this.generate_summary(None, None, cx),
+                        }
                     })),
             )
             .into_any_element()
@@ -2767,6 +2793,40 @@ mod tests {
             .next()
             .unwrap();
         assert_eq!(after_retry["body"].as_str(), Some(user_saved.body.as_ref()));
+
+        // Generate on a summary a failed run left unwritten skips it too once it has content.
+        cx.update(|cx| {
+            jobs.update(cx, |jobs, cx| {
+                assert!(
+                    jobs.generate(
+                        runtime.clone(),
+                        session.clone(),
+                        Some(DocumentId("d".into())),
+                        None,
+                        SummaryTrigger::ManualIfEmpty,
+                        cx,
+                    )
+                    .is_started()
+                );
+            });
+        });
+        wait_until(cx, |cx| {
+            cx.read(|cx| {
+                if let Some(failed) = jobs.read(cx).failed(&session) {
+                    panic!("generate skip failed unexpectedly: {}", failed.error);
+                }
+                !jobs.read(cx).has_job(&session)
+            })
+        });
+        assert_eq!(provider_calls.load(Ordering::SeqCst), 0);
+        let after_generate = sql("SELECT body FROM session_documents WHERE id = 'd'", vec![])
+            .into_iter()
+            .next()
+            .unwrap();
+        assert_eq!(
+            after_generate["body"].as_str(),
+            Some(user_saved.body.as_ref())
+        );
 
         // Explicit regeneration still replaces the non-empty summary and applies template metadata.
         cx.update(|cx| {

@@ -2764,10 +2764,17 @@ impl NoteView {
                 first_line_title(&document.body).is_some()
             }
         });
+        // The empty body a generation creates before it writes anything.
+        let unwritten = document.as_ref().is_some_and(|document| {
+            document.body_format.as_ref() == "prosemirror_json"
+                && serde_json::from_str::<Value>(&document.body)
+                    .is_ok_and(|body| body == json!({"type": "doc", "content": []}))
+        });
         let title = session.summary.title.to_string();
         if let Some(state) = self.summary_state(
             document.as_ref().map(|document| &document.id),
             has_content,
+            unwritten,
             &title,
             colors,
             cx,
@@ -4570,6 +4577,30 @@ mod tests {
             "the empty summary offers Generate summary"
         );
         assert!(cx.debug_bounds("summary-editor").is_none());
+
+        // A summary the user cleared keeps its editor.
+        let cleared =
+            futures::executor::block_on(runtime.create_note("Cleared".into()).unwrap().receive())
+                .unwrap();
+        execute(
+            &runtime,
+            "INSERT INTO session_documents (id, session_id, kind, template_id, title, body_format, body, sort_order)
+             VALUES ('cleared-summary', ?, 'summary', '', 'Summary', 'prosemirror_json', '{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\"}]}', 0)",
+            vec![json!(cleared.summary.id.0)],
+        );
+        note.update(cx, |note, cx| note.open(cleared.summary.id.clone(), cx));
+        let mut editor = None;
+        for _ in 0..400 {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+            editor = cx.debug_bounds("summary-editor");
+            if editor.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(editor.is_some(), "a cleared summary opens its editor");
+        assert!(cx.debug_bounds("generate-summary").is_none());
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
