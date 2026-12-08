@@ -32,6 +32,12 @@ export function getRouter() {
 
     Sentry.init({
       dsn: env.VITE_SENTRY_DSN,
+      // Only web_cd's production deploy sets VITE_APP_VERSION; any other build is a preview.
+      environment: import.meta.env.DEV
+        ? "development"
+        : env.VITE_APP_VERSION
+          ? "production"
+          : "preview",
       release: env.VITE_APP_VERSION
         ? `anarlog-web@${env.VITE_APP_VERSION}`
         : undefined,

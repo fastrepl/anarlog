@@ -6,7 +6,7 @@ import { sanitizeServerErrorEvent } from "./instrument.server-sanitization.mjs";
 
 Sentry.init({
   dsn: process.env.SENTRY_DSN,
-  environment: process.env.NODE_ENV ?? "production",
+  environment: process.env.SENTRY_ENVIRONMENT ?? "development",
   release: process.env.APP_VERSION
     ? `anarlog-web@${process.env.APP_VERSION}`
     : undefined,
