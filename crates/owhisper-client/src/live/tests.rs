@@ -635,9 +635,9 @@ async fn request_headers_follow_consent_revoked_before_a_handshake_retry() {
         })
         .request_headers(move |_| {
             if consent.load(Ordering::SeqCst) {
-                return Vec::new();
+                return Some(Vec::new());
             }
-            vec![("x-anarlog-usage-data".into(), "off".into())]
+            Some(vec![("x-anarlog-usage-data".into(), "off".into())])
         })
         .build_single()
         .await

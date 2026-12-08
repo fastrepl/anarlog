@@ -55,10 +55,11 @@ impl<A: BatchSttAdapter> BatchClientBuilder<A> {
     }
 
     /// Adds headers chosen for every request the client sends, from that request's destination
-    /// at the moment it is sent, including uploads to other origins and later attempts.
+    /// at the moment it is sent, including uploads to other origins and later attempts. `None`
+    /// marks a destination outside the headers' scope; redirects into or out of it are refused.
     pub fn request_headers(
         mut self,
-        headers: impl Fn(&url::Url) -> Vec<(String, String)> + Send + Sync + 'static,
+        headers: impl Fn(&url::Url) -> Option<Vec<(String, String)>> + Send + Sync + 'static,
     ) -> Self {
         self.request_headers = Some(Arc::new(headers));
         self
@@ -419,14 +420,15 @@ mod tests {
     fn usage_data_off_unless(
         shared: Arc<std::sync::atomic::AtomicBool>,
         first_party: url::Origin,
-    ) -> impl Fn(&url::Url) -> Vec<(String, String)> + Send + Sync + 'static {
+    ) -> impl Fn(&url::Url) -> Option<Vec<(String, String)>> + Send + Sync + 'static {
         move |destination| {
-            if shared.load(std::sync::atomic::Ordering::SeqCst)
-                || destination.origin() != first_party
-            {
-                return Vec::new();
+            if destination.origin() != first_party {
+                return None;
             }
-            vec![("x-anarlog-usage-data".into(), "off".into())]
+            if shared.load(std::sync::atomic::Ordering::SeqCst) {
+                return Some(Vec::new());
+            }
+            Some(vec![("x-anarlog-usage-data".into(), "off".into())])
         }
     }
 
@@ -547,6 +549,61 @@ mod tests {
             usage_data_headers(server.received_requests().await.unwrap()),
             [None, Some("off".to_string())]
         );
+    }
+
+    #[tokio::test]
+    async fn request_headers_scope_refuses_redirects_across_a_consent_change() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        for (shared_at_start, cross_origin) in
+            [(false, false), (true, false), (false, true), (true, true)]
+        {
+            let api = MockServer::start().await;
+            let elsewhere = MockServer::start().await;
+            let target = if cross_origin { &elsewhere } else { &api };
+            let location = format!("{}/v1/result", target.uri());
+            let shared = Arc::new(AtomicBool::new(shared_at_start));
+            let change_consent = shared.clone();
+            Mock::given(method("POST"))
+                .and(path("/v1/listen"))
+                .respond_with(move |_: &wiremock::Request| {
+                    change_consent.store(!shared_at_start, Ordering::SeqCst);
+                    ResponseTemplate::new(303).insert_header("Location", location.as_str())
+                })
+                .mount(&api)
+                .await;
+            Mock::given(path("/v1/result"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "metadata": {},
+                    "results": { "channels": [] }
+                })))
+                .mount(target)
+                .await;
+
+            let first_party = url::Url::parse(&api.uri()).unwrap().origin();
+            let result = BatchClient::<DeepgramAdapter>::builder()
+                .api_base(format!("{}/v1", api.uri()))
+                .api_key("test-key")
+                .request_headers(usage_data_off_unless(shared, first_party))
+                .build()
+                .transcribe_file(anlg_data::english_1::AUDIO_PATH)
+                .await;
+
+            assert!(result.is_err());
+            for server in [&api, &elsewhere] {
+                assert!(
+                    server
+                        .received_requests()
+                        .await
+                        .unwrap()
+                        .iter()
+                        .all(|request| request.url.path() != "/v1/result"),
+                    "followed a redirect (shared at start: {shared_at_start}, cross-origin: {cross_origin})"
+                );
+            }
+        }
     }
 
     #[tokio::test]

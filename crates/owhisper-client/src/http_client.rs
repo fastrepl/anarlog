@@ -6,8 +6,11 @@ use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest_middleware::{ClientBuilder, ClientWithMiddleware, Next};
 use reqwest_tracing::TracingMiddleware;
 
-/// Headers chosen for one outbound request from its destination, when the request is sent.
-pub(crate) type RequestHeaders = Arc<dyn Fn(&url::Url) -> Vec<(String, String)> + Send + Sync>;
+/// Headers chosen for one outbound request from its destination, when the request is sent. `None`
+/// marks a destination outside their scope. A redirect into or out of the scope is never followed,
+/// since a followed hop would reuse the previous hop's headers.
+pub(crate) type RequestHeaders =
+    Arc<dyn Fn(&url::Url) -> Option<Vec<(String, String)>> + Send + Sync>;
 
 pub(crate) fn build_reqwest_client() -> reqwest::Client {
     reqwest::Client::builder()
@@ -47,13 +50,14 @@ pub fn create_client_with_headers(
             });
             let leaves_proxy = proxy_headers
                 && !(same_proxy_origin && crate::adapter::is_anarlog_proxy(next.as_str()));
-            let leaves_request_headers_origin = first.is_some_and(|first| {
-                first.origin() != next.origin()
-                    && request_headers
-                        .as_ref()
-                        .is_some_and(|headers| !headers(first).is_empty())
-            });
-            if leaves_proxy || leaves_request_headers_origin {
+            let in_request_headers_scope = |url: &url::Url| {
+                request_headers
+                    .as_ref()
+                    .is_some_and(|headers| headers(url).is_some())
+            };
+            let touches_request_headers_scope =
+                first.is_some_and(in_request_headers_scope) || in_request_headers_scope(next);
+            if leaves_proxy || touches_request_headers_scope {
                 attempt.error("redirect to non-proxy destination blocked")
             } else {
                 attempt.follow()
@@ -64,7 +68,7 @@ pub fn create_client_with_headers(
         .with(TracingMiddleware::default());
     if let Some(request_headers) = request_headers {
         client = client.with(middleware(move |mut request, extensions, next| {
-            let headers = request_headers(request.url());
+            let headers = request_headers(request.url()).unwrap_or_default();
             insert_headers(request.headers_mut(), &headers);
             Box::pin(next.run(request, extensions))
         }));

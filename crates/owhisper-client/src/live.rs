@@ -65,10 +65,11 @@ impl<A: RealtimeSttAdapter> ListenClientBuilder<A> {
     }
 
     /// Adds headers chosen for each connection attempt from the handshake's destination at the
-    /// moment it is made, unlike `extra_header`, which is fixed when the client is built.
+    /// moment it is made, unlike `extra_header`, which is fixed when the client is built. `None`
+    /// marks a destination outside the headers' scope.
     pub fn request_headers(
         mut self,
-        headers: impl Fn(&url::Url) -> Vec<(String, String)> + Send + Sync + 'static,
+        headers: impl Fn(&url::Url) -> Option<Vec<(String, String)>> + Send + Sync + 'static,
     ) -> Self {
         self.request_headers = Some(Arc::new(headers));
         self
@@ -685,7 +686,8 @@ fn websocket_client_with_keep_alive<A: RealtimeSttAdapter>(
     if let Some(headers) = request_headers.cloned() {
         client = client.with_request_headers(move |uri| {
             url::Url::parse(&uri.to_string())
-                .map(|url| headers(&url))
+                .ok()
+                .and_then(|url| headers(&url))
                 .unwrap_or_default()
         });
     }

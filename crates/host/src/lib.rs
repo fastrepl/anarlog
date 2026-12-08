@@ -74,20 +74,22 @@ pub fn set_first_party_api(api: &str) {
         .unwrap_or_else(PoisonError::into_inner) = origin;
 }
 
-/// The usage-data header for one outbound request, read when it is sent: present only while
-/// usage data is not shared and `destination` has the configured API's scheme, host and port. A
-/// WebSocket handshake counts as a request to the matching HTTP(S) origin.
-pub fn usage_data_headers(destination: &url::Url) -> Vec<(String, String)> {
-    let Some((name, value)) = usage_data_header() else {
-        return Vec::new();
-    };
+/// The usage-data header for one outbound request, read when it is sent. `None` unless
+/// `destination` has the configured API's scheme, host and port (a WebSocket handshake counts as a
+/// request to the matching HTTP(S) origin); then the header while usage data is not shared.
+pub fn usage_data_headers(destination: &url::Url) -> Option<Vec<(String, String)>> {
     let first_party = FIRST_PARTY_API
         .read()
         .unwrap_or_else(PoisonError::into_inner);
     if first_party.as_ref() != Some(&http_origin(destination)) {
-        return Vec::new();
+        return None;
     }
-    vec![(name.into(), value.into())]
+    Some(
+        usage_data_header()
+            .into_iter()
+            .map(|(name, value)| (name.into(), value.into()))
+            .collect(),
+    )
 }
 
 fn http_origin(url: &url::Url) -> url::Origin {
@@ -160,18 +162,27 @@ mod tests {
     #[test]
     fn usage_data_header_reaches_only_the_configured_api_origin() {
         let headers = |destination: &str| usage_data_headers(&destination.parse().unwrap());
-        let off = vec![("x-anarlog-usage-data".to_string(), "off".to_string())];
+        let off = Some(vec![(
+            "x-anarlog-usage-data".to_string(),
+            "off".to_string(),
+        )]);
         set_first_party_api("https://api.anarlog.so");
         set_usage_data_shared(false);
 
         assert_eq!(headers("https://api.anarlog.so/stt/listen"), off);
         assert_eq!(headers("wss://api.anarlog.so:443/listen?provider=x"), off);
-        assert!(headers("http://127.0.0.1:50060/stt/listen").is_empty());
-        assert!(headers("https://storage.example.com/upload?signature=x").is_empty());
-        assert!(headers("ws://api.anarlog.so/listen").is_empty());
-        assert!(headers("https://api.anarlog.so:8443/stt").is_empty());
+        assert_eq!(headers("http://127.0.0.1:50060/stt/listen"), None);
+        assert_eq!(
+            headers("https://storage.example.com/upload?signature=x"),
+            None
+        );
+        assert_eq!(headers("ws://api.anarlog.so/listen"), None);
+        assert_eq!(headers("https://api.anarlog.so:8443/stt"), None);
 
         set_usage_data_shared(true);
-        assert!(headers("https://api.anarlog.so/stt/listen").is_empty());
+        assert_eq!(
+            headers("https://api.anarlog.so/stt/listen"),
+            Some(Vec::new())
+        );
     }
 }
