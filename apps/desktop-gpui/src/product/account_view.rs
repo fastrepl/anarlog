@@ -1081,7 +1081,6 @@ impl ProductPane {
                     })
                     .child(self.plan_tiers(account, tier, trialing, colors, cx)),
             )
-            .children(self.error_notice(colors))
     }
 
     fn plan_card(&mut self, account: &Account, colors: &Theme, cx: &mut Context<Self>) -> Div {
