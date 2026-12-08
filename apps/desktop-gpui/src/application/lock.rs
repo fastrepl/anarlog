@@ -133,7 +133,7 @@ pub fn install(runtime: &RuntimeHandle, window: &mut Window, cx: &mut App) -> Su
 
 /// `lock_app` resolved as `settings::decode` would, from its own row and then the legacy
 /// settings and main documents. A value this build cannot read, such as one a newer version
-/// wrote or one too large to read, keeps the lock on; one never stored leaves it off.
+/// wrote or one too large to read, counts as on; one never stored leaves it off.
 fn lock_setting(rows: &[Value]) -> bool {
     let stored = |id: &str| {
         let row = rows
@@ -145,20 +145,30 @@ fn lock_setting(rows: &[Value]) -> bool {
                 .and_then(|raw| serde_json::from_str::<Value>(raw).ok()),
         )
     };
-    let locks = |value: &Value| value.as_bool().unwrap_or(true);
-    if let Some(value) = stored("lock_app") {
-        return value.as_ref().is_none_or(locks);
+    let value = match stored("lock_app") {
+        Some(value) => Some(value.and_then(|value| value.as_bool())),
+        None => [
+            (settings::LEGACY_SETTINGS, "/general/lock_app"),
+            (settings::LEGACY_MAIN, "/lock_app"),
+        ]
+        .into_iter()
+        .find_map(|(id, pointer)| match stored(id)? {
+            Some(document) => document.pointer(pointer).map(Value::as_bool),
+            None => Some(None),
+        }),
+    };
+    match value {
+        None => false,
+        Some(Some(enabled)) => enabled,
+        Some(None) => {
+            static LOGGED: std::sync::atomic::AtomicBool =
+                std::sync::atomic::AtomicBool::new(false);
+            if !LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                tracing::warn!("the app lock setting is unreadable and counts as on");
+            }
+            true
+        }
     }
-    [
-        (settings::LEGACY_SETTINGS, "/general/lock_app"),
-        (settings::LEGACY_MAIN, "/lock_app"),
-    ]
-    .into_iter()
-    .find_map(|(id, pointer)| match stored(id)? {
-        Some(document) => document.pointer(pointer).map(locks),
-        None => Some(true),
-    })
-    .unwrap_or(false)
 }
 
 fn locked_ids(rows: &[Value]) -> HashSet<SessionId> {
