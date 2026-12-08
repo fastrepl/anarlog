@@ -323,8 +323,9 @@ pub fn turn_on(cx: &mut App) {
     update(cx, |lock| lock.turning_on = true);
 }
 
-/// The lock setting's write failed, so the stored value stands and the next read applies.
-pub fn save_failed(cx: &mut App) {
+/// Ends a pending turn-on: its write failed, or the owner turned the lock off again. The next
+/// read of the stored setting applies.
+pub fn cancel_turn_on(cx: &mut App) {
     update(cx, |lock| lock.turning_on = false);
 }
 
