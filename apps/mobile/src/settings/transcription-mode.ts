@@ -35,6 +35,10 @@ export function supportsLiveTranscription(provider: string, model: string) {
       return ![
         "voxtral-mini-transcribe-3-0",
         "voxtral-small-transcribe-3-0",
+        "voxtral-mini-transcribe-3",
+        "voxtral-small-transcribe-3",
+        "voxtral-mini-transcribe-latest",
+        "voxtral-small-transcribe-latest",
         "voxtral-mini-2602",
         "voxtral-mini-latest",
       ].includes(model);

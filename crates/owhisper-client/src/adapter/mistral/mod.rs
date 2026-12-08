@@ -49,6 +49,11 @@ impl Default for MistralAdapter {
 }
 
 impl MistralAdapter {
+    /// Voxtral 3's file models, which have no realtime model of their own.
+    pub fn is_voxtral_3_file_model(model: &str) -> bool {
+        is_voxtral_3_batch_model(model)
+    }
+
     fn language_support_impl(
         languages: &[anlg_language::Language],
         supported: &[&str],
