@@ -643,6 +643,9 @@ impl AnalyticsCore {
             group_props.insert("trial_end_date".into(), json!(date));
         }
         let mut payload = set_props.build();
+        payload
+            .set
+            .retain(|key, _| super::schema::PERSON.contains(&key.as_str()));
         payload.group = Some(AnalyticsGroup {
             r#type: "account".into(),
             key: user_id.clone(),
@@ -996,6 +999,12 @@ mod tests {
         assert_eq!(requests.len(), 2);
         let identify_body: Value = serde_json::from_slice(&requests[0].body).unwrap();
         assert_eq!(identify_body["event"], "$identify");
+        for key in ["is_signed_up", "is_internal", "plan", "app_version"] {
+            assert!(
+                identify_body["properties"]["$set"].get(key).is_some(),
+                "{key}"
+            );
+        }
         assert_eq!(
             identify_body["properties"]["$set"]["account_created_date"],
             "2026-01-01T00:00:00Z"
