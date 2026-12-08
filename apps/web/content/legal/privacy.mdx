@@ -30,7 +30,7 @@ Cloud features — cloud transcription, AI summaries, Cloud Sync, sharing, and t
 - **Usage data.** Pseudonymous events about how you use the app — onboarding, downloads, note creation, transcription, summaries, exports, settings. If you're signed in, these are associated with your account.
 - **Device information.** Device type, operating system, browser type, IP address, and a stable device identifier.
 - **Log data.** Access times, pages viewed, and technical diagnostics like latency, status codes, and errors.
-- **Website analytics.** On our websites, if you accept analytics cookies: page views, clicks and scrolling, referrers, rough location from your IP address, and browser details — including masked session replays collected by our website analytics providers (PostHog, Google Analytics, and Microsoft Clarity).
+- **Website analytics.** On our websites, if you accept analytics cookies: page views, clicks and scrolling, referrers, rough location from your IP address, and browser details — including masked session replays collected by our website analytics providers (PostHog, Google Analytics, and Microsoft Clarity). With the same consent, performance traces of page loads and network requests go to Honeycomb.
 - **Anonymous page counts.** On our marketing website, until you answer the cookie banner and after you accept analytics cookies, your browser tells our server the path of each page you open, whether it's the first page in that tab, and which of those two cases applies. When you answer the banner, it sends your answer once. If you reject analytics cookies, nothing more is sent after that answer. Our server passes only these values to PostHog as anonymous counts: nothing is stored on your device, and no visitor identifier, IP address, or browser details are attached, so a count can't be linked to you or to your other page views. If your browser sends Global Privacy Control, we don't count your visit at all.
 - **Company-level visitor identification.** On our marketing website, if configured and only if you accept marketing cookies, an optional company-level visitor identification script matches your IP address to the organization it belongs to, so we can see which companies visit pages like pricing or security. We use this to identify companies, not individual people, and we don't combine it with your account.
 - **Service telemetry.** Pseudonymous identifiers, app version, and cloud usage metadata (transcription minutes, AI token counts, latency, which provider and model served a request). We use this to run the service, bill correctly, improve the product, and prevent abuse.
@@ -44,7 +44,7 @@ Analytics and telemetry are designed to never include your meeting audio, transc
 | Identifiers    | A random device identifier before you sign in, your account identifier after you sign in, and a random download token (described below) | Hardware serial numbers, IP addresses stored in analytics, contacts |
 | Crash reports  | Stack function names, release, operating system, device class, and the pseudonymous analytics identifier (the random device identifier, or your account identifier after you sign in) | File paths, home directory, email addresses, tokens, memory contents |
 | Billing        | Stripe events: plan, amount, currency, decline class, and your account identifier | Card numbers |
-| Websites       | Page paths, referrer domain, and UTM tags; with your consent, also autocaptured clicks and masked session replay | Form text |
+| Websites       | Page paths, referrer domain, and UTM tags; with your consent, also autocaptured clicks, masked session replay, and performance traces | Form text |
 
 **Download token.** If you've accepted analytics cookies on our website and you download the desktop app, the website creates a random token and keeps it in your browser for up to 30 days. When you first sign in to the desktop app through your browser, the token is passed to the app and sent once with that sign-in event, only while `Share usage data` is on. It links that website download to the same install's first sign-in, and it identifies nobody by itself. Rejecting or withdrawing analytics cookies deletes it.
 
@@ -125,7 +125,7 @@ We share information with providers who do work on our behalf:
 - **Payments** (Stripe)
 - **Analytics** (PostHog, hosted in the United States; on our websites and only with your consent, Google Analytics and Microsoft Clarity) for understanding how people use Anarlog, including website session replay and anonymous page counts
 - **Company-level visitor identification** (an optional marketing analytics and visitor identification script, active only when configured and with your marketing consent) for identifying which organizations visit our marketing website
-- **Error monitoring and observability** (Sentry, hosted in the United States, and Honeycomb) for finding and fixing issues
+- **Error monitoring and observability** (Sentry, hosted in the United States, and Honeycomb, which on our websites runs only with your consent) for finding and fixing issues
 - **Speech-to-text** (Soniox, Deepgram, AssemblyAI, Gladia, ElevenLabs, Fireworks AI, OpenAI, Mistral, and Alibaba Cloud) for cloud transcription of audio recordings; a request may be routed to any of these providers for reliability and language support
 - **AI gateway and models** (OpenRouter, routing with zero data retention and data-collection opt-out to models from Anthropic, OpenAI, Google, xAI, Moonshot AI, DeepSeek, Z.AI, and Mistral) for cloud AI summaries, title generation, and chat
 - **Web search** (e.g., Exa, Jina) when you use AI features that search the web
@@ -189,7 +189,7 @@ In the mobile app, before Anarlog sends audio recordings, transcripts, or meetin
 Our websites group cookies and similar technologies into three categories:
 
 - **Necessary:** signing you in, keeping your session secure, and remembering your cookie choice. Always on.
-- **Analytics:** PostHog, Google Analytics, and Microsoft Clarity, as described in Section 3.2. Off until you accept them.
+- **Analytics:** PostHog, Google Analytics, Microsoft Clarity, and Honeycomb performance tracing, as described in Section 3.2. Off until you accept them.
 - **Marketing:** Google Ads conversion measurement and an optional company-level visitor identification script (when configured), as described in Section 3.2. Off until you accept them.
 
 Our marketing website asks for your choice in a cookie banner, where accepting and rejecting are equally easy. The web app, sign-in, and authorization pages don't show the banner and don't load analytics or marketing tools. Change your choice at any time from `Cookie settings` in the site footer, limit cookies through your browser settings, or turn on Global Privacy Control. The anonymous page counts described in Section 3.2 use no cookies and store nothing on your device. They run until you answer the banner and continue only if you accept analytics cookies; Global Privacy Control turns them off entirely.
