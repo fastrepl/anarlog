@@ -3,6 +3,8 @@
   "ai-meeting-notes-without-bot": [],
   "ai-meeting-summary-tools": [],
   "ai-notetaker-security-review": [],
+  "anarlog-vs-granola": [],
+  "anarlog-vs-otter": [],
   "anthropic-data-retention-policy": [
     {
       "filename": "claude-data-paths.png",
