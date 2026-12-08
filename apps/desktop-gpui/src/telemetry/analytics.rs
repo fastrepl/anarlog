@@ -849,6 +849,41 @@ mod tests {
     }
 
     #[test]
+    fn an_event_cannot_set_person_properties_of_its_own() {
+        let rt = runtime();
+        let server = rt.block_on(MockServer::start());
+        rt.block_on(async {
+            Mock::given(method("POST"))
+                .and(path("/i/v0/e/"))
+                .respond_with(ResponseTemplate::new(200))
+                .mount(&server)
+                .await;
+        });
+        let client = AnalyticsClientBuilder::default()
+            .with_posthog_endpoint("phc_test", server.uri())
+            .build();
+        let core = AnalyticsCore::new(client, rt.handle().clone(), None, Box::new(|| true));
+        assert!(core.track(
+            "app_opened".into(),
+            &[(
+                "$set",
+                serde_json::json!({ "email": "someone@example.com" })
+            )],
+        ));
+        assert!(core.flush(Duration::from_secs(5)));
+
+        let event = rt
+            .block_on(server.received_requests())
+            .unwrap()
+            .iter()
+            .map(|request| serde_json::from_slice::<Value>(&request.body).unwrap())
+            .find(|body| body["event"] == "app_opened")
+            .unwrap();
+        assert!(event["properties"]["$set"].get("email").is_none());
+        assert_eq!(event["properties"]["$set"]["app_shell"], "gpui");
+    }
+
+    #[test]
     fn events_tracked_right_after_share_usage_data_is_turned_off_are_not_sent() {
         let _consent = super::super::consent_test_guard();
         let rt = runtime();

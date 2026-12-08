@@ -8,7 +8,6 @@ pub(super) const SCHEMA_VERSION: u32 = 2;
 /// Added by the analytics client to every event.
 pub(super) const COMMON: &[&str] = &[
     "$session_id",
-    "$set",
     "analytics_schema_version",
     "app_identifier",
     "app_shell",
