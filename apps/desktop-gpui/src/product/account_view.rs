@@ -809,8 +809,10 @@ impl ProductPane {
                     ("insights", "Your insights"),
                 ]
                 .map(|(id, title)| {
+                    let title = crate::i18n::t_resolved(title, cx);
+                    let name = format!("{}, {}", title.text, open.text);
                     container(
-                        crate::i18n::t_resolved(title, cx),
+                        title,
                         None,
                         Some(
                             crate::i18n::locale_scope(
@@ -825,6 +827,7 @@ impl ProductPane {
                                         this.select_page(super::navigation::page(id), cx)
                                     }))),
                                 )
+                                .a11y_button(name)
                                 .debug_selector(move || format!("account-open-{id}")),
                             )
                             .into_any_element(),
