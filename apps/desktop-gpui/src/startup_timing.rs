@@ -80,3 +80,54 @@ pub fn mark_after_frame(window: &gpui::Window, mark: &'static str) {
         window.on_next_frame(move |_, _| record(timing, mark));
     }
 }
+
+/// Diag only: when the kernel started this process, before dyld and static initializers.
+pub fn mark_process_start() {
+    #[cfg(target_os = "macos")]
+    if let Some(timing) = timing()
+        && first("t_process_start")
+    {
+        #[repr(C)]
+        struct BsdInfo {
+            ids: [u32; 12],
+            comm: [u8; 16],
+            name: [u8; 32],
+            counts: [u32; 5],
+            nice: i32,
+            start_sec: u64,
+            start_usec: u64,
+        }
+        unsafe extern "C" {
+            fn proc_pidinfo(
+                pid: i32,
+                flavor: i32,
+                arg: u64,
+                buffer: *mut std::ffi::c_void,
+                size: i32,
+            ) -> i32;
+        }
+        let mut info = std::mem::MaybeUninit::<BsdInfo>::zeroed();
+        let size = std::mem::size_of::<BsdInfo>() as i32;
+        let read = unsafe {
+            proc_pidinfo(
+                std::process::id() as i32,
+                3,
+                0,
+                info.as_mut_ptr().cast(),
+                size,
+            )
+        };
+        if read == size {
+            let info = unsafe { info.assume_init() };
+            let epoch = info.start_sec as u128 * 1_000_000 + info.start_usec as u128;
+            let line = format!("anarlog-startup t_process_start epoch_us={epoch} main_ms=0\n");
+            if let Some(file) = &timing.file {
+                let _ = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(file)
+                    .and_then(|mut file| file.write_all(line.as_bytes()));
+            }
+        }
+    }
+}

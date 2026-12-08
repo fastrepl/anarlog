@@ -123,7 +123,11 @@ impl Zoom {
     /// The native application with every window scaled by this zoom. Install `self` as a global
     /// once it runs.
     pub fn application(&self) -> Application {
-        self.application_with_platform(gpui_platform::current_platform(false))
+        let platform = gpui_platform::current_platform(false);
+        crate::startup_timing::mark("t_platform");
+        let application = self.application_with_platform(platform);
+        crate::startup_timing::mark("t_application");
+        application
     }
 
     /// Wraps a custom GPUI platform (used by accessibility tests) with this zoom adapter.

@@ -945,11 +945,18 @@ pub fn diag_mark(name: &str) {
     let epoch = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default();
-    let line = format!("anarlog-startup {name} epoch_us={} main_ms=0\n", epoch.as_micros());
+    let line = format!(
+        "anarlog-startup {name} epoch_us={} main_ms=0\n",
+        epoch.as_micros()
+    );
     let path = std::path::PathBuf::from(target);
     if path.is_absolute() {
         use std::io::Write;
-        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+        {
             let _ = file.write_all(line.as_bytes());
         }
     } else {
