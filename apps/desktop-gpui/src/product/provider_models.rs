@@ -109,19 +109,29 @@ pub fn fallback_models(kind: ProviderKind, provider: &str) -> Vec<ModelEntry> {
     fallback_models_in(&catalog_remote::effective(), kind, provider)
 }
 
+/// The model catalog's name for `provider`'s `model`, including one no longer offered.
+pub fn catalog_label(kind: ProviderKind, provider: &str, model: &str) -> Option<String> {
+    catalog_remote::effective()
+        .label(catalog_kind(kind), provider, model)
+        .map(str::to_owned)
+}
+
+fn catalog_kind(kind: ProviderKind) -> catalog_remote::Kind {
+    match kind {
+        ProviderKind::Llm => catalog_remote::Kind::Llm,
+        ProviderKind::Stt => catalog_remote::Kind::Stt,
+    }
+}
+
 /// `provider`'s models in the model catalog, or the built-in list when the catalog has none.
 fn fallback_models_in(
     catalog: &catalog_remote::Catalog,
     kind: ProviderKind,
     provider: &str,
 ) -> Vec<ModelEntry> {
-    let catalog_kind = match kind {
-        ProviderKind::Llm => catalog_remote::Kind::Llm,
-        ProviderKind::Stt => catalog_remote::Kind::Stt,
-    };
     let listed = dedupe_entries(
         catalog
-            .models(catalog_kind, provider)
+            .models(catalog_kind(kind), provider)
             .into_iter()
             .map(|(id, label)| ModelEntry {
                 id: id.to_owned(),
@@ -2502,27 +2512,23 @@ mod tests {
         );
     }
 
-    #[test]
-    fn catalog_lists_replace_builtin_lists_with_the_preselected_model_first() {
-        let model = |id: &str, kind: &str, label: &str, route: Value, listed: bool| {
-            json!({
-                "id": id,
-                "kind": kind,
-                "label": label,
-                "route_ids": { "deepgram": route },
-                "listed": { "anarlog": listed, "char": true },
-                "deprecated": null
-            })
-        };
-        let catalog: catalog_remote::Catalog = serde_json::from_value(json!({
+    fn catalog_model(id: &str, kind: &str, label: &str, route: Value, listed: bool) -> Value {
+        json!({
+            "id": id,
+            "kind": kind,
+            "label": label,
+            "route_ids": { "deepgram": route },
+            "listed": { "anarlog": listed, "char": true },
+            "deprecated": null,
+            "retired": null
+        })
+    }
+
+    /// A catalog whose Deepgram transcription default is `nova-3-general`.
+    fn deepgram_catalog(models: Vec<Value>) -> catalog_remote::Catalog {
+        serde_json::from_value(json!({
             "schema_version": 1,
-            "models": [
-                model("deepgram/flux", "stt", "Flux", json!("flux-general-en"), true),
-                model("deepgram/nova-3", "stt", "Nova 3", json!("nova-3-general"), true),
-                model("deepgram/nova-2", "stt", "Nova 2", json!("nova-2"), false),
-                model("deepgram/whisper", "stt", "Whisper", Value::Null, true),
-                model("deepgram/chat", "llm", "Chat", json!("chat"), true),
-            ],
+            "models": models,
             "defaults": { "anarlog": {
                 "llm": null,
                 "stt_live": null,
@@ -2530,7 +2536,30 @@ mod tests {
                 "providers": { "deepgram": { "stt": "nova-3-general" } }
             } }
         }))
-        .unwrap();
+        .unwrap()
+    }
+
+    #[test]
+    fn catalog_lists_replace_builtin_lists_with_the_preselected_model_first() {
+        let catalog = deepgram_catalog(vec![
+            catalog_model(
+                "deepgram/flux",
+                "stt",
+                "Flux",
+                json!("flux-general-en"),
+                true,
+            ),
+            catalog_model(
+                "deepgram/nova-3",
+                "stt",
+                "Nova 3",
+                json!("nova-3-general"),
+                true,
+            ),
+            catalog_model("deepgram/nova-2", "stt", "Nova 2", json!("nova-2"), false),
+            catalog_model("deepgram/whisper", "stt", "Whisper", Value::Null, true),
+            catalog_model("deepgram/chat", "llm", "Chat", json!("chat"), true),
+        ]);
 
         assert_eq!(
             fallback_models_in(&catalog, ProviderKind::Stt, "deepgram"),
@@ -2555,5 +2584,40 @@ mod tests {
                 })
                 .collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn retired_models_stay_out_of_the_picker_even_when_preselected() {
+        let mut retired = catalog_model(
+            "deepgram/nova-3",
+            "stt",
+            "Nova 3",
+            json!("nova-3-general"),
+            true,
+        );
+        retired["retired"] = json!({ "since": "2026-12-01" });
+        let catalog = deepgram_catalog(vec![
+            catalog_model(
+                "deepgram/flux",
+                "stt",
+                "Flux",
+                json!("flux-general-en"),
+                true,
+            ),
+            retired,
+            catalog_model(
+                "deepgram/flux-multi",
+                "stt",
+                "Flux Multilingual",
+                json!("flux-general-multi"),
+                true,
+            ),
+        ]);
+
+        let ids: Vec<String> = fallback_models_in(&catalog, ProviderKind::Stt, "deepgram")
+            .into_iter()
+            .map(|entry| entry.id)
+            .collect();
+        assert_eq!(ids, ["flux-general-en", "flux-general-multi"]);
     }
 }

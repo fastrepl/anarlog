@@ -41,6 +41,7 @@ struct Model {
     label: String,
     route_ids: HashMap<String, Option<String>>,
     listed: Listed,
+    retired: Option<serde::de::IgnoredAny>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -80,13 +81,13 @@ struct ProviderDefaults {
 }
 
 impl Catalog {
-    /// `provider`'s models of `kind` listed for Anarlog, as `(native id, label)`: the one
-    /// preselected for the provider first, the rest in catalog order.
+    /// `provider`'s models of `kind` listed for Anarlog and not retired, as `(native id, label)`:
+    /// the one preselected for the provider first, the rest in catalog order.
     pub fn models(&self, kind: Kind, provider: &str) -> Vec<(&str, &str)> {
         let mut models: Vec<(&str, &str)> = self
             .models
             .iter()
-            .filter(|model| model.kind == kind && model.listed.anarlog)
+            .filter(|model| model.kind == kind && model.listed.anarlog && model.retired.is_none())
             .filter_map(|model| {
                 let id = model.route_ids.get(provider)?.as_deref()?;
                 Some((id, model.label.trim()))
@@ -97,6 +98,21 @@ impl Catalog {
             models[..=index].rotate_right(1);
         }
         models
+    }
+
+    /// The label of the model `provider` serves as `id`, even when it is no longer listed or is
+    /// retired, so a saved choice still shows by name.
+    pub fn label(&self, kind: Kind, provider: &str, id: &str) -> Option<&str> {
+        self.models
+            .iter()
+            .find(|model| {
+                model.kind == kind
+                    && model
+                        .route_ids
+                        .get(provider)
+                        .is_some_and(|route| route.as_deref() == Some(id))
+            })
+            .map(|model| model.label.trim())
     }
 
     fn preselected(&self, kind: Kind, provider: &str) -> Option<&str> {
@@ -397,6 +413,19 @@ mod tests {
     #[test]
     fn bundled_snapshot_is_a_valid_catalog() {
         assert!(parse(BUNDLED.as_bytes()).is_some());
+    }
+
+    #[test]
+    fn saved_retired_model_still_resolves_to_its_label() {
+        let mut retired = manifest("Nova 3");
+        retired["models"][0]["retired"] = json!({ "since": "2026-12-01" });
+        retired["models"][0]["listed"]["anarlog"] = json!(false);
+        let catalog = parse(&serde_json::to_vec(&retired).unwrap()).unwrap();
+
+        assert_eq!(
+            catalog.label(Kind::Stt, "deepgram", "nova-3-general"),
+            Some("Nova 3")
+        );
     }
 
     #[tokio::test]

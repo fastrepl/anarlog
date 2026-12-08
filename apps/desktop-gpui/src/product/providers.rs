@@ -4015,6 +4015,7 @@ impl ProviderView {
         let display = selected
             .as_ref()
             .map(|(_, label)| label.clone())
+            .or_else(|| super::provider_models::catalog_label(self.kind, provider, &current))
             .or_else(|| {
                 (!current.trim().is_empty()).then(|| match self.kind {
                     ProviderKind::Stt => provider_catalog::stt_model_label(&current).to_owned(),
