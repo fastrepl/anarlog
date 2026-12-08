@@ -15,19 +15,11 @@ import { useExperiment } from "@/hooks/use-experiment";
 import { useAnalytics } from "@/hooks/use-posthog";
 import { useMountEffect } from "@/hooks/useMountEffect";
 import { toAnalyticsToken } from "@/lib/analytics-sanitization";
-import {
-  comingSoonPlatforms,
-  desktopDownloadSections,
-  mobileDownloadSections,
-  platformIcons,
-} from "@/lib/download";
+import { desktopDownloadSections, platformIcons } from "@/lib/download";
 import { experimentProperties } from "@/lib/experiments";
 import { getCanonicalUrl } from "@/lib/seo";
 
-const downloadSections = [
-  ...desktopDownloadSections,
-  ...mobileDownloadSections,
-];
+const downloadSections = desktopDownloadSections;
 
 const downloadButtonClassName =
   "items-center gap-1.5 rounded-full bg-[#181613] px-4 py-3 text-[13px] font-medium text-white sm:text-sm";
@@ -60,7 +52,7 @@ export const Route = createFileRoute("/_view/download/")({
   }),
 });
 
-const nextDevices = ["Watch", "Dongle", "Pin"] as const;
+const nextDevices = ["Dongle", "Pin"] as const;
 
 function NextDeviceButton() {
   const [index, setIndex] = useState(0);
@@ -288,13 +280,6 @@ function Component() {
                     {section.name}
                   </h2>
 
-                  {(section.platform === "ios" ||
-                    section.platform === "android") && (
-                    <p className="text-color-muted mb-4 text-sm leading-6">
-                      {section.description}
-                    </p>
-                  )}
-
                   <ul className="border-color-subtle divide-y divide-[var(--color-border-subtle)] border-y">
                     {section.downloads.map((download) => (
                       <li key={download.name}>
@@ -380,26 +365,6 @@ function Component() {
                 </section>
               );
             })}
-
-            <section aria-labelledby="coming-soon-platforms">
-              <h2
-                id="coming-soon-platforms"
-                className="mb-5 text-2xl leading-tight font-semibold tracking-tight"
-              >
-                Coming soon
-              </h2>
-
-              <ul className="flex flex-wrap gap-2">
-                {comingSoonPlatforms.map((platform) => (
-                  <li
-                    key={platform}
-                    className="border-color-subtle text-color-muted rounded-full border px-4 py-2 text-sm font-medium"
-                  >
-                    {platform}
-                  </li>
-                ))}
-              </ul>
-            </section>
           </div>
         )}
 
@@ -417,8 +382,7 @@ function Component() {
             These downloads install the latest stable desktop app. Choose the
             package for your operating system and processor. Windows and Linux
             support are in beta; include your app version and platform when
-            reporting a problem. Mobile launch information appears separately
-            above.
+            reporting a problem.
           </p>
           <ul className="text-color mt-4 list-disc space-y-3 pl-5 text-sm leading-7">
             <li>
