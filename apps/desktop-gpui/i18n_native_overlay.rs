@@ -8,6 +8,20 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "ko",
         &[
+            ("Recording without a transcript", "전사본 없는 녹음"),
+            (
+                "Recording saved without a transcript",
+                "전사본 없이 녹음이 저장됨",
+            ),
+            ("Transcribe now", "지금 전사"),
+            (
+                "Transcribe this audio, or upload a transcript file.",
+                "이 오디오를 전사하거나 전사본 파일을 업로드하세요.",
+            ),
+            (
+                "{0} The audio is saved, so you can transcribe it after the meeting.",
+                "{0} 오디오는 저장되므로 회의가 끝난 후 전사할 수 있습니다.",
+            ),
             ("About Anarlog", "Anarlog에 관하여"),
             ("Check for Updates", "업데이트 확인"),
             ("Downloading...", "다운로드 중..."),
@@ -113,6 +127,20 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "ja",
         &[
+            ("Recording without a transcript", "文字起こしのない録音"),
+            (
+                "Recording saved without a transcript",
+                "文字起こしなしで録音を保存しました",
+            ),
+            ("Transcribe now", "今すぐ文字起こし"),
+            (
+                "Transcribe this audio, or upload a transcript file.",
+                "この音声を文字起こしするか、文字起こしファイルをアップロードしてください。",
+            ),
+            (
+                "{0} The audio is saved, so you can transcribe it after the meeting.",
+                "{0} 音声は保存されるので、会議の後で文字起こしできます。",
+            ),
             ("About Anarlog", "Anarlogについて"),
             ("Check for Updates", "アップデートを確認"),
             ("Downloading...", "ダウンロード中..."),
@@ -221,6 +249,23 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "es",
         &[
+            (
+                "Recording without a transcript",
+                "Grabación sin transcripción",
+            ),
+            (
+                "Recording saved without a transcript",
+                "Grabación guardada sin transcripción",
+            ),
+            ("Transcribe now", "Transcribir ahora"),
+            (
+                "Transcribe this audio, or upload a transcript file.",
+                "Transcribe este audio o sube un archivo de transcripción.",
+            ),
+            (
+                "{0} The audio is saved, so you can transcribe it after the meeting.",
+                "{0} El audio se guarda, así que puedes transcribirlo después de la reunión.",
+            ),
             ("About Anarlog", "Acerca de Anarlog"),
             ("Check for Updates", "Buscar actualizaciones"),
             ("Downloading...", "Descargando..."),
@@ -335,6 +380,23 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "fr",
         &[
+            (
+                "Recording without a transcript",
+                "Enregistrement sans transcription",
+            ),
+            (
+                "Recording saved without a transcript",
+                "Enregistrement sauvegardé sans transcription",
+            ),
+            ("Transcribe now", "Transcrire maintenant"),
+            (
+                "Transcribe this audio, or upload a transcript file.",
+                "Transcrivez cet audio ou importez un fichier de transcription.",
+            ),
+            (
+                "{0} The audio is saved, so you can transcribe it after the meeting.",
+                "{0} L'audio est enregistré, vous pourrez donc le transcrire après la réunion.",
+            ),
             ("About Anarlog", "À propos d'Anarlog"),
             ("Check for Updates", "Rechercher des mises à jour"),
             ("Downloading...", "Téléchargement..."),
@@ -449,6 +511,20 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "de",
         &[
+            ("Recording without a transcript", "Aufnahme ohne Transkript"),
+            (
+                "Recording saved without a transcript",
+                "Aufnahme ohne Transkript gespeichert",
+            ),
+            ("Transcribe now", "Jetzt transkribieren"),
+            (
+                "Transcribe this audio, or upload a transcript file.",
+                "Transkribieren Sie dieses Audio oder laden Sie eine Transkriptdatei hoch.",
+            ),
+            (
+                "{0} The audio is saved, so you can transcribe it after the meeting.",
+                "{0} Das Audio wird gespeichert, sodass Sie es nach dem Meeting transkribieren können.",
+            ),
             ("About Anarlog", "Über Anarlog"),
             ("Check for Updates", "Nach Updates suchen"),
             ("Downloading...", "Wird heruntergeladen..."),
@@ -560,6 +636,20 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "zh",
         &[
+            ("Recording without a transcript", "无转录的录音"),
+            (
+                "Recording saved without a transcript",
+                "录音已保存，但没有转录",
+            ),
+            ("Transcribe now", "立即转录"),
+            (
+                "Transcribe this audio, or upload a transcript file.",
+                "转录此音频，或上传转录文件。",
+            ),
+            (
+                "{0} The audio is saved, so you can transcribe it after the meeting.",
+                "{0} 音频已保存，你可以在会议结束后进行转录。",
+            ),
             ("About Anarlog", "关于 Anarlog"),
             ("Check for Updates", "检查更新"),
             ("Downloading...", "正在下载..."),
@@ -662,6 +752,20 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "pt",
         &[
+            ("Recording without a transcript", "Gravação sem transcrição"),
+            (
+                "Recording saved without a transcript",
+                "Gravação salva sem transcrição",
+            ),
+            ("Transcribe now", "Transcrever agora"),
+            (
+                "Transcribe this audio, or upload a transcript file.",
+                "Transcreva este áudio ou envie um arquivo de transcrição.",
+            ),
+            (
+                "{0} The audio is saved, so you can transcribe it after the meeting.",
+                "{0} O áudio fica salvo, então você pode transcrevê-lo depois da reunião.",
+            ),
             ("About Anarlog", "Sobre o Anarlog"),
             ("Check for Updates", "Verificar atualizações"),
             ("Downloading...", "Baixando..."),
@@ -776,6 +880,23 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "it",
         &[
+            (
+                "Recording without a transcript",
+                "Registrazione senza trascrizione",
+            ),
+            (
+                "Recording saved without a transcript",
+                "Registrazione salvata senza trascrizione",
+            ),
+            ("Transcribe now", "Trascrivi ora"),
+            (
+                "Transcribe this audio, or upload a transcript file.",
+                "Trascrivi questo audio o carica un file di trascrizione.",
+            ),
+            (
+                "{0} The audio is saved, so you can transcribe it after the meeting.",
+                "{0} L'audio viene salvato, così puoi trascriverlo dopo la riunione.",
+            ),
             ("About Anarlog", "Informazioni su Anarlog"),
             ("Check for Updates", "Verifica aggiornamenti"),
             ("Downloading...", "Download in corso..."),
@@ -890,6 +1011,20 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "ru",
         &[
+            ("Recording without a transcript", "Запись без расшифровки"),
+            (
+                "Recording saved without a transcript",
+                "Запись сохранена без расшифровки",
+            ),
+            ("Transcribe now", "Расшифровать сейчас"),
+            (
+                "Transcribe this audio, or upload a transcript file.",
+                "Расшифруйте это аудио или загрузите файл расшифровки.",
+            ),
+            (
+                "{0} The audio is saved, so you can transcribe it after the meeting.",
+                "{0} Аудио сохраняется, поэтому его можно расшифровать после встречи.",
+            ),
             ("About Anarlog", "О программе Anarlog"),
             ("Check for Updates", "Проверить обновления"),
             ("Downloading...", "Загрузка..."),
@@ -1001,6 +1136,20 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "ar",
         &[
+            ("Recording without a transcript", "تسجيل بدون نص منسوخ"),
+            (
+                "Recording saved without a transcript",
+                "حُفظ التسجيل بدون نص منسوخ",
+            ),
+            ("Transcribe now", "انسخ الآن"),
+            (
+                "Transcribe this audio, or upload a transcript file.",
+                "انسخ هذا الصوت نصيًا، أو ارفع ملف نص منسوخ.",
+            ),
+            (
+                "{0} The audio is saved, so you can transcribe it after the meeting.",
+                "{0} الصوت محفوظ، لذا يمكنك نسخه نصيًا بعد الاجتماع.",
+            ),
             ("About Anarlog", "حول Anarlog"),
             ("Check for Updates", "التحقق من التحديثات"),
             ("Downloading...", "جارٍ التنزيل..."),
@@ -1106,6 +1255,20 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "nl",
         &[
+            ("Recording without a transcript", "Opname zonder transcript"),
+            (
+                "Recording saved without a transcript",
+                "Opname opgeslagen zonder transcript",
+            ),
+            ("Transcribe now", "Nu transcriberen"),
+            (
+                "Transcribe this audio, or upload a transcript file.",
+                "Transcribeer deze audio of upload een transcriptbestand.",
+            ),
+            (
+                "{0} The audio is saved, so you can transcribe it after the meeting.",
+                "{0} De audio wordt bewaard, zodat je deze na de vergadering kunt transcriberen.",
+            ),
             ("About Anarlog", "Over Anarlog"),
             ("Check for Updates", "Zoek naar updates"),
             ("Downloading...", "Downloaden..."),
@@ -1217,6 +1380,23 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "pl",
         &[
+            (
+                "Recording without a transcript",
+                "Nagranie bez transkrypcji",
+            ),
+            (
+                "Recording saved without a transcript",
+                "Nagranie zapisane bez transkrypcji",
+            ),
+            ("Transcribe now", "Transkrybuj teraz"),
+            (
+                "Transcribe this audio, or upload a transcript file.",
+                "Transkrybuj to nagranie lub prześlij plik transkrypcji.",
+            ),
+            (
+                "{0} The audio is saved, so you can transcribe it after the meeting.",
+                "{0} Dźwięk jest zapisywany, więc możesz go transkrybować po spotkaniu.",
+            ),
             ("About Anarlog", "O Anarlog"),
             ("Check for Updates", "Sprawdź aktualizacje"),
             ("Downloading...", "Pobieranie..."),
@@ -1328,6 +1508,23 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "tr",
         &[
+            (
+                "Recording without a transcript",
+                "Transkripti olmayan kayıt",
+            ),
+            (
+                "Recording saved without a transcript",
+                "Kayıt transkript olmadan kaydedildi",
+            ),
+            ("Transcribe now", "Şimdi yazıya dök"),
+            (
+                "Transcribe this audio, or upload a transcript file.",
+                "Bu sesi yazıya dökün veya bir transkript dosyası yükleyin.",
+            ),
+            (
+                "{0} The audio is saved, so you can transcribe it after the meeting.",
+                "{0} Ses kaydedilir, böylece toplantıdan sonra yazıya dökebilirsiniz.",
+            ),
             ("About Anarlog", "Anarlog Hakkında"),
             ("Check for Updates", "Güncellemeleri Denetle"),
             ("Downloading...", "İndiriliyor..."),
@@ -1439,6 +1636,23 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "vi",
         &[
+            (
+                "Recording without a transcript",
+                "Bản ghi âm chưa có bản chép lời",
+            ),
+            (
+                "Recording saved without a transcript",
+                "Đã lưu bản ghi âm chưa có bản chép lời",
+            ),
+            ("Transcribe now", "Chép lời ngay"),
+            (
+                "Transcribe this audio, or upload a transcript file.",
+                "Chép lời âm thanh này hoặc tải lên tệp bản chép lời.",
+            ),
+            (
+                "{0} The audio is saved, so you can transcribe it after the meeting.",
+                "{0} Âm thanh đã được lưu, nên bạn có thể chép lời sau cuộc họp.",
+            ),
             ("About Anarlog", "Giới thiệu về Anarlog"),
             ("Check for Updates", "Kiểm tra cập nhật"),
             ("Downloading...", "Đang tải xuống..."),
@@ -1553,6 +1767,23 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "sv",
         &[
+            (
+                "Recording without a transcript",
+                "Inspelning utan transkription",
+            ),
+            (
+                "Recording saved without a transcript",
+                "Inspelningen sparades utan transkription",
+            ),
+            ("Transcribe now", "Transkribera nu"),
+            (
+                "Transcribe this audio, or upload a transcript file.",
+                "Transkribera det här ljudet eller ladda upp en transkriptionsfil.",
+            ),
+            (
+                "{0} The audio is saved, so you can transcribe it after the meeting.",
+                "{0} Ljudet sparas, så du kan transkribera det efter mötet.",
+            ),
             ("About Anarlog", "Om Anarlog"),
             ("Check for Updates", "Sök efter uppdateringar"),
             ("Downloading...", "Hämtar..."),
@@ -1664,6 +1895,20 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "uk",
         &[
+            ("Recording without a transcript", "Запис без розшифровки"),
+            (
+                "Recording saved without a transcript",
+                "Запис збережено без розшифровки",
+            ),
+            ("Transcribe now", "Розшифрувати зараз"),
+            (
+                "Transcribe this audio, or upload a transcript file.",
+                "Розшифруйте це аудіо або завантажте файл розшифровки.",
+            ),
+            (
+                "{0} The audio is saved, so you can transcribe it after the meeting.",
+                "{0} Аудіо зберігається, тож його можна розшифрувати після зустрічі.",
+            ),
             ("About Anarlog", "Про Anarlog"),
             ("Check for Updates", "Перевірити оновлення"),
             ("Downloading...", "Завантаження..."),
@@ -1769,6 +2014,20 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "id",
         &[
+            ("Recording without a transcript", "Rekaman tanpa transkrip"),
+            (
+                "Recording saved without a transcript",
+                "Rekaman disimpan tanpa transkrip",
+            ),
+            ("Transcribe now", "Transkripsikan sekarang"),
+            (
+                "Transcribe this audio, or upload a transcript file.",
+                "Transkripsikan audio ini, atau unggah file transkrip.",
+            ),
+            (
+                "{0} The audio is saved, so you can transcribe it after the meeting.",
+                "{0} Audio disimpan, jadi Anda bisa mentranskripsikannya setelah rapat.",
+            ),
             ("About Anarlog", "Tentang Anarlog"),
             ("Check for Updates", "Periksa Pembaruan"),
             ("Downloading...", "Mengunduh..."),
@@ -1877,6 +2136,23 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "th",
         &[
+            (
+                "Recording without a transcript",
+                "การบันทึกเสียงที่ไม่มีข้อความถอดเสียง",
+            ),
+            (
+                "Recording saved without a transcript",
+                "บันทึกเสียงไว้แล้วโดยไม่มีข้อความถอดเสียง",
+            ),
+            ("Transcribe now", "ถอดเสียงตอนนี้"),
+            (
+                "Transcribe this audio, or upload a transcript file.",
+                "ถอดเสียงไฟล์เสียงนี้ หรืออัปโหลดไฟล์ข้อความถอดเสียง",
+            ),
+            (
+                "{0} The audio is saved, so you can transcribe it after the meeting.",
+                "{0} ระบบบันทึกเสียงไว้แล้ว คุณจึงถอดเสียงได้หลังการประชุม",
+            ),
             ("About Anarlog", "เกี่ยวกับ Anarlog"),
             ("Check for Updates", "ตรวจสอบการอัปเดต"),
             ("Downloading...", "กำลังดาวน์โหลด..."),
@@ -1982,6 +2258,23 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "hi",
         &[
+            (
+                "Recording without a transcript",
+                "ट्रांसक्रिप्ट के बिना रिकॉर्डिंग",
+            ),
+            (
+                "Recording saved without a transcript",
+                "रिकॉर्डिंग ट्रांसक्रिप्ट के बिना सेव हुई",
+            ),
+            ("Transcribe now", "अभी ट्रांसक्राइब करें"),
+            (
+                "Transcribe this audio, or upload a transcript file.",
+                "इस ऑडियो को ट्रांसक्राइब करें, या ट्रांसक्रिप्ट फ़ाइल अपलोड करें।",
+            ),
+            (
+                "{0} The audio is saved, so you can transcribe it after the meeting.",
+                "{0} ऑडियो सेव है, इसलिए आप मीटिंग के बाद इसे ट्रांसक्राइब कर सकते हैं।",
+            ),
             ("About Anarlog", "Anarlog के बारे में"),
             ("Check for Updates", "अपडेट की जाँच करें"),
             ("Downloading...", "डाउनलोड हो रहा है..."),
