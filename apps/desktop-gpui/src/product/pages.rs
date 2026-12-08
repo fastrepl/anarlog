@@ -1545,10 +1545,15 @@ impl PreferencesView {
         let windows = cfg!(target_os = "windows");
         let share = self.text("default_meeting_share_access");
         let retention = self.text("audio_retention");
+        let retention_keys = ["audio_retention", "save_recordings"];
         let only_me = i18n::t_resolved("Only me", cx);
         page(i18n::t_resolved("Meetings", cx), 32.)
             .children(self.lock_banner(
-                &["auto_start_scheduled_meetings", "audio_retention"],
+                &[
+                    "auto_start_scheduled_meetings",
+                    "audio_retention",
+                    "save_recordings",
+                ],
                 &colors,
                 cx,
             ))
@@ -1673,7 +1678,9 @@ impl PreferencesView {
                             .child(locked_setting_row(
                                 i18n::t_resolved("Audio file retention", cx),
                                 None,
-                                self.lock_note("audio_retention", cx),
+                                retention_keys
+                                    .into_iter()
+                                    .find_map(|key| self.lock_note(key, cx)),
                                 true,
                                 self.dropdown_select(
                                     "audio_retention",
@@ -1690,7 +1697,7 @@ impl PreferencesView {
                                     .collect(),
                                     &retention,
                                     i18n::LocalizedText::english(""),
-                                    self.writable("audio_retention"),
+                                    retention_keys.into_iter().all(|key| self.writable(key)),
                                     false,
                                     controls::CONTROL_WIDTH,
                                     |this, value, cx| {
