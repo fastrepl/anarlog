@@ -40,6 +40,10 @@ const MICROSOFT_CLARITY_SCRIPT_ID = "microsoft-clarity-script";
 const MICROSOFT_CLARITY_TAG_ID = "wcjttoibok";
 const VISITOR_ID_SCRIPT_ID = "visitor-id-script";
 
+// Set once the page is reloading so a still-loading Google tag never runs at
+// the new address. The outgoing page then counts nothing more.
+let reloadingForGoogleTag = false;
+
 type ClarityWindow = Window &
   typeof globalThis & {
     clarity?: ClarityFunction;
@@ -74,11 +78,15 @@ function GoogleTagScript({
     // and forward takes the page to an address that tag must not see, stop the
     // script and load that address in full instead.
     const unwatch = router.history.subscribe(({ location }) => {
-      if (!loadingGoogleTagForbids(location.href)) return;
-      // The history change has only queued the address update; leave after it.
+      if (reloadingForGoogleTag || !loadingGoogleTagForbids(location.href)) {
+        return;
+      }
+      reloadingForGoogleTag = true;
+      // The history change has only queued the address update, so reload
+      // after it. A reload keeps any fragment and always loads a new document.
       queueMicrotask(() => {
         window.stop();
-        window.location.replace(location.href);
+        window.location.reload();
       });
     });
     const unsubscribe = router.subscribe("onResolved", () =>
@@ -242,6 +250,7 @@ function AnonymousPageCounter() {
     let countedPathname: string | undefined;
     const count = (location: ParsedLocation) => {
       if (
+        reloadingForGoogleTag ||
         location.pathname === countedPathname ||
         isTelemetryPrivateLocation(location.pathname, location.search)
       ) {
