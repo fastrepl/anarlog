@@ -2160,18 +2160,23 @@ async fn onboarding_on_device_choice_saves_apple_speech_and_intelligence_unless_
     }
     let root = tempfile::tempdir().unwrap();
     let fresh = runtime(root.path()).await;
-    let read = onboarding::on_device_rows(&fresh).await.unwrap();
-    insert(
-        &fresh,
-        &["app_settings"],
-        "current_llm_provider",
-        "\"anarlog\"",
-    )
+    // An account signed in once the rows are read: its models apply, nothing is written.
+    assert!(!onboarding::use_on_device(&fresh, || true).await.unwrap());
+    assert_eq!(choices(&fresh).await, ["", "", "", ""]);
+    // Models written after the read, before the identity shows: they stand and it fails.
+    let hosted = onboarding::use_on_device(&fresh, || {
+        futures::executor::block_on(insert(
+            &fresh,
+            &["app_settings"],
+            "current_llm_provider",
+            "\"anarlog\"",
+        ));
+        false
+    })
     .await;
-    assert!(onboarding::use_on_device(&fresh, read).await.is_err());
+    assert!(hosted.is_err());
     assert_eq!(choices(&fresh).await, ["", "", "anarlog", ""]);
-    let read = onboarding::on_device_rows(&fresh).await.unwrap();
-    onboarding::use_on_device(&fresh, read).await.unwrap();
+    assert!(onboarding::use_on_device(&fresh, || false).await.unwrap());
     assert_eq!(
         choices(&fresh).await,
         [
@@ -2192,12 +2197,26 @@ async fn onboarding_on_device_choice_saves_apple_speech_and_intelligence_unless_
         "\"ollama\"",
     )
     .await;
-    let read = onboarding::on_device_rows(&managed).await.unwrap();
-    assert!(onboarding::use_on_device(&managed, read).await.is_err());
+    assert!(onboarding::use_on_device(&managed, || false).await.is_err());
     assert_eq!(choices(&managed).await, ["", "", "ollama", ""]);
-    insert(&managed, &["app_settings"], "intelligence_disabled", "true").await;
-    assert!(onboarding::on_device_rows(&managed).await.is_err());
     managed.shutdown().await.unwrap();
+
+    let root = tempfile::tempdir().unwrap();
+    let disabled = runtime(root.path()).await;
+    insert(
+        &disabled,
+        &["app_settings"],
+        "intelligence_disabled",
+        "true",
+    )
+    .await;
+    assert!(
+        onboarding::use_on_device(&disabled, || false)
+            .await
+            .is_err()
+    );
+    assert_eq!(choices(&disabled).await, ["", "", "", ""]);
+    disabled.shutdown().await.unwrap();
 }
 
 async fn runtime(root: &std::path::Path) -> RuntimeHandle {

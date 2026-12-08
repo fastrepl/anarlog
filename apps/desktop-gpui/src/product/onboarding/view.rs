@@ -373,17 +373,22 @@ impl OnboardingView {
                     return;
                 }
                 match super::prepare_apple_speech(&runtime, started).await {
-                    // Signing in while this waited wins: the account's models apply instead. The
-                    // rows are read before the check so a sign-in after it fails the save.
                     Ok(None) => {
-                        let read = super::on_device_rows(&runtime).await;
-                        if signed_in(&this, cx) {
-                            return;
-                        }
-                        break match read {
-                            Ok(read) => super::use_on_device(&runtime, read).await,
-                            Err(error) => Err(error),
+                        let cloud = this.update(cx, |this, _| this.cloud.clone()).ok().flatten();
+                        let account = move || {
+                            cloud.is_some_and(|cloud| {
+                                cloud.auth_provider().identity().account_id.is_some()
+                            })
                         };
+                        match super::use_on_device(&runtime, account).await {
+                            Ok(true) => break Ok(()),
+                            // Signing in while this waited wins: the account's models apply.
+                            Ok(false) => {
+                                signed_in(&this, cx);
+                                return;
+                            }
+                            Err(error) => break Err(error),
+                        }
                     }
                     Ok(Some(progress)) => {
                         started = true;

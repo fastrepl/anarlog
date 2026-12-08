@@ -420,7 +420,7 @@ pub async fn on_device_offered(runtime: &desktop_runtime::RuntimeHandle) -> bool
             })?
             .receive()
             .await?
-            && apple_speech_locales(runtime).await?.is_some();
+            && apple_speech_locale(runtime).await?.is_some();
         let intelligence = runtime
             .service(|_| async {
                 Ok(matches!(
@@ -460,12 +460,13 @@ async fn intelligence_disabled(
         == &serde_json::Value::Bool(true))
 }
 
-/// The locales Apple Speech needs installed: the one a recording transcribes in (the app's
-/// meeting languages matched against the languages added in System Settings) and the primary
-/// System Settings language, whose model recording checks before it starts.
-async fn apple_speech_locales(
+/// The locale Apple Speech records in: the app's meeting languages matched against the
+/// languages added in System Settings, as a recording resolves them. Recording checks the
+/// primary System Settings language's model before it starts, so a meeting language other
+/// than that one gets `None`: one download couldn't make both ready.
+async fn apple_speech_locale(
     runtime: &desktop_runtime::RuntimeHandle,
-) -> desktop_runtime::Result<Option<Vec<String>>> {
+) -> desktop_runtime::Result<Option<String>> {
     let languages = crate::meeting::config::preferences(runtime)
         .await?
         .languages()?;
@@ -474,9 +475,7 @@ async fn apple_speech_locales(
             tokio::task::spawn_blocking(move || {
                 use anlg_transcribe_speechanalyzer as speech;
                 let meeting = speech::resolve_session_locale(&languages)?;
-                let primary =
-                    speech::resolve_session_locale(&[]).filter(|primary| *primary != meeting);
-                Some([Some(meeting), primary].into_iter().flatten().collect())
+                (speech::resolve_session_locale(&[]).as_ref() == Some(&meeting)).then_some(meeting)
             })
             .await
             .map_err(failure)
@@ -494,7 +493,7 @@ enum SpeechModel {
     Failed(String),
 }
 
-/// After this offer `started` the downloads, a model that is neither installed nor downloading
+/// After this offer `started` the download, a model that is neither installed nor downloading
 /// failed: macOS reports a failed download as idle on the next check, which must not start it
 /// again.
 fn speech_model(
@@ -513,36 +512,29 @@ fn speech_model(
     }
 }
 
-/// Checks Apple Speech's models for [`apple_speech_locales`] and starts the downloads nothing
-/// is fetching. Returns `None` once all are installed, else a download's progress.
+/// Checks Apple Speech's model for [`apple_speech_locale`] and starts its download when nothing
+/// is fetching it. Returns `None` once it's installed, else the download's progress.
 pub async fn prepare_apple_speech(
     runtime: &desktop_runtime::RuntimeHandle,
     started: bool,
 ) -> desktop_runtime::Result<Option<Option<u8>>> {
-    let locales = apple_speech_locales(runtime).await?.ok_or_else(|| {
+    let locale = apple_speech_locale(runtime).await?.ok_or_else(|| {
         failure("Apple Speech can't transcribe the meeting language on this Mac.")
     })?;
     runtime
         .service(move |_| async move {
             tokio::task::spawn_blocking(move || {
                 use anlg_transcribe_speechanalyzer as speech;
-                let mut waiting = None;
-                for locale in &locales {
-                    let state = speech::model_download_state(locale).map_err(failure)?;
-                    match speech_model(&state.status, state.progress_percent, state.error, started)
-                    {
-                        SpeechModel::Ready => {}
-                        SpeechModel::Downloading(progress) => {
-                            waiting.get_or_insert(progress);
-                        }
-                        SpeechModel::Start => {
-                            speech::start_model_download(locale).map_err(failure)?;
-                            waiting.get_or_insert(None);
-                        }
-                        SpeechModel::Failed(error) => return Err(failure(error)),
+                let state = speech::model_download_state(&locale).map_err(failure)?;
+                match speech_model(&state.status, state.progress_percent, state.error, started) {
+                    SpeechModel::Ready => Ok(None),
+                    SpeechModel::Downloading(progress) => Ok(Some(progress)),
+                    SpeechModel::Start => {
+                        speech::start_model_download(&locale).map_err(failure)?;
+                        Ok(Some(None))
                     }
+                    SpeechModel::Failed(error) => Err(failure(error)),
                 }
-                Ok(waiting)
             })
             .await
             .map_err(failure)?
@@ -553,7 +545,7 @@ pub async fn prepare_apple_speech(
 
 /// The rows [`use_on_device`] writes, as they stand now. Fails when Anarlog's AI is turned
 /// off, since the welcome note couldn't end in a summary.
-pub async fn on_device_rows(
+async fn on_device_rows(
     runtime: &desktop_runtime::RuntimeHandle,
 ) -> desktop_runtime::Result<Vec<Option<String>>> {
     if intelligence_disabled(runtime).await? {
@@ -586,14 +578,19 @@ pub async fn on_device_rows(
         .collect())
 }
 
-/// Saves Apple Speech and Apple Intelligence as the transcription and language models while
-/// every row still holds what [`on_device_rows`] read and managed settings lock neither model.
-/// Otherwise nothing is written and it fails, so a choice made meanwhile (signing in applies
-/// the account's models) or a managed one stands.
+/// Saves Apple Speech and Apple Intelligence as the transcription and language models, unless
+/// `signed_in` reports an account once the rows are read: signing in applies the account's
+/// models instead, and returns `false`. Each row is written only while it still holds what was
+/// read and managed settings lock neither model, otherwise nothing is written and it fails, so
+/// models a sign-in applied after the read, or managed ones, stand.
 pub async fn use_on_device(
     runtime: &desktop_runtime::RuntimeHandle,
-    read: Vec<Option<String>>,
-) -> desktop_runtime::Result<()> {
+    signed_in: impl FnOnce() -> bool,
+) -> desktop_runtime::Result<bool> {
+    let read = on_device_rows(runtime).await?;
+    if signed_in() {
+        return Ok(false);
+    }
     runtime
         .submit(move |services| async move {
             let statements = ON_DEVICE
@@ -615,7 +612,7 @@ pub async fn use_on_device(
                 .execute_transaction(statements)
                 .await
                 .map_err(failure)?;
-            Ok(())
+            Ok(true)
         })?
         .receive()
         .await
