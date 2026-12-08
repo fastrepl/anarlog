@@ -467,6 +467,7 @@ impl RuntimeHandle {
                                 status_tx.send_replace(StartupStatus::WaitingForLock);
                             }) => lease?,
                         };
+                        crate::diag_mark("t_rt_lease");
                         status_tx.send_replace(StartupStatus::Opening);
                         if let Some(pending) = startup::unfinished_move(&startup) {
                             let error = ServiceError::Unsupported(pending.to_string().into());
@@ -478,6 +479,7 @@ impl RuntimeHandle {
                             status_tx.send_replace(status);
                         })
                         .await?;
+                        crate::diag_mark("t_rt_schema");
                         startup::record_takeover(&startup);
                         let vault = Arc::new(startup.vault.clone().unwrap_or_else(|| {
                             let parent = profile.database.parent().unwrap_or(&profile.database);
@@ -492,6 +494,7 @@ impl RuntimeHandle {
                                 "deferred search index registration to background indexer"
                             );
                         }
+                        crate::diag_mark("t_rt_search_register");
                         Ok::<_, ServiceError>(Some((
                             lease,
                             Services {
@@ -518,6 +521,7 @@ impl RuntimeHandle {
                     .await;
                     match startup {
                         Ok(Some((lease, services))) => {
+                            crate::diag_mark("t_rt_ready");
                             state_tx.send_replace(RuntimeState::Ready);
                             let _ = ready_tx.send(Ok(()));
                             let result = queue::run_with_limits(
@@ -929,5 +933,25 @@ mod shutdown_tests {
         assert_eq!(library.items.len(), 1);
         assert_eq!(library.items[0].title.as_ref(), "Cutoff persisted");
         reopened.shutdown().await.unwrap();
+    }
+}
+
+/// Diagnostic-only startup mark in `desktop_gpui::startup_timing`'s format.
+pub fn diag_mark(name: &str) {
+    let Some(target) = std::env::var_os("ANLG_STARTUP_TIMING") else {
+        return;
+    };
+    let epoch = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    let line = format!("anarlog-startup {name} epoch_us={} main_ms=0\n", epoch.as_micros());
+    let path = std::path::PathBuf::from(target);
+    if path.is_absolute() {
+        use std::io::Write;
+        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+            let _ = file.write_all(line.as_bytes());
+        }
+    } else {
+        eprint!("{line}");
     }
 }

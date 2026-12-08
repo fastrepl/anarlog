@@ -147,6 +147,7 @@ pub(crate) async fn open(
             }
         }
     };
+    crate::diag_mark("t_rt_pool_open");
     let prepared = anlg_db_app::prepare_schema_with_progress(&db, |migration| {
         progress(if migration.completed < migration.total {
             StartupStatus::Migrating {
