@@ -545,7 +545,9 @@ async fn failed_publication_retries_the_identical_mutation_then_publishes_later_
         .await;
     Mock::given(method("POST"))
         .and(path(format!("/shared-notes/{SHARE}/recap/email")))
-        .and(body_partial_json(json!({"noteBody": "Revised draft"})))
+        .and(body_partial_json(
+            json!({"noteBody": "Revised draft", "footer": true}),
+        ))
         .respond_with(ResponseTemplate::new(204))
         .expect(1)
         .mount(&server)
@@ -2268,7 +2270,9 @@ async fn recap_invites_only_recipients_the_api_wont_email_and_stops_if_an_invite
     }
     Mock::given(method("POST"))
         .and(path(format!("/shared-notes/{SHARE}/recap/email")))
-        .and(body_partial_json(json!({"recipients": recipients})))
+        .and(body_partial_json(
+            json!({"recipients": recipients, "footer": true}),
+        ))
         .respond_with(ResponseTemplate::new(204))
         .expect(1)
         .mount(&server)
@@ -2422,7 +2426,7 @@ async fn recap_invites_nobody_when_the_api_predates_recap_recipients() {
     Mock::given(method("POST"))
         .and(path(format!("/shared-notes/{SHARE}/recap/email")))
         .and(body_partial_json(
-            json!({"recipients": ["lee@northwind.example"]}),
+            json!({"recipients": ["lee@northwind.example"], "footer": true}),
         ))
         .respond_with(ResponseTemplate::new(204))
         .expect(1)

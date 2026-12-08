@@ -3248,7 +3248,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn recap_footer_switch_is_saved_for_every_later_recap(cx: &mut gpui::TestAppContext) {
+    fn recap_footer_switch_saves_a_synced_choice(cx: &mut gpui::TestAppContext) {
         let (_fixture, popover, cx) = open_email(cx, ("restricted", None), &[]);
         let footer = |cx: &mut gpui::VisualTestContext| {
             popover.read_with(cx, |p, _| {
