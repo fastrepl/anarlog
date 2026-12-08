@@ -128,8 +128,6 @@ pub struct MeetingAutomation {
     cloudsync: Option<(Arc<str>, Task<()>)>,
     profile: Option<PathBuf>,
     installed: Option<Arc<[MicApp]>>,
-    /// A summary notification carried its note's title, so it is cleared once the app lock is on.
-    titled_summary: bool,
     _tasks: Vec<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -149,17 +147,9 @@ impl MeetingAutomation {
             .map(|installed| installed.0.clone());
         let handle = Handle(cx.entity().downgrade());
         cx.set_global(handle);
-        let mut subscriptions = vec![
-            cx.observe_window_activation(window, |this, window, _| {
-                this.window_active = window.is_window_active();
-            }),
-            cx.observe_global::<crate::application::lock::AppLock>(|this, cx| {
-                if this.titled_summary && crate::application::lock::enforced(cx) {
-                    this.titled_summary = false;
-                    this.clear_notifications();
-                }
-            }),
-        ];
+        let mut subscriptions = vec![cx.observe_window_activation(window, |this, window, _| {
+            this.window_active = window.is_window_active();
+        })];
         if let Some(live) = LiveState::global(cx) {
             subscriptions.push(cx.observe(&live, |this, live, cx| {
                 let live = live.read(cx).current().is_some_and(|live| live.live());
@@ -223,7 +213,6 @@ impl MeetingAutomation {
             cloudsync: None,
             profile,
             installed: None,
-            titled_summary: false,
             _tasks: tasks,
             _subscriptions: subscriptions,
         }
@@ -673,7 +662,6 @@ impl MeetingAutomation {
             .then(|| notify::summary_ready(session, title, &uuid::Uuid::new_v4().to_string()));
         let bounce = background && prefs.bounce();
         if let Some(notification) = notification {
-            self.titled_summary |= !title.trim().is_empty();
             self.post(notification);
         }
         self.play_completion_sound();
@@ -1048,7 +1036,7 @@ mod tests {
     use super::*;
 
     #[derive(Default)]
-    struct Recorder(Mutex<Vec<Notification>>, std::sync::atomic::AtomicUsize);
+    struct Recorder(Mutex<Vec<Notification>>);
 
     impl Platform for Recorder {
         fn start(&self, _: Sink) {}
@@ -1058,9 +1046,7 @@ mod tests {
             Ok(())
         }
 
-        fn clear(&self) {
-            self.1.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        }
+        fn clear(&self) {}
 
         fn do_not_disturb(&self) -> bool {
             false
@@ -1113,14 +1099,8 @@ mod tests {
 
         assert!(ready(cx).contains("Board offsite"));
 
-        let clears = || recorder.1.load(std::sync::atomic::Ordering::SeqCst);
         let approve = cx.update(|_, cx| crate::application::lock::lock_for_test(cx));
         cx.run_until_parked();
-        assert_eq!(
-            clears(),
-            1,
-            "the titled notification is cleared when the lock comes on"
-        );
         assert!(!ready(cx).contains("Board offsite"));
 
         approve.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -1128,7 +1108,6 @@ mod tests {
         cx.run_until_parked();
         assert!(cx.read(|cx| !crate::application::lock::is_gated(cx)));
         assert!(!ready(cx).contains("Board offsite"));
-        assert_eq!(clears(), 1);
 
         block_on(runtime.shutdown()).unwrap();
     }
