@@ -84,8 +84,8 @@ Every failure event (`session_start_failed`, `recording_failed`, `transcription_
 | `share_recap_sent` | `delivery_method`, `recipient_count` | Sharing |
 | `shared_note_opened` | `access_mode` | Sharing |
 | `cloud_sync_enabled`, `cloud_sync_disabled` | `entry_point` | Cloud Sync preference |
-| `cloud_sync_completed` | `trigger` | A sync that moved data, or a manual one |
-| `cloud_sync_failed` | `trigger`, failure properties | Sync failed |
+| `cloud_sync_completed` | `trigger`, `sync_duration_ms` | A sync that moved data, or a manual one |
+| `cloud_sync_failed` | `trigger`, `sync_duration_ms`, failure properties | Sync failed |
 | `cloud_sync_conflict` | `operation`, `resource_type` | Sync conflict |
 | `notification_shown` | `source_type`, `has_options`, `is_persistent` | Meeting notification |
 | `notification_actioned` | `source_type`, `action`, `option_index` | Notification used |

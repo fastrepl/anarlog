@@ -67,7 +67,7 @@ pub(super) const EVENTS: &[(&str, &[&str])] = &[
             "sentry_event_id",
         ],
     ),
-    ("cloud_sync_completed", &["trigger"]),
+    ("cloud_sync_completed", &["trigger", "sync_duration_ms"]),
     ("cloud_sync_conflict", &["operation", "resource_type"]),
     ("cloud_sync_disabled", &["entry_point"]),
     ("cloud_sync_enabled", &["entry_point"]),
@@ -75,6 +75,7 @@ pub(super) const EVENTS: &[(&str, &[&str])] = &[
         "cloud_sync_failed",
         &[
             "trigger",
+            "sync_duration_ms",
             "failure_stage",
             "error_code",
             "retryable",
