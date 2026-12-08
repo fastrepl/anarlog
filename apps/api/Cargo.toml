@@ -59,5 +59,7 @@ tower = { workspace = true }
 utoipa = { workspace = true }
 
 [dev-dependencies]
+anlg-api-error = { workspace = true }
+sentry = { workspace = true, features = ["test"] }
 tokio-tungstenite = { workspace = true }
 wiremock = { workspace = true }
