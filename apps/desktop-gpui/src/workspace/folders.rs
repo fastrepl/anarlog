@@ -580,6 +580,26 @@ pub fn update(runtime: &RuntimeHandle, path: Arc<str>, update: Update) -> Result
     })
 }
 
+/// Saves the instructions of catalog row `id` only while it is live, so text written for a folder
+/// that was since deleted or replaced at its path lands nowhere.
+pub fn save_instructions(
+    runtime: &RuntimeHandle,
+    id: Arc<str>,
+    text: Arc<str>,
+) -> Result<Reply<()>> {
+    runtime.submit(move |services| async move {
+        transaction(
+            &services.executor,
+            vec![statement(
+                format!("UPDATE folders SET instructions=?,updated_at={NOW} WHERE id=? AND deleted_at IS NULL"),
+                vec![json!(text.as_ref()), json!(id.as_ref())],
+                None,
+            )],
+        )
+        .await
+    })
+}
+
 pub fn instructions(runtime: &RuntimeHandle, path: Arc<str>) -> Result<Reply<Arc<str>>> {
     runtime.read(CancellationToken::new(), move |services| async move {
         let rows = services

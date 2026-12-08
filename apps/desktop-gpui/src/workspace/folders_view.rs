@@ -52,7 +52,8 @@ enum Dialog {
 /// The selected folder's fields.
 struct Editor {
     path: Arc<str>,
-    /// The folder's catalog id when it has one, so only its own rename moves this editor.
+    /// The folder's catalog id when it has one, so only its own rename moves this editor and its
+    /// text saves to no other folder.
     id: Option<Arc<str>>,
     name: Entity<TextInput>,
     instructions: Entity<TextInput>,
@@ -191,13 +192,15 @@ impl FoldersView {
             .retain(|path, icon| library.icon(path) != *icon);
         self.library = Arc::new(library);
         self.follow_route(cx);
-        // A folder deleted elsewhere takes its editor along unsaved: saving it would create the
-        // folder again.
-        if self
-            .editor
-            .as_ref()
-            .is_some_and(|editor| !self.library.paths.contains(&editor.path))
-        {
+        // A folder deleted or replaced elsewhere takes its editor along unsaved: saving it would
+        // create the folder again or overwrite the one now at its path.
+        if self.editor.as_ref().is_some_and(|editor| {
+            !self.library.paths.contains(&editor.path)
+                || editor
+                    .id
+                    .as_ref()
+                    .is_some_and(|id| self.library.ids.get(&editor.path) != Some(id))
+        }) {
             self.editor = None;
         }
         self.sync_editor(cx);
@@ -486,11 +489,14 @@ impl FoldersView {
             return;
         }
         editor.saved_instructions = text.clone();
-        let reply = folders::update(
-            &self.runtime,
-            editor.path.clone(),
-            Update::Instructions(text),
-        );
+        let reply = match editor.id.clone() {
+            Some(id) => folders::save_instructions(&self.runtime, id, text),
+            None => folders::update(
+                &self.runtime,
+                editor.path.clone(),
+                Update::Instructions(text),
+            ),
+        };
         self.run(reply, |_, (), _| {}, cx);
     }
 
@@ -1300,7 +1306,8 @@ mod tests {
     }
 
     /// Another client renaming the open folder moved its route onto the folder sorted first, and
-    /// deleting it left the route showing that other folder.
+    /// deleting it left the route showing that other folder. Unsaved context then outlived the
+    /// folder: replacing it with a new one at the same path saved that context to the new one.
     #[gpui::test]
     fn an_open_folder_follows_a_rename_elsewhere_and_leaves_its_route_once_deleted(
         cx: &mut gpui::TestAppContext,
@@ -1391,6 +1398,78 @@ mod tests {
             live.is_empty(),
             "unsaved context never recreates a deleted folder"
         );
+
+        let archive = view.read_with(cx, |view, _| view.library.ids["Archive"].clone());
+        view.update(cx, |view, cx| view.set_route(Some(archive.clone()), cx));
+        settle(cx, &runtime, &view, |view| {
+            editing(view).as_deref() == Some("Archive")
+        });
+        view.update(cx, |view, cx| {
+            let editor = view.editor.as_ref().unwrap();
+            editor
+                .instructions
+                .update(cx, |input, cx| input.set_text("Unsaved context".into(), cx));
+        });
+        // Another client replaces the folder with a new one at the same path in one sync.
+        block_on(
+            runtime
+                .submit(move |services| async move {
+                    use super::super::mutations::{statement, transaction};
+                    transaction(
+                        &services.executor,
+                        vec![
+                            statement(
+                                "UPDATE folders SET deleted_at = '2026-12-08T00:00:00Z' WHERE id = ?"
+                                    .into(),
+                                vec![serde_json::json!(archive.as_ref())],
+                                Some(1),
+                            ),
+                            statement(
+                                "INSERT INTO folders (id, path, instructions)
+                                 VALUES ('replacement', 'Archive', 'Replacement context')"
+                                    .into(),
+                                vec![],
+                                Some(1),
+                            ),
+                        ],
+                    )
+                    .await
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        settle(cx, &runtime, &view, |view| {
+            view.library
+                .ids
+                .get("Archive")
+                .is_some_and(|id| &**id == "replacement")
+        });
+        view.update(cx, |view, cx| view.suspend(cx));
+        block_on(runtime.flush().unwrap().receive()).unwrap();
+        let replacement = block_on(
+            folders::instructions(&runtime, "Archive".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        assert_eq!(
+            replacement.as_ref(),
+            "Replacement context",
+            "unsaved context never overwrites the folder that took its path"
+        );
+        settle(cx, &runtime, &view, |view| {
+            view.editor
+                .as_ref()
+                .is_some_and(|editor| &*editor.saved_instructions == "Replacement context")
+        });
+        view.read_with(cx, |view, cx| {
+            let editor = view.editor.as_ref().unwrap();
+            assert_eq!(
+                editor.instructions.read(cx).buffer.text.to_string(),
+                "Replacement context"
+            );
+        });
         block_on(runtime.shutdown()).unwrap();
     }
 
