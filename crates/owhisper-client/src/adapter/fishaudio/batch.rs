@@ -273,9 +273,11 @@ fn turn_index(turns: &[FishAudioSpeakerTurn], segment: &FishAudioSegment) -> Opt
 }
 
 /// Segment text drops punctuation and can normalize numbers (`35` for `3.5`),
-/// so the turn text is what gets displayed. Segment timings are kept when the
-/// turn splits into one token per segment; otherwise, as with CJK segments of
-/// one character, the tokens are spread across the turn's span.
+/// so the turn text is what gets displayed. Segments are located in the turn
+/// text in order, and each one displays the text from the previous match
+/// through its own, keeping its timing. A turn that can't be aligned keeps
+/// segment timings when it splits into one token per segment, and otherwise
+/// spreads its tokens across the turn's span.
 fn turn_words(
     text: &str,
     speaker: Option<usize>,
@@ -291,6 +293,15 @@ fn turn_words(
         speaker,
         punctuated_word: Some(display.to_string()),
     };
+    if let Some(displays) = align_segments(text, segments) {
+        return displays
+            .iter()
+            .zip(segments)
+            .map(|(display, segment)| {
+                word(segment.text.trim(), display, segment.start, segment.end)
+            })
+            .collect();
+    }
     let tokens: Vec<_> = text.split_whitespace().collect();
     if tokens.len() == segments.len() {
         return tokens
@@ -312,6 +323,47 @@ fn turn_words(
             word(token, token, start, start + step)
         })
         .collect()
+}
+
+/// Splits `text` into one display string per segment, or `None` when a segment
+/// isn't found in order. Matching ignores whitespace and letter case; text
+/// after the last match goes to the last segment.
+fn align_segments(text: &str, segments: &[&FishAudioSegment]) -> Option<Vec<String>> {
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let byte = |index: usize| chars.get(index).map_or(text.len(), |&(byte, _)| byte);
+    let same = |a: char, b: char| a == b || a.to_lowercase().eq(b.to_lowercase());
+    let mut displays = Vec::with_capacity(segments.len());
+    let mut cursor = 0;
+    for segment in segments {
+        let needle: Vec<char> = segment
+            .text
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        let end = (cursor..chars.len()).find_map(|start| {
+            let mut position = start;
+            for &expected in &needle {
+                while position < chars.len()
+                    && position > start
+                    && chars[position].1.is_whitespace()
+                {
+                    position += 1;
+                }
+                if position >= chars.len() || !same(chars[position].1, expected) {
+                    return None;
+                }
+                position += 1;
+            }
+            Some(position)
+        })?;
+        displays.push(text[byte(cursor)..byte(end)].trim().to_string());
+        cursor = end;
+    }
+    let rest = text[byte(cursor)..].trim();
+    if !rest.is_empty() {
+        displays.last_mut()?.push_str(rest);
+    }
+    Some(displays)
 }
 
 /// Pro models mark speaker changes inline as `<|speaker:N|>`.
@@ -499,6 +551,40 @@ mod tests {
     }
 
     #[test]
+    fn keeps_segment_timings_in_unspaced_turns() {
+        let response: FishAudioResponse = serde_json::from_value(serde_json::json!({
+            "text": "<|speaker:0|> 今日は晴れ。",
+            "segments": [
+                { "text": "今日", "start": 0.0, "end": 1.0 },
+                { "text": "は", "start": 1.0, "end": 1.2 },
+                { "text": "晴れ", "start": 4.0, "end": 5.0 }
+            ],
+            "speaker_turns": [
+                { "speaker": "speaker:0", "text": "今日は晴れ。", "start": 0.0, "end": 5.0 }
+            ]
+        }))
+        .unwrap();
+
+        let response = build_batch_response(response);
+
+        let words: Vec<_> = response.results.channels[0].alternatives[0]
+            .words
+            .iter()
+            .map(|word| {
+                (
+                    word.punctuated_word.as_deref().unwrap(),
+                    word.start,
+                    word.end,
+                )
+            })
+            .collect();
+        assert_eq!(
+            words,
+            [("今日", 0.0, 1.0), ("は", 1.0, 1.2), ("晴れ。", 4.0, 5.0)]
+        );
+    }
+
+    #[test]
     fn keeps_turn_punctuation_and_written_numbers() {
         let response: FishAudioResponse = serde_json::from_value(serde_json::json!({
             "text": "<|speaker:0|> It costs 3.5 dollars. <|speaker:1|> 你好。",
@@ -538,7 +624,8 @@ mod tests {
                 ("costs", 0.2, 0.6, Some(0)),
                 ("3.5", 0.6, 1.0, Some(0)),
                 ("dollars.", 1.0, 1.4, Some(0)),
-                ("你好。", 2.0, 2.4, Some(1))
+                ("你", 2.0, 2.2, Some(1)),
+                ("好。", 2.2, 2.4, Some(1))
             ]
         );
     }
