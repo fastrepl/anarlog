@@ -133,6 +133,14 @@ impl StartupNoteList {
             });
         Self(receiver)
     }
+
+    /// A read that finished before the main window opened.
+    #[cfg(debug_assertions)]
+    pub fn finished(result: desktop_runtime::Result<LibraryPage>) -> Self {
+        let (sender, receiver) = futures::channel::oneshot::channel();
+        let _ = sender.send(result);
+        Self(receiver)
+    }
 }
 
 async fn read_when_open(runtime: &RuntimeHandle) -> desktop_runtime::Result<LibraryPage> {
@@ -479,7 +487,7 @@ impl WorkspaceView {
             .has_global::<StartupNoteList>()
             .then(|| cx.remove_global::<StartupNoteList>());
         // Usually read before the window opens, so the first frame already lists the notes. The
-        // ready handler still reads the list again; an unchanged page leaves the view alone.
+        // library watch reads the list again once it starts, as after a startup read below.
         let first_page = match startup_list.as_mut().map(|list| list.0.try_recv()) {
             None | Some(Ok(None)) => None,
             Some(Ok(Some(Ok(page)))) => {
@@ -495,6 +503,7 @@ impl WorkspaceView {
                 None
             }
         };
+        let first_frame = first_page.is_some();
         cx.spawn(async move |this, cx| {
             let result = ready.receive().await;
             let _ = this.update(cx, |this, cx| match result {
@@ -505,6 +514,7 @@ impl WorkspaceView {
                     match startup_list {
                         // A sort picked before the library opened needs its own read.
                         Some(list) if !this.query.oldest => this.show_startup_list(list, cx),
+                        None if first_frame && !this.query.oldest => {}
                         _ => this.reload(cx),
                     }
                     this.picker.update(cx, |picker, cx| picker.load(cx));

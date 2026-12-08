@@ -127,6 +127,7 @@ fn main() -> anyhow::Result<()> {
     };
     let (runtime, ready) = RuntimeHandle::start_with(Profile { database }, startup)?;
     desktop_gpui::startup_timing::mark("t_runtime_started");
+    let lock = desktop_gpui::application::lock::StartupLock::request(&runtime);
     let note_list = desktop_gpui::workspace::StartupNoteList::request(&runtime);
     let shipping_zoom = storage
         .shipping_webview()
@@ -177,6 +178,7 @@ fn main() -> anyhow::Result<()> {
             tracing::warn!("{error}");
         }
         desktop_gpui::startup_timing::mark("t_events_attach");
+        cx.set_global(lock);
         cx.set_global(note_list);
         let result = cx.open_window(
             WindowIdentity::Main
