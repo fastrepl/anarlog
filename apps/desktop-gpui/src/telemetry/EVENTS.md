@@ -19,6 +19,12 @@ Events go to PostHog only while "Share usage data" is on. Nothing here carries t
 | `surface`, `app_shell` | `desktop`, `gpui` |
 | `app_version`, `git_hash`, `app_identifier`, `bundle_id` | Build |
 | `os`, `arch` | Platform |
+| `os_version` | OS version, as in `$set` (`15.4.1`, `ubuntu-24.04`) |
+| `build_channel` | `stable`, `nightly`, `staging`, `dev` |
+| `cpu_class` | `apple_m1`, `apple_m2`, ... by Apple silicon generation (Pro, Max and Ultra count as their generation), `apple_other`, `intel`, `amd`, `arm_other`, `other`; never the CPU's name |
+| `ram_gb_bucket` | Installed memory rounded to the nearest common size: `8_or_less`, `16` (16 and 18 GB), `24`, `32` (32 and 36 GB), `48_64`, `96_plus`, `unknown` |
+| `locale` | System locale as language and region (`en-US`, `ko-KR`; `pt` when it has no region), `unknown` when unset |
+| `plan` | Account plan (`free`, `lite`, `trial`, `pro`, `enterprise`) or `signed_out`; absent until the account has loaded. `upgrade_clicked` and `trial_checkout_started` keep their own `plan`: the plan being bought |
 | `$session_id` | PostHog session; rotates after 30 minutes idle or 24 hours |
 
 ## Person properties
@@ -120,4 +126,5 @@ Version 2 starts with the release that ships this schema. Compare across it with
 | `meeting_note_completed`, `welcome_meeting_note_completed`, `participant_assigned`, `contact_created` (speaker picker) missing | Sent again with the 1.x properties |
 | No `update_failed` | `update_failed` |
 | `session_started` without `transcription_mode` | `transcription_mode` |
+| `os_version` and `plan` only as person properties; no build channel, device class or locale | `build_channel`, `os_version`, `plan`, `cpu_class`, `ram_gb_bucket`, `locale` on every event |
 | Unlisted events and properties sent | Dropped by the client |

@@ -1,5 +1,5 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
-use sysinfo::System;
+use sysinfo::{CpuRefreshKind, MemoryRefreshKind, RefreshKind, System};
 
 pub fn cpu_arch() -> String {
     System::cpu_arch()
@@ -12,6 +12,25 @@ pub fn os_version() -> String {
 
 pub fn long_os_version() -> String {
     System::long_os_version().unwrap_or("Unknown".to_string())
+}
+
+/// The first CPU's marketing name, such as `Apple M2 Pro`; empty when the OS doesn't report one.
+pub fn cpu_brand() -> String {
+    let system =
+        System::new_with_specifics(RefreshKind::nothing().with_cpu(CpuRefreshKind::nothing()));
+    system
+        .cpus()
+        .first()
+        .map(|cpu| cpu.brand().trim().to_owned())
+        .unwrap_or_default()
+}
+
+/// Installed physical memory in bytes; 0 when the OS doesn't report it.
+pub fn total_memory_bytes() -> u64 {
+    System::new_with_specifics(
+        RefreshKind::nothing().with_memory(MemoryRefreshKind::nothing().with_ram()),
+    )
+    .total_memory()
 }
 
 fn normalize_os_token(raw: Option<&str>) -> Option<String> {

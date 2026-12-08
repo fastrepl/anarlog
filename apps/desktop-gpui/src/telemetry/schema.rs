@@ -14,10 +14,16 @@ pub(super) const COMMON: &[&str] = &[
     "app_shell",
     "app_version",
     "arch",
+    "build_channel",
     "bundle_id",
+    "cpu_class",
     "git_hash",
     "is_internal",
+    "locale",
     "os",
+    "os_version",
+    "plan",
+    "ram_gb_bucket",
     "surface",
 ];
 

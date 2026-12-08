@@ -1,4 +1,5 @@
 mod analytics;
+mod device;
 mod schema;
 mod sentry;
 
