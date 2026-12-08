@@ -4568,6 +4568,84 @@ mod callback_tests {
 
     #[tokio::test]
     #[allow(clippy::await_holding_lock)]
+    async fn inherited_repair_leaves_audio_recorded_without_transcription_for_recovery() {
+        let _lock = CAPTURE_TEST_LOCK.lock().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: dir.path().join("inherited-audio-only.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let storage: Arc<dyn StorageRuntime> = Arc::new(DirStorage(dir.path().to_path_buf()));
+        let activities = Activities::default();
+        let session = SessionId(format!("s-inh-audio-only-{}", uuid::Uuid::new_v4()).into());
+        let session_dir = session_directory(&storage.vault_base().unwrap(), &session).unwrap();
+        let chunks = session_dir.join("audio-recovery");
+        std::fs::create_dir_all(&chunks).unwrap();
+        let state = prepare_listening_state(
+            &runtime,
+            &session,
+            session_dir,
+            "cap-inh-audio-only",
+            &activities,
+            false,
+            0,
+        )
+        .await;
+        let target = |transcript: Arc<str>, started: u64, audio_only: Option<u64>| CaptureTarget {
+            transcript,
+            started: started as i64,
+            provider: String::new(),
+            model: String::new(),
+            memo: String::new(),
+            created_at: None,
+            owner_user_id: String::new(),
+            retained: true,
+            exact_chunk_stamp: true,
+            allow_legacy_pre_start: false,
+            audio_only,
+        };
+        let requested = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = requested.clone();
+        let (repair, primary, audio_only, ordinary) = {
+            let mut guard = state.lock().unwrap();
+            let active = guard.lifecycle.active_mut().unwrap();
+            let audio_only = active.repair.started - 60_000;
+            let ordinary = active.repair.started - 30_000;
+            active.repair.resolver = Some(Arc::new(move |_, path: PathBuf| {
+                seen.lock().unwrap().push(path);
+                Box::pin(async { Err(failure("provider is offline")) })
+            }));
+            active.repair.earliest = audio_only;
+            active.repair.inherited = vec![
+                target(
+                    format!("t-audio-only-{}", uuid::Uuid::new_v4()).into(),
+                    audio_only,
+                    Some(0),
+                ),
+                target(
+                    format!("t-ordinary-{}", uuid::Uuid::new_v4()).into(),
+                    ordinary,
+                    None,
+                ),
+            ];
+            let primary = target(active.transcript.clone(), active.repair.started, None);
+            (active.repair.clone(), primary, audio_only, ordinary)
+        };
+        let audio_only_chunk = chunks.join(format!("{audio_only}-0-1000-0.mp3"));
+        let ordinary_chunk = chunks.join(format!("{ordinary}-0-1000-0.mp3"));
+        write_silent_chunk(audio_only_chunk.clone());
+        write_silent_chunk(ordinary_chunk.clone());
+
+        repair_inherited_once(&runtime, &session, &repair, &primary).await;
+
+        assert_eq!(*requested.lock().unwrap(), vec![ordinary_chunk]);
+        assert!(audio_only_chunk.exists());
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
     async fn a_failed_inherited_repair_sends_one_report_tagged_with_its_kind() {
         let _lock = CAPTURE_TEST_LOCK.lock().await;
         let _consent = crate::telemetry::consent_test_guard();
@@ -7674,7 +7752,8 @@ async fn repair_inherited_once(
             let Some(target) = resolve_chunk_target(&chunk, primary, &repair.inherited) else {
                 continue;
             };
-            if target.transcript == primary.transcript {
+            // Audio recorded without transcription stays with the marker for startup recovery.
+            if target.transcript == primary.transcript || target.audio_only.is_some() {
                 continue;
             }
             if failed_targets.contains(&target.transcript) {
