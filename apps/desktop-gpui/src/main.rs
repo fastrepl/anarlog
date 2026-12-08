@@ -184,7 +184,7 @@ fn main() -> anyhow::Result<()> {
                         let done = cx.update(|cx| {
                             let Ok((tray, update, phase)) = main.update(cx, |view, _, cx| {
                                 view.native_tick(cx);
-                                (view.tray_model(), view.update_menu(), view.dock_phase())
+                                (view.tray_model(cx), view.update_menu(), view.dock_phase())
                             }) else {
                                 return true;
                             };
