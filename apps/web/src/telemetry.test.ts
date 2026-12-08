@@ -186,9 +186,20 @@ test("browser tracing leaves errors to Sentry and keeps URLs to their origin and
         "https://api.anarlog.so/v1/notes/550e8400-e29b-41d4-a716-446655440000?token=secret",
       "entry_page.referrer": "https://www.google.com/search?q=anarlog",
       "http.status_code": 200,
+      "http.status_text": "aborted /Users/alice/notes?token=secret",
+      "lcp.url": "/images/hero.webp?w=640",
+      "lcp.element": "#alice@example.com",
+      target_xpath: '//*[@id="alice@example.com"]',
+      "resource.url": "data:text/plain,secret",
     } as Record<string, unknown>,
     events: [
-      { attributes: { "http.url": "https://static.anarlog.so/a.png?w=640" } },
+      {
+        attributes: {
+          "http.url": "https://static.anarlog.so/a.png?w=640",
+          "blob.source":
+            "blob:https://anarlog.so/550e8400-e29b-41d4-a716-446655440000",
+        },
+      },
     ],
   };
   for (const processor of options.spanProcessors) processor.onEnding?.(span);
@@ -198,6 +209,7 @@ test("browser tracing leaves errors to Sentry and keeps URLs to their origin and
     "page.route": "/invite/:id",
     "http.url": "https://api.anarlog.so/v1/notes/:id",
     "http.status_code": 200,
+    "lcp.url": "https://anarlog.so/images/hero.webp",
   });
   assert.deepEqual(span.events[0].attributes, {
     "http.url": "https://static.anarlog.so/a.png",

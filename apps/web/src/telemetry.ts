@@ -107,26 +107,48 @@ function getPropagationTargets(): string[] {
   return [...targets];
 }
 
-// Honeycomb's browser SDK records full page and request URLs and the
-// referrer. Keep each URL to its origin and route, with identifier-like path
-// segments masked, and drop query strings, fragments and referrers.
+// Honeycomb's browser SDK records full page and request URLs, the referrer,
+// error text and DOM selectors. Keep each URL to its http(s) origin and route,
+// with identifier-like path segments masked, and drop everything else.
+const DROPPED_ATTRIBUTES = new Set([
+  "http.status_text",
+  "target_xpath",
+  "target_element",
+  "lcp.element",
+  "inp.element",
+  "inp.interaction_target",
+  "cls.largest_shift_target",
+]);
+const PATH_ATTRIBUTES = new Set(["page.route", "url.path", "http.target"]);
+const URL_VALUE = /^(https?|data|blob|file|wss?|[a-z-]+-extension):/i;
+
+function scrubUrl(value: string) {
+  try {
+    const url = new URL(value, window.location.origin);
+    return /^https?:$/.test(url.protocol)
+      ? `${url.origin}${normalizePath(url.pathname)}`
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function scrubAttributes(attributes: SpanAttributes | undefined) {
   if (!attributes) return;
   for (const [key, value] of Object.entries(attributes)) {
-    if (/(^|\.)(search|hash|query|fragment)$|referrer/i.test(key)) {
-      delete attributes[key];
-    } else if (typeof value === "string" && /^https?:\/\//i.test(value)) {
-      try {
-        const url = new URL(value);
-        attributes[key] = `${url.origin}${normalizePath(url.pathname)}`;
-      } catch {
-        delete attributes[key];
-      }
-    } else if (
-      typeof value === "string" &&
-      ["page.route", "url.path", "http.target"].includes(key)
+    if (
+      DROPPED_ATTRIBUTES.has(key) ||
+      /(^|\.)(search|hash|query|fragment)$|referrer/i.test(key)
     ) {
+      delete attributes[key];
+    } else if (typeof value !== "string") {
+      continue;
+    } else if (PATH_ATTRIBUTES.has(key)) {
       attributes[key] = normalizePath(value.split(/[?#]/, 1)[0]);
+    } else if (/(^|[._])url$|^url\.full$/i.test(key) || URL_VALUE.test(value)) {
+      const url = scrubUrl(value);
+      if (url) attributes[key] = url;
+      else delete attributes[key];
     }
   }
 }
