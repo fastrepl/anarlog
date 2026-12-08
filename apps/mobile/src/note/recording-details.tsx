@@ -94,6 +94,7 @@ export function RecordingDetails({
       {audio.data &&
         audio.availableLocally &&
         audio.data.transcriptStatus !== "complete" &&
+        !audio.data.recordedWithoutTranscription &&
         (hasTranscript === false ||
           audio.data.transcriptStatus === "processing") &&
         (transcription === "running" ? (

@@ -71,6 +71,7 @@ export function NoteSummary({
       : summaryState?.error;
   const needsTranscription =
     Boolean(audio.data) && audio.data?.transcriptStatus !== "complete";
+  const leftToDesktop = audio.data?.recordedWithoutTranscription === true;
   const summarizeGuardRef = useRef(false);
   const summarizeConsent = useMutation({
     networkMode: "always",
@@ -167,31 +168,36 @@ export function NoteSummary({
               : transcription === "running"
                 ? "Finishing transcription. Your summary will follow automatically."
                 : needsTranscription
-                  ? "Your recording is saved. Finish transcription to get your summary."
+                  ? leftToDesktop
+                    ? "Your recording is saved. Transcribe it in the desktop app to get your summary."
+                    : "Your recording is saved. Finish transcription to get your summary."
                   : "Your meeting summary will appear here. Your memos are in the Memos tab."}
         </Text>
       )}
-      {!active && needsTranscription && transcription !== "running" && (
-        <>
-          {!audio.availableLocally && <RemoteAudioCard {...audio.restore} />}
-          {audio.availableLocally && (
-            <Button
-              label={
-                canTranscribe
-                  ? "Retry transcription"
-                  : "Choose transcription provider"
-              }
-              variant="ghost"
-              size="small"
-              onPress={() =>
-                canTranscribe
-                  ? void handleTranscribe()
-                  : router.push("/settings/transcription-provider")
-              }
-            />
-          )}
-        </>
-      )}
+      {!active &&
+        needsTranscription &&
+        !leftToDesktop &&
+        transcription !== "running" && (
+          <>
+            {!audio.availableLocally && <RemoteAudioCard {...audio.restore} />}
+            {audio.availableLocally && (
+              <Button
+                label={
+                  canTranscribe
+                    ? "Retry transcription"
+                    : "Choose transcription provider"
+                }
+                variant="ghost"
+                size="small"
+                onPress={() =>
+                  canTranscribe
+                    ? void handleTranscribe()
+                    : router.push("/settings/transcription-provider")
+                }
+              />
+            )}
+          </>
+        )}
       {displayedSummaryError && (
         <Text accessibilityRole="alert" style={styles.summaryError}>
           {displayedSummaryError.message}
