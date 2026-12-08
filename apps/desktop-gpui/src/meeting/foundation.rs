@@ -9,6 +9,10 @@ use super::ai::{ProviderAdapter, ProviderEvent, Request};
 
 pub struct FoundationModel;
 
+/// Apple's on-device model holds 4,096 tokens per session, instructions, prompt and response
+/// together; a longer request fails with `exceededContextWindowSize`.
+const CONTEXT_WINDOW: usize = 4096;
+
 impl ProviderAdapter for FoundationModel {
     fn stream(
         &self,
@@ -18,6 +22,10 @@ impl ProviderAdapter for FoundationModel {
             let text = generate(request).await?;
             Ok(stream::iter([Ok(ProviderEvent::Text(text))]).boxed())
         })
+    }
+
+    fn context_window(&self) -> Option<usize> {
+        Some(CONTEXT_WINDOW)
     }
 }
 
