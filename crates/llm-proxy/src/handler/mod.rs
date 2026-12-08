@@ -260,10 +260,9 @@ pub fn chat_completions_router(config: LlmProxyConfig) -> Router {
         .with_state(make_state(config))
 }
 
-use anlg_analytics::{AuthenticatedUserId, DeviceFingerprint};
+use anlg_analytics::AuthenticatedUserId;
 
 pub struct AnalyticsContext {
-    pub fingerprint: Option<String>,
     pub user_id: Option<String>,
 }
 
@@ -274,18 +273,11 @@ where
     type Rejection = std::convert::Infallible;
 
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
-        let fingerprint = parts
-            .extensions
-            .get::<DeviceFingerprint>()
-            .map(|id| id.0.clone());
         let user_id = parts
             .extensions
             .get::<AuthenticatedUserId>()
             .map(|id| id.0.clone());
-        Ok(AnalyticsContext {
-            fingerprint,
-            user_id,
-        })
+        Ok(AnalyticsContext { user_id })
     }
 }
 

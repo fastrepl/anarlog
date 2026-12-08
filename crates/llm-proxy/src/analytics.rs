@@ -2,7 +2,6 @@ use anlg_analytics::{AnalyticsClient, AnalyticsPayload};
 
 #[derive(Debug, Clone)]
 pub struct GenerationEvent {
-    pub fingerprint: Option<String>,
     pub user_id: Option<String>,
     pub generation_id: String,
     pub model: String,
@@ -51,8 +50,8 @@ impl AnalyticsReporter for AnalyticsClient {
                 payload
             };
 
-            let distinct_id = event.user_id.or(event.fingerprint).unwrap_or_else(|| {
-                tracing::warn!("device_fingerprint missing, using an ephemeral analytics id");
+            let distinct_id = event.user_id.unwrap_or_else(|| {
+                tracing::warn!("account missing, using an ephemeral analytics id");
                 event.generation_id.clone()
             });
             if self.event(distinct_id, payload.build()).await.is_err() {
@@ -82,7 +81,6 @@ mod tests {
 
         client
             .report_generation(GenerationEvent {
-                fingerprint: Some("device-fingerprint".to_string()),
                 user_id: Some("user-1".to_string()),
                 generation_id: "generation-1".to_string(),
                 model: "openai/gpt-4o".to_string(),
