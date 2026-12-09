@@ -445,6 +445,7 @@ impl WorkspaceView {
                     this.tick(cx);
                 }
                 Err(error) => {
+                    crate::application::lock::library_failed(cx);
                     this.set_status(format!("Could not open the isolated library: {error}"), cx)
                 }
             });

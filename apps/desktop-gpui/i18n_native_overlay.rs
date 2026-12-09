@@ -8,6 +8,40 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "ko",
         &[
+            (
+                "Transcription isn't set up. Choose a provider in Settings.",
+                "전사가 설정되지 않았습니다. 설정에서 제공업체를 선택하세요.",
+            ),
+            (
+                "Anarlog transcription needs you to sign in. Sign in, or choose another provider in Settings.",
+                "Anarlog 전사를 사용하려면 로그인해야 합니다. 로그인하거나 설정에서 다른 제공업체를 선택하세요.",
+            ),
+            (
+                "Anarlog transcription needs an active plan or trial. Choose on-device transcription or your own API key in Settings.",
+                "Anarlog 전사를 사용하려면 활성 플랜이나 체험판이 필요합니다. 설정에서 온디바이스 전사나 본인의 API 키를 선택하세요.",
+            ),
+            (
+                "Your transcription provider needs an API key. Add it in Settings.",
+                "전사 제공업체에 API 키가 필요합니다. 설정에서 추가하세요.",
+            ),
+            (
+                "Your on-device transcription model isn't downloaded yet. Download it in Settings.",
+                "온디바이스 전사 모델이 아직 다운로드되지 않았습니다. 설정에서 다운로드하세요.",
+            ),
+            ("Recording without a transcript", "전사본 없는 녹음"),
+            (
+                "Recording saved without a transcript",
+                "전사본 없이 녹음이 저장됨",
+            ),
+            ("Transcribe now", "지금 전사"),
+            (
+                "Transcribe this audio, or upload a transcript file.",
+                "이 오디오를 전사하거나 전사본 파일을 업로드하세요.",
+            ),
+            (
+                "{0} The audio is saved, so you can transcribe it after the meeting.",
+                "{0} 오디오는 저장되므로 회의가 끝난 후 전사할 수 있습니다.",
+            ),
             ("About Anarlog", "Anarlog에 관하여"),
             ("Check for Updates", "업데이트 확인"),
             ("Downloading...", "다운로드 중..."),
@@ -78,10 +112,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "클라우드 백업에서 첨부 파일 제거",
             ),
             (
-                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
-                "사용 이벤트와 민감한 정보를 제거한 오류 보고서가 포함됩니다. 나중에 설정 → 개인정보 보호에서 변경할 수 있습니다.",
-            ),
-            (
                 "Where should your meetings be processed?",
                 "회의를 어디에서 처리할까요?",
             ),
@@ -121,6 +151,40 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "ja",
         &[
+            (
+                "Transcription isn't set up. Choose a provider in Settings.",
+                "文字起こしが設定されていません。「設定」でプロバイダーを選んでください。",
+            ),
+            (
+                "Anarlog transcription needs you to sign in. Sign in, or choose another provider in Settings.",
+                "Anarlogの文字起こしにはサインインが必要です。サインインするか、「設定」で別のプロバイダーを選んでください。",
+            ),
+            (
+                "Anarlog transcription needs an active plan or trial. Choose on-device transcription or your own API key in Settings.",
+                "Anarlogの文字起こしには有効なプランまたはトライアルが必要です。「設定」でオンデバイスの文字起こしか、ご自身のAPIキーを選んでください。",
+            ),
+            (
+                "Your transcription provider needs an API key. Add it in Settings.",
+                "文字起こしプロバイダーにAPIキーが必要です。「設定」で追加してください。",
+            ),
+            (
+                "Your on-device transcription model isn't downloaded yet. Download it in Settings.",
+                "オンデバイスの文字起こしモデルがまだダウンロードされていません。「設定」でダウンロードしてください。",
+            ),
+            ("Recording without a transcript", "文字起こしのない録音"),
+            (
+                "Recording saved without a transcript",
+                "文字起こしなしで録音を保存しました",
+            ),
+            ("Transcribe now", "今すぐ文字起こし"),
+            (
+                "Transcribe this audio, or upload a transcript file.",
+                "この音声を文字起こしするか、文字起こしファイルをアップロードしてください。",
+            ),
+            (
+                "{0} The audio is saved, so you can transcribe it after the meeting.",
+                "{0} 音声は保存されるので、会議の後で文字起こしできます。",
+            ),
             ("About Anarlog", "Anarlogについて"),
             ("Check for Updates", "アップデートを確認"),
             ("Downloading...", "ダウンロード中..."),
@@ -194,10 +258,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "クラウドバックアップから添付ファイルを削除",
             ),
             (
-                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
-                "利用状況イベントと、機密情報を取り除いたエラーレポートが含まれます。後から「設定」→「プライバシー」で変更できます。",
-            ),
-            (
                 "Where should your meetings be processed?",
                 "会議をどこで処理しますか？",
             ),
@@ -237,6 +297,43 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "es",
         &[
+            (
+                "Transcription isn't set up. Choose a provider in Settings.",
+                "La transcripción no está configurada. Elige un proveedor en Ajustes.",
+            ),
+            (
+                "Anarlog transcription needs you to sign in. Sign in, or choose another provider in Settings.",
+                "La transcripción de Anarlog requiere que inicies sesión. Inicia sesión o elige otro proveedor en Ajustes.",
+            ),
+            (
+                "Anarlog transcription needs an active plan or trial. Choose on-device transcription or your own API key in Settings.",
+                "La transcripción de Anarlog requiere un plan activo o una prueba. Elige la transcripción en el dispositivo o tu propia clave de API en Ajustes.",
+            ),
+            (
+                "Your transcription provider needs an API key. Add it in Settings.",
+                "Tu proveedor de transcripción necesita una clave de API. Agrégala en Ajustes.",
+            ),
+            (
+                "Your on-device transcription model isn't downloaded yet. Download it in Settings.",
+                "Tu modelo de transcripción en el dispositivo aún no se ha descargado. Descárgalo en Ajustes.",
+            ),
+            (
+                "Recording without a transcript",
+                "Grabación sin transcripción",
+            ),
+            (
+                "Recording saved without a transcript",
+                "Grabación guardada sin transcripción",
+            ),
+            ("Transcribe now", "Transcribir ahora"),
+            (
+                "Transcribe this audio, or upload a transcript file.",
+                "Transcribe este audio o sube un archivo de transcripción.",
+            ),
+            (
+                "{0} The audio is saved, so you can transcribe it after the meeting.",
+                "{0} El audio se guarda, así que puedes transcribirlo después de la reunión.",
+            ),
             ("About Anarlog", "Acerca de Anarlog"),
             ("Check for Updates", "Buscar actualizaciones"),
             ("Downloading...", "Descargando..."),
@@ -316,10 +413,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Quitar adjunto de la copia de seguridad en la nube",
             ),
             (
-                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
-                "Incluye eventos de uso e informes de errores sin datos sensibles. Puedes cambiarlo más tarde en Ajustes → Privacidad.",
-            ),
-            (
                 "Where should your meetings be processed?",
                 "¿Dónde quieres procesar tus reuniones?",
             ),
@@ -359,6 +452,43 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "fr",
         &[
+            (
+                "Transcription isn't set up. Choose a provider in Settings.",
+                "La transcription n'est pas configurée. Choisissez un fournisseur dans les Réglages.",
+            ),
+            (
+                "Anarlog transcription needs you to sign in. Sign in, or choose another provider in Settings.",
+                "La transcription Anarlog nécessite que vous vous connectiez. Connectez-vous ou choisissez un autre fournisseur dans les Réglages.",
+            ),
+            (
+                "Anarlog transcription needs an active plan or trial. Choose on-device transcription or your own API key in Settings.",
+                "La transcription Anarlog nécessite un forfait actif ou un essai. Choisissez la transcription sur l'appareil ou votre propre clé API dans les Réglages.",
+            ),
+            (
+                "Your transcription provider needs an API key. Add it in Settings.",
+                "Votre fournisseur de transcription a besoin d'une clé API. Ajoutez-la dans les Réglages.",
+            ),
+            (
+                "Your on-device transcription model isn't downloaded yet. Download it in Settings.",
+                "Votre modèle de transcription sur l'appareil n'est pas encore téléchargé. Téléchargez-le dans les Réglages.",
+            ),
+            (
+                "Recording without a transcript",
+                "Enregistrement sans transcription",
+            ),
+            (
+                "Recording saved without a transcript",
+                "Enregistrement sauvegardé sans transcription",
+            ),
+            ("Transcribe now", "Transcrire maintenant"),
+            (
+                "Transcribe this audio, or upload a transcript file.",
+                "Transcrivez cet audio ou importez un fichier de transcription.",
+            ),
+            (
+                "{0} The audio is saved, so you can transcribe it after the meeting.",
+                "{0} L'audio est enregistré, vous pourrez donc le transcrire après la réunion.",
+            ),
             ("About Anarlog", "À propos d'Anarlog"),
             ("Check for Updates", "Rechercher des mises à jour"),
             ("Downloading...", "Téléchargement..."),
@@ -438,10 +568,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Retirer la pièce jointe de la sauvegarde cloud",
             ),
             (
-                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
-                "Comprend les événements d'utilisation et les rapports d'erreur expurgés. Vous pourrez modifier ce choix plus tard dans Réglages → Confidentialité.",
-            ),
-            (
                 "Where should your meetings be processed?",
                 "Où vos réunions doivent-elles être traitées ?",
             ),
@@ -481,6 +607,40 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "de",
         &[
+            (
+                "Transcription isn't set up. Choose a provider in Settings.",
+                "Die Transkription ist nicht eingerichtet. Wählen Sie in den Einstellungen einen Anbieter aus.",
+            ),
+            (
+                "Anarlog transcription needs you to sign in. Sign in, or choose another provider in Settings.",
+                "Für die Anarlog-Transkription müssen Sie sich anmelden. Melden Sie sich an oder wählen Sie in den Einstellungen einen anderen Anbieter aus.",
+            ),
+            (
+                "Anarlog transcription needs an active plan or trial. Choose on-device transcription or your own API key in Settings.",
+                "Die Anarlog-Transkription erfordert einen aktiven Tarif oder eine Testversion. Wählen Sie in den Einstellungen die Transkription auf dem Gerät oder Ihren eigenen API-Schlüssel aus.",
+            ),
+            (
+                "Your transcription provider needs an API key. Add it in Settings.",
+                "Ihr Transkriptionsanbieter benötigt einen API-Schlüssel. Fügen Sie ihn in den Einstellungen hinzu.",
+            ),
+            (
+                "Your on-device transcription model isn't downloaded yet. Download it in Settings.",
+                "Ihr Transkriptionsmodell auf dem Gerät ist noch nicht heruntergeladen. Laden Sie es in den Einstellungen herunter.",
+            ),
+            ("Recording without a transcript", "Aufnahme ohne Transkript"),
+            (
+                "Recording saved without a transcript",
+                "Aufnahme ohne Transkript gespeichert",
+            ),
+            ("Transcribe now", "Jetzt transkribieren"),
+            (
+                "Transcribe this audio, or upload a transcript file.",
+                "Transkribieren Sie dieses Audio oder laden Sie eine Transkriptdatei hoch.",
+            ),
+            (
+                "{0} The audio is saved, so you can transcribe it after the meeting.",
+                "{0} Das Audio wird gespeichert, sodass Sie es nach dem Meeting transkribieren können.",
+            ),
             ("About Anarlog", "Über Anarlog"),
             ("Check for Updates", "Nach Updates suchen"),
             ("Downloading...", "Wird heruntergeladen..."),
@@ -557,10 +717,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Anhang aus Cloud-Backup entfernen",
             ),
             (
-                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
-                "Umfasst Nutzungsereignisse und bereinigte Fehlerberichte. Sie können dies später unter Einstellungen → Datenschutz ändern.",
-            ),
-            (
                 "Where should your meetings be processed?",
                 "Wo sollen Ihre Meetings verarbeitet werden?",
             ),
@@ -600,6 +756,40 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "zh",
         &[
+            (
+                "Transcription isn't set up. Choose a provider in Settings.",
+                "尚未设置转录。请在设置中选择提供商。",
+            ),
+            (
+                "Anarlog transcription needs you to sign in. Sign in, or choose another provider in Settings.",
+                "使用 Anarlog 转录需要登录。请登录，或在设置中选择其他提供商。",
+            ),
+            (
+                "Anarlog transcription needs an active plan or trial. Choose on-device transcription or your own API key in Settings.",
+                "使用 Anarlog 转录需要有效的套餐或试用。请在设置中选择设备端转录或你自己的 API 密钥。",
+            ),
+            (
+                "Your transcription provider needs an API key. Add it in Settings.",
+                "你的转录提供商需要 API 密钥。请在设置中添加。",
+            ),
+            (
+                "Your on-device transcription model isn't downloaded yet. Download it in Settings.",
+                "你的设备端转录模型尚未下载。请在设置中下载。",
+            ),
+            ("Recording without a transcript", "无转录的录音"),
+            (
+                "Recording saved without a transcript",
+                "录音已保存，但没有转录",
+            ),
+            ("Transcribe now", "立即转录"),
+            (
+                "Transcribe this audio, or upload a transcript file.",
+                "转录此音频，或上传转录文件。",
+            ),
+            (
+                "{0} The audio is saved, so you can transcribe it after the meeting.",
+                "{0} 音频已保存，你可以在会议结束后进行转录。",
+            ),
             ("About Anarlog", "关于 Anarlog"),
             ("Check for Updates", "检查更新"),
             ("Downloading...", "正在下载..."),
@@ -667,10 +857,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "从云端备份中移除附件",
             ),
             (
-                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
-                "包括使用事件和已去除敏感信息的错误报告。您可以稍后在“设置”→“隐私”中更改。",
-            ),
-            (
                 "Where should your meetings be processed?",
                 "您希望在哪里处理会议？",
             ),
@@ -710,6 +896,40 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "pt",
         &[
+            (
+                "Transcription isn't set up. Choose a provider in Settings.",
+                "A transcrição não está configurada. Escolha um provedor em Configurações.",
+            ),
+            (
+                "Anarlog transcription needs you to sign in. Sign in, or choose another provider in Settings.",
+                "A transcrição do Anarlog exige que você entre na sua conta. Entre ou escolha outro provedor em Configurações.",
+            ),
+            (
+                "Anarlog transcription needs an active plan or trial. Choose on-device transcription or your own API key in Settings.",
+                "A transcrição do Anarlog exige um plano ativo ou um período de teste. Escolha a transcrição no dispositivo ou sua própria chave de API em Configurações.",
+            ),
+            (
+                "Your transcription provider needs an API key. Add it in Settings.",
+                "Seu provedor de transcrição precisa de uma chave de API. Adicione-a em Configurações.",
+            ),
+            (
+                "Your on-device transcription model isn't downloaded yet. Download it in Settings.",
+                "Seu modelo de transcrição no dispositivo ainda não foi baixado. Baixe-o em Configurações.",
+            ),
+            ("Recording without a transcript", "Gravação sem transcrição"),
+            (
+                "Recording saved without a transcript",
+                "Gravação salva sem transcrição",
+            ),
+            ("Transcribe now", "Transcrever agora"),
+            (
+                "Transcribe this audio, or upload a transcript file.",
+                "Transcreva este áudio ou envie um arquivo de transcrição.",
+            ),
+            (
+                "{0} The audio is saved, so you can transcribe it after the meeting.",
+                "{0} O áudio fica salvo, então você pode transcrevê-lo depois da reunião.",
+            ),
             ("About Anarlog", "Sobre o Anarlog"),
             ("Check for Updates", "Verificar atualizações"),
             ("Downloading...", "Baixando..."),
@@ -789,10 +1009,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Remover anexo do backup na nuvem",
             ),
             (
-                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
-                "Inclui eventos de uso e relatórios de erros sem dados sensíveis. Você pode alterar isso depois em Configurações → Privacidade.",
-            ),
-            (
                 "Where should your meetings be processed?",
                 "Onde suas reuniões devem ser processadas?",
             ),
@@ -832,6 +1048,43 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "it",
         &[
+            (
+                "Transcription isn't set up. Choose a provider in Settings.",
+                "La trascrizione non è configurata. Scegli un provider nelle Impostazioni.",
+            ),
+            (
+                "Anarlog transcription needs you to sign in. Sign in, or choose another provider in Settings.",
+                "La trascrizione di Anarlog richiede l'accesso. Accedi o scegli un altro provider nelle Impostazioni.",
+            ),
+            (
+                "Anarlog transcription needs an active plan or trial. Choose on-device transcription or your own API key in Settings.",
+                "La trascrizione di Anarlog richiede un piano attivo o una prova. Scegli la trascrizione sul dispositivo o la tua chiave API nelle Impostazioni.",
+            ),
+            (
+                "Your transcription provider needs an API key. Add it in Settings.",
+                "Il tuo provider di trascrizione richiede una chiave API. Aggiungila nelle Impostazioni.",
+            ),
+            (
+                "Your on-device transcription model isn't downloaded yet. Download it in Settings.",
+                "Il modello di trascrizione sul dispositivo non è ancora stato scaricato. Scaricalo nelle Impostazioni.",
+            ),
+            (
+                "Recording without a transcript",
+                "Registrazione senza trascrizione",
+            ),
+            (
+                "Recording saved without a transcript",
+                "Registrazione salvata senza trascrizione",
+            ),
+            ("Transcribe now", "Trascrivi ora"),
+            (
+                "Transcribe this audio, or upload a transcript file.",
+                "Trascrivi questo audio o carica un file di trascrizione.",
+            ),
+            (
+                "{0} The audio is saved, so you can transcribe it after the meeting.",
+                "{0} L'audio viene salvato, così puoi trascriverlo dopo la riunione.",
+            ),
             ("About Anarlog", "Informazioni su Anarlog"),
             ("Check for Updates", "Verifica aggiornamenti"),
             ("Downloading...", "Download in corso..."),
@@ -911,10 +1164,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Rimuovi allegato dal backup cloud",
             ),
             (
-                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
-                "Include eventi di utilizzo e segnalazioni di errore prive di dati sensibili. Puoi modificarlo in seguito in Impostazioni → Privacy.",
-            ),
-            (
                 "Where should your meetings be processed?",
                 "Dove vuoi elaborare le tue riunioni?",
             ),
@@ -954,6 +1203,40 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "ru",
         &[
+            (
+                "Transcription isn't set up. Choose a provider in Settings.",
+                "Расшифровка не настроена. Выберите провайдера в настройках.",
+            ),
+            (
+                "Anarlog transcription needs you to sign in. Sign in, or choose another provider in Settings.",
+                "Для расшифровки Anarlog нужно войти в аккаунт. Войдите или выберите другого провайдера в настройках.",
+            ),
+            (
+                "Anarlog transcription needs an active plan or trial. Choose on-device transcription or your own API key in Settings.",
+                "Для расшифровки Anarlog нужен активный тариф или пробный период. Выберите расшифровку на устройстве или собственный API-ключ в настройках.",
+            ),
+            (
+                "Your transcription provider needs an API key. Add it in Settings.",
+                "Вашему провайдеру расшифровки нужен API-ключ. Добавьте его в настройках.",
+            ),
+            (
+                "Your on-device transcription model isn't downloaded yet. Download it in Settings.",
+                "Модель расшифровки на устройстве ещё не загружена. Загрузите её в настройках.",
+            ),
+            ("Recording without a transcript", "Запись без расшифровки"),
+            (
+                "Recording saved without a transcript",
+                "Запись сохранена без расшифровки",
+            ),
+            ("Transcribe now", "Расшифровать сейчас"),
+            (
+                "Transcribe this audio, or upload a transcript file.",
+                "Расшифруйте это аудио или загрузите файл расшифровки.",
+            ),
+            (
+                "{0} The audio is saved, so you can transcribe it after the meeting.",
+                "{0} Аудио сохраняется, поэтому его можно расшифровать после встречи.",
+            ),
             ("About Anarlog", "О программе Anarlog"),
             ("Check for Updates", "Проверить обновления"),
             ("Downloading...", "Загрузка..."),
@@ -1027,10 +1310,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Удалить вложение из облачной копии",
             ),
             (
-                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
-                "Включает события использования и очищенные от личных данных отчёты об ошибках. Это можно изменить позже в разделе Настройки → Конфиденциальность.",
-            ),
-            (
                 "Where should your meetings be processed?",
                 "Где обрабатывать ваши встречи?",
             ),
@@ -1073,6 +1352,40 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "ar",
         &[
+            (
+                "Transcription isn't set up. Choose a provider in Settings.",
+                "لم يتم إعداد النسخ النصي. اختر مزوّدًا من الإعدادات.",
+            ),
+            (
+                "Anarlog transcription needs you to sign in. Sign in, or choose another provider in Settings.",
+                "يتطلب النسخ النصي من Anarlog تسجيل الدخول. سجّل الدخول، أو اختر مزوّدًا آخر من الإعدادات.",
+            ),
+            (
+                "Anarlog transcription needs an active plan or trial. Choose on-device transcription or your own API key in Settings.",
+                "يتطلب النسخ النصي من Anarlog خطة نشطة أو فترة تجريبية. اختر النسخ النصي على الجهاز أو مفتاح API الخاص بك من الإعدادات.",
+            ),
+            (
+                "Your transcription provider needs an API key. Add it in Settings.",
+                "يحتاج مزوّد النسخ النصي إلى مفتاح API. أضفه من الإعدادات.",
+            ),
+            (
+                "Your on-device transcription model isn't downloaded yet. Download it in Settings.",
+                "لم يتم تنزيل نموذج النسخ النصي على الجهاز بعد. نزّله من الإعدادات.",
+            ),
+            ("Recording without a transcript", "تسجيل بدون نص منسوخ"),
+            (
+                "Recording saved without a transcript",
+                "حُفظ التسجيل بدون نص منسوخ",
+            ),
+            ("Transcribe now", "حوّل إلى نص الآن"),
+            (
+                "Transcribe this audio, or upload a transcript file.",
+                "حوّل هذا الصوت إلى نص، أو ارفع ملف نص منسوخ.",
+            ),
+            (
+                "{0} The audio is saved, so you can transcribe it after the meeting.",
+                "{0} الصوت محفوظ، لذا يمكنك تحويله إلى نص بعد الاجتماع.",
+            ),
             ("About Anarlog", "حول Anarlog"),
             ("Check for Updates", "التحقق من التحديثات"),
             ("Downloading...", "جارٍ التنزيل..."),
@@ -1143,10 +1456,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "إزالة المرفق من النسخ الاحتياطي السحابي",
             ),
             (
-                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
-                "يشمل أحداث الاستخدام وتقارير الأخطاء بعد إزالة البيانات الحساسة. يمكنك تغيير ذلك لاحقًا من الإعدادات ← الخصوصية.",
-            ),
-            (
                 "Where should your meetings be processed?",
                 "أين تريد معالجة اجتماعاتك؟",
             ),
@@ -1186,6 +1495,40 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "nl",
         &[
+            (
+                "Transcription isn't set up. Choose a provider in Settings.",
+                "Transcriptie is niet ingesteld. Kies een provider in Instellingen.",
+            ),
+            (
+                "Anarlog transcription needs you to sign in. Sign in, or choose another provider in Settings.",
+                "Voor Anarlog-transcriptie moet je inloggen. Log in of kies een andere provider in Instellingen.",
+            ),
+            (
+                "Anarlog transcription needs an active plan or trial. Choose on-device transcription or your own API key in Settings.",
+                "Voor Anarlog-transcriptie is een actief abonnement of proefperiode nodig. Kies transcriptie op het apparaat of je eigen API-sleutel in Instellingen.",
+            ),
+            (
+                "Your transcription provider needs an API key. Add it in Settings.",
+                "Je transcriptieprovider heeft een API-sleutel nodig. Voeg die toe in Instellingen.",
+            ),
+            (
+                "Your on-device transcription model isn't downloaded yet. Download it in Settings.",
+                "Je transcriptiemodel op het apparaat is nog niet gedownload. Download het in Instellingen.",
+            ),
+            ("Recording without a transcript", "Opname zonder transcript"),
+            (
+                "Recording saved without a transcript",
+                "Opname opgeslagen zonder transcript",
+            ),
+            ("Transcribe now", "Nu transcriberen"),
+            (
+                "Transcribe this audio, or upload a transcript file.",
+                "Transcribeer deze audio of upload een transcriptbestand.",
+            ),
+            (
+                "{0} The audio is saved, so you can transcribe it after the meeting.",
+                "{0} De audio wordt bewaard, zodat je deze na de vergadering kunt transcriberen.",
+            ),
             ("About Anarlog", "Over Anarlog"),
             ("Check for Updates", "Zoek naar updates"),
             ("Downloading...", "Downloaden..."),
@@ -1262,10 +1605,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Verwijder bijlage uit cloudback-up",
             ),
             (
-                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
-                "Omvat gebruiksgebeurtenissen en opgeschoonde foutrapporten. Je kunt dit later wijzigen in Instellingen → Privacy.",
-            ),
-            (
                 "Where should your meetings be processed?",
                 "Waar moeten je vergaderingen worden verwerkt?",
             ),
@@ -1305,6 +1644,43 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "pl",
         &[
+            (
+                "Transcription isn't set up. Choose a provider in Settings.",
+                "Transkrypcja nie jest skonfigurowana. Wybierz dostawcę w Ustawieniach.",
+            ),
+            (
+                "Anarlog transcription needs you to sign in. Sign in, or choose another provider in Settings.",
+                "Transkrypcja Anarlog wymaga zalogowania. Zaloguj się lub wybierz innego dostawcę w Ustawieniach.",
+            ),
+            (
+                "Anarlog transcription needs an active plan or trial. Choose on-device transcription or your own API key in Settings.",
+                "Transkrypcja Anarlog wymaga aktywnego planu lub okresu próbnego. Wybierz transkrypcję na urządzeniu lub własny klucz API w Ustawieniach.",
+            ),
+            (
+                "Your transcription provider needs an API key. Add it in Settings.",
+                "Twój dostawca transkrypcji wymaga klucza API. Dodaj go w Ustawieniach.",
+            ),
+            (
+                "Your on-device transcription model isn't downloaded yet. Download it in Settings.",
+                "Model transkrypcji na urządzeniu nie został jeszcze pobrany. Pobierz go w Ustawieniach.",
+            ),
+            (
+                "Recording without a transcript",
+                "Nagranie bez transkrypcji",
+            ),
+            (
+                "Recording saved without a transcript",
+                "Nagranie zapisane bez transkrypcji",
+            ),
+            ("Transcribe now", "Transkrybuj teraz"),
+            (
+                "Transcribe this audio, or upload a transcript file.",
+                "Transkrybuj to nagranie lub prześlij plik transkrypcji.",
+            ),
+            (
+                "{0} The audio is saved, so you can transcribe it after the meeting.",
+                "{0} Dźwięk jest zapisywany, więc możesz go transkrybować po spotkaniu.",
+            ),
             ("About Anarlog", "O Anarlog"),
             ("Check for Updates", "Sprawdź aktualizacje"),
             ("Downloading...", "Pobieranie..."),
@@ -1381,10 +1757,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Usuń załącznik z kopii w chmurze",
             ),
             (
-                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
-                "Obejmuje zdarzenia użytkowania i raporty o błędach pozbawione danych wrażliwych. Można to później zmienić w Ustawienia → Prywatność.",
-            ),
-            (
                 "Where should your meetings be processed?",
                 "Gdzie mają być przetwarzane Twoje spotkania?",
             ),
@@ -1424,6 +1796,43 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "tr",
         &[
+            (
+                "Transcription isn't set up. Choose a provider in Settings.",
+                "Yazıya dökme ayarlanmadı. Ayarlar'dan bir sağlayıcı seçin.",
+            ),
+            (
+                "Anarlog transcription needs you to sign in. Sign in, or choose another provider in Settings.",
+                "Anarlog ile yazıya dökme için oturum açmanız gerekir. Oturum açın veya Ayarlar'dan başka bir sağlayıcı seçin.",
+            ),
+            (
+                "Anarlog transcription needs an active plan or trial. Choose on-device transcription or your own API key in Settings.",
+                "Anarlog ile yazıya dökme için etkin bir plan veya deneme sürümü gerekir. Ayarlar'dan cihaz üzerinde yazıya dökmeyi veya kendi API anahtarınızı seçin.",
+            ),
+            (
+                "Your transcription provider needs an API key. Add it in Settings.",
+                "Yazıya dökme sağlayıcınız bir API anahtarı gerektiriyor. Ayarlar'dan ekleyin.",
+            ),
+            (
+                "Your on-device transcription model isn't downloaded yet. Download it in Settings.",
+                "Cihaz üzerindeki yazıya dökme modeliniz henüz indirilmedi. Ayarlar'dan indirin.",
+            ),
+            (
+                "Recording without a transcript",
+                "Transkripti olmayan kayıt",
+            ),
+            (
+                "Recording saved without a transcript",
+                "Kayıt transkript olmadan kaydedildi",
+            ),
+            ("Transcribe now", "Şimdi yazıya dök"),
+            (
+                "Transcribe this audio, or upload a transcript file.",
+                "Bu sesi yazıya dökün veya bir transkript dosyası yükleyin.",
+            ),
+            (
+                "{0} The audio is saved, so you can transcribe it after the meeting.",
+                "{0} Ses kaydedilir, böylece toplantıdan sonra yazıya dökebilirsiniz.",
+            ),
             ("About Anarlog", "Anarlog Hakkında"),
             ("Check for Updates", "Güncellemeleri Denetle"),
             ("Downloading...", "İndiriliyor..."),
@@ -1500,10 +1909,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Eki bulut yedeklemesinden kaldır",
             ),
             (
-                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
-                "Kullanım olaylarını ve hassas verilerden arındırılmış hata raporlarını kapsar. Bunu daha sonra Ayarlar → Gizlilik bölümünden değiştirebilirsiniz.",
-            ),
-            (
                 "Where should your meetings be processed?",
                 "Toplantılarınız nerede işlensin?",
             ),
@@ -1543,6 +1948,43 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "vi",
         &[
+            (
+                "Transcription isn't set up. Choose a provider in Settings.",
+                "Chưa thiết lập chép lời. Hãy chọn nhà cung cấp trong Cài đặt.",
+            ),
+            (
+                "Anarlog transcription needs you to sign in. Sign in, or choose another provider in Settings.",
+                "Chép lời của Anarlog yêu cầu bạn đăng nhập. Hãy đăng nhập hoặc chọn nhà cung cấp khác trong Cài đặt.",
+            ),
+            (
+                "Anarlog transcription needs an active plan or trial. Choose on-device transcription or your own API key in Settings.",
+                "Chép lời của Anarlog cần gói đang hoạt động hoặc bản dùng thử. Hãy chọn chép lời trên thiết bị hoặc khóa API của riêng bạn trong Cài đặt.",
+            ),
+            (
+                "Your transcription provider needs an API key. Add it in Settings.",
+                "Nhà cung cấp chép lời của bạn cần khóa API. Hãy thêm khóa trong Cài đặt.",
+            ),
+            (
+                "Your on-device transcription model isn't downloaded yet. Download it in Settings.",
+                "Mô hình chép lời trên thiết bị chưa được tải xuống. Hãy tải xuống trong Cài đặt.",
+            ),
+            (
+                "Recording without a transcript",
+                "Bản ghi âm chưa có bản chép lời",
+            ),
+            (
+                "Recording saved without a transcript",
+                "Đã lưu bản ghi âm chưa có bản chép lời",
+            ),
+            ("Transcribe now", "Chép lời ngay"),
+            (
+                "Transcribe this audio, or upload a transcript file.",
+                "Chép lời âm thanh này hoặc tải lên tệp bản chép lời.",
+            ),
+            (
+                "{0} The audio is saved, so you can transcribe it after the meeting.",
+                "{0} Âm thanh đã được lưu, nên bạn có thể chép lời sau cuộc họp.",
+            ),
             ("About Anarlog", "Giới thiệu về Anarlog"),
             ("Check for Updates", "Kiểm tra cập nhật"),
             ("Downloading...", "Đang tải xuống..."),
@@ -1622,10 +2064,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Xóa tệp đính kèm khỏi bản sao lưu đám mây",
             ),
             (
-                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
-                "Bao gồm sự kiện sử dụng và báo cáo lỗi đã loại bỏ dữ liệu nhạy cảm. Bạn có thể thay đổi sau trong Cài đặt → Quyền riêng tư.",
-            ),
-            (
                 "Where should your meetings be processed?",
                 "Bạn muốn xử lý các cuộc họp ở đâu?",
             ),
@@ -1665,6 +2103,43 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "sv",
         &[
+            (
+                "Transcription isn't set up. Choose a provider in Settings.",
+                "Transkription är inte konfigurerad. Välj en leverantör i Inställningar.",
+            ),
+            (
+                "Anarlog transcription needs you to sign in. Sign in, or choose another provider in Settings.",
+                "Anarlogs transkription kräver att du loggar in. Logga in eller välj en annan leverantör i Inställningar.",
+            ),
+            (
+                "Anarlog transcription needs an active plan or trial. Choose on-device transcription or your own API key in Settings.",
+                "Anarlogs transkription kräver en aktiv plan eller provperiod. Välj transkription på enheten eller din egen API-nyckel i Inställningar.",
+            ),
+            (
+                "Your transcription provider needs an API key. Add it in Settings.",
+                "Din transkriptionsleverantör behöver en API-nyckel. Lägg till den i Inställningar.",
+            ),
+            (
+                "Your on-device transcription model isn't downloaded yet. Download it in Settings.",
+                "Din transkriptionsmodell på enheten har inte laddats ned än. Ladda ned den i Inställningar.",
+            ),
+            (
+                "Recording without a transcript",
+                "Inspelning utan transkription",
+            ),
+            (
+                "Recording saved without a transcript",
+                "Inspelningen sparades utan transkription",
+            ),
+            ("Transcribe now", "Transkribera nu"),
+            (
+                "Transcribe this audio, or upload a transcript file.",
+                "Transkribera det här ljudet eller ladda upp en transkriptionsfil.",
+            ),
+            (
+                "{0} The audio is saved, so you can transcribe it after the meeting.",
+                "{0} Ljudet sparas, så du kan transkribera det efter mötet.",
+            ),
             ("About Anarlog", "Om Anarlog"),
             ("Check for Updates", "Sök efter uppdateringar"),
             ("Downloading...", "Hämtar..."),
@@ -1741,10 +2216,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Ta bort bilaga från molnsäkerhetskopia",
             ),
             (
-                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
-                "Omfattar användningshändelser och rensade felrapporter. Du kan ändra detta senare under Inställningar → Integritet.",
-            ),
-            (
                 "Where should your meetings be processed?",
                 "Var ska dina möten bearbetas?",
             ),
@@ -1784,6 +2255,40 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "uk",
         &[
+            (
+                "Transcription isn't set up. Choose a provider in Settings.",
+                "Розшифровку не налаштовано. Виберіть постачальника в налаштуваннях.",
+            ),
+            (
+                "Anarlog transcription needs you to sign in. Sign in, or choose another provider in Settings.",
+                "Для розшифровки Anarlog потрібно увійти. Увійдіть або виберіть іншого постачальника в налаштуваннях.",
+            ),
+            (
+                "Anarlog transcription needs an active plan or trial. Choose on-device transcription or your own API key in Settings.",
+                "Для розшифровки Anarlog потрібен активний план або пробний період. Виберіть розшифровку на пристрої або власний ключ API в налаштуваннях.",
+            ),
+            (
+                "Your transcription provider needs an API key. Add it in Settings.",
+                "Вашому постачальнику розшифровки потрібен ключ API. Додайте його в налаштуваннях.",
+            ),
+            (
+                "Your on-device transcription model isn't downloaded yet. Download it in Settings.",
+                "Модель розшифровки на пристрої ще не завантажено. Завантажте її в налаштуваннях.",
+            ),
+            ("Recording without a transcript", "Запис без розшифровки"),
+            (
+                "Recording saved without a transcript",
+                "Запис збережено без розшифровки",
+            ),
+            ("Transcribe now", "Розшифрувати зараз"),
+            (
+                "Transcribe this audio, or upload a transcript file.",
+                "Розшифруйте це аудіо або завантажте файл розшифровки.",
+            ),
+            (
+                "{0} The audio is saved, so you can transcribe it after the meeting.",
+                "{0} Аудіо зберігається, тож його можна розшифрувати після зустрічі.",
+            ),
             ("About Anarlog", "Про Anarlog"),
             ("Check for Updates", "Перевірити оновлення"),
             ("Downloading...", "Завантаження..."),
@@ -1854,10 +2359,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Видалити вкладення з хмарної копії",
             ),
             (
-                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
-                "Охоплює події використання та звіти про помилки без чутливих даних. Це можна змінити пізніше в розділі Налаштування → Конфіденційність.",
-            ),
-            (
                 "Where should your meetings be processed?",
                 "Де обробляти ваші зустрічі?",
             ),
@@ -1897,6 +2398,40 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "id",
         &[
+            (
+                "Transcription isn't set up. Choose a provider in Settings.",
+                "Transkripsi belum disiapkan. Pilih penyedia di Pengaturan.",
+            ),
+            (
+                "Anarlog transcription needs you to sign in. Sign in, or choose another provider in Settings.",
+                "Transkripsi Anarlog mengharuskan Anda masuk. Masuk, atau pilih penyedia lain di Pengaturan.",
+            ),
+            (
+                "Anarlog transcription needs an active plan or trial. Choose on-device transcription or your own API key in Settings.",
+                "Transkripsi Anarlog memerlukan paket aktif atau uji coba. Pilih transkripsi di perangkat atau kunci API Anda sendiri di Pengaturan.",
+            ),
+            (
+                "Your transcription provider needs an API key. Add it in Settings.",
+                "Penyedia transkripsi Anda memerlukan kunci API. Tambahkan di Pengaturan.",
+            ),
+            (
+                "Your on-device transcription model isn't downloaded yet. Download it in Settings.",
+                "Model transkripsi di perangkat Anda belum diunduh. Unduh di Pengaturan.",
+            ),
+            ("Recording without a transcript", "Rekaman tanpa transkrip"),
+            (
+                "Recording saved without a transcript",
+                "Rekaman disimpan tanpa transkrip",
+            ),
+            ("Transcribe now", "Transkripsikan sekarang"),
+            (
+                "Transcribe this audio, or upload a transcript file.",
+                "Transkripsikan audio ini, atau unggah file transkrip.",
+            ),
+            (
+                "{0} The audio is saved, so you can transcribe it after the meeting.",
+                "{0} Audio disimpan, jadi Anda bisa mentranskripsikannya setelah rapat.",
+            ),
             ("About Anarlog", "Tentang Anarlog"),
             ("Check for Updates", "Periksa Pembaruan"),
             ("Downloading...", "Mengunduh..."),
@@ -1970,10 +2505,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Hapus lampiran dari cadangan cloud",
             ),
             (
-                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
-                "Mencakup peristiwa penggunaan dan laporan kesalahan yang sudah dibersihkan dari data sensitif. Anda dapat mengubahnya nanti di Pengaturan → Privasi.",
-            ),
-            (
                 "Where should your meetings be processed?",
                 "Di mana rapat Anda akan diproses?",
             ),
@@ -2013,6 +2544,43 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "th",
         &[
+            (
+                "Transcription isn't set up. Choose a provider in Settings.",
+                "ยังไม่ได้ตั้งค่าการถอดเสียง เลือกผู้ให้บริการในการตั้งค่า",
+            ),
+            (
+                "Anarlog transcription needs you to sign in. Sign in, or choose another provider in Settings.",
+                "การถอดเสียงของ Anarlog ต้องให้คุณลงชื่อเข้าใช้ ลงชื่อเข้าใช้ หรือเลือกผู้ให้บริการอื่นในการตั้งค่า",
+            ),
+            (
+                "Anarlog transcription needs an active plan or trial. Choose on-device transcription or your own API key in Settings.",
+                "การถอดเสียงของ Anarlog ต้องมีแพ็กเกจที่ใช้งานอยู่หรือช่วงทดลองใช้ เลือกการถอดเสียงบนอุปกรณ์หรือคีย์ API ของคุณเองในการตั้งค่า",
+            ),
+            (
+                "Your transcription provider needs an API key. Add it in Settings.",
+                "ผู้ให้บริการถอดเสียงของคุณต้องใช้คีย์ API เพิ่มคีย์ในการตั้งค่า",
+            ),
+            (
+                "Your on-device transcription model isn't downloaded yet. Download it in Settings.",
+                "ยังไม่ได้ดาวน์โหลดโมเดลถอดเสียงบนอุปกรณ์ ดาวน์โหลดได้ในการตั้งค่า",
+            ),
+            (
+                "Recording without a transcript",
+                "การบันทึกเสียงที่ไม่มีข้อความถอดเสียง",
+            ),
+            (
+                "Recording saved without a transcript",
+                "บันทึกเสียงไว้แล้วโดยไม่มีข้อความถอดเสียง",
+            ),
+            ("Transcribe now", "ถอดเสียงตอนนี้"),
+            (
+                "Transcribe this audio, or upload a transcript file.",
+                "ถอดเสียงไฟล์เสียงนี้ หรืออัปโหลดไฟล์ข้อความถอดเสียง",
+            ),
+            (
+                "{0} The audio is saved, so you can transcribe it after the meeting.",
+                "{0} ระบบบันทึกเสียงไว้แล้ว คุณจึงถอดเสียงได้หลังการประชุม",
+            ),
             ("About Anarlog", "เกี่ยวกับ Anarlog"),
             ("Check for Updates", "ตรวจสอบการอัปเดต"),
             ("Downloading...", "กำลังดาวน์โหลด..."),
@@ -2083,10 +2651,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "ลบไฟล์แนบออกจากการสำรองบนคลาวด์",
             ),
             (
-                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
-                "รวมเหตุการณ์การใช้งานและรายงานข้อผิดพลาดที่ลบข้อมูลอ่อนไหวแล้ว คุณเปลี่ยนได้ภายหลังที่ การตั้งค่า → ความเป็นส่วนตัว",
-            ),
-            (
                 "Where should your meetings be processed?",
                 "ต้องการให้ประมวลผลการประชุมของคุณที่ไหน",
             ),
@@ -2126,6 +2690,43 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "hi",
         &[
+            (
+                "Transcription isn't set up. Choose a provider in Settings.",
+                "ट्रांसक्रिप्शन सेट अप नहीं है। सेटिंग्स में कोई प्रदाता चुनें।",
+            ),
+            (
+                "Anarlog transcription needs you to sign in. Sign in, or choose another provider in Settings.",
+                "Anarlog ट्रांसक्रिप्शन के लिए आपको साइन इन करना होगा। साइन इन करें, या सेटिंग्स में कोई दूसरा प्रदाता चुनें।",
+            ),
+            (
+                "Anarlog transcription needs an active plan or trial. Choose on-device transcription or your own API key in Settings.",
+                "Anarlog ट्रांसक्रिप्शन के लिए सक्रिय प्लान या ट्रायल चाहिए। सेटिंग्स में डिवाइस पर ट्रांसक्रिप्शन या अपनी API कुंजी चुनें।",
+            ),
+            (
+                "Your transcription provider needs an API key. Add it in Settings.",
+                "आपके ट्रांसक्रिप्शन प्रदाता को API कुंजी चाहिए। इसे सेटिंग्स में जोड़ें।",
+            ),
+            (
+                "Your on-device transcription model isn't downloaded yet. Download it in Settings.",
+                "आपका डिवाइस पर चलने वाला ट्रांसक्रिप्शन मॉडल अभी डाउनलोड नहीं हुआ है। इसे सेटिंग्स में डाउनलोड करें।",
+            ),
+            (
+                "Recording without a transcript",
+                "ट्रांसक्रिप्ट के बिना रिकॉर्डिंग",
+            ),
+            (
+                "Recording saved without a transcript",
+                "रिकॉर्डिंग ट्रांसक्रिप्ट के बिना सेव हुई",
+            ),
+            ("Transcribe now", "अभी ट्रांसक्राइब करें"),
+            (
+                "Transcribe this audio, or upload a transcript file.",
+                "इस ऑडियो को ट्रांसक्राइब करें, या ट्रांसक्रिप्ट फ़ाइल अपलोड करें।",
+            ),
+            (
+                "{0} The audio is saved, so you can transcribe it after the meeting.",
+                "{0} ऑडियो सेव है, इसलिए आप मीटिंग के बाद इसे ट्रांसक्राइब कर सकते हैं।",
+            ),
             ("About Anarlog", "Anarlog के बारे में"),
             ("Check for Updates", "अपडेट की जाँच करें"),
             ("Downloading...", "डाउनलोड हो रहा है..."),
@@ -2191,10 +2792,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             (
                 "Remove attachment from cloud backup",
                 "क्लाउड बैकअप से अटैचमेंट हटाएँ",
-            ),
-            (
-                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
-                "इसमें उपयोग इवेंट और संवेदनशील जानकारी हटाई गई त्रुटि रिपोर्ट शामिल हैं। आप इसे बाद में सेटिंग्स → गोपनीयता में बदल सकते हैं।",
             ),
             (
                 "Where should your meetings be processed?",

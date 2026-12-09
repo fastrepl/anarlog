@@ -450,33 +450,11 @@ fn onboarding_steps_have_headings_and_named_actions() {
                 connection: "google-1".into(),
             }],
             google_connected: true,
-            ..granted.clone()
-        },
-    );
-    app.settle();
-    app.tree().find(Role::CheckBox, "Work");
-    // A managed lock shows as a disabled usage-data switch that still says what it covers.
-    preview(
-        Step::Login,
-        State {
-            usage_sharing_off: true,
-            usage_sharing_locked: true,
             ..granted
         },
     );
     app.settle();
-    let tree = app.tree();
-    let usage = tree.find(Role::Switch, "Share usage data");
-    assert!(usage.disabled(), "{}", tree.outline());
-    assert_eq!(usage.toggled(), Some(gpui::Toggled::False));
-    assert!(
-        tree.find(Role::Group, "Share usage data")
-            .raw()
-            .description()
-            .is_some_and(|description| description.contains("Settings → Privacy")),
-        "{}",
-        tree.outline()
-    );
+    app.tree().find(Role::CheckBox, "Work");
     // Where Apple Speech and Apple Intelligence run, the account step offers them instead of an
     // account, and once chosen the step says so rather than "Skipped".
     preview(
@@ -1477,4 +1455,21 @@ fn toast_localized_action_keeps_its_own_language_over_english_fallback_title() {
     let action = tree.find(Role::Button, "보기");
     assert_eq!(action.raw().language(), Some("ko"));
     assert_eq!(action.effective_language(), Some("ko"));
+}
+
+/// A library that failed to open read no notes, so the window says why instead of staying blank
+/// behind the lock gate while the lock setting is unknown.
+#[cfg(debug_assertions)]
+#[test]
+fn a_library_that_fails_to_open_says_why() {
+    let app = Harness::unopenable();
+    app.until("the library error", |tree| {
+        tree.all()
+            .into_iter()
+            .any(|node| {
+                node.label()
+                    .starts_with("Could not open the isolated library")
+            })
+            .then_some(())
+    });
 }

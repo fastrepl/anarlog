@@ -156,13 +156,17 @@ impl HttpProvider {
             _ => Protocol::OpenAi,
         };
         let timeout = request_timeout(&connection.provider, &connection.base_url);
+        let mut client = reqwest::Client::builder()
+            .user_agent(ANARLOG_USER_AGENT)
+            .connect_timeout(Duration::from_secs(15))
+            .redirect(reqwest::redirect::Policy::none());
+        if reqwest::Url::parse(connection.base_url.trim())
+            .is_ok_and(|url| url.host_str().is_some_and(anlg_http::is_loopback_host))
+        {
+            client = client.no_proxy();
+        }
         Ok(Self {
-            client: reqwest::Client::builder()
-                .user_agent(ANARLOG_USER_AGENT)
-                .connect_timeout(Duration::from_secs(15))
-                .redirect(reqwest::redirect::Policy::none())
-                .build()
-                .map_err(failure)?,
+            client: client.build().map_err(failure)?,
             connection,
             protocol,
             timeout,
@@ -349,10 +353,6 @@ impl ProviderAdapter for HttpProvider {
                     "enhance"
                 },
             );
-            if !self.connection.device_fingerprint.is_empty() {
-                builder =
-                    builder.header("x-device-fingerprint", &self.connection.device_fingerprint);
-            }
             if let Some((name, value)) = anlg_host::usage_data_header() {
                 builder = builder.header(name, value);
             }
@@ -1305,7 +1305,6 @@ mod tests {
             base_url: format!("{}/v1", server.uri()),
             api_key: "test-key".into(),
             self_human_id: None,
-            device_fingerprint: String::new(),
         })
         .unwrap();
 
@@ -1399,7 +1398,6 @@ mod tests {
                 base_url: format!("{}/v1", server.uri()),
                 api_key: "test-key".into(),
                 self_human_id: None,
-                device_fingerprint: String::new(),
             })
             .unwrap()
         };
@@ -1538,7 +1536,6 @@ mod tests {
             base_url: format!("{}/openai/v1///?api-version=2024-06-01", server.uri()),
             api_key: "   ".into(),
             self_human_id: None,
-            device_fingerprint: String::new(),
         })
         .unwrap();
 
@@ -1584,7 +1581,6 @@ mod tests {
                 base_url: base_url.into(),
                 api_key: String::new(),
                 self_human_id: None,
-                device_fingerprint: String::new(),
             })
             .unwrap()
             .timeout
@@ -1712,7 +1708,6 @@ mod tests {
             base_url: format!("http://{addr}/v1"),
             api_key: String::new(),
             self_human_id: None,
-            device_fingerprint: String::new(),
         })
         .unwrap();
         assert_eq!(provider.timeout, LOCAL_TIMEOUT);
@@ -1743,7 +1738,6 @@ mod tests {
             base_url: format!("http://{addr}/v1"),
             api_key: String::new(),
             self_human_id: None,
-            device_fingerprint: String::new(),
         })
         .unwrap()
         .with_timeout(Duration::from_millis(60))
