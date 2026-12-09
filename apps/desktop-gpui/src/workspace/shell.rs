@@ -164,7 +164,9 @@ async fn read_when_open(
     while matches!(*state.borrow_and_update(), RuntimeState::Starting) {
         state.changed().await.map_err(|_| ServiceError::Closed)?;
     }
-    if let Ok(reply) = settings::read(runtime)
+    // A cancelled list needs no settings, and its replacement reload shouldn't wait on them.
+    if !cancel.is_cancelled()
+        && let Ok(reply) = settings::read(runtime)
         && let Ok(rows) = reply.receive().await
         && let Ok(snapshot) = settings::decode(&rows)
     {
