@@ -17,7 +17,8 @@
 # pushing, and checks main CI only when the plan would release, so not while the rollout gate holds.
 # With `-f version=<version main prepares>` added, the release run skips the plan and goes
 # through every gate and desktop_publish.yaml's checks, then stops before the CrabNebula draft, the
-# tag, the GitHub Release, the notes deploy and APT/AUR.
+# tag, the GitHub Release, the notes deploy and APT/AUR. Only the plan starts a release run that
+# publishes; one a person dispatches must be a dry run.
 #
 # Cadence: the cron below. Hold: `gh workflow disable desktop_release_train.yaml`, and
 # `gh workflow enable` to lift it; a run that is already going checks the hold again before it
@@ -227,11 +228,17 @@ jobs:
       - id: check
         env:
           CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+          DRY_RUN: ${{ inputs.dry_run }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ inputs.version }}
         run: |
           if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
             echo "::error::Train releases run only from main, got $GITHUB_REF"
+            exit 1
+          fi
+          # Only the plan, past the rollout and main-CI gates, starts a release run that publishes.
+          if [[ "$DRY_RUN" != "true" && "$GITHUB_TRIGGERING_ACTOR" != "github-actions[bot]" ]]; then
+            echo "::error::Only the train's plan starts a release run; rehearse one with -f dry_run=true"
             exit 1
           fi
           if [[ ! "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then

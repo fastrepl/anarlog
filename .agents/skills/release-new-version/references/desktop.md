@@ -79,10 +79,11 @@ manual procedure below remains for hotfixes and for anything the train skips.
   without pushing. It checks main CI only when the plan would release, so not
   while the rollout gate holds. Adding `-f version=<version main prepares>`
   skips the plan and runs the release run through every gate and
-  `desktop_publish.yaml`'s
-  checks with `verify_only`, then stops before the CrabNebula draft, the tag, the
-  GitHub Release, the notes deploy and APT/AUR. Its stable build still records
-  the Sentry release and uploads debug symbols, as any stable dry run does.
+  `desktop_publish.yaml`'s checks with `verify_only`, then stops before the
+  CrabNebula draft, the tag, the GitHub Release, the notes deploy and APT/AUR.
+  Its stable build still records the Sentry release and uploads debug symbols,
+  as any stable dry run does. Only the plan starts a release run that publishes;
+  one a person dispatches must be a dry run.
 - Hold it with `gh workflow disable desktop_release_train.yaml` and lift the hold
   with `gh workflow enable desktop_release_train.yaml`. A running train checks
   the hold again before it pushes to main and before it publishes. Never rerun a

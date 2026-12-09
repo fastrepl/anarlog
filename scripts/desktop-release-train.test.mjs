@@ -306,3 +306,18 @@ test("a dry run publishes nothing, pushes nothing and leaves APT and AUR alone",
     /- id: push\n\s+if: \$\{\{ [^\n]*!inputs\.dry_run \}\}/,
   );
 });
+
+test("only the plan starts a release run that publishes", async () => {
+  const train = await readFile(
+    ".github/workflows/desktop_release_train.yaml",
+    "utf8",
+  );
+  const check = blocks(train.slice(train.indexOf("\njobs:\n")), 2).find(
+    (block) => block.startsWith("  check:"),
+  );
+  assert.match(check, /DRY_RUN: \$\{\{ inputs\.dry_run \}\}/);
+  assert.match(
+    check,
+    /if \[\[ "\$DRY_RUN" != "true" && "\$GITHUB_TRIGGERING_ACTOR" != "github-actions\[bot\]" \]\]; then\n\s+echo "::error::[^\n]+\n\s+exit 1/,
+  );
+});
