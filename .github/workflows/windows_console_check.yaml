@@ -32,7 +32,7 @@ jobs:
           if (-not $report.main_window_found) { throw "the main window never appeared" }
           if ($report.pe_subsystem -ne "WINDOWS_GUI") { throw "not a GUI program" }
           if ($report.console_host_children -ne 0) { throw "a console host started: $($report.child_processes -join ', ')" }
-          if ($report.visible_console_windows -ne 0) { throw "a console window is visible" }
+          if ($report.new_console_windows -ne 0) { throw "a console window opened: $($report.new_windows -join ', ')" }
       - name: The hooks crate builds for Windows
         shell: bash
         run: cargo test --locked -p hooks

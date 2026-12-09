@@ -3,17 +3,18 @@
 
 use std::ffi::OsStr;
 
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
 #[expect(
     clippy::disallowed_methods,
     reason = "the one place children are created"
 )]
 pub fn command(program: impl AsRef<OsStr>) -> std::process::Command {
+    #[cfg_attr(not(windows), expect(unused_mut))]
     let mut command = std::process::Command::new(program);
     #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(&mut command, CREATE_NO_WINDOW);
+    std::os::windows::process::CommandExt::creation_flags(
+        &mut command,
+        windows::Win32::System::Threading::CREATE_NO_WINDOW.0,
+    );
     command
 }
 

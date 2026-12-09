@@ -88,6 +88,17 @@ $report.pe_subsystem = @{ 2 = "WINDOWS_GUI"; 3 = "WINDOWS_CUI" }[[int]$sub]
 $profileDir = Join-Path $env:RUNNER_TEMP "probe-profile-$Label"
 New-Item -ItemType Directory -Force -Path $profileDir | Out-Null
 $env:ANARLOG_DISABLE_SENTRY = "1"
+function VisibleWindows {
+  $list = @()
+  foreach ($h in [Probe]::TopLevel()) {
+    if (-not [Probe]::IsWindowVisible($h)) { continue }
+    $ownerPid = [Probe]::Pid($h)
+    $name = (Get-Process -Id $ownerPid -ErrorAction SilentlyContinue).ProcessName
+    $list += [pscustomobject]@{ handle = [int64]$h; class = [Probe]::Class($h); process = $name; pid = $ownerPid }
+  }
+  $list
+}
+$windowsBefore = @(VisibleWindows)
 # ShellExecute, as Explorer and the Start menu launch it.
 $proc = Start-Process -FilePath $Exe -ArgumentList @("--profile", "`"$profileDir`"") -PassThru
 
@@ -117,6 +128,13 @@ foreach ($h in [Probe]::TopLevel()) {
   }
 }
 $report.visible_console_windows = $consoleWindows.Count
+$newWindows = @(VisibleWindows | Where-Object { $windowsBefore.handle -notcontains $_.handle })
+$report.new_windows = @($newWindows | ForEach-Object { "$($_.process): $($_.class)" })
+foreach ($w in $newWindows) {
+  if ($w.class -eq "CASCADIA_HOSTING_WINDOW_CLASS" -or $w.class -eq "ConsoleWindowClass") { $consoleWindows += [IntPtr]$w.handle }
+}
+$consoleWindows = @($consoleWindows | Select-Object -Unique)
+$report.new_console_windows = $consoleWindows.Count
 Shot "launch"
 
 if ($main -ne [IntPtr]::Zero) {
