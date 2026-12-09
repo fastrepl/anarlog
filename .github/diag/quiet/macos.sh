@@ -48,7 +48,7 @@ alert_shown() {
   has 'A recording is in progress|Stop recording and quit|Stop and Quit' "$2" && { note "$1: quit alert in the AX tree"; return 0; }
   screencapture -x "$out/$1-alert-probe.png"
   local r; r=$("$ax" ocr "$out/$1-alert-probe.png" '(?i)recording is in progress|Stop and Quit' 2>&1); note "$1: ocr: $r"
-  [[ "$r" == read* ]]
+  [[ "$r" == *"read '"* ]]
 }
 confirm_quit() {
   local tag=${1:-quit}
