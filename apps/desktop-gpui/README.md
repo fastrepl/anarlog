@@ -198,8 +198,9 @@ the channel's cache folder (`pending-update`, the profile in a sandbox), so one 
 install as it quit (a live meeting, an exit without Quit) installs at the next launch before the
 library opens or any window shows, and the new version starts instead. That launch waits at most
 5 seconds for the feed and otherwise opens as usual; a launch that carries links and a managed
-`automatic_updates: false` skip it. macOS delivers a link only after launch, so a link that
-starts the app then opens the new version without that link. A deb package never installs on its
+`automatic_updates: false` skip it. macOS hands over the links that start the app only once it
+runs, so there the install waits for them, after the library has started but before any window
+opens, and a launch that brought one opens it instead. A deb package never installs on its
 own, at quit or at launch, because its install asks for an administrator password; it downloads
 quietly and installs through Restart only. The tray, the macOS app menu and Settings › General
 offer Restart to Apply Update for a downloaded update at any time. With automatic updates off,
