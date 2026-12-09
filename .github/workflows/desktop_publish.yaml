@@ -553,8 +553,19 @@ jobs:
         env:
           EXPECTED_SHA: ${{ needs.parse.outputs.candidate_sha }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ needs.parse.outputs.dry_run_id }}
           VERSION: ${{ needs.parse.outputs.version }}
         run: |
+          # The release train calls this workflow with its own run as the dry run; a hold placed
+          # since its last check still stops publication. A manual publication ignores the hold.
+          if [[ "$RUN_ID" == "$GITHUB_RUN_ID" ]]; then
+            state=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/desktop_release_train.yaml" --jq .state)
+            if [[ "$state" != "active" ]]; then
+              echo "::error::The release train was held before publication ($state)"
+              exit 1
+            fi
+          fi
+
           gh auth setup-git
           git fetch origin main --no-tags
           git fetch --tags --force
