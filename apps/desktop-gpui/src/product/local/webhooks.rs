@@ -234,11 +234,23 @@ async fn deliver(
     body: &str,
     delivery_id: &str,
 ) -> WebhookDelivery {
-    let client = match reqwest::Client::builder()
+    let mut client = reqwest::Client::builder()
         .user_agent(ANARLOG_USER_AGENT)
-        .timeout(Duration::from_secs(10))
-        .build()
-    {
+        .timeout(Duration::from_secs(10));
+    let loopback = |url: &reqwest::Url| url.host_str().is_some_and(anlg_http::is_loopback_host);
+    if reqwest::Url::parse(&endpoint.url).is_ok_and(|url| loopback(&url)) {
+        // A local endpoint's redirect elsewhere stops rather than going around the proxy.
+        client = client
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::custom(move |attempt| {
+                if loopback(attempt.url()) {
+                    reqwest::redirect::Policy::default().redirect(attempt)
+                } else {
+                    attempt.stop()
+                }
+            }));
+    }
+    let client = match client.build() {
         Ok(client) => client,
         Err(error) => {
             return WebhookDelivery {
@@ -358,6 +370,37 @@ mod tests {
         assert!(!listed[0].active);
         assert!(listed[0].last_delivery_at.is_some());
         assert_eq!(listed[0].last_delivery_status, "204 No Content");
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_local_endpoint_redirecting_elsewhere_is_not_followed() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("webhooks.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(
+                ResponseTemplate::new(302).insert_header("location", "http://remote.invalid/"),
+            )
+            .mount(&server)
+            .await;
+        let url = server.uri();
+        let delivery = runtime
+            .service(move |services| async move {
+                let pool = services.db.pool();
+                let created = create(pool, &url, &[]).await?;
+                test(pool, &created.info.id).await
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert!(!delivery.delivered);
+        assert_eq!(delivery.status, "302 Found");
         runtime.shutdown().await.unwrap();
     }
 }

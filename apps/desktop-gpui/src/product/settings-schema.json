@@ -592,6 +592,15 @@
     "default": "me",
     "synced": true
   },
+  "share_recap_footer": {
+    "type": "boolean",
+    "path": [
+      "general",
+      "share_recap_footer"
+    ],
+    "default": true,
+    "synced": true
+  },
   "todo_linear_filter": {
     "type": "string",
     "path": [

@@ -68,7 +68,7 @@ pub fn run_requested_restart() -> std::io::Result<()> {
     let (executable, arguments) = LAUNCH.get().cloned().unwrap_or_default();
     let mut command = match restart {
         Restart::App => {
-            let mut command = std::process::Command::new(match executable {
+            let mut command = super::process::command(match executable {
                 Some(executable) => executable,
                 None => std::env::current_exe()?,
             });
@@ -76,7 +76,7 @@ pub fn run_requested_restart() -> std::io::Result<()> {
             command
         }
         Restart::Installer(installer) => {
-            let mut command = std::process::Command::new(installer);
+            let mut command = super::process::command(installer);
             command.args(crate::platform::updater::NSIS_UPDATE_ARGS);
             #[cfg(windows)]
             {
@@ -455,6 +455,36 @@ pub fn show_main(window: &Window, cx: &App) -> Result<()> {
     {
         let _ = (window, cx);
         Ok(())
+    }
+}
+
+/// Moves the window with the pointer from a mouse-down on a custom title bar or drag region.
+/// GPUI's pinned Windows backend leaves `start_window_move` empty, so Windows starts the
+/// system move loop itself.
+pub fn start_window_move(window: &Window) {
+    #[cfg(target_os = "windows")]
+    if let Err(error) = win32::start_window_move(window) {
+        tracing::warn!(%error, "Could not start moving the window");
+    }
+    #[cfg(not(target_os = "windows"))]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the one place a window move starts"
+    )]
+    window.start_window_move();
+}
+
+/// A Windows release build has no console of its own, so a command-line flag's output goes to
+/// the console it was started from unless that output is already redirected.
+pub fn attach_parent_console() {
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::System::Console::{
+            ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_OUTPUT_HANDLE,
+        };
+        if unsafe { GetStdHandle(STD_OUTPUT_HANDLE) }.is_err() {
+            let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+        }
     }
 }
 
@@ -949,15 +979,18 @@ mod win32 {
             Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute},
             UI::{
                 HiDpi::GetDpiForWindow,
-                Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON},
+                Input::KeyboardAndMouse::{
+                    GetAsyncKeyState, ReleaseCapture, VK_LBUTTON, VK_RBUTTON,
+                },
                 Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
                 WindowsAndMessaging::{
                     GWL_EXSTYLE, GetClientRect, GetCursorPos, GetSystemMetrics, GetWindowLongPtrW,
-                    GetWindowRect, IsIconic, IsWindow, IsWindowVisible, IsZoomed, MA_NOACTIVATE,
-                    MINMAXINFO, SHOW_WINDOW_CMD, SM_SWAPBUTTON, SW_HIDE, SW_MAXIMIZE, SW_RESTORE,
-                    SW_SHOW, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowDisplayAffinity,
-                    SetWindowLongPtrW, SetWindowPos, ShowWindow, ShowWindowAsync,
-                    WDA_EXCLUDEFROMCAPTURE, WM_GETMINMAXINFO, WM_MOUSEACTIVATE, WM_NCDESTROY,
+                    GetWindowRect, HTCAPTION, IsIconic, IsWindow, IsWindowVisible, IsZoomed,
+                    MA_NOACTIVATE, MINMAXINFO, PostMessageW, SC_MOVE, SHOW_WINDOW_CMD,
+                    SM_SWAPBUTTON, SW_HIDE, SW_MAXIMIZE, SW_RESTORE, SW_SHOW, SWP_NOACTIVATE,
+                    SWP_NOSIZE, SWP_NOZORDER, SetWindowDisplayAffinity, SetWindowLongPtrW,
+                    SetWindowPos, ShowWindow, ShowWindowAsync, WDA_EXCLUDEFROMCAPTURE,
+                    WM_GETMINMAXINFO, WM_MOUSEACTIVATE, WM_NCDESTROY, WM_SYSCOMMAND,
                     WS_EX_NOACTIVATE,
                 },
             },
@@ -1308,6 +1341,23 @@ mod win32 {
             ));
         }
         Ok(())
+    }
+
+    pub fn start_window_move(window: &Window) -> Result<()> {
+        let native = hwnd(window)?;
+        // SAFETY: GPUI owns this open HWND. The mouse-down handler that called this still has the
+        // application view borrowed, so the move loop starts from a posted message after it
+        // returns. `SC_MOVE | HTCAPTION` moves with the held button, as dragging a caption does.
+        unsafe {
+            let _ = ReleaseCapture();
+            PostMessageW(
+                Some(native),
+                WM_SYSCOMMAND,
+                WPARAM((SC_MOVE | HTCAPTION) as usize),
+                LPARAM(0),
+            )
+        }
+        .map_err(|error| ServiceError::Failed(error.to_string().into()))
     }
 
     pub fn toggle_maximize(window: &Window) -> Result<()> {

@@ -244,7 +244,7 @@ impl ProductPane {
             ProductRoute::Transcription => ("transcription", None),
             ProductRoute::Intelligence => ("intelligence", None),
             ProductRoute::Account => ("account", None),
-            ProductRoute::Billing => ("billing", None),
+            ProductRoute::Billing => ("account", None),
             ProductRoute::CloudSync => ("sync", Some(Surface::CloudSync)),
             ProductRoute::Permissions => ("permissions", Some(Surface::Permissions)),
             ProductRoute::Share(_) => ("account", Some(Surface::Sharing)),
@@ -533,7 +533,7 @@ impl ProductPane {
         crate::telemetry::track(
             "upgrade_clicked",
             &[
-                ("plan", serde_json::json!("pro")),
+                ("target_plan", serde_json::json!("pro")),
                 ("period", serde_json::json!("monthly")),
                 ("source", serde_json::json!("feature_gate")),
             ],
@@ -599,6 +599,7 @@ impl ProductPane {
         for page in navigation::PAGES
             .iter()
             .copied()
+            .filter(|page| navigation::in_sidebar(*page))
             .filter(|page| navigation::matches(*page, &query, locale))
         {
             match groups.last_mut() {
@@ -1042,6 +1043,58 @@ mod tests {
         cx.simulate_click(button.center(), Modifiers::none());
         cx.run_until_parked();
         assert_eq!(*opened.lock().unwrap(), vec!["changelog"]);
+
+        drop(pane);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn billing_opens_account_and_billing_which_links_to_insights(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+
+        let (pane, cx) = cx.add_window_view(|window, cx| {
+            ProductPane::new(
+                LaneContext {
+                    runtime: runtime.clone(),
+                },
+                ProductRoute::Billing,
+                window,
+                cx,
+            )
+        });
+        cx.simulate_resize(gpui::size(px(900.), px(4000.)));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+        assert_eq!(pane.read_with(cx, |pane, _| pane.active.id), "account");
+        // Your info sits above the link and grows once its profile read lands.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !pane.read_with(cx, |pane, cx| {
+            pane.profile
+                .as_ref()
+                .is_some_and(|(_, card)| card.read(cx).loaded_for_test())
+        }) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for Your info"
+            );
+            cx.run_until_parked();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let button = cx
+            .debug_bounds("account-open-insights")
+            .expect("Account and billing's Your insights row");
+        cx.simulate_click(button.center(), Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(pane.read_with(cx, |pane, _| pane.active.id), "insights");
 
         drop(pane);
         futures::executor::block_on(runtime.shutdown()).unwrap();

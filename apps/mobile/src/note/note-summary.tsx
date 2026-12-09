@@ -25,6 +25,10 @@ import { useProviderAccess } from "@/settings/use-provider-access";
 
 import type { useNoteAudio } from "./use-note-audio";
 
+/** For audio a desktop recorded without transcription, which only it transcribes. */
+export const DESKTOP_TRANSCRIPTION_NOTE =
+  "Your recording is saved. Transcribe it in the desktop app to get your summary.";
+
 export function NoteSummary({
   sessionId,
   active,
@@ -71,6 +75,7 @@ export function NoteSummary({
       : summaryState?.error;
   const needsTranscription =
     Boolean(audio.data) && audio.data?.transcriptStatus !== "complete";
+  const leftToDesktop = audio.data?.recordedWithoutTranscription === true;
   const summarizeGuardRef = useRef(false);
   const summarizeConsent = useMutation({
     networkMode: "always",
@@ -164,34 +169,39 @@ export function NoteSummary({
                 : "Your summary will be generated after the meeting."
             : summaryPending
               ? "Generating summary…"
-              : transcription === "running"
-                ? "Finishing transcription. Your summary will follow automatically."
-                : needsTranscription
-                  ? "Your recording is saved. Finish transcription to get your summary."
-                  : "Your meeting summary will appear here. Your memos are in the Memos tab."}
+              : needsTranscription && leftToDesktop
+                ? DESKTOP_TRANSCRIPTION_NOTE
+                : transcription === "running"
+                  ? "Finishing transcription. Your summary will follow automatically."
+                  : needsTranscription
+                    ? "Your recording is saved. Finish transcription to get your summary."
+                    : "Your meeting summary will appear here. Your memos are in the Memos tab."}
         </Text>
       )}
-      {!active && needsTranscription && transcription !== "running" && (
-        <>
-          {!audio.availableLocally && <RemoteAudioCard {...audio.restore} />}
-          {audio.availableLocally && (
-            <Button
-              label={
-                canTranscribe
-                  ? "Retry transcription"
-                  : "Choose transcription provider"
-              }
-              variant="ghost"
-              size="small"
-              onPress={() =>
-                canTranscribe
-                  ? void handleTranscribe()
-                  : router.push("/settings/transcription-provider")
-              }
-            />
-          )}
-        </>
-      )}
+      {!active &&
+        needsTranscription &&
+        !leftToDesktop &&
+        transcription !== "running" && (
+          <>
+            {!audio.availableLocally && <RemoteAudioCard {...audio.restore} />}
+            {audio.availableLocally && (
+              <Button
+                label={
+                  canTranscribe
+                    ? "Retry transcription"
+                    : "Choose transcription provider"
+                }
+                variant="ghost"
+                size="small"
+                onPress={() =>
+                  canTranscribe
+                    ? void handleTranscribe()
+                    : router.push("/settings/transcription-provider")
+                }
+              />
+            )}
+          </>
+        )}
       {displayedSummaryError && (
         <Text accessibilityRole="alert" style={styles.summaryError}>
           {displayedSummaryError.message}
