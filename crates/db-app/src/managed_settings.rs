@@ -304,6 +304,15 @@ mod tests {
         }));
         apply_managed_settings(pool).await.unwrap();
         assert_eq!(locked_url().await, stt("https://stt.internal.eu/v2"));
+        let legacy: String =
+            sqlx::query_scalar("SELECT value_json FROM app_settings WHERE id='stt:custom'")
+                .fetch_one(pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&legacy).unwrap(),
+            stt("https://stt.internal.eu/v1")
+        );
     }
 
     #[tokio::test]
