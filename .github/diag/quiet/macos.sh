@@ -133,10 +133,9 @@ if [[ "$mode" == explore ]]; then
   sleep 4
   shot explore-03-settings
   dump explore-settings
-  osascript -e 'tell application "System Events" to key code 53'
+  press '^Go home$' 5
   sleep 2
-  dump explore-after-escape
-  has '^New note$' || { press '^(Close|Back|Done)$' 3; sleep 2; }
+  dump explore-home
   live=0; start_recording && live=1
   shot explore-05-recording
   state explore-recording

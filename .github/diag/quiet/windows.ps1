@@ -279,11 +279,10 @@ if ($Mode -eq 'explore') {
   Start-Sleep -Seconds 4
   Shot 'explore-03-settings'
   Dump 'explore-settings' | Out-Null
-  Press-Escape
+  [void](Click-Named '^Go home$' 5)
   Start-Sleep -Seconds 2
-  Shot 'explore-04-after-escape'
-  Dump 'explore-after-escape' | Out-Null
-  if (-not (Has-Name '^New note$')) { [void](Click-Named '^(Close|Back|Done|Close settings)$' 3); Start-Sleep -Seconds 2; Dump 'explore-after-close' | Out-Null }
+  Shot 'explore-04-home'
+  Dump 'explore-home' | Out-Null
   $live = Start-Recording
   Shot 'explore-05-recording'
   State 'explore-recording'

@@ -107,7 +107,7 @@ jobs:
           }
           $manifest | ConvertTo-Json | Set-Content "$feed\feed.json" -Encoding utf8NoBOM
           Get-Content "$feed\feed.json" | ForEach-Object { if ($_ -match 'signature') { '  "signature": <redacted>' } else { $_ } }
-          $server = Start-Process python -PassThru -WindowStyle Hidden -ArgumentList @('.github/diag/quiet/feed.py', '--cert', "$env:RUNNER_TEMP\certs\leaf.pem", '--key', "$env:RUNNER_TEMP\certs\leaf.key", '--manifest', "$feed\feed.json", '--files', "$feed\files", '--log', "$out\feed-server.log")
+          $server = Start-Process python -PassThru -WindowStyle Hidden -ArgumentList @('.github/diag/quiet/feed.py', '--cert', "$env:RUNNER_TEMP\certs\chain.pem", '--key', "$env:RUNNER_TEMP\certs\leaf.key", '--manifest', "$feed\feed.json", '--files', "$feed\files", '--log', "$out\feed-server.log")
           Start-Sleep -Seconds 3
           $probe = Invoke-WebRequest -UseBasicParsing 'https://127.0.0.1:8443/feed/tls-probe-from-powershell'
           Write-Host "TLS probe through the Windows trust store: HTTP $($probe.StatusCode)"
@@ -177,9 +177,7 @@ jobs:
           find "$RUNNER_TEMP/a" "$RUNNER_TEMP/b" -type f -exec ls -l {} + 2>/dev/null || true
       - run: |
           bash .github/diag/quiet/certs.sh "$RUNNER_TEMP/certs"
-          sudo security authorizationdb write com.apple.trust-settings.admin allow
-          sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$RUNNER_TEMP/certs/ca.pem"
-          security verify-cert -c "$RUNNER_TEMP/certs/leaf.pem" -p ssl -s 127.0.0.1
+          bash .github/diag/quiet/trust-macos.sh "$RUNNER_TEMP/certs" || echo "::warning::the diag CA is not trusted"
       - run: |
           out="$RUNNER_TEMP/out"; feed="$RUNNER_TEMP/feed"
           mkdir -p "$out" "$feed/files"
@@ -193,7 +191,7 @@ jobs:
             jq -n --arg d "$stamp" '{version: "0.0.1", notes: "tls probe", pub_date: $d, url: "https://127.0.0.1:8443/files/none", signature: "none"}' >"$feed/feed.json"
           fi
           jq '.signature = "<redacted>"' "$feed/feed.json"
-          python3 .github/diag/quiet/feed.py --cert "$RUNNER_TEMP/certs/leaf.pem" --key "$RUNNER_TEMP/certs/leaf.key" \
+          python3 .github/diag/quiet/feed.py --cert "$RUNNER_TEMP/certs/chain.pem" --key "$RUNNER_TEMP/certs/leaf.key" \
             --manifest "$feed/feed.json" --files "$feed/files" --log "$out/feed-server.log" >/dev/null 2>&1 &
           server=$!
           sleep 3
