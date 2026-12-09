@@ -4,30 +4,12 @@ on:
 permissions:
   contents: read
 jobs:
-  smoke1:
+  smoke:
     permissions:
       actions: read
       contents: read
     uses: ./.github/workflows/desktop_install_smoke.yaml
     with:
-      run_id: "48277770767"
-      channel: stable
-      version: 2.0.12
-  smoke2:
-    permissions:
-      actions: read
-      contents: read
-    uses: ./.github/workflows/desktop_install_smoke.yaml
-    with:
-      run_id: "48277770767"
-      channel: stable
-      version: 2.0.12
-  smoke3:
-    permissions:
-      actions: read
-      contents: read
-    uses: ./.github/workflows/desktop_install_smoke.yaml
-    with:
-      run_id: "48277770767"
-      channel: stable
-      version: 2.0.12
+      run_id: "48344807806"
+      channel: staging
+      version: 2.0.13-rc.1
