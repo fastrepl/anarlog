@@ -160,13 +160,21 @@ fn the_lock_setting_loads_when_the_library_opens_after_the_window(cx: &mut TestA
         });
         watch(&runtime, cx);
     });
-    for _ in 0..400 {
-        cx.run_until_parked();
-        if cx.read(|cx| app_locked(cx) && note_lock_known(cx)) {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
+    let (loaded, settled) = oneshot::channel();
+    let _observation = cx.update(|cx| {
+        let mut loaded = Some(loaded);
+        let mut check = move |cx: &mut App| {
+            if app_locked(cx)
+                && note_lock_known(cx)
+                && let Some(loaded) = loaded.take()
+            {
+                let _ = loaded.send(());
+            }
+        };
+        check(cx);
+        cx.observe_global::<AppLock>(check)
+    });
+    cx.foreground_executor().block_test(settled).unwrap();
     cx.read(|cx| {
         assert!(app_locked(cx), "the library must stay locked");
         assert!(note_lock_known(cx), "note locks must load");
