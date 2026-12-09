@@ -45,7 +45,7 @@ Whole milliseconds, measured on the device with a monotonic clock.
 
 ## Failure properties
 
-Every failure event (`session_start_failed`, `recording_failed`, `transcription_failed`, `enhancement_failed`, `chat_response_failed`, `cloud_sync_failed`, `auth_failed`, `trial_flow_client_error`, `search_performed` with `outcome: failed`, `update_failed`) carries:
+Every failure event (`session_start_failed`, `recording_failed`, `transcription_failed`, `enhancement_failed`, `title_generation_failed`, `chat_response_failed`, `cloud_sync_failed`, `auth_failed`, `trial_flow_client_error`, `search_performed` with `outcome: failed`, `update_failed`) carries:
 
 | Property | Meaning |
 | --- | --- |
@@ -84,6 +84,7 @@ Every failure event (`session_start_failed`, `recording_failed`, `transcription_
 | `transcription_failed` | `mode`, `provider`, `transcription_latency_ms`, failure properties | Transcription failed |
 | `note_enhanced` | `is_auto`, `llm_provider`, `llm_model`, `used_template`, `summary_latency_ms` | Summary generated |
 | `enhancement_failed` | `is_auto`, `llm_provider`, `summary_latency_ms`, failure properties | Summary failed |
+| `title_generation_failed` | `is_auto`, `llm_provider`, failure properties | An untitled note's title couldn't be generated or saved after its summary; the note stays untitled |
 | `meeting_note_completed` | | A summary or template note was saved |
 | `welcome_meeting_note_completed` | | Same, for the onboarding demo note |
 | `first_summary_viewed` | | A generated summary or template note is shown for the first time: once per install, never for the onboarding demo note |

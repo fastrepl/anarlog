@@ -260,6 +260,18 @@ pub(super) const EVENTS: &[(&str, &[&str])] = &[
     ),
     ("template_deleted", &["entry_point"]),
     (
+        "title_generation_failed",
+        &[
+            "is_auto",
+            "llm_provider",
+            "failure_stage",
+            "error_code",
+            "retryable",
+            "attempt",
+            "sentry_event_id",
+        ],
+    ),
+    (
         "transcription_completed",
         &[
             "first_transcript_latency_ms",

@@ -16,7 +16,7 @@ use super::{NoteEvent, NoteView, icon, neutral};
 use crate::ui::a11y::Accessible;
 use crate::{
     contracts::{ProductRoute, WorkspaceEvent},
-    editor::holds::NoteHolds,
+    editor::holds::{EditorRevisions, NoteHolds},
     meeting::{
         ai::StreamObserver, ai_view::AiViewServices, context, model::failure, widgets::spinner,
     },
@@ -512,6 +512,8 @@ pub enum SummaryEvent {
         session: SessionId,
         document: DocumentId,
         title: String,
+        /// The title this job gave the untitled note, if it named it.
+        named_title: Option<Arc<str>>,
     },
 }
 
@@ -527,7 +529,11 @@ enum SummaryTrigger {
 }
 
 enum SummaryOutcome {
-    Completed { document: DocumentId, title: String },
+    Completed {
+        document: DocumentId,
+        title: String,
+        named_title: Option<Arc<str>>,
+    },
     Skipped,
 }
 
@@ -641,6 +647,7 @@ struct PendingCompletion {
     session: SessionId,
     document: DocumentId,
     title: String,
+    named_title: Option<Arc<str>>,
     runtime: RuntimeHandle,
 }
 
@@ -833,6 +840,7 @@ impl SummaryJobs {
         let session = completion.session.clone();
         let document = completion.document.clone();
         let fallback_title = completion.title.clone();
+        let named_title = completion.named_title.clone();
         cx.spawn(async move |this, cx| {
             let valid_title = loop {
                 if token.is_cancelled() {
@@ -899,6 +907,7 @@ impl SummaryJobs {
                         session,
                         document,
                         title,
+                        named_title,
                         runtime,
                     });
                     return;
@@ -907,6 +916,7 @@ impl SummaryJobs {
                     session,
                     document,
                     title,
+                    named_title,
                 });
                 cx.notify();
             });
@@ -1167,6 +1177,8 @@ impl SummaryJobs {
         let reservation = InFlightReservation::new(self.in_flight.enter());
         let task_reservation = reservation.clone();
         let job_runtime = runtime.clone();
+        let revisions = cx.default_global::<EditorRevisions>().clone();
+        let revision = revisions.current(&session);
         let reply = match services.ai.enqueue(Box::pin(async move {
             let Some(_in_flight) = task_reservation.start() else {
                 return Err(desktop_runtime::ServiceError::Cancelled);
@@ -1204,8 +1216,11 @@ impl SummaryJobs {
                 .map(|p| p.text("current_llm_model"))
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| "unknown".to_owned());
+            let language = context.system.language.clone();
             let started = std::time::Instant::now();
-            let result = ai.summarize(base, context, cancellation, observer).await;
+            let result = ai
+                .summarize_with_provider(base, context, cancellation.clone(), observer)
+                .await;
             crate::meeting::ai::record_enhancement_result(
                 is_auto,
                 &provider,
@@ -1214,7 +1229,22 @@ impl SummaryJobs {
                 started.elapsed(),
                 &result,
             );
-            let saved = result?;
+            let (saved, llm) = result?;
+            // Named before the completion event, so the summary notification and automations
+            // see the title.
+            let named_title = super::auto_title::name_untitled(
+                &runtime,
+                llm.as_ref(),
+                &saved,
+                language,
+                || revisions.current(&id) != revision,
+                cancellation,
+            )
+            .await
+            .unwrap_or_else(|error| {
+                super::auto_title::record_failure(is_auto, &provider, &error);
+                None
+            });
             let title = match runtime.read(CancellationToken::new(), move |services| async move {
                 services
                     .executor
@@ -1240,6 +1270,7 @@ impl SummaryJobs {
             Ok(SummaryOutcome::Completed {
                 document: saved.id,
                 title,
+                named_title,
             })
         })) {
             Ok(reply) => reply,
@@ -1282,12 +1313,17 @@ impl SummaryJobs {
                         && !NoteHolds::held(cx, &session)
                     {
                         match result {
-                            Ok(SummaryOutcome::Completed { document, title }) => {
+                            Ok(SummaryOutcome::Completed {
+                                document,
+                                title,
+                                named_title,
+                            }) => {
                                 this.deliver_paused_completion(
                                     PendingCompletion {
                                         session,
                                         document,
                                         title,
+                                        named_title,
                                         runtime: paused_job.runtime,
                                     },
                                     cx,
@@ -1338,11 +1374,16 @@ impl SummaryJobs {
                 if job_cancel.is_cancelled() || this.paused || NoteHolds::held(cx, &session) {
                     if this.paused && !NoteHolds::held(cx, &session) {
                         match result {
-                            Ok(SummaryOutcome::Completed { document, title }) => {
+                            Ok(SummaryOutcome::Completed {
+                                document,
+                                title,
+                                named_title,
+                            }) => {
                                 this.queue_pending_completion(PendingCompletion {
                                     session,
                                     document,
                                     title,
+                                    named_title,
                                     runtime: active.runtime.clone(),
                                 });
                             }
@@ -1362,12 +1403,17 @@ impl SummaryJobs {
                     return;
                 }
                 match result {
-                    Ok(SummaryOutcome::Completed { document, title }) => {
+                    Ok(SummaryOutcome::Completed {
+                        document,
+                        title,
+                        named_title,
+                    }) => {
                         this.clear_failure(&session);
                         cx.emit(SummaryEvent::Completed {
                             session,
                             document,
                             title,
+                            named_title,
                         });
                     }
                     Ok(SummaryOutcome::Skipped) | Err(desktop_runtime::ServiceError::Cancelled) => {
