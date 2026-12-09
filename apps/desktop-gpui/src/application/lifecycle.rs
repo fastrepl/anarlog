@@ -5669,6 +5669,68 @@ mod tests {
         let _ = futures::executor::block_on(fixture.runtime.shutdown());
     }
 
+    #[cfg(target_os = "windows")]
+    #[test]
+    #[ignore = "opens a real dialog, so it needs a Windows desktop session (FAS-478)"]
+    fn windows_quit_confirm_buttons_say_stop_and_quit_and_keep_recording() {
+        use windows::{
+            Win32::{
+                Foundation::{HWND, LPARAM, WPARAM},
+                UI::WindowsAndMessaging::{
+                    BM_CLICK, EnumChildWindows, FindWindowW, GetClassNameW, GetWindowTextW,
+                    PostMessageW,
+                },
+            },
+            core::{BOOL, HSTRING, w},
+        };
+
+        unsafe extern "system" fn collect_button(hwnd: HWND, buttons: LPARAM) -> BOOL {
+            let mut class = [0u16; 32];
+            let len = unsafe { GetClassNameW(hwnd, &mut class) }.max(0) as usize;
+            if String::from_utf16_lossy(&class[..len]) == "Button" {
+                let mut text = [0u16; 128];
+                let len = unsafe { GetWindowTextW(hwnd, &mut text) }.max(0) as usize;
+                let buttons = unsafe { &mut *(buttons.0 as *mut Vec<(HWND, String)>) };
+                buttons.push((hwnd, String::from_utf16_lossy(&text[..len])));
+            }
+            true.into()
+        }
+
+        let title = "A recording is in progress";
+        for (pick, confirmed) in [("Stop and Quit", true), ("Keep Recording", false)] {
+            let answer = std::thread::spawn(move || {
+                futures::executor::block_on(alert(
+                    title,
+                    "Stop recording and quit? What was recorded is saved.",
+                    Some(("Stop and Quit", "Keep Recording")),
+                ))
+            });
+            let mut buttons = Vec::<(HWND, String)>::new();
+            for _ in 0..200 {
+                buttons.clear();
+                if let Ok(dialog) = unsafe { FindWindowW(w!("#32770"), &HSTRING::from(title)) } {
+                    let _ = unsafe {
+                        EnumChildWindows(
+                            Some(dialog),
+                            Some(collect_button),
+                            LPARAM(&mut buttons as *mut Vec<(HWND, String)> as isize),
+                        )
+                    };
+                    if !buttons.is_empty() {
+                        break;
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            let mut labels: Vec<&str> = buttons.iter().map(|(_, label)| label.as_str()).collect();
+            labels.sort_unstable();
+            assert_eq!(labels, ["Keep Recording", "Stop and Quit"]);
+            let (button, _) = buttons.iter().find(|(_, label)| label == pick).unwrap();
+            unsafe { PostMessageW(Some(*button), BM_CLICK, WPARAM(0), LPARAM(0)) }.unwrap();
+            assert_eq!(answer.join().unwrap(), confirmed, "clicked {pick}");
+        }
+    }
+
     #[gpui::test]
     fn quit_during_a_recording_keeps_it_unless_stopping_it_is_confirmed(
         cx: &mut gpui::TestAppContext,
