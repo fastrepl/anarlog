@@ -973,6 +973,12 @@ fn revealing_locked_note_resumes_deferred_recovery_and_unblocks_recording() {
         .is_empty()
     };
 
+    // Recovery and Discard delete the marker before they drop the note's activity lease, which
+    // Record needs.
+    let settled = |session: &SessionId| {
+        !has_marker(session) && capture.activities.acquire(session.clone()).is_ok()
+    };
+
     let stop_capture = || {
         let _ = block_on(capture.stop().unwrap());
         for _ in 0..200 {
@@ -990,7 +996,7 @@ fn revealing_locked_note_resumes_deferred_recovery_and_unblocks_recording() {
     let reveal_ok = window.app.update(|cx| reveal_note(ok_session.clone(), cx));
     answer_auth(true);
     assert!(block_on(reveal_ok));
-    wait_until(&|| !has_marker(&ok_session));
+    wait_until(&|| settled(&ok_session));
     assert!(!ok_chunk.exists());
     let loaded = block_on(
         TranscriptStore(runtime.clone())
@@ -1036,7 +1042,7 @@ fn revealing_locked_note_resumes_deferred_recovery_and_unblocks_recording() {
         "unreadable partial must remain until user chooses Discard"
     );
     window.press(discard.id);
-    wait_until(&|| !has_marker(&fail_session));
+    wait_until(&|| settled(&fail_session));
     assert!(!fail_partial.exists());
     block_on(capture.start(fail_session.clone()).unwrap())
         .unwrap()
