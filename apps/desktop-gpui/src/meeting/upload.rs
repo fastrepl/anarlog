@@ -82,6 +82,7 @@ pub struct Transcription {
     pub response: Response,
     pub provider: String,
     pub model: String,
+    pub coverage: Option<anlg_listener2_core::CoverageCounts>,
 }
 
 /// Batch transcription of one session's audio file; a fake replaces the provider in tests.
@@ -202,6 +203,7 @@ pub fn provider_transcriber(services: ProviderServices) -> Transcriber {
                         response: output.response,
                         provider: name,
                         model,
+                        coverage: output.coverage,
                     })
                 }
                 .await;
@@ -754,19 +756,24 @@ pub async fn transcribe(
         return Err(ServiceError::Cancelled);
     }
     let provider_for_event = output.provider.clone();
+    let coverage = crate::telemetry::coverage_properties(output.coverage);
     let (words, hints) = stored_words(&output.response, &output.provider);
     if words.is_empty() {
         crate::telemetry::track(
             "transcription_failed",
             &[
-                ("mode", json!("batch")),
-                ("failure_stage", json!("persist")),
-                ("provider", json!(provider_for_event)),
-                ("error_code", json!("empty_transcript")),
-                ("retryable", json!(false)),
-                ("attempt", json!(1)),
-                ("transcription_latency_ms", latency_ms()),
-            ],
+                &[
+                    ("mode", json!("batch")),
+                    ("failure_stage", json!("persist")),
+                    ("provider", json!(provider_for_event)),
+                    ("error_code", json!("empty_transcript")),
+                    ("retryable", json!(false)),
+                    ("attempt", json!(1)),
+                    ("transcription_latency_ms", latency_ms()),
+                ][..],
+                &coverage,
+            ]
+            .concat(),
         );
         return Err(failure(EMPTY_TRANSCRIPT));
     }
@@ -819,24 +826,32 @@ pub async fn transcribe(
         crate::telemetry::track(
             "transcription_failed",
             &[
-                ("mode", json!("batch")),
-                ("failure_stage", json!("persist")),
-                ("provider", json!(provider_for_event)),
-                ("error_code", json!("truncated_replacement")),
-                ("retryable", json!(false)),
-                ("attempt", json!(1)),
-                ("transcription_latency_ms", latency_ms()),
-            ],
+                &[
+                    ("mode", json!("batch")),
+                    ("failure_stage", json!("persist")),
+                    ("provider", json!(provider_for_event)),
+                    ("error_code", json!("truncated_replacement")),
+                    ("retryable", json!(false)),
+                    ("attempt", json!(1)),
+                    ("transcription_latency_ms", latency_ms()),
+                ][..],
+                &coverage,
+            ]
+            .concat(),
         );
         return Err(failure(INCOMPLETE_TRANSCRIPT));
     }
     crate::telemetry::track(
         "transcription_completed",
         &[
-            ("mode", json!("batch")),
-            ("provider", json!(provider_for_event)),
-            ("transcription_latency_ms", latency_ms()),
-        ],
+            &[
+                ("mode", json!("batch")),
+                ("provider", json!(provider_for_event)),
+                ("transcription_latency_ms", latency_ms()),
+            ][..],
+            &coverage,
+        ]
+        .concat(),
     );
     Ok(())
 }
@@ -2112,6 +2127,7 @@ mod tests {
                         response,
                         provider: "deepgram".into(),
                         model: "nova-3".into(),
+                        coverage: None,
                     })
                 })
             },
@@ -2192,6 +2208,7 @@ mod tests {
                         },
                         provider: "deepgram".into(),
                         model: "nova-3".into(),
+                        coverage: None,
                     })
                 })
             },
