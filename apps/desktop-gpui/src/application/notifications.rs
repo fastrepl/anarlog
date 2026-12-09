@@ -747,6 +747,11 @@ impl ApplicationView {
             toast = toast.image("product/AnarlogIcon.png");
         }
         if let Some((label, act)) = notice.action {
+            // What's new removes its notice once the release notes open, and keeps it while
+            // Settings holds them back.
+            if act == Act::WhatsNew {
+                toast = toast.keep_on_action();
+            }
             let view = view.clone();
             toast = toast.localized_action(label, move |window, cx| {
                 let _ = view.update(cx, |this, cx| this.notice_action(act, window, cx));
