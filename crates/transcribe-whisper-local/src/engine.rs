@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use anlg_transcribe_core::{Engine, EngineError, TARGET_SAMPLE_RATE, Timing, Window, WindowText};
+use anlg_transcribe_core::{Engine, EngineError, TARGET_SAMPLE_RATE, Window, WindowText};
 
 use crate::service::{build_model_with_languages, load_model};
 
@@ -39,22 +39,16 @@ impl Engine for WhisperEngine {
             .model
             .transcribe(window.samples)
             .map_err(|error| EngineError(error.to_string()))?;
-        let timings = segments
-            .iter()
-            .map(|segment| Timing {
-                text: segment.text().trim().to_string(),
-                start: segment.start,
-                end: segment.end,
-            })
-            .filter(|timing| !timing.text.is_empty())
-            .collect::<Vec<_>>();
+        // The model decodes without timestamps as one segment, so a segment's bounds are the
+        // 30 s decoder window rather than when its words were said; report no timings.
         Ok(WindowText {
-            text: timings
+            text: segments
                 .iter()
-                .map(|timing| timing.text.as_str())
+                .map(|segment| segment.text().trim())
+                .filter(|text| !text.is_empty())
                 .collect::<Vec<_>>()
                 .join(" "),
-            timings,
+            timings: Vec::new(),
         })
     }
 }
