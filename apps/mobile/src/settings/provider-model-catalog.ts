@@ -108,6 +108,8 @@ const TRANSCRIPTION_MODELS: Record<string, readonly string[]> = {
 const SUMMARY_MODELS: Record<string, readonly string[]> = {
   google_vertex_ai: [
     "google/gemini-3.8-flash",
+    "google/gemini-4-hydrogen",
+    "google/gemini-4-neon",
     "google/gemini-3.7-flash",
     "google/gemini-3.6-flash",
     "google/gemini-3.5-flash-lite",
