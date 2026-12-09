@@ -4,6 +4,7 @@ import type { AuthSignInMethod } from "@/lib/auth-last-sign-in-method";
 import { useMountEffect } from "../hooks/useMountEffect.ts";
 import { storeDesktopAuthHandoff } from "./auth-route-privacy.ts";
 import {
+  DOWNLOAD_ATTRIBUTION_KEYS,
   type DownloadAttribution,
   forgetDownloadAttribution,
 } from "./download-attribution.ts";
@@ -111,7 +112,10 @@ export function useDesktopAppAutoOpen(deeplink: string) {
 
     attempts.add(deeplink);
     attemptDesktopAppOpen(deeplink);
-    forgetDownloadAttribution();
+    const params = new URL(deeplink).searchParams;
+    if (DOWNLOAD_ATTRIBUTION_KEYS.some((key) => params.has(key))) {
+      forgetDownloadAttribution();
+    }
   });
 }
 

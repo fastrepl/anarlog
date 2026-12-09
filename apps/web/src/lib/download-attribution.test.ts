@@ -80,9 +80,11 @@ test("keeps first-touch labels for 30 days only with analytics consent and witho
         referrer_domain: "news.ycombinator.com",
       };
       assert.deepEqual(rememberDownloadAttribution(now), labels);
-      assert.doesNotMatch(
-        window.localStorage.getItem("anarlog.download-attribution") ?? "",
-        /alice|item|42/,
+      assert.deepEqual(
+        JSON.parse(
+          window.localStorage.getItem("anarlog.download-attribution") ?? "{}",
+        ).attribution,
+        labels,
       );
       assert.deepEqual(readDownloadAttribution(now + 29 * DAY_MS), labels);
 
@@ -98,7 +100,7 @@ test("keeps first-touch labels for 30 days only with analytics consent and witho
 
 test("drops labels that could identify the visitor or a private page", () => {
   withPage(
-    "https://anarlog.so/share/link/AbC123xyz?utm_source=alice%40example.com&utm_medium=0123456789abcdef0123456789abcdef&utm_campaign=x",
+    "https://anarlog.so/share/link/AbC123xyz?utm_source=alice%40example.com&utm_medium=8d58e770-3a95-41ba-bfa1-ec03633a3a55&utm_campaign=x",
     "https://anarlog.so/pricing",
     () => {
       acceptAnalytics();
@@ -119,5 +121,14 @@ test("drops labels that could identify the visitor or a private page", () => {
       }),
     );
     assert.deepEqual(readDownloadAttribution(), { landing_path: "/download" });
+
+    window.localStorage.setItem(
+      "anarlog.download-attribution",
+      JSON.stringify({
+        attribution: { utm_source: "Alice Smith" },
+        createdAt: Date.now(),
+      }),
+    );
+    assert.deepEqual(rememberDownloadAttribution(), { landing_path: "/" });
   });
 });

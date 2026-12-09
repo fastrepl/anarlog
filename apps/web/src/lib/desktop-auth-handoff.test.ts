@@ -382,7 +382,7 @@ test("attempts automatic opening once under StrictMode and remounts", async () =
   }
 });
 
-test("hands download labels to the desktop app and forgets them once the app opens", async () => {
+test("hands download labels to the desktop app and forgets them once a hand-off carries them", async () => {
   const dom = new JSDOM('<div id="root"></div>', {
     url: "https://anarlog.so/download?utm_source=Newsletter&utm_campaign=Launch%20Week",
     referrer: "https://news.ycombinator.com/item?id=1",
@@ -427,8 +427,8 @@ test("hands download labels to the desktop app and forgets them once the app ope
     referrer_domain: "news.ycombinator.com",
   });
 
-  function AutoOpenProbe() {
-    useDesktopAppAutoOpen(deeplink);
+  function AutoOpenProbe({ link }: { link: string }) {
+    useDesktopAppAutoOpen(link);
     return null;
   }
   const rootElement = dom.window.document.getElementById("root");
@@ -436,7 +436,19 @@ test("hands download labels to the desktop app and forgets them once the app ope
   const root = createRoot(rootElement);
   try {
     await act(async () => {
-      root.render(createElement(AutoOpenProbe));
+      root.render(
+        createElement(AutoOpenProbe, {
+          key: "unlabelled",
+          link: buildDesktopAuthCodeDeeplink("anarlog-staging", "other-code"),
+        }),
+      );
+    });
+    assert.ok(readDownloadAttribution());
+
+    await act(async () => {
+      root.render(
+        createElement(AutoOpenProbe, { key: "labelled", link: deeplink }),
+      );
     });
     assert.equal(readDownloadAttribution(), null);
     assert.equal(dom.window.localStorage.length, 0);

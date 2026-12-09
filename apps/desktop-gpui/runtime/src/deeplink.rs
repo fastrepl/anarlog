@@ -60,7 +60,21 @@ fn shaped<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
     valid: fn(&str) -> bool,
 ) -> std::result::Result<Option<String>, D::Error> {
-    Ok(Option::<String>::deserialize(deserializer)?.filter(|value| valid(value)))
+    Ok(Option::<String>::deserialize(deserializer)?
+        .filter(|value| valid(value) && !hides_identifier(value)))
+}
+
+/// Matches the website: a UUID or a long hex id, even split by separators, could single
+/// out a visitor.
+fn hides_identifier(value: &str) -> bool {
+    let mut run = 0;
+    value
+        .bytes()
+        .filter(|byte| !b"._:/-".contains(byte))
+        .any(|byte| {
+            run = if byte.is_ascii_hexdigit() { run + 1 } else { 0 };
+            run >= 24
+        })
 }
 
 fn campaign_label<'de, D: serde::Deserializer<'de>>(
@@ -335,6 +349,13 @@ mod tests {
         assert_eq!(labels(&format!("&utm_campaign={}", "a".repeat(65))), []);
         assert_eq!(labels(&format!("&landing_path=/{}", "a".repeat(128))), []);
         assert_eq!(labels("&landing_path=%2Fdocs%3Fq%3Dalice"), []);
+        assert_eq!(
+            labels(
+                "&utm_source=8d58e770-3a95-41ba-bfa1-ec03633a3a55\
+                 &utm_campaign=0123456789abcdef0123456789abcdef"
+            ),
+            []
+        );
     }
 
     #[test]

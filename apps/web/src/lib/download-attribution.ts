@@ -21,6 +21,10 @@ export type DownloadAttribution = Partial<
   Record<keyof typeof PATTERNS, string>
 >;
 
+export const DOWNLOAD_ATTRIBUTION_KEYS = Object.keys(
+  PATTERNS,
+) as (keyof DownloadAttribution)[];
+
 export function rememberDownloadAttribution(now = Date.now()) {
   const existing = readDownloadAttribution(now);
   if (existing || !readCookieConsent().analytics) {
@@ -68,7 +72,10 @@ export function readDownloadAttribution(now = Date.now()) {
     now - stored.createdAt >= 0 &&
     now - stored.createdAt < DOWNLOAD_ATTRIBUTION_MAX_AGE_MS
   ) {
-    return validAttribution(stored.attribution);
+    const attribution = validAttribution(stored.attribution);
+    if (Object.keys(attribution).length > 0) {
+      return attribution;
+    }
   }
 
   forgetDownloadAttribution();
@@ -113,20 +120,28 @@ function toLabel(value: string | null) {
   if (!value || value.includes("@")) {
     return undefined;
   }
-  const label = value
+  return value
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9._-]+/g, "-")
     .replace(/^[._-]+|[._-]+$/g, "")
     .slice(0, 64);
-  return /[0-9a-f]{24,}/.test(label) ? undefined : label;
+}
+
+// A UUID or a long hex id, even split by separators, could single out a visitor.
+function hidesIdentifier(value: string) {
+  return /[0-9a-f]{24,}/i.test(value.replace(/[._:/-]/g, ""));
 }
 
 function validAttribution(values: object): DownloadAttribution {
   const attribution: DownloadAttribution = {};
   for (const [key, pattern] of Object.entries(PATTERNS)) {
     const value: unknown = Reflect.get(values, key);
-    if (typeof value === "string" && pattern.test(value)) {
+    if (
+      typeof value === "string" &&
+      pattern.test(value) &&
+      !hidesIdentifier(value)
+    ) {
       attribution[key as keyof DownloadAttribution] = value;
     }
   }
