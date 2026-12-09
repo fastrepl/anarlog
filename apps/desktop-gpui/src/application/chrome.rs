@@ -350,7 +350,7 @@ impl ApplicationView {
                             crate::platform::windows::toggle_maximize(window);
                         } else {
                             #[cfg(not(test))]
-                            window.start_window_move();
+                            crate::platform::windows::start_window_move(window);
                             #[cfg(test)]
                             let _ = window;
                         }

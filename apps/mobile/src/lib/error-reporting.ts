@@ -9,6 +9,10 @@ import { Platform } from "react-native";
 
 import { isUserError, isUserErrorEvent } from "@anlg/user-error";
 
+import {
+  analyticsDistinctId,
+  analyticsIdentityGeneration,
+} from "@/lib/analytics";
 import { env } from "@/lib/env";
 import {
   normalizeOperationalError,
@@ -25,11 +29,61 @@ import {
 
 type ErrorContextValue = null | boolean | number | string;
 const capturedErrors = new WeakSet<object>();
+// Each capture carries the analytics identity generation it was made under in
+// its own hint. A report without one gets no user.
+const IDENTITY_GENERATION = "anarlogIdentityGeneration";
+let globalHandlerWrapped = false;
 
 export function sanitizeErrorEvent(event: ErrorEvent): ErrorEvent {
   return sanitizeMobileErrorEvent(
     event as unknown as MobileErrorEvent,
   ) as unknown as ErrorEvent;
+}
+
+async function withErrorReportingUser(event: ErrorEvent, generation: unknown) {
+  const id = await analyticsDistinctId(generation);
+  if (id) event.user = { id };
+  return event;
+}
+
+// React Native's global handler builds its own hint and awaits before it
+// captures. Its synchronous eventFromException call for the raised error object
+// gets the generation in that hint; a handler that builds the event later sends
+// it without one. Every captureException hint has a syntheticException, so a
+// capture nested in the handler stays unmarked.
+function recordGlobalErrors() {
+  if (globalHandlerWrapped || typeof ErrorUtils === "undefined") return;
+  globalHandlerWrapped = true;
+  const handler = ErrorUtils.getGlobalHandler();
+  ErrorUtils.setGlobalHandler((error, isFatal) => {
+    const client = Sentry.getClient();
+    if (!client || !error || typeof error !== "object") {
+      handler(error, isFatal);
+      return;
+    }
+    const generation = analyticsIdentityGeneration();
+    const eventFromException = client.eventFromException;
+    const ownMethod = Object.prototype.hasOwnProperty.call(
+      client,
+      "eventFromException",
+    );
+    const restore = () => {
+      if (ownMethod) client.eventFromException = eventFromException;
+      else Reflect.deleteProperty(client, "eventFromException");
+    };
+    client.eventFromException = (exception, hint) => {
+      if (exception === error && hint && !("syntheticException" in hint)) {
+        restore();
+        hint.data = { ...hint.data, [IDENTITY_GENERATION]: generation };
+      }
+      return eventFromException.call(client, exception, hint);
+    };
+    try {
+      handler(error, isFatal);
+    } finally {
+      restore();
+    }
+  });
 }
 
 function appDist(): string | undefined {
@@ -51,10 +105,15 @@ function startErrorReporting() {
     dist: appDist(),
     sendDefaultPii: false,
     attachStacktrace: true,
-    beforeSend: (event) =>
+    beforeSend: (event, hint) =>
       !getPrivacyPreferences().errorReports || isUserErrorEvent(event)
         ? null
-        : sanitizeErrorEvent(event),
+        : withErrorReportingUser(
+            sanitizeErrorEvent(event),
+            (hint.data as Record<string, unknown> | undefined)?.[
+              IDENTITY_GENERATION
+            ],
+          ),
     beforeBreadcrumb: (breadcrumb) =>
       sanitizeBreadcrumb(breadcrumb as Breadcrumb),
     // The native SDKs send their own reports without beforeSend, so those
@@ -72,11 +131,14 @@ function startErrorReporting() {
       },
     },
   });
+  recordGlobalErrors();
 }
 
 let initialized = false;
 export async function initializeErrorReporting() {
-  await loadPrivacyPreferences();
+  // An unreadable saved choice keeps reporting off; the listener below
+  // starts it once a later read succeeds.
+  await loadPrivacyPreferences().catch(() => {});
   if (initialized || !env.sentryDsn || __DEV__) return;
   initialized = true;
   let enabled = getPrivacyPreferences().errorReports;
@@ -121,6 +183,7 @@ export function captureOperationalError(
 
   const metadata = operationalErrorMetadata(error);
   const exception = normalizeOperationalError(error, operation);
+  const generation = analyticsIdentityGeneration();
 
   return Sentry.withScope((scope) => {
     scope.setLevel(level);
@@ -141,7 +204,9 @@ export function captureOperationalError(
     if (context) {
       scope.setContext("anarlog.operation", context);
     }
-    return Sentry.captureException(exception);
+    return Sentry.captureException(exception, {
+      data: { [IDENTITY_GENERATION]: generation },
+    });
   });
 }
 

@@ -126,6 +126,8 @@ pub struct TranscriptView {
 pub enum TranscriptEvent {
     /// The Transcript tab menu's "Resume listening".
     ResumeListening,
+    /// "Open Settings" where transcription needs setup or failed.
+    OpenTranscriptionSettings,
 }
 
 impl EventEmitter<TranscriptEvent> for TranscriptView {}
@@ -1174,6 +1176,8 @@ enum Screen {
     Batch {
         requested_live: bool,
     },
+    /// Recording without transcription until its setup is fixed.
+    SetupRequired(crate::meeting::config::Setup),
     Empty {
         audio: bool,
         error: Option<SharedString>,
@@ -1190,6 +1194,15 @@ fn screen(job: Option<&Job>, live: Option<&LiveMeeting>, has_words: bool, audio:
     }
     let visible = has_words || live.is_some_and(|live| !live.segments.is_empty());
     let active = live.is_some_and(|live| live.mode == SessionMode::Active);
+    // Finalizing a recording without transcription only saves its audio. Words the note already
+    // has stay in view; the recording's own notice says it has no transcript.
+    if !visible
+        && let Some(live) = live
+        && live.mode != SessionMode::Inactive
+        && let CaptureMode::SetupRequired(setup) = live.capture
+    {
+        return Screen::SetupRequired(setup);
+    }
     if active && live.is_some_and(|live| live.capture == CaptureMode::RecordOnly) {
         return Screen::Batch {
             requested_live: false,
@@ -2007,6 +2020,7 @@ impl TranscriptView {
             .flat_map(|row| row.words.iter().filter_map(|word| word.id.clone()))
             .filter(|id| self.word_transcripts.get(id) == Some(&transcript))
             .collect();
+        let word_count = word_ids.len();
         let reply = TranscriptStore(self.runtime.clone()).merge(
             transcript,
             first.key.speaker_human_id.clone(),
@@ -2015,6 +2029,9 @@ impl TranscriptView {
         );
         cx.spawn(async move |this, cx| {
             let result = async { reply?.receive().await }.await;
+            if result.is_ok() {
+                speakers::track_assignment("merge", word_count, false);
+            }
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(()) => this.clear_selection(),
@@ -2913,6 +2930,21 @@ impl Render for TranscriptView {
                         "Recording continues. Your transcript will be generated after you stop.",
                     )
                     .into_any_element(),
+                    Screen::SetupRequired(setup) => status(
+                        colors,
+                        dancing_sticks(
+                            "transcript-setup-required",
+                            live.map(|live| live.amplitude).unwrap_or_default(),
+                            rgb(0xa3a3a3).into(),
+                            (80., 36.),
+                            (3., 3.),
+                        )
+                        .into_any_element(),
+                        crate::i18n::t("Recording without a transcript", cx),
+                        // Settings can't open while recording, so the fix waits for the note.
+                        setup.saved_audio_message(cx),
+                    )
+                    .into_any_element(),
                     Screen::Empty {
                         audio: _,
                         error: Some(error),
@@ -2926,19 +2958,27 @@ impl Render for TranscriptView {
                         crate::i18n::t("Transcription failed", cx),
                         error,
                     )
-                    .child(div().mt_6().child(self.retranscribe_button(colors, cx)))
+                    .child(
+                        div()
+                            .mt_6()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(self.retranscribe_button(colors, cx))
+                            .child(self.settings_button(colors, cx)),
+                    )
                     .into_any_element(),
                     Screen::Empty { audio, error: None } => status(
                         colors,
                         waveform(colors),
                         if audio {
-                            crate::i18n::t("Audio available", cx)
+                            crate::i18n::t("Recording without a transcript", cx)
                         } else {
                             crate::i18n::t("No transcript available", cx)
                         },
                         if audio {
                             crate::i18n::t(
-                                "Re-transcribe this audio, or upload a transcript file.",
+                                "Transcribe this audio, or upload a transcript file.",
                                 cx,
                             )
                         } else {
@@ -2956,7 +2996,8 @@ impl Render for TranscriptView {
                             .gap_2()
                             .map(|row| {
                                 if audio {
-                                    row.child(self.retranscribe_button(colors, cx))
+                                    row.child(self.transcribe_now_button(colors, cx))
+                                        .child(self.settings_button(colors, cx))
                                 } else {
                                     row.child(
                                         button(
@@ -3316,6 +3357,28 @@ impl TranscriptView {
                 });
         }
         cx.notify();
+    }
+
+    fn transcribe_now_button(&self, colors: Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        button(
+            "transcript-transcribe-now",
+            colors,
+            crate::i18n::t("Transcribe now", cx),
+            Some(("meeting/RefreshIcon.svg", 16.)),
+            true,
+        )
+        .on_click(cx.listener(|this, _, _, cx| this.tab_action(TabAction::Retranscribe, cx)))
+    }
+
+    fn settings_button(&self, colors: Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        button(
+            "transcript-transcription-settings",
+            colors,
+            crate::i18n::t("Open Settings", cx),
+            None,
+            false,
+        )
+        .on_click(cx.listener(|_, _, _, cx| cx.emit(TranscriptEvent::OpenTranscriptionSettings)))
     }
 
     fn retranscribe_button(&self, colors: Theme, cx: &mut Context<Self>) -> impl IntoElement {
@@ -3894,6 +3957,23 @@ mod tests {
                 requested_live: false
             }
         );
+        live.capture = CaptureMode::SetupRequired(crate::meeting::config::Setup::Provider);
+        assert_eq!(
+            screen(None, Some(&live), false, false),
+            Screen::SetupRequired(crate::meeting::config::Setup::Provider)
+        );
+        assert_eq!(
+            screen(None, Some(&live), true, false),
+            Screen::Ready,
+            "a note's existing words stay in view"
+        );
+        live.mode = SessionMode::Finalizing;
+        assert_eq!(
+            screen(None, Some(&live), false, false),
+            Screen::SetupRequired(crate::meeting::config::Setup::Provider),
+            "finalizing saves the audio rather than a transcript"
+        );
+        live.mode = SessionMode::Active;
         live.capture = CaptureMode::FallbackRecordOnly;
         live.paused = Some("paused".into());
         assert_eq!(

@@ -321,8 +321,14 @@ pub fn preferred_locales() -> Result<Vec<String>> {
 /// has also added in System Settings. `None` means the language is unavailable until
 /// they add it there.
 pub fn resolve_session_locale(languages: &[anlg_language::Language]) -> Option<String> {
-    let preferred = preferred_locales().ok()?;
+    session_locale(&preferred_locales().ok()?, languages)
+}
 
+/// `resolve_session_locale` against an explicit System Settings language list.
+pub fn session_locale(
+    preferred: &[String],
+    languages: &[anlg_language::Language],
+) -> Option<String> {
     if languages.is_empty() {
         return preferred.first().cloned();
     }

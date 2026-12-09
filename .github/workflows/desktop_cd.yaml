@@ -907,7 +907,7 @@ jobs:
           }
 
           $installedApp = Join-Path $installRoot "$env:APP_BINARY.exe"
-          $reportRaw = & $installedApp --print-package
+          $reportRaw = & $installedApp --print-package | Out-String
           if ($LASTEXITCODE -ne 0) {
             throw "Installed Windows app --print-package failed with exit code $LASTEXITCODE"
           }

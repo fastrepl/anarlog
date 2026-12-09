@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use anlg_listener_core::LiveTranscriptDelta;
+use anlg_listener2_core::BatchFailureKind;
 use anlg_transcript::{
     IdentityAssignment, IdentityScope, RenderTranscriptInput, RenderTranscriptWordInput,
 };
@@ -15,6 +16,38 @@ pub const MAX_SNAPSHOT_BYTES: usize = 32 * 1024 * 1024;
 
 pub fn failure(error: impl std::fmt::Display) -> ServiceError {
     ServiceError::Failed(error.to_string().into())
+}
+
+/// A failed transcription and, when the batch provider failed, the content-free kind of that
+/// failure, so the one error report for the job can carry it.
+#[derive(Debug)]
+pub struct TranscriptionError {
+    pub error: ServiceError,
+    pub kind: Option<BatchFailureKind>,
+}
+
+impl From<ServiceError> for TranscriptionError {
+    fn from(error: ServiceError) -> Self {
+        Self { error, kind: None }
+    }
+}
+
+impl From<anlg_listener2_core::Error> for TranscriptionError {
+    fn from(error: anlg_listener2_core::Error) -> Self {
+        match error.kind() {
+            BatchFailureKind::Cancelled => ServiceError::Cancelled.into(),
+            kind => Self {
+                kind: Some(kind),
+                error: failure(error),
+            },
+        }
+    }
+}
+
+impl From<TranscriptionError> for ServiceError {
+    fn from(failed: TranscriptionError) -> Self {
+        failed.error
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
