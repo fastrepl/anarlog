@@ -7,7 +7,7 @@ publish = false
 # Upstream GPUI needs a newer toolchain than the repository workspace, so the native app
 # keeps its own workspace and lockfile. Shared crates are path dependencies.
 [workspace]
-members = [".", "runtime"]
+members = [".", "antigravity", "runtime"]
 
 [workspace.dependencies]
 anlg-agent-access = { path = "../../crates/agent-access", package = "agent-access" }
@@ -155,6 +155,7 @@ base64 = { workspace = true }
 chrono = { workspace = true }
 chrono-tz = { workspace = true }
 csv = "=1.4.0"
+desktop-antigravity = { path = "antigravity" }
 desktop-runtime = { path = "runtime" }
 dirs = { workspace = true }
 flate2 = "=1.1.9"
