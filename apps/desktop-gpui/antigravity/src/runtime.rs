@@ -106,13 +106,12 @@ pub(crate) fn parse_version(version: &str) -> Option<(u64, u64, u64)> {
     Some((parts.next()??, parts.next()??, parts.next()??))
 }
 
-/// Starts `runtime` and checks that it answers `initialize` as a supported `antigravity-acp`.
-/// Returns its version.
-pub(crate) async fn validate(
+/// Starts `runtime` and returns the name and version it answers `initialize` with.
+async fn identify(
     runtime: &Runtime,
     profile: &Path,
     client_version: &str,
-) -> Result<String, Error> {
+) -> Result<(String, String), Error> {
     let cwd = tempfile::tempdir()
         .map_err(|error| Error::Failed(format!("Couldn't prepare Google Antigravity: {error}")))?;
     let agent = Agent::spawn(runtime, profile, cwd.path(), None)?;
@@ -124,8 +123,17 @@ pub(crate) async fn validate(
     agent.close().await;
     let info =
         reply.map_err(|_| Error::Failed("Google Antigravity didn't start in time.".into()))??;
-    let name = info["agentInfo"]["name"].as_str().unwrap_or_default();
-    let version = info["agentInfo"]["version"].as_str().unwrap_or_default();
+    let field = |key: &str| {
+        info["agentInfo"][key]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    };
+    Ok((field("name"), field("version")))
+}
+
+/// The version of an agent that answered as `name`, if it's a supported `antigravity-acp`.
+fn supported(name: &str, version: &str) -> Result<String, Error> {
     if name != AGENT_NAME {
         return Err(Error::Failed(
             "This program isn't Google's antigravity-acp agent.".into(),
@@ -161,7 +169,19 @@ pub(crate) fn path_candidate() -> Option<PathBuf> {
     (cached != Some(None)).then_some(program)
 }
 
-/// A compatible `antigravity-acp` on `PATH`, checked once per file version.
+/// Starts `runtime` and checks that it answers `initialize` as a supported `antigravity-acp`.
+/// Returns its version.
+async fn validate(
+    runtime: &Runtime,
+    profile: &Path,
+    client_version: &str,
+) -> Result<String, Error> {
+    let (name, version) = identify(runtime, profile, client_version).await?;
+    supported(&name, &version)
+}
+
+/// A compatible `antigravity-acp` on `PATH`, checked once per file version. An agent that
+/// couldn't be asked, say for want of a temporary directory, is asked again next time.
 pub(crate) async fn from_path(profile: &Path, client_version: &str) -> Option<Runtime> {
     let program = on_path()?;
     let (key, cached) = checked(&program)?;
@@ -175,7 +195,8 @@ pub(crate) async fn from_path(profile: &Path, client_version: &str) -> Option<Ru
     let version = match cached {
         Some(version) => version,
         None => {
-            let version = validate(&runtime, profile, client_version).await.ok();
+            let (name, version) = identify(&runtime, profile, client_version).await.ok()?;
+            let version = supported(&name, &version).ok();
             *CHECKED.lock().expect("path probe") = Some((key.0, key.1, key.2, version.clone()));
             version
         }
