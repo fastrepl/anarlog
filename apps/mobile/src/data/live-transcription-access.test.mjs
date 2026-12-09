@@ -889,3 +889,37 @@ test("revoking AI consent while Stop is finalizing immediately cancels native dr
   );
   assert.equal(fixture.failures.length, 0);
 });
+
+test("a live stream that ends in an archive with untranscribed audio leaves that audio pending", async (t) => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => {
+    fixture.db = null;
+    db.close();
+  });
+  db.exec(
+    readFileSync(
+      new URL(
+        "../../../../crates/db-app/migrations/20260710223922_canonical_data_model.sql",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  );
+  db.exec(`INSERT INTO sessions (id) VALUES ('note-a');
+    INSERT INTO session_attachments (id, session_id, source_type, source_id, metadata_json)
+      VALUES ('session-audio:note-a', 'note-a', 'session_audio', 'primary', '{"transcript_status":"processing","untranscribed_audio":true}');`);
+  fixture.db = db;
+
+  await markSessionAudioTranscribed("note-a", { scheduleSummary: false });
+
+  assert.deepEqual(
+    JSON.parse(
+      db
+        .prepare(
+          "SELECT metadata_json FROM session_attachments WHERE id = 'session-audio:note-a'",
+        )
+        .get().metadata_json,
+    ),
+    { transcript_status: "processing", untranscribed_audio: true },
+  );
+});

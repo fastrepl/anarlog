@@ -79,13 +79,14 @@ const NATIVE_STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
 /// Every native-startup failure toast shares this id, so a late success can clear it.
 const STARTUP_FAILED_TOAST: &str = "native-startup-failed";
 
-/// Tests hold native startup here, after the runtime is ready, and release it with a result.
-#[cfg(test)]
-struct HeldStartup(
-    std::sync::Mutex<Option<futures::channel::oneshot::Receiver<Result<(), ServiceError>>>>,
+/// Tests and the screens harness hold native startup here, after the runtime is ready, and
+/// release it with a result.
+#[cfg(any(test, debug_assertions))]
+pub struct HeldStartup(
+    pub std::sync::Mutex<Option<futures::channel::oneshot::Receiver<Result<(), ServiceError>>>>,
 );
 
-#[cfg(test)]
+#[cfg(any(test, debug_assertions))]
 impl gpui::Global for HeldStartup {}
 
 struct PendingProduct {
@@ -138,6 +139,8 @@ pub struct ApplicationView {
     toasts: Entity<toasts::Toasts>,
     meeting_open: bool,
     capture_session: Option<SessionId>,
+    /// Why the current recording is made without transcription.
+    capture_setup: Option<crate::meeting::config::Setup>,
     /// The last active phase seen for `capture_session`, so a failure reports where it stopped.
     capture_phase: Phase,
     closing: bool,
@@ -463,7 +466,7 @@ impl ApplicationView {
         let test_capture = cx
             .try_global::<crate::meeting::capture::TestCapture>()
             .cloned();
-        #[cfg(test)]
+        #[cfg(any(test, debug_assertions))]
         let held_startup = cx.try_global::<HeldStartup>().and_then(|held| {
             held.0
                 .lock()
@@ -482,7 +485,7 @@ impl ApplicationView {
                 }
                 state.changed().await.map_err(|_| ServiceError::Closed)?;
             }
-            #[cfg(test)]
+            #[cfg(any(test, debug_assertions))]
             if let Some(held) = held_startup {
                 held.await.map_err(|_| ServiceError::Closed)??;
             }
@@ -511,7 +514,13 @@ impl ApplicationView {
             let native =
                 NativeServices::new(startup_runtime.clone(), storage, effects.clone(), host).await;
             crate::telemetry::restore_identity_finished();
-            crate::telemetry::track("app_started", &[]);
+            crate::telemetry::track(
+                "app_started",
+                &[(
+                    "app_start_ms",
+                    serde_json::json!(crate::telemetry::app_start_ms()),
+                )],
+            );
             crate::telemetry::track("app_opened", &[]);
             crate::telemetry::track_first_open_if_needed(telemetry_store.as_ref());
             let native = native?;
@@ -757,6 +766,7 @@ impl ApplicationView {
             lifecycle: lifecycle::Lifecycle::new(tray_settings),
             toasts,
             capture_session: None,
+            capture_setup: None,
             capture_phase: Phase::Idle,
             meeting_open: false,
             closing: false,
@@ -1002,12 +1012,20 @@ impl ApplicationView {
                         &[("provider", serde_json::json!(update.provider.as_ref()))],
                     );
                 }
+                if let Some(setup) = update.setup
+                    && self.capture_setup.replace(setup).is_none()
+                {
+                    self.recording_without_transcript(setup, cx);
+                }
                 self.capture_session = update.session;
                 self.capture_phase = update.phase;
             }
             Phase::Idle => {
                 if let Some(session) = self.capture_session.take() {
                     crate::telemetry::track("recording_completed", &[]);
+                    if let Some(setup) = self.capture_setup.take() {
+                        self.recorded_without_transcript(setup, cx);
+                    }
                     if let Some(stopped_at_ms) = update.audio_stopped_at_ms {
                         crate::telemetry::track(
                             "recording_failed",
@@ -1036,23 +1054,28 @@ impl ApplicationView {
                     });
                 }
             }
-            Phase::Failed => {
-                if let Some(session) = self.capture_session.take() {
-                    let stage = match self.capture_phase {
-                        Phase::Loading => "start",
-                        Phase::Listening => "recording",
-                        _ => "finalize",
-                    };
-                    let properties = update.error.as_ref().map_or(
-                        crate::telemetry::failure_code_properties(stage, "unknown"),
-                        |error| crate::telemetry::failure_properties(error, stage),
-                    );
-                    crate::telemetry::track("recording_failed", &properties);
-                    lock::capture_ended(&session, cx);
-                }
-            }
+            Phase::Failed => self.capture_phase_failed(update.error.as_ref(), cx),
         }
         self.schedule_capture_phase(cx);
+    }
+
+    fn capture_phase_failed(&mut self, error: Option<&ServiceError>, cx: &mut Context<Self>) {
+        if self.capture_setup.take().is_some() {
+            self.recording_without_transcript_failed(cx);
+        }
+        if let Some(session) = self.capture_session.take() {
+            let stage = match self.capture_phase {
+                Phase::Loading => "start",
+                Phase::Listening => "recording",
+                _ => "finalize",
+            };
+            let properties = error.map_or(
+                crate::telemetry::failure_code_properties(stage, "unknown"),
+                |error| crate::telemetry::failure_properties(error, stage),
+            );
+            crate::telemetry::track("recording_failed", &properties);
+            lock::capture_ended(&session, cx);
+        }
     }
 
     pub(super) fn has_window_chrome(&self) -> bool {
@@ -2089,7 +2112,7 @@ impl ApplicationView {
         self.product_subscriptions = vec![
             cx.observe(&product, |_, _, cx| cx.notify()),
             cx.subscribe(&product, |this, _, event, cx| match event {
-                ProductEvent::NavigateWorkspace => this.leave_product(Route::Empty, cx),
+                ProductEvent::NavigateWorkspace => this.leave_product(Route::Home, cx),
                 ProductEvent::OpenSession(id) => this.leave_product(Route::Session(id.clone()), cx),
                 ProductEvent::Failed(error) => this.status(&error.to_string(), cx),
             }),
@@ -2672,6 +2695,7 @@ impl Render for ApplicationView {
                 .when(self.has_window_chrome(), |view| {
                     view.child(self.title_bar(window, cx))
                 })
+                .children(self.top_row(window, cx))
                 .child(
                     div()
                         .id("application-content-scope")
@@ -2884,6 +2908,7 @@ fn quit_drained(cx: &mut gpui::App) {
         );
         tracing::error!(%error, "the app could not relaunch");
     }
+    crate::telemetry::close_sentry(Duration::from_secs(2));
     cx.quit();
 }
 
