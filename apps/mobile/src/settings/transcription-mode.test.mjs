@@ -40,6 +40,7 @@ const BATCH_ONLY_PROVIDERS = new Set([
   "pyannote",
   "cohere",
   "aquavoice",
+  "fishaudio",
   "amazon_bedrock",
   "custom",
 ]);

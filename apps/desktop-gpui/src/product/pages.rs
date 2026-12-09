@@ -150,111 +150,104 @@ impl PreferencesView {
                         div()
                             .flex()
                             .flex_col()
-                            .gap_6()
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap_4()
-                                    .child(setting_row(
-                                        i18n::t_resolved("Main language", cx),
-                                        None,
-                                        true,
-                                        self.dropdown_select(
-                                            "ai_language",
-                                            languages,
-                                            &main_value,
-                                            i18n::t_resolved("Select language", cx),
-                                            self.writable("ai_language"),
-                                            true,
-                                            controls::CONTROL_WIDTH,
-                                            |this, value, cx| {
-                                                i18n::set_locale(&value, cx);
-                                                this.set("ai_language", json!(value), cx)
-                                            },
-                                            window,
-                                            cx,
-                                        ),
-                                        &colors,
-                                    ))
-                                    .child(
-                                        controls::nested(&colors)
-                                            .pt_2()
-                                            .child(self.spoken_languages(&colors, window, cx)),
-                                    ),
-                            )
+                            .gap_4()
                             .child(setting_row(
-                                i18n::t_resolved("Timezone", cx),
+                                i18n::t_resolved("Main language", cx),
                                 None,
                                 true,
                                 self.dropdown_select(
-                                    "timezone",
-                                    timezones,
-                                    &timezone,
-                                    i18n::t_resolved("Select timezone", cx),
-                                    self.writable("timezone"),
+                                    "ai_language",
+                                    languages,
+                                    &main_value,
+                                    i18n::t_resolved("Select language", cx),
+                                    self.writable("ai_language"),
                                     true,
-                                    288.,
+                                    controls::CONTROL_WIDTH,
                                     |this, value, cx| {
-                                        let value = if value == locale::system_timezone() {
-                                            String::new()
-                                        } else {
-                                            value
-                                        };
-                                        this.set("timezone", json!(value), cx)
+                                        i18n::set_locale(&value, cx);
+                                        this.set("ai_language", json!(value), cx)
                                     },
                                     window,
                                     cx,
                                 ),
                                 &colors,
                             ))
-                            .child(setting_row(
-                                i18n::t_resolved("Week starts on", cx),
-                                None,
-                                true,
-                                self.dropdown_select(
-                                    "week_start",
-                                    vec![
-                                        SelectOption::localized(
-                                            "sunday",
-                                            i18n::t_resolved("Sunday", cx),
-                                        ),
-                                        SelectOption::localized(
-                                            "monday",
-                                            i18n::t_resolved("Monday", cx),
-                                        ),
-                                    ],
-                                    &week_start,
-                                    i18n::t_resolved("Select day", cx),
-                                    self.writable("week_start"),
-                                    false,
-                                    controls::CONTROL_WIDTH,
-                                    |this, value, cx| {
-                                        let value = if value == locale::system_week_start() {
-                                            String::new()
-                                        } else {
-                                            value
-                                        };
-                                        this.set("week_start", json!(value), cx)
-                                    },
-                                    window,
-                                    cx,
-                                ),
-                                &colors,
-                            )),
+                            .child(
+                                controls::nested(&colors)
+                                    .pt_2()
+                                    .child(self.spoken_languages(&colors, window, cx)),
+                            ),
                     ),
             )
             .child(
                 div()
-                    .child(section_title(i18n::t_resolved("Storage", cx)).mb_4())
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_3()
-                            .children(self.data_location(&colors, cx))
-                            .child(self.export_location(&colors, cx)),
-                    ),
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .child(self.advanced_toggle(&colors, cx))
+                    .when(self.advanced_open(), |view| {
+                        view.child(setting_row(
+                            i18n::t_resolved("Timezone", cx),
+                            None,
+                            true,
+                            self.dropdown_select(
+                                "timezone",
+                                timezones,
+                                &timezone,
+                                i18n::t_resolved("Select timezone", cx),
+                                self.writable("timezone"),
+                                true,
+                                288.,
+                                |this, value, cx| {
+                                    let value = if value == locale::system_timezone() {
+                                        String::new()
+                                    } else {
+                                        value
+                                    };
+                                    this.set("timezone", json!(value), cx)
+                                },
+                                window,
+                                cx,
+                            ),
+                            &colors,
+                        ))
+                        .child(setting_row(
+                            i18n::t_resolved("Week starts on", cx),
+                            None,
+                            true,
+                            self.dropdown_select(
+                                "week_start",
+                                vec![
+                                    SelectOption::localized(
+                                        "sunday",
+                                        i18n::t_resolved("Sunday", cx),
+                                    ),
+                                    SelectOption::localized(
+                                        "monday",
+                                        i18n::t_resolved("Monday", cx),
+                                    ),
+                                ],
+                                &week_start,
+                                i18n::t_resolved("Select day", cx),
+                                self.writable("week_start"),
+                                false,
+                                controls::CONTROL_WIDTH,
+                                |this, value, cx| {
+                                    let value = if value == locale::system_week_start() {
+                                        String::new()
+                                    } else {
+                                        value
+                                    };
+                                    this.set("week_start", json!(value), cx)
+                                },
+                                window,
+                                cx,
+                            ),
+                            &colors,
+                        ))
+                        .children(self.data_location(&colors, cx))
+                        .child(self.export_location(&colors, cx))
+                    }),
             )
             .into_any_element()
     }

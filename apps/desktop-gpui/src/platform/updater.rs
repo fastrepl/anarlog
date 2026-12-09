@@ -657,6 +657,28 @@ fn failure(error: impl std::fmt::Display) -> ServiceError {
 mod tests {
     use super::*;
 
+    /// Whether to run `test` here: false once a new process of this test binary ran it alone
+    /// and it passed. A process another test spawns holds copies of this process's descriptors
+    /// until it execs, and a copied lock file keeps its lock after this test closes it.
+    fn alone(test: &str) -> bool {
+        const ALONE: &str = "ANLG_UPDATER_TEST_ALONE";
+        if std::env::var_os(ALONE).is_some() {
+            return true;
+        }
+        let output = crate::platform::process::command(std::env::current_exe().unwrap())
+            .args(["--exact", &format!("platform::updater::tests::{test}")])
+            .env(ALONE, "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        false
+    }
+
     #[test]
     fn a_bundle_update_replaces_the_app_the_executable_runs_from() {
         assert_eq!(
@@ -744,6 +766,9 @@ mod tests {
 
     #[test]
     fn executable_lock_blocks_exclusive_upgrade_while_another_profile_holds_shared() {
+        if !alone("executable_lock_blocks_exclusive_upgrade_while_another_profile_holds_shared") {
+            return;
+        }
         let dir = tempfile::tempdir().unwrap();
         let lock_path = dir.path().join("exec.lock");
 
@@ -765,6 +790,9 @@ mod tests {
 
     #[test]
     fn windows_installer_staging_writes_executable_and_prunes_stale_directories() {
+        if !alone("windows_installer_staging_writes_executable_and_prunes_stale_directories") {
+            return;
+        }
         let root = tempfile::tempdir().unwrap();
         let keep_unrelated = root.path().join("unrelated-dir");
         fs::create_dir(&keep_unrelated).unwrap();

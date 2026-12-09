@@ -129,7 +129,8 @@ pub fn env_with_provider(provider: Provider, api_key: String) -> transcribe_prox
         | Provider::SmallestAI
         | Provider::Meta
         | Provider::Nari
-        | Provider::GoogleGenerativeAi => panic!("{provider} is not configured in the Pro proxy"),
+        | Provider::GoogleGenerativeAi
+        | Provider::FishAudio => panic!("{provider} is not configured in the Pro proxy"),
     }
     env
 }

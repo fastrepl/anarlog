@@ -890,6 +890,12 @@ impl ApplicationView {
                                 matches!(link, desktop_runtime::deeplink::DeepLink::Auth { .. });
                             let billing =
                                 matches!(link, desktop_runtime::deeplink::DeepLink::BillingRefresh);
+                            let download_labels = match &link {
+                                desktop_runtime::deeplink::DeepLink::Auth(callback) => {
+                                    callback.download_labels()
+                                }
+                                _ => Vec::new(),
+                            };
                             let result = match url::Url::parse(&raw) {
                                 Ok(url) if is_auth => {
                                     use crate::product::processing;
@@ -908,7 +914,13 @@ impl ApplicationView {
                             let _ = this.update(cx, |this, cx| match result {
                                 Ok(_) => {
                                     if is_auth {
-                                        crate::telemetry::track("user_signed_in", &[]);
+                                        let properties = download_labels
+                                            .into_iter()
+                                            .map(|(key, value)| {
+                                                (key, serde_json::Value::String(value))
+                                            })
+                                            .collect::<Vec<_>>();
+                                        crate::telemetry::track("user_signed_in", &properties);
                                     } else if !billing {
                                         cloud.notify_manual_refresh(false);
                                     }

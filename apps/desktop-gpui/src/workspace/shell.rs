@@ -442,8 +442,9 @@ impl WorkspaceView {
             let _ = this.update(cx, |this, cx| match result {
                 Ok(()) => {
                     this.ready = true;
-                    this.picker.update(cx, |picker, cx| picker.load(cx));
+                    // The runtime reads one query at a time: the visible note list goes first.
                     this.reload(cx);
+                    this.picker.update(cx, |picker, cx| picker.load(cx));
                     this.watch(cx);
                     this.watch_events(cx);
                     this.folders.update(cx, |folders, cx| folders.watch(cx));

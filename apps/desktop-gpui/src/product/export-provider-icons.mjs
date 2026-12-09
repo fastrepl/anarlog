@@ -33,6 +33,7 @@ const PROVIDERS = {
   deepseek: "DeepSeek",
   elevenlabs: "ElevenLabs",
   fireworks: "Fireworks",
+  fishaudio: "FishAudio",
   github_copilot: "GithubCopilot",
   google_cloud: "GoogleCloud",
   google_generative_ai: "Gemini",
