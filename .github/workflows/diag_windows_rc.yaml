@@ -1,0 +1,58 @@
+name: diag_windows_rc
+on:
+  push:
+    branches: [diag/windows-rc-verify]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: control-2.0.11
+            product: Anarlog
+            exe: anarlog
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RC_RUN: "48215794490"
+      TARGET: ${{ matrix.target }}
+      PRODUCT: ${{ matrix.product }}
+      EXE: ${{ matrix.exe }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/diag
+      - name: Block telemetry
+        run: |
+          $hosts = "$env:SystemRoot\System32\drivers\etc\hosts"
+          $block = @('us.i.posthog.com','us.posthog.com','app.posthog.com','eu.i.posthog.com','i.posthog.com','us-assets.i.posthog.com','eu-assets.i.posthog.com')
+          Add-Content -Path $hosts -Value ("`r`n" + (($block | ForEach-Object { "0.0.0.0 $_" }) -join "`r`n"))
+          ipconfig /flushdns | Out-Null
+      - name: Download installer
+        run: |
+          $dl = "$env:RUNNER_TEMP\dl"
+          New-Item -ItemType Directory -Force $dl | Out-Null
+          if ($env:TARGET -eq 'rc') {
+            gh run download $env:RC_RUN -R $env:GITHUB_REPOSITORY -n anarlog-gpui-staging-windows-x64 -D $dl
+          } else {
+            gh release download desktop_v2.0.11 -R $env:GITHUB_REPOSITORY -p 'anarlog-windows-x86_64-setup.exe*' -D $dl
+          }
+          Get-ChildItem $dl -Recurse -File | ForEach-Object { Write-Host "$($_.Name) $($_.Length) $((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())" }
+          $setup = @(Get-ChildItem $dl -Recurse -File -Filter '*-setup.exe')
+          if ($setup.Count -ne 1) { throw "expected one setup.exe, found $($setup.Count)" }
+          "INSTALLER=$($setup[0].FullName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Install, launch, console and drag check
+        run: ./.github/diag/rc-check.ps1 -Installer $env:INSTALLER -Product $env:PRODUCT -Exe $env:EXE -Out "$env:RUNNER_TEMP\out"
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: diag-${{ matrix.target }}
+          path: ${{ runner.temp }}/out
+          retention-days: 3
