@@ -258,6 +258,7 @@ SELECT
   attachment.size_bytes,
   attachment.sha256,
   COALESCE(json_extract(attachment.metadata_json, '$.transcript_status'), '') AS transcript_status,
+  COALESCE(json_extract(CASE WHEN json_valid(attachment.metadata_json) THEN attachment.metadata_json ELSE '{}' END, '$.untranscribed_audio'), 0) AS untranscribed_audio,
   attachment.created_at,
   CASE WHEN local_state.availability = 'present' THEN 1 ELSE 0 END AS available_locally,
   COALESCE(local_state.relative_path, '') AS local_relative_path,

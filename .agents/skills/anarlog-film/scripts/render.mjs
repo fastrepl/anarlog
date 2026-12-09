@@ -2,12 +2,10 @@
 //   node render.mjs <film.html> shots <outDir> [t1,t2,...]   one PNG per film time (default: every 2s)
 //   node render.mjs <film.html> frames <outDir> [fps]        every frame, for the MP4 (default 30fps)
 // The stage size comes from the page (window.__film.width/height); FILM_SIZE=1080x1920 overrides it.
-// Playwright resolves from PLAYWRIGHT_MODULE, then this repo's node_modules, then a sibling
-// ~/Dev/char/storybook install.
+// Playwright resolves from PLAYWRIGHT_MODULE, then this repo's node_modules.
 import { execSync } from "node:child_process";
 import fs from "node:fs";
 import { createRequire } from "node:module";
-import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -53,7 +51,6 @@ async function loadPlaywright() {
   const bases = [];
   const root = repoRoot();
   if (root) bases.push(path.join(root, "package.json"));
-  bases.push(path.join(os.homedir(), "Dev/char/storybook/package.json"));
   for (const base of bases) {
     tried.push(base);
     if (!fs.existsSync(base)) continue;

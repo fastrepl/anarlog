@@ -176,11 +176,11 @@ impl FloatingDrag {
             }
             if !crate::platform::windows::move_floating_panel(window, anchor, cx) && !was_dragging {
                 #[cfg(not(test))]
-                window.start_window_move();
+                crate::platform::windows::start_window_move(window);
             }
         } else if !was_dragging {
             #[cfg(not(test))]
-            window.start_window_move();
+            crate::platform::windows::start_window_move(window);
         }
     }
 
@@ -799,6 +799,9 @@ impl Render for FloatingBar {
         let body = container.height - px(INSET * 2. + HANDLE_RESERVED);
         let handle = self.hovered && !expanded;
         let error = live.warning.is_some();
+        // A recording without transcription keeps the alert mark until it stops.
+        let setup_required = matches!(live.capture, CaptureMode::SetupRequired(_));
+        let alert = error || setup_required;
         let accent: Hsla = rgb(if error { ERROR_ACCENT } else { ACCENT }).into();
         let notice = live.warning.clone().or_else(|| live.paused.clone());
         let stop_width = if shows_expand {
@@ -813,6 +816,9 @@ impl Render for FloatingBar {
             .debug_selector(|| "floating-stop".into())
             .a11y_button(stop_listening.text)
             .a11y_language(stop_listening.locale)
+            .when(setup_required, |stop| {
+                stop.aria_description(crate::i18n::t("Recording without a transcript", cx))
+            })
             .w(px(stop_width))
             .h(px(ICON_SIZE))
             .rounded(radius::FULL)
@@ -851,7 +857,7 @@ impl Render for FloatingBar {
                                     .child(stop_text),
                             ),
                     )
-                } else if error {
+                } else if alert {
                     stop.child(
                         div()
                             .flex()
