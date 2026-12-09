@@ -315,15 +315,21 @@ pub(crate) async fn install(
         return Err(Error::Cancelled);
     }
 
+    // The installed agent moves aside, not away, until the new one is in place; `staging`
+    // deletes it afterwards.
     let home = dir.join(AGENT_DIR);
+    let previous = staging.path().join("previous");
     if home.exists() {
-        tokio::fs::remove_dir_all(&home)
+        tokio::fs::rename(&home, &previous)
             .await
             .map_err(|e| failed(&e))?;
     }
-    tokio::fs::rename(&unpacked, &home)
-        .await
-        .map_err(|e| failed(&e))?;
+    if let Err(error) = tokio::fs::rename(&unpacked, &home).await {
+        if previous.exists() {
+            let _ = tokio::fs::rename(&previous, &home).await;
+        }
+        return Err(failed(&error));
+    }
     managed(dir).ok_or_else(|| Error::Failed("Google Antigravity wasn't installed.".into()))
 }
 
