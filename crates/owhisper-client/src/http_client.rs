@@ -16,11 +16,28 @@ fn is_loopback(url: &url::Url) -> bool {
     url.host_str().is_some_and(anlg_http::is_loopback_host)
 }
 
-/// A client for requests to `destination` only, skipping the system proxy when it's this machine.
+/// Skips the system proxy for this machine. A redirect elsewhere stops rather than going around
+/// the proxy.
+fn local_only(
+    builder: reqwest::ClientBuilder,
+    policy: reqwest::redirect::Policy,
+) -> reqwest::ClientBuilder {
+    builder
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::custom(move |attempt| {
+            if is_loopback(attempt.url()) {
+                policy.redirect(attempt)
+            } else {
+                attempt.stop()
+            }
+        }))
+}
+
+/// A client for requests to `destination` only.
 pub(crate) fn build_reqwest_client(destination: &str) -> reqwest::Client {
     let builder = reqwest::Client::builder().user_agent(ANARLOG_USER_AGENT);
     if url::Url::parse(destination).is_ok_and(|url| is_loopback(&url)) {
-        builder.no_proxy()
+        local_only(builder, reqwest::redirect::Policy::default())
     } else {
         builder
     }
@@ -39,21 +56,12 @@ pub fn create_client_with_headers(
     let mut headers = HeaderMap::new();
     insert_headers(&mut headers, extra_headers);
     let proxy_headers = !headers.is_empty();
-    let build = |direct: bool| {
+    let build = |local: bool| {
         let builder = |proxy_headers: bool| {
             let policy = redirect_policy(proxy_headers, request_headers.clone());
             let builder = reqwest::Client::builder().user_agent(ANARLOG_USER_AGENT);
-            if direct {
-                // A local server's redirect elsewhere stops rather than going around the proxy.
-                builder
-                    .no_proxy()
-                    .redirect(reqwest::redirect::Policy::custom(move |attempt| {
-                        if is_loopback(attempt.url()) {
-                            policy.redirect(attempt)
-                        } else {
-                            attempt.stop()
-                        }
-                    }))
+            if local {
+                local_only(builder, policy)
             } else {
                 builder.redirect(policy)
             }
@@ -196,15 +204,16 @@ mod tests {
             .proxy(reqwest::Proxy::http(format!("http://{proxy}")).unwrap())
             .build()
             .unwrap();
-        let redirected = create_client()
-            .execute(reqwest::Request::new(
-                reqwest::Method::GET,
-                format!("http://{redirect}/").parse().unwrap(),
-            ))
+        // A local server's redirect elsewhere isn't followed around the proxy.
+        let local = format!("http://{redirect}/");
+        let from_middleware_client = create_client().get(&local).send().await.unwrap();
+        assert_eq!(from_middleware_client.status(), reqwest::StatusCode::FOUND);
+        let from_plain_client = build_reqwest_client(&local)
+            .get(&local)
+            .send()
             .await
             .unwrap();
-        // A local server's redirect elsewhere isn't followed around the proxy.
-        assert_eq!(redirected.status(), reqwest::StatusCode::FOUND);
+        assert_eq!(from_plain_client.status(), reqwest::StatusCode::FOUND);
         let client = route_loopback(
             ClientBuilder::new(proxied),
             reqwest::Client::builder().no_proxy().build().unwrap(),
