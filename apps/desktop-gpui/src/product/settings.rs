@@ -181,6 +181,34 @@ pub struct Setting {
 
 pub type Snapshot = BTreeMap<String, Setting>;
 
+/// How the note list draws its rows: the clock, and whether rows show their folder and tags.
+pub struct Timeline {
+    pub use_24_hour_time: bool,
+    pub timezone: Option<chrono_tz::Tz>,
+    pub show_folder: bool,
+    pub show_tags: bool,
+}
+
+impl Timeline {
+    pub fn new(snapshot: &Snapshot) -> Self {
+        let flag = |key: &str, default: bool| {
+            snapshot
+                .get(key)
+                .and_then(|setting| setting.value.as_bool())
+                .unwrap_or(default)
+        };
+        Self {
+            use_24_hour_time: flag("use_24_hour_time", false),
+            timezone: snapshot
+                .get("timezone")
+                .and_then(|setting| setting.value.as_str())
+                .and_then(|timezone| timezone.parse().ok()),
+            show_folder: flag("sidebar_show_folder", true),
+            show_tags: flag("sidebar_show_tags", false),
+        }
+    }
+}
+
 fn raw<'a>(rows: &'a [Value], key: &str, rank: u64) -> Option<&'a str> {
     rows.iter()
         .find(|row| row["id"] == key && row["source_rank"] == rank)?

@@ -21,6 +21,7 @@ use super::{
     shell::StartupNoteList,
     templates, undo_delete,
 };
+use crate::product::settings;
 
 /// A channel run reads and writes the shipping app's own pinned tabs and recently opened
 /// notes in `store.json`, so they carry over and a rollback keeps any change.
@@ -224,6 +225,33 @@ fn a_superseded_launch_note_list_is_cancelled() {
             list.0.await.unwrap(),
             Err(ServiceError::Cancelled)
         ));
+        runtime.shutdown().await.unwrap();
+    });
+}
+
+/// The launch note list carries the clock and row settings, so a list shown in the first frame
+/// is drawn with them instead of the defaults.
+#[test]
+fn launch_note_list_carries_the_row_settings() {
+    block_on(async {
+        let (_directory, runtime) = start().await;
+        let current =
+            settings::decode(&settings::read(&runtime).unwrap().receive().await.unwrap()).unwrap();
+        for (key, value) in [
+            ("use_24_hour_time", json!(true)),
+            ("timezone", json!("Asia/Seoul")),
+        ] {
+            settings::save(&runtime, key.into(), current[key].clone(), value)
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+        }
+        let list = StartupNoteList::request(&runtime);
+        list.0.await.unwrap().unwrap();
+        let timeline = list.2.await.unwrap();
+        assert!(timeline.use_24_hour_time);
+        assert_eq!(timeline.timezone, Some(chrono_tz::Asia::Seoul));
         runtime.shutdown().await.unwrap();
     });
 }
