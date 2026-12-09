@@ -20,20 +20,29 @@ export function withRangedAsset<T extends { url?: unknown }>(manifest: T): T {
   };
 }
 
+export const WINDOWS_BRIDGE_PAUSED = true;
+
+function noUpdate() {
+  return new Response(null, {
+    status: 204,
+    headers: { "Cache-Control": "no-store" },
+  });
+}
+
 export async function windowsBridgeFeed(request = fetch) {
   const manifest = await request(WINDOWS_BRIDGE_FEED)
     .then((response) => (response.status === 200 ? response.json() : null))
     .catch(() => null);
-  if (!manifest) {
-    return new Response(null, {
-      status: 204,
-      headers: { "Cache-Control": "no-store" },
-    });
-  }
+  if (!manifest) return noUpdate();
   return Response.json(withRangedAsset(manifest), {
     headers: {
       "Cache-Control": "no-store",
       "Vercel-CDN-Cache-Control": CDN_CACHE,
     },
   });
+}
+
+export async function windowsBridgeResponse(request = fetch) {
+  if (WINDOWS_BRIDGE_PAUSED) return noUpdate();
+  return windowsBridgeFeed(request);
 }
