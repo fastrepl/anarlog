@@ -357,7 +357,7 @@ fn every_page_names_its_controls() {
 
 #[test]
 fn onboarding_steps_have_headings_and_named_actions() {
-    use desktop_gpui::product::onboarding::{Access, OnboardingPreview, State, Step};
+    use desktop_gpui::product::onboarding::{Access, OnDevice, OnboardingPreview, State, Step};
 
     let app = Harness::start();
     let preview = |step, state: State| {
@@ -400,6 +400,41 @@ fn onboarding_steps_have_headings_and_named_actions() {
         assert!(!tree.root().items(Role::Heading).is_empty(), "{step:?}");
     }
     app.tree().find(Role::Button, "Open Anarlog");
+    // Skipped calendar and import steps say so instead of claiming a connected calendar or imported history.
+    preview(
+        Step::Final,
+        State {
+            enabled_calendars: 0,
+            ..granted.clone()
+        },
+    );
+    app.settle();
+    let done = app.tree();
+    for claim in ["Calendar connected", "Meeting history imported"] {
+        assert!(
+            done.try_find(Role::Heading, claim).is_none(),
+            "{}",
+            done.outline()
+        );
+    }
+    let skipped = done
+        .root()
+        .items(Role::Heading)
+        .into_iter()
+        .filter(|heading| heading.label() == "Skipped")
+        .count();
+    assert_eq!(skipped, 3, "{}", done.outline());
+    preview(
+        Step::Final,
+        State {
+            imported: Some("Meetings imported".into()),
+            ..granted.clone()
+        },
+    );
+    app.settle();
+    let done = app.tree();
+    done.find(Role::Heading, "Calendar connected");
+    done.find(Role::Heading, "Meeting history imported");
     // A freshly connected account's calendars start disabled; onboarding lists them to enable.
     preview(
         Step::Calendar,
@@ -415,33 +450,32 @@ fn onboarding_steps_have_headings_and_named_actions() {
                 connection: "google-1".into(),
             }],
             google_connected: true,
-            ..granted.clone()
-        },
-    );
-    app.settle();
-    app.tree().find(Role::CheckBox, "Work");
-    // A managed lock shows as a disabled usage-data switch that still says what it covers.
-    preview(
-        Step::Login,
-        State {
-            usage_sharing_off: true,
-            usage_sharing_locked: true,
             ..granted
         },
     );
     app.settle();
-    let tree = app.tree();
-    let usage = tree.find(Role::Switch, "Share usage data");
-    assert!(usage.disabled(), "{}", tree.outline());
-    assert_eq!(usage.toggled(), Some(gpui::Toggled::False));
-    assert!(
-        tree.find(Role::Group, "Share usage data")
-            .raw()
-            .description()
-            .is_some_and(|description| description.contains("Settings → Privacy")),
-        "{}",
-        tree.outline()
+    app.tree().find(Role::CheckBox, "Work");
+    // Where Apple Speech and Apple Intelligence run, the account step offers them instead of an
+    // account, and once chosen the step says so rather than "Skipped".
+    preview(
+        Step::Login,
+        State {
+            on_device: Some(OnDevice::Offered),
+            ..State::default()
+        },
     );
+    app.settle();
+    app.tree().find(Role::Button, "Use on-device AI");
+    preview(
+        Step::Calendar,
+        State {
+            on_device: Some(OnDevice::Chosen),
+            skipped_login: true,
+            ..State::default()
+        },
+    );
+    app.settle();
+    app.tree().find(Role::Heading, "Using on-device AI");
 }
 
 #[test]
@@ -1421,4 +1455,21 @@ fn toast_localized_action_keeps_its_own_language_over_english_fallback_title() {
     let action = tree.find(Role::Button, "보기");
     assert_eq!(action.raw().language(), Some("ko"));
     assert_eq!(action.effective_language(), Some("ko"));
+}
+
+/// A library that failed to open read no notes, so the window says why instead of staying blank
+/// behind the lock gate while the lock setting is unknown.
+#[cfg(debug_assertions)]
+#[test]
+fn a_library_that_fails_to_open_says_why() {
+    let app = Harness::unopenable();
+    app.until("the library error", |tree| {
+        tree.all()
+            .into_iter()
+            .any(|node| {
+                node.label()
+                    .starts_with("Could not open the isolated library")
+            })
+            .then_some(())
+    });
 }

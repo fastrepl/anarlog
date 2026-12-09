@@ -738,7 +738,7 @@ impl Render for TrialDialogs {
                         crate::telemetry::track(
                             "upgrade_clicked",
                             &[
-                                ("plan", json!("pro")),
+                                ("target_plan", json!("pro")),
                                 ("period", json!("monthly")),
                                 ("source", json!("trial_ended")),
                             ],
