@@ -458,6 +458,20 @@ pub fn show_main(window: &Window, cx: &App) -> Result<()> {
     }
 }
 
+/// A Windows release build has no console of its own, so a command-line flag's output goes to
+/// the console it was started from unless that output is already redirected.
+pub fn attach_parent_console() {
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::System::Console::{
+            ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_OUTPUT_HANDLE,
+        };
+        if unsafe { GetStdHandle(STD_OUTPUT_HANDLE) }.is_err() {
+            let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+        }
+    }
+}
+
 /// GPUI's pinned Windows backend only maximizes; the titlebar must also restore.
 pub fn toggle_maximize(window: &Window) {
     #[cfg(target_os = "windows")]

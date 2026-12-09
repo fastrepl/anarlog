@@ -29,11 +29,13 @@ fn main() -> anyhow::Result<()> {
             .map(PathBuf::from),
     )? {
         Launch::Help => {
+            desktop_gpui::platform::windows::attach_parent_console();
             println!("{}", launch::HELP);
             return Ok(());
         }
         Launch::CrashReporter => return Ok(()),
         Launch::Package => {
+            desktop_gpui::platform::windows::attach_parent_console();
             println!("{}", package::report());
             return Ok(());
         }
