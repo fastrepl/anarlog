@@ -1,4 +1,4 @@
-import { appendFileSync, realpathSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 // A release regressed when its crash-free session rate is more than half a point below the
@@ -152,14 +152,12 @@ async function main() {
     now: new Date().toISOString(),
     token: process.env.SENTRY_AUTH_TOKEN,
   });
-  const result = { ...compare(metrics.current, metrics.previous), ...metrics };
-  console.log(JSON.stringify(result, null, 2));
-  if (process.env.GITHUB_OUTPUT) {
-    appendFileSync(
-      process.env.GITHUB_OUTPUT,
-      `verdict=${result.verdict}\nreasons=${result.reasons.join("; ")}\n`,
-    );
-  }
+  console.log(
+    JSON.stringify({
+      ...compare(metrics.current, metrics.previous),
+      ...metrics,
+    }),
+  );
 }
 
 if (
