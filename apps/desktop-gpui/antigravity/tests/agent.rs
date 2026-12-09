@@ -58,6 +58,8 @@ enum Turn {
     StopReading,
     /// Never answers `initialize`.
     HoldInitialize,
+    /// Ends the reply at its token limit.
+    CutOff,
 }
 
 #[test]
@@ -99,6 +101,13 @@ fn fake_agent_that_stops_reading() {
 fn fake_agent_that_never_starts() {
     if let Some(home) = home() {
         serve(&home, Turn::HoldInitialize, "1.5.2");
+    }
+}
+
+#[test]
+fn fake_agent_cut_off() {
+    if let Some(home) = home() {
+        serve(&home, Turn::CutOff, "1.5.2");
     }
 }
 
@@ -230,7 +239,7 @@ fn serve(home: &Path, turn: Turn, version: &str) {
                         }}),
                     );
                 }
-                json!({"stopReason": "end_turn"})
+                json!({"stopReason": if turn == Turn::CutOff { "max_tokens" } else { "end_turn" }})
             }
             "logout" => {
                 let _ = std::fs::remove_file(&token);
@@ -461,6 +470,17 @@ async fn a_stop_while_a_long_prompt_is_still_being_written_ends_the_reply() {
             .join(format!("{SESSION}.db"))
             .exists()
     );
+}
+
+#[tokio::test]
+async fn a_reply_cut_off_at_its_token_limit_is_an_error() {
+    let root = tempfile::tempdir().unwrap();
+    let profile = root.path().join("profile");
+    let antigravity = Antigravity::new(root.path().to_owned(), "test");
+    sign_in(&antigravity, &fake("fake_agent"), &profile).await;
+
+    let result = generate(&antigravity, &fake("fake_agent_cut_off"), "").await;
+    assert!(matches!(result, Err(Error::Failed(message)) if message.contains("cut off")));
 }
 
 #[tokio::test]

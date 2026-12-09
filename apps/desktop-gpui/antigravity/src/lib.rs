@@ -432,11 +432,18 @@ impl Antigravity {
                 reply.handle(message)?;
             }
             match done["stopReason"].as_str() {
+                Some("end_turn") => Ok(()),
                 Some("cancelled") => Err(Error::Cancelled),
                 Some("refusal") => Err(Error::Failed(
                     "Google Antigravity declined to answer this request.".into(),
                 )),
-                _ => Ok(()),
+                Some("max_tokens" | "max_turn_requests") => Err(Error::Failed(
+                    "Google Antigravity's reply was cut off before it finished.".into(),
+                )),
+                other => Err(Error::Failed(format!(
+                    "Google Antigravity ended the reply without finishing it ({}).",
+                    other.unwrap_or("no reason given")
+                ))),
             }
         }
         .await;
