@@ -1099,7 +1099,7 @@ pub(super) fn audio_rms(samples: &[f32]) -> f64 {
     (sum_of_squares / samples.len() as f64).sqrt()
 }
 
-fn transcribe_soniqo_samples(
+pub(super) fn transcribe_soniqo_samples(
     model: anlg_transcribe_soniqo::SoniqoModel,
     samples: &[f32],
     language: Option<&str>,

@@ -14772,6 +14772,7 @@ dependencies = [
  "audio-chunking",
  "audio-utils",
  "axum",
+ "data",
  "futures-util",
  "owhisper-interface",
  "serde_json",
