@@ -399,11 +399,17 @@ impl NativeServices {
                 desktop_runtime::ShutdownPhase::StopServices,
                 Box::new(move || {
                     Box::pin(async move {
-                        let _ = tokio::time::timeout(
+                        let closed = tokio::time::timeout(
                             std::time::Duration::from_secs(8),
                             antigravity.close(),
                         )
                         .await;
+                        // Quit goes on regardless: holding it would keep the agent running too.
+                        if closed.is_err() {
+                            tracing::warn!(
+                                "Google Antigravity didn't stop within 8 seconds of quit; its session files may remain until sign-out"
+                            );
+                        }
                         Ok(())
                     })
                 }),

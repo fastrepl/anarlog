@@ -282,10 +282,9 @@ impl Antigravity {
         }
         .await;
         agent.close().await;
-        if let Some(id) = session {
-            remove_session_files(&profile, &id).await;
-        }
+        let cleaned = remove_session_files(&profile, session.as_deref()).await;
         let account = result?;
+        cleaned?;
         self.save_account(&account)?;
         Ok(account)
     }
@@ -304,10 +303,8 @@ impl Antigravity {
         })
         .await;
         agent.close().await;
-        if let Some(id) = session {
-            remove_session_files(&profile, &id).await;
-        }
-        match result {
+        let cleaned = remove_session_files(&profile, session.as_deref()).await;
+        match result.and_then(|account| cleaned.map(|()| account)) {
             Ok(account) => {
                 self.save_account(&account)?;
                 Ok(account)
@@ -345,10 +342,12 @@ impl Antigravity {
             let _ = tokio::time::timeout(Duration::from_secs(30), logout).await;
             agent.close().await;
         }
+        // The account file is what offers Sign out again, so it goes only with the profile.
+        remove_dir(&profile).await.map_err(|error| {
+            Error::Failed(format!("Couldn't remove the Google sign-in: {error}"))
+        })?;
         self.forget_account();
-        remove_dir(&profile)
-            .await
-            .map_err(|error| Error::Failed(format!("Couldn't remove the Google sign-in: {error}")))
+        Ok(())
     }
 
     /// One reply from `model` (the agent's default when empty), streamed into `events`.
@@ -451,13 +450,11 @@ impl Antigravity {
         }
         .await;
         agent.close().await;
-        if let Some(id) = session {
-            remove_session_files(&profile, &id).await;
-        }
+        let cleaned = remove_session_files(&profile, session.as_deref()).await;
         if result == Err(Error::SignInRequired) {
             self.forget_account();
         }
-        result
+        result.and(cleaned)
     }
 }
 
@@ -676,17 +673,29 @@ fn prepare_profile(profile: &Path) -> Result<(), Error> {
 }
 
 /// The agent keeps each conversation in the profile; a reply's transcript shouldn't outlive it.
-async fn remove_session_files(profile: &Path, id: &str) {
-    if !is_session_id(id) {
-        return;
-    }
+async fn remove_session_files(profile: &Path, id: Option<&str>) -> Result<(), Error> {
+    let Some(id) = id.filter(|id| is_session_id(id)) else {
+        return Ok(());
+    };
     let data = profile.join("antigravity-acp");
     let conversations = data.join("conversations");
-    for suffix in [".db", ".db-wal", ".db-shm", ".db-journal", ".meta"] {
-        let _ = tokio::fs::remove_file(conversations.join(format!("{id}{suffix}"))).await;
+    let mut files: Vec<_> = [".db", ".db-wal", ".db-shm", ".db-journal", ".meta"]
+        .iter()
+        .map(|suffix| conversations.join(format!("{id}{suffix}")))
+        .collect();
+    files.push(data.join("annotations").join(format!("{id}.pbtxt")));
+    let mut removed = remove_dir(&data.join("brain").join(id)).await;
+    for file in files {
+        removed = removed.and(match tokio::fs::remove_file(file).await {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            result => result,
+        });
     }
-    let _ = tokio::fs::remove_dir_all(data.join("brain").join(id)).await;
-    let _ = tokio::fs::remove_file(data.join("annotations").join(format!("{id}.pbtxt"))).await;
+    removed.map_err(|error| {
+        Error::Failed(format!(
+            "Couldn't delete Google Antigravity's copy of the conversation: {error}"
+        ))
+    })
 }
 
 async fn remove_dir(path: &Path) -> std::io::Result<()> {
