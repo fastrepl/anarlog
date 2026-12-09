@@ -14,13 +14,16 @@ jobs:
           - target: control-2.0.11
             product: Anarlog
             exe: anarlog
+          - target: rc
+            product: Anarlog Staging
+            exe: anarlog-staging
     runs-on: windows-latest
     defaults:
       run:
         shell: pwsh
     env:
       GH_TOKEN: ${{ github.token }}
-      RC_RUN: "48215794490"
+      RC_RUN: "48222731982"
       TARGET: ${{ matrix.target }}
       PRODUCT: ${{ matrix.product }}
       EXE: ${{ matrix.exe }}
