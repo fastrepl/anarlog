@@ -458,6 +458,7 @@ impl ModelService {
                 let base = format!("http://127.0.0.1:{port}");
                 let client = reqwest::Client::builder()
                     .timeout(Duration::from_secs(2))
+                    .no_proxy()
                     .build()
                     .map_err(failure)?;
                 let mut ready = false;

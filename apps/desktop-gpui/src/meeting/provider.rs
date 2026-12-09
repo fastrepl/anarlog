@@ -156,13 +156,17 @@ impl HttpProvider {
             _ => Protocol::OpenAi,
         };
         let timeout = request_timeout(&connection.provider, &connection.base_url);
+        let mut client = reqwest::Client::builder()
+            .user_agent(ANARLOG_USER_AGENT)
+            .connect_timeout(Duration::from_secs(15))
+            .redirect(reqwest::redirect::Policy::none());
+        if reqwest::Url::parse(connection.base_url.trim())
+            .is_ok_and(|url| crate::product::providers::is_loopback_url(&url))
+        {
+            client = client.no_proxy();
+        }
         Ok(Self {
-            client: reqwest::Client::builder()
-                .user_agent(ANARLOG_USER_AGENT)
-                .connect_timeout(Duration::from_secs(15))
-                .redirect(reqwest::redirect::Policy::none())
-                .build()
-                .map_err(failure)?,
+            client: client.build().map_err(failure)?,
             connection,
             protocol,
             timeout,

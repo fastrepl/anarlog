@@ -333,6 +333,21 @@ pub(crate) fn is_private_network_url(url: &reqwest::Url) -> bool {
     url.host_str().is_some_and(is_private_network_host)
 }
 
+/// A server on this machine, which no system proxy can reach for it. Requests to one skip the
+/// system proxy, as browsers do: reqwest reads Windows' proxy bypass list but doesn't honour
+/// its `<local>` and `127.*` entries, so local model servers were sent to the proxy.
+pub(crate) fn is_loopback_url(url: &reqwest::Url) -> bool {
+    match url.host() {
+        Some(url::Host::Domain(host)) => {
+            let host = host.trim_end_matches('.').to_ascii_lowercase();
+            host == "localhost" || host.ends_with(".localhost")
+        }
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    }
+}
+
 fn api_key_required(kind: ProviderKind, provider: &str) -> bool {
     catalog(kind)
         .iter()
