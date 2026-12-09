@@ -57,6 +57,7 @@ export type SessionAudioRow = {
   size_bytes: number;
   sha256: string;
   transcript_status: string;
+  untranscribed_audio: number;
   created_at: string;
   available_locally: number;
   local_relative_path: string;
@@ -78,6 +79,8 @@ export type SessionAudio = {
   sizeBytes: number;
   sha256: string;
   transcriptStatus: string;
+  /** Recorded by a desktop without transcription; that desktop transcribes it. */
+  recordedWithoutTranscription: boolean;
   createdAt: string;
   availableLocally: boolean;
   localRelativePath: string | null;
@@ -111,6 +114,7 @@ export function mapSessionAudioRows(
     sizeBytes: row.size_bytes,
     sha256: row.sha256,
     transcriptStatus: row.transcript_status,
+    recordedWithoutTranscription: row.untranscribed_audio === 1,
     createdAt: row.created_at,
     availableLocally,
     localRelativePath: availableLocally ? row.local_relative_path : null,

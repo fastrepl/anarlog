@@ -263,21 +263,54 @@ async fn canonical_provider_settings_cloud_admission_and_local_paths() {
     fixture.close().await;
 }
 
-/// FAS-282: Record failed with a bare "Choose a provider" toast when no transcription was set
-/// up or Anarlog's was unusable (signed out, lapsed plan), even with an on-device engine ready.
+/// 2.0 refused to record when transcription needed setup; 1.x recorded the audio anyway. A start
+/// now uses an installed on-device engine, else records audio only and names the fix, and with
+/// "Don't save audio" it still refuses since nothing could be transcribed later.
 #[tokio::test]
-async fn start_needing_transcription_setup_uses_a_ready_on_device_engine_or_names_the_fix() {
+async fn start_needing_transcription_setup_uses_on_device_or_records_audio_only() {
     use super::config::{CloudAccess, OnDeviceStatus, SIGN_IN_FOR_AI, Setup};
 
     let fixture = Fixture::new().await;
     let mut services = fixture.providers("http://127.0.0.1:4321");
-    let setup = |result: desktop_runtime::Result<super::capture::CaptureConfig>| {
-        Setup::of(&result.err().expect("start should need setup"))
+    let audio_only = |config: super::capture::CaptureConfig| {
+        assert_eq!(
+            config.params.transcription_mode,
+            anlg_listener_core::TranscriptionMode::Batch
+        );
+        assert_eq!(config.params.retain_audio, Some(true));
+        assert!(config.params.base_url.is_empty() && config.params.api_key.is_empty());
+        assert!(config.recovery.is_none());
+        config.setup
     };
     assert_eq!(
-        setup(services.capture(fixture.session.clone()).await),
+        audio_only(services.capture(fixture.session.clone()).await.unwrap()),
         Some(Setup::Provider)
     );
+    // "Transcribe now" before setup names the same fix where no on-device engine stands in.
+    let mut without_cloud = services.clone();
+    without_cloud.cloud =
+        Arc::new(|| Box::pin(async { panic!("cloud resolver must not be called") }));
+    let request = crate::dictation::transcribe::Request {
+        preferences: super::config::preferences(&fixture.runtime).await.unwrap(),
+    };
+    let error = crate::dictation::transcribe::target(&without_cloud, &request)
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(Setup::of(&error), Some(Setup::Provider));
+    fixture.setting("audio_retention", json!("none")).await;
+    assert_eq!(
+        Setup::of(
+            &services
+                .capture(fixture.session.clone())
+                .await
+                .err()
+                .unwrap()
+        ),
+        Some(Setup::Provider)
+    );
+    fixture.setting("audio_retention", json!("oneMonth")).await;
+
     fixture
         .setting("current_stt_provider", json!("deepgram"))
         .await;
@@ -285,7 +318,7 @@ async fn start_needing_transcription_setup_uses_a_ready_on_device_engine_or_name
     let secret = services.secret.clone();
     services.secret = Arc::new(|_, _| Box::pin(async { Ok(None) }));
     assert_eq!(
-        setup(services.capture(fixture.session.clone()).await),
+        audio_only(services.capture(fixture.session.clone()).await.unwrap()),
         Some(Setup::ApiKey)
     );
     services.secret = secret;
@@ -307,6 +340,7 @@ async fn start_needing_transcription_setup_uses_a_ready_on_device_engine_or_name
     });
     let fallback = services.capture(fixture.session.clone()).await.unwrap();
     assert_eq!(fallback.provider, "soniqo");
+    assert_eq!(fallback.setup, None);
     assert_eq!(
         fallback.params.base_url,
         anlg_transcribe_soniqo::LOCAL_BASE_URL
@@ -320,7 +354,7 @@ async fn start_needing_transcription_setup_uses_a_ready_on_device_engine_or_name
     );
     fixture.setting("spoken_languages", json!("[\"ja\"]")).await;
     assert_eq!(
-        setup(services.capture(fixture.session.clone()).await),
+        audio_only(services.capture(fixture.session.clone()).await.unwrap()),
         Some(Setup::Provider),
         "Parakeet can't transcribe a Japanese meeting"
     );
@@ -392,7 +426,7 @@ async fn start_needing_transcription_setup_uses_a_ready_on_device_engine_or_name
     services.cloud =
         Arc::new(|| Box::pin(async { Err(ServiceError::Failed(SIGN_IN_FOR_AI.into())) }));
     assert_eq!(
-        setup(services.capture(fixture.session.clone()).await),
+        audio_only(services.capture(fixture.session.clone()).await.unwrap()),
         Some(Setup::SignIn)
     );
     services.cloud = Arc::new(|| {
@@ -405,7 +439,7 @@ async fn start_needing_transcription_setup_uses_a_ready_on_device_engine_or_name
         })
     });
     assert_eq!(
-        setup(services.capture(fixture.session.clone()).await),
+        audio_only(services.capture(fixture.session.clone()).await.unwrap()),
         Some(Setup::Plan)
     );
     services.local =
@@ -420,7 +454,13 @@ async fn start_needing_transcription_setup_uses_a_ready_on_device_engine_or_name
     });
     fixture.setting("audio_retention", json!("none")).await;
     assert_eq!(
-        setup(services.capture(fixture.session.clone()).await),
+        Setup::of(
+            &services
+                .capture(fixture.session.clone())
+                .await
+                .err()
+                .unwrap()
+        ),
         Some(Setup::Plan),
         "without saved audio, a batch-only engine can't record"
     );
@@ -721,6 +761,8 @@ async fn first_chat_send_creates_its_group_without_creating_a_summary() {
 #[tokio::test]
 async fn provider_admission_failure_exits_preparing_and_allows_retry() {
     let fixture = Fixture::new().await;
+    // With "Don't save audio", a missing provider refuses to start, so the failure path is exercised.
+    fixture.setting("audio_retention", json!("none")).await;
     let services = fixture.providers("http://127.0.0.1");
     let capture = super::capture::CaptureService::spawn(
         fixture.runtime.clone(),
@@ -772,6 +814,7 @@ async fn retrying_capture_prepare_replaces_the_lifecycle_marker() {
         retention: Retention::Forever,
         memo: String::new(),
         recovery: None,
+        setup: None,
     };
     let first: Arc<str> = uuid::Uuid::new_v4().to_string().into();
     let second: Arc<str> = uuid::Uuid::new_v4().to_string().into();
@@ -846,6 +889,7 @@ async fn retrying_capture_prepare_replaces_the_lifecycle_marker() {
         retained: true,
         exact_chunk_stamp: true,
         allow_legacy_pre_start: false,
+        audio_only: None,
     };
     let inherited = marker["inheritedCaptures"]
         .as_array()
@@ -886,6 +930,7 @@ async fn retrying_after_a_backward_clock_keeps_the_earlier_pending_target() {
         retention: Retention::Forever,
         memo: String::new(),
         recovery: None,
+        setup: None,
     };
     let first: Arc<str> = uuid::Uuid::new_v4().to_string().into();
     let second: Arc<str> = uuid::Uuid::new_v4().to_string().into();
@@ -954,6 +999,7 @@ async fn retrying_after_a_backward_clock_keeps_the_earlier_pending_target() {
         retained: true,
         exact_chunk_stamp: true,
         allow_legacy_pre_start: false,
+        audio_only: None,
     };
     let targets = marker["inheritedCaptures"]
         .as_array()
@@ -1185,6 +1231,7 @@ async fn backdated_retry_keeps_earlier_chunk_with_distinct_recorder_timestamp() 
         retained: true,
         exact_chunk_stamp: true,
         allow_legacy_pre_start: false,
+        audio_only: None,
     };
     let inherited = vec![super::recovery::CaptureTarget {
         transcript: a.into(),
@@ -1197,6 +1244,7 @@ async fn backdated_retry_keeps_earlier_chunk_with_distinct_recorder_timestamp() 
         retained: true,
         exact_chunk_stamp: false,
         allow_legacy_pre_start: true,
+        audio_only: None,
     }];
     // The earlier chunk must resolve to the inherited attempt, not the backdated retry.
     super::capture::release_attempt_chunks(&directory, &primary, &inherited, i64::MAX, true)
@@ -1236,6 +1284,7 @@ async fn release_attempt_chunks_releases_current_past_a_full_page_of_inherited()
         retained: true,
         exact_chunk_stamp: true,
         allow_legacy_pre_start: false,
+        audio_only: None,
     };
     let inherited = vec![super::recovery::CaptureTarget {
         transcript: uuid::Uuid::new_v4().to_string().into(),
@@ -1248,6 +1297,7 @@ async fn release_attempt_chunks_releases_current_past_a_full_page_of_inherited()
         retained: true,
         exact_chunk_stamp: false,
         allow_legacy_pre_start: true,
+        audio_only: None,
     }];
     super::capture::release_attempt_chunks(&directory, &primary, &inherited, i64::MAX, true)
         .await
@@ -1658,6 +1708,7 @@ async fn same_millisecond_retry_assigns_distinct_chunk_stamp_and_preserves_earli
         retention: Retention::Forever,
         memo: String::new(),
         recovery: None,
+        setup: None,
     };
     let first: Arc<str> = uuid::Uuid::new_v4().to_string().into();
     let second: Arc<str> = uuid::Uuid::new_v4().to_string().into();
@@ -1710,6 +1761,7 @@ async fn same_millisecond_retry_assigns_distinct_chunk_stamp_and_preserves_earli
         retained: true,
         exact_chunk_stamp: true,
         allow_legacy_pre_start: false,
+        audio_only: None,
     };
     super::capture::release_attempt_chunks(
         &directory,
@@ -4157,6 +4209,59 @@ async fn transcription_keeps_the_main_language_with_additional_ones() {
 }
 
 #[tokio::test]
+async fn transcribe_now_without_a_provider_choice_does_not_upload_to_pro_cloud() {
+    let fixture = Fixture::new().await;
+    let services = fixture.providers("http://cloud.invalid");
+    let request = crate::dictation::transcribe::Request {
+        preferences: super::config::preferences(&fixture.runtime).await.unwrap(),
+    };
+    let error = crate::dictation::transcribe::target(&services, &request)
+        .await
+        .map(|target| target.provider)
+        .unwrap_err();
+    assert_eq!(
+        super::config::Setup::of(&error),
+        Some(super::config::Setup::Provider)
+    );
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn transcribe_now_without_a_provider_choice_uses_an_installed_engine_for_its_languages() {
+    let fixture = Fixture::new().await;
+    let mut services = fixture.providers("http://cloud.invalid");
+    services.local = Arc::new(|_| Box::pin(async { Ok("soniqo://local".into()) }));
+    services.on_device = Arc::new(|| {
+        Box::pin(async {
+            super::config::OnDeviceStatus {
+                installed_stt_models: ["soniqo-parakeet-batch".to_owned()].into(),
+                ..Default::default()
+            }
+        })
+    });
+    let target = async |language: &str| {
+        fixture.setting("ai_language", json!(language)).await;
+        let request = crate::dictation::transcribe::Request {
+            preferences: super::config::preferences(&fixture.runtime).await.unwrap(),
+        };
+        crate::dictation::transcribe::target(&services, &request)
+            .await
+            .map(|target| target.provider)
+    };
+
+    assert!(matches!(
+        target("en").await,
+        Ok(anlg_listener2_core::BatchProvider::Soniqo)
+    ));
+    assert_eq!(
+        super::config::Setup::of(&target("ja").await.unwrap_err()),
+        Some(super::config::Setup::Provider),
+        "Parakeet can't transcribe Japanese, and Pro cloud was never chosen"
+    );
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn dictation_keeps_an_undownloaded_on_device_model_off_pro_cloud() {
     use super::config::Setup;
 
@@ -4209,6 +4314,27 @@ async fn apple_speech_readiness_targets_the_meeting_language_not_the_primary_loc
         Err(anlg_transcribe_speechanalyzer::Error::NoSupportedSystemLanguage)
     ));
     fixture.close().await;
+}
+
+#[test]
+fn an_apple_speech_fallback_must_have_every_language_it_transcribes_in_batch() {
+    let languages = |codes: &[&str]| -> Vec<anlg_language::Language> {
+        codes.iter().map(|code| code.parse().unwrap()).collect()
+    };
+    let ready = |preferred: &[&str], codes: &[&str], batch: bool| {
+        let preferred: Vec<String> = preferred.iter().map(|&locale| locale.to_owned()).collect();
+        super::config::apple_speech_ready(&preferred, &languages(codes), batch, |locale| {
+            locale == "en-US"
+        })
+    };
+
+    assert!(ready(&["en-US"], &["en"], true));
+    assert!(!ready(&["en-US"], &["en", "hi"], true));
+    assert!(!ready(&["en-US", "hi-IN"], &["en", "hi"], true));
+    assert!(
+        ready(&["en-US"], &["en", "hi"], false),
+        "a live meeting still runs its first language"
+    );
 }
 
 /// A tenth of a second of silence; recovery chunks keep their `.mp3` name, decoders probe content.
@@ -4301,6 +4427,93 @@ async fn dont_save_startup_recovery_transcribes_every_chunk_page_before_deleting
             .iter()
             .any(|word| word.start_ms >= 129_000)
     );
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn recovery_transcribes_a_configured_attempt_after_an_audio_only_one() {
+    let fixture = Fixture::new().await;
+    let server = provider_fixture().await;
+    fixture
+        .setting("current_stt_provider", json!("deepgram"))
+        .await;
+    fixture.setting("current_stt_model", json!("nova-3")).await;
+    fixture.setting("spoken_languages", json!("[\"en\"]")).await;
+    fixture
+        .setting("ai_provider:stt:deepgram", json!({"base_url":server.url}))
+        .await;
+    let directory =
+        super::retention::session_directory(&fixture.directory, &fixture.session).unwrap();
+    let chunks = directory.join("audio-recovery");
+    std::fs::create_dir_all(&chunks).unwrap();
+    silent_chunk(&directory.join("audio.wav"));
+    silent_chunk(&chunks.join("500-0-100-0.mp3"));
+    silent_chunk(&chunks.join("1000-0-1000-0.mp3"));
+    // An audio-only attempt is still pending when a configured attempt is interrupted.
+    let marker = json!({
+        "version": 1, "sessionId": fixture.session, "transcriptId": fixture.transcript,
+        "retainAudio": true, "startedAt": 1000, "exactChunkStamp": true,
+        "untranscribedAudio": true,
+        "inheritedCaptures": [{
+            "transcriptId": "audio-only-earlier", "startedAt": 500, "retainAudio": true,
+            "exactChunkStamp": true, "audioOnly": true, "audioOffsetMs": 0,
+        }],
+    });
+    fixture
+        .setting(
+            &format!("capture_lifecycle_pending:{}", fixture.session.0),
+            marker,
+        )
+        .await;
+    let transcribed = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let recovery = fixture.providers(&server.url).recovery_resolver();
+    let seen = transcribed.clone();
+    let resolver: super::recovery::RecoveryResolver = Arc::new(move |session, path| {
+        seen.lock().unwrap().push(path.clone());
+        recovery(session, path)
+    });
+
+    let reports = super::recovery::recover_startup(
+        &fixture.runtime,
+        fixture.directory.clone(),
+        Activities::default(),
+        resolver,
+    )
+    .await
+    .unwrap();
+
+    assert!(reports[0].result.is_ok(), "{:?}", reports[0].result);
+    let transcribed = transcribed.lock().unwrap().clone();
+    assert!(!transcribed.is_empty());
+    assert!(
+        transcribed.iter().all(|path| path
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("1000-")),
+        "{transcribed:?}"
+    );
+    assert!(
+        !fixture
+            .store
+            .snapshot(fixture.transcript.clone())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+            .words
+            .is_empty()
+    );
+    let rows = fixture
+        .sql(
+            "SELECT json_extract(metadata_json, '$.transcript_status') AS status,
+                    json_extract(metadata_json, '$.untranscribed_audio') AS untranscribed
+             FROM session_attachments WHERE session_id = ? AND source_type = 'session_audio'",
+            vec![json!(fixture.session)],
+        )
+        .await;
+    assert_eq!(rows[0]["status"], "processing");
+    assert_eq!(rows[0]["untranscribed"], 1);
     fixture.close().await;
 }
 
@@ -4398,6 +4611,20 @@ async fn startup_recovery_skips_malformed_marker_without_blocking_valid_captures
             }),
         )
         .await;
+    let malformed_audio_only_key = "capture_lifecycle_pending:0001-malformed-audio-only";
+    fixture
+        .setting(
+            malformed_audio_only_key,
+            json!({
+                "version": 1,
+                "sessionId": "0001-malformed-audio-only",
+                "transcriptId": "audio-only-transcript",
+                "retainAudio": true,
+                "startedAt": 1000,
+                "audioOnly": "yes",
+            }),
+        )
+        .await;
     fixture
         .setting(
             &format!("capture_lifecycle_pending:{}", fixture.session.0),
@@ -4426,12 +4653,17 @@ async fn startup_recovery_skips_malformed_marker_without_blocking_valid_captures
 
     let remaining = fixture
         .sql(
-            "SELECT id FROM app_settings WHERE id GLOB 'capture_lifecycle_pending:*'",
+            "SELECT id FROM app_settings WHERE id GLOB 'capture_lifecycle_pending:*' ORDER BY id",
             vec![],
         )
         .await;
-    assert_eq!(remaining.len(), 1);
-    assert_eq!(remaining[0]["id"], json!(malformed_key));
+    assert_eq!(
+        remaining,
+        vec![
+            json!({"id": malformed_key}),
+            json!({"id": malformed_audio_only_key})
+        ]
+    );
     fixture.close().await;
 }
 
@@ -5800,6 +6032,43 @@ async fn retention_cleanup_skips_unreadable_recording_and_cleans_remaining_sessi
     .unwrap();
     assert_eq!(second_sweep, vec![first.clone()]);
     assert!(!first_audio.exists());
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn retention_never_expires_audio_recorded_without_a_transcript_once_discarded() {
+    let fixture = Fixture::new().await;
+    let directory =
+        super::retention::session_directory(&fixture.directory, &fixture.session).unwrap();
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(directory.join("audio.wav"), b"RIFF-audio-only").unwrap();
+    super::upload::catalog_session_audio_file(
+        &fixture.runtime,
+        directory.join("audio.wav"),
+        fixture.session.clone(),
+        true,
+    )
+    .await
+    .unwrap();
+    // The flag, not the processing status, is what keeps it.
+    fixture
+        .sql(
+            "UPDATE session_attachments SET metadata_json = json_set(metadata_json, '$.transcript_status', 'discarded') WHERE session_id = ?",
+            vec![json!(fixture.session)],
+        )
+        .await;
+
+    let expired = super::retention::cleanup(
+        &fixture.runtime,
+        fixture.directory.clone(),
+        Activities::default(),
+        Retention::Days(1),
+        i64::MAX,
+    )
+    .await
+    .unwrap();
+    assert!(expired.is_empty());
+    assert!(directory.join("audio.wav").exists());
     fixture.close().await;
 }
 
@@ -7550,6 +7819,7 @@ async fn native_capture_uses_fixture_audio_and_keeps_unresolved_batch_marker() {
                     retention: Retention::Forever,
                     memo: String::new(),
                     recovery: None,
+                    setup: None,
                 })
             })
         }),
@@ -8130,17 +8400,22 @@ async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
             else {
                 panic!("expected model service rejection for uninstalled {model_id}");
             };
-            // A model that isn't downloaded yet names its fix when recording starts.
+            // A model that isn't downloaded yet names its fix, and recording keeps the audio to
+            // transcribe once it is.
+            let capture = services.capture(fixture.session.clone()).await;
             let expected_error = match expected_error.to_string() {
                 error if error == crate::product::local::models::MODEL_NOT_DOWNLOADED => {
+                    assert_eq!(capture.unwrap().setup, Some(super::config::Setup::Model));
                     super::config::Setup::Model.message().to_owned()
                 }
-                error => error,
+                error => {
+                    let Err(capture_error) = capture else {
+                        panic!("expected local capture error for uninstalled {model_id}");
+                    };
+                    assert_eq!(capture_error.to_string(), error);
+                    error
+                }
             };
-            let Err(capture_error) = services.capture(fixture.session.clone()).await else {
-                panic!("expected local capture error for uninstalled {model_id}");
-            };
-            assert_eq!(capture_error.to_string(), expected_error);
             let Err(batch_error) = services
                 .batch(fixture.session.clone(), PathBuf::from("meeting.wav"))
                 .await
@@ -8175,6 +8450,7 @@ fn resolve_chunk_target_prefers_started_capture_before_tolerance() {
         retained: true,
         exact_chunk_stamp: true,
         allow_legacy_pre_start: false,
+        audio_only: None,
     };
     let inherited = vec![
         super::recovery::CaptureTarget {
@@ -8188,6 +8464,7 @@ fn resolve_chunk_target_prefers_started_capture_before_tolerance() {
             retained: true,
             exact_chunk_stamp: false,
             allow_legacy_pre_start: true,
+            audio_only: None,
         },
         super::recovery::CaptureTarget {
             transcript: "newer".into(),
@@ -8200,6 +8477,7 @@ fn resolve_chunk_target_prefers_started_capture_before_tolerance() {
             retained: true,
             exact_chunk_stamp: false,
             allow_legacy_pre_start: true,
+            audio_only: None,
         },
     ];
     let target = super::recovery::resolve_chunk_target(&chunk, &primary, &inherited).unwrap();
@@ -8226,6 +8504,7 @@ fn resolve_chunk_target_prefers_started_capture_before_tolerance() {
         retained: true,
         exact_chunk_stamp: true,
         allow_legacy_pre_start: false,
+        audio_only: None,
     };
     let target =
         super::recovery::resolve_chunk_target(&legacy_pre_start, &backdated_retry, &inherited[..1])
@@ -8253,6 +8532,7 @@ fn resolve_chunk_target_prefers_started_capture_before_tolerance() {
         retained: true,
         exact_chunk_stamp: false,
         allow_legacy_pre_start: false,
+        audio_only: None,
     };
     let target =
         super::recovery::resolve_chunk_target(&legacy_post_start, &legacy_primary, &[]).unwrap();

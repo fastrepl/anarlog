@@ -474,6 +474,9 @@ impl PreferencesView {
                     }
                     Err(error) => {
                         this.desired.remove(&key);
+                        if key == "lock_app" {
+                            crate::application::lock::save_failed(&value, cx);
+                        }
                         if key == "ai_language" {
                             crate::i18n::set_locale(&this.text("ai_language"), cx);
                         }
@@ -951,7 +954,9 @@ impl PreferencesView {
                     this.set("lock_app", Value::Bool(next), cx);
                     // Shipping locks as soon as the lock is turned on.
                     if next {
-                        crate::application::lock::lock_app(cx);
+                        crate::application::lock::turn_on(cx);
+                    } else {
+                        crate::application::lock::cancel_turn_on(cx);
                     }
                 }
                 cx.notify();

@@ -113,7 +113,7 @@ pub fn dismiss_all() {
 pub fn do_not_disturb() -> bool {
     #[cfg(target_os = "macos")]
     {
-        std::process::Command::new("defaults")
+        crate::platform::process::command("defaults")
             .args([
                 "read",
                 "com.apple.controlcenter",

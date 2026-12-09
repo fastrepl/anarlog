@@ -6,6 +6,8 @@ use serde::Serialize;
 
 use super::INVITATION_TRANSACTIONAL_ID;
 
+const RECAP_FOOTER: &str = "Made with Anarlog, free and open source: https://anarlog.so/download/?utm_source=recap_email&utm_medium=email&utm_campaign=recap_footer_cta";
+
 #[derive(Clone)]
 pub(super) enum EmailDelivery {
     Resend(ResendClient),
@@ -208,21 +210,27 @@ impl EmailDelivery {
         sender_name: &str,
         note_title: &str,
         note_body: &str,
+        footer: bool,
         idempotency_key: &str,
     ) -> Result<(), String> {
         let Self::Resend(client) = self else {
             return Err("Resend is not configured".to_string());
         };
+        let mut text = format!(
+            "{note_title}\n\n{note_body}\n\nSent by {} via Anarlog. Reply to this email to contact them.",
+            safe_sender_name(sender_name)
+        );
+        if footer {
+            text.push('\n');
+            text.push_str(RECAP_FOOTER);
+        }
         client
             .send_batch(
                 recipients,
                 owner_email,
                 sender_name,
                 format!("Meeting notes: {note_title}"),
-                format!(
-                    "{note_title}\n\n{note_body}\n\nSent by {} via Anarlog. Reply to this email to contact them.",
-                    safe_sender_name(sender_name)
-                ),
+                text,
                 idempotency_key,
             )
             .await
