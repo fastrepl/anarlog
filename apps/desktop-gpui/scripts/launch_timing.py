@@ -465,6 +465,8 @@ def main() -> int:
         if options.command == "seed":
             if not profile:
                 parser.error("seed needs --profile")
+            if options.notes < 1:
+                parser.error("--notes must be at least 1")
             profile.mkdir(parents=True, exist_ok=True)
             database = profile / "library.sqlite"
             if database.exists():
