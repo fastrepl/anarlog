@@ -91,8 +91,9 @@ manual procedure below remains for hotfixes and for anything the train skips.
 - `desktop_release_watch.yaml` compares every release with the one before it in
   Sentry from six hours to a day after publication. On a regression it holds
   the train, tags the release `desktop_regressed_v<version>` so it isn't
-  flagged again, and fails; the run summary lists the choices. A person then
-  fixes forward, lifts the hold, or pulls the release with
+  flagged again, and fails; the run summary lists the choices. When it can't
+  read a release's health from Sentry, it holds the train and fails too. A
+  person then fixes forward, lifts the hold, or pulls the release with
   `cn release purge fastrepl/anarlog <version> --channel stable`, which is
   irreversible and serves the previous release to updaters and CrabNebula
   downloads; the GitHub Release, APT, AUR and Homebrew keep the pulled version.

@@ -4,7 +4,8 @@
 # got worse, it holds the release train, tags the release desktop_regressed_v<version> and fails
 # so the failure notifies, and a person decides what happens to the release; the run summary lists
 # the choices. It never touches the updater feed: CrabNebula's only rollback, `cn release purge`,
-# deletes the release for good. A tagged release isn't watched again. The watch starts with the
+# deletes the release for good. A tagged release isn't watched again. When it can't read a
+# release's health from Sentry, it holds the train and fails as well. The watch starts with the
 # train: until QUIET_UPDATER in scripts/desktop-release-train.mjs names a release, every run skips,
 # because CI has no Sentry read token yet.
 name: Desktop release watch
@@ -76,13 +77,24 @@ jobs:
           INFISICAL_TOKEN: ${{ secrets.INFISICAL_SENTRY_TOKEN }}
         run: |
           regressed=()
+          unmeasured=()
           while read -r version published previous; do
             marker="desktop_regressed_v$version"
             if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$marker" --silent 2>/dev/null; then
               echo "Desktop $version was already found worse ($marker); a person decides it"
               continue
             fi
-            result=$(node scripts/desktop-release-watch.mjs "$version" "$previous" "$published")
+            if ! result=$(node scripts/desktop-release-watch.mjs "$version" "$previous" "$published"); then
+              gh workflow disable desktop_release_train.yaml --repo "$GITHUB_REPOSITORY"
+              {
+                echo "## Desktop $version couldn't be measured"
+                echo
+                echo "The watch couldn't read $version's health from Sentry (see the log), so the release train is held. Lift the hold with \`gh workflow enable desktop_release_train.yaml\` once the watch measures it again."
+              } >> "$GITHUB_STEP_SUMMARY"
+              echo "::error::The watch couldn't measure desktop $version; the release train is held"
+              unmeasured+=("$version")
+              continue
+            fi
             echo "$result"
             if [[ "$(jq -r .verdict <<<"$result")" != "regressed" ]]; then
               continue
@@ -106,4 +118,4 @@ jobs:
             echo "::error::Desktop $version regressed ($reasons); the release train is held"
             regressed+=("$version")
           done < "$RUNNER_TEMP/pairs.txt"
-          [[ ${#regressed[@]} -eq 0 ]]
+          [[ ${#regressed[@]} -eq 0 && ${#unmeasured[@]} -eq 0 ]]

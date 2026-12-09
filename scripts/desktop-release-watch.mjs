@@ -173,14 +173,23 @@ async function measure(base, project, release, start, end, token) {
     token,
   );
 
-  const totals = sessions.groups?.[0]?.totals ?? {};
+  // Without groupBy, Sentry answers one group with the release's totals.
+  const totals = sessions.groups?.[0]?.totals;
+  const count = totals?.["sum(session)"] ?? 0;
+  const crashFree = totals?.["crash_free_rate(session)"];
+  if (
+    !Array.isArray(events.data) ||
+    (count > 0 && typeof crashFree !== "number")
+  ) {
+    throw new Error(`Sentry returned incomplete health data for ${release}`);
+  }
   return {
-    sessions: totals["sum(session)"] ?? 0,
-    crashFree: totals["crash_free_rate(session)"] ?? 1,
+    sessions: count,
+    crashFree: crashFree ?? 1,
     failures: Object.fromEntries(
       Object.entries(FAILURES).map(([name, operation]) => [
         name,
-        (events.data ?? [])
+        events.data
           .filter((row) => row["anarlog.operation"] === operation)
           .reduce((sum, row) => sum + row["count()"], 0),
       ]),

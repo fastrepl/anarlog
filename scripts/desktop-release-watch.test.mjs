@@ -6,6 +6,8 @@ import test from "node:test";
 import { QUIET_UPDATER } from "./desktop-release-train.mjs";
 import {
   compare,
+  desktopUsers,
+  health,
   sentryToken,
   usersByVersion,
 } from "./desktop-release-watch.mjs";
@@ -133,4 +135,142 @@ test("the release watch skips until QUIET_UPDATER names a release", async () => 
     watch,
     /if \[\[ -z "\$quiet" \]\]; then\n[^\n]*\n\s+echo "watch=false" >> "\$GITHUB_OUTPUT"\n\s+exit 0/,
   );
+});
+
+// Answers the Sentry API like the fastrepl organization does, and records each request.
+function mockSentry(t, { sessions, events, releases }) {
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    const request = new URL(url);
+    requests.push(request);
+    assert.equal(init.headers.Authorization, "Bearer read-token");
+    const path = `${request.origin}${request.pathname}`;
+    if (path === "https://sentry.io/api/0/organizations/fastrepl/") {
+      return Response.json({ links: { regionUrl: "https://us.sentry.io" } });
+    }
+    if (path === "https://us.sentry.io/api/0/projects/fastrepl/anarlog/") {
+      return Response.json({ id: "42" });
+    }
+    const release = /release:"([^"]+)"/.exec(
+      request.searchParams.get("query"),
+    )?.[1];
+    if (
+      path === "https://us.sentry.io/api/0/organizations/fastrepl/sessions/"
+    ) {
+      return Response.json(sessions[release]);
+    }
+    if (path === "https://us.sentry.io/api/0/organizations/fastrepl/events/") {
+      return Response.json(events[release]);
+    }
+    if (
+      path === "https://us.sentry.io/api/0/organizations/fastrepl/releases/"
+    ) {
+      return Response.json(releases);
+    }
+    return new Response(null, { status: 404 });
+  });
+  return requests;
+}
+
+const totals = (sessions, crashFree) => ({
+  groups: [
+    {
+      by: {},
+      totals: {
+        "sum(session)": sessions,
+        "crash_free_rate(session)": crashFree,
+      },
+    },
+  ],
+});
+const failures = (capture, summary) => ({
+  data: [
+    { "anarlog.operation": "session_start", "count()": capture },
+    { "anarlog.operation": "note_enhancement", "count()": summary },
+  ],
+});
+
+test("health reads each release's stable sessions and failures from Sentry", async (t) => {
+  const requests = mockSentry(t, {
+    sessions: {
+      "anarlog-desktop@2.0.13": totals(300, 0.99),
+      "anarlog-desktop@2.0.12": totals(444, 0.998),
+    },
+    events: {
+      "anarlog-desktop@2.0.13": failures(30, 12),
+      "anarlog-desktop@2.0.12": failures(16, 58),
+    },
+  });
+  const metrics = await health({
+    version: "2.0.13",
+    previous: "2.0.12",
+    published: "2026-12-10T00:00:00.000Z",
+    now: "2026-12-10T12:00:00.000Z",
+    token: "read-token",
+  });
+  assert.deepEqual(metrics, {
+    current: {
+      sessions: 300,
+      crashFree: 0.99,
+      failures: { capture: 30, summary: 12 },
+    },
+    previous: {
+      sessions: 444,
+      crashFree: 0.998,
+      failures: { capture: 16, summary: 58 },
+    },
+  });
+  const queries = requests.filter((request) =>
+    /\/(sessions|events)\/$/.test(request.pathname),
+  );
+  assert.equal(queries.length, 4);
+  for (const query of queries) {
+    assert.equal(query.searchParams.get("project"), "42");
+    assert.equal(query.searchParams.get("environment"), "stable");
+  }
+  const [current, , previous] = queries;
+  assert.equal(current.searchParams.get("start"), "2026-12-10T00:00:00.000Z");
+  assert.equal(current.searchParams.get("end"), "2026-12-10T12:00:00.000Z");
+  assert.equal(previous.searchParams.get("start"), "2026-12-03T00:00:00.000Z");
+  assert.equal(previous.searchParams.get("end"), "2026-12-10T00:00:00.000Z");
+});
+
+test("health fails when Sentry leaves out the crash-free rate or the failure rows", async (t) => {
+  const watch = {
+    version: "2.0.13",
+    previous: "2.0.12",
+    published: "2026-12-10T00:00:00.000Z",
+    now: "2026-12-10T12:00:00.000Z",
+    token: "read-token",
+  };
+  mockSentry(t, {
+    sessions: { "anarlog-desktop@2.0.13": totals(300, null) },
+    events: { "anarlog-desktop@2.0.13": failures(0, 0) },
+  });
+  await assert.rejects(health(watch), /incomplete health data/);
+  t.mock.restoreAll();
+  mockSentry(t, {
+    sessions: { "anarlog-desktop@2.0.13": totals(300, 0.99) },
+    events: { "anarlog-desktop@2.0.13": {} },
+  });
+  await assert.rejects(health(watch), /incomplete health data/);
+});
+
+test("the rollout reads desktop users from Sentry's stable release list", async (t) => {
+  const requests = mockSentry(t, {
+    releases: [
+      {
+        versionInfo: { package: "anarlog-desktop", version: { raw: "2.0.12" } },
+        projects: [{ healthData: { totalUsers24h: 41 } }],
+      },
+    ],
+  });
+  assert.deepEqual(await desktopUsers("read-token"), [
+    { version: "2.0.12", users: 41 },
+  ]);
+  const list = requests.at(-1).searchParams;
+  assert.equal(list.get("project"), "42");
+  assert.equal(list.get("environment"), "stable");
+  assert.equal(list.get("query"), "anarlog-desktop@");
+  assert.equal(list.get("healthStatsPeriod"), "24h");
 });
