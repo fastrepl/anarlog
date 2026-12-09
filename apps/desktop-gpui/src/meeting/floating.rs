@@ -176,11 +176,11 @@ impl FloatingDrag {
             }
             if !crate::platform::windows::move_floating_panel(window, anchor, cx) && !was_dragging {
                 #[cfg(not(test))]
-                window.start_window_move();
+                crate::platform::windows::start_window_move(window);
             }
         } else if !was_dragging {
             #[cfg(not(test))]
-            window.start_window_move();
+            crate::platform::windows::start_window_move(window);
         }
     }
 

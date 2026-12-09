@@ -2,6 +2,7 @@
 # `FULL`) by disallowing GPUI's uncalibrated preset shortcuts. Use `.rounded(radius::*)` (or
 # directional `.rounded_t`/`.rounded_b`/etc.) and `PaintQuad::corner_radii` instead.
 disallowed-methods = [
+  { path = "gpui::Window::start_window_move", reason = "use crate::platform::windows::start_window_move, which also moves windows on Windows" },
   "gpui::Styled::rounded_xs",
   "gpui::Styled::rounded_sm",
   "gpui::Styled::rounded_md",
