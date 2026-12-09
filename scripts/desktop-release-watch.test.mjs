@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { compare } from "./desktop-release-watch.mjs";
+import {
+  compare,
+  sentryToken,
+  usersByVersion,
+} from "./desktop-release-watch.mjs";
 
 const release = (sessions, crashFree, capture, summary) => ({
   sessions,
@@ -43,4 +47,28 @@ test("more crashes or failures than the margins allow is a regression", () => {
     compare(release(300, 0.99, 30, 65), baseline).verdict,
     "regressed",
   );
+});
+
+test("the rollout counts each stable desktop release's users from Sentry's release list", () => {
+  const release = (pkg, raw, users) => ({
+    versionInfo: { package: pkg, version: { raw } },
+    projects: [{ healthData: { totalUsers24h: users } }],
+  });
+  assert.deepEqual(
+    usersByVersion([
+      release("anarlog-desktop", "2.0.11", 146),
+      release("anarlog-desktop", "2.0.12", 41),
+      release("anarlog-desktop", "2.0.10", null),
+      release("anarlog-desktop", "1.4.34-dev.9979+9b42702", 3),
+      release("anarlog-web", "0.0.384", 12),
+    ]),
+    [
+      { version: "2.0.11", users: 146 },
+      { version: "2.0.12", users: 41 },
+    ],
+  );
+});
+
+test("a Sentry token in the environment is used as is", async () => {
+  assert.equal(await sentryToken({ SENTRY_AUTH_TOKEN: "token" }), "token");
 });

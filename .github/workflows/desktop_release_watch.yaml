@@ -70,27 +70,6 @@ jobs:
           INFISICAL_PROJECT_ID: ${{ secrets.INFISICAL_PROJECT_ID }}
           INFISICAL_TOKEN: ${{ secrets.INFISICAL_SENTRY_TOKEN }}
         run: |
-          SENTRY_AUTH_TOKEN=""
-          for attempt in 1 2 3; do
-            if response=$(
-              curl --fail --silent --show-error --get \
-                --header "Authorization: Bearer $INFISICAL_TOKEN" \
-                --data-urlencode "projectId=$INFISICAL_PROJECT_ID" \
-                --data-urlencode "environment=prod" \
-                --data-urlencode "secretPath=/anarlog/sentry" \
-                --data-urlencode "expandSecretReferences=false" \
-                "https://app.infisical.com/api/v4/secrets/SENTRY_READ_TOKEN"
-            ) && SENTRY_AUTH_TOKEN=$(jq -er '.secret.secretValue | select(length > 0)' <<< "$response"); then
-              break
-            fi
-            if [[ "$attempt" -eq 3 ]]; then
-              echo "::error::Missing SENTRY_READ_TOKEN in Infisical prod:/anarlog/sentry"
-              exit 1
-            fi
-            sleep $((attempt * 5))
-          done
-          export SENTRY_AUTH_TOKEN
-
           rolled_back=()
           while read -r version published previous; do
             status=$("$CN_CLI" release show fastrepl/anarlog "$version" --channel stable | jq -r '.status // empty | ascii_downcase')

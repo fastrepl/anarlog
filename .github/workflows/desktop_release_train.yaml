@@ -9,6 +9,10 @@
 # desktop_publish.yaml and refreshes APT and AUR. desktop_release_watch.yaml checks each release's
 # health six hours later and rolls the updater feed back when it got worse.
 #
+# Rollout gate: every run skips until a release with the quiet updater (QUIET_UPDATER in
+# scripts/desktop-release-train.mjs, null until that release ships) runs on 80% of the desktop users
+# Sentry release health counted in the last 24 hours, so merging this workflow releases nothing.
+#
 # Cadence: the cron below. Hold: `gh workflow disable desktop_release_train.yaml`, and
 # `gh workflow enable` to lift it; a run that is already going checks the hold again before it
 # pushes to main and before it publishes. Never rerun a train run: publication accepts only first
@@ -55,6 +59,8 @@ jobs:
       - id: plan
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INFISICAL_PROJECT_ID: ${{ secrets.INFISICAL_PROJECT_ID }}
+          INFISICAL_TOKEN: ${{ secrets.INFISICAL_SENTRY_TOKEN }}
         run: |
           if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
             echo "::error::The release train runs only from main, got $GITHUB_REF"
@@ -175,7 +181,9 @@ jobs:
           {
             echo "## Desktop release train"
             echo
-            if [[ "$SKIP" == "true" ]]; then
+            if [[ -z "$SKIP" ]]; then
+              echo "The plan failed before it decided; see its log."
+            elif [[ "$SKIP" == "true" ]]; then
               echo "Skipped: $REASON."
             elif [[ "$GREEN" != "true" ]]; then
               echo "Skipped $VERSION: main CI is not green (see the warnings)."

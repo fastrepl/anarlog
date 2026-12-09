@@ -49,6 +49,12 @@ Nightly refs remain supported for their existing candidates only.
 12:00 UTC) under the release-train runbook John approved on 2026-12-09. The
 manual procedure below remains for hotfixes and for anything the train skips.
 
+- Until the quiet updater has rolled out, every run skips and releases stay
+  manual. Once the first release with the quiet updater publishes, a pull request
+  sets `QUIET_UPDATER` in `scripts/desktop-release-train.mjs` to its version.
+  From then on a run goes ahead only when, of the desktop users Sentry release
+  health counted in the last 24 hours (at least 50), 80% ran that version or a
+  newer one. Releases before 2.0.11 report no release health and aren't counted.
 - A scheduled run skips when no `feat`, `fix`, `perf` or `revert` commit touched
   the desktop paths in `scripts/desktop-release-train.mjs` since the newest
   published desktop release, or when main CI isn't green: the newest push run of

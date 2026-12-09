@@ -8,6 +8,7 @@ import {
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { desktopUsers, sentryToken } from "./desktop-release-watch.mjs";
 import { readReleaseVersion } from "./release-version.mjs";
 
 // Paths whose changes reach the desktop app users install, from desktop_ci.yaml's push filter.
@@ -24,6 +25,14 @@ export const DESKTOP_PATHS = [
   "tools/camera-watermark",
   "tools/meeting-capture",
 ];
+
+// The train releases on its own only once a release with the quiet updater, which installs updates
+// at quit or launch instead of prompting for a restart, has rolled out, so a release every 12 hours
+// interrupts no one. QUIET_UPDATER is that release's version; null holds the train until it ships.
+// It has rolled out when, of the desktop users Sentry release health counted in the last 24 hours
+// (at least ROLLOUT.minUsers), ROLLOUT.share ran it or a newer release.
+export const QUIET_UPDATER = null;
+export const ROLLOUT = { share: 0.8, minUsers: 50 };
 
 export const TRAIN_AUTHOR = "github-actions[bot]";
 const FEATURE_TYPES = new Set(["feat"]);
@@ -75,6 +84,35 @@ export function nextVersion(tags, published, prepared) {
         ? prepared
         : `${major}.${minor}.${patch + 1}`,
   };
+}
+
+// Each user counts once per release they ran that day, so an update that day counts against the
+// share until the older release ages out of the window.
+export function rollout(users, quietUpdater = QUIET_UPDATER, limits = ROLLOUT) {
+  if (!quietUpdater) {
+    return {
+      open: false,
+      reason: "QUIET_UPDATER names no release yet",
+    };
+  }
+  const total = users.reduce((sum, release) => sum + release.users, 0);
+  const updated = users
+    .filter((release) => compareVersions(release.version, quietUpdater) >= 0)
+    .reduce((sum, release) => sum + release.users, 0);
+  const share = total ? updated / total : 0;
+  const measured = `${Math.floor(share * 100)}% of ${total} desktop users in the last 24 hours ran ${quietUpdater} or newer`;
+  if (total < limits.minUsers) {
+    return {
+      open: false,
+      reason: `${measured}, fewer than the ${limits.minUsers} users the measure needs`,
+    };
+  }
+  return share >= limits.share
+    ? { open: true, reason: measured }
+    : {
+        open: false,
+        reason: `${measured}, short of ${limits.share * 100}%`,
+      };
 }
 
 // Conventional PR titles: feat is an improvement, fix/perf/revert a fix, every other type internal.
@@ -161,7 +199,7 @@ function output(values) {
   console.log(lines.join("\n"));
 }
 
-function plan() {
+async function plan() {
   const repository = process.env.GITHUB_REPOSITORY ?? "fastrepl/anarlog";
   const tags = git("tag", "--list", "desktop_v*").split("\n").filter(Boolean);
   const published = execFileSync(
@@ -215,6 +253,20 @@ function plan() {
     return;
   }
 
+  const gate = rollout(
+    QUIET_UPDATER ? await desktopUsers(await sentryToken()) : [],
+  );
+  console.log(`Quiet updater rollout: ${gate.reason}`);
+  if (!gate.open) {
+    output({
+      skip: "true",
+      reason: `held until the quiet updater rolls out (${gate.reason})`,
+      version,
+      previous_tag: previousTag,
+    });
+    return;
+  }
+
   const notes = join("packages/changelog/content/desktop", `${version}.md`);
   const handWritten =
     existsSync(notes) &&
@@ -238,7 +290,10 @@ if (
   realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))
 ) {
   if (process.argv[2] === "plan") {
-    plan();
+    plan().catch((error) => {
+      console.error(error.message);
+      process.exitCode = 1;
+    });
   } else if (process.argv[2] === "paths") {
     console.log(DESKTOP_PATHS.join("\n"));
   } else {

@@ -5,9 +5,11 @@ import test from "node:test";
 
 import {
   DESKTOP_PATHS,
+  QUIET_UPDATER,
   classify,
   nextVersion,
   renderNotes,
+  rollout,
 } from "./desktop-release-train.mjs";
 
 test("the train releases the next patch after the newest stable desktop tag", () => {
@@ -45,6 +47,35 @@ test("a version main already prepares past the newest tag is kept", () => {
     nextVersion(["desktop_v2.0.12-rc.1"], ["desktop_v2.0.12-rc.1"], "2.0.12"),
   );
   assert.throws(() => nextVersion(tags, [], "2.0.12"));
+});
+
+test("the train holds until a release with the quiet updater has rolled out", () => {
+  assert.equal(QUIET_UPDATER, null);
+  assert.deepEqual(rollout([{ version: "2.0.12", users: 186 }]), {
+    open: false,
+    reason: "QUIET_UPDATER names no release yet",
+  });
+
+  const users = (older, quiet, newer) => [
+    { version: "2.0.12", users: older },
+    { version: "2.0.14", users: quiet },
+    { version: "2.0.15", users: newer },
+  ];
+  assert.deepEqual(rollout(users(60, 100, 40), "2.0.14"), {
+    open: false,
+    reason:
+      "70% of 200 desktop users in the last 24 hours ran 2.0.14 or newer, short of 80%",
+  });
+  assert.deepEqual(rollout(users(40, 100, 60), "2.0.14"), {
+    open: true,
+    reason: "80% of 200 desktop users in the last 24 hours ran 2.0.14 or newer",
+  });
+  assert.deepEqual(rollout(users(0, 30, 10), "2.0.14"), {
+    open: false,
+    reason:
+      "100% of 40 desktop users in the last 24 hours ran 2.0.14 or newer, fewer than the 50 users the measure needs",
+  });
+  assert.equal(rollout([], "2.0.14").open, false);
 });
 
 test("only feat, fix, perf and revert titles reach the notes", () => {
