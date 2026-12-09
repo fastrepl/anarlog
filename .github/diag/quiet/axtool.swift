@@ -41,9 +41,15 @@ func matches(_ e: AXUIElement, _ re: NSRegularExpression) -> Bool {
 }
 func roots(_ pid: pid_t) -> [AXUIElement] {
     let app = AXUIElementCreateApplication(pid)
-    var out = (attr(app, kAXWindowsAttribute) as? [AXUIElement]) ?? []
-    if out.isEmpty { out = children(app).filter { str($0, kAXRoleAttribute) != (kAXMenuBarRole as String) } }
-    return out
+    var out: [AXUIElement] = []
+    for name in [kAXFocusedWindowAttribute, kAXMainWindowAttribute] {
+        if let w = attr(app, name) { out.append(w as! AXUIElement) }
+    }
+    out += (attr(app, kAXWindowsAttribute) as? [AXUIElement]) ?? []
+    out += children(app).filter { str($0, kAXRoleAttribute) != (kAXMenuBarRole as String) }
+    var unique: [AXUIElement] = []
+    for e in out where !unique.contains(where: { CFEqual($0, e) }) { unique.append(e) }
+    return unique
 }
 func find(_ pid: pid_t, _ re: NSRegularExpression, press: Bool) -> String? {
     var hit: String?

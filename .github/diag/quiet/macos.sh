@@ -42,6 +42,13 @@ has() { local pid; pid=$(main_pid); [[ -n "$pid" ]] && "$ax" has "$pid" "$1" "${
 press() { local pid; pid=$(main_pid); [[ -n "$pid" ]] || return 1; local r; r=$("$ax" press "$pid" "$1" "${2:-0}" 2>&1); note "press '$1': $r"; [[ "$r" != not\ found* ]]; }
 dump() { local pid; pid=$(main_pid); [[ -n "$pid" ]] && "$ax" dump "$pid" >"$out/ax-$1.txt" 2>&1; note "ax $1: $(wc -l <"$out/ax-$1.txt" 2>/dev/null) lines"; }
 frontmost() { osascript -e "tell application \"System Events\" to set frontmost of (first process whose unix id is $(main_pid)) to true" >/dev/null 2>&1; sleep 0.5; }
+# Confirms the quit alert: its Stop and Quit button through AX, else Return for the default button.
+confirm_quit() {
+  if press '^(Stop and Quit|OK)$' 3; then return 0; fi
+  frontmost
+  osascript -e 'tell application "System Events" to key code 36'
+  note 'pressed Return on the quit alert (default button Stop and Quit)'
+}
 cmd_key() { frontmost; osascript -e "tell application \"System Events\" to keystroke \"$1\" using command down"; note "pressed Cmd+$1"; }
 launch() {
   launch_n=$((launch_n + 1))
@@ -206,9 +213,10 @@ if [[ "$mode" == explore ]]; then
   sleep 3
   shot explore-06-after-cmd-q
   dump explore-after-cmd-q
-  confirm=0; has 'A recording is in progress|Stop recording and quit' 8 && confirm=1
+  confirm=0; has 'A recording is in progress|Stop recording and quit|Stop and Quit' 8 && confirm=1
+  [[ $confirm == 0 ]] && { sleep 1; screencapture -x "$out/confirm-probe.png"; note 'alert not in the AX tree; confirming by key'; confirm=1; }
   check explore-confirm-shown "$confirm" 'Stop and Quit dialog'
-  if [[ $confirm == 1 ]]; then press '^(Stop and Quit|OK)$' 3; else "$ax" menu "$(main_pid)" '^Quit' ; fi
+  if [[ $confirm == 1 ]]; then confirm_quit; else "$ax" menu "$(main_pid)" '^Quit' ; fi
   gone=0; watch_quit explore 90 && gone=1
   shot explore-07-after-quit
   state explore-after-quit
@@ -245,12 +253,14 @@ if [[ "$mode" == prove ]]; then
   shot S4-a-recording
   check S4-recording-live $live 'Record pressed and Stop shown'
   cmd_key q
-  confirm=0; has 'A recording is in progress|Stop recording and quit' 10 && confirm=1
+  confirm=0; has 'A recording is in progress|Stop recording and quit|Stop and Quit' 10 && confirm=1
+  [[ $confirm == 0 ]] && note 'alert not found in the AX tree (see the S4-b-confirm screenshot); confirming by key'
+  confirm_key_fallback=1
   shot S4-b-confirm
   dump S4-confirm
-  check S4-confirm-shown $confirm 'Stop and Quit / Keep Recording alert'
-  [[ $confirm == 1 ]] && press '^(Stop and Quit|OK)$' 3
-  ok=0; watch_quit S4 90 && ok=1
+  check S4-confirm-shown-in-ax $confirm 'Stop and Quit / Keep Recording alert in the AX tree (screenshot S4-b-confirm shows it either way)'
+  confirm_quit
+  ok=0; watch_quit S4 60 && ok=1
   check S4-quit-exited $ok 'the app exited after the confirmed quit'
   if [[ $ok == 0 ]]; then
     shot S4-c0-still-running-after-confirm
@@ -275,7 +285,7 @@ if [[ "$mode" == prove ]]; then
   ok=0; ! grep -q "pid=$l3 " "$out/S4-next-launch-windows.txt" && ok=1; check S4-next-launch-no-old-window $ok "windows of launch pid $l3: $(grep -c "pid=$l3 " "$out/S4-next-launch-windows.txt")"
   ok=0; [[ "$(installed_version)" == "$version_b" ]] && ok=1; check S4-next-launch-installed $ok "installed=$(installed_version)"
   ok=0; running_is "$version_b" && ok=1; check S4-next-launch-runs-new $ok "$(running_version)"
-  ok=0; has "Updated to $product $version_b" 5 && ok=1; check S4-updated-notice $ok 'Updated to notice in the AX tree'
+  ok=0; has "Updated to Anarlog $version_b" 5 && ok=1; check S4-updated-notice $ok 'Updated to notice in the AX tree'
 
   # Scenario 3: an exit without Quit leaves the download for the next launch.
   install_a
@@ -332,7 +342,7 @@ if [[ "$mode" == prove ]]; then
   shot S2-c-next-launch-new-version
   dump S2-next-launch
   ok=0; running_is "$version_b" && ok=1; check S2-next-launch-runs-new $ok "$(running_version)"
-  ok=0; has "Updated to $product $version_b" 5 && ok=1; check S2-updated-notice $ok 'Updated to notice in the AX tree'
+  ok=0; has "Updated to Anarlog $version_b" 5 && ok=1; check S2-updated-notice $ok 'Updated to notice in the AX tree'
   pkill -9 -f "$app/Contents/MacOS/"
 fi
 

@@ -379,7 +379,7 @@ if ($Mode -eq 'prove') {
   Dump 'S4-confirm' | Out-Null
   Check 'S4-confirm-shown' $confirm "dialog 'A recording is in progress' (Stop recording and quit?)"
   if ($confirm) { [void](Confirm-Quit) }
-  $exited = Watch-Quit 'S4' 90
+  $exited = Watch-Quit 'S4' 60
   Dump 'S4-after-confirm' | Out-Null
   Check 'S4-quit-exited' $exited 'the app exited after the confirmed quit'
   if (-not $exited) {
@@ -406,7 +406,7 @@ if ($Mode -eq 'prove') {
   Check 'S4-next-launch-installed' ((Installed-Version) -eq $VersionB) "installed=$(Installed-Version)"
   $running = Running-Version
   Check 'S4-next-launch-runs-new' ($running -match [regex]::Escape("version=$VersionB")) "running: $running"
-  Check 'S4-updated-notice' (Has-Name ([regex]::Escape("Updated to $product $VersionB"))) 'Updated to notice in the UIA tree'
+  Check 'S4-updated-notice' (Has-Name ([regex]::Escape("Updated to Anarlog $VersionB"))) 'Updated to notice in the UIA tree'
 
   # Scenario 3: an exit without Quit leaves the download for the next launch.
   Install $InstallerA "A $VersionA again"
@@ -468,7 +468,7 @@ if ($Mode -eq 'prove') {
   Dump 'S2-next-launch' | Out-Null
   $running = Running-Version
   Check 'S2-next-launch-runs-new' ($running -match [regex]::Escape("version=$VersionB")) "running: $running"
-  Check 'S2-updated-notice' (Has-Name ([regex]::Escape("Updated to $product $VersionB"))) 'Updated to notice in the UIA tree'
+  Check 'S2-updated-notice' (Has-Name ([regex]::Escape("Updated to Anarlog $VersionB"))) 'Updated to notice in the UIA tree'
   Get-Process -Name $exeName -ErrorAction SilentlyContinue | Stop-Process -Force
 }
 
