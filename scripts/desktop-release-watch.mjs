@@ -104,7 +104,7 @@ async function sentryProject(token) {
   return { base, project };
 }
 
-// Distinct users of each stable desktop release in the last 24 hours, from Sentry's release list.
+// Distinct users of each desktop release in the last 24 hours, from Sentry's release list.
 export function usersByVersion(releases) {
   return releases
     .filter(
@@ -126,6 +126,7 @@ export async function desktopUsers(token) {
   const { base, project } = await sentryProject(token);
   const query = new URLSearchParams({
     project,
+    environment: "stable",
     query: "anarlog-desktop@",
     health: "1",
     healthStatsPeriod: "24h",
@@ -140,7 +141,12 @@ export async function desktopUsers(token) {
 }
 
 async function measure(base, project, release, start, end, token) {
-  const window = new URLSearchParams({ project, start, end });
+  const window = new URLSearchParams({
+    project,
+    environment: "stable",
+    start,
+    end,
+  });
   const sessionQuery = new URLSearchParams(window);
   sessionQuery.append("field", "sum(session)");
   sessionQuery.append("field", "crash_free_rate(session)");
