@@ -206,10 +206,10 @@ quietly and installs through Restart only. The tray, the macOS app menu and Sett
 offer Restart to Apply Update for a downloaded update at any time. With automatic updates off,
 the toast and tray offer Download and Restart, and nothing installs at quit. A downloaded update
 installs only while the feed still offers that version, which every install re-checks (waiting at
-most 10 seconds); one the feed withdrew or replaced (a rollback) is dropped. After an update, the
-first launch shows an "Updated to Anarlog X" notice whose What's new opens the release notes;
-Settings › Release notes and ⌘K also open them. Installing pauses writers and quits through the
-drain; Restart relaunches into the new version:
+most 10 seconds while the app runs, 5 at launch); one the feed withdrew or replaced (a rollback)
+is dropped. After an update, the first launch shows an "Updated to Anarlog X" notice whose What's
+new opens the release notes; Settings › Release notes and ⌘K also open them. Installing pauses
+writers and quits through the drain; Restart relaunches into the new version:
 
 - macOS: the `.app.tar.gz` bundle must satisfy the running app's designated requirement
   (identifier and team), then replaces the bundle in place, keeping the previous one beside it
