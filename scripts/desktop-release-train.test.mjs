@@ -19,21 +19,32 @@ test("the train releases the next patch after the newest stable desktop tag", ()
     "desktop_v2.0.12-rc.3",
     "desktop_v2.0.13-dev.4",
   ];
-  assert.deepEqual(nextVersion(tags, "2.0.12"), {
+  assert.deepEqual(nextVersion(tags, tags, "2.0.12"), {
     previousTag: "desktop_v2.0.12",
     version: "2.0.13",
   });
-  assert.deepEqual(nextVersion(tags, "2.0.3"), {
+  assert.deepEqual(nextVersion(tags, tags, "2.0.3"), {
     previousTag: "desktop_v2.0.12",
     version: "2.0.13",
   });
 });
 
+test("a tag whose publication failed is skipped but its changes still ship", () => {
+  const tags = ["desktop_v2.0.12", "desktop_v2.0.13"];
+  assert.deepEqual(nextVersion(tags, ["desktop_v2.0.12"], "2.0.13"), {
+    previousTag: "desktop_v2.0.12",
+    version: "2.0.14",
+  });
+});
+
 test("a version main already prepares past the newest tag is kept", () => {
   const tags = ["desktop_v2.0.12"];
-  assert.equal(nextVersion(tags, "2.0.13").version, "2.0.13");
-  assert.equal(nextVersion(tags, "2.1.0").version, "2.1.0");
-  assert.throws(() => nextVersion(["desktop_v2.0.12-rc.1"], "2.0.12"));
+  assert.equal(nextVersion(tags, tags, "2.0.13").version, "2.0.13");
+  assert.equal(nextVersion(tags, tags, "2.1.0").version, "2.1.0");
+  assert.throws(() =>
+    nextVersion(["desktop_v2.0.12-rc.1"], ["desktop_v2.0.12-rc.1"], "2.0.12"),
+  );
+  assert.throws(() => nextVersion(tags, [], "2.0.12"));
 });
 
 test("only feat, fix, perf and revert titles reach the notes", () => {

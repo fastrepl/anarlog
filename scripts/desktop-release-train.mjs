@@ -47,22 +47,33 @@ export function compareVersions(a, b) {
   return 0;
 }
 
-// The next train version: the version main already prepares when it is ahead of every tag (a
-// hand-prepared minor or a train that didn't publish), otherwise the next patch after the newest tag.
-export function nextVersion(tags, prepared) {
-  const versions = tags
+function newest(tags) {
+  return tags
     .filter((tag) => parseStableTag(tag))
     .map((tag) => tag.slice("desktop_v".length))
-    .sort(compareVersions);
-  const latest = versions.at(-1);
-  if (!latest) throw new Error("No desktop_v<major>.<minor>.<patch> tag found");
-  if (compareVersions(prepared, latest) > 0) {
-    return { previousTag: `desktop_v${latest}`, version: prepared };
+    .sort(compareVersions)
+    .at(-1);
+}
+
+// The train ships what changed since the newest published release. Its version is the one main
+// already prepares when that is ahead of every tag (a hand-prepared minor or a train that didn't
+// publish), otherwise the next patch after the newest tag, since a tag whose publication failed
+// can't be reused.
+export function nextVersion(tags, published, prepared) {
+  const latest = newest(tags);
+  const released = newest(published);
+  if (!latest || !released) {
+    throw new Error(
+      "No published desktop_v<major>.<minor>.<patch> release found",
+    );
   }
   const [major, minor, patch] = parseVersion(latest);
   return {
-    previousTag: `desktop_v${latest}`,
-    version: `${major}.${minor}.${patch + 1}`,
+    previousTag: `desktop_v${released}`,
+    version:
+      compareVersions(prepared, latest) > 0
+        ? prepared
+        : `${major}.${minor}.${patch + 1}`,
   };
 }
 
@@ -153,7 +164,31 @@ function output(values) {
 function plan() {
   const repository = process.env.GITHUB_REPOSITORY ?? "fastrepl/anarlog";
   const tags = git("tag", "--list", "desktop_v*").split("\n").filter(Boolean);
-  const { previousTag, version } = nextVersion(tags, readReleaseVersion());
+  const published = execFileSync(
+    "gh",
+    [
+      "release",
+      "list",
+      "--repo",
+      repository,
+      "--limit",
+      "100",
+      "--exclude-drafts",
+      "--exclude-pre-releases",
+      "--json",
+      "tagName",
+      "--jq",
+      ".[].tagName",
+    ],
+    { encoding: "utf8" },
+  )
+    .split("\n")
+    .filter(Boolean);
+  const { previousTag, version } = nextVersion(
+    tags,
+    published,
+    readReleaseVersion(),
+  );
   const log = git(
     "log",
     "--no-merges",
