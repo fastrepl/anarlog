@@ -70,14 +70,14 @@ pub(super) fn open_changelog_route(this: &mut ApplicationView, cx: &mut Context<
 }
 
 /// The update notice's What's new, which leaves Settings for the release notes. The notice stays
-/// while Settings holds them back.
+/// while Settings or an open note holds them back.
 pub(super) fn open_whats_new(this: &mut ApplicationView, cx: &mut Context<ApplicationView>) {
     if this.product.is_some() {
         this.leave_product_to(Route::Changelog, true, cx);
     } else {
         open_changelog_route(this, cx);
     }
-    if this.product.is_none() {
+    if this.product.is_none() && this.workspace.read(cx).current_route() == Route::Changelog {
         this.notifications.updated = None;
         cx.notify();
     }
