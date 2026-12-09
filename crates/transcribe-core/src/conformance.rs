@@ -87,20 +87,22 @@ pub fn check(
         ));
     }
 
-    let duration = fixture.samples.len() as f64 / TARGET_SAMPLE_RATE as f64;
     let mut previous_start = 0.0;
-    for timing in timings {
-        if timing.start < previous_start - 0.5
-            || timing.end < timing.start
-            || timing.end > duration + 0.5
-        {
-            problems.push(format!(
-                "{:?} at {:.1}-{:.1} s is out of order or past the audio",
-                timing.text, timing.start, timing.end
-            ));
-            break;
+    'segments: for segment in &transcript.segments {
+        for timing in &segment.timings {
+            if timing.start < previous_start - 0.5
+                || timing.end < timing.start
+                || timing.start < segment.start - 0.5
+                || timing.end > segment.end + 0.5
+            {
+                problems.push(format!(
+                    "{:?} at {:.1}-{:.1} s is out of order or outside its {:.1}-{:.1} s window",
+                    timing.text, timing.start, timing.end, segment.start, segment.end
+                ));
+                break 'segments;
+            }
+            previous_start = timing.start;
         }
-        previous_start = timing.start;
     }
 
     let reference = fixture
@@ -223,6 +225,7 @@ mod tests {
         windows: usize,
         drop_tail_seconds: f64,
         empty_window: Option<usize>,
+        timing_shift_seconds: f64,
     }
 
     impl Scripted {
@@ -232,6 +235,7 @@ mod tests {
                 windows: 0,
                 drop_tail_seconds: 0.0,
                 empty_window: None,
+                timing_shift_seconds: 0.0,
             }
         }
     }
@@ -262,8 +266,8 @@ mod tests {
                 })
                 .map(|word| Timing {
                     text: word.text.clone(),
-                    start: word.start - start,
-                    end: word.end - start,
+                    start: word.start - start + self.timing_shift_seconds,
+                    end: word.end - start + self.timing_shift_seconds,
                 })
                 .collect::<Vec<_>>();
             Ok(WindowText {
@@ -319,6 +323,22 @@ mod tests {
             problems
                 .iter()
                 .any(|problem| problem.starts_with("29.5-59.0 s: EmptyOnSpeech")),
+            "{problems:?}"
+        );
+    }
+
+    #[test]
+    fn timings_past_their_window_fail_h3_even_inside_the_audio() {
+        let fixture = h3();
+        let mut engine = Scripted::new(&fixture);
+        engine.timing_shift_seconds = 1.5;
+
+        let problems = check(&mut engine, &fixture, None, 0.0);
+
+        assert!(
+            problems
+                .iter()
+                .any(|problem| problem.contains("outside its 0.0-29.5 s window")),
             "{problems:?}"
         );
     }
