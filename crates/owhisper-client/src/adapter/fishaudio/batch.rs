@@ -264,7 +264,8 @@ fn build_batch_response(response: FishAudioResponse) -> BatchResponse {
 
 /// Turns are ordered and can share a boundary, so a word belongs to the turn
 /// holding its midpoint rather than the first turn touching its start. Turns
-/// overlap during crosstalk; then the holding turn whose text has the word wins.
+/// overlap during crosstalk; then the holding turn whose text has the word wins,
+/// preferring whole words over text found inside one, as in unspaced scripts.
 fn turn_index(turns: &[FishAudioSpeakerTurn], segment: &FishAudioSegment) -> Option<usize> {
     let midpoint = (segment.start + segment.end) / 2.0;
     let holding: Vec<usize> = (0..turns.len())
@@ -277,20 +278,33 @@ fn turn_index(turns: &[FishAudioSpeakerTurn], segment: &FishAudioSegment) -> Opt
             .or(turns.len().checked_sub(1)),
         [only] => Some(*only),
         [first, ..] => {
-            let needle = comparable(&segment.text);
+            let words = comparable_words(&segment.text);
+            let needle = words.concat();
             holding
                 .iter()
                 .copied()
-                .find(|&index| comparable(&turns[index].text).contains(&needle))
+                .find(|&index| {
+                    !words.is_empty()
+                        && comparable_words(&turns[index].text)
+                            .windows(words.len())
+                            .any(|window| window == words)
+                })
+                .or_else(|| {
+                    holding.iter().copied().find(|&index| {
+                        comparable_words(&turns[index].text)
+                            .concat()
+                            .contains(&needle)
+                    })
+                })
                 .or(Some(*first))
         }
     }
 }
 
-fn comparable(text: &str) -> String {
-    text.chars()
-        .filter(|c| c.is_alphanumeric())
-        .flat_map(char::to_lowercase)
+fn comparable_words(text: &str) -> Vec<String> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
         .collect()
 }
 
@@ -624,6 +638,48 @@ mod tests {
                 ("Hello", Some(0), 0.0, 0.5),
                 ("again.", Some(0), 2.5, 3.0),
                 ("Yes.", Some(1), 1.0, 2.0)
+            ]
+        );
+    }
+
+    #[test]
+    fn prefers_a_whole_word_match_among_overlapping_turns() {
+        let response: FishAudioResponse = serde_json::from_value(serde_json::json!({
+            "text": "<|speaker:0|> This is fine. <|speaker:1|> Hi.",
+            "segments": [
+                { "text": "This", "start": 0.0, "end": 0.4 },
+                { "text": "is", "start": 0.4, "end": 0.6 },
+                { "text": "Hi", "start": 1.0, "end": 2.0 },
+                { "text": "fine", "start": 2.5, "end": 3.0 }
+            ],
+            "speaker_turns": [
+                { "speaker": "speaker:0", "text": "This is fine.", "start": 0.0, "end": 3.0 },
+                { "speaker": "speaker:1", "text": "Hi.", "start": 1.0, "end": 2.0 }
+            ]
+        }))
+        .unwrap();
+
+        let response = build_batch_response(response);
+
+        let words: Vec<_> = response.results.channels[0].alternatives[0]
+            .words
+            .iter()
+            .map(|word| {
+                (
+                    word.punctuated_word.as_deref().unwrap(),
+                    word.speaker,
+                    word.start,
+                    word.end,
+                )
+            })
+            .collect();
+        assert_eq!(
+            words,
+            [
+                ("This", Some(0), 0.0, 0.4),
+                ("is", Some(0), 0.4, 0.6),
+                ("fine.", Some(0), 2.5, 3.0),
+                ("Hi.", Some(1), 1.0, 2.0)
             ]
         );
     }
