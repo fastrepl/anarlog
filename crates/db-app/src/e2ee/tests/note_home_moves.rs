@@ -66,8 +66,10 @@ async fn a_moved_note_leaves_other_devices_and_their_later_edits_become_conflict
         .unwrap();
 
     let rows: Vec<(String, String)> = sqlx::query_as(
-        "SELECT workspace_id, title FROM sessions
-         UNION ALL SELECT workspace_id, body FROM session_documents",
+        "SELECT workspace_id, value FROM (
+           SELECT 0 AS part, workspace_id, title AS value FROM sessions
+           UNION ALL SELECT 1, workspace_id, body FROM session_documents
+         ) ORDER BY part",
     )
     .fetch_all(a.pool())
     .await
