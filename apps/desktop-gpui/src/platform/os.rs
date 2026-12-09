@@ -414,7 +414,7 @@ mod tests {
             io::BufRead,
             os::unix::fs::PermissionsExt,
             path::{Path, PathBuf},
-            process::{Command, Stdio},
+            process::Stdio,
             time::Duration,
         };
 
@@ -455,7 +455,7 @@ mod tests {
         let reveal = |bus: &str, expected: &str, file_manager: bool| {
             let result = directory.path().join("revealed");
             let _ = std::fs::remove_file(&result);
-            let mut child = Command::new(std::env::current_exe().unwrap());
+            let mut child = crate::platform::process::command(std::env::current_exe().unwrap());
             child
                 .args([
                     "--exact",
@@ -499,7 +499,7 @@ mod tests {
             ),
         )
         .unwrap();
-        let mut bus = Command::new("dbus-daemon")
+        let mut bus = crate::platform::process::command("dbus-daemon")
             .arg(format!("--config-file={}", config.display()))
             .args(["--nofork", "--print-address"])
             .stdout(Stdio::piped())

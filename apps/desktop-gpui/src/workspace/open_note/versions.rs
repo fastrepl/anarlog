@@ -389,6 +389,7 @@ impl NoteView {
                     if let Some(error) = error {
                         this.message = format!("Could not resolve the conflict: {error}");
                     }
+                    this.settle_named_refresh(cx);
                     cx.notify();
                 });
             })
@@ -437,6 +438,7 @@ impl NoteView {
                 if let Err(error) = result {
                     this.message = format!("Could not resolve the conflict: {error}");
                 }
+                this.settle_named_refresh(cx);
                 cx.notify();
             });
         })
@@ -480,6 +482,7 @@ impl NoteView {
                         }
                     }
                 }
+                this.settle_named_refresh(cx);
                 cx.notify();
             });
         })

@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   WINDOWS_BRIDGE_FEED,
   windowsBridgeFeed,
+  windowsBridgeResponse,
   withRangedAsset,
 } from "./windows-bridge-feed.ts";
 
@@ -71,4 +72,19 @@ test("answers an upstream failure with an uncached no-update", async () => {
     assert.equal(response.headers.get("Cache-Control"), "no-store");
     assert.equal(response.headers.get("Vercel-CDN-Cache-Control"), null);
   }
+});
+
+test("answers an uncached no-update while paused, even with a manifest upstream", async () => {
+  let requested = false;
+  const response = await windowsBridgeResponse(async () => {
+    requested = true;
+    return Response.json({
+      version: "2.0.11",
+      url: "https://cdn.crabnebula.app/asset/01M9A2T7VSS0KEB4GGSKBS05QX",
+    });
+  });
+  assert.equal(requested, false);
+  assert.equal(response.status, 204);
+  assert.equal(response.headers.get("Cache-Control"), "no-store");
+  assert.equal(response.headers.get("Vercel-CDN-Cache-Control"), null);
 });

@@ -84,7 +84,9 @@ pub fn register_handler(channel: Channel) {
 
 #[cfg(target_os = "linux")]
 fn register_linux_handler(channel: Channel) -> Result<()> {
-    use std::{path::PathBuf, process::Command};
+    use std::path::PathBuf;
+
+    use super::process::command;
 
     let executable = std::env::current_exe().map_err(failure)?;
     let target = std::env::var_os("APPIMAGE")
@@ -104,14 +106,11 @@ fn register_linux_handler(channel: Channel) -> Result<()> {
     }
     // Only refreshes the MIME cache, so a system without it, such as NixOS, still gets the
     // defaults below. Shipping's plugin stops here instead and never sets them.
-    if let Err(error) = Command::new("update-desktop-database")
-        .arg(&directory)
-        .status()
-    {
+    if let Err(error) = command("update-desktop-database").arg(&directory).status() {
         tracing::debug!(%error, "update-desktop-database is unavailable");
     }
     for scheme in channel.schemes() {
-        let status = Command::new("xdg-mime")
+        let status = command("xdg-mime")
             .args(["default", &name, &format!("x-scheme-handler/{scheme}")])
             .status()
             .map_err(failure)?;
