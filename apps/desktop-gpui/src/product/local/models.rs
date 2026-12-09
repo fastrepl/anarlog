@@ -10,7 +10,7 @@ use anlg_local_model::LocalModel;
 use anlg_model_downloader::{DownloadStatus, ModelDownloadManager, ModelDownloaderRuntime};
 use desktop_runtime::{CancellationToken, Result, ServiceError};
 use futures::future::BoxFuture;
-use tokio::process::{Child, Command};
+use tokio::process::Child;
 
 use super::failure;
 
@@ -407,7 +407,7 @@ impl ModelService {
                     return Err(failure("Argmax engine credential is missing"));
                 }
                 let port = free_port()?;
-                let mut child = Command::new(&self.resources.argmax)
+                let mut child = crate::platform::process::async_command(&self.resources.argmax)
                     .args(["--port", &port.to_string()])
                     .stdin(Stdio::null())
                     .stdout(Stdio::null())
@@ -416,7 +416,13 @@ impl ModelService {
                     .spawn()
                     .map_err(failure)?;
                 let url = format!("http://127.0.0.1:{port}/v1");
-                let client = anlg_am::Client::new(&url);
+                let client = anlg_am::Client::with_client(
+                    reqwest::Client::builder()
+                        .no_proxy()
+                        .build()
+                        .map_err(failure)?,
+                    &url,
+                );
                 let mut ready = false;
                 for _ in 0..40 {
                     if cancel.is_cancelled() {
@@ -445,19 +451,21 @@ impl ModelService {
             }
             LocalModel::GgufLlm(_) => {
                 let port = free_port()?;
-                let mut child = Command::new(&self.resources.llama_server)
-                    .arg("--model")
-                    .arg(model.install_path(&self.runtime.directory))
-                    .args(["--host", "127.0.0.1", "--port", &port.to_string()])
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .kill_on_drop(true)
-                    .spawn()
-                    .map_err(failure)?;
+                let mut child =
+                    crate::platform::process::async_command(&self.resources.llama_server)
+                        .arg("--model")
+                        .arg(model.install_path(&self.runtime.directory))
+                        .args(["--host", "127.0.0.1", "--port", &port.to_string()])
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .kill_on_drop(true)
+                        .spawn()
+                        .map_err(failure)?;
                 let base = format!("http://127.0.0.1:{port}");
                 let client = reqwest::Client::builder()
                     .timeout(Duration::from_secs(2))
+                    .no_proxy()
                     .build()
                     .map_err(failure)?;
                 let mut ready = false;

@@ -41,7 +41,6 @@ pub const PAGES: &[Page] = &[
             "Show tray icon",
             "Language & Region",
             "Main language",
-            "Use main language for summaries",
             "Additional spoken languages",
             "Timezone",
             "Week starts on",
@@ -98,7 +97,7 @@ pub const PAGES: &[Page] = &[
     page_entry(
         "sync",
         "App",
-        "Sync",
+        "Notes and sync",
         "product/RefreshIcon.svg",
         &[
             "Cloud sync",
@@ -192,7 +191,6 @@ pub const PAGES: &[Page] = &[
         "product/Video01Icon.svg",
         &[
             "Default sharing",
-            "Primary recording device",
             "Start when meeting begins",
             "Join scheduled meetings",
             "Stop when meeting ends",
@@ -204,7 +202,6 @@ pub const PAGES: &[Page] = &[
             "Microphone",
             "Audio file retention",
             "Choose how long recordings stay on this device.",
-            "Remember speakers",
         ],
         false,
     ),

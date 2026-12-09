@@ -519,7 +519,7 @@ impl ProductPane {
         crate::telemetry::track(
             "upgrade_clicked",
             &[
-                ("plan", serde_json::json!("pro")),
+                ("target_plan", serde_json::json!("pro")),
                 ("period", serde_json::json!("monthly")),
                 ("source", serde_json::json!("feature_gate")),
             ],

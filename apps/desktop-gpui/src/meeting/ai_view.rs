@@ -309,6 +309,7 @@ impl AiPane {
                 .map(|p| p.text("current_llm_model"))
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| "unknown".to_owned());
+            let started = std::time::Instant::now();
             let result = services
                 .ai
                 .summarize(base, context, cancellation, observer)
@@ -318,6 +319,7 @@ impl AiPane {
                 &provider,
                 &model,
                 used_template,
+                started.elapsed(),
                 &result,
             );
             result

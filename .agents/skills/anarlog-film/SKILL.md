@@ -19,8 +19,8 @@ Posting and platform specs live in the `anarlog-film-publish` skill.
    - Recipes for each scene type are in [references/scenes.md](references/scenes.md).
 4. **Check frames as you go.** `node scripts/render.mjs film.html shots shots <times>`, then `uv run --with pillow python3 scripts/sheet.py shots 3`, and read `shots/sheet.png`. Never ship a frame you have not looked at. See [references/verify.md](references/verify.md).
 5. **Narrate, then time the film to the take.** One take in John's voice clone; map its line onsets with `scripts/voice-lines.py`; add `TIME_MAP` anchors so each beat lands on its words. Never cut, stretch or normalize the take. Each take costs credits: get John's OK before generating.
-6. **Music.** Lay the shared Anarlog theme under the take with `scripts/music.py bed`. See [references/music.md](references/music.md).
-7. **Render and mux.** `node scripts/render.mjs film.html frames frames`, then `MUSIC=music.wav scripts/mux.sh frames film.mp4 narration.mp3 <NARRATION_AT>`.
+6. **Music.** Lay the shared Anarlog theme under the take with `scripts/music.py bed`. The theme is still a proposal: until John approves a take, ship the voice-only mux. See [references/music.md](references/music.md).
+7. **Render and mux.** `node scripts/render.mjs film.html frames frames`, then `bash scripts/mux.sh frames film.mp4 narration.mp3 <NARRATION_AT>` for the voice-only cut. Once the theme exists and `music.wav` is laid, prefix the mux with `MUSIC=music.wav`.
 8. **Vertical cut** for Reels, Shorts and TikTok, rendered natively at 1080x1920, never cropped: `scripts/captions.py` writes the SRT from the voice-only MP4, `scripts/vertical-page.py` flips the page's `FORMAT` and draws the captions, then render and mux it the same way.
 
 ## Visual language
@@ -31,7 +31,7 @@ Swiss-technical, Bloomberg-terminal, forensic dossier. Nothing from Char's films
   - **Red zone (third-party cloud):** obsidian `#121210`, hairline grid `#272623`, newsprint ink, crimson `#dc2626` for warnings, packets and tags. The egress counter in the top rail climbs.
   - **Local zone (Anarlog):** newsprint `#f2f1ef`, white `#ffffff` panels with 1px `#302d2a` borders, `--grey-900` ink, brand-yellow `oklch(0.9484 0.0672 90.6)` highlight sweeps, emerald `#15803d` for the verified local boundary. The rail reads `NET EGRESS 0 B`.
   - Switch zones with the polarity wipe (`CUT`): newsprint sweeps across behind a 2px emerald scan line, then every token flips at once. One cut per film, from problem to answer. Never fade between zones.
-- **Geometry.** `border-radius: 0` on everything: panels, tags, nodes, captions, buttons. 1px borders. Orthogonal wires only (no curves, no diagonals).
+- **Geometry.** `border-radius: 0` on everything: panels, tags, nodes, captions, buttons. 1px borders. Orthogonal wires only (no curves, no diagonals). The one exception is a product exhibit: real Anarlog UI keeps the app's own radii and border widths (at 2x) inside its square frame (see [references/scenes.md](references/scenes.md#product-exhibits-local-zone)).
 - **Type.**
   - Headlines: `system-ui` bold, 88px, `letter-spacing: -0.035em`, 1.04 leading, one per scene, in the left column (x=120 to `--demo-x` minus 80). Wrap each sentence in a `<span>` so lines break between sentences, never inside one.
   - Everything technical is `ui-monospace` (SF Mono): tags, node labels, paths, JSON, timestamps, rails. Mono labels are uppercase with 0.06-0.1em tracking.
@@ -57,14 +57,14 @@ Swiss-technical, Bloomberg-terminal, forensic dossier. Nothing from Char's films
 - Elements that wipe in set `visibility: hidden` at zero, so a hidden panel never catches a stray hairline.
 - Pin growing containers to a fixed `top` so new rows do not push earlier content.
 - `render.mjs` exits non-zero on any page error or console error. Fix every one before rendering frames.
-- Playwright: the repo does not depend on it. `render.mjs` tries `PLAYWRIGHT_MODULE`, then the repo's `node_modules`, then `~/Dev/char/storybook`. Never add it to `package.json` for a film.
-- On this Mac, Homebrew's `node` can break; run the scripts with mise Node 22 (`~/.local/share/mise/installs/node/22.*/bin/node`).
+- Playwright: the repo does not depend on it. `render.mjs` tries `PLAYWRIGHT_MODULE`, then the repo's `node_modules`. Install it once in a scratch folder outside the repo (`npm i playwright`, then `npx playwright install chromium`) and set `PLAYWRIGHT_MODULE` to the absolute path of its `node_modules/playwright` (from that folder: `export PLAYWRIGHT_MODULE="$PWD/node_modules/playwright"`). Never add it to `package.json` for a film.
+- Run the scripts with Node 22, the version CI uses. If the `node` on `PATH` is broken (Homebrew's can be), run them with any working Node 22 binary.
 - Keep films, renders, takes and music outside the repo. Only the skill is committed.
 
 ## References
 
-- [references/scenes.md](references/scenes.md): recipes for the egress map, local SQLite inspector, zero-bot capture timeline, `managed_settings.json` policy lock, BYOK/EU router, and polarity split-screen.
+- [references/scenes.md](references/scenes.md): recipes for the egress map, local SQLite inspector, zero-bot capture timeline, `managed_settings.json` policy lock, BYOK/EU router, polarity split-screen, and product exhibits of the real desktop UI: the note page, chat composer, dictation bar, Dock and menu bar, and app icons.
 - [references/narration.md](references/narration.md): script rules, John's ElevenLabs voice and its v4 editor gotcha, mapping the take, building `TIME_MAP`.
-- [references/music.md](references/music.md): the Anarlog theme, the Suno prompt, cutting and laying the parts.
+- [references/music.md](references/music.md): the proposed Anarlog theme (mood, tempo, key, instrumentation, bar map and parts), the Suno prompt, cutting and laying the parts.
 - [references/verify.md](references/verify.md): commands, review checklist, sync check, delivery.
 - [references/sume-parody.md](references/sume-parody.md): AI skits and recurring parody series on sume.com, with credit caps and disclosure rules.

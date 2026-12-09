@@ -65,35 +65,190 @@ fn sidebar_names_its_controls_and_lists_the_timeline() {
     for name in ["Hide sidebar", "Search", "New note", "Sort notes"] {
         assert!(tree.find(Role::Button, name).clickable(), "{name}");
     }
+    let navigation = tree.find(Role::Navigation, "Workspace");
+    for name in [
+        "Home",
+        "Calendar",
+        "Templates",
+        "Contacts",
+        "Folders",
+        "Settings",
+    ] {
+        let row = navigation.find(Role::Button, name);
+        assert_eq!(row.selected(), Some(name == "Home"), "{name}");
+    }
     let timeline = tree.find(Role::List, "Timeline");
     let rows = timeline.items(Role::Button);
     assert!(
         rows.iter()
-            .any(|row| row.label().contains("Weekly product sync")),
+            .any(|row| row.label().contains("Welcome to Anarlog")),
         "{}",
         timeline.outline()
     );
     assert!(timeline.items(Role::Heading).len() > 1);
+    // Upcoming lists the meeting in progress first, then the next days', above Past notes.
+    timeline.find(Role::Heading, "Upcoming");
+    timeline.find(Role::Heading, "Past notes");
+    let upcoming = timeline.find(Role::List, "Upcoming");
+    let meetings = upcoming.items(Role::Button);
+    assert!(
+        meetings[0].label().starts_with("Platform sync, "),
+        "{}",
+        upcoming.outline()
+    );
+    assert!(
+        meetings
+            .iter()
+            .any(|meeting| meeting.label().starts_with("Partner check-in, ")),
+        "{}",
+        upcoming.outline()
+    );
+    assert!(
+        !meetings
+            .iter()
+            .any(|meeting| meeting.label().contains("Welcome to Anarlog")),
+        "a past note stays out of Upcoming"
+    );
 
-    // Opening a note from its row marks the row selected and the note's title appears.
+    // Opening a note from its row shows the note's title in place of Home, with a way back.
     let row = rows
         .iter()
-        .find(|row| row.label().contains("Weekly product sync"))
+        .find(|row| row.label().contains("Welcome to Anarlog"))
         .unwrap()
         .id;
     app.press(row);
     let tree = app.tree();
-    let timeline = tree.find(Role::List, "Timeline");
-    let row = timeline
-        .items(Role::Button)
-        .into_iter()
-        .find(|row| row.label().contains("Weekly product sync"))
-        .unwrap();
-    assert_eq!(row.selected(), Some(true));
+    assert!(tree.try_find(Role::List, "Timeline").is_none());
+    assert!(tree.try_find(Role::Navigation, "Workspace").is_none());
     assert_eq!(
         tree.root().items(Role::TextInput)[0].value(),
-        Some("Weekly product sync")
+        Some("Welcome to Anarlog")
     );
+    app.press(tree.find(Role::Button, "Home").id);
+    app.tree().find(Role::List, "Timeline");
+}
+
+#[test]
+fn a_meeting_in_upcoming_opens_its_note_which_takes_its_place() {
+    let app = Harness::start();
+    let meeting = app
+        .tree()
+        .find(Role::List, "Upcoming")
+        .items(Role::Button)
+        .iter()
+        .find(|meeting| meeting.label().starts_with("Platform sync, "))
+        .unwrap()
+        .id;
+    app.press(meeting);
+    let tree = app.tree();
+    assert_eq!(
+        tree.root()
+            .items(Role::TextInput)
+            .first()
+            .and_then(|title| title.value()),
+        Some("Platform sync"),
+        "{}",
+        tree.outline()
+    );
+    // Its note now stands in for the event, once.
+    app.press(tree.find(Role::Button, "Home").id);
+    let tree = app.tree();
+    let upcoming = tree.find(Role::List, "Upcoming");
+    let meetings = upcoming.items(Role::Button);
+    assert_eq!(
+        meetings
+            .iter()
+            .filter(|meeting| meeting.label().starts_with("Platform sync, "))
+            .count(),
+        1,
+        "{}",
+        upcoming.outline()
+    );
+}
+
+#[test]
+fn navigation_lists_folders_as_a_tree_and_keeps_an_open_folder_selected() {
+    let app = Harness::start();
+    let tree = app.tree();
+    let navigation = tree.find(Role::Navigation, "Workspace");
+    let clients = navigation.find(Role::Button, "Clients");
+    assert_eq!(
+        (clients.raw().level(), clients.expanded()),
+        (Some(1), Some(true))
+    );
+    let northwind = navigation.find(Role::Button, "Northwind");
+    assert_eq!(northwind.raw().level(), Some(2));
+    navigation.find(Role::Button, "Research");
+
+    // The chevron is a named button that folds the subfolders away and back.
+    app.press(navigation.find(Role::Button, "Collapse").id);
+    let tree = app.tree();
+    let navigation = tree.find(Role::Navigation, "Workspace");
+    assert!(navigation.try_find(Role::Button, "Northwind").is_none());
+    let expand = navigation.find(Role::Button, "Expand");
+    assert_eq!(expand.expanded(), Some(false));
+    app.press(expand.id);
+    let tree = app.tree();
+    let navigation = tree.find(Role::Navigation, "Workspace");
+    let northwind = navigation.find(Role::Button, "Northwind");
+
+    // A folder opens its page beside the navigation, selected in it.
+    app.press(northwind.id);
+    let tree = app.tree();
+    let navigation = tree.find(Role::Navigation, "Workspace");
+    assert_eq!(
+        navigation.find(Role::Button, "Northwind").selected(),
+        Some(true)
+    );
+    assert_eq!(
+        navigation.find(Role::Button, "Home").selected(),
+        Some(false)
+    );
+    assert!(
+        tree.root()
+            .items(Role::TextInput)
+            .iter()
+            .any(|input| input.value() == Some("Northwind")),
+        "{}",
+        tree.outline()
+    );
+
+    // The Folders label opens the Folders page, with its own sidebar.
+    app.press(navigation.find(Role::Button, "Folders").id);
+    let tree = app.tree();
+    assert!(tree.try_find(Role::Navigation, "Workspace").is_none());
+    tree.find(Role::List, "Folders");
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_failed_native_startup_shows_retry_on_settings_selected_in_the_navigation() {
+    let (app, release) = Harness::held_startup();
+    app.open(Route::settings("app"));
+    release
+        .send(Err(desktop_runtime::ServiceError::Failed(
+            "disk is full".into(),
+        )))
+        .unwrap();
+    app.until("the startup error", |tree| {
+        tree.try_find(Role::Alert, "Native services failed to start: disk is full")
+            .map(|_| ())
+    });
+    let tree = app.tree();
+    tree.find(Role::Button, "Retry");
+    let navigation = tree.find(Role::Navigation, "Workspace");
+    assert_eq!(
+        navigation.find(Role::Button, "Settings").selected(),
+        Some(true)
+    );
+    assert_eq!(
+        navigation.find(Role::Button, "Home").selected(),
+        Some(false)
+    );
+    // Settings keeps its sidebar, so the top row offers no toggle that would do nothing.
+    for toggle in ["Hide sidebar", "Show sidebar"] {
+        assert!(tree.try_find(Role::Button, toggle).is_none(), "{toggle}");
+    }
 }
 
 #[test]
@@ -119,6 +274,65 @@ fn sort_menu_is_a_menu_with_checked_choices() {
     assert!(tree.try_find(Role::Menu, "Sort notes").is_none());
     app.press(tree.find(Role::Button, "Sort notes").id);
     app.tree().find(Role::MenuItem, "Grouping, Folder");
+
+    // Leaving Home takes the button away, so the menu closes instead of capturing keys.
+    app.open(Route::Calendar);
+    app.open(Route::Home);
+    let tree = app.tree();
+    assert!(tree.try_find(Role::Menu, "Sort notes").is_none());
+    assert_eq!(
+        tree.find(Role::Button, "Sort notes").expanded(),
+        Some(false)
+    );
+}
+
+#[test]
+fn opening_a_note_from_home_with_the_right_panel_open_keeps_its_sidebar_hidden() {
+    use desktop_gpui::chat::state::ChatEvent;
+    let app = Harness::start();
+    app.chat(|chat, window, cx| chat.event(ChatEvent::OpenRightPanel, window, cx));
+    let row = app
+        .tree()
+        .find(Role::List, "Timeline")
+        .items(Role::Button)
+        .iter()
+        .find(|row| row.label().contains("Welcome to Anarlog"))
+        .unwrap()
+        .id;
+    app.press(row);
+    let tree = app.tree();
+    assert!(
+        tree.try_find(Role::Navigation, "Workspace").is_none(),
+        "{}",
+        tree.outline()
+    );
+    tree.find(Role::Button, "Home");
+}
+
+/// Leaving Home for another page with the right panel open dropped the sidebar to restore, so
+/// closing the panel there left the sidebar it had squeezed shut.
+#[test]
+fn closing_the_right_panel_on_another_page_brings_its_sidebar_back() {
+    use desktop_gpui::chat::state::ChatEvent;
+    let app = Harness::start();
+    app.chat(|chat, window, cx| chat.event(ChatEvent::OpenRightPanel, window, cx));
+    // The panel squeezes Home until the sidebar collapses.
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |root, _, cx| {
+                root.workspace().clone().update(cx, |workspace, cx| {
+                    if workspace.sidebar_expanded() {
+                        workspace.toggle_sidebar(cx);
+                    }
+                })
+            })
+            .unwrap()
+    });
+    app.settle();
+    app.open(Route::Folder("f-northwind".into()));
+    assert!(app.tree().try_find(Role::Navigation, "Workspace").is_none());
+    app.chat(|chat, window, cx| chat.event(ChatEvent::Close, window, cx));
+    app.tree().find(Role::Navigation, "Workspace");
 }
 
 #[test]
@@ -452,33 +666,11 @@ fn onboarding_steps_have_headings_and_named_actions() {
                 connection: "google-1".into(),
             }],
             google_connected: true,
-            ..granted.clone()
-        },
-    );
-    app.settle();
-    app.tree().find(Role::CheckBox, "Work");
-    // A managed lock shows as a disabled usage-data switch that still says what it covers.
-    preview(
-        Step::Login,
-        State {
-            usage_sharing_off: true,
-            usage_sharing_locked: true,
             ..granted
         },
     );
     app.settle();
-    let tree = app.tree();
-    let usage = tree.find(Role::Switch, "Share usage data");
-    assert!(usage.disabled(), "{}", tree.outline());
-    assert_eq!(usage.toggled(), Some(gpui::Toggled::False));
-    assert!(
-        tree.find(Role::Group, "Share usage data")
-            .raw()
-            .description()
-            .is_some_and(|description| description.contains("Settings → Privacy")),
-        "{}",
-        tree.outline()
-    );
+    app.tree().find(Role::CheckBox, "Work");
     // Where Apple Speech and Apple Intelligence run, the account step offers them instead of an
     // account, and once chosen the step says so rather than "Skipped".
     preview(
@@ -1483,4 +1675,21 @@ fn toast_localized_action_keeps_its_own_language_over_english_fallback_title() {
     let action = tree.find(Role::Button, "보기");
     assert_eq!(action.raw().language(), Some("ko"));
     assert_eq!(action.effective_language(), Some("ko"));
+}
+
+/// A library that failed to open read no notes, so the window says why instead of staying blank
+/// behind the lock gate while the lock setting is unknown.
+#[cfg(debug_assertions)]
+#[test]
+fn a_library_that_fails_to_open_says_why() {
+    let app = Harness::unopenable();
+    app.until("the library error", |tree| {
+        tree.all()
+            .into_iter()
+            .any(|node| {
+                node.label()
+                    .starts_with("Could not open the isolated library")
+            })
+            .then_some(())
+    });
 }

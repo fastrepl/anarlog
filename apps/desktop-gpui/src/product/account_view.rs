@@ -556,10 +556,9 @@ impl ProductPane {
                     crate::i18n::t("Sign in to create a shared workspace for your team.", cx),
                 ))
             }
-            "sync" if !signed_in => {
-                page(crate::i18n::t_resolved("Sync", cx)).child(self.sync_signed_out(colors, cx))
-            }
-            "sync" if !pro => page(crate::i18n::t_resolved("Sync", cx)).child(plan_gate(
+            "sync" if !signed_in => page(crate::i18n::t_resolved("Notes and sync", cx))
+                .child(self.sync_signed_out(colors, cx)),
+            "sync" if !pro => page(crate::i18n::t_resolved("Notes and sync", cx)).child(plan_gate(
                 false,
                 sync_preview(colors, cx),
                 cx.listener(|this, _, _, cx| this.notify_plan_required(cx)),
@@ -1563,7 +1562,7 @@ impl ProductPane {
                 crate::telemetry::track(
                     "trial_checkout_started",
                     &[
-                        ("plan", serde_json::json!("pro")),
+                        ("target_plan", serde_json::json!("pro")),
                         ("period", serde_json::json!(period)),
                         ("source", serde_json::json!("settings")),
                     ],
@@ -1584,7 +1583,7 @@ impl ProductPane {
                 crate::telemetry::track(
                     "upgrade_clicked",
                     &[
-                        ("plan", serde_json::json!("pro")),
+                        ("target_plan", serde_json::json!("pro")),
                         ("period", serde_json::json!(period)),
                         ("source", serde_json::json!("settings")),
                     ],

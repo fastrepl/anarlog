@@ -1,5 +1,5 @@
--- Fictional library for visual comparison. Times are relative to `now` so the timeline
--- buckets (Tomorrow, Today, 6 days ago, ...) render the same way on every run.
+-- Fictional library for visual comparison. Times are relative to `now` so Home's Upcoming
+-- days and Past notes buckets (Today, 6 days ago, ...) render the same way on every run.
 INSERT INTO
   calendars (id, name, enabled, provider, source, color)
 VALUES
@@ -21,6 +21,56 @@ INSERT INTO
     provider
   )
 VALUES
+  (
+    'evt-platform',
+    'cal-work',
+    'Platform sync',
+    strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-20 minutes'),
+    strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '+25 minutes'),
+    'apple'
+  ),
+  (
+    'evt-debrief',
+    'cal-work',
+    'Hiring debrief',
+    strftime(
+      '%Y-%m-%dT%H:%M:%SZ',
+      'now',
+      '+2 days',
+      'start of day',
+      '+14 hours'
+    ),
+    strftime(
+      '%Y-%m-%dT%H:%M:%SZ',
+      'now',
+      '+2 days',
+      'start of day',
+      '+14 hours',
+      '+45 minutes'
+    ),
+    'apple'
+  ),
+  (
+    'evt-partner',
+    'cal-work',
+    'Partner check-in',
+    strftime(
+      '%Y-%m-%dT%H:%M:%SZ',
+      'now',
+      '+3 days',
+      'start of day',
+      '+10 hours'
+    ),
+    strftime(
+      '%Y-%m-%dT%H:%M:%SZ',
+      'now',
+      '+3 days',
+      'start of day',
+      '+10 hours',
+      '+30 minutes'
+    ),
+    'apple'
+  ),
   (
     'evt-review',
     'cal-work',

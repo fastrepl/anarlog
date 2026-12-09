@@ -34,7 +34,7 @@ impl Surface {
             Self::Account => "Account",
             Self::Billing => "Billing",
             Self::Teams => "Teams",
-            Self::CloudSync => "Sync",
+            Self::CloudSync => "Notes and sync",
             Self::Sharing => "Share meeting",
             Self::Imports => "Imports",
             Self::Exports => "Export meeting",
