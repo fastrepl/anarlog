@@ -1,0 +1,65 @@
+name: diag train proof
+
+on:
+  push:
+    branches:
+      - diag/train-dryrun
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INFISICAL_PROJECT_ID: ${{ secrets.INFISICAL_PROJECT_ID }}
+          INFISICAL_TOKEN: ${{ secrets.INFISICAL_SENTRY_TOKEN }}
+        run: |
+          echo "## plan as merged (QUIET_UPDATER = null)"
+          node scripts/desktop-release-train.mjs plan
+          for quiet in 2.0.12 2.0.11; do
+            echo "## plan with QUIET_UPDATER = $quiet"
+            sed -i "s/^export const QUIET_UPDATER = .*;/export const QUIET_UPDATER = \"$quiet\";/" scripts/desktop-release-train.mjs
+            node scripts/desktop-release-train.mjs plan
+          done
+          git diff --stat
+
+  native:
+    permissions:
+      contents: read
+    uses: $/.github/workflows/desktop_ci.yaml
+    with:
+      rebuild_cloudsync: true
+
+  go:
+    needs: [native]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    steps:
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          jobs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" \
+            --jq '.jobs[] | "\(.name)\t\(.conclusion)"')
+          echo "$jobs"
+          failed=0
+          for job in gpui_macos gpui_linux js_ci macos_ci windows_ci linux_ci desktop_swift; do
+            results=$(awk -F '\t' -v job="native / $job" 'index($1, job) == 1 { print $2 }' <<<"$jobs")
+            echo "$job: $(tr '\n' ' ' <<<"${results:-missing}")"
+            if [[ -z "$results" ]] || grep -qv '^success$' <<<"$results"; then
+              echo "::error::desktop_ci $job did not pass for this candidate: ${results:-missing}"
+              failed=1
+            fi
+          done
+          exit "$failed"
