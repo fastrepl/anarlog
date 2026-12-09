@@ -456,6 +456,7 @@ impl ApplicationView {
         match crate::platform::windows::hide_main(window, cx) {
             Ok(()) => {
                 self.main_window_active = false;
+                self.sync_product_window_hidden(cx);
                 self.sync_floating_bar(cx);
                 super::lock::main_hidden(cx);
             }
@@ -580,6 +581,7 @@ impl ApplicationView {
                 match crate::platform::windows::hide_main(window, cx) {
                     Ok(()) => {
                         self.main_window_active = false;
+                        self.sync_product_window_hidden(cx);
                         self.sync_floating_bar(cx);
                         super::lock::main_hidden(cx);
                     }

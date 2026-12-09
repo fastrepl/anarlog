@@ -53,7 +53,8 @@ fn validate(bytes: &[u8]) -> Result<ManagedSettings, sqlx::Error> {
             "telemetry_consent"
             | "crash_reporting_consent"
             | "cloud_sync_enabled"
-            | "automatic_updates" => value == &Value::Bool(false),
+            | "automatic_updates"
+            | "model_catalog_updates" => value == &Value::Bool(false),
             "intelligence_disabled" | "auto_start_scheduled_meetings" | "save_recordings" => {
                 value.is_boolean()
             }
@@ -187,9 +188,10 @@ mod tests {
     use super::*;
     #[test]
     fn secrets_and_unsafe_values_are_rejected() {
-        assert!(validate(br#"{"schema_version":1,"settings":{"intelligence_disabled":true,"telemetry_consent":false}}"#).is_ok());
+        assert!(validate(br#"{"schema_version":1,"settings":{"intelligence_disabled":true,"telemetry_consent":false,"model_catalog_updates":false}}"#).is_ok());
         for text in [
             r#"{"schema_version":1,"settings":{"telemetry_consent":true}}"#,
+            r#"{"schema_version":1,"settings":{"model_catalog_updates":true}}"#,
             r#"{"schema_version":1,"settings":{"api_key":"secret"}}"#,
             r#"{"schema_version":2,"settings":{}}"#,
             r#"{"schema_version":1,"settings":{"audio_retention":"twoWeeks"}}"#,

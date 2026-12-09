@@ -116,6 +116,12 @@ When you configure a provider with your own API key:
 
 Anarlog supports dedicated provider integrations and OpenAI-compatible endpoints. Intelligence model lists are loaded from the provider when its API supports discovery, so **Settings → Intelligence** is the current source of truth for available model IDs.
 
+### Model list updates
+
+When you open **Settings → Transcription** or **Settings → Intelligence**, the desktop app checks `https://fastrepl.github.io/model-catalog/v1/manifest.json` for updated model lists, at most once a day. The check is a plain GET with no account, device, or usage identifiers; GitHub, which hosts the file, sees the request like any web request. The file only changes which model IDs and names Settings offers, and which model a new provider setup starts with; saved choices stay as they are. It never changes where Anarlog sends your requests or API keys.
+
+To use the lists built into your installed version instead, turn off **Settings → General → Update model lists**, or set `model_catalog_updates` to `false` in [managed settings](/enterprise/managed-deployment). This only stops the catalog download: when a provider's API lists its models, Settings still shows that live list.
+
 You can also connect a subscription for Intelligence instead of an API key: **Claude**, **ChatGPT**, **Grok**, **GitHub Copilot**, or **Kimi Code**. Open **Settings → Intelligence → Configure Providers** and use **Connect**.
 
 Recent bring-your-own Intelligence providers include **Venice**, configured with a Venice API key, and **Meta Muse** (`muse-spark-1.3` and the other `muse-spark` models), configured with a Meta Model API key.
