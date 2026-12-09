@@ -1,13 +1,13 @@
 use std::io::{self, Write};
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError, RwLock};
 use std::time::Duration;
 
 use anlg_desktop_identity::Channel;
 use regex::Regex;
 use sentry::integrations::tracing::EventFilter;
-use sentry::protocol::{Context, Event, Stacktrace, User, Value};
+use sentry::protocol::{Context, EnvelopeItem, Event, Stacktrace, User, Value};
 use sentry::transports::DefaultTransportFactory;
-use sentry::{ClientOptions, Envelope, SessionMode, Transport, TransportFactory};
+use sentry::{ClientOptions, Envelope, Hub, SessionMode, Transport, TransportFactory};
 use tracing_subscriber::fmt::MakeWriter;
 
 static EMAIL_REGEX: LazyLock<Regex> = LazyLock::new(|| {
@@ -41,6 +41,17 @@ const SAFE_TAGS: &[&str] = &[
     "service.namespace",
 ];
 
+/// The distinct id analytics sends as, as analytics last reported it.
+static DISTINCT_ID: RwLock<Option<String>> = RwLock::new(None);
+static RELEASE_HEALTH: Mutex<Option<ReleaseHealth>> = Mutex::new(None);
+
+/// The hub `start` bound the client to, which holds the release-health session, and the `did`
+/// of the session running there, if one is.
+struct ReleaseHealth {
+    hub: Arc<Hub>,
+    running: Option<Option<String>>,
+}
+
 fn parse_dsn(raw: Option<&str>) -> Option<::sentry::types::Dsn> {
     raw.map(str::trim)
         .filter(|dsn| !dsn.is_empty())
@@ -66,15 +77,14 @@ fn start(
         scope.set_tag("service.name", "desktop");
         scope.set_tag("anarlog.surface", "desktop-gpui");
         scope.set_tag("release_channel", channel.name());
-        scope.set_user(posthog_ids().map(|(distinct_id, _)| posthog_user(distinct_id)));
     });
-    ::sentry::init((
+    let guard = ::sentry::init((
         dsn,
         ClientOptions {
             release: Some(format!("anarlog-desktop@{}", crate::platform::package::VERSION).into()),
             environment: Some(channel.name().into()),
             traces_sample_rate: 0.0,
-            auto_session_tracking: super::crash_reporting_enabled(),
+            auto_session_tracking: false,
             session_mode: SessionMode::Application,
             transport: Some(Arc::new(
                 move |options: &ClientOptions| -> Arc<dyn Transport> {
@@ -85,23 +95,48 @@ fn start(
                 super::crash_reporting_enabled()
                     .then(|| sanitize_sentry_event(event))
                     .flatten()
-                    .map(with_posthog_identity)
+                    .map(|mut event| {
+                        event.user = reported_distinct_id().map(posthog_user);
+                        event
+                    })
             })),
             before_breadcrumb: Some(Arc::new(|breadcrumb| {
                 super::crash_reporting_enabled().then_some(breadcrumb)
             })),
             ..Default::default()
         },
-    ))
+    ));
+    *RELEASE_HEALTH
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = Some(ReleaseHealth {
+        hub: Hub::current(),
+        running: None,
+    });
+    refresh_session();
+    guard
 }
 
-/// Holds back everything Sentry sends, release-health sessions included, which `before_send`
-/// never sees, while crash reporting is off.
+/// Holds back everything Sentry sends while crash reporting is off, release-health sessions
+/// included, which `before_send` never sees. Sentry sends an ended session's last update later,
+/// from its flusher, so an update whose `did` is no longer the reported id is dropped then.
 struct ConsentGate(Arc<dyn Transport>);
 
 impl Transport for ConsentGate {
     fn send_envelope(&self, envelope: Envelope) {
-        if super::crash_reporting_enabled() {
+        if !super::crash_reporting_enabled() {
+            return;
+        }
+        let did = reported_distinct_id();
+        let stale = |item: &EnvelopeItem| {
+            matches!(item, EnvelopeItem::SessionUpdate(session)
+                if session.distinct_id.is_some() && session.distinct_id != did)
+        };
+        let envelope = if envelope.items().any(stale) {
+            envelope.filter(|item| !stale(item))
+        } else {
+            Some(envelope)
+        };
+        if let Some(envelope) = envelope {
             self.0.send_envelope(envelope);
         }
     }
@@ -115,16 +150,14 @@ impl Transport for ConsentGate {
     }
 }
 
-/// The PostHog distinct and session ids, only while usage data is shared and analytics has
-/// started: no hardware id stands in before then.
-fn posthog_ids() -> Option<(String, Option<String>)> {
-    if !super::telemetry_enabled() {
-        return None;
-    }
-    Some((
-        super::analytics_distinct_id()?,
-        super::analytics_session_id(),
-    ))
+/// The distinct id a report made now carries: the one analytics sends as, only while crash
+/// reporting and usage data are both on.
+fn reported_distinct_id() -> Option<String> {
+    let id = DISTINCT_ID
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()?;
+    (super::crash_reporting_enabled() && super::telemetry_enabled()).then_some(id)
 }
 
 /// The PostHog distinct id is the only user field a report carries.
@@ -135,39 +168,62 @@ fn posthog_user(distinct_id: String) -> User {
     }
 }
 
-/// Runs after sanitizing, so it reads the current PostHog ids, which change on sign-in, sign-out
-/// and session rotation, rather than whatever a thread's scope copied earlier.
-fn with_posthog_identity(event: Event<'static>) -> Event<'static> {
-    link_posthog_identity(event, posthog_ids())
+/// Follows a sign-in, sign-out or account switch, so reports and sessions use the new id from now.
+pub(super) fn set_distinct_id(id: Option<String>) {
+    *DISTINCT_ID.write().unwrap_or_else(PoisonError::into_inner) = id;
+    refresh_session();
 }
 
-fn link_posthog_identity(
-    mut event: Event<'static>,
-    ids: Option<(String, Option<String>)>,
-) -> Event<'static> {
-    event.user = None;
-    if let Some((distinct_id, session_id)) = ids {
-        event.user = Some(posthog_user(distinct_id.clone()));
-        event.tags.insert("posthog_distinct_id".into(), distinct_id);
-        if let Some(session_id) = session_id {
-            event.tags.insert("posthog_session_id".into(), session_id);
-        }
+/// Keeps a release-health session running while crash reporting is on, whose `did` is the
+/// reported distinct id or unset. A session's `did` can't change, so a new id or consent ends it
+/// and starts another. Sentry starts it on the hub `start` used only: threads whose hub copied
+/// the scope earlier keep the ended session, so their errors stop counting toward release health.
+pub(super) fn refresh_session() {
+    let mut release_health = RELEASE_HEALTH
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let Some(ReleaseHealth { hub, running }) = release_health.as_mut() else {
+        return;
+    };
+    let wanted = super::crash_reporting_enabled().then(reported_distinct_id);
+    if *running == wanted {
+        return;
     }
-    event
-}
-
-/// Stops release-health tracking once crash reporting is turned off. Turning it back on resumes
-/// tracking at the next launch: a session started mid-run would miss errors on threads whose hub
-/// copied the scope before it started.
-pub(super) fn end_session() {
-    ::sentry::end_session();
+    if running.is_some() {
+        hub.end_session();
+    }
+    if let Some(did) = &wanted {
+        hub.configure_scope(|scope| scope.set_user(did.clone().map(posthog_user)));
+        hub.start_session();
+    }
+    *running = wanted;
 }
 
 /// Ends the session and sends what is queued, for quits that exit before `main` drops the guard.
+/// Returns within `timeout`: a stalled transport can block Sentry's flush for longer, so that runs
+/// on its own thread.
 pub(super) fn close(timeout: Duration) {
-    ::sentry::end_session();
-    if let Some(client) = ::sentry::Hub::current().client() {
-        client.flush(Some(timeout));
+    let release_health = RELEASE_HEALTH
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take();
+    let Some(ReleaseHealth { hub, running }) = release_health else {
+        return;
+    };
+    let (closed, done) = std::sync::mpsc::channel();
+    let closing = std::thread::Builder::new()
+        .name("sentry-close".into())
+        .spawn(move || {
+            if running.is_some() {
+                hub.end_session();
+            }
+            if let Some(client) = hub.client() {
+                client.flush(Some(timeout));
+            }
+            let _ = closed.send(());
+        });
+    if closing.is_ok() {
+        let _ = done.recv_timeout(timeout);
     }
 }
 
@@ -180,8 +236,14 @@ where
             return EventFilter::Ignore;
         }
         match *metadata.level() {
-            tracing::Level::ERROR => EventFilter::Event,
-            tracing::Level::WARN | tracing::Level::INFO => EventFilter::Breadcrumb,
+            // sqlx logs every retry of a failed `after_connect` at ERROR; the CloudSync
+            // initializer reports its own failure once.
+            tracing::Level::ERROR if !metadata.target().starts_with("sqlx_core::pool") => {
+                EventFilter::Event
+            }
+            tracing::Level::ERROR | tracing::Level::WARN | tracing::Level::INFO => {
+                EventFilter::Breadcrumb
+            }
             _ => EventFilter::Ignore,
         }
     })
@@ -786,7 +848,7 @@ pub(super) fn redacting_stderr() -> RedactingStderr {
 mod tests {
     use super::*;
     use ::sentry::protocol::{
-        Breadcrumb, EnvelopeItem, Exception, Frame, LogEntry, OsContext, Request, SessionStatus,
+        Breadcrumb, Exception, Frame, LogEntry, OsContext, Request, SessionStatus, SessionUpdate,
     };
     use serde_json::json;
 
@@ -1055,6 +1117,48 @@ mod tests {
     }
 
     #[test]
+    fn sqlx_after_connect_retries_are_breadcrumbs_not_events() {
+        use tracing_subscriber::layer::SubscriberExt;
+
+        let captured = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = captured.clone();
+        let client = ::sentry::Client::from(::sentry::apply_defaults(::sentry::ClientOptions {
+            dsn: parse_dsn(Some("https://public@example.ingest.sentry.io/123456")),
+            before_send: Some(Arc::new(move |event| {
+                sink.lock().unwrap().push(event);
+                None
+            })),
+            ..Default::default()
+        }));
+        let hub = Arc::new(::sentry::Hub::new(
+            Some(Arc::new(client)),
+            Arc::new(::sentry::Scope::default()),
+        ));
+        let subscriber = tracing_subscriber::registry().with(tracing_layer());
+        ::sentry::Hub::run(hub, || {
+            tracing::subscriber::with_default(subscriber, || {
+                for _ in 0..3 {
+                    tracing::error!(
+                        target: "sqlx_core::pool::inner",
+                        "error returned from after_connect"
+                    );
+                }
+                tracing::error!(target: "desktop_gpui::product", "native failure");
+            });
+        });
+
+        let captured = captured.lock().unwrap();
+        assert_eq!(captured.len(), 1);
+        assert_eq!(captured[0].logger.as_deref(), Some("desktop_gpui::product"));
+        let categories = captured[0]
+            .breadcrumbs
+            .iter()
+            .map(|breadcrumb| breadcrumb.category.as_deref())
+            .collect::<Vec<_>>();
+        assert_eq!(categories, [Some("sqlx_core::pool::inner"); 3]);
+    }
+
+    #[test]
     fn operational_error_respects_consent_and_filters_user_errors() {
         let _consent = super::super::consent_test_guard();
         let captured = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -1221,7 +1325,7 @@ mod tests {
 
         super::super::set_crash_reporting_enabled(true);
         let report = |error: &(dyn std::error::Error + 'static)| {
-            tracing::error!(target: "sqlx_core::pool::inner", error, "pool error");
+            tracing::error!(target: "db_core::app_db", error, "pool error");
         };
         let captured = capture_sanitized(|| {
             tracing::subscriber::with_default(
@@ -1230,7 +1334,7 @@ mod tests {
                     report(&PoolTimedOut);
                     report(&NamedError);
                     tracing::error!(
-                        target: "sqlx_core::pool::inner",
+                        target: "db_core::app_db",
                         error = %"error returned from database: database is locked at /Users/alice/app.db",
                         "error returned from after_connect"
                     );
@@ -1372,6 +1476,29 @@ mod tests {
         fn is_empty(&self) -> bool {
             self.0.lock().unwrap().is_empty()
         }
+
+        fn len(&self) -> usize {
+            self.0.lock().unwrap().len()
+        }
+
+        /// Session updates sent from the `from`th envelope on, in order.
+        fn sessions(&self, from: usize) -> Vec<SessionUpdate<'static>> {
+            self.0.lock().unwrap()[from..]
+                .iter()
+                .flat_map(|envelope| envelope.items().cloned().collect::<Vec<_>>())
+                .filter_map(|item| match item {
+                    EnvelopeItem::SessionUpdate(session) => Some(session),
+                    _ => None,
+                })
+                .collect()
+        }
+
+        fn dids(&self, from: usize) -> Vec<Option<String>> {
+            self.sessions(from)
+                .into_iter()
+                .map(|session| session.distinct_id)
+                .collect()
+        }
     }
 
     #[test]
@@ -1382,17 +1509,7 @@ mod tests {
         super::super::set_crash_reporting_enabled(true);
         let tracked = Arc::new(Outbox::default());
         drop(tracked.launch());
-        let sessions = tracked
-            .0
-            .lock()
-            .unwrap()
-            .iter()
-            .flat_map(|envelope| envelope.items().cloned().collect::<Vec<_>>())
-            .filter_map(|item| match item {
-                EnvelopeItem::SessionUpdate(session) => Some(session),
-                _ => None,
-            })
-            .collect::<Vec<_>>();
+        let sessions = tracked.sessions(0);
         assert_eq!(sessions.len(), 1);
         assert_eq!(
             sessions[0].attributes.release,
@@ -1420,53 +1537,146 @@ mod tests {
     }
 
     #[test]
-    fn crash_reports_carry_only_posthog_ids_and_only_while_usage_data_is_shared() {
-        let stale = || Event {
-            user: Some(User {
+    fn reports_carry_the_posthog_id_as_their_only_user_field_only_while_both_consents_are_on() {
+        let _consent = super::super::consent_test_guard();
+        super::super::set_crash_reporting_enabled(true);
+        super::super::set_telemetry_enabled(true);
+        set_distinct_id(Some("account-a".into()));
+        let outbox = Arc::new(Outbox::default());
+        let guard = outbox.launch();
+        ::sentry::configure_scope(|scope| {
+            scope.set_user(Some(User {
                 id: Some("stale".into()),
                 email: Some("alice@example.com".into()),
                 username: Some("alice".into()),
                 ..Default::default()
-            }),
-            ..Default::default()
-        };
-        let linked = link_posthog_identity(
-            stale(),
-            Some(("device-id".into(), Some("session-id".into()))),
-        );
-        assert_eq!(linked.user, Some(posthog_user("device-id".into())));
-        assert_eq!(
-            linked.tags.get("posthog_distinct_id").map(String::as_str),
-            Some("device-id")
-        );
-        assert_eq!(
-            linked.tags.get("posthog_session_id").map(String::as_str),
-            Some("session-id")
-        );
-        let unlinked = link_posthog_identity(stale(), None);
-        assert_eq!(unlinked.user, None);
-        assert!(unlinked.tags.is_empty());
+            }))
+        });
+        ::sentry::capture_message("both_consents", ::sentry::Level::Error);
+        super::super::set_telemetry_enabled(false);
+        ::sentry::capture_message("usage_data_off", ::sentry::Level::Error);
+        drop(guard);
+        super::super::set_crash_reporting_enabled(false);
 
+        let users = outbox
+            .events()
+            .into_iter()
+            .map(|event| event.user)
+            .collect::<Vec<_>>();
+        assert_eq!(users, [Some(posthog_user("account-a".into())), None]);
+    }
+
+    #[test]
+    fn reports_with_the_posthog_id_carry_no_posthog_session_or_other_identifying_tag() {
         let _consent = super::super::consent_test_guard();
         super::super::set_crash_reporting_enabled(true);
         super::super::set_telemetry_enabled(true);
+        set_distinct_id(Some("account-a".into()));
         let outbox = Arc::new(Outbox::default());
-        let _guard = outbox.launch();
-        ::sentry::configure_scope(|scope| scope.set_user(stale().user));
+        let guard = outbox.launch();
         ::sentry::capture_message("cloud_sync_manual", ::sentry::Level::Error);
-        super::super::set_telemetry_enabled(false);
-        ::sentry::capture_message("cloud_sync_manual", ::sentry::Level::Error);
+        drop(guard);
         super::super::set_crash_reporting_enabled(false);
 
         let events = outbox.events();
-        assert_eq!(events.len(), 2);
-        assert!(events.iter().all(|event| event.user.is_none()));
+        assert_eq!(events.len(), 1);
+        assert!(events[0].user.is_some());
+        assert!(!events[0].tags.contains_key("posthog_session_id"));
         assert!(
-            !serde_json::to_string(&events)
-                .unwrap()
-                .contains(&anlg_host::fingerprint()),
-            "a hardware id stood in for the PostHog id before analytics started"
+            events[0]
+                .tags
+                .keys()
+                .all(|tag| SAFE_TAGS.contains(&tag.as_str()))
         );
+    }
+
+    #[test]
+    fn session_did_is_unset_without_usage_data_and_never_carries_an_id_past_opt_out_or_sign_out() {
+        let _consent = super::super::consent_test_guard();
+        super::super::set_crash_reporting_enabled(true);
+        super::super::set_telemetry_enabled(true);
+        set_distinct_id(Some("account-a".into()));
+        let outbox = Arc::new(Outbox::default());
+        let guard = outbox.launch();
+        ::sentry::capture_message("signed_in", ::sentry::Level::Error);
+        let usage_data_off = outbox.len();
+        super::super::set_telemetry_enabled(false);
+        ::sentry::capture_message("usage_data_off", ::sentry::Level::Error);
+        let usage_data_on = outbox.len();
+        super::super::set_telemetry_enabled(true);
+        set_distinct_id(Some("install-id".into()));
+        ::sentry::capture_message("signed_out", ::sentry::Level::Error);
+        drop(guard);
+        super::super::set_crash_reporting_enabled(false);
+
+        assert_eq!(outbox.dids(0)[..1], [Some("account-a".to_owned())]);
+        let after_opt_out = outbox.dids(usage_data_off);
+        assert_eq!(after_opt_out[..1], [None]);
+        assert!(!after_opt_out.contains(&Some("account-a".to_owned())));
+        assert!(
+            outbox
+                .dids(usage_data_on)
+                .contains(&Some("install-id".to_owned()))
+        );
+    }
+
+    #[test]
+    fn an_account_switch_leaves_no_report_or_session_with_the_previous_account() {
+        let _consent = super::super::consent_test_guard();
+        super::super::set_crash_reporting_enabled(true);
+        super::super::set_telemetry_enabled(true);
+        set_distinct_id(Some("account-a".into()));
+        let outbox = Arc::new(Outbox::default());
+        let guard = outbox.launch();
+        let copied_before_switch = Arc::new(Hub::new_from_top(Hub::current()));
+        set_distinct_id(Some("account-b".into()));
+        ::sentry::capture_message("switched", ::sentry::Level::Error);
+        Hub::run(copied_before_switch, || {
+            ::sentry::capture_message("switched_elsewhere", ::sentry::Level::Error);
+        });
+        drop(guard);
+        super::super::set_crash_reporting_enabled(false);
+
+        let users = outbox
+            .events()
+            .into_iter()
+            .map(|event| event.user)
+            .collect::<Vec<_>>();
+        assert_eq!(users, vec![Some(posthog_user("account-b".into())); 2]);
+        let dids = outbox.dids(0);
+        assert!(dids.contains(&Some("account-b".to_owned())));
+        assert!(!dids.contains(&Some("account-a".to_owned())));
+    }
+
+    #[test]
+    fn closing_returns_on_time_while_the_transport_stalls() {
+        struct Stalled(Mutex<std::sync::mpsc::Receiver<()>>);
+
+        impl Transport for Stalled {
+            fn send_envelope(&self, _: Envelope) {}
+
+            fn flush(&self, _: Duration) -> bool {
+                let _ = self.0.lock().unwrap().recv_timeout(Duration::from_secs(10));
+                true
+            }
+        }
+
+        let _consent = super::super::consent_test_guard();
+        super::super::set_crash_reporting_enabled(true);
+        let (release, stalled) = std::sync::mpsc::channel();
+        let guard = start(
+            "https://public@example.ingest.sentry.io/123456"
+                .parse()
+                .unwrap(),
+            Channel::Stable,
+            Arc::new(Arc::new(Stalled(Mutex::new(stalled)))),
+        );
+        let closing = std::time::Instant::now();
+        close(Duration::from_millis(100));
+        assert!(closing.elapsed() < Duration::from_secs(5));
+        drop(release);
+        drop(guard);
+        super::super::set_crash_reporting_enabled(false);
     }
 
     #[test]

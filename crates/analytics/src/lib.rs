@@ -316,10 +316,15 @@ fn safe_event_name(value: &str) -> &str {
 }
 
 #[derive(Clone)]
-pub struct DeviceFingerprint(pub String);
-
-#[derive(Clone)]
 pub struct AuthenticatedUserId(pub String);
+
+/// Sent by clients whose user turned usage data off; the server then captures no analytics for
+/// the request.
+pub const USAGE_DATA_HEADER: &str = "x-anarlog-usage-data";
+
+/// Request extension set when [`USAGE_DATA_HEADER`] is `off`.
+#[derive(Clone, Copy)]
+pub struct AnalyticsOptOut;
 
 struct PosthogState {
     client: posthog_rs::Client,
@@ -357,10 +362,13 @@ impl LazyPosthogClient {
     }
 }
 
+type Consent = Arc<dyn Fn() -> bool + Send + Sync>;
+
 #[derive(Clone)]
 pub struct AnalyticsClient {
     posthog: Option<Arc<LazyPosthogClient>>,
     event_properties: HashMap<String, serde_json::Value>,
+    consent: Option<Consent>,
 }
 
 #[derive(Default)]
@@ -368,6 +376,7 @@ pub struct AnalyticsClientBuilder {
     posthog_key: Option<String>,
     posthog_endpoint: Option<String>,
     event_properties: HashMap<String, serde_json::Value>,
+    consent: Option<Consent>,
 }
 
 impl AnalyticsClientBuilder {
@@ -377,6 +386,12 @@ impl AnalyticsClientBuilder {
         value: impl Into<serde_json::Value>,
     ) -> Self {
         self.event_properties.insert(key.into(), value.into());
+        self
+    }
+
+    /// Checked before every request, so a call that sends several stops once consent is withdrawn.
+    pub fn with_consent(mut self, consent: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+        self.consent = Some(Arc::new(consent));
         self
     }
 
@@ -404,12 +419,16 @@ impl AnalyticsClientBuilder {
         AnalyticsClient {
             posthog,
             event_properties: sanitized_properties(&self.event_properties),
+            consent: self.consent,
         }
     }
 }
 
 impl AnalyticsClient {
     async fn capture(&self, state: &PosthogState, mut event: Event) -> Result<(), Error> {
+        if self.consent.as_ref().is_some_and(|consent| !consent()) {
+            return Err(Error::NoConsent);
+        }
         for (key, value) in &self.event_properties {
             let _ = event.insert_prop(key, value);
         }
@@ -480,19 +499,21 @@ impl AnalyticsClient {
         Ok(())
     }
 
+    /// Without `anon_distinct_id`, only sets the person's properties and links no other id.
     pub async fn identify(
         &self,
         user_id: impl Into<String>,
-        anon_distinct_id: impl Into<String>,
+        anon_distinct_id: Option<String>,
         payload: PropertiesPayload,
     ) -> Result<(), Error> {
         let user_id = user_id.into();
-        let anon_distinct_id = anon_distinct_id.into();
 
         if let Some(lazy) = &self.posthog {
             let state = lazy.get().await;
             let mut event = Event::new("$identify", &user_id);
-            let _ = event.insert_prop("$anon_distinct_id", &anon_distinct_id);
+            if let Some(anon_distinct_id) = &anon_distinct_id {
+                let _ = event.insert_prop("$anon_distinct_id", anon_distinct_id);
+            }
             if let Some(group) = &payload.group {
                 event.add_group(safe_event_name(&group.r#type), &group.key);
             }
@@ -722,7 +743,7 @@ mod tests {
             ]),
         });
         client
-            .identify("test-user", "test-anon", properties)
+            .identify("test-user", Some("test-anon".into()), properties)
             .await
             .unwrap();
         client

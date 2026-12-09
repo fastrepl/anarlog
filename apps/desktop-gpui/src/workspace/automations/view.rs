@@ -2045,7 +2045,7 @@ impl AutomationsView {
                         |o, v| o.id_suffix = v,
                         cx,
                     )
-                    .child(code("[a1b2c3d4]").text_color(colors.muted_foreground)),
+                    .child(code("(a1b2c3d4)").text_color(colors.muted_foreground)),
                 ),
             )
             .into_any_element()

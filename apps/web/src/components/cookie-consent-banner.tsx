@@ -8,6 +8,7 @@ import {
   subscribeCookieConsentSync,
 } from "@/lib/cookie-consent";
 import { hasGlobalPrivacyControl } from "@/lib/global-privacy-control";
+import { countCookieBannerChoice } from "@/lib/page-count-beacon";
 import { ANALYTICS_IDENTITY_COOKIE } from "@/lib/private-route-analytics-identity";
 
 let runningConsent: typeof CookieConsentApi | null = null;
@@ -24,7 +25,7 @@ function buildConfig(
         {
           title: "Global Privacy Control",
           description:
-            "Your browser sends a Global Privacy Control signal, so we treat it as a rejection: analytics and marketing stay off on this site whatever you select here.",
+            "Your browser sends a Global Privacy Control signal, so we treat it as a rejection: analytics, marketing, and anonymous page counts stay off on this site whatever you select here.",
         },
       ]
     : [];
@@ -66,7 +67,10 @@ function buildConfig(
         },
       },
     },
-    onFirstConsent: () => refreshCookieConsent({ broadcast: true }),
+    onFirstConsent: () => {
+      countCookieBannerChoice(CookieConsent.getUserPreferences());
+      refreshCookieConsent({ broadcast: true });
+    },
     onConsent: () => refreshCookieConsent(),
     onChange: () => {
       if (!CookieConsent.acceptedCategory("analytics")) clearPostHogStorage();
@@ -79,7 +83,7 @@ function buildConfig(
           consentModal: {
             title: "Cookies on Anarlog",
             description:
-              "We use necessary cookies to run this site. With your permission we also use analytics cookies to understand how the site is used, and marketing cookies to measure our ads and see which companies visit. Nothing optional loads until you choose.",
+              "We use necessary cookies to run this site. With your permission we also use analytics cookies to understand how the site is used, and marketing cookies to measure our ads and see which companies visit. No optional cookies or scripts load until you choose. Until you answer, we count page views anonymously, without cookies or anything that identifies you; if you reject, we count that answer once and stop.",
             acceptAllBtn: "Accept all",
             acceptNecessaryBtn: "Reject all",
             showPreferencesBtn: "Manage preferences",
@@ -110,6 +114,11 @@ function buildConfig(
                 description:
                   "Google Ads conversion measurement and a company-level visitor identification service that tells us which organizations visit, not who you are.",
                 linkedCategory: "marketing",
+              },
+              {
+                title: "Anonymous page counts",
+                description:
+                  "Until you answer this banner, your browser tells our server the path of each page you open and whether it's the first page in that tab. When you answer, it sends your answer once. If you accept analytics, the page counts continue; if you reject analytics, nothing more is sent. We count these in PostHog without cookies, a visitor identifier, or your IP address, so a count can't be tied to you or to your other page views. If your browser sends Global Privacy Control, nothing is sent at all.",
               },
               {
                 title: "More information",

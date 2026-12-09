@@ -14,7 +14,7 @@ use futures::future::BoxFuture;
 use serde_json::json;
 use tokio::sync::Mutex;
 
-use super::model::{Interval, MAX_TEXT, MAX_WORDS, Word, failure};
+use super::model::{Interval, MAX_TEXT, MAX_WORDS, TranscriptionError, Word, failure};
 use super::retention::{Activities, session_directory};
 use super::store::TranscriptStore;
 use super::store::{statement, string};
@@ -139,6 +139,9 @@ pub(super) struct CaptureTarget {
     /// approximate legacy timestamp heuristics must never assign unrelated chunks to it.
     pub(super) exact_chunk_stamp: bool,
     pub(super) allow_legacy_pre_start: bool,
+    /// Where this attempt's audio starts in the archive when it recorded without transcription,
+    /// so its audio needs no provider.
+    pub(super) audio_only: Option<u64>,
 }
 
 impl CaptureTarget {
@@ -157,6 +160,8 @@ struct ParsedMarker {
     inherited: Vec<CaptureTarget>,
     retained: bool,
     preserve_existing_archive: bool,
+    /// The archive holds audio recorded without transcription, by this or an earlier attempt.
+    untranscribed: bool,
     earliest: i64,
 }
 
@@ -181,6 +186,10 @@ pub(super) fn target_marker(target: &CaptureTarget) -> serde_json::Value {
     });
     if target.exact_chunk_stamp {
         marker["exactChunkStamp"] = json!(true);
+    }
+    if let Some(offset) = target.audio_only {
+        marker["audioOnly"] = json!(true);
+        marker["audioOffsetMs"] = json!(offset);
     }
     marker
 }
@@ -210,6 +219,12 @@ fn marker_timestamp(value: &serde_json::Value) -> Option<i64> {
 pub(super) fn parse_target(value: &serde_json::Value) -> Option<CaptureTarget> {
     let raw_transcript = value["transcriptId"].as_str().filter(|id| !id.is_empty())?;
     let started = marker_timestamp(&value["startedAt"])?;
+    // Older markers have no audioOnly; a present non-boolean can't say whether to transcribe,
+    // and audio-only chunks are released only against where the archive holds them.
+    let audio_only = match value.get("audioOnly") {
+        Some(audio_only) if audio_only.as_bool()? => Some(value["audioOffsetMs"].as_u64()?),
+        Some(_) | None => None,
+    };
     Some(CaptureTarget {
         transcript: raw_transcript.to_owned().into(),
         started,
@@ -224,6 +239,7 @@ pub(super) fn parse_target(value: &serde_json::Value) -> Option<CaptureTarget> {
         retained: value["retainAudio"].as_bool().unwrap_or(true),
         exact_chunk_stamp: value["exactChunkStamp"].as_bool().unwrap_or(false),
         allow_legacy_pre_start: value["legacyPreStartWindow"].as_bool().unwrap_or(false),
+        audio_only,
     })
 }
 
@@ -257,6 +273,14 @@ fn parse_marker_row(row: &serde_json::Value) -> Result<ParsedMarker> {
         .ok_or_else(|| failure("Invalid interrupted capture marker; original marker preserved."))?;
     let retained = marker["retainAudio"].as_bool().unwrap_or(true);
     let preserve_existing_archive = marker["preserveExistingArchive"].as_bool().unwrap_or(false);
+    // Older markers have no untranscribedAudio; a present non-boolean can't say whether to keep
+    // the audio.
+    let untranscribed = match marker.get("untranscribedAudio") {
+        Some(value) => value.as_bool().ok_or_else(|| {
+            failure("Invalid untranscribed audio flag; original marker preserved.")
+        })?,
+        None => false,
+    };
     let inherited_array = marker["inheritedCaptures"].as_array();
     let inherited: Vec<CaptureTarget> = inherited_array
         .into_iter()
@@ -276,6 +300,7 @@ fn parse_marker_row(row: &serde_json::Value) -> Result<ParsedMarker> {
         inherited,
         retained,
         preserve_existing_archive,
+        untranscribed,
         earliest,
     })
 }
@@ -715,6 +740,7 @@ async fn recover_marker_row(
         primary,
         inherited,
         retained,
+        untranscribed,
         earliest,
         ..
     } = parsed;
@@ -855,6 +881,10 @@ async fn recover_marker_row(
         let recovery = Recovery::default();
         let earliest_ms = earliest.max(0) as u64;
         let mut failed_chunks = HashSet::new();
+        // Audio recorded without transcription needs no provider: its chunks go once the archive
+        // holding them is cataloged.
+        let mut audio_only_chunks = Vec::new();
+        let mut first_chunk_ms = BTreeMap::new();
         let mut deferred_error: Option<ServiceError> = None;
         let mut cursor: Option<(u64, u64)> = None;
         loop {
@@ -874,6 +904,17 @@ async fn recover_marker_row(
                 match resolve_chunk_target(&chunk, &primary, &inherited) {
                     Some(target) if deleted_targets.contains(&target.transcript) => {
                         release(&directory, chunk.id).await?;
+                    }
+                    Some(CaptureTarget {
+                        audio_only: Some(offset),
+                        retained: true,
+                        ..
+                    }) => {
+                        let first = first_chunk_ms
+                            .entry(chunk.capture_started_at)
+                            .or_insert(chunk.start_ms);
+                        *first = (*first).min(chunk.start_ms);
+                        audio_only_chunks.push((*offset, chunk));
                     }
                     Some(target) if target.transcript == primary.transcript => {
                         if !prepared.contains(&target.transcript) {
@@ -935,6 +976,7 @@ async fn recover_marker_row(
                                     resolver,
                                 )
                                 .await
+                                .map_err(ServiceError::from)
                         }
                         .await;
                         if target_deleted {
@@ -1019,52 +1061,64 @@ async fn recover_marker_row(
                     .iter()
                     .any(|target| target.retained && !deleted_targets.contains(&target.transcript));
             if settles_retained_archive {
-                let audio_dir = directory.clone();
-                let vault_for_audio = vault.to_path_buf();
-                let session_for_audio = session.clone();
-                let validated_audio = match tokio::task::spawn_blocking(move || {
-                    let Some(raw_path) = anlg_fs_sync_core::audio::path(&audio_dir) else {
-                        return Ok(None);
-                    };
-                    super::retention::validate_session_audio_path(
-                        &vault_for_audio,
-                        &session_for_audio,
-                        &raw_path,
-                    )
-                    .map(Some)
-                })
-                .await
-                .map_err(failure)?
-                {
-                    Ok(validated) => validated,
-                    Err(validation_error) => {
-                        tracing::warn!(
-                            session_id = %session.0,
-                            %validation_error,
-                            "ignoring invalid or symlinked recovered audio path"
-                        );
-                        None
-                    }
-                };
-                if let Some(validated_path) = validated_audio
-                    && let Err(catalog_error) = super::upload::catalog_session_audio_file(
-                        runtime,
-                        validated_path,
-                        session.clone(),
-                    )
-                    .await
-                {
+                let cataloged =
+                    catalog_retained_archive(runtime, vault, &session, &directory, untranscribed)
+                        .await;
+                if let Err(catalog_error) = &cataloged {
                     tracing::warn!(
                         session_id = %session.0,
                         %catalog_error,
                         "failed to catalog recovered audio"
                     );
                 }
+                if untranscribed || !audio_only_chunks.is_empty() {
+                    // Until its archive is cataloged, the chunks are this audio's only copy.
+                    match cataloged {
+                        Ok(true) => {
+                            let archived_ms = archived_ms(&directory).await?;
+                            // Startup turns an unfinished part into a chunk that can run past
+                            // what the archive saved. An attempt whose chunks the archive doesn't
+                            // all cover keeps every one, so a retry measures from the same first
+                            // chunk.
+                            let uncovered: HashSet<u64> = audio_only_chunks
+                                .iter()
+                                .filter(|(offset, chunk)| {
+                                    let first_ms = first_chunk_ms
+                                        .get(&chunk.capture_started_at)
+                                        .copied()
+                                        .unwrap_or(chunk.start_ms);
+                                    let archive_end = offset
+                                        .saturating_add(chunk.end_ms.saturating_sub(first_ms));
+                                    archived_ms.is_none_or(|archived| archive_end > archived)
+                                })
+                                .map(|(_, chunk)| chunk.capture_started_at)
+                                .collect();
+                            for (offset, chunk) in std::mem::take(&mut audio_only_chunks) {
+                                if uncovered.contains(&chunk.capture_started_at) {
+                                    audio_only_chunks.push((offset, chunk));
+                                } else {
+                                    release(&directory, chunk.id).await?;
+                                }
+                            }
+                        }
+                        Ok(false) if audio_only_chunks.is_empty() => {}
+                        _ => {
+                            return Err(failure(
+                                "Audio from the interrupted recording is kept until it can be saved.",
+                            ));
+                        }
+                    }
+                }
                 // Settle any existing `processing` primary audio catalog row even when the local
                 // recording is absent or ignored, so completed transcript recovery never leaves a
                 // previously cataloged row stuck in `processing`.
                 super::upload::mark_session_audio_transcription_complete(runtime, session.clone())
                     .await?;
+            }
+            if !audio_only_chunks.is_empty() {
+                return Err(failure(
+                    "Audio from the interrupted recording is kept until it can be saved.",
+                ));
             }
         }
         let extra_transcripts: Vec<Arc<str>> = prepared
@@ -1126,6 +1180,71 @@ async fn recover_marker_row(
         retained,
         result,
     }))
+}
+
+/// How much audio the session's archive holds, or None when it can't be read.
+async fn archived_ms(directory: &Path) -> Result<Option<u64>> {
+    let directory = directory.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        anlg_fs_sync_core::audio::path(&directory).and_then(|path| {
+            super::playback::decode_waveform(&path)
+                .ok()
+                .map(|(_, duration)| duration.as_millis() as u64)
+        })
+    })
+    .await
+    .map_err(failure)
+}
+
+/// Catalogs a session's retained archive, flagged when it holds audio recorded without
+/// transcription. False when there is no valid archive.
+async fn catalog_retained_archive(
+    runtime: &RuntimeHandle,
+    vault: &Path,
+    session: &SessionId,
+    directory: &Path,
+    untranscribed: bool,
+) -> Result<bool> {
+    let (audio_dir, vault_for_audio, session_for_audio) = (
+        directory.to_path_buf(),
+        vault.to_path_buf(),
+        session.clone(),
+    );
+    let validated_audio = match tokio::task::spawn_blocking(move || {
+        let Some(raw_path) = anlg_fs_sync_core::audio::path(&audio_dir) else {
+            return Ok(None);
+        };
+        super::retention::validate_session_audio_path(
+            &vault_for_audio,
+            &session_for_audio,
+            &raw_path,
+        )
+        .map(Some)
+    })
+    .await
+    .map_err(failure)?
+    {
+        Ok(validated) => validated,
+        Err(validation_error) => {
+            tracing::warn!(
+                session_id = %session.0,
+                %validation_error,
+                "ignoring invalid or symlinked recovered audio path"
+            );
+            None
+        }
+    };
+    let Some(validated_path) = validated_audio else {
+        return Ok(false);
+    };
+    super::upload::catalog_session_audio_file(
+        runtime,
+        validated_path,
+        session.clone(),
+        untranscribed,
+    )
+    .await?;
+    Ok(true)
 }
 
 /// Cleans up an orphaned recovery marker whose note or transcript was deleted/replaced.
@@ -1238,6 +1357,7 @@ fn recovery_marker(
     inherited: &[CaptureTarget],
     retained: bool,
     preserve_existing_archive: bool,
+    untranscribed: bool,
 ) -> serde_json::Value {
     let mut marker = json!({
         "version": 1,
@@ -1248,7 +1368,7 @@ fn recovery_marker(
         "transcriptId": target.transcript.as_ref(),
         "startedAt": target.started,
         "createdAt": target.created_at.as_deref().unwrap_or_default(),
-        "audioOffsetMs": 0,
+        "audioOffsetMs": target.audio_only.unwrap_or(0),
         "preserveExistingTranscript": true,
         "ownerUserId": target.owner_user_id.as_str(),
         "memo": target.memo.as_str(),
@@ -1257,6 +1377,12 @@ fn recovery_marker(
     });
     if preserve_existing_archive {
         marker["preserveExistingArchive"] = json!(true);
+    }
+    if untranscribed {
+        marker["untranscribedAudio"] = json!(true);
+    }
+    if target.audio_only.is_some() {
+        marker["audioOnly"] = json!(true);
     }
     if target.exact_chunk_stamp {
         marker["exactChunkStamp"] = json!(true);
@@ -1275,7 +1401,8 @@ fn discard_processing_audio_statement(
     session: &SessionId,
 ) -> anlg_db_execute::TransactionStatement {
     // Move a cataloged retained recording out of `processing` without implying complete
-    // transcription so age-based retention can expire it after recovery is discarded.
+    // transcription so age-based retention can expire it after recovery is discarded. Audio
+    // recorded without transcription in the same archive still waits to be transcribed.
     statement(
         "UPDATE session_attachments \
          SET metadata_json = json_set( \
@@ -1290,7 +1417,8 @@ fn discard_processing_audio_statement(
            AND source_id = 'primary' \
            AND deleted_at IS NULL \
            AND json_valid(metadata_json) \
-           AND json_extract(metadata_json, '$.transcript_status') = 'processing'",
+           AND json_extract(metadata_json, '$.transcript_status') = 'processing' \
+           AND json_extract(CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END, '$.untranscribed_audio') IS NULL",
         vec![
             json!(format!("session-audio:{}", session.0)),
             json!(session),
@@ -1638,6 +1766,11 @@ pub async fn discard(
                 .await;
             }
             let keep_archive = retained || marker.preserve_existing_archive;
+            // A kept archive of audio recorded without transcription stays flagged, so
+            // retention never expires it.
+            if marker.untranscribed && keep_archive {
+                catalog_retained_archive(runtime, vault, &session, &directory, true).await?;
+            }
             discard_all_session_recovery_files(runtime, &session, directory, keep_archive).await?;
             // Only a discarded retained attempt may mark a `processing` primary attachment
             // `discarded`; `preserve_existing_archive` alone can protect an untranscribed upload.
@@ -1701,6 +1834,7 @@ pub async fn discard(
             &remaining,
             promoted.retained,
             preserve_archive,
+            marker.untranscribed,
         );
         return replace_marker(
             runtime,
@@ -1760,6 +1894,9 @@ pub async fn discard(
         && transcript_is_ended(runtime, &session, &marker.primary.transcript).await?
         && !has_any_recovery_audio(&directory).await?
     {
+        if marker.untranscribed && keep_archive {
+            catalog_retained_archive(runtime, vault, &session, &directory, true).await?;
+        }
         discard_all_session_recovery_files(runtime, &session, directory, keep_archive).await?;
         return finalize_marker(
             runtime,
@@ -1782,6 +1919,7 @@ pub async fn discard(
         &remaining,
         marker.retained,
         preserve_archive,
+        marker.untranscribed,
     );
     replace_marker(
         runtime,
@@ -2070,7 +2208,7 @@ impl Recovery {
         chunk: RecoveryAudioChunk,
         gaps: Vec<Interval>,
         resolver: &RecoveryResolver,
-    ) -> Result<()> {
+    ) -> std::result::Result<(), TranscriptionError> {
         let _guard = self.serial.lock().await;
         let generation = self.generation.load(Ordering::Acquire);
         self.check(generation)?;
@@ -2080,40 +2218,43 @@ impl Recovery {
         let before = snapshot.words;
         let path = PathBuf::from(&chunk.path);
         let params = tokio::select! {
-            _ = self.cancellation.cancelled() => return Err(ServiceError::Cancelled),
+            _ = self.cancellation.cancelled() => return Err(ServiceError::Cancelled.into()),
             result = resolver(session.clone(), path.clone()) => result?,
         };
         if params.session_id != session.0.as_ref()
             || std::path::Path::new(&params.file_path) != path
         {
-            return Err(ServiceError::Conflict);
+            return Err(ServiceError::Conflict.into());
         }
         let output = tokio::select! {
-            _ = self.cancellation.cancelled() => return Err(ServiceError::Cancelled),
-            result = run_batch(Arc::new(BatchAdapter(self.cancellation.clone())), params) => result.map_err(failure)?,
+            _ = self.cancellation.cancelled() => return Err(ServiceError::Cancelled.into()),
+            result = run_batch(Arc::new(BatchAdapter(self.cancellation.clone())), params) => result?,
         };
         self.check(generation)?;
         let mut words = Vec::new();
         let mut hints = Vec::new();
         let mut text_bytes = 0;
+        let mut spoken = false;
         for channel in output.response.results.channels {
             let Some(alternative) = channel.alternatives.into_iter().next() else {
                 continue;
             };
+            spoken |= !alternative.transcript.trim().is_empty();
             for word in alternative.words {
                 if !word.start.is_finite()
                     || !word.end.is_finite()
                     || word.start < 0.
                     || word.end < word.start
                 {
-                    return Err(failure("Provider returned invalid recovery timestamps."));
+                    return Err(failure("Provider returned invalid recovery timestamps.").into());
                 }
                 let text = format!("{} ", word.punctuated_word.unwrap_or(word.word));
                 text_bytes += text.len();
                 if words.len() >= MAX_WORDS || text_bytes > MAX_TEXT {
                     return Err(failure(
                         "Recovery transcript exceeds safe bounds; chunk retained.",
-                    ));
+                    )
+                    .into());
                 }
                 let id = uuid::Uuid::new_v4().to_string();
                 if let Some(speaker) = word.speaker {
@@ -2133,22 +2274,27 @@ impl Recovery {
                 });
             }
         }
-        if words.is_empty() && gaps.iter().any(|gap| gap.end > gap.start) {
-            return Err(failure(
-                "Recovery provider returned no words; chunk retained for retry.",
-            ));
+        // Text without word timings can't be placed in the transcript, so the chunk stays for a
+        // retry rather than being released as silence.
+        if words.is_empty() && spoken {
+            return Err(
+                failure("Recovery provider returned no words; chunk retained for retry.").into(),
+            );
         }
-        self.check(generation)?;
-        store
-            .repair(transcript, before, words, hints, gaps)?
-            .receive()
-            .await?;
+        // A chunk without speech has nothing to repair and is released, as 1.x did.
+        if !words.is_empty() {
+            self.check(generation)?;
+            store
+                .repair(transcript, before, words, hints, gaps)?
+                .receive()
+                .await?;
+        }
         self.check(generation)?;
         let directory = path
             .parent()
             .and_then(|path| path.parent())
             .ok_or_else(|| failure("Invalid recovery chunk path."))?;
-        release(directory, chunk.id).await
+        release(directory, chunk.id).await.map_err(Into::into)
     }
 
     fn check(&self, generation: u64) -> Result<()> {

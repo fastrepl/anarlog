@@ -1728,7 +1728,6 @@ mod tests {
             providers: ProviderServices {
                 runtime: runtime.clone(),
                 api_url: String::new(),
-                device_fingerprint: String::new(),
                 cloud: Arc::new(move || Box::pin(async move { Err(offline()) })),
                 local: Arc::new(move |_| Box::pin(async move { Err(offline()) })),
                 on_device: Arc::new(|| Box::pin(async { Default::default() })),
@@ -2285,7 +2284,6 @@ mod tests {
         ProviderServices {
             runtime,
             api_url: String::new(),
-            device_fingerprint: String::new(),
             cloud: Arc::new(move || Box::pin(async move { Err(offline()) })),
             local: Arc::new(move |_| Box::pin(async move { Err(offline()) })),
             on_device: Arc::new(|| Box::pin(async { Default::default() })),

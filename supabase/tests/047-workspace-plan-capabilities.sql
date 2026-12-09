@@ -1,5 +1,5 @@
 begin;
-select plan(18);
+select plan(19);
 
 select tests.create_supabase_user(
   'capability_owner',
@@ -212,16 +212,27 @@ select results_eq(
   'Team share links use the canonical apex instead of a retained subdomain'
 );
 
-select throws_ok(
+select lives_ok(
   $$
     select * from public.claim_workspace_domain(
       (select workspace_id from workspace_capability_test_state),
       'example.com'
     )
   $$,
+  'Team can claim an email domain for automatic joining'
+);
+
+select throws_ok(
+  $$
+    select public.rotate_workspace_scim_token(
+      (select workspace_id from workspace_capability_test_state),
+      'example.com',
+      'scim-token-0123456789abcdef0123456789abcdef'
+    )
+  $$,
   '42501',
-  'workspace capability required: enterprise.sso',
-  'Team cannot use Enterprise SSO controls'
+  'workspace capability required: enterprise.scim',
+  'Team cannot use Enterprise SCIM controls'
 );
 
 select throws_ok(

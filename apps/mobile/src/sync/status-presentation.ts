@@ -59,9 +59,9 @@ const phaseCopy: Record<
     description: "Your session expired before cloud sync could connect.",
   },
   account_mismatch: {
-    title: "Connect your local library",
+    title: "Another account's notes are on this device",
     description:
-      "Your notes are available locally. Connect this library below to sync its personal notes with your current account.",
+      "This device can't sync with your account while it holds them. They stay here, hidden until that account signs in again.",
   },
 };
 

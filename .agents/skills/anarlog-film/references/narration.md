@@ -51,7 +51,7 @@ Downloads land in `~/Downloads`; copy the take into the film folder as `narratio
 ## Mapping the take
 
 ```sh
-python3 $SK/scripts/voice-lines.py narration-1.mp3 <NARRATION_AT>
+python3 "$SK"/scripts/voice-lines.py narration-1.mp3 <NARRATION_AT>
 ```
 
 It prints each spoken stretch in take time and film time and marks pauses of 0.5s or more as likely line breaks. Match the stretches to the script's lines and phrases and note each phrase's film-time onset: those are the times beats must land on. A one-word line such as "Anarlog." is a short stretch (about 0.5s) followed by a long pause; do not merge it into the line before.

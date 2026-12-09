@@ -296,6 +296,7 @@ class ConfigAndGeneratorTests(unittest.TestCase):
             '${GetOptions} $R0 "/UPDATE" $R1',
             '${GetOptions} $R0 "/ARGS" $R1',
             'taskkill /F /IM "anarlog.exe"',
+            '"Anarlog is running. Select OK to close it and continue." /SD IDOK IDOK close_app',
             'WriteRegStr HKCU "Software\\Classes\\anarlog" "URL Protocol" ""',
             'WriteRegStr HKCU "Software\\Classes\\hyprnote" "URL Protocol" ""',
             'WriteUninstaller "$INSTDIR\\uninstall.exe"',
@@ -347,6 +348,19 @@ class ConfigAndGeneratorTests(unittest.TestCase):
             missing.write_bytes(b"no-marker-here")
             with self.assertRaises(SystemExit):
                 bundle.patch_bundle_type_marker(missing, "deb")
+
+    def test_bundle_windows_refuses_a_console_program(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = Path(tmp) / "desktop-gpui.exe"
+            header = bytearray(0x200)
+            header[0:2] = b"MZ"
+            header[0x3C:0x40] = struct.pack("<I", 0x80)
+            header[0x80:0x84] = b"PE\0\0"
+            header[0x80 + 92 : 0x80 + 94] = struct.pack("<H", 3)
+            binary.write_bytes(bytes(header))
+            args = SimpleNamespace(binary=binary, target="x86_64-pc-windows-msvc")
+            with self.assertRaises(SystemExit):
+                bundle.bundle_windows({}, args, Path(tmp), {"nsis"})
 
     def test_sign_updater_artifact_uses_custom_signer_and_requires_non_empty_sig(self):
         with tempfile.TemporaryDirectory() as tmp:

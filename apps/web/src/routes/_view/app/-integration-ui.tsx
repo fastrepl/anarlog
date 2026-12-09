@@ -1,9 +1,28 @@
-import { Icon } from "@iconify-icon/react";
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 
 import { PuzzlePiece } from "@anlg/ui/components/icons";
 import { OutlookIcon } from "@anlg/ui/components/icons/outlook";
 import { cn } from "@anlg/utils";
+
+import { Icon } from "@/components/icon";
+import {
+  logosClose,
+  logosGithubIcon,
+  logosGoogleCalendar,
+  logosGoogleDrive,
+  logosGoogleMeet,
+  logosHubspot,
+  logosLinearIcon,
+  logosMicrosoftTeams,
+  logosNotionIcon,
+  logosPipedrive,
+  logosSalesforce,
+  logosSlackIcon,
+  logosZoomIcon,
+  simpleIconsCisco,
+  simpleIconsFathom,
+  thesvgColorAttio,
+} from "@/lib/icons/app";
 
 const BUTTON_BASE =
   "flex h-12 w-full items-center justify-center gap-2 rounded-full text-base font-medium transition-all";
@@ -61,39 +80,39 @@ export function IntegrationPageLayout({ children }: { children: ReactNode }) {
 export function integrationIcon(integrationId: string, size = 20): ReactNode {
   switch (integrationId) {
     case "google-drive":
-      return <Icon icon="logos:google-drive" width={size} height={size} />;
+      return <Icon icon={logosGoogleDrive} width={size} height={size} />;
     case "google-calendar":
-      return <Icon icon="logos:google-calendar" width={size} height={size} />;
+      return <Icon icon={logosGoogleCalendar} width={size} height={size} />;
     case "outlook":
       return <OutlookIcon size={size} />;
     case "linear":
-      return <Icon icon="logos:linear-icon" width={size} height={size} />;
+      return <Icon icon={logosLinearIcon} width={size} height={size} />;
     case "github":
-      return <Icon icon="logos:github-icon" width={size} height={size} />;
+      return <Icon icon={logosGithubIcon} width={size} height={size} />;
     case "slack":
-      return <Icon icon="logos:slack-icon" width={size} height={size} />;
+      return <Icon icon={logosSlackIcon} width={size} height={size} />;
     case "notion":
-      return <Icon icon="logos:notion-icon" width={size} height={size} />;
+      return <Icon icon={logosNotionIcon} width={size} height={size} />;
     case "zoom":
-      return <Icon icon="logos:zoom-icon" width={size} height={size} />;
+      return <Icon icon={logosZoomIcon} width={size} height={size} />;
     case "fathom":
-      return <Icon icon="simple-icons:fathom" width={size} height={size} />;
+      return <Icon icon={simpleIconsFathom} width={size} height={size} />;
     case "webex":
-      return <Icon icon="simple-icons:cisco" width={size} height={size} />;
+      return <Icon icon={simpleIconsCisco} width={size} height={size} />;
     case "google-meet":
-      return <Icon icon="logos:google-meet" width={size} height={size} />;
+      return <Icon icon={logosGoogleMeet} width={size} height={size} />;
     case "microsoft-teams":
-      return <Icon icon="logos:microsoft-teams" width={size} height={size} />;
+      return <Icon icon={logosMicrosoftTeams} width={size} height={size} />;
     case "attio":
-      return <Icon icon="thesvg-color:attio" width={size} height={size} />;
+      return <Icon icon={thesvgColorAttio} width={size} height={size} />;
     case "close":
-      return <Icon icon="logos:close" width={size} height={size} />;
+      return <Icon icon={logosClose} width={size} height={size} />;
     case "hubspot":
-      return <Icon icon="logos:hubspot" width={size} height={size} />;
+      return <Icon icon={logosHubspot} width={size} height={size} />;
     case "pipedrive":
-      return <Icon icon="logos:pipedrive" width={size} height={size} />;
+      return <Icon icon={logosPipedrive} width={size} height={size} />;
     case "salesforce":
-      return <Icon icon="logos:salesforce" width={size} height={size} />;
+      return <Icon icon={logosSalesforce} width={size} height={size} />;
     default:
       return <PuzzlePiece size={size} className="text-color-muted" />;
   }
