@@ -107,7 +107,7 @@ finish_onboarding() {
   for _ in $(seq 20); do
     has '^New note$' 2 && break
     screencapture -x "$out/onboarding-step.png"
-    r=$("$ax" ocrclick "$out/onboarding-step.png" '^(Open Anarlog|Skip|Skip for now|Continue)$' 2>&1 | grep -v IOService | tr '\n' ';')
+    r=$("$ax" ocrclick "$out/onboarding-step.png" '^(Open Anarlog|Skip|Skip for now|Continue)\s*[>›]?$' 2>&1 | grep -v IOService | tr '\n' ';')
     note "onboarding step: $r"
     if [[ "$r" != *clicked* ]]; then press '^(Open Anarlog|Skip|Skip for now|Continue)$' 4 || sleep 2; fi
     sleep 3
