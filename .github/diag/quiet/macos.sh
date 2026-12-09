@@ -102,7 +102,7 @@ finish_onboarding() {
     wait_window 90
     sleep 3
   fi
-  for _ in 1 2 3 4 5 6 7 8; do
+  for _ in $(seq 20); do
     has '^New note$' && break
     if has '^Open Anarlog$' 2; then press '^Open Anarlog$' 3; sleep 3; continue; fi
     has 'Ready to go' 1 && { press '^Open Anarlog$' 5; sleep 3; continue; }
@@ -208,6 +208,8 @@ if [[ "$mode" == explore ]]; then
   dump explore-launch1
   finish_onboarding
   shot explore-02-onboarded
+  "$ax" ocr "$out/explore-02-onboarded.png" . >"$out/ocr-explore-02-onboarded.txt" 2>&1
+  note "ocr self-test: $(grep -c , "$out/ocr-explore-02-onboarded.txt") text lines read from explore-02-onboarded"
   dump explore-onboarded
   "$ax" menuitems "$(main_pid)" >"$out/ax-menuitems.txt" 2>&1
   cmd_key ,
