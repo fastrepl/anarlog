@@ -12,7 +12,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - target: control-2.0.11
+          - target: control-2.0.12
             product: Anarlog
             exe: anarlog
           - target: rc
@@ -24,7 +24,7 @@ jobs:
         shell: pwsh
     env:
       GH_TOKEN: ${{ github.token }}
-      RC_RUN: "48256738131"
+      RC_RUN: "48344807806"
       TARGET: ${{ matrix.target }}
       PRODUCT: ${{ matrix.product }}
       EXE: ${{ matrix.exe }}
@@ -46,7 +46,7 @@ jobs:
           if ($env:TARGET -eq 'rc') {
             gh run download $env:RC_RUN -R $env:GITHUB_REPOSITORY -n anarlog-gpui-staging-windows-x64 -D $dl
           } else {
-            gh release download desktop_v2.0.11 -R $env:GITHUB_REPOSITORY -p 'anarlog-windows-x86_64-setup.exe*' -D $dl
+            gh release download desktop_v2.0.12 -R $env:GITHUB_REPOSITORY -p 'anarlog-windows-x86_64-setup.exe*' -D $dl
           }
           Get-ChildItem $dl -Recurse -File | ForEach-Object { Write-Host "$($_.Name) $($_.Length) $((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())" }
           $setup = @(Get-ChildItem $dl -Recurse -File -Filter '*-setup.exe')
