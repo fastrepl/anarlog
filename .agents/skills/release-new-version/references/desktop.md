@@ -51,26 +51,29 @@ manual procedure below remains for hotfixes and for anything the train skips.
 
 - A scheduled run skips when no `feat`, `fix`, `perf` or `revert` commit touched
   the desktop paths in `scripts/desktop-release-train.mjs` since the newest
-  `desktop_v` tag, or when main CI isn't green: the newest push run of
+  published desktop release, or when main CI isn't green: the newest push run of
   `desktop_ci.yaml`, `cli_ci.yaml` and `api_ci.yaml` covering the commit. A
   failed first attempt gets one rerun of its failed jobs; a second failure skips.
 - Otherwise it pushes `chore(release): prepare desktop <version>` to main with
-  the next patch version and notes generated from those commits' PR titles. A
+  the next patch after the newest `desktop_v` tag (a tag whose publication
+  failed is never reused) and notes generated from those commits' PR titles. A
   version main already prepares past the newest tag is kept, and so are its
   notes when a person wrote them. It then dispatches the release run on that
   commit.
-- The release run builds staging and stable through `desktop_cd.yaml`, installs
-  the stable installers on Windows, macOS and Linux with
-  `desktop_install_smoke.yaml`, and only then publishes through
-  `desktop_publish.yaml` with its own run as the dry run. It dispatches
-  `web_cd.yaml` for the notes and opens and merges the APT and AUR pull request.
-  Homebrew's autobump picks up the GitHub Release.
+- The release run calls `desktop_ci.yaml` with `rebuild_cloudsync=true` on the
+  candidate and requires each of its jobs by name, builds staging and stable
+  through `desktop_cd.yaml`, installs the stable installers on Windows, macOS
+  and Linux with `desktop_install_smoke.yaml`, and only then publishes through
+  `desktop_publish.yaml` with its own run as the dry run. A failed native job
+  is not rerun; the next train tries again. It dispatches `web_cd.yaml` for the
+  notes and opens and merges the APT and AUR pull request. Homebrew's autobump
+  picks up the GitHub Release.
 - Hold it with `gh workflow disable desktop_release_train.yaml` and lift the hold
   with `gh workflow enable desktop_release_train.yaml`. A running train checks
   the hold again before it pushes to main and before it publishes. Never rerun a
   train run: publication accepts only first attempts, and the next train starts
   fresh.
-- `desktop_release_watch.yaml` compares each release with the previous one in
+- `desktop_release_watch.yaml` compares every release with the one before it in
   Sentry from six hours to a day after publication. On a regression it purges
   the release from CrabNebula, which is irreversible and serves the previous
   release to updaters and downloads, holds the train, and fails.
