@@ -1,4 +1,3 @@
-import { Icon } from "@iconify-icon/react";
 import { createFileRoute, Link, useHydrated } from "@tanstack/react-router";
 import { useState } from "react";
 import { z } from "zod";
@@ -10,24 +9,17 @@ import {
 } from "@anlg/ui/components/icons";
 import { cn } from "@anlg/utils";
 
+import { Icon } from "@/components/icon";
 import { SiteFooter } from "@/components/site-footer";
 import { useExperiment } from "@/hooks/use-experiment";
 import { useAnalytics } from "@/hooks/use-posthog";
 import { useMountEffect } from "@/hooks/useMountEffect";
 import { toAnalyticsToken } from "@/lib/analytics-sanitization";
-import {
-  comingSoonPlatforms,
-  desktopDownloadSections,
-  mobileDownloadSections,
-  platformIcons,
-} from "@/lib/download";
+import { desktopDownloadSections, platformIcons } from "@/lib/download";
 import { experimentProperties } from "@/lib/experiments";
 import { getCanonicalUrl } from "@/lib/seo";
 
-const downloadSections = [
-  ...desktopDownloadSections,
-  ...mobileDownloadSections,
-];
+const downloadSections = desktopDownloadSections;
 
 const downloadButtonClassName =
   "items-center gap-1.5 rounded-full bg-[#181613] px-4 py-3 text-[13px] font-medium text-white sm:text-sm";
@@ -60,7 +52,7 @@ export const Route = createFileRoute("/_view/download/")({
   }),
 });
 
-const nextDevices = ["Watch", "Dongle", "Pin"] as const;
+const nextDevices = ["Dongle", "Pin"] as const;
 
 function NextDeviceButton() {
   const [index, setIndex] = useState(0);
@@ -163,55 +155,42 @@ function Component() {
                       .filter((download) => download.showInMenu)
                       .map((download) => (
                         <li key={download.name}>
-                          {!section.available ? (
-                            <span
-                              aria-disabled="true"
-                              className={cn([
-                                downloadButtonClassName,
-                                "flex w-full cursor-not-allowed justify-between opacity-40",
-                              ])}
-                            >
-                              {section.status}
-                              <Clock size={16} aria-hidden="true" />
-                            </span>
-                          ) : (
-                            <a
-                              href={download.url}
-                              {...("actionLabel" in download
-                                ? { target: "_blank", rel: "noreferrer" }
-                                : {})}
-                              aria-label={
-                                "actionLabel" in download
-                                  ? `${download.actionLabel}: ${download.name}`
-                                  : `Download ${download.name} for ${section.name}`
-                              }
-                              onClick={(event) =>
-                                track(
-                                  "download_clicked",
-                                  {
-                                    platform: section.platform,
-                                    spec: download.name,
-                                    source: "download_page",
-                                    ...experiment,
-                                  },
-                                  event,
-                                )
-                              }
-                              className={cn([
-                                downloadButtonClassName,
-                                "flex justify-between",
-                              ])}
-                            >
-                              {"actionLabel" in download
-                                ? download.actionLabel
-                                : download.name}
-                              {"actionLabel" in download ? (
-                                <ArrowSquareOut size={16} aria-hidden="true" />
-                              ) : (
-                                <DownloadSimple size={16} aria-hidden="true" />
-                              )}
-                            </a>
-                          )}
+                          <a
+                            href={download.url}
+                            {...("actionLabel" in download
+                              ? { target: "_blank", rel: "noreferrer" }
+                              : {})}
+                            aria-label={
+                              "actionLabel" in download
+                                ? `${download.actionLabel}: ${download.name}`
+                                : `Download ${download.name} for ${section.name}`
+                            }
+                            onClick={(event) =>
+                              track(
+                                "download_clicked",
+                                {
+                                  platform: section.platform,
+                                  spec: download.name,
+                                  source: "download_page",
+                                  ...experiment,
+                                },
+                                event,
+                              )
+                            }
+                            className={cn([
+                              downloadButtonClassName,
+                              "flex justify-between",
+                            ])}
+                          >
+                            {"actionLabel" in download
+                              ? download.actionLabel
+                              : download.name}
+                            {"actionLabel" in download ? (
+                              <ArrowSquareOut size={16} aria-hidden="true" />
+                            ) : (
+                              <DownloadSimple size={16} aria-hidden="true" />
+                            )}
+                          </a>
                         </li>
                       ))}
                   </ul>
@@ -225,10 +204,8 @@ function Component() {
               </div>
             </div>
             {downloadSections
-              .filter(
-                (section) =>
-                  section.available &&
-                  section.downloads.some((download) => !download.showInMenu),
+              .filter((section) =>
+                section.downloads.some((download) => !download.showInMenu),
               )
               .map((section) => (
                 <p
@@ -288,79 +265,53 @@ function Component() {
                     {section.name}
                   </h2>
 
-                  {(section.platform === "ios" ||
-                    section.platform === "android") && (
-                    <p className="text-color-muted mb-4 text-sm leading-6">
-                      {section.description}
-                    </p>
-                  )}
-
                   <ul className="border-color-subtle divide-y divide-[var(--color-border-subtle)] border-y">
                     {section.downloads.map((download) => (
                       <li key={download.name}>
                         <div className="flex items-center justify-between gap-6 px-1 py-5">
                           <span className="font-medium">{download.name}</span>
-                          {!section.available ? (
-                            <span
-                              aria-disabled="true"
-                              className={cn([
-                                downloadButtonClassName,
-                                "inline-flex shrink-0 cursor-not-allowed opacity-40 sm:px-5",
-                              ])}
-                            >
-                              {section.status}
-                              <Clock size={16} aria-hidden="true" />
-                            </span>
-                          ) : (
-                            <a
-                              href={download.url}
-                              {...("actionLabel" in download
-                                ? {
-                                    target: "_blank",
-                                    rel: "noreferrer",
-                                  }
-                                : {})}
-                              aria-label={
-                                "actionLabel" in download
-                                  ? `${download.actionLabel}: ${download.name}`
-                                  : `Download ${download.name} for ${section.name}`
-                              }
-                              onClick={(event) =>
-                                track(
-                                  "download_clicked",
-                                  {
-                                    platform: section.platform,
-                                    spec: download.name,
-                                    source: "download_page",
-                                    ...experiment,
-                                  },
-                                  event,
-                                )
-                              }
-                              className={cn([
-                                downloadButtonClassName,
-                                "inline-flex shrink-0 sm:px-5",
-                              ])}
-                            >
-                              {"actionLabel" in download ? (
-                                <>
-                                  {download.actionLabel}
-                                  <ArrowSquareOut
-                                    size={16}
-                                    aria-hidden="true"
-                                  />
-                                </>
-                              ) : (
-                                <>
-                                  Download
-                                  <DownloadSimple
-                                    size={16}
-                                    aria-hidden="true"
-                                  />
-                                </>
-                              )}
-                            </a>
-                          )}
+                          <a
+                            href={download.url}
+                            {...("actionLabel" in download
+                              ? {
+                                  target: "_blank",
+                                  rel: "noreferrer",
+                                }
+                              : {})}
+                            aria-label={
+                              "actionLabel" in download
+                                ? `${download.actionLabel}: ${download.name}`
+                                : `Download ${download.name} for ${section.name}`
+                            }
+                            onClick={(event) =>
+                              track(
+                                "download_clicked",
+                                {
+                                  platform: section.platform,
+                                  spec: download.name,
+                                  source: "download_page",
+                                  ...experiment,
+                                },
+                                event,
+                              )
+                            }
+                            className={cn([
+                              downloadButtonClassName,
+                              "inline-flex shrink-0 sm:px-5",
+                            ])}
+                          >
+                            {"actionLabel" in download ? (
+                              <>
+                                {download.actionLabel}
+                                <ArrowSquareOut size={16} aria-hidden="true" />
+                              </>
+                            ) : (
+                              <>
+                                Download
+                                <DownloadSimple size={16} aria-hidden="true" />
+                              </>
+                            )}
+                          </a>
                         </div>
                       </li>
                     ))}
@@ -380,26 +331,6 @@ function Component() {
                 </section>
               );
             })}
-
-            <section aria-labelledby="coming-soon-platforms">
-              <h2
-                id="coming-soon-platforms"
-                className="mb-5 text-2xl leading-tight font-semibold tracking-tight"
-              >
-                Coming soon
-              </h2>
-
-              <ul className="flex flex-wrap gap-2">
-                {comingSoonPlatforms.map((platform) => (
-                  <li
-                    key={platform}
-                    className="border-color-subtle text-color-muted rounded-full border px-4 py-2 text-sm font-medium"
-                  >
-                    {platform}
-                  </li>
-                ))}
-              </ul>
-            </section>
           </div>
         )}
 
@@ -417,8 +348,7 @@ function Component() {
             These downloads install the latest stable desktop app. Choose the
             package for your operating system and processor. Windows and Linux
             support are in beta; include your app version and platform when
-            reporting a problem. Mobile launch information appears separately
-            above.
+            reporting a problem.
           </p>
           <ul className="text-color mt-4 list-disc space-y-3 pl-5 text-sm leading-7">
             <li>

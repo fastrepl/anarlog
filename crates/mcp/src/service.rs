@@ -5,12 +5,11 @@ use rmcp::{
     },
 };
 
-const ALLOWED_HTTP_HOSTS: [&str; 7] = [
+const ALLOWED_HTTP_HOSTS: [&str; 6] = [
     "localhost",
     "127.0.0.1",
     "::1",
     "api.anarlog.so",
-    "anarlog-ai.fly.dev",
     "anarlog-gateway.fly.dev",
     "anarlog-sync.fly.dev",
 ];

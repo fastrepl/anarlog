@@ -3,18 +3,23 @@ use serde_json::{Value, json};
 
 use crate::meeting::config::{
     MISSING_API_KEY, MISSING_BASE_URL, NEEDS_SAVED_AUDIO, NO_LOCAL_MODEL_FILE, NO_PROVIDER,
-    NVIDIA_ONE_LANGUAGE, PLAN_LAPSED, SIGNED_OUT_CLOUD,
+    NVIDIA_ONE_LANGUAGE, PLAN_LAPSED, SIGNED_OUT_CLOUD, Setup,
 };
 use crate::product::local::models::{MODEL_NOT_DOWNLOADED, NEEDS_APPLE_SILICON};
 
 /// Failures that ask the person to finish setting up a provider, by the message that asks.
 const SETUP_CODES: &[(&str, &str)] = &[
     (NO_PROVIDER, "no_provider"),
+    (Setup::Provider.message(), "no_provider"),
     (SIGNED_OUT_CLOUD, "signed_out_cloud"),
+    (Setup::SignIn.message(), "signed_out_cloud"),
     (PLAN_LAPSED, "plan_lapsed"),
+    (Setup::Plan.message(), "plan_lapsed"),
     (MISSING_API_KEY, "missing_api_key"),
+    (Setup::ApiKey.message(), "missing_api_key"),
     (NO_LOCAL_MODEL_FILE, "model_not_downloaded"),
     (MODEL_NOT_DOWNLOADED, "model_not_downloaded"),
+    (Setup::Model.message(), "model_not_downloaded"),
     (NEEDS_APPLE_SILICON, "model_unavailable"),
     (MISSING_BASE_URL, "missing_base_url"),
     (NVIDIA_ONE_LANGUAGE, "unsupported_language"),
@@ -66,6 +71,11 @@ pub fn failure_code_properties(
         ("retryable", json!(RETRYABLE_CODES.contains(&error_code))),
         ("attempt", json!(1)),
     ]
+}
+
+/// The setup step a recording made without transcription is waiting for.
+pub fn setup_reason(setup: Setup) -> &'static str {
+    setup_code_text(setup.message()).unwrap_or("unknown")
 }
 
 fn setup_code(error: &ServiceError) -> Option<&'static str> {
@@ -127,6 +137,8 @@ const MARKERS: &[(&str, &[&str])] = &[
             "dns error",
             "connection refused",
             "connection reset",
+            "could not be established",
+            "transport failed",
             "network",
         ],
     ),
@@ -155,6 +167,8 @@ const MARKERS: &[(&str, &[&str])] = &[
         "bad_response",
         &[
             "malformed",
+            "could not be decoded",
+            "response is invalid",
             "invalid utf-8",
             "unexpected tool call",
             "reported a stream error",
@@ -165,6 +179,15 @@ const MARKERS: &[(&str, &[&str])] = &[
     ("already_recording", &["already active"]),
     ("account_changed", &["belongs to another account"]),
     ("stale", &["no longer current"]),
+    ("conflict", &["kept changing"]),
+    (
+        "sync_not_initialized",
+        &[
+            "witness is not initialized",
+            "initialized from an existing trusted device",
+            "initialization requires established encrypted state",
+        ],
+    ),
     ("session_unavailable", &["missing or locked"]),
     (
         "audio_unavailable",
@@ -201,10 +224,13 @@ const MARKERS: &[(&str, &[&str])] = &[
 ];
 
 fn http_status(text: &str) -> Option<u16> {
-    let rest = &text[text.find("http ")? + 5..];
-    let digits = rest.get(..3)?;
-    let status = digits.parse().ok()?;
-    (rest.len() == 3 || !rest.as_bytes()[3].is_ascii_digit()).then_some(status)
+    ["http ", "status "].into_iter().find_map(|prefix| {
+        text.match_indices(prefix).find_map(|(index, _)| {
+            let rest = &text[index + prefix.len()..];
+            let status = rest.get(..3)?.parse().ok()?;
+            (rest.len() == 3 || !rest.as_bytes()[3].is_ascii_digit()).then_some(status)
+        })
+    })
 }
 
 #[cfg(test)]
@@ -263,6 +289,30 @@ mod tests {
             ),
             ("No space left on device (os error 28)", "storage"),
             ("Permission denied (os error 13)", "permission_denied"),
+            (
+                "E2EE witness read was rejected with status 401 Unauthorized",
+                "provider_auth",
+            ),
+            (
+                "E2EE snapshot status check was rejected with status 503 Service Unavailable",
+                "provider_unavailable",
+            ),
+            (
+                "E2EE witness request failed: connection could not be established",
+                "network",
+            ),
+            (
+                "E2EE witness request failed: response could not be decoded",
+                "bad_response",
+            ),
+            (
+                "Cloud state kept changing; pending edits will retry",
+                "conflict",
+            ),
+            (
+                "E2EE freshness witness must be initialized from an existing trusted device",
+                "sync_not_initialized",
+            ),
             ("/Users/someone/meeting notes.txt is weird", "other"),
         ];
         for (message, code) in cases {
@@ -283,6 +333,13 @@ mod tests {
                 ("error_code", json!("plan_lapsed")),
                 ("retryable", json!(false)),
                 ("attempt", json!(1)),
+            ]
+        );
+        assert_eq!(
+            failure_properties(&Setup::Plan.into(), "capture_start")[..2],
+            [
+                ("failure_stage", json!("setup")),
+                ("error_code", json!("plan_lapsed")),
             ]
         );
         assert_eq!(

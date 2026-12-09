@@ -39,15 +39,3 @@ export function createChangelogEntries(
       );
     });
 }
-
-export function availabilityLabel(
-  destination: ChangelogPublication["availability"][number]["destination"],
-) {
-  return {
-    testflight: "TestFlight",
-    "app-store": "App Store",
-    "play-internal": "Google Play internal testing",
-    "play-beta": "Google Play beta",
-    "play-production": "Google Play",
-  }[destination];
-}
