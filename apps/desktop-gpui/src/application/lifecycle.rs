@@ -414,14 +414,15 @@ impl ApplicationView {
             .map_or(Phase::Idle, |(phase, ..)| phase)
     }
 
-    pub fn tray_model(&self) -> TrayModel {
+    /// The menu-bar tray, which a locked app keeps free of the recording note's title.
+    pub fn tray_model(&self, cx: &App) -> TrayModel {
         let (phase, session, degraded) = self.capture_phase().unwrap_or((Phase::Idle, None, false));
         let recording = matches!(phase, Phase::Loading | Phase::Listening);
         let recording_title = self
             .lifecycle
             .recording_title
             .as_ref()
-            .filter(|(id, _)| Some(id) == session.as_ref())
+            .filter(|(id, _)| Some(id) == session.as_ref() && !super::lock::is_gated(cx))
             .and_then(|(_, title)| title.clone());
         let now_ms = Utc::now().timestamp_millis() as f64;
         TrayModel::new(
@@ -456,8 +457,9 @@ impl ApplicationView {
         match crate::platform::windows::hide_main(window, cx) {
             Ok(()) => {
                 self.main_window_active = false;
-                self.sync_floating_bar(cx);
+                self.sync_product_window_hidden(cx);
                 super::lock::main_hidden(cx);
+                self.sync_floating_bar(cx);
             }
             Err(ServiceError::Unsupported(_)) => self.request_quit(cx),
             Err(error) => self.status(&error.to_string(), cx),
@@ -580,8 +582,9 @@ impl ApplicationView {
                 match crate::platform::windows::hide_main(window, cx) {
                     Ok(()) => {
                         self.main_window_active = false;
-                        self.sync_floating_bar(cx);
+                        self.sync_product_window_hidden(cx);
                         super::lock::main_hidden(cx);
+                        self.sync_floating_bar(cx);
                     }
                     Err(error) => self.status(&error.to_string(), cx),
                 }
@@ -3203,7 +3206,7 @@ mod tests {
                 assert!(!app.native_ready());
                 assert_eq!(
                     app.workspace.read(cx).current_route(),
-                    crate::workspace::navigation::Route::Empty
+                    crate::workspace::navigation::Route::Home
                 );
                 assert!(app.pending_product.is_none());
             });
@@ -3220,7 +3223,7 @@ mod tests {
             let _ = futures::executor::block_on(runtime.shutdown());
         }
 
-        // Case 3: tray-origin Settings requested from Route::Empty cancels if the user navigates away.
+        // Case 3: tray-origin Settings requested from Route::Home cancels if the user navigates away.
         {
             let _quit_guard = QUIT_TEST_LOCK
                 .lock()
@@ -3334,6 +3337,10 @@ mod tests {
                 )))
             });
             let (_profile, runtime, window, app) = start_app(cx);
+            // The window stays blank until the lock setting is read.
+            wait_until(cx, |cx| {
+                cx.read(|cx| !crate::application::lock::is_gated(cx))
+            });
             let main_window: gpui::AnyWindowHandle = window.into();
             cx.update(|cx| {
                 app.update(cx, |app, cx| {
@@ -3397,6 +3404,10 @@ mod tests {
                 )))
             });
             let (_profile, runtime, window, app) = start_app(cx);
+            // The window stays blank until the lock setting is read.
+            wait_until(cx, |cx| {
+                cx.read(|cx| !crate::application::lock::is_gated(cx))
+            });
             let main_window: gpui::AnyWindowHandle = window.into();
             cx.update(|cx| {
                 app.update(cx, |app, cx| {
@@ -3855,7 +3866,6 @@ mod tests {
         let provider_services = crate::meeting::config::ProviderServices {
             runtime: fixture.runtime.clone(),
             api_url: stt_url.clone(),
-            device_fingerprint: "fixture-device".into(),
             cloud: Arc::new(|| {
                 Box::pin(async {
                     Ok(crate::meeting::config::CloudAccess {
@@ -4191,6 +4201,227 @@ mod tests {
         drop(server);
         let _ =
             cx.update(|cx| cx.update_window(fixture.main_window, |_, win, _| win.remove_window()));
+        let _ = futures::executor::block_on(fixture.runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn a_failed_recording_without_transcription_drops_its_audio_saved_notice(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::meeting::config::Setup;
+
+        let fixture = open_app_with_detached_note(cx);
+        fixture.app_entity.update(cx, |app, cx| {
+            app.capture_setup = Some(Setup::Provider);
+            app.recording_without_transcript(Setup::Provider, cx);
+        });
+        cx.run_until_parked();
+        assert!(cx.read(|cx| crate::application::toasts::is_showing("capture-setup", cx)));
+
+        fixture
+            .app_entity
+            .update(cx, |app, cx| app.capture_phase_failed(None, cx));
+        cx.run_until_parked();
+        assert!(!cx.read(|cx| crate::application::toasts::is_showing("capture-setup", cx)));
+
+        let _ = cx.update(|cx| {
+            let _ = cx.update_window(fixture.detached_window, |_, win, _| win.remove_window());
+            cx.update_window(fixture.main_window, |_, win, _| win.remove_window())
+        });
+        let _ = futures::executor::block_on(fixture.runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn recording_without_transcription_setup_keeps_its_audio_to_transcribe_once_set_up(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::meeting::{config::Setup, live::CaptureMode};
+        use owhisper_interface::batch::{Alternatives, Channel, Response, Results, Word};
+
+        let _capture_lock =
+            futures::executor::block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+        let fixture = open_app_with_detached_note(cx);
+        let session = fixture.session_id.clone();
+        let provider_services = crate::meeting::config::ProviderServices {
+            runtime: fixture.runtime.clone(),
+            api_url: "http://127.0.0.1:9".into(),
+            cloud: Arc::new(|| {
+                Box::pin(async {
+                    Err(ServiceError::Failed(
+                        crate::meeting::config::SIGN_IN_FOR_AI.into(),
+                    ))
+                })
+            }),
+            local: Arc::new(|_| {
+                Box::pin(async { Err(ServiceError::Unsupported("No on-device engine.".into())) })
+            }),
+            on_device: Arc::new(|| Box::pin(async { Default::default() })),
+            secret: Arc::new(|_, _| Box::pin(async { Ok(None) })),
+            secret_write: Arc::new(|_, _, _| Box::pin(async { Ok(()) })),
+            subscription_coordinator: Default::default(),
+        };
+        let storage = Arc::new(super::super::ProfileStorage {
+            root: fixture._profile.path().to_path_buf(),
+            vault: fixture._profile.path().to_path_buf(),
+        });
+        let capture = crate::meeting::capture::CaptureService::spawn(
+            fixture.runtime.clone(),
+            Arc::new(anlg_audio_mock::MockAudio::new(1)),
+            storage,
+            provider_services.start_resolver(),
+        )
+        .unwrap();
+        let mut ready_rx = capture.devices().unwrap();
+        wait_until(cx, |_| ready_rx.try_recv().is_ok());
+        cx.update(|cx| {
+            fixture.app_entity.update(cx, |app, _| {
+                app.services.as_mut().unwrap().capture = capture.clone();
+            });
+            cx.global_mut::<crate::meeting::MeetingServices>().capture = capture.clone();
+        });
+
+        // With no transcription provider, Record still records and says how to get a transcript.
+        let mut start_rx = capture.start(session.clone()).unwrap();
+        wait_until(cx, |cx| {
+            fixture.app_entity.update(cx, |app, cx| app.native_tick(cx));
+            matches!(start_rx.try_recv(), Ok(Ok(())))
+        });
+        wait_until(cx, |cx| {
+            fixture.app_entity.update(cx, |app, cx| app.native_tick(cx));
+            cx.read(|cx| crate::application::toasts::is_showing("capture-setup", cx))
+        });
+        cx.read(|cx| {
+            let live = crate::meeting::live::LiveState::global(cx).unwrap();
+            assert_eq!(
+                live.read(cx).session(&session).map(|live| live.capture),
+                Some(CaptureMode::SetupRequired(Setup::Provider))
+            );
+            // Settings can't open mid-recording, so the toast offers nothing to click yet.
+            assert!(
+                !fixture
+                    .app_entity
+                    .read(cx)
+                    .toasts
+                    .read(cx)
+                    .has_active_action("capture-setup")
+            );
+        });
+
+        let mut stop_rx = capture.stop().unwrap();
+        wait_until(cx, |cx| {
+            fixture.app_entity.update(cx, |app, cx| app.native_tick(cx));
+            matches!(stop_rx.try_recv(), Ok(Ok(())))
+        });
+        wait_until(cx, |cx| {
+            fixture.app_entity.update(cx, |app, cx| app.native_tick(cx));
+            capture.take_update(u64::MAX).phase == crate::meeting::capture::Phase::Idle
+        });
+        assert!(capture.take_update(u64::MAX).error.is_none());
+        let audio =
+            futures::executor::block_on(capture.audio_path(session.clone()).unwrap()).unwrap();
+        assert!(audio.unwrap().is_file(), "the recording keeps its audio");
+
+        // Once it ends, the toast's action opens the transcription settings.
+        wait_until(cx, |cx| {
+            cx.read(|cx| {
+                fixture
+                    .app_entity
+                    .read(cx)
+                    .toasts
+                    .read(cx)
+                    .has_active_action("capture-setup")
+            })
+        });
+        let triggered = cx.update(|cx| {
+            cx.update_window(fixture.main_window, |_, window, cx| {
+                crate::application::toasts::trigger_action("capture-setup", window, cx)
+            })
+            .unwrap()
+        });
+        assert!(triggered);
+        wait_until(cx, |cx| {
+            cx.read(|cx| {
+                fixture
+                    .app_entity
+                    .read(cx)
+                    .product
+                    .as_ref()
+                    .is_some_and(|product| product.read(cx).active_section() == "transcription")
+            })
+        });
+
+        // Once transcription is set up, "Transcribe now" transcribes the kept audio.
+        let transcriber: crate::meeting::upload::Transcriber = Arc::new(|_, _, _, _, _| {
+            let words = ["Kept", "audio."]
+                .iter()
+                .enumerate()
+                .map(|(index, text)| Word {
+                    word: text.to_lowercase(),
+                    start: index as f64 * 0.5,
+                    end: index as f64 * 0.5 + 0.4,
+                    confidence: 1.,
+                    channel: 0,
+                    speaker: Some(0),
+                    punctuated_word: Some((*text).into()),
+                })
+                .collect();
+            Box::pin(async move {
+                Ok(crate::meeting::upload::Transcription {
+                    response: Response {
+                        metadata: json!({}),
+                        results: Results {
+                            channels: vec![Channel {
+                                alternatives: vec![Alternatives {
+                                    transcript: "Kept audio.".into(),
+                                    confidence: 1.,
+                                    words,
+                                }],
+                            }],
+                        },
+                    },
+                    provider: "deepgram".into(),
+                    model: "nova-3".into(),
+                })
+            })
+        });
+        let transcribed = Arc::new(std::sync::Mutex::new(Vec::<SessionId>::new()));
+        let transcribed_sink = transcribed.clone();
+        let _uploads_sub = cx.update(|cx| {
+            cx.set_global(crate::meeting::upload::TranscriberGlobal(transcriber));
+            let uploads = crate::meeting::upload::Uploads::global(cx);
+            uploads.update(cx, |uploads, cx| {
+                uploads.retranscribe(&fixture.runtime, session.clone(), cx)
+            });
+            cx.subscribe(&uploads, move |_, event, _| {
+                if let crate::meeting::upload::UploadEvent::Transcribed(session) = event {
+                    transcribed_sink.lock().unwrap().push(session.clone());
+                }
+            })
+        });
+        let store = crate::meeting::store::TranscriptStore(fixture.runtime.clone());
+        wait_until(cx, |_| {
+            futures::executor::block_on(
+                store
+                    .load(session.clone(), CancellationToken::new())
+                    .unwrap()
+                    .receive(),
+            )
+            .is_ok_and(|loaded| {
+                loaded.transcripts.iter().any(|transcript| {
+                    transcript
+                        .words
+                        .iter()
+                        .any(|word| word.text.trim() == "Kept")
+                })
+            })
+        });
+        // The summary request follows, as after any recording.
+        wait_until(cx, |_| transcribed.lock().unwrap().contains(&session));
+
+        let _ = cx.update(|cx| {
+            let _ = cx.update_window(fixture.detached_window, |_, win, _| win.remove_window());
+            cx.update_window(fixture.main_window, |_, win, _| win.remove_window())
+        });
         let _ = futures::executor::block_on(fixture.runtime.shutdown());
     }
 
@@ -5491,6 +5722,69 @@ mod tests {
         assert!(!cx.read(|cx| fixture.app_entity.read(cx).meeting_live()));
         let _ = cx.update(|cx| {
             cx.update_window(fixture.main_window, |_, window, _| window.remove_window())
+        });
+        let _ = futures::executor::block_on(fixture.runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn a_locked_app_replaces_the_detached_note_window_title(cx: &mut gpui::TestAppContext) {
+        let fixture = open_app_with_detached_note(cx);
+        let title = |cx: &mut gpui::TestAppContext| {
+            gpui::VisualTestContext::from_window(fixture.detached_window, cx).window_title()
+        };
+        assert_eq!(title(cx).as_deref(), Some("Quit drain note"));
+
+        let approve = cx.update(crate::application::lock::lock_for_test);
+        cx.run_until_parked();
+        assert_eq!(title(cx).as_deref(), Some("Anarlog"));
+
+        approve.store(true, std::sync::atomic::Ordering::SeqCst);
+        cx.update(|cx| crate::application::lock::unlock_app(cx).detach());
+        cx.run_until_parked();
+        assert_eq!(title(cx).as_deref(), Some("Quit drain note"));
+
+        let _ = cx.update(|cx| {
+            let _ = cx.update_window(fixture.detached_window, |_, win, _| win.remove_window());
+            cx.update_window(fixture.main_window, |_, win, _| win.remove_window())
+        });
+        let _ = futures::executor::block_on(fixture.runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn a_locked_app_keeps_the_recording_title_out_of_the_tray(cx: &mut gpui::TestAppContext) {
+        let fixture = open_app_with_detached_note(cx);
+        let mut gated = install_gated_capture(&fixture, cx);
+        let _start = gated.capture.start(fixture.session_id.clone()).unwrap();
+        let tray_title = |cx: &mut gpui::TestAppContext| {
+            cx.update(|cx| {
+                fixture.app_entity.update(cx, |app, cx| {
+                    app.native_tick(cx);
+                    app.tray_model(cx).title
+                })
+            })
+        };
+        wait_until(cx, |cx| {
+            tray_title(cx).as_deref() == Some("Quit drain note")
+        });
+
+        let approve = cx.update(crate::application::lock::lock_for_test);
+        cx.run_until_parked();
+        assert_eq!(tray_title(cx), None);
+
+        approve.store(true, std::sync::atomic::Ordering::SeqCst);
+        cx.update(|cx| crate::application::lock::unlock_app(cx).detach());
+        cx.run_until_parked();
+        assert_eq!(tray_title(cx).as_deref(), Some("Quit drain note"));
+
+        if let Some(release) = gated.resolver_release_tx.take() {
+            let _ = release.send(());
+        }
+        wait_until(cx, |cx| {
+            cx.read(|cx| !fixture.app_entity.read(cx).recording_in_progress())
+        });
+        let _ = cx.update(|cx| {
+            let _ = cx.update_window(fixture.detached_window, |_, win, _| win.remove_window());
+            cx.update_window(fixture.main_window, |_, win, _| win.remove_window())
         });
         let _ = futures::executor::block_on(fixture.runtime.shutdown());
     }

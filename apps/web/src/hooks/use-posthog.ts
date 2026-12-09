@@ -5,8 +5,13 @@ import {
   sanitizeAnalyticsEventName,
   sanitizeAnalyticsProperties,
 } from "@/lib/analytics-sanitization";
-import { isTelemetryPrivateLocation } from "@/lib/auth-route-privacy";
+import {
+  isAdminPathname,
+  isTelemetryPrivateLocation,
+} from "@/lib/auth-route-privacy";
 import { readCookieConsent } from "@/lib/cookie-consent";
+import { desktopDownloadSections } from "@/lib/download";
+import { rememberDownloadAttribution } from "@/lib/download-attribution";
 import { hasGlobalPrivacyControl } from "@/lib/global-privacy-control";
 import { reportDownloadConversion } from "@/lib/google-ads-conversion";
 import {
@@ -30,6 +35,14 @@ export function useAnalytics() {
       properties?: Record<string, any>,
       click?: MouseEvent<HTMLAnchorElement>,
     ) => {
+      if (
+        eventName === "download_clicked" &&
+        desktopDownloadSections.some(
+          (section) => section.platform === properties?.platform,
+        )
+      ) {
+        rememberDownloadAttribution();
+      }
       runOrQueue((client) => {
         client.capture(sanitizeAnalyticsEventName(eventName), {
           ...sanitizeAnalyticsProperties(properties ?? {}),
@@ -46,7 +59,7 @@ export function useAnalytics() {
           !import.meta.env.DEV &&
           readCookieConsent().marketing &&
           !hasGlobalPrivacyControl() &&
-          !window.location.pathname.startsWith("/admin") &&
+          !isAdminPathname(window.location.pathname) &&
           !isTelemetryPrivateLocation(
             window.location.pathname,
             window.location.search,

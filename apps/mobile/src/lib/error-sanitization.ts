@@ -32,6 +32,7 @@ type StacktraceLike = {
 
 export type MobileErrorEvent = {
   breadcrumbs?: BreadcrumbLike[];
+  debug_meta?: { images?: Array<Record<string, unknown>> };
   exception?: { values?: ExceptionLike[] };
   extra?: Record<string, unknown>;
   contexts?: Record<string, unknown>;
@@ -44,6 +45,7 @@ export type MobileErrorEvent = {
     [key: string]: unknown;
   };
   tags?: Record<string, unknown>;
+  threads?: { values?: Array<{ stacktrace?: StacktraceLike }> };
   user?: {
     id?: string;
     [key: string]: unknown;
@@ -99,11 +101,33 @@ function sanitizeTags(tags: Record<string, unknown> | undefined) {
   return Object.keys(safe).length > 0 ? safe : undefined;
 }
 
+// The SDK names Expo's production bundle frames after these, which hold no
+// device path and are what Sentry matches the uploaded source maps against.
+const APP_BUNDLES = new Set([
+  "app:///main.jsbundle",
+  "app:///index.android.bundle",
+]);
+const DEBUG_ID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isBundleSourceMap(image: Record<string, unknown>) {
+  return (
+    image.type === "sourcemap" &&
+    typeof image.code_file === "string" &&
+    APP_BUNDLES.has(image.code_file) &&
+    typeof image.debug_id === "string" &&
+    DEBUG_ID_RE.test(image.debug_id)
+  );
+}
+
 function sanitizeStacktrace(stacktrace: StacktraceLike): StacktraceLike {
   return {
     frames: stacktrace.frames?.map((frame) => ({
       colno: frame.colno,
-      filename: "source",
+      filename:
+        frame.filename && APP_BUNDLES.has(frame.filename)
+          ? frame.filename
+          : "source",
       function: safeStackFunction(frame.function),
       in_app: frame.in_app,
       lineno: frame.lineno,
@@ -155,6 +179,16 @@ export function sanitizeMobileErrorEvent<T extends MobileErrorEvent>(event: T) {
       };
     }
   }
+  for (const thread of event.threads?.values ?? []) {
+    if (thread.stacktrace) {
+      thread.stacktrace = sanitizeStacktrace(thread.stacktrace);
+    }
+  }
+  const images = event.debug_meta?.images
+    ?.filter(isBundleSourceMap)
+    .map(({ type, code_file, debug_id }) => ({ type, code_file, debug_id }));
+  if (images?.length) event.debug_meta = { images };
+  else delete event.debug_meta;
   if (event.message) event.message = value;
   delete event.logentry;
 

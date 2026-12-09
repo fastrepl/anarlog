@@ -9,6 +9,7 @@ const fixture = (globalThis.transcriptionRetryFixture = {
   db: null,
   files: new Map(),
   uploaded: [],
+  hostedUploads: [],
   sessionId: "live-only-recording",
   provider: {
     provider: "dashscope",
@@ -63,6 +64,10 @@ const mocks = {
         f.files.set(this.path, new Uint8Array(0));
       }
       delete() { globalThis.transcriptionRetryFixture.files.delete(this.path); }
+      async upload(_url, options) {
+        globalThis.transcriptionRetryFixture.hostedUploads.push(options.headers);
+        return { status: 200, headers: {}, body: JSON.stringify({ results: { channels: [{ alternatives: [{ transcript: 'Recovered recording' }] }] } }) };
+      }
       open() {
         const path = this.path;
         const f = globalThis.transcriptionRetryFixture;
@@ -119,7 +124,12 @@ const mocks = {
       if (f.db) {
         f.db.exec('BEGIN');
         try {
-          const result = statements.map(({sql, params}) => f.db.prepare(sql).run(...params).changes);
+          const result = statements.map(({sql, params, expectedRowsAffected}) => {
+            const changes = f.db.prepare(sql).run(...params).changes;
+            if (expectedRowsAffected !== undefined && changes !== expectedRowsAffected)
+              throw new Error('Unexpected rows affected');
+            return changes;
+          });
           f.db.exec('COMMIT');
           return result;
         } catch (error) {
@@ -250,6 +260,40 @@ test("temporary request failures remain eligible for automatic retry", async () 
   assert.equal(fixture.requests, requests + 2);
   assert.equal(fixture.pending, false);
   assert.ok(fixture.summaries.includes(fixture.sessionId));
+});
+
+test("hosted batch uploads mark usage data off only while it is off, and own-key uploads never use the hosted request", async (t) => {
+  const { setPrivacyPreference } = await import("../settings/privacy-store.ts");
+  t.after(() => setPrivacyPreference("analytics", true));
+  fixture.sessionId = "usage-data";
+  const transcribeWith = async (provider) => {
+    fixture.provider = provider;
+    fixture.pending = true;
+    await transcribeSession(fixture.sessionId);
+    assert.equal(fixture.pending, false);
+  };
+  const hosted = {
+    provider: "anarlog",
+    model: "cloud",
+    apiKey: "synthetic-token",
+  };
+
+  await setPrivacyPreference("analytics", false);
+  await transcribeWith(hosted);
+  assert.equal(fixture.hostedUploads.at(-1)["x-anarlog-usage-data"], "off");
+
+  await setPrivacyPreference("analytics", true);
+  await transcribeWith(hosted);
+  assert.equal(fixture.hostedUploads.length, 2);
+  assert.equal(fixture.hostedUploads.at(-1)["x-anarlog-usage-data"], undefined);
+
+  await setPrivacyPreference("analytics", false);
+  await transcribeWith({
+    provider: "openai",
+    model: "whisper-1",
+    apiKey: "synthetic-key",
+  });
+  assert.equal(fixture.hostedUploads.length, 2);
 });
 
 test("batch retry cannot replace transcripts while a resumed capture is still being saved", async () => {
@@ -1351,4 +1395,176 @@ test("a retry pass works through the whole backlog, and blocked recordings don't
   addRecordings(backlog(10, 12));
   await retryPendingTranscriptions();
   assert.deepEqual(completed(), backlog(8, 12));
+});
+
+async function catalogDatabase() {
+  const db = new DatabaseSync(":memory:");
+  for (const name of [
+    "20260710223922_canonical_data_model.sql",
+    "20260717120000_e2ee_replica.sql",
+    "20260717140000_attachment_local_state.sql",
+    "20260717170000_attachment_cloud_sync_intent.sql",
+    "20260723120000_e2ee_dirty_rows.sql",
+    "20260909140000_e2ee_edit_conflicts.sql",
+    "20260916043000_local_library_connections.sql",
+  ]) {
+    db.exec(
+      readFileSync(
+        new URL(
+          `../../../../crates/db-app/migrations/${name}`,
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    );
+  }
+  return db;
+}
+
+test("audio a desktop recorded without transcription is left to that desktop, while other recordings transcribe", async (t) => {
+  const { wavHeader } = await import("../audio/pcm-wav.ts");
+  const db = await catalogDatabase();
+  t.after(() => {
+    fixture.db = null;
+    fixture.files.clear();
+    fixture.uploaded = [];
+    fixture.responseBody = null;
+    db.close();
+  });
+  const wav = new Uint8Array(44 + 3200);
+  wav.set(wavHeader(3200, 16000, 1), 0);
+  fixture.files.set("/synthetic/sessions/desktop-audio-only/audio.wav", wav);
+  fixture.files.set("/synthetic/sessions/phone-recording/audio.wav", wav);
+  fixture.db = db;
+  fixture.uploaded = [];
+  fixture.provider = {
+    provider: "openai",
+    model: "whisper-1",
+    apiKey: "synthetic-key",
+  };
+  fixture.responseBody = JSON.stringify({ text: "Phone transcript" });
+  await grantAiDataSharingConsent(["stt:openai"]);
+  db.exec(`
+    INSERT INTO sessions (id) VALUES ('desktop-audio-only'), ('phone-recording');
+    INSERT INTO session_attachments (
+      id, session_id, filename, relative_path, content_type, size_bytes,
+      source_type, source_id, metadata_json
+    ) VALUES
+      ('session-audio:desktop-audio-only', 'desktop-audio-only', 'audio.wav', 'audio.wav', 'audio/wav', 3244, 'session_audio', 'primary', '{"transcript_status":"processing","capture_started_at_ms":1000,"untranscribed_audio":true}'),
+      ('session-audio:phone-recording', 'phone-recording', 'audio.wav', 'audio.wav', 'audio/wav', 3244, 'session_audio', 'primary', '{"transcript_status":"processing","capture_started_at_ms":2000}');
+    INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability) VALUES
+      ('session-audio:desktop-audio-only', 'desktop-audio-only', 'audio.wav', 'present'),
+      ('session-audio:phone-recording', 'phone-recording', 'audio.wav', 'present');
+  `);
+  const metaOf = (sessionId) =>
+    JSON.parse(
+      db
+        .prepare(
+          "SELECT metadata_json FROM session_attachments WHERE session_id = ?",
+        )
+        .get(sessionId).metadata_json,
+    );
+
+  await retryPendingTranscriptions();
+  await retryPendingTranscriptions();
+  await transcribeSession("desktop-audio-only");
+
+  assert.deepEqual(
+    fixture.uploaded.map(({ path }) => path),
+    ["/synthetic/sessions/phone-recording/audio.wav"],
+  );
+  assert.equal(metaOf("phone-recording").transcript_status, "complete");
+  assert.deepEqual(metaOf("desktop-audio-only"), {
+    transcript_status: "processing",
+    capture_started_at_ms: 1000,
+    untranscribed_audio: true,
+  });
+});
+
+test("a phone transcript writes nothing once a desktop flags the audio as recorded without transcription", async (t) => {
+  const { wavHeader } = await import("../audio/pcm-wav.ts");
+  const db = await catalogDatabase();
+  t.after(() => {
+    fixture.db = null;
+    fixture.files.clear();
+    fixture.uploaded = [];
+    fixture.responseBody = null;
+    fixture.uploadWait = null;
+    fixture.failures = [];
+    db.close();
+  });
+  const wav = new Uint8Array(44 + 3200);
+  wav.set(wavHeader(3200, 16000, 1), 0);
+  fixture.files.set("/synthetic/sessions/appended/audio.wav", wav);
+  fixture.summaries = [];
+  fixture.failures = [];
+  fixture.db = db;
+  fixture.provider = {
+    provider: "openai",
+    model: "whisper-1",
+    apiKey: "synthetic-key",
+  };
+  fixture.responseBody = JSON.stringify({ text: "Phone audio" });
+  await grantAiDataSharingConsent(["stt:openai"]);
+  db.exec(`
+    INSERT INTO sessions (id) VALUES ('appended');
+    INSERT INTO session_attachments (
+      id, session_id, filename, relative_path, content_type, size_bytes,
+      source_type, source_id, metadata_json
+    ) VALUES ('session-audio:appended', 'appended', 'audio.wav', 'audio.wav', 'audio/wav', 3244, 'session_audio', 'primary', '{"transcript_status":"processing","capture_started_at_ms":1000}');
+    INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability)
+      VALUES ('session-audio:appended', 'appended', 'audio.wav', 'present');
+  `);
+  let release;
+  fixture.uploadWait = new Promise((resolve) => (release = resolve));
+
+  const requests = fixture.requests;
+  const run = transcribeSession("appended");
+  for (let tick = 0; fixture.requests === requests && tick < 100; tick++)
+    await new Promise(setImmediate);
+  assert.equal(fixture.requests, requests + 1);
+  // A desktop appends audio recorded without transcription, and its transcript
+  // of earlier audio, meanwhile.
+  db.exec(`UPDATE session_attachments
+    SET metadata_json = json_set(metadata_json, '$.untranscribed_audio', json('true'))
+    WHERE id = 'session-audio:appended';
+    INSERT INTO transcripts (id, session_id, words_json, started_at_ms)
+      VALUES ('desktop', 'appended', '[{"text":"Desktop"}]', 1000);`);
+  release();
+  await run;
+
+  assert.deepEqual(
+    db
+      .prepare(
+        "SELECT id FROM transcripts WHERE session_id = 'appended' AND deleted_at IS NULL",
+      )
+      .all()
+      .map(({ id }) => id),
+    ["desktop"],
+  );
+  assert.deepEqual(fixture.summaries, []);
+  assert.equal(
+    db
+      .prepare(
+        "SELECT value_json FROM app_settings WHERE id = 'mobile_auto_summary_pending:appended'",
+      )
+      .get(),
+    undefined,
+  );
+  assert.deepEqual(fixture.failures, []);
+
+  assert.deepEqual(
+    JSON.parse(
+      db
+        .prepare(
+          "SELECT metadata_json FROM session_attachments WHERE id = 'session-audio:appended'",
+        )
+        .get().metadata_json,
+    ),
+    {
+      transcript_status: "processing",
+      capture_started_at_ms: 1000,
+      untranscribed_audio: true,
+    },
+  );
 });

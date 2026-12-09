@@ -176,11 +176,11 @@ impl FloatingDrag {
             }
             if !crate::platform::windows::move_floating_panel(window, anchor, cx) && !was_dragging {
                 #[cfg(not(test))]
-                window.start_window_move();
+                crate::platform::windows::start_window_move(window);
             }
         } else if !was_dragging {
             #[cfg(not(test))]
-            window.start_window_move();
+            crate::platform::windows::start_window_move(window);
         }
     }
 
@@ -268,6 +268,12 @@ pub fn container_size(expanded: bool, shows_expand: bool) -> Size<gpui::Pixels> 
 /// Shipping's `getFloatingLiveCaptionToggleVisible`: captions exist only for live transcription.
 pub fn shows_expand(live: &LiveMeeting) -> bool {
     live.capture == CaptureMode::Live || live.paused.is_some()
+}
+
+/// Whether the transcript drawer can show now. A locked app keeps the bar's controls but not the
+/// transcript, and unlocking restores the drawer as it was.
+pub fn transcript_allowed(live: &LiveMeeting, cx: &gpui::App) -> bool {
+    shows_expand(live) && !crate::application::lock::is_gated(cx)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -788,7 +794,7 @@ impl Render for FloatingBar {
         };
         let dark = theme(window).background.l < 0.5;
         let palette = palette(dark);
-        let shows_expand = shows_expand(&live);
+        let shows_expand = transcript_allowed(&live, cx);
         let expanded = self.expanded && shows_expand;
         let container = container_size(expanded, shows_expand);
         // The bar owns its window's size: compact, or tall enough for the live transcript.
@@ -799,6 +805,9 @@ impl Render for FloatingBar {
         let body = container.height - px(INSET * 2. + HANDLE_RESERVED);
         let handle = self.hovered && !expanded;
         let error = live.warning.is_some();
+        // A recording without transcription keeps the alert mark until it stops.
+        let setup_required = matches!(live.capture, CaptureMode::SetupRequired(_));
+        let alert = error || setup_required;
         let accent: Hsla = rgb(if error { ERROR_ACCENT } else { ACCENT }).into();
         let notice = live.warning.clone().or_else(|| live.paused.clone());
         let stop_width = if shows_expand {
@@ -813,6 +822,9 @@ impl Render for FloatingBar {
             .debug_selector(|| "floating-stop".into())
             .a11y_button(stop_listening.text)
             .a11y_language(stop_listening.locale)
+            .when(setup_required, |stop| {
+                stop.aria_description(crate::i18n::t("Recording without a transcript", cx))
+            })
             .w(px(stop_width))
             .h(px(ICON_SIZE))
             .rounded(radius::FULL)
@@ -851,7 +863,7 @@ impl Render for FloatingBar {
                                     .child(stop_text),
                             ),
                     )
-                } else if error {
+                } else if alert {
                     stop.child(
                         div()
                             .flex()
@@ -1096,6 +1108,48 @@ mod tests {
         assert_eq!(container_size(false, true), size(px(108.), px(67.)));
         assert_eq!(container_size(false, false), size(px(84.), px(67.)));
         assert_eq!(container_size(true, true), size(px(368.), px(459.)));
+    }
+
+    #[gpui::test]
+    fn a_locked_app_keeps_the_live_transcript_out_of_the_floating_bar(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::sync::atomic::Ordering;
+
+        cx.update(crate::ui::theme::UiFonts::init);
+        cx.update(|cx| cx.set_global(crate::i18n::LocaleState::default()));
+        let (_, cx) = cx.add_window_view(|_, cx| {
+            let live = LiveState::install(cx);
+            let mut meeting = LiveMeeting::new(
+                SessionId("live-locked".into()),
+                super::super::live::SessionMode::Active,
+            );
+            meeting.segments = Arc::from([segment(
+                "a",
+                ChannelProfile::DirectMic,
+                None,
+                (0, 1000),
+                &["Quarterly", "numbers"],
+            )]);
+            live.update(cx, |state, cx| state.set(Some(meeting), cx));
+            let mut bar = FloatingBar::new(live, cx);
+            bar.set_expanded(true, cx);
+            bar
+        });
+        cx.simulate_resize(container_size(true, true));
+        let transcript_drawn = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+            cx.debug_bounds("floating-transcript").is_some()
+        };
+        assert!(transcript_drawn(cx));
+
+        let approve = cx.update(|_, cx| crate::application::lock::lock_for_test(cx));
+        assert!(!transcript_drawn(cx));
+
+        approve.store(true, Ordering::SeqCst);
+        cx.update(|_, cx| crate::application::lock::unlock_app(cx).detach());
+        assert!(transcript_drawn(cx));
     }
 
     #[test]

@@ -1,11 +1,14 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useRouterState } from "@tanstack/react-router";
+import { type ParsedLocation, useRouter } from "@tanstack/react-router";
 import { useRef, useSyncExternalStore } from "react";
 
 import { CookieConsentBanner } from "@/components/cookie-consent-banner";
 import { env } from "@/env";
 import { useMountEffect } from "@/hooks/useMountEffect";
-import { isTelemetryPrivateLocation } from "@/lib/auth-route-privacy";
+import {
+  isAdminPathname,
+  isTelemetryPrivateLocation,
+} from "@/lib/auth-route-privacy";
 import {
   createClarityFallback,
   disableClarity,
@@ -19,13 +22,17 @@ import {
   subscribeCookieConsent,
   subscribeCookieConsentChange,
 } from "@/lib/cookie-consent";
+import { readDownloadAttribution } from "@/lib/download-attribution";
 import { hasGlobalPrivacyControl } from "@/lib/global-privacy-control";
 import {
   configureGoogleTag,
   disableGoogleTag,
+  loadingGoogleTagForbids,
   updateGoogleTagConsent,
+  updateGoogleTagRoute,
 } from "@/lib/google-tag";
 import { countAnonymousPageview } from "@/lib/page-count-beacon";
+import { routeTemplate } from "@/lib/route-template";
 import { runWhenIdle } from "@/lib/run-when-idle";
 import { PostHogProvider } from "@/providers/posthog";
 import { bootstrapBrowserTelemetry, stopBrowserTelemetry } from "@/telemetry";
@@ -33,6 +40,10 @@ import { bootstrapBrowserTelemetry, stopBrowserTelemetry } from "@/telemetry";
 const MICROSOFT_CLARITY_SCRIPT_ID = "microsoft-clarity-script";
 const MICROSOFT_CLARITY_TAG_ID = "wcjttoibok";
 const VISITOR_ID_SCRIPT_ID = "visitor-id-script";
+
+// Set once the page is reloading so a still-loading Google tag never runs at
+// the new address. The outgoing page then counts nothing more.
+let reloadingForGoogleTag = false;
 
 type ClarityWindow = Window &
   typeof globalThis & {
@@ -46,12 +57,14 @@ function GoogleTagScript({
   analyticsEnabled: boolean;
   marketingEnabled: boolean;
 }) {
+  const router = useRouter();
+
   useMountEffect(() => {
     if (
       typeof document === "undefined" ||
       import.meta.env.DEV ||
       hasGlobalPrivacyControl() ||
-      window.location.pathname.startsWith("/admin") ||
+      isAdminPathname(window.location.pathname) ||
       isTelemetryPrivateLocation(
         window.location.pathname,
         window.location.search,
@@ -61,6 +74,29 @@ function GoogleTagScript({
     }
 
     configureGoogleTag({ analyticsEnabled, marketingEnabled });
+    // A tag script still loading runs Google's diagnostics against whatever
+    // address the page has once it arrives. When a link, a redirect, or back
+    // and forward takes the page to an address that tag must not see, stop the
+    // script and load that address in full instead.
+    const unwatch = router.history.subscribe(({ location }) => {
+      if (reloadingForGoogleTag || !loadingGoogleTagForbids(location.href)) {
+        return;
+      }
+      reloadingForGoogleTag = true;
+      // The history change has only queued the address update, so reload
+      // after it. A reload keeps any fragment and always loads a new document.
+      queueMicrotask(() => {
+        window.stop();
+        window.location.reload();
+      });
+    });
+    const unsubscribe = router.subscribe("onResolved", () =>
+      updateGoogleTagRoute({ analyticsEnabled, marketingEnabled }),
+    );
+    return () => {
+      unwatch();
+      unsubscribe();
+    };
   });
 
   return null;
@@ -72,7 +108,7 @@ function MicrosoftClarityScript() {
       typeof document === "undefined" ||
       import.meta.env.DEV ||
       hasGlobalPrivacyControl() ||
-      window.location.pathname.startsWith("/admin") ||
+      isAdminPathname(window.location.pathname) ||
       isTelemetryPrivateLocation(
         window.location.pathname,
         window.location.search,
@@ -204,17 +240,32 @@ export function WebProviders({
   );
 }
 
+// Counts each settled page once by its route template (/invite/$code), never
+// the address, so no code or id from a URL enters the pre-consent count. Only
+// resolved navigations count, so a private page that is still on screen while
+// the next one loads is never counted. Not-found pages count without a route.
 function AnonymousPageCounter() {
-  const pathname = useRouterState({
-    select: (state) => state.location.pathname,
-  });
+  const router = useRouter();
 
-  return <AnonymousPageview key={pathname} pathname={pathname} />;
-}
-
-function AnonymousPageview({ pathname }: { pathname: string }) {
   useMountEffect(() => {
-    countAnonymousPageview(pathname);
+    let countedPathname: string | undefined;
+    const count = (location: ParsedLocation) => {
+      if (
+        reloadingForGoogleTag ||
+        location.pathname === countedPathname ||
+        isTelemetryPrivateLocation(location.pathname, location.search)
+      ) {
+        return;
+      }
+      countedPathname = location.pathname;
+      countAnonymousPageview(routeTemplate(router, location.pathname));
+    };
+
+    const { location, resolvedLocation } = router.state;
+    if (resolvedLocation?.href === location.href) count(resolvedLocation);
+    return router.subscribe("onResolved", ({ toLocation }) =>
+      count(toLocation),
+    );
   });
 
   return null;
@@ -228,8 +279,10 @@ function ConsentWithdrawalGuard({
   const telemetryEnabledRef = useRef(telemetryEnabled);
   telemetryEnabledRef.current = telemetryEnabled;
 
-  useMountEffect(() =>
-    subscribeCookieConsentChange((change) => {
+  useMountEffect(() => {
+    // Reading drops a download record whose consent lapsed or that outlived its 30 days.
+    readDownloadAttribution();
+    return subscribeCookieConsentChange((change) => {
       if (change.source !== "external") return;
       applyConsentWithdrawal(change, {
         analyticsActive: telemetryEnabledRef.current,
@@ -243,8 +296,8 @@ function ConsentWithdrawalGuard({
         },
         reload: () => window.location.reload(),
       });
-    }),
-  );
+    });
+  });
 
   return null;
 }

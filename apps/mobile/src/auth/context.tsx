@@ -143,7 +143,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     null,
   );
   const lastCommittedUserIdRef = useRef<string | null>(null);
-  const identifiedUserIdRef = useRef<string | null>(null);
+  const identifiedUserIdRef = useRef<string | null | undefined>(undefined);
   const reportedUndecodableUserIdRef = useRef<string | null>(null);
   const billingRefreshRef = useRef<Promise<boolean> | null>(null);
   const operationsRef = useRef<AuthSessionOperations | null>(null);
@@ -186,11 +186,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } else if (!next) {
       reportedUndecodableUserIdRef.current = null;
     }
-    if (userId && userId !== identifiedUserIdRef.current) {
+    if (userId !== identifiedUserIdRef.current) {
       identifiedUserIdRef.current = userId;
       identifyAnalytics(userId);
-    } else if (!userId) {
-      identifiedUserIdRef.current = null;
     }
   }, []);
 
@@ -260,7 +258,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       removeDeviceKeys: removeMobileSyncDeviceKeys,
       onSignOutStarted: () => {
         suspendMobileSync();
-        captureAnalytics("user_signed_out");
         resetAnalytics();
       },
       onNeedsStartupRestore: () => runStartupRestore(client),
@@ -534,6 +531,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!operations) {
         return;
       }
+      captureAnalytics("user_signed_out");
       await operations.signOut(options);
     },
     [],

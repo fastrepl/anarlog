@@ -65,7 +65,7 @@ impl CloudServices {
                     let account = this
                         .identity()
                         .account_id
-                        .ok_or_else(|| failure("Sign in to use Anarlog AI"))?;
+                        .ok_or_else(|| failure(crate::meeting::config::SIGN_IN_FOR_AI))?;
                     let lease = this.core.auth.lease(&account, false).await?;
                     let claims = this.core.auth.claims(&account).await?;
                     Ok(CloudAccess {
