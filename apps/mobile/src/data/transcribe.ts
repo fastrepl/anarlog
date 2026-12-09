@@ -3,6 +3,8 @@ import { fetch } from "expo/fetch";
 import { useSyncExternalStore } from "react";
 import { AppState, Platform } from "react-native";
 
+import type { TransactionStatement } from "@anlg/db-runtime";
+
 import { retainSessionAudioReader } from "@/audio/audio-file-readers";
 import { isMobileSessionCaptureActive } from "@/audio/capture-lifecycle";
 import { recoverableWav, WAV_HEADER_BYTES, wavHeader } from "@/audio/pcm-wav";
@@ -181,6 +183,8 @@ WHERE attachment.session_id = ?
   AND attachment.source_type = 'session_audio'
   AND attachment.deleted_at IS NULL
   AND (? = 1 OR COALESCE(json_extract(attachment.metadata_json, '$.transcript_status'), '') <> 'complete')
+  -- Audio a desktop recorded without transcription waits for that desktop.
+  AND COALESCE(json_extract(CASE WHEN json_valid(attachment.metadata_json) THEN attachment.metadata_json ELSE '{}' END, '$.untranscribed_audio'), 0) <> 1
 LIMIT 1
 `;
 
@@ -212,6 +216,7 @@ WHERE attachment.source_type = 'session_audio'
   )
   AND COALESCE(json_extract(attachment.metadata_json, '$.transcript_status'), '') <> 'complete'
   AND COALESCE(json_extract(attachment.metadata_json, '$.skip_auto_transcription'), 0) <> 1
+  AND COALESCE(json_extract(CASE WHEN json_valid(attachment.metadata_json) THEN attachment.metadata_json ELSE '{}' END, '$.untranscribed_audio'), 0) <> 1
   AND attachment.session_id NOT IN (SELECT value FROM json_each(?))
 ORDER BY attachment.updated_at, attachment.id
 LIMIT 8
@@ -284,6 +289,50 @@ SET
 WHERE id = ? AND session_id = ? AND source_type = 'session_audio'
   AND source_id = 'primary' AND deleted_at IS NULL
 `;
+
+// Touches the archive only once a desktop has flagged audio it recorded without
+// transcription, so a result transaction expecting no change rolls back.
+const LEFT_TO_DESKTOP_GUARD_SQL = `
+UPDATE session_attachments
+SET updated_at = updated_at
+WHERE id = ? AND deleted_at IS NULL
+  AND COALESCE(json_extract(CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END, '$.untranscribed_audio'), 0) = 1
+`;
+
+const LEFT_TO_DESKTOP_SQL = `
+SELECT 1 AS flagged
+FROM session_attachments
+WHERE id = ? AND deleted_at IS NULL
+  AND COALESCE(json_extract(CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END, '$.untranscribed_audio'), 0) = 1
+`;
+
+/**
+ * Saves a transcription result unless a desktop flagged the archive while it
+ * ran: that audio waits for the desktop, so nothing of this run is written.
+ */
+async function persistTranscriptionResult(
+  sessionId: string,
+  statements: TransactionStatement[],
+): Promise<boolean> {
+  const attachmentId = `session-audio:${sessionId}`;
+  try {
+    await executeTransaction([
+      {
+        sql: LEFT_TO_DESKTOP_GUARD_SQL,
+        params: [attachmentId],
+        expectedRowsAffected: 0,
+      },
+      ...statements,
+    ]);
+    return true;
+  } catch (error) {
+    const flagged = await execute(LEFT_TO_DESKTOP_SQL, [attachmentId]).catch(
+      () => [],
+    );
+    if (flagged.length > 0) return false;
+    throw withTranscriptionStage(error, "persist");
+  }
+}
 
 type BatchWord = {
   word?: unknown;
@@ -787,16 +836,13 @@ async function runTranscription(
       const sliced = sliceContinuationWav(sessionId, file, continuation);
       if ("empty" in sliced) {
         const now = nowIso();
-        await executeTransaction([
+        return persistTranscriptionResult(sessionId, [
           {
             sql: MARK_COMPLETE_SQL,
             params: [now, `session-audio:${sessionId}`, sessionId] as unknown[],
           },
           clearTranscriptionContinuationStatement(sessionId),
-        ]).catch((error) => {
-          throw withTranscriptionStage(error, "persist");
-        });
-        return true;
+        ]);
       }
       uploadFile = sliced.file;
       temporarySlice = sliced.file;
@@ -921,16 +967,13 @@ async function runTranscription(
       // the continuation marker so silence in an appended segment does not
       // permanently block future resumes.
       const now = nowIso();
-      await executeTransaction([
+      return persistTranscriptionResult(sessionId, [
         {
           sql: MARK_COMPLETE_SQL,
           params: [now, `session-audio:${sessionId}`, sessionId] as unknown[],
         },
         clearTranscriptionContinuationStatement(sessionId),
-      ]).catch((error) => {
-        throw withTranscriptionStage(error, "persist");
-      });
-      return true;
+      ]);
     }
     // Never mark complete on an empty result — transcript_status stays
     // 'processing' so the tap-to-retry affordance remains reachable.
@@ -970,7 +1013,7 @@ async function runTranscription(
         },
       ];
   const scheduleSummary = !skipAutoSummary;
-  await executeTransaction([
+  const persisted = await persistTranscriptionResult(sessionId, [
     ...replaceStatements,
     {
       sql: TRANSCRIPT_INSERT_SQL,
@@ -995,9 +1038,8 @@ async function runTranscription(
     scheduleSummary
       ? pendingSummaryStatement(sessionId)
       : clearPendingSummaryStatement(sessionId),
-  ]).catch((error) => {
-    throw withTranscriptionStage(error, "persist");
-  });
+  ]);
+  if (!persisted) return false;
   if (scheduleSummary) {
     generateSummaryAfterTranscription(sessionId);
   }

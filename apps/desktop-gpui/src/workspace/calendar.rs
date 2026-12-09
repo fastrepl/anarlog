@@ -285,17 +285,12 @@ fn field(row: &Value, key: &str) -> Arc<str> {
         .into()
 }
 
-const ITEM_QUERY: &str = "WITH visible_events AS MATERIALIZED (
-        SELECT e.id, e.calendar_id, e.tracking_id_event, e.provider,
-            substr(e.title,1,4096) AS title, e.started_at AS start, e.ended_at AS end,
-            e.is_all_day AS all_day, COALESCE(c.color,'') AS color,
-            substr(e.location,1,4096) AS location, substr(e.meeting_link,1,4096) AS meeting_link,
-            substr(e.description,1,16384) AS description, e.recurrence_series_id AS series,
-            COALESCE(
-                (SELECT s.id FROM sessions s
-                 WHERE s.event_id = e.id AND s.deleted_at IS NULL
-                 ORDER BY s.created_at, s.id LIMIT 1),
-                (SELECT s.id FROM sessions s
+/// Calendar's link from event `e` in calendar `c` to a note made from the same provider event in
+/// the same calendar, possibly on another device: the `FROM` and `WHERE` of a subquery over
+/// `sessions s`.
+macro_rules! note_by_identity {
+    () => {
+        "FROM sessions s
                  LEFT JOIN events linked_event ON linked_event.id = s.event_id
                  LEFT JOIN calendars linked_cal ON linked_cal.id = COALESCE(
                      NULLIF(linked_event.calendar_id, ''),
@@ -330,7 +325,25 @@ const ITEM_QUERY: &str = "WITH visible_events AS MATERIALIZED (
                              ) = c.tracking_id_calendar
                          )
                      )
-                 ORDER BY s.created_at, s.id LIMIT 1)
+                 "
+    };
+}
+pub(super) use note_by_identity;
+
+const ITEM_QUERY: &str = concat!(
+    "WITH visible_events AS MATERIALIZED (
+        SELECT e.id, e.calendar_id, e.tracking_id_event, e.provider,
+            substr(e.title,1,4096) AS title, e.started_at AS start, e.ended_at AS end,
+            e.is_all_day AS all_day, COALESCE(c.color,'') AS color,
+            substr(e.location,1,4096) AS location, substr(e.meeting_link,1,4096) AS meeting_link,
+            substr(e.description,1,16384) AS description, e.recurrence_series_id AS series,
+            COALESCE(
+                (SELECT s.id FROM sessions s
+                 WHERE s.event_id = e.id AND s.deleted_at IS NULL
+                 ORDER BY s.created_at, s.id LIMIT 1),
+                (SELECT s.id ",
+    note_by_identity!(),
+    "ORDER BY s.created_at, s.id LIMIT 1)
             ) AS resolved_session_id
         FROM events e LEFT JOIN calendars c ON c.id = e.calendar_id AND c.deleted_at IS NULL
         WHERE e.deleted_at IS NULL AND e.started_at >= ?1 AND e.started_at < ?2
@@ -381,7 +394,8 @@ const ITEM_QUERY: &str = "WITH visible_events AS MATERIALIZED (
                     )
             )
         )
-    ORDER BY start, id LIMIT 1001";
+    ORDER BY start, id LIMIT 1001"
+);
 
 /// Stored timestamps are UTC, so the query is padded by a day on each side and the
 /// exact local day is decided in `by_day`.

@@ -299,6 +299,10 @@ msgstr "Accessibility"
 msgid "Account"
 msgstr "Account"
 
+#: src/product/account_view.rs
+msgid "Account and billing"
+msgstr "Account and billing"
+
 #: src/settings/team/index.tsx
 msgid "Acme"
 msgstr "Acme"
@@ -4156,6 +4160,10 @@ msgstr "notes"
 #: src/settings/general/account-profile.tsx
 msgid "Notes"
 msgstr "Notes"
+
+#: src/product/navigation.rs
+msgid "Notes and sync"
+msgstr "Notes and sync"
 
 #: src/settings/general/storage/data-location.tsx
 msgid "Notes database"

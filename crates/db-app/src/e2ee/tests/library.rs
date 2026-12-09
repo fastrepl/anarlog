@@ -22,6 +22,54 @@ async fn personal_library() -> anlg_db_core::Db {
 }
 
 #[tokio::test]
+async fn first_sync_leaves_device_home_notes_local() {
+    let db = test_db().await;
+    let library = crate::ensure_cloudsync_workspace_binding(db.pool())
+        .await
+        .unwrap();
+    let device = crate::ensure_device_home(db.pool()).await.unwrap();
+    sqlx::query(
+        "INSERT INTO sessions (id, workspace_id, owner_user_id, title)
+         VALUES ('synced', ?1, ?1, 'Library note'), ('local', ?2, ?1, 'Device note')",
+    )
+    .bind(&library)
+    .bind(&device)
+    .execute(db.pool())
+    .await
+    .unwrap();
+
+    crate::claim_cloudsync_workspace(db.pool(), "account-a")
+        .await
+        .unwrap();
+    encrypt_e2ee_replica_changes(db.pool(), &keys("account-a"))
+        .await
+        .unwrap();
+
+    let homes: Vec<(String, String)> =
+        sqlx::query_as("SELECT id, workspace_id FROM sessions ORDER BY id")
+            .fetch_all(db.pool())
+            .await
+            .unwrap();
+    assert_eq!(
+        homes,
+        vec![
+            ("local".into(), device),
+            ("synced".into(), "account-a".into())
+        ]
+    );
+    let remote = test_db().await;
+    copy_replica(db.pool(), remote.pool()).await;
+    apply_e2ee_replica_changes(remote.pool(), &keys("account-a"))
+        .await
+        .unwrap();
+    let titles: Vec<String> = sqlx::query_scalar("SELECT title FROM sessions ORDER BY id")
+        .fetch_all(remote.pool())
+        .await
+        .unwrap();
+    assert_eq!(titles, vec!["Library note".to_string()]);
+}
+
+#[tokio::test]
 async fn switching_sync_destination_preserves_library_and_account_a_ciphertext() {
     let source = personal_library().await;
     encrypt_e2ee_replica_changes(source.pool(), &keys("account-a"))

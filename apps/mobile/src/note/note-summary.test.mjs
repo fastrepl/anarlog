@@ -144,7 +144,9 @@ registerHooks({
   },
 });
 
-const { NoteSummary } = await import(component.href);
+const { DESKTOP_TRANSCRIPTION_NOTE, NoteSummary } = await import(
+  component.href
+);
 const { SummarySkippedError } = await import("@/data/summarize");
 
 function renderSummary(props = {}) {
@@ -281,4 +283,35 @@ test("preserves existing summary failure alerts and skipped-summary notification
 
   assert.equal(fixture.skippedCalls.length, 1);
   assert.equal(fixture.skippedCalls[0].error, skipped);
+});
+
+test("audio a desktop recorded without transcription points to the desktop instead of offering Transcribe", () => {
+  const render = (recordedWithoutTranscription) =>
+    renderSummary({
+      hasTranscript: false,
+      audio: {
+        data: { transcriptStatus: "processing", recordedWithoutTranscription },
+        availableLocally: true,
+        restore: {},
+      },
+    });
+  const texts = (tree) =>
+    findNodes(tree, (node) => node.type === "Text").map(
+      (node) => node.props.children,
+    );
+  const transcribeButtons = (tree) =>
+    findNodes(
+      tree,
+      (node) =>
+        node.type === "Button" &&
+        ["Retry transcription", "Choose transcription provider"].includes(
+          node.props.label,
+        ),
+    );
+
+  assert.equal(transcribeButtons(render(false)).length, 1);
+
+  const flagged = render(true);
+  assert.ok(texts(flagged).includes(DESKTOP_TRANSCRIPTION_NOTE));
+  assert.equal(transcribeButtons(flagged).length, 0);
 });

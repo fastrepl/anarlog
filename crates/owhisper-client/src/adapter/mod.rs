@@ -26,7 +26,7 @@ pub mod http;
 mod inworld;
 mod language;
 pub(crate) mod meta;
-mod mistral;
+pub(crate) mod mistral;
 mod modulate;
 pub(crate) mod nari;
 mod nvidia;
@@ -819,7 +819,7 @@ impl AdapterKind {
             Self::ElevenLabs => ElevenLabsAdapter::language_support_batch(languages),
             Self::DashScope => DashScopeAdapter::language_support_batch(languages),
             Self::Argmax => ArgmaxAdapter::language_support_batch(languages, model),
-            Self::Mistral => MistralAdapter::language_support_batch(languages),
+            Self::Mistral => MistralAdapter::language_support_batch(languages, model),
             Self::Meta => MetaAdapter::language_support_batch(languages),
             Self::Pyannote => PyannoteAdapter::language_support_batch(languages, model),
             Self::Cohere => CohereAdapter::language_support_batch(languages, model),
