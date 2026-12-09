@@ -344,6 +344,16 @@ pub fn in_sidebar(page: Page) -> bool {
     !matches!(page.id, "changelog" | "referrals" | "insights")
 }
 
+/// Labels of pages since merged into `page`, so Cmd-K still finds their new home.
+pub fn former_labels(page: Page) -> &'static [&'static str] {
+    match page.id {
+        "app" => &["Appearance"],
+        "account" => &["Billing"],
+        "privacy" => &["Permissions"],
+        _ => &[],
+    }
+}
+
 /// Pages that open a workspace view instead of a settings page.
 pub fn opens_workspace(page: Page) -> bool {
     matches!(

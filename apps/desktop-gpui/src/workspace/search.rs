@@ -7,7 +7,7 @@ use std::sync::Arc;
 use desktop_runtime::SessionId;
 
 use super::navigation::Route;
-use crate::product::navigation::{PAGES, Page, opens_workspace};
+use crate::product::navigation::{PAGES, Page, former_labels, opens_workspace};
 
 /// Recently opened notes kept (and persisted), newest first; the dialog shows the first five.
 pub const MAX_RECENT: usize = 10;
@@ -120,6 +120,7 @@ pub fn rows_for_locale(
                 [Some(page.label), Some(page.group), hint(*page)]
                     .into_iter()
                     .flatten()
+                    .chain(former_labels(*page).iter().copied())
                     .any(|text| {
                         text.to_lowercase().contains(&trimmed)
                             || crate::i18n::t_static(locale, text)
@@ -324,6 +325,23 @@ mod tests {
             rows[12].destination(),
             Some((Route::Session(SessionId("a".into())), false))
         );
+    }
+
+    #[test]
+    fn merged_settings_pages_are_found_by_their_former_labels() {
+        for (query, page) in [
+            ("appearance", "app"),
+            ("Billing", "account"),
+            ("permissions", "privacy"),
+        ] {
+            let found = rows(&library(), &[], query);
+            assert!(
+                found
+                    .iter()
+                    .any(|row| row.destination() == Some((Route::Settings(page.into()), true))),
+                "{query} should open {page}"
+            );
+        }
     }
 
     #[test]
