@@ -1,15 +1,13 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use serde::Serialize;
 use serde_json::Value;
 use sqlx::{Sqlite, SqlitePool, Transaction};
 
-use super::chunks::{
-    ChunkPart, chunk_size_for, join_chunks, parse_array, parse_chunk_field, split_chunks,
-};
+use super::chunks::{ChunkPart, join_chunks, parse_chunk_field};
 use super::library::LibraryIdentity;
 use super::replica_apply::field_keeps_conflict_copies;
-use super::replica_storage::{read_column, read_field, table_columns, update_field};
+use super::replica_storage::{load_row_local_states, read_field, table_columns, update_field};
 use super::{
     DecryptedRecord, E2EE_DOMAIN_TABLES, E2eeReplicaError, E2eeReplicaResult, ROW_MANIFEST_FIELD,
 };
@@ -76,16 +74,17 @@ pub(super) async fn record_conflict(
 
 /// A note moved to another home leaves tombstones in the old one, but another
 /// device can still edit it there before they arrive. Records for a row this
-/// device moved out of \`workspace_id\` never write into either home; values
-/// edited after the move are kept as conflicts on the moved note instead.
-/// \`None\` when the row was not moved away.
+/// device moved out of `workspace_id` never write into either home; versions
+/// this device hadn't seen are kept as conflicts on the moved note instead.
+/// `None` when the row was not moved away.
 pub(super) async fn keep_edits_to_moved_row(
     transaction: &mut Transaction<'_, Sqlite>,
     workspace_id: &str,
     table: &str,
     row_id: &str,
     records: &[DecryptedRecord],
-) -> E2eeReplicaResult<Option<u64>> {
+    pending: &[(String, i64)],
+) -> E2eeReplicaResult<Option<MovedRowEdits>> {
     let session_column = match table {
         "sessions" => "id",
         "action_items"
@@ -97,130 +96,129 @@ pub(super) async fn keep_edits_to_moved_row(
         _ => return Ok(None),
     };
     let identity = LibraryIdentity::load(&mut **transaction, workspace_id).await?;
-    let row_id = identity.local_row_id(table, row_id);
-    let Some((home, owner, moved_at_ms)): Option<(String, String, i64)> =
+    let local_row_id = identity.local_row_id(table, row_id);
+    let Some((home, owner)): Option<(String, String)> =
         sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT row.workspace_id,
-               COALESCE((SELECT owner_user_id FROM sessions WHERE id = row.{session_column}), ''),
-               CAST((julianday(moved.created_at) - 2440587.5) * 86400000 AS INTEGER)
+               COALESCE((SELECT owner_user_id FROM sessions WHERE id = row.{session_column}), '')
              FROM {table} AS row
-             JOIN note_home_moves AS moved ON moved.session_id = row.{session_column}
-             WHERE row.id = ?1 AND row.workspace_id != ?2 AND moved.from_workspace_id = ?2
-             ORDER BY moved.created_at DESC LIMIT 1"
+             WHERE row.id = ?1 AND row.workspace_id != ?2
+               AND EXISTS(SELECT 1 FROM note_home_moves
+                          WHERE session_id = row.{session_column} AND from_workspace_id = ?2)"
         )))
-        .bind(row_id)
+        .bind(local_row_id)
         .bind(&identity.local_workspace_id)
         .fetch_optional(&mut **transaction)
         .await?
     else {
         return Ok(None);
     };
-    let mut recorded = 0;
+    // A version is new when it arrived in this round and isn't the one this
+    // device already holds. Writer clocks can't say whether it was seen.
+    let states = load_row_local_states(transaction, workspace_id, table, row_id).await?;
+    let arrived = pending
+        .iter()
+        .map(|(record_id, _)| record_id.as_str())
+        .collect::<HashSet<_>>();
+    let is_new = |record: &DecryptedRecord| {
+        arrived.contains(record.record_id.as_str())
+            && states
+                .get(&record.record_id)
+                .is_none_or(|state| state.payload_hash != record.payload_hash)
+    };
+    let mut edits = MovedRowEdits::default();
     let mut chunked = BTreeMap::<&str, Vec<&DecryptedRecord>>::new();
     for record in records {
         let field = &record.field;
-        // An edit without a time can't be placed before the move, so it's kept.
-        let edited_after_move = field.edited_at_ms.is_none_or(|edited_at_ms| {
-            i64::try_from(edited_at_ms).unwrap_or(i64::MAX) > moved_at_ms
-        });
-        if field.field == ROW_MANIFEST_FIELD || field.deleted || !edited_after_move {
+        if field.field == ROW_MANIFEST_FIELD || field.deleted {
             continue;
         }
         if let Some((column, _)) = parse_chunk_field(table, &field.field) {
             chunked.entry(column).or_default().push(record);
             continue;
         }
-        if !field_keeps_conflict_copies(&field.field) {
+        if !is_new(record) || !field_keeps_conflict_copies(&field.field) {
             continue;
         }
         let value = identity.to_local(table, &field.field, field.value.clone());
-        let value =
-            relink_into_home(transaction, table, &field.field, value, &home, &owner).await?;
-        recorded += keep_moved_edit(
+        let value = crate::note_homes::relink_into_home(
+            transaction,
+            table,
+            &field.field,
+            value,
+            &home,
+            &owner,
+        )
+        .await?;
+        edits.recorded += keep_moved_edit(
             transaction,
             &home,
             table,
-            row_id,
+            local_row_id,
             &field.field,
             &[record],
             value,
         )
         .await?;
     }
-    for (column, records) in chunked {
-        let value = with_edited_chunks(transaction, &home, table, row_id, column, &records).await?;
-        recorded +=
-            keep_moved_edit(transaction, &home, table, row_id, column, &records, value).await?;
-    }
-    Ok(Some(recorded))
-}
-
-/// The move relinked the note's contacts and tags to their copies in its new
-/// home, so a relationship edited in the old home is relinked the same way.
-/// The owner's own human is shared by every home.
-async fn relink_into_home(
-    transaction: &mut Transaction<'_, Sqlite>,
-    table: &str,
-    field: &str,
-    value: Value,
-    home: &str,
-    owner: &str,
-) -> E2eeReplicaResult<Value> {
-    let (linked_table, match_column) = match (table, field) {
-        ("session_participants", "human_id") | ("action_items", "assignee_human_id") => {
-            ("humans", "email")
+    for (column, column_records) in chunked {
+        let new_records = column_records
+            .iter()
+            .copied()
+            .filter(|record| is_new(record))
+            .collect::<Vec<_>>();
+        if new_records.is_empty() {
+            continue;
         }
-        ("session_tags", "tag_id") => ("tags", "name"),
-        _ => return Ok(value),
-    };
-    let Some(linked_id) = value.as_str().filter(|id| !id.is_empty() && *id != owner) else {
-        return Ok(value);
-    };
-    let copy =
-        crate::note_homes::copy_into_home(transaction, linked_table, match_column, linked_id, home)
-            .await?;
-    Ok(copy.map_or(value, Value::from))
+        let Some(value) = old_home_chunked_value(table, &column_records) else {
+            edits.deferred.extend(
+                column_records
+                    .iter()
+                    .filter(|record| arrived.contains(record.record_id.as_str()))
+                    .map(|record| record.record_id.clone()),
+            );
+            continue;
+        };
+        edits.recorded += keep_moved_edit(
+            transaction,
+            &home,
+            table,
+            local_row_id,
+            column,
+            &new_records,
+            value,
+        )
+        .await?;
+    }
+    Ok(Some(edits))
 }
 
-/// The moved row's chunked column with the edited chunks in place of its own.
-async fn with_edited_chunks(
-    transaction: &mut Transaction<'_, Sqlite>,
-    home: &str,
-    table: &str,
-    row_id: &str,
-    column: &str,
-    records: &[&DecryptedRecord],
-) -> E2eeReplicaResult<Value> {
-    let chunk_size = chunk_size_for(table, column).unwrap_or(1);
-    let mut chunks = read_column(transaction, table, home, row_id, column)
-        .await?
-        .as_ref()
-        .and_then(parse_array)
-        .map(|items| split_chunks(&items, chunk_size))
-        .unwrap_or_default();
+#[derive(Debug, Default)]
+pub(super) struct MovedRowEdits {
+    pub recorded: u64,
+    /// Chunk records held back until the rest of their column arrives.
+    pub deferred: Vec<String>,
+}
+
+/// The old home's whole column as the other device left it, or `None` while
+/// a chunk its count names hasn't arrived.
+fn old_home_chunked_value(table: &str, records: &[&DecryptedRecord]) -> Option<Value> {
     let mut count = None;
+    let mut chunks = BTreeMap::new();
     for record in records {
-        match parse_chunk_field(table, &record.field.field) {
-            Some((_, ChunkPart::Count)) => {
-                count = record
-                    .field
-                    .value
-                    .as_u64()
-                    .map(|count| count.min(1 << 20) as usize);
+        match parse_chunk_field(table, &record.field.field)? {
+            (_, ChunkPart::Count) => {
+                count = Some(usize::try_from(record.field.value.as_u64()?).ok()?);
             }
-            Some((_, ChunkPart::Index(index))) if index < 1 << 20 => {
-                if chunks.len() <= index {
-                    chunks.resize(index + 1, Vec::new());
-                }
-                chunks[index] = record.field.value.as_array().cloned().unwrap_or_default();
+            (_, ChunkPart::Index(index)) => {
+                chunks.insert(index, record.field.value.as_array()?.clone());
             }
-            _ => {}
         }
     }
-    if let Some(count) = count {
-        chunks.resize(count, Vec::new());
-    }
-    Ok(join_chunks(&chunks))
+    let chunks = (0..count?)
+        .map(|index| chunks.remove(&index))
+        .collect::<Option<Vec<_>>>()?;
+    Some(join_chunks(&chunks))
 }
 
 async fn keep_moved_edit(

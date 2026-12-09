@@ -1,3 +1,4 @@
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use sqlx::{SqliteConnection, SqlitePool};
 use thiserror::Error;
@@ -187,7 +188,7 @@ pub async fn set_note_home_rule(
     Ok(())
 }
 
-/// Moves a note and everything recorded with it into \`target\`. Contacts and
+/// Moves a note and everything recorded with it into `target`. Contacts and
 /// tags it links to are copied into the target home, reusing a copy already
 /// there, so a note never points at another home's rows. The next sync seals
 /// the note under the target's key and tombstones it in the old home.
@@ -202,7 +203,7 @@ pub async fn move_session_home(
     Ok(())
 }
 
-/// Moves a folder of \`from\`, its subfolders and their notes into \`target\`.
+/// Moves a folder of `from`, its subfolders and their notes into `target`.
 pub async fn move_folder_home(
     pool: &SqlitePool,
     from: &str,
@@ -265,7 +266,11 @@ async fn move_session(
            WHERE session_id = ?1 AND deleted_at IS NULL
              AND (cloud_sync_enabled = 1 OR cloud_object_key <> ''))
          OR EXISTS(SELECT 1 FROM attachment_transfer_jobs
-           WHERE session_id = ?1 AND phase <> 'completed')",
+           WHERE session_id = ?1 AND phase <> 'completed')
+         OR EXISTS(SELECT 1 FROM local_library_attachment_state AS state
+           JOIN session_attachments AS attachment ON attachment.id = state.attachment_id
+           WHERE attachment.session_id = ?1 AND attachment.deleted_at IS NULL
+             AND (state.cloud_sync_enabled = 1 OR state.cloud_object_key <> ''))",
     )
     .bind(session_id)
     .fetch_one(&mut *conn)
@@ -332,6 +337,39 @@ async fn move_session(
         .execute(&mut *conn)
         .await?;
     }
+    let note_rows = SESSION_CHILD_TABLES
+        .iter()
+        .map(|table| {
+            format!("(table_name = '{table}' AND row_id IN (SELECT id FROM {table} WHERE session_id = ?1))")
+        })
+        .collect::<Vec<_>>()
+        .join(" OR ");
+    let conflicts: Vec<(String, String, String, String)> =
+        sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT id, table_name, field_name, value_json FROM e2ee_field_conflicts
+             WHERE resolved_at IS NULL AND workspace_id != ?2
+               AND ((table_name = 'sessions' AND row_id = ?1) OR {note_rows})"
+        )))
+        .bind(session_id)
+        .bind(&target)
+        .fetch_all(&mut *conn)
+        .await?;
+    for (id, table, field, value_json) in conflicts {
+        let value_json = match serde_json::from_str::<Value>(&value_json) {
+            Ok(value) => relink_into_home(conn, &table, &field, value, &target, &owner)
+                .await?
+                .to_string(),
+            Err(_) => value_json,
+        };
+        sqlx::query(
+            "UPDATE e2ee_field_conflicts SET workspace_id = ?1, value_json = ?2 WHERE id = ?3",
+        )
+        .bind(&target)
+        .bind(value_json)
+        .bind(id)
+        .execute(&mut *conn)
+        .await?;
+    }
     sqlx::query(
         "UPDATE entity_mentions SET workspace_id = ?1
          WHERE source_type = 'session' AND source_id = ?2",
@@ -359,10 +397,94 @@ async fn move_session(
     Ok(())
 }
 
-/// The id of \`source_id\`'s counterpart in \`target\`: a live row there with the
-/// same non-empty \`match_column\` value, or a copy whose id is derived from the
-/// source so repeated moves reuse it. \`None\` when the row is already in
-/// \`target\` or is gone.
+/// A contact or tag id stored on one of a note's rows, relinked to its copy in
+/// `home` as a move relinks it. The owner's own human is shared by every home.
+pub(crate) async fn relink_into_home(
+    conn: &mut SqliteConnection,
+    table: &str,
+    field: &str,
+    value: Value,
+    home: &str,
+    owner: &str,
+) -> Result<Value, sqlx::Error> {
+    let (linked_table, match_column) = match (table, field) {
+        ("session_participants", "human_id") | ("action_items", "assignee_human_id") => {
+            ("humans", "email")
+        }
+        ("session_tags", "tag_id") => ("tags", "name"),
+        _ => return Ok(value),
+    };
+    let Some(linked_id) = value.as_str().filter(|id| !id.is_empty() && *id != owner) else {
+        return Ok(value);
+    };
+    let copy = copy_into_home(conn, linked_table, match_column, linked_id, home).await?;
+    Ok(copy.map_or(value, Value::from))
+}
+
+/// A row another device adds to a note after this device moved the note away
+/// lands in the old home. It follows the note, as the move would have taken
+/// it. Attachments stay until the attachments phase can move their objects.
+pub(crate) async fn follow_moved_note(
+    conn: &mut SqliteConnection,
+    workspace_id: &str,
+    table: &str,
+    row_id: &str,
+) -> Result<(), sqlx::Error> {
+    if table == "session_attachments" || !SESSION_CHILD_TABLES.contains(&table) {
+        return Ok(());
+    }
+    let Some((home, owner)): Option<(String, String)> =
+        sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT session.workspace_id, session.owner_user_id
+             FROM {table} AS row JOIN sessions AS session ON session.id = row.session_id
+             WHERE row.id = ?1 AND row.workspace_id = ?2 AND session.workspace_id != ?2
+               AND EXISTS(SELECT 1 FROM note_home_moves
+                          WHERE session_id = session.id AND from_workspace_id = ?2)"
+        )))
+        .bind(row_id)
+        .bind(workspace_id)
+        .fetch_optional(&mut *conn)
+        .await?
+    else {
+        return Ok(());
+    };
+    let link = match table {
+        "session_participants" => Some("human_id"),
+        "action_items" => Some("assignee_human_id"),
+        "session_tags" => Some("tag_id"),
+        _ => None,
+    };
+    if let Some(column) = link {
+        let linked: String = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT {column} FROM {table} WHERE id = ?"
+        )))
+        .bind(row_id)
+        .fetch_one(&mut *conn)
+        .await?;
+        let relinked =
+            relink_into_home(conn, table, column, Value::from(linked), &home, &owner).await?;
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE {table} SET {column} = ?1 WHERE id = ?2"
+        )))
+        .bind(relinked.as_str().unwrap_or_default())
+        .bind(row_id)
+        .execute(&mut *conn)
+        .await?;
+    }
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE {table} SET workspace_id = ?1 WHERE id = ?2"
+    )))
+    .bind(&home)
+    .bind(row_id)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+/// The id of `source_id`'s counterpart in `target`: a live row there with the
+/// same non-empty `match_column` value, or a copy whose id is derived from the
+/// source so repeated moves reuse it. `None` when the row is already in
+/// `target` or is gone.
 pub(crate) async fn copy_into_home(
     conn: &mut SqliteConnection,
     table: &str,
@@ -616,7 +738,18 @@ mod tests {
              INSERT INTO sessions (id, workspace_id, owner_user_id, title)
                VALUES ('recorded', 'me', 'me', 'Recorded');
              INSERT INTO session_attachments (id, workspace_id, session_id, cloud_sync_enabled)
-               VALUES ('audio', 'me', 'recorded', 1);",
+               VALUES ('audio', 'me', 'recorded', 1);
+             INSERT INTO sessions (id, workspace_id, owner_user_id, title)
+               VALUES ('switched', 'me', 'me', 'Switched');
+             INSERT INTO session_attachments (id, workspace_id, session_id)
+               VALUES ('old-audio', 'me', 'switched');
+             INSERT INTO local_library_attachment_state (account_user_id, attachment_id, cloud_object_key)
+               VALUES ('earlier-account', 'old-audio', 'objects/old-audio');
+             INSERT INTO e2ee_field_conflicts (
+               id, workspace_id, table_name, row_id, field_name, lost_side, writer_id, revision, value_json
+             ) VALUES
+               ('ada-conflict', 'me', 'session_participants', 'with-ada', 'human_id', 'remote', 'w', 1, '\"ada\"'),
+               ('doc-conflict', 'me', 'session_documents', 'doc', 'body', 'remote', 'w', 1, '\"Other agenda\"');",
         )
         .execute(db.pool())
         .await
@@ -651,6 +784,29 @@ mod tests {
         assert_eq!(me, "me");
         assert_ne!(ada, "ada");
         assert_eq!(assignee, ada);
+        let conflicts: Vec<(String, String)> =
+            sqlx::query_as("SELECT workspace_id, value_json FROM e2ee_field_conflicts ORDER BY id")
+                .fetch_all(db.pool())
+                .await
+                .unwrap();
+        assert_eq!(
+            conflicts,
+            [
+                (device.clone(), serde_json::json!(ada).to_string()),
+                (device.clone(), "\"Other agenda\"".to_string())
+            ]
+        );
+        assert!(
+            crate::restore_e2ee_field_conflict(db.pool(), "doc-conflict")
+                .await
+                .unwrap()
+        );
+        let body: String =
+            sqlx::query_scalar("SELECT body FROM session_documents WHERE id = 'doc'")
+                .fetch_one(db.pool())
+                .await
+                .unwrap();
+        assert_eq!(body, "Other agenda");
         let copies: Vec<(String, String)> = sqlx::query_as(
             "SELECT workspace_id, name FROM humans WHERE id = ?1
              UNION ALL SELECT workspace_id, name FROM organizations WHERE id = ?2
@@ -688,10 +844,12 @@ mod tests {
             move_session_home(db.pool(), "team", &device).await,
             Err(NoteHomeError::UnknownHome)
         ));
-        assert!(matches!(
-            move_session_home(db.pool(), "recorded", &device).await,
-            Err(NoteHomeError::AttachmentBackups)
-        ));
+        for backed_up in ["recorded", "switched"] {
+            assert!(matches!(
+                move_session_home(db.pool(), backed_up, &device).await,
+                Err(NoteHomeError::AttachmentBackups)
+            ));
+        }
     }
 
     #[tokio::test]

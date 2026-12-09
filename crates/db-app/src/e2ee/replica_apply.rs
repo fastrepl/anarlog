@@ -629,11 +629,21 @@ pub(super) async fn apply_e2ee_replica_changes_inner(
             continue;
         }
         rollback_if_cancelled!(transaction, is_cancelled);
-        if let Some(recorded) =
-            keep_edits_to_moved_row(&mut transaction, &workspace_id, &table, &row_id, &records)
-                .await?
+        if let Some(edits) = keep_edits_to_moved_row(
+            &mut transaction,
+            &workspace_id,
+            &table,
+            &row_id,
+            &records,
+            &pending,
+        )
+        .await?
         {
-            stats.recorded_conflicts += recorded;
+            stats.recorded_conflicts += edits.recorded;
+            if !edits.deferred.is_empty() {
+                stats.incomplete_chunk_columns += 1;
+                pending.retain(|(record_id, _)| !edits.deferred.contains(record_id));
+            }
             rollback_if_cancelled!(transaction, is_cancelled);
             delete_reconciled_replica_entries_in_transaction(&mut transaction, &pending).await?;
             rollback_if_cancelled!(transaction, is_cancelled);
@@ -1222,6 +1232,13 @@ pub(super) async fn apply_e2ee_replica_changes_inner(
         let identity =
             super::library::LibraryIdentity::load(&mut *transaction, &workspace_id).await?;
         crate::session_deletion::reconcile_session_deletion(
+            &mut transaction,
+            &identity.local_workspace_id,
+            &table,
+            identity.local_row_id(&table, &row_id),
+        )
+        .await?;
+        crate::note_homes::follow_moved_note(
             &mut transaction,
             &identity.local_workspace_id,
             &table,
