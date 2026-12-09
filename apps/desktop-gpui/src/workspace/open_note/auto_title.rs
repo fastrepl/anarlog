@@ -57,7 +57,7 @@ pub(super) async fn name_untitled(
         system,
         prompt,
         None,
-        cancellation,
+        cancellation.clone(),
         Arc::new(|_| {}),
     )
     .await?;
@@ -65,6 +65,9 @@ pub(super) async fn name_untitled(
         parse(&reply).ok_or_else(|| failure("Title provider returned no content for a title."))?;
     if edited() {
         return Ok(None);
+    }
+    if cancellation.is_cancelled() {
+        return Err(ServiceError::Cancelled);
     }
     let named = runtime
         .rename_session(RenameSession {
@@ -546,4 +549,44 @@ mod tests {
         futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
     }
 
+    #[gpui::test]
+    fn a_job_cancelled_as_its_title_arrives_leaves_the_note_untitled(cx: &mut TestAppContext) {
+        let fixture = Fixture::new(cx, Ok("Pricing page launch".into()));
+        let session = fixture.note("s", "");
+        let document: DocumentSnapshot = serde_json::from_value(
+            fixture.sql(
+                "SELECT id, session_id, body_format, body, updated_at FROM session_documents WHERE session_id = ?",
+                vec![json!(session.0.as_ref())],
+            )[0]
+                .clone(),
+        )
+        .unwrap();
+        let cancellation = CancellationToken::new();
+        let checks = AtomicUsize::new(0);
+        // Cancelled at the last check before the write, after the title arrived.
+        let edited = || {
+            if checks.fetch_add(1, Ordering::SeqCst) == 1 {
+                cancellation.cancel();
+            }
+            false
+        };
+
+        let result = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(name_untitled(
+                &fixture.runtime,
+                fixture.provider.as_ref(),
+                &document,
+                None,
+                edited,
+                cancellation.clone(),
+            ));
+
+        assert!(matches!(result, Err(ServiceError::Cancelled)));
+        assert_eq!(fixture.provider.title_requests.load(Ordering::SeqCst), 1);
+        assert_eq!(fixture.title(&session), json!(""));
+        futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
+    }
 }
