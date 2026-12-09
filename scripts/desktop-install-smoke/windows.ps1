@@ -92,8 +92,8 @@ $package = $null
 try { $package = Get-Content $stdout -Raw | ConvertFrom-Json } catch { }
 $result.package = $package
 if ($print.ExitCode -ne 0 -or -not $package) { Fail "--print-package exited with $($print.ExitCode) and printed no package" }
-elseif ($package.channel -ne $Channel -or $package.version -ne $Version -or $package.bundle_type -ne 'Nsis' -or -not $package.resources) {
-  Fail "--print-package reported $($package | ConvertTo-Json -Compress), expected $Channel $Version Nsis with resources"
+elseif ($package.channel -ne $Channel -or $package.version -ne $Version -or $package.bundle_type -ne 'Nsis' -or -not $package.resources -or -not (Test-Path -LiteralPath $package.resources -PathType Container)) {
+  Fail "--print-package reported $($package | ConvertTo-Json -Compress), expected $Channel $Version Nsis with an existing resources directory"
 }
 
 Start-Process explorer.exe -ArgumentList "`"$shortcut`""

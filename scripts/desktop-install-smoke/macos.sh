@@ -45,8 +45,9 @@ exe="$app/Contents/MacOS/$(defaults read "$app/Contents/Info" CFBundleExecutable
 if "$exe" --print-package >"$out/print-package.json" 2>"$out/print-package.err"; then
   jq -e --arg channel "$channel" --arg version "$version" \
     '.channel == $channel and .version == $version and .bundle_type == "App" and .resources != null' \
-    "$out/print-package.json" >/dev/null ||
-    fail "--print-package reported $(jq -c . "$out/print-package.json"), expected $channel $version App with resources"
+    "$out/print-package.json" >/dev/null &&
+    [[ -d "$(jq -r .resources "$out/print-package.json")" ]] ||
+    fail "--print-package reported $(jq -c . "$out/print-package.json"), expected $channel $version App with an existing resources directory"
 else
   fail "--print-package failed"
 fi
