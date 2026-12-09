@@ -1,5 +1,6 @@
 //! Google Antigravity as the summary and chat model: one reply per request from Google's
-//! `antigravity-acp` agent, never a quiet switch to another provider.
+//! `antigravity-acp` agent, never a quiet switch to another provider. The agent takes no output
+//! token cap, so a structured request's `max_tokens` isn't sent; replies stop at 1 MB instead.
 
 use desktop_antigravity::{Antigravity, Error, Event, Runtime};
 use desktop_runtime::{Result, ServiceError};

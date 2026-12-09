@@ -131,7 +131,8 @@ pub struct ProviderServices {
     pub secret: SecretResolver,
     pub secret_write: super::subscription::SecretWriter,
     pub subscription_coordinator: super::subscription::CredentialCoordinator,
-    /// Google Antigravity's agent and sign-in; absent where no app data directory is set up.
+    /// Google Antigravity's agent and sign-in; `None` in service graphs built without it, such
+    /// as tests, where choosing the provider fails instead.
     pub antigravity: Option<desktop_antigravity::Antigravity>,
 }
 
