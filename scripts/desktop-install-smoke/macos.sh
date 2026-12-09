@@ -56,7 +56,7 @@ pid=$!
 welcome=false
 for _ in $(seq 1 45); do
   if osascript -e "tell application \"System Events\" to tell (first process whose unix id is $pid) to get entire contents of window 1" \
-    >"$out/accessibility.txt" 2>"$out/osascript.err" && grep -q 'Create account' "$out/accessibility.txt"; then
+    >"$out/accessibility.txt" 2>"$out/osascript.err" && grep -q 'Start with permissions' "$out/accessibility.txt"; then
     welcome=true
     break
   fi
@@ -64,7 +64,7 @@ for _ in $(seq 1 45); do
   sleep 2
 done
 screencapture -x "$out/launched.png" || true
-$welcome || fail "the first onboarding screen ('Create account') did not render within 90 s"
+$welcome || fail "the first onboarding screen ('Start with permissions') did not render within 90 s"
 kill -0 "$pid" 2>/dev/null || fail "the app exited during the smoke test"
 kill "$pid" 2>/dev/null || true
 finish
