@@ -1,0 +1,26 @@
+on:
+  push:
+    branches: [diag/train-artifacts]
+permissions:
+  contents: read
+jobs:
+  up:
+    runs-on: ubuntu-latest
+    steps:
+      - run: mkdir out && echo hello > out/a.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: diag-x
+          path: out
+  down:
+    needs: up
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    steps:
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq '{status, conclusion, event, path, run_attempt}'
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name diag-x --dir got
+          cat got/a.txt
