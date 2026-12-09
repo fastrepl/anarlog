@@ -1091,7 +1091,12 @@ where
 
         let text = text.trim();
         if text.is_empty() {
-            match speech_seconds(&chunk.samples) {
+            let speech = if chunk_rms < SONIQO_DIRECT_MIC_MIN_RMS {
+                Ok(0.0)
+            } else {
+                speech_seconds(&chunk.samples)
+            };
+            match speech {
                 Ok(speech) if speech >= EMPTY_ON_SPEECH_MIN_SECONDS => {
                     windows.empty_on_speech += 1;
                     tracing::warn!(
