@@ -1202,6 +1202,11 @@ async fn streaming_failover_does_not_replay_after_deliverable_transcript() {
         "expected Soniox 503 error response after transcript, got {:?}",
         result.responses
     );
+    assert!(
+        result.terminal_error.is_none(),
+        "the stream should close cleanly after the 503 error response: {:?}",
+        result.terminal_error
+    );
 
     // 2. Stereo ChannelSplit: retryable 503 after deliverable transcript must NOT fail over.
     let sox_stereo_url = start_soniox_transcript_then_503().await;
