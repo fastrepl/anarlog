@@ -42,12 +42,23 @@ has() { local pid; pid=$(main_pid); [[ -n "$pid" ]] && "$ax" has "$pid" "$1" "${
 press() { local pid; pid=$(main_pid); [[ -n "$pid" ]] || return 1; local r; r=$("$ax" press "$pid" "$1" "${2:-0}" 2>&1); note "press '$1': $r"; [[ "$r" != not\ found* ]]; }
 dump() { local pid; pid=$(main_pid); [[ -n "$pid" ]] && "$ax" dump "$pid" >"$out/ax-$1.txt" 2>&1; note "ax $1: $(wc -l <"$out/ax-$1.txt" 2>/dev/null) lines"; }
 frontmost() { osascript -e "tell application \"System Events\" to set frontmost of (first process whose unix id is $(main_pid)) to true" >/dev/null 2>&1; sleep 0.5; }
-# Confirms the quit alert: its Stop and Quit button through AX, else Return for the default button.
+# The quit alert is missing from the app's AX tree and Return doesn't reach it, so these fall
+# back to reading the screen (Vision OCR) and clicking Stop and Quit where it is drawn.
+alert_shown() {
+  has 'A recording is in progress|Stop recording and quit|Stop and Quit' "$2" && { note "$1: quit alert in the AX tree"; return 0; }
+  screencapture -x "$out/$1-alert-probe.png"
+  local r; r=$("$ax" ocr "$out/$1-alert-probe.png" '^A recording is in progress' 2>&1); note "$1: ocr: $r"
+  [[ "$r" == read* ]]
+}
 confirm_quit() {
+  local tag=${1:-quit}
   if press '^(Stop and Quit|OK)$' 3; then return 0; fi
   frontmost
-  osascript -e 'tell application "System Events" to key code 36'
-  note 'pressed Return on the quit alert (default button Stop and Quit)'
+  screencapture -x "$out/$tag-before-confirm-click.png"
+  local r; r=$("$ax" ocrclick "$out/$tag-before-confirm-click.png" '^Stop and Quit$' 2>&1); note "$tag: ocrclick: $(echo "$r" | tr '\n' ';')"
+  if [[ "$r" != *clicked* ]]; then note "$tag: alertclick: $("$ax" alertclick "$(main_pid)" '^(Stop and Quit|OK)$' 0.75 2>&1 | tr '\n' ';')"; fi
+  sleep 2
+  shot "$tag-after-confirm-click"
 }
 cmd_key() { frontmost; osascript -e "tell application \"System Events\" to keystroke \"$1\" using command down"; note "pressed Cmd+$1"; }
 launch() {
@@ -214,10 +225,9 @@ if [[ "$mode" == explore ]]; then
   sleep 3
   shot explore-06-after-cmd-q
   dump explore-after-cmd-q
-  confirm=0; has 'A recording is in progress|Stop recording and quit|Stop and Quit' 8 && confirm=1
-  [[ $confirm == 0 ]] && { sleep 1; screencapture -x "$out/confirm-probe.png"; note 'alert not in the AX tree; confirming by key'; confirm=1; }
-  check explore-confirm-shown "$confirm" 'Stop and Quit dialog'
-  if [[ $confirm == 1 ]]; then confirm_quit; else "$ax" menu "$(main_pid)" '^Quit' ; fi
+  confirm=0; alert_shown explore 8 && confirm=1
+  check explore-confirm-shown "$confirm" 'Stop and Quit dialog (AX or OCR)'
+  confirm_quit explore
   gone=0; watch_quit explore 90 && gone=1
   shot explore-07-after-quit
   state explore-after-quit
@@ -254,13 +264,12 @@ if [[ "$mode" == prove ]]; then
   shot S4-a-recording
   check S4-recording-live $live 'Record pressed and Stop shown'
   cmd_key q
-  confirm=0; has 'A recording is in progress|Stop recording and quit|Stop and Quit' 10 && confirm=1
-  [[ $confirm == 0 ]] && note 'alert not found in the AX tree (see the S4-b-confirm screenshot); confirming by key'
-  confirm_key_fallback=1
+  sleep 2
+  confirm=0; alert_shown S4 10 && confirm=1
   shot S4-b-confirm
   dump S4-confirm
-  check S4-confirm-shown-in-ax $confirm 'Stop and Quit / Keep Recording alert in the AX tree (screenshot S4-b-confirm shows it either way)'
-  confirm_quit
+  check S4-confirm-shown $confirm 'A recording is in progress alert (AX or OCR; screenshot S4-b-confirm)'
+  confirm_quit S4
   ok=0; watch_quit S4 60 && ok=1
   check S4-quit-exited $ok 'the app exited after the confirmed quit'
   if [[ $ok == 0 ]]; then

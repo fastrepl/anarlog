@@ -5,10 +5,15 @@
 //   axtool press <pid> <regex> <seconds>    AXPress the first matching element
 //   axtool menu <pid> <regex>               AXPress the first menu item (any menu) whose title matches
 //   axtool windows <seconds> <owner-substr> print every new window of matching owners, sampled every 100 ms
+//   axtool ocr <png> <regex>                print where Vision reads matching text in a screenshot (regex '.' lists all)
+//   axtool ocrclick <png> <regex>           click the centre of the first matching text read from a screenshot of the screen
+//   axtool alertclick <pid> <regex> <fraction> press the matching button of the pid's alert-sized window, found by
+//                                           hit-testing down its centre line, else click at <fraction> of its height
 import AppKit
 import ApplicationServices
 import CoreGraphics
 import Foundation
+import Vision
 
 func attr(_ e: AXUIElement, _ name: String) -> AnyObject? {
     var value: AnyObject?
@@ -81,6 +86,35 @@ func until(_ seconds: Double, _ body: () -> String?) -> String? {
     return nil
 }
 
+func ocr(_ path: String, _ re: NSRegularExpression, all: Bool) -> (CGPoint, CGFloat)? {
+    guard let img = NSImage(contentsOfFile: path), let cg = img.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+        print("cannot read \(path)"); return nil
+    }
+    let req = VNRecognizeTextRequest()
+    req.recognitionLevel = .accurate
+    req.usesLanguageCorrection = false
+    try? VNImageRequestHandler(cgImage: cg).perform([req])
+    let w = CGFloat(cg.width), h = CGFloat(cg.height)
+    for o in req.results ?? [] {
+        guard let t = o.topCandidates(1).first?.string else { continue }
+        let b = o.boundingBox
+        let p = CGPoint(x: b.midX * w, y: (1 - b.midY) * h)
+        if all { print("\(Int(p.x)),\(Int(p.y)) \(t)"); continue }
+        if re.firstMatch(in: t, range: NSRange(t.startIndex..., in: t)) != nil {
+            print("read '\(t)' at \(Int(p.x)),\(Int(p.y)) in a \(Int(w))x\(Int(h)) image")
+            return (p, w / CGDisplayBounds(CGMainDisplayID()).width)
+        }
+    }
+    return nil
+}
+func click(_ p: CGPoint) {
+    let src = CGEventSource(stateID: .hidSystemState)
+    for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
+        CGEvent(mouseEventSource: src, mouseType: type, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
+        usleep(120_000)
+    }
+}
+
 let args = CommandLine.arguments
 guard args.count >= 2 else { exit(2) }
 switch args[1] {
@@ -149,6 +183,43 @@ case "windows":
         }
         usleep(100_000)
     }
+case "ocr", "ocrclick":
+    let re = try! NSRegularExpression(pattern: args[3])
+    let listAll = args[1] == "ocr" && args[3] == "."
+    let hit = ocr(args[2], re, all: listAll)
+    if listAll { exit(0) }
+    guard let hit else { print("not read: \(args[3])"); exit(1) }
+    if args[1] == "ocrclick" {
+        let q = CGPoint(x: hit.0.x / hit.1, y: hit.0.y / hit.1)
+        click(q)
+        print("clicked \(q)")
+    }
+case "alertclick":
+    let pid = Int(args[2])!
+    let re = try! NSRegularExpression(pattern: args[3])
+    let fraction = Double(args[4])!
+    let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]) ?? []
+    var frame: CGRect?
+    for w in list where (w[kCGWindowOwnerPID as String] as? Int) == pid {
+        guard let b = w[kCGWindowBounds as String] as? NSDictionary, let r = CGRect(dictionaryRepresentation: b as CFDictionary) else { continue }
+        print("window num=\((w[kCGWindowNumber as String] as? Int) ?? -1) layer=\((w[kCGWindowLayer as String] as? Int) ?? 0) \(r)")
+        if frame == nil, (CGFloat(200)...480).contains(r.width), (CGFloat(150)...480).contains(r.height) { frame = r }
+    }
+    guard let f = frame else { print("no alert-sized window"); exit(1) }
+    let system = AXUIElementCreateSystemWide()
+    var y = f.minY + 4
+    while y < f.maxY {
+        var hit: AXUIElement?
+        if AXUIElementCopyElementAtPosition(system, Float(f.midX), Float(y), &hit) == .success, let e = hit, matches(e, re) {
+            let r = AXUIElementPerformAction(e, kAXPressAction as CFString)
+            print("hit-test \(str(e, kAXRoleAttribute)) '\(label(e))' at y=\(Int(y)) press=\(r.rawValue)")
+            exit(0)
+        }
+        y += 4
+    }
+    let p = CGPoint(x: f.midX, y: f.minY + f.height * fraction)
+    click(p)
+    print("no AX match in \(f); clicked \(p)")
 default:
     exit(2)
 }
