@@ -127,6 +127,20 @@ impl Antigravity {
         runtime::managed(&self.runtimes()).ok_or(Error::NotInstalled)
     }
 
+    /// Where the agent would come from, found without starting it. A `PATH` agent is only
+    /// checked once it's used, through [`Antigravity::runtime`].
+    pub fn located(&self) -> Result<Source, Error> {
+        if runtime::path_candidate().is_some() {
+            return Ok(Source::Path);
+        }
+        if release::current().is_none() {
+            return Err(Error::Unsupported);
+        }
+        runtime::managed(&self.runtimes())
+            .map(|_| Source::Managed)
+            .ok_or(Error::NotInstalled)
+    }
+
     /// Whether Anarlog's own download is on disk, which Remove deletes.
     pub fn downloaded(&self) -> bool {
         runtime::managed(&self.runtimes()).is_some()
@@ -230,6 +244,9 @@ impl Antigravity {
                     }
                 }
             }
+            // The agent holds a sign-in from here on, so Sign out stays offered even if listing
+            // the models fails.
+            self.save_account(&Account::default())?;
             within(START_TIMEOUT, list_models(&agent, cwd.path(), &mut session)).await
         }
         .await;
@@ -323,7 +340,7 @@ impl Antigravity {
         let mut incoming = agent.incoming();
         let mut session = None;
         let result = async {
-            let (id, appends) = within(START_TIMEOUT, async {
+            let started = within(START_TIMEOUT, async {
                 let info = initialize(&agent, &self.client_version).await?;
                 let appends = info["agentCapabilities"]["_meta"]["antigravity"]["systemPrompt"]
                     ["append"]
@@ -341,8 +358,13 @@ impl Antigravity {
                 session = Some(id.clone());
                 select_model(&agent, &id, &created, model).await?;
                 Ok((id, appends))
-            })
-            .await?;
+            });
+            // A Stop before the prompt goes out keeps the transcript from the agent.
+            let (id, appends) = tokio::select! {
+                biased;
+                _ = cancel.cancelled() => return Err(Error::Cancelled),
+                started = started => started?,
+            };
             let mut text = String::from(GUARD);
             if !appends && !instructions.is_empty() {
                 text.push_str("\n\n");
@@ -363,12 +385,13 @@ impl Antigravity {
             tokio::pin!(prompt, deadline);
             let done = loop {
                 tokio::select! {
-                    done = &mut prompt => break done.map_err(Call::into_error)?,
-                    Some(message) = incoming.recv() => reply.handle(message)?,
+                    biased;
                     _ = cancel.cancelled() => {
                         agent.notify("session/cancel", json!({"sessionId": id})).await;
                         return Err(Error::Cancelled);
                     }
+                    done = &mut prompt => break done.map_err(Call::into_error)?,
+                    Some(message) = incoming.recv() => reply.handle(message)?,
                     _ = &mut deadline => {
                         return Err(Error::Failed("Google Antigravity didn't answer in time.".into()));
                     }

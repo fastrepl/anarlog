@@ -47,6 +47,8 @@ pub struct Runtime {
 }
 
 type Probe = (PathBuf, u64, Option<SystemTime>, Option<String>);
+/// A file's path, size and modification time.
+type Key = (PathBuf, u64, Option<SystemTime>);
 
 /// The last `PATH` candidate checked, so a compatible agent isn't started on every request.
 static CHECKED: Mutex<Option<Probe>> = Mutex::new(None);
@@ -137,17 +139,32 @@ pub(crate) async fn validate(
     }
 }
 
-/// A compatible `antigravity-acp` on `PATH`, checked once per file version.
-pub(crate) async fn from_path(profile: &Path, client_version: &str) -> Option<Runtime> {
-    let program = on_path()?;
-    let metadata = std::fs::metadata(&program).ok()?;
-    let key = (program.clone(), metadata.len(), metadata.modified().ok());
+/// The file's identity for the `PATH` check, and the version found for it last time: `Some(None)`
+/// when it was found incompatible, `None` when it hasn't been checked.
+fn checked(program: &Path) -> Option<(Key, Option<Option<String>>)> {
+    let metadata = std::fs::metadata(program).ok()?;
+    let key = (program.to_owned(), metadata.len(), metadata.modified().ok());
     let cached = CHECKED
         .lock()
         .expect("path probe")
         .as_ref()
         .filter(|(path, len, modified, _)| (path, len, modified) == (&key.0, &key.1, &key.2))
         .map(|probe| probe.3.clone());
+    Some((key, cached))
+}
+
+/// The `antigravity-acp` on `PATH`, found without starting it, unless it was already found
+/// incompatible.
+pub(crate) fn path_candidate() -> Option<PathBuf> {
+    let program = on_path()?;
+    let (_, cached) = checked(&program)?;
+    (cached != Some(None)).then_some(program)
+}
+
+/// A compatible `antigravity-acp` on `PATH`, checked once per file version.
+pub(crate) async fn from_path(profile: &Path, client_version: &str) -> Option<Runtime> {
+    let program = on_path()?;
+    let (key, cached) = checked(&program)?;
     let mut runtime = Runtime {
         harness: harness_beside(&program),
         program,

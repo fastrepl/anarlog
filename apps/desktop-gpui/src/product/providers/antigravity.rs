@@ -6,7 +6,7 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 
-use desktop_antigravity::{Account, Error, Runtime, Source, release};
+use desktop_antigravity::{Account, Error, Source, release};
 
 use super::*;
 use crate::meeting::antigravity::MANAGED_OFF;
@@ -15,8 +15,8 @@ const TERMS_URL: &str = "https://antigravity.google/terms";
 
 #[derive(Default)]
 pub(super) struct Card {
-    /// `None` until Settings has looked for the agent.
-    runtime: Option<std::result::Result<Runtime, Error>>,
+    /// Where the agent would come from, found without starting it; `None` until Settings looked.
+    agent: Option<std::result::Result<Source, Error>>,
     account: Option<Account>,
     downloaded: bool,
     pub(super) managed_off: bool,
@@ -36,7 +36,13 @@ enum Task {
 
 impl Card {
     pub(super) fn status(&self) -> SubscriptionStatus {
-        if !self.managed_off && matches!(self.runtime, Some(Ok(_))) && self.account.is_some() {
+        if !self.managed_off
+            && matches!(self.agent, Some(Ok(_)))
+            && self
+                .account
+                .as_ref()
+                .is_some_and(|account| !account.models.is_empty())
+        {
             SubscriptionStatus::Connected
         } else {
             SubscriptionStatus::Disconnected
@@ -98,11 +104,7 @@ impl ProviderView {
             let managed_off = crate::meeting::antigravity::managed_off(&settings);
             // Turned off, the agent isn't started, but a sign-in or download left from before
             // can still be removed.
-            let found = if managed_off {
-                None
-            } else {
-                Some(antigravity.runtime().await)
-            };
+            let found = (!managed_off).then(|| antigravity.located());
             Ok((
                 managed_off,
                 found,
@@ -121,11 +123,11 @@ impl ProviderView {
                 match result {
                     Ok((managed_off, found, account, downloaded)) => {
                         card.managed_off = managed_off;
-                        card.runtime = found;
+                        card.agent = found;
                         card.account = account;
                         card.downloaded = downloaded;
                     }
-                    Err(error) => card.runtime = Some(Err(Error::Failed(error.to_string()))),
+                    Err(error) => card.agent = Some(Err(Error::Failed(error.to_string()))),
                 }
                 cx.notify();
             });
@@ -215,10 +217,7 @@ impl ProviderView {
     }
 
     fn sign_in_antigravity(&mut self, cx: &mut Context<Self>) {
-        let (Some(antigravity), Some(Ok(runtime))) = (
-            self.services.antigravity.clone(),
-            self.antigravity.runtime.clone(),
-        ) else {
+        let Some(antigravity) = self.services.antigravity.clone() else {
             return;
         };
         let cancel = self.fresh_antigravity_cancel();
@@ -227,6 +226,7 @@ impl ProviderView {
             let on_link = move |link: String| {
                 let _ = links_tx.unbounded_send(link);
             };
+            let runtime = antigravity.runtime().await?;
             antigravity.sign_in(&runtime, &on_link, &cancel).await
         });
         self.run_antigravity(
@@ -257,16 +257,17 @@ impl ProviderView {
         let Some(antigravity) = self.services.antigravity.clone() else {
             return;
         };
-        let runtime = self
-            .antigravity
-            .runtime
-            .clone()
-            .and_then(std::result::Result::ok);
+        // Turned off, the profile is deleted without starting the agent to sign it out.
+        let managed_off = self.antigravity.managed_off;
         self.fresh_antigravity_cancel();
-        let reply = service(
-            self,
-            async move { antigravity.sign_out(runtime.as_ref()).await },
-        );
+        let reply = service(self, async move {
+            let runtime = if managed_off {
+                None
+            } else {
+                antigravity.runtime().await.ok()
+            };
+            antigravity.sign_out(runtime.as_ref()).await
+        });
         self.run_antigravity(Task::SigningOut, reply, cx, |card, ()| card.account = None);
     }
 
@@ -310,7 +311,7 @@ impl ProviderView {
                 colors,
             ));
         let mut actions = div().flex().flex_wrap().items_center().gap_2();
-        match (&card.task, &card.runtime) {
+        match (&card.task, &card.agent) {
             (None, _) if card.managed_off => {
                 section = section.child(note(MANAGED_OFF.into()));
                 if card.account.is_some() {
@@ -409,15 +410,14 @@ impl ProviderView {
                     }))),
                 ));
             }
-            (None, Some(Ok(runtime))) => {
-                let source = match runtime.source {
-                    Source::Path => "on your PATH",
-                    Source::Managed => "downloaded by Anarlog",
-                };
-                section = section.child(note(format!(
-                    "Google Antigravity {}, {source}.",
-                    runtime.version
-                )));
+            (None, Some(Ok(source))) => {
+                section = section.child(note(
+                    match source {
+                        Source::Path => "Uses the antigravity-acp on your PATH.",
+                        Source::Managed => "Uses Google's agent that Anarlog downloaded.",
+                    }
+                    .into(),
+                ));
                 actions = match &card.account {
                     Some(account) => {
                         let names = account
@@ -426,8 +426,11 @@ impl ProviderView {
                             .map(|model| model.name.as_str())
                             .collect::<Vec<_>>()
                             .join(", ");
-                        section = section
-                            .child(note(format!("Signed in. Models from your plan: {names}.")));
+                        section = section.child(note(if names.is_empty() {
+                            "Signed in, but Google Antigravity listed no models. Sign out and sign in again.".into()
+                        } else {
+                            format!("Signed in. Models from your plan: {names}.")
+                        }));
                         actions.child(destructive_ghost_button(
                             "antigravity-sign-out",
                             "Sign out",

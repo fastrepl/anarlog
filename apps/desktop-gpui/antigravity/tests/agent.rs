@@ -329,6 +329,31 @@ async fn a_tool_request_is_denied_and_stops_the_reply() {
     );
 }
 
+#[tokio::test]
+async fn a_stop_before_the_reply_starts_keeps_the_transcript_from_the_agent() {
+    let root = tempfile::tempdir().unwrap();
+    let profile = root.path().join("profile");
+    let antigravity = Antigravity::new(root.path().to_owned(), "test");
+    let runtime = fake("fake_agent");
+    sign_in(&antigravity, &runtime, &profile).await;
+
+    let stopped = CancellationToken::new();
+    stopped.cancel();
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let result = antigravity
+        .generate(
+            &runtime,
+            "",
+            "Write meeting notes.",
+            "Transcript: hello",
+            &tx,
+            &stopped,
+        )
+        .await;
+    assert_eq!(result, Err(Error::Cancelled));
+    assert!(!profile.join("prompt.json").exists());
+}
+
 fn archive(dir: &Path, executable: &str, harness: &str) -> PathBuf {
     let path = dir.join("agent.zip");
     let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
