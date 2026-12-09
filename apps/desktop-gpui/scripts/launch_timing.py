@@ -212,7 +212,13 @@ def wait_for_mark(launch: Launch, mark: str, deadline: float, window: bool) -> d
         if launch.exited():
             raise SystemExit(f"{launch.app.name} exited before {mark}")
         time.sleep(0.01)
-    return read_marks(launch.marks)
+    marks = read_marks(launch.marks)
+    if mark not in marks:
+        launch.quit()
+        raise SystemExit(
+            f"{launch.app.name} didn't reach {mark} within {TIMEOUT_S:.0f} s"
+        )
+    return marks
 
 
 def evict(paths: list[Path]) -> None:
