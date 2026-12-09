@@ -22,6 +22,7 @@ import {
   subscribeCookieConsent,
   subscribeCookieConsentChange,
 } from "@/lib/cookie-consent";
+import { readDownloadAttribution } from "@/lib/download-attribution";
 import { hasGlobalPrivacyControl } from "@/lib/global-privacy-control";
 import {
   configureGoogleTag,
@@ -278,8 +279,10 @@ function ConsentWithdrawalGuard({
   const telemetryEnabledRef = useRef(telemetryEnabled);
   telemetryEnabledRef.current = telemetryEnabled;
 
-  useMountEffect(() =>
-    subscribeCookieConsentChange((change) => {
+  useMountEffect(() => {
+    // Reading drops a download record whose consent lapsed or that outlived its 30 days.
+    readDownloadAttribution();
+    return subscribeCookieConsentChange((change) => {
       if (change.source !== "external") return;
       applyConsentWithdrawal(change, {
         analyticsActive: telemetryEnabledRef.current,
@@ -293,8 +296,8 @@ function ConsentWithdrawalGuard({
         },
         reload: () => window.location.reload(),
       });
-    }),
-  );
+    });
+  });
 
   return null;
 }
