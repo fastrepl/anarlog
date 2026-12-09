@@ -372,4 +372,35 @@ mod tests {
         assert_eq!(listed[0].last_delivery_status, "204 No Content");
         runtime.shutdown().await.unwrap();
     }
+
+    #[tokio::test]
+    async fn a_local_endpoint_redirecting_elsewhere_is_not_followed() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("webhooks.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(
+                ResponseTemplate::new(302).insert_header("location", "http://remote.invalid/"),
+            )
+            .mount(&server)
+            .await;
+        let url = server.uri();
+        let delivery = runtime
+            .service(move |services| async move {
+                let pool = services.db.pool();
+                let created = create(pool, &url, &[]).await?;
+                test(pool, &created.info.id).await
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert!(!delivery.delivered);
+        assert_eq!(delivery.status, "302 Found");
+        runtime.shutdown().await.unwrap();
+    }
 }
