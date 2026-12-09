@@ -56,6 +56,7 @@ impl Fixture {
             secret: Arc::new(|_, _| Box::pin(async { Ok(Some("fixture-key".into())) })),
             secret_write: Arc::new(|_, _, _| Box::pin(async { Ok(()) })),
             subscription_coordinator: Default::default(),
+            antigravity: None,
         }
     }
 }
@@ -8277,6 +8278,35 @@ async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
         .setting("current_llm_model", json!("System Language Model"))
         .await;
     assert!(resolver(fixture.session.clone()).await.is_ok());
+
+    // 8a. Google Antigravity answers only through Google's agent: before the agent is set up, or
+    // once an administrator turns it off, it stops with the reason instead of using another model.
+    services.antigravity = Some(desktop_antigravity::Antigravity::new(
+        fixture.tempdir.path().join("antigravity"),
+        "0.0.0",
+    ));
+    let antigravity = services.ai_resolver();
+    fixture
+        .setting("current_llm_provider", json!("antigravity"))
+        .await;
+    fixture
+        .setting("current_llm_model", json!("gemini-3-pro"))
+        .await;
+    let error = antigravity(fixture.session.clone()).await.err().unwrap();
+    assert_eq!(
+        error.to_string(),
+        desktop_antigravity::Error::NotInstalled.to_string()
+    );
+    for table in ["app_settings", "managed_app_settings"] {
+        fixture
+            .sql(
+                &format!("INSERT OR REPLACE INTO {table} (id, value_json) VALUES (?, ?)"),
+                vec![json!("antigravity_enabled"), json!("false")],
+            )
+            .await;
+    }
+    let error = antigravity(fixture.session.clone()).await.err().unwrap();
+    assert_eq!(error.to_string(), super::antigravity::MANAGED_OFF);
 
     // 8b. Keyless self-hosted NVIDIA Speech NIM resolves without an API key and selects Nvidia live
     fixture

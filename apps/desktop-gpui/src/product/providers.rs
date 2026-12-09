@@ -28,6 +28,8 @@ use super::{
 };
 use crate::ui::a11y::Accessible;
 
+mod antigravity;
+
 impl gpui::Global for ProviderServices {}
 
 /// Shipping's `BillingProvider` runs `configurePaidSettings` each time the account turns paid,
@@ -730,6 +732,7 @@ pub struct ProviderView {
     subscription_state_epochs: std::collections::HashMap<&'static str, u64>,
     subscription_connect: Option<ActiveSubscriptionConnect>,
     connect_generation: u64,
+    antigravity: antigravity::Card,
     oauth_endpoints: OAuthEndpoints,
     chatgpt_callback_port: u16,
     /// Unsaved edits to the model choice and to the expanded card, which save separately.
@@ -750,6 +753,7 @@ pub struct ProviderView {
 impl Drop for ProviderView {
     fn drop(&mut self) {
         self.model_lists_open.cancel();
+        self.antigravity.stop();
         if let Some(active) = self.subscription_connect.take()
             && !matches!(active.phase, ConnectPhase::Saving | ConnectPhase::Repairing)
         {
@@ -794,6 +798,9 @@ impl ProviderView {
         self.effort_menu = false;
         self.refresh_on_device(cx);
         self.refresh_model_catalog(cx);
+        if kind == ProviderKind::Llm {
+            self.refresh_antigravity(cx);
+        }
         let active = self.provider();
         if !active.is_empty() {
             self.ensure_models(active, false, cx);
@@ -901,6 +908,7 @@ impl ProviderView {
             subscription_state_epochs: std::collections::HashMap::new(),
             subscription_connect: None,
             connect_generation: 0,
+            antigravity: Default::default(),
             oauth_endpoints: OAuthEndpoints::default(),
             chatgpt_callback_port: CHATGPT_CALLBACK_PORT,
             dirty_choice: false,
@@ -1270,6 +1278,9 @@ impl ProviderView {
     }
 
     fn subscription_state(&self, provider: &str) -> SubscriptionStatus {
+        if provider == crate::meeting::antigravity::PROVIDER {
+            return self.antigravity.status();
+        }
         self.subscription_states
             .get(provider)
             .cloned()
@@ -1289,6 +1300,9 @@ impl ProviderView {
         kind: ProviderKind,
         provider: &ProviderInfo,
     ) -> Option<String> {
+        if provider.id == crate::meeting::antigravity::PROVIDER && self.antigravity.managed_off {
+            return Some(crate::meeting::antigravity::MANAGED_OFF.into());
+        }
         if provider.subscription {
             return match self.subscription_state(provider.id) {
                 SubscriptionStatus::Connected => None,
@@ -1778,6 +1792,9 @@ impl ProviderView {
                         (entry.id, entry.label, disabled_reason)
                     })
                     .collect()
+            }
+            ProviderKind::Llm if provider == crate::meeting::antigravity::PROVIDER => {
+                self.antigravity.models()
             }
             ProviderKind::Llm if provider == "apple_foundation" => vec![(
                 provider_catalog::APPLE_FOUNDATION_MODEL.to_owned(),
@@ -3019,6 +3036,9 @@ impl ProviderView {
         colors: &Theme,
         cx: &mut Context<Self>,
     ) -> Div {
+        if info.id == crate::meeting::antigravity::PROVIDER {
+            return self.render_antigravity_section(info, colors, cx);
+        }
         let id = info.id;
         let name = info.name;
         let state = self.subscription_state(id);
@@ -4730,6 +4750,7 @@ mod tests {
                 })
             }),
             subscription_coordinator: Default::default(),
+            antigravity: None,
         };
         let view = cx.new(|cx| ProviderView::new(services.clone(), cx));
         let fixture = Fixture {
@@ -7287,6 +7308,7 @@ mod tests {
                 })
             },
             subscription_coordinator: Default::default(),
+            antigravity: None,
         };
         let view = cx.new(|cx| ProviderView::new(services.clone(), cx));
         let settle = |view: &Entity<ProviderView>, cx: &mut TestAppContext| {
@@ -7554,6 +7576,7 @@ mod tests {
                 })
             },
             subscription_coordinator: Default::default(),
+            antigravity: None,
         };
 
         // Start with ChatGPT in NeedsReauth state.
@@ -7774,6 +7797,7 @@ mod tests {
                 })
             },
             subscription_coordinator: Default::default(),
+            antigravity: None,
         };
 
         let cred = subscription::serialize(&subscription::Credential {
@@ -8347,6 +8371,7 @@ mod tests {
                 })
             },
             subscription_coordinator: Default::default(),
+            antigravity: None,
         };
 
         let legacy_cred = subscription::serialize(&subscription::Credential {
