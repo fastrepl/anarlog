@@ -590,6 +590,12 @@ fn leak(value: String) -> &'static str {
     Box::leak(value.into_boxed_str())
 }
 
+const HARNESS: &str = if cfg!(windows) {
+    "localharness_external.exe"
+} else {
+    "localharness_external"
+};
+
 fn asset(url: String, bytes: &[u8], scenario: &str) -> release::Asset {
     use sha2::Digest;
     release::Asset {
@@ -608,7 +614,7 @@ fn asset(url: String, bytes: &[u8], scenario: &str) -> release::Asset {
         } else {
             "agy_acp_server.par"
         },
-        harness: "localharness_external",
+        harness: HARNESS,
         args: Box::leak(
             fake_args(scenario)
                 .into_iter()
@@ -629,8 +635,7 @@ async fn the_download_is_used_only_when_its_size_hash_and_initialize_check_out()
     } else {
         "agy_acp_server.par"
     };
-    let bytes =
-        std::fs::read(archive(scratch.path(), executable, "localharness_external")).unwrap();
+    let bytes = std::fs::read(archive(scratch.path(), executable, HARNESS)).unwrap();
     let server = MockServer::start().await;
     Mock::given(path("/agent.zip"))
         .respond_with(ResponseTemplate::new(200).set_body_bytes(bytes.clone()))
