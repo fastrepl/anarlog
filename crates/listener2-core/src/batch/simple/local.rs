@@ -31,6 +31,8 @@ pub(super) const SONIQO_PROGRESS_MAX: f64 = 0.95;
 pub(super) const SONIQO_DIRECT_MIC_MIN_RMS: f64 = 0.0008;
 pub(super) const MAX_LOCAL_BATCH_CHANNELS: usize = 8;
 const SONIQO_SPEECH_REDEMPTION_TIME: Duration = Duration::from_millis(150);
+/// About −80 dBFS: digital silence or dither, with no speech for VAD to find.
+const SILENT_WINDOW_MAX_RMS: f64 = 0.0001;
 pub(super) const LOCAL_BATCH_CANCELLED: &str = "Local transcription was cancelled.";
 
 #[derive(Debug)]
@@ -1079,8 +1081,7 @@ where
 
         let text = text.trim();
         let window_seconds = chunk.samples.len() as f64 / TARGET_SAMPLE_RATE as f64;
-        let speech = if chunk_rms < SONIQO_DIRECT_MIC_MIN_RMS || !needs_speech(text, window_seconds)
-        {
+        let speech = if chunk_rms < SILENT_WINDOW_MAX_RMS || !needs_speech(text, window_seconds) {
             Ok((0.0, None))
         } else {
             detect_speech(&chunk.samples)
