@@ -329,6 +329,8 @@ jobs:
       include_windows: true
     secrets:
       CN_API_KEY: ${{ secrets.CN_API_KEY }}
+      INFISICAL_PROJECT_ID: ${{ secrets.INFISICAL_PROJECT_ID }}
+      INFISICAL_SENTRY_TOKEN: ${{ secrets.INFISICAL_SENTRY_TOKEN }}
 
   changelog:
     needs: publish

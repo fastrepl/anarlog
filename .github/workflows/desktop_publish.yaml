@@ -65,6 +65,10 @@ on:
     secrets:
       CN_API_KEY:
         required: true
+      INFISICAL_PROJECT_ID:
+        required: true
+      INFISICAL_SENTRY_TOKEN:
+        required: true
 
 concurrency:
   group: desktop-gpui-stable-release
