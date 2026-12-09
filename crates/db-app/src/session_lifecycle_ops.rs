@@ -87,6 +87,8 @@ pub async fn insert_empty_session_note(
     Ok(result.rows_affected())
 }
 
+/// The owner's own human stays in Personal whatever the note's home, so notes
+/// in every home share it and moves leave it in place.
 pub async fn upsert_session_owner_human(
     conn: &mut SqliteConnection,
     session_id: &str,
@@ -96,7 +98,11 @@ pub async fn upsert_session_owner_human(
         "INSERT INTO humans (
           id, workspace_id, owner_user_id, updated_at, deleted_at
         )
-        SELECT session.owner_user_id, session.workspace_id,
+        SELECT session.owner_user_id, NULLIF((
+            SELECT json_extract(value_json, '$.workspace_id')
+            FROM app_settings
+            WHERE id = 'cloudsync_workspace_binding'
+          ), ''),
           session.owner_user_id, ?, NULL
         FROM sessions AS session
         WHERE session.id = ? AND session.deleted_at IS NULL

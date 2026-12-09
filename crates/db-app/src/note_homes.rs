@@ -157,7 +157,7 @@ pub async fn set_note_home_rule(
     match_value: &str,
     workspace_id: Option<&str>,
 ) -> Result<(), NoteHomeError> {
-    if match_value.is_empty() || match_value.len() > 512 {
+    if match_value.is_empty() || match_value.chars().count() > 512 {
         return Err(NoteHomeError::InvalidRule);
     }
     let Some(workspace_id) = workspace_id else {
@@ -434,9 +434,11 @@ mod tests {
         let db = anlg_db_core::Db::connect_memory_plain().await.unwrap();
         crate::prepare_schema(&db).await.unwrap();
         sqlx::query(
-            "INSERT INTO calendars (id, provider, connection_id) VALUES
-               ('work', 'google', 'connection-1'), ('standups', 'google', 'connection-1');
-             INSERT INTO events (id, calendar_id) VALUES ('review', 'work'), ('standup', 'standups')",
+            "INSERT INTO calendars (id, provider, connection_id, source) VALUES
+               ('work', 'google', 'connection-1', ''), ('standups', 'google', 'connection-1', ''),
+               ('icloud', 'apple', 'apple', 'iCloud');
+             INSERT INTO events (id, calendar_id) VALUES
+               ('review', 'work'), ('standup', 'standups'), ('gym', 'icloud')",
         )
         .execute(db.pool())
         .await
@@ -479,11 +481,20 @@ mod tests {
         )
         .await
         .unwrap();
+        set_note_home_rule(
+            &mut conn,
+            NoteHomeRuleKind::CalendarAccount,
+            "apple:iCloud",
+            Some(&personal),
+        )
+        .await
+        .unwrap();
         for (origin, home) in [
             (NewNoteOrigin::default(), &device),
             (for_event("gone"), &device),
             (for_event("standup"), &device),
             (for_event("review"), &personal),
+            (for_event("gym"), &personal),
         ] {
             assert_eq!(&resolve_note_home(&mut conn, origin).await.unwrap(), home);
         }
@@ -516,6 +527,26 @@ mod tests {
             .await,
             Err(NoteHomeError::UnknownHome)
         ));
+        drop(conn);
+
+        crate::claim_cloudsync_workspace(db.pool(), "account-b")
+            .await
+            .unwrap();
+        let mut conn = db.pool().acquire().await.unwrap();
+        assert_eq!(
+            resolve_note_home(&mut conn, for_event("review"))
+                .await
+                .unwrap(),
+            "account-b"
+        );
+        set_note_home_rule(
+            &mut conn,
+            NoteHomeRuleKind::Calendar,
+            &"é".repeat(512),
+            Some(&device),
+        )
+        .await
+        .unwrap();
     }
 
     #[tokio::test]
