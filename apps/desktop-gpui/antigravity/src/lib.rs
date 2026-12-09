@@ -313,7 +313,12 @@ impl Antigravity {
                 }
                 Ok::<_, Error>(())
             };
-            let _ = tokio::time::timeout(Duration::from_secs(30), logout).await;
+            // Quit skips the agent's logout; deleting the profile below still signs out.
+            tokio::select! {
+                biased;
+                _ = self.closing.cancelled() => {}
+                _ = tokio::time::timeout(Duration::from_secs(30), logout) => {}
+            }
             agent.close().await;
         }
         // The account file is what offers Sign out again, so it goes only with the profile.
