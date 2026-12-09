@@ -40,22 +40,31 @@ pub fn create_client_with_headers(
     insert_headers(&mut headers, extra_headers);
     let proxy_headers = !headers.is_empty();
     let build = |direct: bool| {
-        let configure = |builder: reqwest::ClientBuilder| {
-            if direct { builder.no_proxy() } else { builder }
+        let builder = |proxy_headers: bool| {
+            let policy = redirect_policy(proxy_headers, request_headers.clone());
+            let builder = reqwest::Client::builder().user_agent(ANARLOG_USER_AGENT);
+            if direct {
+                // A local server's redirect elsewhere stops rather than going around the proxy.
+                builder
+                    .no_proxy()
+                    .redirect(reqwest::redirect::Policy::custom(move |attempt| {
+                        if is_loopback(attempt.url()) {
+                            policy.redirect(attempt)
+                        } else {
+                            attempt.stop()
+                        }
+                    }))
+            } else {
+                builder.redirect(policy)
+            }
         };
-        let mut builder = configure(reqwest::Client::builder())
-            .user_agent(ANARLOG_USER_AGENT)
-            .redirect(redirect_policy(proxy_headers, request_headers.clone()));
+        let mut client = builder(proxy_headers);
         if proxy_headers {
-            builder = builder.default_headers(headers.clone());
+            client = client.default_headers(headers.clone());
         }
-        builder.build().unwrap_or_else(|_| {
+        client.build().unwrap_or_else(|_| {
             // The fallback drops the default headers, but the middleware still adds request headers.
-            configure(reqwest::Client::builder())
-                .user_agent(ANARLOG_USER_AGENT)
-                .redirect(redirect_policy(false, request_headers.clone()))
-                .build()
-                .expect("valid Anarlog user agent")
+            builder(false).build().expect("valid Anarlog user agent")
         })
     };
     let direct = build(true);
@@ -152,7 +161,11 @@ mod tests {
 
     use super::*;
 
-    async fn answer_with(body: &'static str) -> std::net::SocketAddr {
+    async fn answer_with(
+        status: &'static str,
+        headers: &'static str,
+        body: &'static str,
+    ) -> std::net::SocketAddr {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         tokio::spawn(async move {
@@ -160,7 +173,7 @@ mod tests {
                 let mut buf = [0u8; 4096];
                 let _ = socket.read(&mut buf).await;
                 let response = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    "HTTP/1.1 {status}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
                     body.len()
                 );
                 let _ = socket.write_all(response.as_bytes()).await;
@@ -171,14 +184,32 @@ mod tests {
 
     #[tokio::test]
     async fn local_requests_skip_the_proxy_while_remote_ones_from_the_same_client_keep_it() {
-        let proxy = answer_with("proxy").await;
-        let server = answer_with("server").await;
+        let proxy = answer_with("200 OK", "", "proxy").await;
+        let server = answer_with("200 OK", "", "server").await;
+        let redirect = answer_with(
+            "302 Found",
+            "Location: http://storage.example/upload\r\n",
+            "",
+        )
+        .await;
         let proxied = reqwest::Client::builder()
             .proxy(reqwest::Proxy::http(format!("http://{proxy}")).unwrap())
             .build()
             .unwrap();
-        let direct = reqwest::Client::builder().no_proxy().build().unwrap();
-        let client = route_loopback(ClientBuilder::new(proxied), direct).build();
+        let redirected = create_client()
+            .execute(reqwest::Request::new(
+                reqwest::Method::GET,
+                format!("http://{redirect}/").parse().unwrap(),
+            ))
+            .await
+            .unwrap();
+        // A local server's redirect elsewhere isn't followed around the proxy.
+        assert_eq!(redirected.status(), reqwest::StatusCode::FOUND);
+        let client = route_loopback(
+            ClientBuilder::new(proxied),
+            reqwest::Client::builder().no_proxy().build().unwrap(),
+        )
+        .build();
 
         for (url, expected) in [
             (format!("http://{server}/v1/listen"), "server"),

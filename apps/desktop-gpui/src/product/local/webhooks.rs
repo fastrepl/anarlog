@@ -237,10 +237,18 @@ async fn deliver(
     let mut client = reqwest::Client::builder()
         .user_agent(ANARLOG_USER_AGENT)
         .timeout(Duration::from_secs(10));
-    if reqwest::Url::parse(&endpoint.url)
-        .is_ok_and(|url| url.host_str().is_some_and(anlg_http::is_loopback_host))
-    {
-        client = client.no_proxy();
+    let loopback = |url: &reqwest::Url| url.host_str().is_some_and(anlg_http::is_loopback_host);
+    if reqwest::Url::parse(&endpoint.url).is_ok_and(|url| loopback(&url)) {
+        // A local endpoint's redirect elsewhere stops rather than going around the proxy.
+        client = client
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::custom(move |attempt| {
+                if loopback(attempt.url()) {
+                    reqwest::redirect::Policy::default().redirect(attempt)
+                } else {
+                    attempt.stop()
+                }
+            }));
     }
     let client = match client.build() {
         Ok(client) => client,
