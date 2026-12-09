@@ -35,6 +35,7 @@ jobs:
           scripts/verify-release-candidate.test.mjs
           scripts/desktop-release-provenance.test.mjs
           scripts/desktop-release-train.test.mjs
+          scripts/desktop-release-watch.test.mjs
           scripts/workflow-security.test.mjs
           scripts/security-dependencies.test.mjs
           scripts/publish-anarlog-skill.test.mjs

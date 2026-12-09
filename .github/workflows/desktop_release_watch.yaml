@@ -1,0 +1,119 @@
+# Watches each stable desktop release from six hours to a day after it was published. It compares
+# the release's crash-free sessions and its capture-start and summary failures per session in
+# Sentry against the previous release's week before (scripts/desktop-release-watch.mjs). When they
+# got worse, it purges the release from the CrabNebula feed, which serves the previous release to
+# updaters and downloads again, holds the release train, and fails so the failure notifies.
+# Purging is irreversible; the GitHub Release, APT, AUR and Homebrew keep the purged version.
+name: Desktop release watch
+
+on:
+  schedule:
+    - cron: "30 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-release-watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          read -r version published previous < <(
+            gh release list --repo "$GITHUB_REPOSITORY" --limit 50 --exclude-drafts --exclude-pre-releases \
+              --json tagName,publishedAt --jq '
+                [.[] | select(.tagName | test("^desktop_v[0-9]+\\.[0-9]+\\.[0-9]+$"))
+                  | .version = (.tagName | ltrimstr("desktop_v"))
+                  | .key = (.version | split(".") | map(tonumber))]
+                | sort_by(.key) | reverse
+                | "\(.[0].version) \(.[0].publishedAt) \(.[1].version)"'
+          )
+          age=$(($(date +%s) - $(date -d "$published" +%s)))
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "previous=$previous" >> "$GITHUB_OUTPUT"
+          echo "published=$published" >> "$GITHUB_OUTPUT"
+          if ((age >= 6 * 3600 && age < 24 * 3600)); then
+            echo "watch=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Desktop $version was published $((age / 3600)) h ago; nothing to watch"
+            echo "watch=false" >> "$GITHUB_OUTPUT"
+          fi
+      - if: ${{ steps.release.outputs.watch == 'true' }}
+        id: cn-install
+        uses: $/.github/actions/cn_install
+      - if: ${{ steps.release.outputs.watch == 'true' }}
+        id: feed
+        env:
+          CN_API_KEY: ${{ secrets.CN_API_KEY }}
+          CN_CLI: ${{ steps.cn-install.outputs.path }}
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          status=$("$CN_CLI" release show fastrepl/anarlog "$VERSION" --channel stable | jq -r '.status // empty | ascii_downcase')
+          echo "Desktop $VERSION is $status on the CrabNebula feed"
+          echo "published=$([[ "$status" == "published" ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - if: ${{ steps.feed.outputs.published == 'true' }}
+        id: health
+        env:
+          INFISICAL_PROJECT_ID: ${{ secrets.INFISICAL_PROJECT_ID }}
+          INFISICAL_TOKEN: ${{ secrets.INFISICAL_SENTRY_TOKEN }}
+          PREVIOUS: ${{ steps.release.outputs.previous }}
+          PUBLISHED: ${{ steps.release.outputs.published }}
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          SENTRY_AUTH_TOKEN=""
+          for attempt in 1 2 3; do
+            if response=$(
+              curl --fail --silent --show-error --get \
+                --header "Authorization: Bearer $INFISICAL_TOKEN" \
+                --data-urlencode "projectId=$INFISICAL_PROJECT_ID" \
+                --data-urlencode "environment=prod" \
+                --data-urlencode "secretPath=/anarlog/sentry" \
+                --data-urlencode "expandSecretReferences=false" \
+                "https://app.infisical.com/api/v4/secrets/SENTRY_READ_TOKEN"
+            ) && SENTRY_AUTH_TOKEN=$(jq -er '.secret.secretValue | select(length > 0)' <<< "$response"); then
+              break
+            fi
+            if [[ "$attempt" -eq 3 ]]; then
+              echo "::error::Missing SENTRY_READ_TOKEN in Infisical prod:/anarlog/sentry"
+              exit 1
+            fi
+            sleep $((attempt * 5))
+          done
+          export SENTRY_AUTH_TOKEN
+          node scripts/desktop-release-watch.mjs "$VERSION" "$PREVIOUS" "$PUBLISHED"
+      - if: ${{ steps.health.outputs.verdict == 'regressed' }}
+        env:
+          CN_API_KEY: ${{ secrets.CN_API_KEY }}
+          CN_CLI: ${{ steps.cn-install.outputs.path }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PREVIOUS: ${{ steps.release.outputs.previous }}
+          REASONS: ${{ steps.health.outputs.reasons }}
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          gh workflow disable desktop_release_train.yaml --repo "$GITHUB_REPOSITORY"
+          "$CN_CLI" release purge fastrepl/anarlog "$VERSION" --channel stable
+          {
+            echo "## Desktop $VERSION rolled back"
+            echo
+            echo "$REASONS."
+            echo
+            echo "The CrabNebula feed and downloads serve $PREVIOUS again, and the release train is held"
+            echo "(\`gh workflow enable desktop_release_train.yaml\` lifts it). The GitHub Release, APT, AUR and"
+            echo "Homebrew still offer $VERSION."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::error::Desktop $VERSION regressed ($REASONS) and was rolled back to $PREVIOUS"
+          exit 1
