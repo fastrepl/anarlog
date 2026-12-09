@@ -45,6 +45,7 @@ const SAFE_TAGS: &[&str] = &[
 const SAFE_COUNT_FIELDS: &[&str] = &[
     "transcript.empty_on_speech_window_count",
     "transcript.failed_window_count",
+    "transcript.truncated_window_count",
     "transcript.window_count",
 ];
 
