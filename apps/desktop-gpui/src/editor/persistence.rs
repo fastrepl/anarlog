@@ -145,6 +145,9 @@ impl SaveJournal {
                 let state = shared.state.lock().map_err(|_| failed("Editor journal lock failed"))?;
                 match &state.phase {
                     JournalPhase::Clean => {}
+                    // A closed editor's worker can still hold the journal briefly, but after a
+                    // failure or conflict it saves nothing more.
+                    JournalPhase::Failed { .. } | JournalPhase::Conflicted { .. } if state.stopped => {}
                     JournalPhase::Failed { error, .. } => return Err(error.clone()),
                     JournalPhase::Conflicted { .. } => return Err(ServiceError::Conflict),
                     JournalPhase::Pending { .. } | JournalPhase::Saving { .. } => {
@@ -724,6 +727,42 @@ mod tests {
         ));
         assert!(journal.shared.state.lock().unwrap().has_unsaved());
         assert!(block_on(runtime.shutdown()).is_err());
+    }
+
+    #[test]
+    fn closed_conflicted_editor_does_not_fail_shutdown_while_its_worker_exits() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("editor.db"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        let session = block_on(runtime.create_note("fixture".into()).unwrap().receive()).unwrap();
+        let base = session.note.unwrap();
+        let (journal, _events) =
+            block_on(SaveJournal::start(runtime.clone(), base.clone())).unwrap();
+        let remote = r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"remote"}]}]}"#;
+        block_on(
+            runtime
+                .save_document(SaveDocument {
+                    base,
+                    body: remote.into(),
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let local = Document::parse(r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"local"}]}]}"#.into()).unwrap();
+        journal.publish(1, local);
+        assert!(matches!(
+            block_on(journal.flush(1)).unwrap(),
+            Err(ServiceError::Conflict)
+        ));
+        // Stands in for the save worker thread that has not exited yet.
+        let worker = journal.shared.clone();
+        drop(journal);
+        assert!(block_on(runtime.shutdown()).is_ok());
+        drop(worker);
     }
 
     #[test]
