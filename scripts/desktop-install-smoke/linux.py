@@ -7,12 +7,31 @@ import argparse
 import os
 import subprocess
 import sys
+import time
+
+import xa11y
 
 sys.path.insert(
-    0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "desktop-e2e-linux")
+    0,
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "desktop-e2e-linux"),
 )
 
 from a11y import Driver  # noqa: E402
+
+
+def wait_for_welcome(app, timeout=90):
+    # The tree changes while the window first lays out, so a walk can hit a removed node or miss
+    # the heading until it is laid out.
+    driver = Driver(app.pid)
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            driver.wait("heading[name='Create account']", timeout=10)
+            return
+        except xa11y.XA11yError:
+            if time.monotonic() > deadline or app.poll() is not None:
+                raise
+            time.sleep(1)
 
 
 def screenshot(out, name):
@@ -27,9 +46,11 @@ def main():
 
     env = dict(os.environ, ANARLOG_DISABLE_SENTRY="1")
     with open(os.path.join(args.out, "linux.log"), "w") as log:
-        app = subprocess.Popen([args.app], stdout=log, stderr=subprocess.STDOUT, env=env)
+        app = subprocess.Popen(
+            [args.app], stdout=log, stderr=subprocess.STDOUT, env=env
+        )
     try:
-        Driver(app.pid).wait("heading[name='Create account']", timeout=90)
+        wait_for_welcome(app)
         screenshot(args.out, "launched.png")
         if app.poll() is not None:
             raise SystemExit("the app exited during the smoke test")
