@@ -69,9 +69,11 @@ watch_toast() {
     local end=$((SECONDS + seconds)) pid
     while ((SECONDS < end)); do
       for pid in $(app_pids); do
-        if "$ax" has "$pid" "$re" 0 >/dev/null 2>&1; then
-          echo "pid=$pid +$((seconds - (end - SECONDS)))s" >"$out/$tag-toast-seen"
+        local hit
+        if hit=$("$ax" has "$pid" "$re" 0 2>&1); then
+          echo "pid=$pid +$((seconds - (end - SECONDS)))s match: $hit" >"$out/$tag-toast-seen"
           shot "$tag-toast"
+          "$ax" dump "$pid" >"$out/ax-$tag-toast.txt" 2>&1
           exit 0
         fi
       done
