@@ -239,3 +239,62 @@ test("the GitHub release backfill takes a first-attempt train run that already f
   assert.ok(!accepts(dryRun({ ...train, run_attempt: 2 }), 999));
   assert.ok(!accepts(dryRun({ conclusion: "failure" }), 999));
 });
+
+// Splits a workflow into its jobs, and a job into its steps, by indentation.
+function blocks(text, indent) {
+  const marker = new RegExp(`^ {${indent}}(?:- |[\\w-]+:)`, "m");
+  const parts = [];
+  let rest = text;
+  for (let match = marker.exec(rest); match; match = marker.exec(rest)) {
+    const next = marker.exec(rest.slice(match.index + 1));
+    const end = next ? match.index + 1 + next.index : rest.length;
+    parts.push(rest.slice(match.index, end));
+    rest = rest.slice(end);
+  }
+  return parts;
+}
+
+test("a dry run publishes nothing, pushes nothing and leaves APT and AUR alone", async () => {
+  const publish = await readFile(
+    ".github/workflows/desktop_publish.yaml",
+    "utf8",
+  );
+  const jobs = blocks(publish.slice(publish.indexOf("\njobs:\n")), 2);
+  const job = (name) => jobs.find((block) => block.startsWith(`  ${name}:`));
+  const gated = (block) =>
+    /^\s+(?:- )?if: \$\{\{ [^\n]*!inputs\.verify_only\b/m.test(block);
+
+  const steps = blocks(job("cn-publish"), 6);
+  const verify = steps.findIndex((step) =>
+    step.includes("name: Download and verify GPUI candidate artifacts"),
+  );
+  assert.ok(verify > 0);
+  assert.ok(steps.slice(0, verify + 1).every((step) => !gated(step)));
+  const later = steps.slice(verify + 1);
+  assert.ok(later.length >= 5);
+  for (const step of later) assert.ok(gated(step), step.split("\n")[0]);
+  for (const name of ["sentry-deploy", "github-release"]) {
+    assert.ok(gated(job(name).split("\n    steps:")[0]), name);
+  }
+
+  const train = await readFile(
+    ".github/workflows/desktop_release_train.yaml",
+    "utf8",
+  );
+  const trainJobs = blocks(train.slice(train.indexOf("\njobs:\n")), 2);
+  const trainJob = (name) =>
+    trainJobs.find((block) => block.startsWith(`  ${name}:`));
+  assert.match(trainJob("publish"), /verify_only: \$\{\{ inputs\.dry_run \}\}/);
+  for (const name of ["changelog", "linux-packages"]) {
+    assert.match(
+      trainJob(name),
+      /^ {4}if: \$\{\{ !inputs\.dry_run \}\}$/m,
+      name,
+    );
+  }
+  assert.match(trainJob("merge-linux-packages"), /needs: linux-packages/);
+  assert.match(
+    trainJob("plan"),
+    /- id: push\n\s+if: \$\{\{ [^\n]*!inputs\.dry_run \}\}/,
+  );
+});

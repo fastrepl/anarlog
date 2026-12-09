@@ -5,7 +5,8 @@
 # verified installers and SHA-256 sidecars to the desktop_v<version> GitHub
 # Release through desktop_github_release.yaml. desktop_release_train.yaml
 # calls it with its own run as the dry run, after that run built and
-# smoke-tested the candidate.
+# smoke-tested the candidate; with verify_only, the call runs every check
+# up to the CrabNebula draft and stops there, publishing nothing.
 #
 # Cutover safety while the Vercel bridge version gate is active:
 # - Do NOT run linux-package-bump: APT (apps/web/public/apt) and AUR
@@ -62,6 +63,9 @@ on:
       include_windows:
         type: boolean
         default: true
+      verify_only:
+        type: boolean
+        default: false
     secrets:
       CN_API_KEY:
         required: true
@@ -373,6 +377,7 @@ jobs:
             --plan-output "$RUNNER_TEMP/gpui-upload-plan.json"
       - id: upload
         name: Draft and upload verified GPUI assets to CrabNebula
+        if: ${{ !inputs.verify_only }}
         env:
           CHANNEL: ${{ needs.parse.outputs.channel }}
           CN_API_KEY: ${{ secrets.CN_API_KEY }}
@@ -477,6 +482,7 @@ jobs:
 
           echo "publish_needed=$PUBLISH_NEEDED" >> "$GITHUB_OUTPUT"
       - name: Verify CrabNebula release assets and platforms
+        if: ${{ !inputs.verify_only }}
         env:
           INCLUDE_LINUX: ${{ needs.parse.outputs.include_linux }}
           INCLUDE_WINDOWS: ${{ needs.parse.outputs.include_windows }}
@@ -503,6 +509,7 @@ jobs:
             --include-linux "$INCLUDE_LINUX" \
             --include-windows "$INCLUDE_WINDOWS"
       - name: Create immutable release tag
+        if: ${{ !inputs.verify_only }}
         env:
           EXPECTED_SHA: ${{ needs.parse.outputs.candidate_sha }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -542,7 +549,7 @@ jobs:
             fi
           fi
       - name: Verify candidate before publication
-        if: ${{ steps.upload.outputs.publish_needed == 'true' }}
+        if: ${{ !inputs.verify_only && steps.upload.outputs.publish_needed == 'true' }}
         env:
           EXPECTED_SHA: ${{ needs.parse.outputs.candidate_sha }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -561,7 +568,7 @@ jobs:
             exit 1
           fi
       - name: Publish CrabNebula release
-        if: ${{ steps.upload.outputs.publish_needed == 'true' }}
+        if: ${{ !inputs.verify_only && steps.upload.outputs.publish_needed == 'true' }}
         env:
           CHANNEL: ${{ needs.parse.outputs.channel }}
           CN_API_KEY: ${{ secrets.CN_API_KEY }}
@@ -575,7 +582,8 @@ jobs:
             echo "::error::Expected published status after release publish, got '$PUBLISHED_STATUS'"
             exit 1
           fi
-      - env:
+      - if: ${{ !inputs.verify_only }}
+        env:
           CANDIDATE_SHA: ${{ needs.parse.outputs.candidate_sha }}
           CHANNEL: ${{ needs.parse.outputs.channel }}
           CN_APPLICATION: ${{ needs.parse.outputs.cn_application }}
@@ -595,7 +603,7 @@ jobs:
 
   sentry-deploy:
     needs: [parse, cn-publish]
-    if: ${{ !cancelled() && needs.cn-publish.result == 'success' && needs.cn-publish.outputs.publish_needed == 'true' && needs.parse.outputs.cn_application == 'fastrepl/anarlog' }}
+    if: ${{ !cancelled() && !inputs.verify_only && needs.cn-publish.result == 'success' && needs.cn-publish.outputs.publish_needed == 'true' && needs.parse.outputs.cn_application == 'fastrepl/anarlog' }}
     runs-on: ubuntu-latest
     steps:
       - uses: $/.github/actions/sentry_cli
@@ -633,7 +641,7 @@ jobs:
 
   github-release:
     needs: [parse, cn-publish]
-    if: ${{ !cancelled() && needs.cn-publish.result == 'success' && needs.parse.outputs.cn_application == 'fastrepl/anarlog' }}
+    if: ${{ !cancelled() && !inputs.verify_only && needs.cn-publish.result == 'success' && needs.parse.outputs.cn_application == 'fastrepl/anarlog' }}
     permissions:
       actions: read
       contents: write

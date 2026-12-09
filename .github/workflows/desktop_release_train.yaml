@@ -13,12 +13,17 @@
 # scripts/desktop-release-train.mjs, null until that release ships) runs on 80% of the desktop users
 # Sentry release health counted in the last 24 hours, so merging this workflow releases nothing.
 #
+# Dry run: `gh workflow run desktop_release_train.yaml --ref main -f dry_run=true` plans and checks
+# main CI without pushing. With `-f version=<version main prepares>` added, the release run goes
+# through every gate and desktop_publish.yaml's checks, then stops before the CrabNebula draft, the
+# tag, the GitHub Release, the notes deploy and APT/AUR.
+#
 # Cadence: the cron below. Hold: `gh workflow disable desktop_release_train.yaml`, and
 # `gh workflow enable` to lift it; a run that is already going checks the hold again before it
 # pushes to main and before it publishes. Never rerun a train run: publication accepts only first
 # attempts, and the next train starts fresh.
 name: Desktop release train
-run-name: ${{ inputs.version && format('Desktop release {0}', inputs.version) || 'Desktop release train' }}
+run-name: ${{ format('{0}{1}', inputs.version && format('Desktop release {0}', inputs.version) || 'Desktop release train', inputs.dry_run && ' (dry run)' || '') }}
 
 on:
   schedule:
@@ -33,6 +38,10 @@ on:
         description: "Release commit the train pushed to main; the train sets it"
         type: string
         default: ""
+      dry_run:
+        description: "Run every gate and check without pushing to main or publishing"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -124,7 +133,7 @@ jobs:
             echo "green=true" >> "$GITHUB_OUTPUT"
           fi
       - id: push
-        if: ${{ steps.ci.outputs.green == 'true' }}
+        if: ${{ steps.ci.outputs.green == 'true' && !inputs.dry_run }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ steps.plan.outputs.version }}
@@ -172,6 +181,7 @@ jobs:
       - if: ${{ always() }}
         env:
           CANDIDATE_SHA: ${{ steps.push.outputs.candidate_sha }}
+          DRY_RUN: ${{ inputs.dry_run }}
           GREEN: ${{ steps.ci.outputs.green }}
           PUSHED: ${{ steps.push.outputs.pushed }}
           REASON: ${{ steps.plan.outputs.reason }}
@@ -187,6 +197,8 @@ jobs:
               echo "Skipped: $REASON."
             elif [[ "$GREEN" != "true" ]]; then
               echo "Skipped $VERSION: main CI is not green (see the warnings)."
+            elif [[ "$DRY_RUN" == "true" ]]; then
+              echo "Dry run: would release $VERSION ($REASON)."
             elif [[ "$PUSHED" != "true" ]]; then
               echo "Skipped $VERSION: the train is held, or a desktop change landed while it ran."
             else
@@ -327,6 +339,7 @@ jobs:
       dry_run_id: ${{ github.run_id }}
       include_linux: true
       include_windows: true
+      verify_only: ${{ inputs.dry_run }}
     secrets:
       CN_API_KEY: ${{ secrets.CN_API_KEY }}
       INFISICAL_PROJECT_ID: ${{ secrets.INFISICAL_PROJECT_ID }}
@@ -334,6 +347,7 @@ jobs:
 
   changelog:
     needs: publish
+    if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-latest
     permissions:
       actions: write
@@ -344,6 +358,7 @@ jobs:
 
   linux-packages:
     needs: publish
+    if: ${{ !inputs.dry_run }}
     permissions:
       contents: read
     uses: $/.github/workflows/desktop_linux_packages.yaml

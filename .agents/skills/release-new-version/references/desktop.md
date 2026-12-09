@@ -74,6 +74,12 @@ manual procedure below remains for hotfixes and for anything the train skips.
   is not rerun; the next train tries again. It dispatches `web_cd.yaml` for the
   notes and opens and merges the APT and AUR pull request. Homebrew's autobump
   picks up the GitHub Release.
+- `gh workflow run desktop_release_train.yaml --ref main -f dry_run=true` plans
+  and checks main CI without pushing. Adding `-f version=<version main
+  prepares>` runs the release run through every gate and `desktop_publish.yaml`'s
+  checks with `verify_only`, then stops before the CrabNebula draft, the tag, the
+  GitHub Release, the notes deploy and APT/AUR. Its stable build still records
+  the Sentry release and uploads debug symbols, as any stable dry run does.
 - Hold it with `gh workflow disable desktop_release_train.yaml` and lift the hold
   with `gh workflow enable desktop_release_train.yaml`. A running train checks
   the hold again before it pushes to main and before it publishes. Never rerun a
