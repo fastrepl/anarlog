@@ -58,6 +58,8 @@ pub enum NoteHomeError {
     InvalidRule,
     #[error("Unknown note")]
     UnknownNote,
+    #[error("Notes with backed-up attachments can't move to another home yet")]
+    AttachmentBackups,
 }
 
 /// The device home has its own id, never the sync binding's: older builds claim
@@ -256,6 +258,21 @@ async fn move_session(
     if from == target {
         return Ok(());
     }
+    // Backed-up attachments live in the old home's cloud storage and their
+    // transfer jobs stay bound to it, so they wait for the attachments phase.
+    let backed_up: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM session_attachments
+           WHERE session_id = ?1 AND deleted_at IS NULL
+             AND (cloud_sync_enabled = 1 OR cloud_object_key <> ''))
+         OR EXISTS(SELECT 1 FROM attachment_transfer_jobs
+           WHERE session_id = ?1 AND phase <> 'completed')",
+    )
+    .bind(session_id)
+    .fetch_one(&mut *conn)
+    .await?;
+    if backed_up {
+        return Err(NoteHomeError::AttachmentBackups);
+    }
 
     let humans: Vec<String> = sqlx::query_scalar(
         "SELECT human_id FROM session_participants WHERE session_id = ?1 AND human_id NOT IN ('', ?2)
@@ -316,6 +333,14 @@ async fn move_session(
         .await?;
     }
     sqlx::query(
+        "UPDATE entity_mentions SET workspace_id = ?1
+         WHERE source_type = 'session' AND source_id = ?2",
+    )
+    .bind(&target)
+    .bind(session_id)
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query(
         "INSERT INTO note_home_moves (id, session_id, from_workspace_id, to_workspace_id)
          VALUES (?, ?, ?, ?)",
     )
@@ -332,7 +357,7 @@ async fn move_session(
 /// same non-empty \`match_column\` value, or a copy whose id is derived from the
 /// source so repeated moves reuse it. \`None\` when the row is already in
 /// \`target\` or is gone.
-async fn copy_into_home(
+pub(crate) async fn copy_into_home(
     conn: &mut SqliteConnection,
     table: &str,
     match_column: &str,
@@ -571,7 +596,13 @@ mod tests {
              INSERT INTO action_items (id, workspace_id, session_id, assignee_human_id)
                VALUES ('task', 'me', 'note', 'ada');
              INSERT INTO session_tags (id, workspace_id, session_id, tag_id)
-               VALUES ('tagged', 'me', 'note', 'urgent');",
+               VALUES ('tagged', 'me', 'note', 'urgent');
+             INSERT INTO entity_mentions (id, workspace_id, source_type, source_id)
+               VALUES ('mention', 'me', 'session', 'note');
+             INSERT INTO sessions (id, workspace_id, owner_user_id, title)
+               VALUES ('recorded', 'me', 'me', 'Recorded');
+             INSERT INTO session_attachments (id, workspace_id, session_id, cloud_sync_enabled)
+               VALUES ('audio', 'me', 'recorded', 1);",
         )
         .execute(db.pool())
         .await
@@ -584,7 +615,8 @@ mod tests {
                       UNION ALL SELECT workspace_id FROM session_documents WHERE session_id = 'note'
                       UNION ALL SELECT workspace_id FROM session_participants WHERE session_id = 'note'
                       UNION ALL SELECT workspace_id FROM action_items WHERE session_id = 'note'
-                      UNION ALL SELECT workspace_id FROM session_tags WHERE session_id = 'note')),
+                      UNION ALL SELECT workspace_id FROM session_tags WHERE session_id = 'note'
+                      UNION ALL SELECT workspace_id FROM entity_mentions WHERE source_id = 'note')),
                    (SELECT human_id FROM session_participants WHERE id = 'with-me'),
                    (SELECT human_id FROM session_participants WHERE id = 'with-ada'),
                    (SELECT assignee_human_id FROM action_items WHERE id = 'task'),
@@ -639,6 +671,10 @@ mod tests {
         assert!(matches!(
             move_session_home(db.pool(), "team", &device).await,
             Err(NoteHomeError::UnknownHome)
+        ));
+        assert!(matches!(
+            move_session_home(db.pool(), "recorded", &device).await,
+            Err(NoteHomeError::AttachmentBackups)
         ));
     }
 

@@ -1,7 +1,9 @@
--- One row per note moved between homes. The work a move leaves for later
--- (attachments, server history) resumes from here after a crash, and edits
--- another device makes in the old home after the move are kept as conflicts
--- instead of recreating the note there. Never CloudSync/E2EE-enabled.
+-- One row per note moved between homes. Edits another device makes in the old
+-- home after the move are kept as conflicts instead of recreating the note
+-- there. Only 'moved' is written today; the later phases are for the network
+-- work later slices add to a move (attachment re-upload, server history
+-- purge), resumable after a crash. They're allowed now because SQLite can't
+-- widen a CHECK without rebuilding the table. Never CloudSync/E2EE-enabled.
 CREATE TABLE IF NOT EXISTS note_home_moves (
   id TEXT PRIMARY KEY NOT NULL,
   session_id TEXT NOT NULL,
