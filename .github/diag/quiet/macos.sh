@@ -384,10 +384,11 @@ if [[ "$mode" == prove ]]; then
   state S6-killed
   case "$channel" in stable) scheme=anarlog ;; *) scheme="anarlog-$channel" ;; esac
   link="$scheme://diag/quiet-proof"
-  open "$link"
+  open --stdout "$out/L-S6-link.log" --stderr "$out/L-S6-link.log" "$link" || open "$link"
   note "opened $link with the app closed and $version_b pending"
+  sample_launch S6-link-launch 25
   wait_window 60
-  opened=0; has '(?i)unsupported deep link|invalid deep link' 25 && opened=1
+  opened=0; has '(?i)unsupported deep link|invalid deep link' 10 && opened=1
   shot S6-a-link-opened
   dump S6-link-launch
   if [[ $opened == 0 ]]; then
@@ -410,6 +411,22 @@ if [[ "$mode" == prove ]]; then
   ok=0; ! grep -q "pid=$l8 " "$out/S6-next-launch-windows.txt" && ok=1; check S6-next-launch-no-old-window $ok "windows of launch pid $l8: $(grep -c "pid=$l8 " "$out/S6-next-launch-windows.txt")"
   ok=0; [[ "$(installed_version)" == "$version_b" ]] && ok=1; check S6-next-launch-installed $ok "installed=$(installed_version)"
   ok=0; running_is "$version_b" && ok=1; check S6-next-launch-runs-new $ok "$(running_version)"
+  pkill -9 -f "$app/Contents/MacOS/"
+  wait_no_app 15
+
+  # Control: the same cold link launch with nothing pending shows the link's toast.
+  rm -rf "$pending_dir"
+  state S6c-before
+  open --stdout "$out/L-S6c-link.log" --stderr "$out/L-S6c-link.log" "$link" || open "$link"
+  note "opened $link with the app closed and nothing pending"
+  wait_window 60
+  opened=0; has '(?i)unsupported deep link|invalid deep link' 25 && opened=1
+  shot S6c-link-opened-nothing-pending
+  if [[ $opened == 0 ]]; then
+    r=$("$ax" ocr "$out/S6c-link-opened-nothing-pending.png" '(?i)unsupported deep link|invalid deep link' 2>&1); note "S6c ocr: $r"
+    [[ "$r" == *"read '"* ]] && opened=1
+  fi
+  check S6c-control-link-opens-nothing-pending $opened "cold $link launch with nothing pending shows its toast"
   pkill -9 -f "$app/Contents/MacOS/"
 fi
 
