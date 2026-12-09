@@ -426,11 +426,14 @@ fn sanitize_sentry_event_with_home(
                 .map(super::reason::error_code_text)
         })
         .or_else(|| {
+            // The outermost error is last; a generic wrapper takes its source's cause.
             event
                 .exception
-                .last()
-                .and_then(|exception| exception.value.as_deref())
+                .iter()
+                .rev()
+                .filter_map(|exception| exception.value.as_deref())
                 .map(super::reason::error_code_text)
+                .reduce(|outer, source| if outer == "other" { source } else { outer })
         });
     if event.fingerprint != default_fingerprint
         && !event
@@ -1243,6 +1246,19 @@ mod tests {
         }
         impl std::error::Error for NamedError {}
 
+        #[derive(Debug)]
+        struct CaptureFailed(PoolTimedOut);
+        impl fmt::Display for CaptureFailed {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("could not start capture")
+            }
+        }
+        impl std::error::Error for CaptureFailed {
+            fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+                Some(&self.0)
+            }
+        }
+
         let _consent = super::super::consent_test_guard();
 
         super::super::set_crash_reporting_enabled(true);
@@ -1261,13 +1277,14 @@ mod tests {
                         "error returned from after_connect"
                     );
                     tracing::error!(target: "db_core::app_db", error = %"notes/Alice.md");
+                    report(&CaptureFailed(PoolTimedOut));
                 },
             );
         });
         super::super::set_crash_reporting_enabled(false);
 
         let fingerprints = fingerprints(&captured);
-        assert_eq!(fingerprints.len(), 4);
+        assert_eq!(fingerprints.len(), 5);
         let emit_site = &fingerprints[0][0];
         assert!(emit_site.starts_with("desktop_gpui::telemetry::sentry::tests:"));
         assert_eq!(fingerprints[0], [emit_site.as_str(), "none", "timeout"]);
@@ -1278,13 +1295,14 @@ mod tests {
                 .flat_map(|event| event.exception.iter())
                 .map(|exception| exception.ty.as_str())
                 .collect::<Vec<_>>(),
-            ["Error", "Error"]
+            ["Error"; 4]
         );
         assert_eq!(fingerprints[2][1..], ["none", "storage"]);
         assert_ne!(&fingerprints[2][0], emit_site);
         assert!(fingerprints[3][0].starts_with("desktop_gpui::telemetry::sentry::tests:"));
         assert_ne!(fingerprints[3][0], fingerprints[2][0]);
         assert_eq!(fingerprints[3][1..], ["none", "other"]);
+        assert_eq!(fingerprints[4], [emit_site.as_str(), "none", "timeout"]);
         assert_eq!(
             captured
                 .iter()
