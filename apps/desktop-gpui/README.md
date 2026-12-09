@@ -191,11 +191,21 @@ signing key stays the compiled one.
 
 The feed is checked at startup and every 30 minutes. With "Automatically install updates" on
 (shipping's `automatic_updates` setting), a check outside a meeting also downloads in the
-background, and the update found at startup installs as soon as it has downloaded, unless a
-meeting, onboarding or a settings page is open. Otherwise the toast and tray offer Download and
-Restart. A downloaded update installs only while the feed still offers that version, which every
-install re-checks; one the feed withdrew or replaced (a rollback) is dropped.
-Installing pauses writers and quits through the drain into the new version:
+background, quietly: no toast, and the app never restarts itself while it's in use. The update
+installs when the app quits (Quit from the app menu, the tray or the keyboard; closing the window
+only hides it), unless a meeting is live, and nothing relaunches. The download is also kept in
+the channel's cache folder (`pending-update`, the profile in a sandbox), so one the app didn't
+install as it quit (a live meeting, an exit without Quit) installs at the next launch before the
+library opens or any window shows, and the new version starts instead. That launch waits at most
+5 seconds for the feed and otherwise opens as usual; a launch that carries links, a deb package
+(its install asks for a password) and a managed `automatic_updates: false` skip it. The tray, the
+macOS app menu and Settings › General offer Restart to Apply Update for a downloaded update at
+any time. With automatic updates off, the toast and tray offer Download and Restart, and nothing
+installs at quit. A downloaded update installs only while the feed still offers that version,
+which every install re-checks (waiting at most 10 seconds); one the feed withdrew or replaced (a
+rollback) is dropped. After an update, the first launch shows an "Updated to Anarlog X" notice
+whose What's new opens the release notes; Settings › Release notes and ⌘K also open them.
+Installing pauses writers and quits through the drain; Restart relaunches into the new version:
 
 - macOS: the `.app.tar.gz` bundle must satisfy the running app's designated requirement
   (identifier and team), then replaces the bundle in place, keeping the previous one beside it
@@ -211,7 +221,8 @@ Installing pauses writers and quits through the drain into the new version:
   (the meeting check ran just before) and a later pass retries. Without apt-get it falls back
   to `dpkg -i`. Then `/usr/bin/<executable>` relaunches.
 - Windows: the NSIS installer runs after the drain with shipping's `/P /R /UPDATE /ARGS` and
-  relaunches the app itself.
+  relaunches the app itself; an install at quit runs it with `/P /UPDATE`, which leaves the app
+  closed.
 
 Which clients the stable feed offers a GPUI build is decided by `apps/web/vercel-build-config.ts`
 (`GPUI_BRIDGE_VERSION`).

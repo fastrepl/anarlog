@@ -58,6 +58,9 @@ pub struct PlanRequired;
 /// A settings page's link to another settings page.
 pub struct OpenSettingsPage(pub &'static str);
 
+/// Settings' Restart for a downloaded update, which installs it like the tray's.
+pub struct RestartToUpdate;
+
 type ProNotice = (u64, crate::workspace::resource_list::WarningToast);
 type ReferralState = Result<cloud::Referrals, String>;
 
@@ -93,6 +96,7 @@ pub struct ProductPane {
     plan_subscription: Option<Subscription>,
     surface_plan_subscription: Option<Subscription>,
     open_page_subscription: Option<Subscription>,
+    restart_subscription: Option<Subscription>,
     scope_subscription: Option<Subscription>,
     _account_subscriptions: [Subscription; 2],
 }
@@ -178,6 +182,7 @@ impl ProductPane {
             plan_subscription: None,
             surface_plan_subscription: None,
             open_page_subscription: None,
+            restart_subscription: None,
             scope_subscription: None,
             _account_subscriptions: account_subscriptions,
         };
@@ -399,6 +404,10 @@ impl ProductPane {
                         this.select_page(navigation::page(id), cx)
                     },
                 ));
+                self.restart_subscription =
+                    Some(cx.subscribe(&view, |_, _, _: &RestartToUpdate, cx| {
+                        cx.emit(RestartToUpdate)
+                    }));
                 let root = cx.new(|cx| {
                     crate::i18n::LocalizedRoot::with_id("settings-locale-root", view.clone(), cx)
                 });
@@ -590,6 +599,7 @@ impl ProductPane {
 impl EventEmitter<ProductEvent> for ProductPane {}
 impl EventEmitter<Scope> for ProductPane {}
 impl EventEmitter<OpenWorkspaceSection> for ProductPane {}
+impl EventEmitter<RestartToUpdate> for ProductPane {}
 
 impl ProductPane {
     /// `sidebar/settings.tsx`: back arrow, search field, then the grouped pages.

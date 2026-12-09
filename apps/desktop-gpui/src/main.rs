@@ -110,6 +110,24 @@ fn main() -> anyhow::Result<()> {
         desktop_gpui::platform::updater::hold_executable_lock();
         desktop_gpui::platform::updater::cleanup_stale_installers();
     }
+    // An update an earlier run downloaded but didn't install as it quit installs now, before the
+    // library opens or any window shows, and the new version starts instead. A launch that
+    // carries links opens them first; the next launch installs it.
+    if urls.is_empty()
+        && let Some(restart) = desktop_gpui::platform::updater::install_pending(
+            &storage.pending_update(),
+            storage.channel.is_some(),
+            &database.with_file_name("managed_settings.json"),
+        )
+    {
+        desktop_gpui::platform::windows::request_restart(restart);
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
+        drop(instance);
+        #[cfg(target_os = "windows")]
+        desktop_gpui::platform::updater::release_executable_lock();
+        desktop_gpui::platform::windows::run_requested_restart()?;
+        return Ok(());
+    }
     events.open_urls(urls);
     let startup = match storage.channel {
         Some(channel) => Startup {

@@ -34,6 +34,8 @@ pub(super) struct Notifications {
     update_failed: bool,
     downloading: bool,
     downloads: Vec<(String, u8)>,
+    /// The version this launch updated to, until What's new opens.
+    pub(super) updated: Option<&'static str>,
 }
 
 #[derive(Clone, Default, Debug, PartialEq)]
@@ -113,6 +115,7 @@ enum Act {
     Intelligence,
     Download,
     Install,
+    WhatsNew,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -183,6 +186,10 @@ struct Inputs<'a> {
     update: &'a UpdateMenu,
     /// Restart was chosen; shipping hides the update actions while it installs.
     installing: bool,
+    /// "Automatically install updates": updates download and install without a word.
+    automatic: bool,
+    /// The version this launch updated to.
+    updated: Option<&'a str>,
     locale: &'static str,
 }
 
@@ -330,11 +337,28 @@ fn registry(inputs: &Inputs) -> Vec<Notice> {
             ..Notice::new("downloading-model", message, msg_locale, Lifecycle::Session)
         });
     }
-    // Never show update prompts mid-meeting; they resurface after.
-    if let Some(update) =
-        update_notice(inputs.update, inputs.installing, locale).filter(|_| !inputs.live)
+    // Never show update prompts mid-meeting; they resurface after. Automatic updates show none:
+    // they install as the app quits, and the tray, menu and Settings offer Restart.
+    if let Some(update) = update_notice(inputs.update, inputs.installing, locale)
+        .filter(|_| !inputs.live && !inputs.automatic)
     {
         notices.push(update);
+    }
+    if let Some(version) = inputs.updated.filter(|_| !inputs.live) {
+        let (message, msg_locale) =
+            crate::i18n::tf_resolved_for(locale, "Updated to Anarlog {0}", &[("0", version)]);
+        notices.push(Notice {
+            action: Some((
+                crate::i18n::t_resolved_for(locale, "What's new"),
+                Act::WhatsNew,
+            )),
+            ..Notice::new(
+                format!("updated:{version}"),
+                message,
+                msg_locale,
+                Lifecycle::Session,
+            )
+        });
     }
     if signed_out {
         let message = crate::i18n::t_resolved_for(locale, "Sign in to get the most out of Anarlog");
@@ -541,6 +565,9 @@ impl ApplicationView {
                                 });
                                 this.schedule_preferences(snapshot.clone(), cx);
                                 this.notifications.preferences = Some(snapshot);
+                                if this.notifications.automatic_updates() == Some(false) {
+                                    this.clear_pending_update(cx);
+                                }
                                 this.sync_floating_bar(cx);
                             }
                             Err(error) => {
@@ -642,6 +669,8 @@ impl ApplicationView {
                 downloads: &downloads,
                 update: &update,
                 installing: self.update_installing(),
+                automatic: self.notifications.automatic_updates() == Some(true),
+                updated: self.notifications.updated,
                 locale,
             })
         };
@@ -805,6 +834,10 @@ impl ApplicationView {
             Act::Intelligence => self.open_product(ProductRoute::Intelligence, window, cx),
             Act::Download => self.download_update(false, cx),
             Act::Install => self.apply_update(false, cx),
+            Act::WhatsNew => {
+                self.notifications.updated = None;
+                super::release_notes::open_changelog_route(self, cx);
+            }
         }
     }
 
@@ -895,6 +928,8 @@ mod tests {
             downloads: &[],
             update: &UpdateMenu::CheckForUpdate,
             installing: false,
+            automatic: false,
+            updated: None,
             locale: crate::i18n::SOURCE_LOCALE,
         }
     }
@@ -1006,6 +1041,53 @@ mod tests {
                 dismissed: vec!["auth-promotion".into()],
                 snoozed: HashMap::from([("a".into(), 5)]),
             }
+        );
+    }
+
+    #[test]
+    fn automatic_updates_show_no_update_toast_and_an_update_offers_whats_new() {
+        let local = ("anarlog", "soniqo-parakeet-streaming");
+        let byok = ("openai", "gpt-4o");
+        for update in [
+            UpdateMenu::Available("1.2.0".into()),
+            UpdateMenu::Downloading("1.2.0".into(), Some(40)),
+            UpdateMenu::RestartToApply("1.2.0".into()),
+            UpdateMenu::Failed("1.2.0".into(), "offline".into()),
+        ] {
+            let manual = Inputs {
+                update: &update,
+                ..inputs(local, byok)
+            };
+            assert_eq!(registry(&manual).len(), 1, "{update:?}");
+            let automatic = Inputs {
+                automatic: true,
+                ..manual
+            };
+            assert!(registry(&automatic).is_empty(), "{update:?}");
+        }
+
+        let updated = Inputs {
+            automatic: true,
+            updated: Some("1.2.0"),
+            ..inputs(local, byok)
+        };
+        let notices = registry(&updated);
+        assert_eq!(ids(&notices), ["updated:1.2.0"]);
+        assert_eq!(notices[0].message, "Updated to Anarlog 1.2.0");
+        assert_eq!(
+            notices[0].action,
+            Some((
+                crate::i18n::LocalizedText::english("What's new"),
+                Act::WhatsNew
+            ))
+        );
+        assert_eq!(notices[0].lifecycle, Lifecycle::Session);
+        assert!(
+            registry(&Inputs {
+                live: true,
+                ..updated
+            })
+            .is_empty()
         );
     }
 

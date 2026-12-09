@@ -3,17 +3,19 @@
 
 mod deb;
 mod feed;
+pub mod pending;
 
 use std::{
     fs,
     io::{Cursor, Write},
     path::{Component, Path, PathBuf},
     sync::Mutex,
+    time::Duration,
 };
 
 use desktop_runtime::{
     Result, ServiceError,
-    updater::{UpdateConfig, VerifiedUpdate},
+    updater::{NativeUpdater, UpdateConfig, VerifiedUpdate},
 };
 use sha2::Digest as _;
 
@@ -25,6 +27,10 @@ use crate::platform::{
 /// The flags shipping's updater runs the NSIS installer with (`installMode` "passive"): a
 /// progress-only install that relaunches the app, followed by the app's own arguments.
 pub const NSIS_UPDATE_ARGS: [&str; 4] = ["/P", "/R", "/UPDATE", "/ARGS"];
+/// The same passive install for an update installed as the app quits, which doesn't relaunch it.
+pub const NSIS_INSTALL_ARGS: [&str; 2] = ["/P", "/UPDATE"];
+/// How long a launch waits for the feed before it opens without installing a pending update.
+const LAUNCH_CHECK_TIMEOUT: Duration = Duration::from_secs(5);
 const WINDOWS_INSTALLER_PREFIX: &str = "anarlog-updater-";
 const STAGE_LOCK_FILE: &str = "stage.lock";
 const STAGING_ROOT_LOCK_FILE: &str = "anarlog-updater-staging.lock";
@@ -307,6 +313,74 @@ pub fn config(channel_run: bool) -> Result<UpdateConfig> {
         feed.target,
         feed.pubkey,
     ))
+}
+
+/// Whether a pending update installs at launch, before the window opens. A deb update asks for
+/// an administrator password, so it installs only as the app quits rather than at every login.
+pub fn installs_before_window() -> bool {
+    matches!(
+        PackageKind::current(),
+        Ok(PackageKind::MacBundle | PackageKind::AppImage | PackageKind::WindowsNsis)
+    )
+}
+
+/// Installs the update an earlier run downloaded but didn't install as it quit, before this
+/// launch opens a window. It installs only while the feed still offers that version and policy
+/// allows automatic updates; an offline launch keeps it for later. Returns the relaunch into the
+/// new version; on `None` the app opens as usual.
+pub fn install_pending(dir: &Path, channel_run: bool, managed_settings: &Path) -> Option<Restart> {
+    let (version, path) = pending::find(dir)?;
+    let installs = version != package::VERSION
+        && installs_before_window()
+        && managed_automatic_updates(managed_settings)?;
+    let installed = if installs {
+        match install_pending_file(&version, &path, channel_run) {
+            Ok(Some(restart)) => Some(restart),
+            Ok(None) => return None,
+            Err(error) => {
+                tracing::warn!(%error, %version, "the pending update was not installed");
+                None
+            }
+        }
+    } else {
+        None
+    };
+    pending::clear(dir);
+    installed
+}
+
+/// `managed_settings.json` allows automatic updates; `None` when the policy can't be read,
+/// which the app's startup refuses anyway.
+fn managed_automatic_updates(path: &Path) -> Option<bool> {
+    let settings = anlg_db_app::read_managed_settings(path).ok()?;
+    Some(settings.get("automatic_updates") != Some(&serde_json::Value::Bool(false)))
+}
+
+/// `Ok(None)` when the feed couldn't be asked, which keeps the update for a later launch.
+fn install_pending_file(version: &str, path: &Path, channel_run: bool) -> Result<Option<Restart>> {
+    let updater = NativeUpdater::new(config(channel_run)?)?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(failure)?;
+    let check = tokio::time::timeout(LAUNCH_CHECK_TIMEOUT, updater.check_now());
+    let offered = match runtime.block_on(check) {
+        Ok(Ok(offered)) => offered,
+        Ok(Err(error)) => {
+            tracing::info!(%error, "the pending update waits for the feed");
+            return Ok(None);
+        }
+        Err(_) => return Ok(None),
+    };
+    // Only the exact version downloaded installs: one the feed withdrew or replaced (a rollback
+    // or a newer release) is dropped.
+    let Some(release) = offered.filter(|release| release.version.to_string() == version) else {
+        return Err(failure("The feed no longer offers this update"));
+    };
+    let update = updater.verify(release, fs::read(path).map_err(failure)?)?;
+    runtime
+        .block_on(NativeInstaller::current()?.install(update))
+        .map(Some)
 }
 
 /// The installed package an update replaces.
@@ -656,6 +730,26 @@ fn failure(error: impl std::fmt::Display) -> ServiceError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pending_update_is_dropped_at_launch_once_installed_or_when_policy_turns_updates_off() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("pending-update");
+        let policy = root.path().join("managed_settings.json");
+        pending::save(&dir, package::VERSION, b"installed").unwrap();
+        assert_eq!(install_pending(&dir, true, &policy), None);
+        assert_eq!(pending::find(&dir), None, "no feed check for this version");
+
+        assert_eq!(managed_automatic_updates(&policy), Some(true));
+        fs::write(
+            &policy,
+            r#"{"schema_version":1,"settings":{"automatic_updates":false}}"#,
+        )
+        .unwrap();
+        assert_eq!(managed_automatic_updates(&policy), Some(false));
+        fs::write(&policy, "{").unwrap();
+        assert_eq!(managed_automatic_updates(&policy), None);
+    }
 
     #[test]
     fn a_bundle_update_replaces_the_app_the_executable_runs_from() {
