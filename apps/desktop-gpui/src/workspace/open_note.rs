@@ -197,8 +197,8 @@ pub struct NoteView {
     /// A newer stored session found while a title draft kept `current` as its base, paired with
     /// that base. Discarding the draft takes the newer one while `current` is still the base.
     newer_session: Option<(Arc<OpenSession>, Arc<OpenSession>)>,
-    /// The revision at which a summary job named the open note, read once the title save in
-    /// flight settles.
+    /// The revision at which a summary job named the open note, taken once the rename, title
+    /// reload, or version mutation in flight settles.
     named_refresh: Option<Arc<str>>,
     /// The open session's live capture mode.
     mode: SessionMode,
@@ -1568,6 +1568,7 @@ impl NoteView {
                         cx.emit(NoteEvent::RenameFailed);
                     }
                 }
+                this.settle_named_refresh(cx);
                 cx.notify();
             });
         })
@@ -2166,11 +2167,7 @@ impl NoteView {
                         });
                     }
                 }
-                if !this.rename_state.is_saving()
-                    && let Some(named_at) = this.named_refresh.take()
-                {
-                    this.refresh_session(Some(named_at), cx);
-                }
+                this.settle_named_refresh(cx);
                 cx.notify();
             });
         })
@@ -2313,6 +2310,16 @@ impl NoteView {
         cx.notify();
     }
 
+    /// Takes a generated title that landed while a rename, title reload, or version mutation
+    /// owned the session state.
+    fn settle_named_refresh(&mut self, cx: &mut Context<Self>) {
+        if !self.is_busy()
+            && let Some(named_at) = self.named_refresh.take()
+        {
+            self.refresh_session(Some(named_at), cx);
+        }
+    }
+
     /// Takes the stored session after a write that moved its revision, so the next rename's
     /// conditional update does not report a conflict. When the stored revision is `named_at`, the
     /// title a summary job generated, a title being typed stays in the input on that base, so
@@ -2332,13 +2339,12 @@ impl NoteView {
                 if this.session_id() != Some(&id) {
                     return;
                 }
-                // A title save that started before the generated title landed settles first.
-                if named_at.is_some() && this.rename_state.is_saving() {
-                    this.named_refresh = named_at;
-                    return;
-                }
                 // A rename, title reload, or version mutation in flight owns the session state.
+                // A generated title is taken once it settles.
                 if this.is_busy() {
+                    if named_at.is_some() {
+                        this.named_refresh = named_at;
+                    }
                     return;
                 }
                 let generated = named_at.as_deref() == Some(session.summary.updated_at.as_ref());
