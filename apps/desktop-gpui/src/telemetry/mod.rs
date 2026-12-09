@@ -438,6 +438,36 @@ mod tests {
         assert_eq!(consent_from_settings(&direct_override), (true, false));
     }
 
+    /// Onboarding no longer offers the usage-data switch, so a fresh install shares usage data
+    /// and error reports, without the API opt-out header, until Settings → Privacy turns it off.
+    #[test]
+    fn a_fresh_install_shares_usage_data_until_it_opts_out() {
+        let _consent = consent_test_guard();
+        let fresh = crate::product::settings::decode(&[]).unwrap();
+        let shared = || {
+            (
+                telemetry_enabled(),
+                crash_reporting_enabled(),
+                anlg_host::usage_data_header(),
+            )
+        };
+        for opt_out in [
+            row("telemetry_consent", "false"),
+            row(
+                "legacy_settings_document",
+                r#"{"general":{"telemetry_consent":false}}"#,
+            ),
+        ] {
+            apply_consent(&fresh);
+            assert_eq!(shared(), (true, true, None));
+            apply_consent(&crate::product::settings::decode(&[opt_out]).unwrap());
+            assert_eq!(
+                shared(),
+                (false, false, Some(("x-anarlog-usage-data", "off")))
+            );
+        }
+    }
+
     #[test]
     fn a_snapshot_read_before_an_opt_out_is_stored_does_not_undo_it() {
         let _consent = consent_test_guard();

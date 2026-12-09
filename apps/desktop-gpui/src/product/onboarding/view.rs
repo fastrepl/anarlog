@@ -4,8 +4,7 @@
 use std::{collections::HashSet, sync::Arc, time::Duration};
 
 use desktop_runtime::{CancellationToken, RuntimeHandle, ServiceError};
-use gpui::{Context, EventEmitter, Global, ScrollHandle, SharedString, Subscription, Task, Window};
-use serde_json::Value;
+use gpui::{Context, EventEmitter, Global, ScrollHandle, SharedString, Subscription, Window};
 
 use super::{
     Access, ConnectAction, OnDevice, Permission, PermissionAction, Step, TrialPhase,
@@ -20,7 +19,6 @@ use crate::{
         services::{
             Action, Mutation, Operation, Outcome, ProductServices, Request, Scope, Surface,
         },
-        settings::{self, Setting},
     },
     workspace::calendar_sidebar::{self, CalendarRow},
 };
@@ -59,10 +57,6 @@ pub struct State {
     pub finishing: bool,
     pub finish_failed: bool,
     pub muted: bool,
-    /// `telemetry_consent` is off: Settings → Privacy's "Share usage data", shown on every step.
-    pub usage_sharing_off: bool,
-    /// `telemetry_consent` is locked by managed settings.
-    pub usage_sharing_locked: bool,
 }
 
 /// Seeded onboarding for headless captures and tests. While this global is set, onboarding
@@ -97,10 +91,6 @@ pub struct OnboardingView {
     troubleshooting_actions: bool,
     bgm: Option<Bgm>,
     scroll: ScrollHandle,
-    /// The stored `telemetry_consent`, the base its next write is checked against.
-    usage: Option<Setting>,
-    usage_saving: bool,
-    _usage_watch: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -136,9 +126,6 @@ impl OnboardingView {
             troubleshooting_actions: false,
             bgm: None,
             scroll: ScrollHandle::new(),
-            usage: None,
-            usage_saving: false,
-            _usage_watch: None,
             _subscriptions: Vec::new(),
         };
         if live {
@@ -160,7 +147,6 @@ impl OnboardingView {
             this.state.signed_in = this.account_id.is_some();
             this.sync_trial_hold(cx);
             this.watch_identity(cx);
-            this._usage_watch = Some(this.watch_usage(cx));
             this.refresh_permissions(cx);
             this.refresh_calendars(cx);
             this.check_on_device(cx);
@@ -574,72 +560,6 @@ impl OnboardingView {
                     break;
                 }
             }
-        })
-        .detach();
-    }
-
-    fn watch_usage(&self, cx: &mut Context<Self>) -> Task<()> {
-        let reply = settings::watch(&self.runtime);
-        cx.spawn(async move |this, cx| {
-            let Ok(mut watch) = async { reply?.receive().await }.await else {
-                return;
-            };
-            while watch.terminal_error().is_none() {
-                let rows = watch.snapshots.borrow_and_update().rows.clone();
-                let usage = cx
-                    .background_executor()
-                    .spawn(async move { settings::decode(&rows).ok()?.remove("telemetry_consent") })
-                    .await;
-                if this
-                    .update(cx, |this, cx| this.show_usage(usage, cx))
-                    .is_err()
-                    || watch.snapshots.changed().await.is_err()
-                {
-                    break;
-                }
-            }
-        })
-    }
-
-    fn show_usage(&mut self, usage: Option<Setting>, cx: &mut Context<Self>) {
-        if let Some(setting) = &usage {
-            self.state.usage_sharing_off = setting.value == Value::Bool(false);
-            self.state.usage_sharing_locked = setting.source == "Managed";
-        }
-        self.usage = usage;
-        cx.notify();
-    }
-
-    /// Writes `telemetry_consent` the way Settings → Privacy does.
-    pub(super) fn toggle_usage_sharing(&mut self, cx: &mut Context<Self>) {
-        if !self.live || self.usage_saving || self.state.usage_sharing_locked {
-            return;
-        }
-        let Some(base) = self.usage.clone() else {
-            return;
-        };
-        let share = self.state.usage_sharing_off;
-        let reply = settings::save(
-            &self.runtime,
-            "telemetry_consent".into(),
-            base,
-            Value::Bool(share),
-        );
-        self.usage_saving = true;
-        self.state.usage_sharing_off = !share;
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            let result = async { reply?.receive().await }.await;
-            let _ = this.update(cx, |this, cx| {
-                this.usage_saving = false;
-                match result {
-                    Ok(setting) => this.show_usage(Some(setting), cx),
-                    Err(error) => {
-                        this.show_usage(this.usage.clone(), cx);
-                        this.fail(error, cx);
-                    }
-                }
-            });
         })
         .detach();
     }
