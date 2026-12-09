@@ -102,14 +102,25 @@ finish_onboarding() {
     wait_window 90
     sleep 3
   fi
+  # AXPress on these GPUI buttons is unreliable, so each step clicks the button it reads on screen.
+  local r
   for _ in $(seq 20); do
-    has '^New note$' && break
-    if has '^Open Anarlog$' 2; then press '^Open Anarlog$' 3; sleep 3; continue; fi
-    has 'Ready to go' 1 && { press '^Open Anarlog$' 5; sleep 3; continue; }
-    press '^(Skip|Skip for now|Continue)$' 6 || break
-    sleep 2
+    has '^New note$' 2 && break
+    screencapture -x "$out/onboarding-step.png"
+    r=$("$ax" ocrclick "$out/onboarding-step.png" '^(Open Anarlog|Skip|Skip for now|Continue)$' 2>&1 | grep -v IOService | tr '\n' ';')
+    note "onboarding step: $r"
+    if [[ "$r" != *clicked* ]]; then press '^(Open Anarlog|Skip|Skip for now|Continue)$' 4 || sleep 2; fi
+    sleep 3
   done
-  has '^New note$' 30
+  if ! has '^New note$' 20; then
+    shot onboarding-stuck
+    note 'onboarding did not finish on screen; marking it done in the database and relaunching'
+    pkill -9 -f "$app/Contents/MacOS/"; wait_no_app 15
+    skip_onboarding_in_db
+    launch relaunch-after-onboarding-stuck
+    wait_window 90
+    has '^New note$' 30
+  fi
   note "onboarding done: New note visible=$(has '^New note$' && echo yes || echo no)"
 }
 # Samples windows and processes from a launch until the app settles. A window of the launched pid
