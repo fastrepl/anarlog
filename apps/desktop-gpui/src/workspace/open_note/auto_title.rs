@@ -61,9 +61,14 @@ pub(super) async fn name_untitled(
         Arc::new(|_| {}),
     )
     .await?;
-    let title: Arc<str> = parse(&reply)
-        .ok_or_else(|| failure("Title provider returned no content for a title."))?
-        .into();
+    let title =
+        parse(&reply).ok_or_else(|| failure("Title provider returned no content for a title."))?;
+    if title.chars().count() > MAX_CHARS {
+        return Err(failure(format!(
+            "Title provider response is invalid: the title is over {MAX_CHARS} characters."
+        )));
+    }
+    let title: Arc<str> = title.into();
     if edited() {
         return Ok(None);
     }
@@ -115,7 +120,7 @@ pub(super) fn record_failure(is_auto: bool, provider: &str, error: &ServiceError
 }
 
 /// Shipping's `getPersistableGeneratedTitle`: the reply's last line without a label, list marker
-/// or wrapping quotes, or `None` when that isn't a usable title.
+/// or wrapping quotes, or `None` when the reply holds no title.
 fn parse(reply: &str) -> Option<String> {
     let reply = reply
         .rsplit_once("</think>")
@@ -132,7 +137,7 @@ fn parse(reply: &str) -> Option<String> {
         }
         title = next;
     }
-    (!title.is_empty() && title != "<EMPTY>" && title.chars().count() <= MAX_CHARS).then_some(title)
+    (!title.is_empty() && title != "<EMPTY>").then_some(title)
 }
 
 fn strip_label(text: &str) -> &str {
