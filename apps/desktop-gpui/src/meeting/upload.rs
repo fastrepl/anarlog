@@ -802,14 +802,18 @@ pub async fn transcribe(
                 crate::telemetry::track(
                     "transcription_failed",
                     &[
-                        ("mode", json!("batch")),
-                        ("provider", json!(provider_for_event)),
-                        failure_stage,
-                        error_code,
-                        retryable,
-                        attempt,
-                        ("transcription_latency_ms", latency_ms()),
-                    ],
+                        &[
+                            ("mode", json!("batch")),
+                            ("provider", json!(provider_for_event)),
+                            failure_stage,
+                            error_code,
+                            retryable,
+                            attempt,
+                            ("transcription_latency_ms", latency_ms()),
+                        ][..],
+                        &coverage,
+                    ]
+                    .concat(),
                 );
                 crate::telemetry::capture_operational_error(
                     "transcription",
