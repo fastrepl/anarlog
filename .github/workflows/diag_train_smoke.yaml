@@ -1,0 +1,15 @@
+on:
+  push:
+    branches: [diag/train-artifacts]
+permissions:
+  contents: read
+jobs:
+  smoke:
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/desktop_install_smoke.yaml
+    with:
+      run_id: "48277770767"
+      channel: stable
+      version: 2.0.12
