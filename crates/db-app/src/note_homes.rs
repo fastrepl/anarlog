@@ -340,6 +340,12 @@ async fn move_session(
     .bind(session_id)
     .execute(&mut *conn)
     .await?;
+    // Exemplars stay with the contact they identify, like the contact itself.
+    sqlx::query("UPDATE voiceprint_candidates SET workspace_id = ?1 WHERE source_session_id = ?2")
+        .bind(&target)
+        .bind(session_id)
+        .execute(&mut *conn)
+        .await?;
     sqlx::query(
         "INSERT INTO note_home_moves (id, session_id, from_workspace_id, to_workspace_id)
          VALUES (?, ?, ?, ?)",
@@ -599,6 +605,14 @@ mod tests {
                VALUES ('tagged', 'me', 'note', 'urgent');
              INSERT INTO entity_mentions (id, workspace_id, source_type, source_id)
                VALUES ('mention', 'me', 'session', 'note');
+             INSERT INTO voiceprint_candidates (
+               id, workspace_id, keyring_key, model_provider, model_version, capture_domain,
+               source_session_id, source_transcript_id, source_attachment_id,
+               source_speaker_label, source_end_ms, expires_at
+             ) VALUES (
+               'candidate', 'me', 'candidate', 'model', '1', 'meeting',
+               'note', 'transcript', 'audio', 'Speaker 1', 1, '2027-01-01T00:00:00Z'
+             );
              INSERT INTO sessions (id, workspace_id, owner_user_id, title)
                VALUES ('recorded', 'me', 'me', 'Recorded');
              INSERT INTO session_attachments (id, workspace_id, session_id, cloud_sync_enabled)
@@ -616,7 +630,9 @@ mod tests {
                       UNION ALL SELECT workspace_id FROM session_participants WHERE session_id = 'note'
                       UNION ALL SELECT workspace_id FROM action_items WHERE session_id = 'note'
                       UNION ALL SELECT workspace_id FROM session_tags WHERE session_id = 'note'
-                      UNION ALL SELECT workspace_id FROM entity_mentions WHERE source_id = 'note')),
+                      UNION ALL SELECT workspace_id FROM entity_mentions WHERE source_id = 'note'
+                      UNION ALL SELECT workspace_id FROM voiceprint_candidates
+                        WHERE source_session_id = 'note')),
                    (SELECT human_id FROM session_participants WHERE id = 'with-me'),
                    (SELECT human_id FROM session_participants WHERE id = 'with-ada'),
                    (SELECT assignee_human_id FROM action_items WHERE id = 'task'),
