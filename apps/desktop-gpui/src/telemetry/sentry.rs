@@ -277,30 +277,9 @@ fn safe_frame_symbol(value: String) -> Option<String> {
     .then_some(value)
 }
 
-/// An exception type such as `PoolTimedOut` or `sqlx_core::error::Error`. The SDK takes it from
-/// the first word of the error's `Debug` output, which for some errors is their message, so a
-/// type that isn't a Rust path or that also starts the message is sent as `Error`.
-fn safe_exception_type<'a>(ty: &'a str, message: Option<&str>) -> &'a str {
-    let is_type_path = ty.len() <= 128
-        && ty.split("::").all(|segment| {
-            segment
-                .chars()
-                .next()
-                .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
-                && segment
-                    .chars()
-                    .all(|character| character.is_ascii_alphanumeric() || character == '_')
-        });
-    let starts_message = message
-        .and_then(|message| message.split_whitespace().next())
-        .map(|word| word.trim_matches(|character: char| !character.is_ascii_alphanumeric()))
-        .is_some_and(|word| word.eq_ignore_ascii_case(ty));
-    if is_type_path && !starts_message {
-        ty
-    } else {
-        "Error"
-    }
-}
+/// The SDK names other exceptions after the first word of the error's `Debug` output, which can be
+/// its message, so only the names the SDK assigns itself are kept.
+const SDK_EXCEPTION_TYPES: &[&str] = &["panic", "tracing::error!"];
 
 /// The cause of a `tracing` error whose `error` field holds the error's text.
 fn tracing_error_code(event: &Event<'_>) -> Option<&'static str> {
@@ -363,7 +342,7 @@ fn sanitize_stacktrace(stacktrace: &mut Stacktrace) {
             .abs_path
             .take()
             .or(frame.filename.take())
-            .and_then(|path| anlg_user_error::source_file(&path))
+            .and_then(|path| anlg_user_error::build_source_file(&path))
             .or_else(|| Some("source".to_string()));
         frame.module = None;
         frame.package = None;
@@ -438,13 +417,21 @@ fn sanitize_sentry_event_with_home(
         .and_then(|operation| safe_identifier(operation))
         .map(str::to_owned);
     // A tracing event without a message gets its `error` field as the message instead.
-    let field_code = tracing_error_code(&event).or_else(|| {
-        location
-            .as_ref()
-            .filter(|_| event.exception.is_empty())
-            .and(event.message.as_deref())
-            .map(super::reason::error_code_text)
-    });
+    let field_code = tracing_error_code(&event)
+        .or_else(|| {
+            location
+                .as_ref()
+                .filter(|_| event.exception.is_empty())
+                .and(event.message.as_deref())
+                .map(super::reason::error_code_text)
+        })
+        .or_else(|| {
+            event
+                .exception
+                .last()
+                .and_then(|exception| exception.value.as_deref())
+                .map(super::reason::error_code_text)
+        });
     if event.fingerprint != default_fingerprint
         && !event
             .fingerprint
@@ -480,7 +467,9 @@ fn sanitize_sentry_event_with_home(
         });
     }
     for exception in &mut event.exception {
-        exception.ty = safe_exception_type(&exception.ty, exception.value.as_deref()).to_owned();
+        if !SDK_EXCEPTION_TYPES.contains(&exception.ty.as_str()) {
+            exception.ty = "Error".to_owned();
+        }
         exception.value = Some(format!("{} captured", exception.ty));
         if let Some(mechanism) = &mut exception.mechanism {
             mechanism.description = None;
@@ -584,7 +573,6 @@ fn sanitize_sentry_event_with_home(
             .tags
             .get("error.code")
             .cloned()
-            .or_else(|| event.exception.last().map(|exception| exception.ty.clone()))
             .unwrap_or_else(|| "other".to_string());
         if event.fingerprint == default_fingerprint {
             event.fingerprint = vec![grouping_key.into(), stage.into(), cause.into()].into();
@@ -903,7 +891,7 @@ mod tests {
     }
 
     #[test]
-    fn stack_frames_keep_function_names_and_only_workspace_relative_source_files() {
+    fn stack_frames_keep_function_names_and_only_build_root_source_files() {
         let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .ancestors()
             .nth(2)
@@ -926,6 +914,7 @@ mod tests {
                             &format!("{repo}/apps/desktop-gpui/src/meeting/capture.rs"),
                         ),
                         frame("main", "/Users/alice/src/main.rs"),
+                        frame("plugin", "/Users/alice/local-plugin/ClientAcme.rs"),
                         frame(
                             "{closure@/Users/alice/notes.rs:1:1}",
                             "C:\\Users\\alice\\build\\bindings.rs",
@@ -956,8 +945,9 @@ mod tests {
                     Some("apps/desktop-gpui/src/meeting/capture.rs"),
                     None
                 ),
-                (Some("main"), Some("main.rs"), None),
-                (None, Some("bindings.rs"), None),
+                (Some("main"), Some("source"), None),
+                (Some("plugin"), Some("source"), None),
+                (None, Some("source"), None),
             ]
         );
     }
@@ -1243,7 +1233,7 @@ mod tests {
         struct NamedError;
         impl fmt::Debug for NamedError {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("Alice could not open /Users/alice/Meeting with Bob.m4a")
+                f.write_str("Alice(Budget) missing from /Users/alice/Meeting with Bob.m4a")
             }
         }
         impl fmt::Display for NamedError {
@@ -1280,11 +1270,16 @@ mod tests {
         assert_eq!(fingerprints.len(), 4);
         let emit_site = &fingerprints[0][0];
         assert!(emit_site.starts_with("desktop_gpui::telemetry::sentry::tests:"));
+        assert_eq!(fingerprints[0], [emit_site.as_str(), "none", "timeout"]);
+        assert_eq!(fingerprints[1], [emit_site.as_str(), "none", "other"]);
         assert_eq!(
-            fingerprints[0],
-            [emit_site.as_str(), "none", "PoolTimedOut"]
+            captured
+                .iter()
+                .flat_map(|event| event.exception.iter())
+                .map(|exception| exception.ty.as_str())
+                .collect::<Vec<_>>(),
+            ["Error", "Error"]
         );
-        assert_eq!(fingerprints[1], [emit_site.as_str(), "none", "Error"]);
         assert_eq!(fingerprints[2][1..], ["none", "storage"]);
         assert_ne!(&fingerprints[2][0], emit_site);
         assert!(fingerprints[3][0].starts_with("desktop_gpui::telemetry::sentry::tests:"));
@@ -1305,6 +1300,8 @@ mod tests {
             &[
                 "alice",
                 "Alice",
+                "Budget",
+                "PoolTimedOut",
                 "Bob",
                 "Meeting",
                 "app.db",

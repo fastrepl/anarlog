@@ -174,25 +174,38 @@ fn strip_root<'a>(parts: &'a [&'a str], root: &[&'a str]) -> Option<&'a [&'a str
     parts.strip_prefix(root)
 }
 
-/// A frame's source file below a build-time root whose layout is known: this workspace
+/// A frame path's parts below a build-time root whose layout is known: this workspace
 /// (`apps/api/src/main.rs`), Cargo's registry (`<cargo home>/registry/src/<index>/tokio-1.47.1/...`
-/// keeps `tokio-1.47.1/...`) or its git checkouts (`<repo>-<hash>/<rev>/...`). Any other path
-/// keeps only its file name, never a directory the build machine chose.
-pub fn source_file(path: &str) -> Option<String> {
-    let parts = path_parts(path);
+/// keeps `tokio-1.47.1/...`) or its git checkouts (`<repo>-<hash>/<rev>/...`).
+fn below_build_root<'a>(parts: &'a [&'a str]) -> Option<&'a [&'a str]> {
     // This crate is built from `<workspace>/crates/user-error`.
     let workspace = path_parts(env!("CARGO_MANIFEST_DIR"));
     let workspace = &workspace[..workspace.len().saturating_sub(2)];
-    let relative = match strip_root(&parts, &cargo_home()) {
+    let relative = match strip_root(parts, &cargo_home()) {
         Some(["registry", "src", _index, dependency @ ..]) => Some(dependency),
         Some(["git", "checkouts", dependency @ ..]) => Some(dependency),
         Some(_) => None,
-        None => strip_root(&parts, workspace),
+        None => strip_root(parts, workspace),
     };
-    let relative = match relative {
-        Some(relative) if !relative.is_empty() && !relative.contains(&"..") => relative.join("/"),
-        _ => parts.last()?.to_string(),
+    relative.filter(|relative| !relative.is_empty() && !relative.contains(&".."))
+}
+
+/// A frame's source file below a build-time root (see `below_build_root`). Any other path keeps
+/// only its file name, never a directory the build machine chose.
+fn source_file(path: &str) -> Option<String> {
+    let parts = path_parts(path);
+    let relative = match below_build_root(&parts) {
+        Some(relative) => relative.join("/"),
+        None => parts.last()?.to_string(),
     };
+    is_safe_identifier(&relative).then_some(relative)
+}
+
+/// A frame's source file only when it is below a build-time root, without `source_file`'s
+/// file-name fallback, for callers that must not send a name from an unknown path.
+pub fn build_source_file(path: &str) -> Option<String> {
+    let parts = path_parts(path);
+    let relative = below_build_root(&parts)?.join("/");
     is_safe_identifier(&relative).then_some(relative)
 }
 
