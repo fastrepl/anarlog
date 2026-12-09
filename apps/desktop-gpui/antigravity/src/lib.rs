@@ -573,7 +573,8 @@ pub(crate) fn account(created: &Value) -> Account {
             })
             .collect();
     }
-    models.dedup_by(|a, b| a.id == b.id);
+    let mut seen = std::collections::HashSet::new();
+    models.retain(|model| seen.insert(model.id.clone()));
     Account {
         models,
         default_model,
