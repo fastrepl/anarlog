@@ -1,0 +1,37 @@
+# Temporary: verifies this branch on a Windows runner. Remove before merging.
+name: windows_drag_check
+on:
+  push:
+    branches: [fix/windows-window-drag]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/rust_install
+        with:
+          platform: windows
+      - shell: bash
+        working-directory: apps/desktop-gpui
+        run: |
+          rustup toolchain install
+          cargo build --locked --release
+      - name: Drag and double-click the title bar
+        shell: pwsh
+        run: |
+          $json = .github/scripts/windows-probe.ps1 -Exe "apps\desktop-gpui\target\release\desktop-gpui.exe" -OutDir "$env:RUNNER_TEMP\probe" -Label drag-fix
+          $report = $json | ConvertFrom-Json
+          if (-not $report.main_window_found) { throw "the main window never appeared" }
+          if (-not $report.drag_moved_window) { throw "dragging the title bar did not move the window" }
+          if (-not $report.double_click_maximized) { throw "double-clicking the title bar did not maximize" }
+          if (-not $report.second_double_click_restored) { throw "double-clicking again did not restore" }
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: probe-drag-fix
+          path: ${{ runner.temp }}/probe
