@@ -53,6 +53,7 @@ for ($i = 0; $i -lt 16; $i++) {
   Start-Sleep -Seconds 15
   State "launch1+$(15 * ($i + 1))s"
   if ($i % 4 -eq 3) { Shot ("1-launch1-{0:d2}" -f $i) }
+  if ($i -eq 3) { break }
 }
 $names = @(Names | ForEach-Object { "$($_.type) | $($_.name)" })
 $names | Set-Content (Join-Path $Out 'uia-names-launch1.txt')
@@ -66,10 +67,15 @@ for ($i = 0; $i -lt 8; $i++) {
   Shot ("3-skip-{0:d2}" -f $i)
 }
 @(Names | ForEach-Object { "$($_.type) | $($_.name)" }) | Set-Content (Join-Path $Out 'uia-names-after-skip.txt')
-State 'after-skip'
-Start-Sleep -Seconds 20
-State 'after-skip+20s'
-Shot '4-after-skip'
+[void](Click-Named '^Open Anarlog$')
+Start-Sleep -Seconds 5
+State 'after-onboarding'
+for ($i = 0; $i -lt 6; $i++) {
+  Start-Sleep -Seconds 10
+  State "after-onboarding+$(10 * ($i + 1))s"
+  Shot ("4-after-onboarding-{0:d2}" -f $i)
+}
+@(Names | ForEach-Object { "$($_.type) | $($_.name)" }) | Set-Content (Join-Path $Out 'uia-names-after-onboarding.txt')
 
 # Phase 3: quit and relaunch, which is when an automatic install would run without a prompt.
 Get-Process -Name anarlog -ErrorAction SilentlyContinue | Stop-Process -Force
@@ -83,6 +89,7 @@ for ($i = 0; $i -lt 16; $i++) {
 }
 @(Names | ForEach-Object { "$($_.type) | $($_.name)" }) | Set-Content (Join-Path $Out 'uia-names-launch2.txt')
 Shot '6-end'
+@(Get-Process -Name anarlog -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Id) $($_.Path) $($_.MainWindowTitle)" }) | Set-Content (Join-Path $Out 'final-procs.txt')
 foreach ($d in @("$env:APPDATA\com.hyprnote.stable", "$env:LOCALAPPDATA\com.hyprnote.stable")) {
   if (Test-Path $d) { Get-ChildItem $d -Recurse -File -Include *.log, *.log.* -ErrorAction SilentlyContinue | Copy-Item -Destination $Out -ErrorAction SilentlyContinue }
 }
