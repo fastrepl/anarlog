@@ -1,0 +1,188 @@
+---
+meta_title: "Is Read AI Safe to Use? Privacy, Data, Security Explained"
+display_title: "Is Read AI Safe to Use?"
+meta_description: "Is Read AI safe? US-hosted notetaker, training opt-in, AWS us-east-1. Safety depends on auto-join, sharing, CLOUD Act exposure, and how you delete data."
+author:
+  - "John Jeong"
+featured: false
+category: "Comparisons"
+date: "2026-12-09"
+---
+
+**Read AI is safe to use if a US-hosted cloud archive of your meetings is acceptable.** It documents SOC 2 Type II, AES-256 at rest plus TLS 1.2 in transit, a GDPR DPA for eligible Workspace customers, and an opt-in Customer Experience Program so meeting content is not used to train models unless you check that box. The real risks sit elsewhere: calendar auto-join defaults to every event, reports can spread additively when more than one person invites the assistant, data is stored in AWS us-east-1 in Northern Virginia, and Read AI, Inc. is a US company subject to the CLOUD Act even if a future disk volume sits in the EU.
+
+This article is for two readers. An IT, security, or privacy lead deciding whether to allow [Read AI](https://www.read.ai/) into Zoom, Teams, or Meet. And a participant who found "read.ai meeting notes" on the roster and wants to know what happens to their speech, and how to get it out. I co-founded [Anarlog](/), an MIT-licensed local-first alternative, so the bias toward keeping transcripts on the device is explicit. Primary sources were checked on December 9, 2026. Nothing here is legal advice.
+
+For product and pricing comparisons, see [Read AI alternatives](/blog/read-ai-alternatives/). For the IT questionnaire, see [AI notetaker security review](/blog/ai-notetaker-security-review/). For GDPR, Works Councils, and the CLOUD Act, see [GDPR-compliant AI notetaker](/blog/gdpr-compliant-ai-notetaker/). The Fireflies version of this review is [Is Fireflies AI safe?](/blog/is-fireflies-ai-safe/).
+
+## Is Read AI safe to use?
+
+For a team that wants searchable recaps, coaching metrics, and search across meetings, email, and messages, Read is a documented product. Its [privacy page](https://www.read.ai/privacy) and [help-center security overview](https://support.read.ai/hc/en-us/articles/25702259763091-Security-Privacy-Overview) (updated November 18, 2026) list SOC 2 Type II, a HIPAA BAA on annual Enterprise+ after SAML and domain capture, a DPA with Standard Contractual Clauses for eligible EU and EEA Workspace customers, and encryption at rest and in transit. Reports, subprocessors, and the DPA live at [trust.read.ai](https://trust.read.ai/).
+
+![Read AI meeting report with generated summary, action items, and transcript context](anarlog/blog/library/products/read-ai/meeting-summary/2026-08-30-instant-summary.png)
+
+*Read AI's meeting report: summary, topics, action items, and transcript in one cloud workspace. Source: [Read AI](https://www.read.ai/).*
+
+What "safe" actually means here:
+
+- **Safe as in "the vendor published controls."** Read AI, Inc. is a Seattle company (999 Third Ave, Suite 3300, per its [privacy policy](https://www.read.ai/privacy-policy), last updated June 29, 2026). It is an active [EU-U.S., UK Extension, and Swiss-U.S. Data Privacy Framework](https://www.dataprivacyframework.gov/participant/9561) participant (certified March 12, 2026; next due March 12, 2027).
+- **Safe as in "end-to-end encryption."** The security overview is specific: HTTPS with TLS 1.2 in transit, AES-256 at rest, AWS KMS and Secrets Manager for keys. That is disk and transport encryption. It is not client-held keys that keep Read from reading transcripts.
+- **Safe as in "HIPAA."** A BAA is [Enterprise+ annual, with SAML and domain capture required first](https://support.read.ai/hc/en-us/articles/25702259763091-Security-Privacy-Overview). A badge on the privacy page is not a signed BAA on Free or Pro.
+- **Safe as in "your meeting stays private."** Auto-join defaults to all calendar events. Recap email defaults to "People with access." Anyone else who invites Read gets editor access, and sharing preferences combine additively unless the owner marks the report private.
+
+If your bar is "cloud notetaker with opt-in training, a public trust center, and an Enterprise+ BAA path," Read can be in scope after a configuration review. If your bar is "no extra participant, transcripts on our hardware, AI under our contract," it is the wrong category. Consent is still your job on every path, bot or desktop. See [Is AI note-taking legal?](/blog/is-ai-notetaking-legal/).
+
+## What happens to your meeting data after Read AI records it?
+
+When Read joins a meeting, its [data FAQ](https://support.read.ai/hc/en-us/articles/52055801266579-What-Does-Read-AI-Do-With-My-Data) (updated November 5, 2026) says it captures audio and video, generates a transcript, produces a summary with action items and highlights, and may keep a recording in the report depending on your plan. That package is stored in the owner's Read account. Only the owner and the people the report is shared with can open it.
+
+**Storage location.** Meeting data is stored encrypted at rest in **AWS us-east-1 (Northern Virginia, USA)**. The security overview adds that large buyers who need another location should contact sales. That is an inquiry, not a documented EU product SKU.
+
+**Retention.**
+
+- **Free:** report text for no longer than 2 years; recordings deleted 180 days after the meeting.
+- **Paid:** reports kept until you delete them, unless an Enterprise+ admin sets a [workspace Data Retention Policy](https://support.read.ai/hc/en-us/articles/25702259763091-Security-Privacy-Overview) (past and future reports). You can also turn off audio and video playback; then Read says it keeps no audio or visual data beyond what it needs to produce the report.
+- **Privacy policy.** Audio and video, including information derived from them, are stored "in no case for longer than 2 years." For paid accounts it also says Read stores data until you stop paying or request deletion. The help-center paid-plan rule (keep until you delete, unless a workspace policy applies) is the operational one to configure.
+
+**What else is derived.** The privacy policy is explicit that Read uses audio and visual information to score affect and behavior, compute talk time, and produce a "Read Score." For users in the EU and UK, the Read Score "does not include any use of meeting video or facial elements." It also infers demographic characteristics from audio, visual, and language data "to improve our models and increase the accuracy of their output," plus role, company affiliation, and meeting type. Personalization (who is on your team, recurring priorities, typical follow-ups) stays inside your account and is deleted with it, per the data FAQ.
+
+**Who can see it.** Report sharing and distribution are separate. [Report sharing](https://support.read.ai/hc/en-us/articles/23219401248019-How-do-I-control-meeting-report-sharing-and-distribution) (updated October 26, 2026) controls who can open the report on Read's site. Distribution controls who gets recap email, Slack, or Teams messages. By default, reports sit behind a Read login. Turning on link access lets people open a report without an account. Turning on "Update Calendar Event" writes the report link into the shared calendar description. The live meeting dashboard, if auto-shared, posts a link in chat that anyone with the link can open during the meeting.
+
+You can limit stored content: disable the transcript under Account Settings > Report Content and still receive summaries, action items, and insights. That shrinks the archive. It does not stop capture, US processing, or sharing.
+
+## Does Read AI use your meetings to train AI?
+
+**Not unless you opt in to the Customer Experience Program.** Read's help center, privacy page, and Data Privacy Framework listing all say training is off by default.
+
+The data FAQ: "Not without your explicit opt-in. The Read Customer Experience Program is voluntary: you're not in it unless you opt in... If you have not opted in, your meeting content is not used to train Read AI's models." You toggle it in Account Settings > Advanced. The [account setup guide](https://support.read.ai/hc/en-us/articles/57202276608659-Read-account-setup-guide-part-6-Review-your-Account-Settings) (updated November 6, 2026) says the box stays unchecked unless you checked it during onboarding, and that Workspace members do not see the section because "Workspaces are excluded from this program."
+
+Read the nearby clauses too. They are not the same sentence.
+
+- **Terms vs privacy policy.** The [terms of service](https://www.read.ai/termsofservice) (last updated February 26, 2026), section 4(b), grant Read a broad license to use User Content to provide and improve the service, and say Read "may use your User Content to train, develop, and improve its artificial intelligence and machine learning technologies," **subject to the privacy policy and any opt-in or opt-out mechanisms**. If those two documents conflict, "the Privacy Policy shall control with respect to the applicable data use."
+- **Privacy policy "Use of Information" item 5** includes "using information to train and improve our models within our Services," qualified as "consistent with your account settings." The Customer Experience Program paragraph is the opt-in for Meeting Information and connected email or messages "for the purpose of improving the features of our Service."
+- **Demographic inference.** The same privacy policy says audio and visual information are used to infer demographic characteristics "which we use to improve our models." That sentence is not labeled as CEP. Treat it as a separate improvement use and ask counsel how it sits next to the opt-in training promise.
+- **Google Workspace APIs.** If you connect Google, Read may use Google account, Calendar, Gmail, Docs, Drive, and Chat data "for developing, improving, or training personalized AI and/or ML models." It says it does not, and does not permit third-party AI tools to, use that Google user data to train generalized or non-personalized models.
+- **Personalization is not CEP.** Read still uses your meetings to personalize the product for you. The data FAQ says that personalization is not shared with other customers, not combined across customers, and is deleted with the account.
+
+The honest summary: generalized model training on meeting content is an opt-in you can leave off (and Workspace accounts are excluded). Personalization and some "improve our models" language in the privacy policy still apply. Integrations inherit the destination's policy, the same way any cloud notetaker does.
+
+## Why does Read AI join meetings you did not invite it to?
+
+It joined because someone who was invited connected a calendar, or because you did. Read's security overview is blunt: it does not join random meetings. A user has to create an account and have settings that add Read, or add it by hand.
+
+The catch is the default. After you connect a calendar, the [onboarding guide](https://support.read.ai/hc/en-us/articles/57202252610451-Read-account-setup-guide-part-3-Choose-which-meetings-Read-joins-and-who-gets-recaps) (updated November 6, 2026) says: "By default, Read AI joins all your meetings." The recommended option is **All calendar events**. You can narrow that to events you host, or to events you invite Read to (no auto-join). [Auto-Join Preferences](https://support.read.ai/hc/en-us/articles/10568150023059-What-meetings-does-Read-join-when-I-connect-my-calendar) (updated December 8, 2026) also default **Who's Invited** to **Any participants**, not internal-only. Auto-Join Unscheduled Meetings, if on, covers Google Meet and Zoom calls you start that are not on the calendar.
+
+That is how Read shows up in a meeting you never opened read.ai for:
+
+1. A colleague connects Google or Microsoft calendar during signup (onboarding requires calendar permission).
+2. Auto-join stays on "all calendar events."
+3. Read requests admission (platform and lobby settings decide whether a host click is required), then appears as a participant named something like "read.ai meeting notes."
+4. When chat is available, Read posts who invited it, plus "read stop" and "opt out" commands.
+
+Read's own [how did this get on my account](https://support.read.ai/hc/en-us/articles/52118500747539-How-Did-Read-AI-Get-on-My-Account-and-How-to-Remove-It) article (updated November 5, 2026) describes the other common path: you clicked a recap invitation from someone else, created an account to view the report, connected a calendar in the same flow, and inherited auto-join.
+
+**Sharing defaults ride along.** Recap email defaults to **People with access**. Anyone who successfully invites Read gets **editor** access. Read [combines editors' sharing preferences additively](https://support.read.ai/hc/en-us/articles/23824619273875-How-does-report-sharing-generally-work-with-Read): if you share internally only and a teammate who also invited Read shares externally, external participants get the report. Only the meeting owner marking the report private stops that expansion.
+
+**Notice is not the same on every capture path.** On the bot path, the privacy page says Read "announces itself at the start of every meeting and requires host approval before joining." The security overview is more careful: chat notice happens "when applicable"; the privacy policy says notice and opt-out are skipped "where the meeting chat and notifications are disabled, unavailable or unsupported." **Advance Notice and Opt-Out** (an email to external invitees before the meeting) is a paid-workspace control, not Free or trials. On the [desktop or mobile app](https://support.read.ai/hc/en-us/articles/25702259763091-Security-Privacy-Overview), Read "doesn't join the meeting as a participant or post a message in the chat, so other people in the meeting won't see that Read is recording." Google Meet native recording likewise skips the roster bot and chat commands. Read tells you to disclose. The silent path still sends the recording to the same US cloud.
+
+## Is Read AI GDPR compliant, and does EU data residency protect you from the US CLOUD Act?
+
+Read **publishes GDPR controls**. Whether a given workspace is a lawful processing operation is still your DPIA.
+
+What the documents actually give you:
+
+- A claim that for eligible Workspace customers in the EU and EEA, Read acts as a processor under [GDPR Article 28](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng) and offers a DPA, with the EU-U.S. Data Privacy Framework and Standard Contractual Clauses as transfer safeguards ([privacy page](https://www.read.ai/privacy); DPA via [trust.read.ai](https://trust.read.ai/)).
+- Active [DPF participation](https://www.dataprivacyframework.gov/participant/9561) for EU-U.S., UK Extension, and Swiss-U.S., covering HR and non-HR data.
+- An EU and UK [Article 27](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng) representative (Adam Brogden of GDPRLocal Ltd., `contact@gdprlocal.com`) named in the privacy policy.
+- A data-subject request form at [read.ai/account-and-privacy-center/data-subject-request](https://www.read.ai/account-and-privacy-center/data-subject-request).
+- Documented storage in AWS us-east-1, United States. International transfers are to "servers located in the United States and other countries."
+
+What they do not give you:
+
+- **EU-only processing.** There is no published EU region for meeting audio and transcripts. "Contact sales about another location" is not residency you can put in a record of processing.
+- A guarantee that employee "consent" is a valid [Article 6](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng) basis. [GDPR Recital 43](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng) treats consent as not freely given where there is a clear imbalance between the data subject and the controller, "in particular where the controller is a public authority." A meeting-join prompt is not a substitute for a lawful basis your DPO has documented.
+- An answer for German Works Councils. [Section 87(1) no. 6 BetrVG](https://www.gesetze-im-internet.de/betrvg/__87.html) gives the Betriebsrat co-determination over technical systems **designed to** monitor behavior or performance. Read Score, talk-time analytics, inferred affect, and a searchable org-wide recap archive are that kind of system even if HR promises not to look.
+
+**The CLOUD Act is about control, not the city on the rack.** [18 U.S.C. section 2713](https://www.law.cornell.edu/uscode/text/18/2713), enacted through the CLOUD Act, requires a US provider of electronic communication or remote computing services to preserve or disclose customer records in its "possession, custody, or control, regardless of whether such communication, record, or other information is located within or outside of the United States." The [US Department of Justice CLOUD Act overview](https://www.justice.gov/criminal/cloud-act-resources) describes that as access to electronic information held by US-based global providers, wherever it happens to be located. An EU disk volume would not remove a Seattle parent from that statute.
+
+GDPR [Article 48](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng) pulls the other way: a third-country court or administrative order requiring transfer or disclosure is recognized only if it rests on an international agreement such as an MLAT. DPF and SCCs are transfer mechanisms. They are not EU-only processing, and they do not repeal 18 U.S.C. section 2713.
+
+For individuals, Read is an independent controller. For enterprise Workspace customers, it "primarily acts as a processor." If you are on a colleague's recap, the controller is that organization, and you follow its policy. That split matters for DSAR routing: a participant without an account is told to contact the meeting host, then `privacy@read.ai`.
+
+## How do you remove Read AI from your meetings and delete your data?
+
+Work from the meeting outward. Deleting your account does not eject a bot someone else invited.
+
+**During a call** ([how to remove Read from an ongoing meeting](https://support.read.ai/hc/en-us/articles/20116170396691-How-to-remove-Read-from-an-ongoing-meeting), updated November 5, 2026; [how to turn off Read AI](https://support.read.ai/hc/en-us/articles/41296196476051-How-to-Turn-Off-Read-AI)):
+
+- Host: remove Read from the participant list the same way you remove any attendee (Zoom, Meet, Teams).
+- Any participant, when Read joined as a bot and chat works: type `read stop` (Read leaves and **creates a report** from what it already captured) or `opt out` (Read leaves and **deletes** recorded data, no report). If an opt-out link is in chat, use the link; the typed command may not work in that case.
+- Google Meet native recording: chat commands do not work. Open Meeting tools > Add-ons > Read AI > Stop recording, then **Delete recording** if you do not want a report.
+
+**Before the next call** ([I don't want Read to join all my meetings](https://support.read.ai/hc/en-us/articles/15107064280851-I-don-t-want-Read-to-join-all-my-meetings-what-are-my-options/)):
+
+1. Account Settings > Meeting Recording: turn off Auto-Join Calendar Events (and Auto-Join Unscheduled Meetings).
+2. On the Calendar page, turn off **Add Read?** for specific meetings or series.
+3. Integrations: disconnect Google, Microsoft, and Zoom calendars. Read says this takes effect immediately; the Calendar page should show no upcoming meetings.
+4. If you installed the Zoom app, turn off "Auto-open in meetings."
+
+**Delete reports and the account** ([how do I delete my account?](https://support.read.ai/hc/en-us/articles/12616698040339-How-do-I-delete-my-account)):
+
+- Report owners delete individual reports from the report itself.
+- If you do not own the report, use the [Account and Privacy Center](https://www.read.ai/account-and-privacy-center/) to request deletion.
+- To delete the account: Account Settings > Advanced > **Delete my account**. Read says this immediately removes associated data, cannot be undone, and that support will not delete an account for you from a ticket. You must sign in as the owner.
+- Workspace owners must transfer or delete the Workspace first. Workspace members may see "Account deletion is managed by your organization."
+- Workspace reports can survive a member leaving. The delete-account article: data is deleted "unless you belong to a Workspace."
+- The privacy policy still allows Read to retain certain information "as required by law or for our legitimate business purposes." Deletion in the product is not a legal-hold waiver.
+
+If Read keeps joining after you did all of that, someone else in the meeting invited it. The chat message names them. A second account on another email is the other usual cause; Read's account lookup is built for that.
+
+## What should IT check before allowing Read AI?
+
+Use this as a configuration review, not a logo review. The longer questionnaire lives in [AI notetaker security review](/blog/ai-notetaker-security-review/).
+
+1. **Capture path.** Calendar bot auto-join, Google Meet native recording, or desktop/mobile capture? The last two skip a visible participant. Meeting content still goes to us-east-1.
+2. **Auto-join scope.** Default is all calendar events, any participants. Workspace admins can limit this. Domain capture (Enterprise+) blocks leftover Free accounts on your domain.
+3. **Admission and notice.** Who admits the bot? Is chat enabled so the invitee list and opt-out commands actually post? Advance Notice and Opt-Out is paid-workspace only.
+4. **Audience.** Recap email defaults to People with access. Sharing is additive across everyone who invited Read. Confidential meetings need the owner to **Make report private**, plus internal and external participant access set to No access, and distribution set to Only me or No one.
+5. **Storage and CLOUD Act.** AWS us-east-1. US company. DPF plus SCCs for EEA/UK/Swiss transfers. No documented EU processing region.
+6. **Retention.** Free: 2-year text, 180-day recordings. Paid: until delete, unless Enterprise+ sets a policy that applies to past and future reports. Confirm transcript-off if you want summaries without a stored transcript.
+7. **Training vs personalization vs model-improvement language.** CEP opt-in, off by default; Workspaces excluded. Quote the privacy policy's demographic "improve our models" sentence and the Google Workspace personalized-model clause in the DPIA.
+8. **Subprocessors.** Live list at [trust.read.ai](https://trust.read.ai/) (the DPF record points at [read.ai/subprocessors](https://www.read.ai/subprocessors)). You do not pick those models the way you pick a BYOK key. See [BYOK AI notetaker](/blog/byok-ai-notetaker/).
+9. **Encryption, correctly named.** AES-256 at rest, TLS 1.2 in transit, AWS KMS. Do not file this as client-side E2EE.
+10. **SSO, SCIM, audit logs, HIPAA.** SAML, SCIM, OCSF audit-log webhooks, custom retention, and the BAA path are [Enterprise+](https://support.read.ai/hc/en-us/articles/25702259763091-Security-Privacy-Overview). 2FA is "at the SSO level" and "not enforced via username/password." HIPAA still needs annual Enterprise+ plus SAML plus domain capture plus a signed BAA, and Read's HIPAA guide turns push integrations off by default.
+11. **DPA / DPIA / Works Council.** Execute the DPA for Workspace use. Run an Article 35 DPIA if this is systematic processing of speech. Brief the Betriebsrat before Read Score and an org-wide recap archive go live.
+12. **Lock-in and contract.** Export what you need before you depend on the workspace. Section 14 of the terms generally caps Read's liability at **$100 USD**, with exceptions for gross negligence, fraud, intentional misconduct, and liabilities the law will not let the parties exclude. Read the signed agreement, not this article.
+
+## What is a safer alternative if your company restricts cloud notetakers?
+
+Match the restriction to the architecture. If the ban is only about **bots**, Read's desktop app and Meet native recording remove the extra participant; the recording still goes to Read's US cloud. If the ban is about **cloud uploads**, those paths do not solve it. If the ban is about **training**, Read's CEP opt-in (off by default, Workspaces excluded) is stronger than vendors that train by default, and it still leaves a cloud archive. If the ban is about **sovereignty** (CLOUD Act, GDPR Chapter V, Works Council), the architecture that changes the answer is local storage plus AI you contract for yourself. For bot-free options as a class, see [bot-free AI meeting assistants](/blog/bot-free-ai-meeting-assistants/).
+
+[Anarlog](/) is an open-source (MIT) AI meeting notetaker. Capture is microphone plus system audio on the user's machine. No bot joins Zoom, Teams, or Meet, and there is no calendar auto-join: connecting Google or Microsoft Calendar is optional and is used to display events, not to admit an assistant. Canonical sessions, notes, and transcripts live in local SQLite (`app.db`) on the device. Nothing is shared with other participants unless the user shares it. Markdown is an export format, not the database.
+
+**Your choice of AI.** On-device models, [bring-your-own keys](/blog/byok-ai-notetaker/) to providers your security team already approved, or optional hosted Anarlog Cloud. Transcription and Intelligence are separate settings. In BYOK mode the desktop app calls your STT and LLM endpoints with credentials stored in the OS keychain; audio goes to the speech provider you selected, and transcript plus note context go to the model provider you selected. Fastrepl does not sit in the middle as a hosted AI reseller for that request, and it does not train on notes, transcripts, audio, or connected calendar data.
+
+**What IT can lock.** Deploy `managed_settings.json` beside `app.db`. The schema is documented on [Managed deployment and MDM](https://docs.anarlog.so/enterprise/managed-deployment). Locked keys include `cloud_sync_enabled`, `telemetry_consent`, `crash_reporting_consent`, `automatic_updates`, `intelligence_disabled`, audio retention, and allowed STT/LLM endpoints. Malformed policy refuses startup instead of falling back. Removing the file unlocks settings on the next launch, so pair it with OS-level read-only permissions. Native macOS `.plist` and Windows Registry GPO ingestion are not shipped; the artifact today is the JSON file. The community app is MIT-licensed, so IT can read the client.
+
+**What Anarlog does not offer:** no SOC 2, ISO 27001, or HIPAA/BAA certification; no certified EU Fastrepl cloud (hosted accounts, CloudSync ciphertext, sharing, and managed AI run in the United States today); no self-hosted CloudSync or auth backend; no conversation-intelligence CRM; no Google Drive export (Slack, Notion, and Linear automations are the native desktop integrations). Built-in on-device speech (Soniqo Parakeet, Apple Speech, whisper.cpp `.bin`) is **Apple Silicon only**. Windows and Linux desktop builds are **beta**. Local-only still requires consent, device encryption, and MDM locks if IT needs fail-closed cloud-off. Recording consent is the user's responsibility with any tool, bot or no bot.
+
+![Anarlog's meeting summary view](anarlog/blog/library/products/anarlog/desktop/2026-08-20-meeting-summary.jpg)
+
+*Anarlog keeps transcripts and notes in local SQLite. Source: Anarlog.*
+
+A local-only configuration (on-device or EU/internal BYOK, signed out of Anarlog Cloud, CloudSync and telemetry locked off) is the path that keeps meeting content off Fastrepl servers. Optional CloudSync is end-to-end encrypted; sharing and Cloud API create server-readable copies on purpose. Review [Anarlog's privacy policy](/privacy) and [security page](/security/).
+
+Read AI is a capable cloud notetaker with unusually clear opt-in training language and a public trust center. "Is Read AI safe to use?" is still a configuration and jurisdiction question, not a badge question. If the requirement is that the transcript never becomes a US vendor's system of record, use a local-first client and approve the AI path separately.
+
+## FAQ
+
+**Is Read AI legit?** Yes. Read AI, Inc. is a US company at 999 Third Ave, Suite 3300, Seattle, WA 98104, with a current privacy policy (June 29, 2026), terms (February 26, 2026), [trust center](https://trust.read.ai/), and active Data Privacy Framework listing. "Legit" is not the same as "acceptable for this meeting."
+
+**Does opting out mid-call delete a report that already went out?** `opt out` and the opt-out link are documented to delete recorded data and skip creating a report. They do not unsay a recap another editor already shared, or a report owned by a Workspace. Ask the owner to delete, then use the Account and Privacy Center.
+
+<CtaCard
+  href="/download/"
+  title="Keep meeting transcripts on the device, not in a US recap workspace"
+  description="Download Anarlog (MIT-licensed) for bot-free capture, local SQLite, and on-device or BYOK AI. Windows and Linux are beta."
+  cta="Download Anarlog"
+/>
