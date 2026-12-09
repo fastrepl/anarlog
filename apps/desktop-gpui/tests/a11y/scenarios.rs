@@ -567,6 +567,8 @@ fn every_page_names_its_controls() {
         app.open(Route::Settings(page.into()));
         assert_named(&app.tree(), page);
     }
+    app.open(Route::Settings("account".into()));
+    app.tree().find(Role::Button, "Your insights, Open");
 }
 
 #[test]
@@ -1221,10 +1223,6 @@ fn korean_localization_smoke_updates_settings_ui_menus_and_accesskit_language() 
         nav.find(Role::Button, "회의").effective_language(),
         Some("ko")
     );
-    assert_eq!(
-        nav.find(Role::Button, "친구 초대").effective_language(),
-        Some("ko")
-    );
     assert_eq!(region_heading.effective_language(), Some("ko"));
     assert_eq!(main_language_group.effective_language(), Some("ko"));
     assert_eq!(
@@ -1235,6 +1233,14 @@ fn korean_localization_smoke_updates_settings_ui_menus_and_accesskit_language() 
     assert_eq!(general_heading.effective_language(), Some("en"));
     assert_eq!(updates_switch.effective_language(), Some("en"));
     assert_eq!(go_home.effective_language(), Some("en"));
+
+    app.open(Route::Settings("account".into()));
+    assert_eq!(
+        app.tree()
+            .find(Role::Button, "Invite friends, Open")
+            .effective_language(),
+        Some("en")
+    );
 
     app.open(Route::Settings("referrals".into()));
     let referrals_tree = app.tree();
