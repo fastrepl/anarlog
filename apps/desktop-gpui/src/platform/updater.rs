@@ -741,7 +741,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_pending_update_is_dropped_at_launch_once_installed_or_when_policy_turns_updates_off() {
+    fn a_pending_update_of_the_running_version_is_dropped_and_managed_policy_can_refuse_one() {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join("pending-update");
         let policy = root.path().join("managed_settings.json");
