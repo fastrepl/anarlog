@@ -1199,6 +1199,7 @@ impl ProviderView {
                             }
                         }
                     }
+                    Err(ServiceError::Cancelled) => {}
                     Err(error) => this.status = error.to_string(),
                 }
                 this.drain_pending_work(cx);
