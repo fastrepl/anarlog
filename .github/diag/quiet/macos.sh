@@ -357,6 +357,49 @@ if [[ "$mode" == prove ]]; then
   ok=0; running_is "$version_b" && ok=1; check S2-next-launch-runs-new $ok "$(running_version)"
   ok=0; has "Updated to Anarlog $version_b" 5 && ok=1; check S2-updated-notice $ok 'Updated to notice in the AX tree'
   pkill -9 -f "$app/Contents/MacOS/"
+  wait_no_app 15
+
+  # Scenario 6: a link that launches the app while an update is pending is not lost. An
+  # unknown route is harmless and answers with a visible "Invalid or unsupported deep link".
+  install_a
+  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app"
+  launch L7
+  wait_window 90
+  downloaded=0; wait_pending "$version_b" 180 && downloaded=1
+  sleep 3
+  check S6-downloaded $downloaded "pending=$(pending)"
+  pkill -9 -f "$app/Contents/MacOS/"
+  wait_no_app 15
+  state S6-killed
+  case "$channel" in stable) scheme=anarlog ;; *) scheme="anarlog-$channel" ;; esac
+  link="$scheme://diag/quiet-proof"
+  open "$link"
+  note "opened $link with the app closed and $version_b pending"
+  wait_window 60
+  opened=0; has '(?i)unsupported deep link|invalid deep link' 25 && opened=1
+  shot S6-a-link-opened
+  dump S6-link-launch
+  if [[ $opened == 0 ]]; then
+    r=$("$ax" ocr "$out/S6-a-link-opened.png" '(?i)unsupported deep link|invalid deep link' 2>&1); note "S6 ocr: $r"
+    [[ "$r" == *"read '"* ]] && opened=1
+  fi
+  state S6-after-link-launch
+  check S6-link-opened $opened "the app handled $link (Invalid or unsupported deep link status)"
+  ok=0; running_is "$version_a" && ok=1; check S6-link-launch-kept-old $ok "the link launch skipped the install: $(running_version)"
+  ok=0; [[ -f "$pending_dir/$version_b" ]] && ok=1; check S6-pending-kept $ok "pending=$(pending)"
+  pkill -9 -f "$app/Contents/MacOS/"
+  wait_no_app 15
+  launch L8
+  l8=$launched_pid
+  sample_launch S6-next-launch 40
+  wait_window 60
+  sleep 8
+  state S6-after-next-launch
+  shot S6-b-next-launch-new-version
+  ok=0; ! grep -q "pid=$l8 " "$out/S6-next-launch-windows.txt" && ok=1; check S6-next-launch-no-old-window $ok "windows of launch pid $l8: $(grep -c "pid=$l8 " "$out/S6-next-launch-windows.txt")"
+  ok=0; [[ "$(installed_version)" == "$version_b" ]] && ok=1; check S6-next-launch-installed $ok "installed=$(installed_version)"
+  ok=0; running_is "$version_b" && ok=1; check S6-next-launch-runs-new $ok "$(running_version)"
+  pkill -9 -f "$app/Contents/MacOS/"
 fi
 
 note "failed checks: $(grep -c '^FAIL' "$checks" 2>/dev/null || echo 0)"
