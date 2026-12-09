@@ -282,9 +282,8 @@ impl Antigravity {
         }
         .await;
         agent.close().await;
-        let cleaned = remove_session_files(&profile, session.as_deref()).await;
+        remove_session_files(&profile, session.as_deref()).await?;
         let account = result?;
-        cleaned?;
         self.save_account(&account)?;
         Ok(account)
     }
@@ -426,7 +425,8 @@ impl Antigravity {
         if result == Err(Error::SignInRequired) {
             self.forget_account();
         }
-        result.and(cleaned)
+        // A failed deletion is reported even over a Stop: the conversation is still on disk.
+        cleaned.and(result)
     }
 }
 
