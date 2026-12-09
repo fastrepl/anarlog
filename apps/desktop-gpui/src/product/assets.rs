@@ -148,6 +148,7 @@ provider_logos!(
     "deepseek",
     "elevenlabs",
     "fireworks",
+    "fishaudio",
     "github_copilot",
     "google_cloud",
     "google_generative_ai",

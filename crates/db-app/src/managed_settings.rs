@@ -53,7 +53,8 @@ fn validate(bytes: &[u8]) -> Result<ManagedSettings, sqlx::Error> {
             "telemetry_consent"
             | "crash_reporting_consent"
             | "cloud_sync_enabled"
-            | "automatic_updates" => value == &Value::Bool(false),
+            | "automatic_updates"
+            | "model_catalog_updates" => value == &Value::Bool(false),
             "intelligence_disabled" | "auto_start_scheduled_meetings" | "save_recordings" => {
                 value.is_boolean()
             }
@@ -164,7 +165,13 @@ pub async fn apply_managed_settings(pool: &SqlitePool) -> Result<(), sqlx::Error
         .parent()
         .ok_or_else(invalid)?
         .join("managed_settings.json");
-    let settings = read_managed_settings(&path)?;
+    let mut settings = read_managed_settings(&path)?;
+    // No release reads the legacy key, so lock its URL where the app reads it; the new key wins.
+    if let Some(legacy) = settings.get("stt:custom").cloned() {
+        settings
+            .entry("ai_provider:stt:custom".into())
+            .or_insert(legacy);
+    }
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     sqlx::query("DELETE FROM managed_app_settings")
         .execute(&mut *tx)
@@ -187,9 +194,10 @@ mod tests {
     use super::*;
     #[test]
     fn secrets_and_unsafe_values_are_rejected() {
-        assert!(validate(br#"{"schema_version":1,"settings":{"intelligence_disabled":true,"telemetry_consent":false}}"#).is_ok());
+        assert!(validate(br#"{"schema_version":1,"settings":{"intelligence_disabled":true,"telemetry_consent":false,"model_catalog_updates":false}}"#).is_ok());
         for text in [
             r#"{"schema_version":1,"settings":{"telemetry_consent":true}}"#,
+            r#"{"schema_version":1,"settings":{"model_catalog_updates":true}}"#,
             r#"{"schema_version":1,"settings":{"api_key":"secret"}}"#,
             r#"{"schema_version":2,"settings":{}}"#,
             r#"{"schema_version":1,"settings":{"audio_retention":"twoWeeks"}}"#,
@@ -251,6 +259,62 @@ mod tests {
             }
         }"#;
         assert!(validate(valid_eu_local).is_ok());
+    }
+
+    #[tokio::test]
+    async fn legacy_stt_custom_policy_locks_the_url_the_app_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let policy = dir.path().join("managed_settings.json");
+        let stt = |url: &str| serde_json::json!({ "type": "stt", "base_url": url, "api_key": "" });
+        let write = |settings: Value| {
+            std::fs::write(
+                &policy,
+                serde_json::to_vec(
+                    &serde_json::json!({ "schema_version": 1, "settings": settings }),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        };
+        write(serde_json::json!({ "stt:custom": stt("https://stt.internal.eu/v1") }));
+        let db = anlg_db_core::Db::connect_local_plain(&dir.path().join("app.db"))
+            .await
+            .unwrap();
+        crate::prepare_schema(&db).await.unwrap();
+        let pool = db.pool();
+        let locked_url = || async move {
+            let json: String = sqlx::query_scalar(
+                "SELECT value_json FROM app_settings WHERE id='ai_provider:stt:custom'",
+            )
+            .fetch_one(pool)
+            .await
+            .unwrap();
+            serde_json::from_str::<Value>(&json).unwrap()
+        };
+        assert_eq!(locked_url().await, stt("https://stt.internal.eu/v1"));
+        assert!(
+            sqlx::query(
+                "UPDATE app_settings SET value_json='{}' WHERE id='ai_provider:stt:custom'"
+            )
+            .execute(pool)
+            .await
+            .is_err()
+        );
+        write(serde_json::json!({
+            "stt:custom": stt("https://stt.internal.eu/v1"),
+            "ai_provider:stt:custom": stt("https://stt.internal.eu/v2"),
+        }));
+        apply_managed_settings(pool).await.unwrap();
+        assert_eq!(locked_url().await, stt("https://stt.internal.eu/v2"));
+        let legacy: String =
+            sqlx::query_scalar("SELECT value_json FROM app_settings WHERE id='stt:custom'")
+                .fetch_one(pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&legacy).unwrap(),
+            stt("https://stt.internal.eu/v1")
+        );
     }
 
     #[tokio::test]

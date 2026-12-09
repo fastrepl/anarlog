@@ -37,6 +37,7 @@ pub const PAGES: &[Page] = &[
         &[
             "Start Anarlog at login",
             "Automatically install updates",
+            "Update model lists",
             "Show app in Dock",
             "Show tray icon",
             "Language & Region",
@@ -45,6 +46,7 @@ pub const PAGES: &[Page] = &[
             "Timezone",
             "Week starts on",
             "Storage",
+            "Data location",
             "Export location",
         ],
         false,
@@ -314,6 +316,18 @@ pub const PAGES: &[Page] = &[
     ),
 ];
 
+/// Search terms of the rows each page keeps under its collapsed Advanced group.
+const ADVANCED: &[(&str, &[&str])] = &[(
+    "app",
+    &[
+        "Timezone",
+        "Week starts on",
+        "Storage",
+        "Data location",
+        "Export location",
+    ],
+)];
+
 /// These open from Account and billing or Integrations rather than the settings sidebar; Cmd-K
 /// still lists them.
 pub fn in_sidebar(page: Page) -> bool {
@@ -353,13 +367,39 @@ pub fn page(id: &str) -> Page {
 /// Every whitespace-separated query term must appear in the English or localized
 /// group, label, or search terms for `locale`.
 pub fn matches(page: Page, query: &str, locale: &str) -> bool {
+    matches_terms(
+        [page.group, page.label].iter().chain(page.terms),
+        query,
+        locale,
+    )
+}
+
+/// Whether `query` finds `page` and one of its words names a row the page keeps under
+/// Advanced, so the group should open to show it.
+pub fn opens_advanced(page: Page, query: &str, locale: &str) -> bool {
+    matches(page, query, locale)
+        && ADVANCED
+            .iter()
+            .find(|(id, _)| *id == page.id)
+            .is_some_and(|(_, terms)| {
+                query
+                    .split_whitespace()
+                    .any(|word| matches_terms(terms.iter(), word, locale))
+            })
+}
+
+fn matches_terms<'a>(
+    entries: impl Iterator<Item = &'a &'static str>,
+    query: &str,
+    locale: &str,
+) -> bool {
     let query = query.trim().to_lowercase();
     if query.is_empty() {
         return true;
     }
     let locale = crate::i18n::resolve_display_locale(locale);
-    let mut parts: Vec<&str> = Vec::with_capacity((2 + page.terms.len()) * 2);
-    for &entry in [page.group, page.label].iter().chain(page.terms) {
+    let mut parts: Vec<&str> = Vec::with_capacity(entries.size_hint().0 * 2);
+    for &entry in entries {
         parts.push(entry);
         let translated = crate::i18n::t_static(locale, entry);
         if translated != entry {
@@ -415,6 +455,29 @@ mod tests {
         );
         assert!(found("no such setting").is_empty());
         assert_eq!(found("").len(), PAGES.len());
+    }
+
+    #[test]
+    fn search_naming_an_advanced_row_opens_advanced() {
+        let general = page("app");
+        assert!(opens_advanced(general, "week", crate::i18n::SOURCE_LOCALE));
+        assert!(opens_advanced(
+            general,
+            "general week",
+            crate::i18n::SOURCE_LOCALE
+        ));
+        assert!(opens_advanced(
+            general,
+            "data location",
+            crate::i18n::SOURCE_LOCALE
+        ));
+        assert!(!opens_advanced(general, "tray", crate::i18n::SOURCE_LOCALE));
+        assert!(!opens_advanced(
+            general,
+            "general",
+            crate::i18n::SOURCE_LOCALE
+        ));
+        assert!(!opens_advanced(general, " ", crate::i18n::SOURCE_LOCALE));
     }
 
     #[test]
