@@ -55,7 +55,7 @@ impl ChatMode {
 
 /// Routes whose main surface carries the floating "Ask anything" button.
 pub fn shows_cta(route: &Route) -> bool {
-    matches!(route, Route::Empty | Route::Session(_) | Route::Task(_))
+    matches!(route, Route::Home | Route::Session(_) | Route::Task(_))
 }
 
 /// The session used as chat context: kept while visiting other routes, cleared on the
@@ -63,7 +63,7 @@ pub fn shows_cta(route: &Route) -> bool {
 pub fn context_session(previous: Option<SessionId>, route: &Route) -> Option<SessionId> {
     match route {
         Route::Session(id) => Some(id.clone()),
-        Route::Empty => None,
+        Route::Home => None,
         _ => previous,
     }
 }
@@ -267,7 +267,7 @@ mod tests {
             ChatMode::FloatingClosed
         );
         assert_eq!(
-            ChatMode::RightPanelOpen.after_navigation(&Route::Empty, &Route::settings("app")),
+            ChatMode::RightPanelOpen.after_navigation(&Route::Home, &Route::settings("app")),
             ChatMode::FloatingClosed
         );
         assert_eq!(open.after_navigation(&note, &Route::Calendar), open);
@@ -283,7 +283,7 @@ mod tests {
         let current = context_session(None, &Route::Session(id.clone()));
         assert_eq!(current, Some(id.clone()));
         assert_eq!(context_session(current.clone(), &Route::Calendar), Some(id));
-        assert_eq!(context_session(current, &Route::Empty), None);
+        assert_eq!(context_session(current, &Route::Home), None);
     }
 
     #[test]

@@ -7,6 +7,8 @@ use super::{
 use crate::ui::a11y::Accessible;
 use crate::ui::theme::{monospace_font, radius, system_font, theme};
 
+const HOME_COLUMN_WIDTH: f32 = 640.;
+
 impl WorkspaceView {
     fn empty_action(
         id: &'static str,
@@ -85,6 +87,75 @@ impl WorkspaceView {
                     .group_active(group, |style| style.top(px(2.)).shadow(vec![]))
                     .child(format!("{modifier} {keys}")),
             )
+    }
+}
+
+impl WorkspaceView {
+    /// Home: the timeline in a centred column, or the keyboard shortcuts while the library has
+    /// no notes or events. Its sort button sits in the top row.
+    fn home(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
+        let colors = theme(window);
+        let column = div().size_full().flex().justify_center();
+        if !self.home_shows_timeline(cx) {
+            return column.items_center().child(
+                div()
+                    .min_w(px(280.))
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(Self::empty_action(
+                        "New Note",
+                        crate::i18n::t_resolved("New Note", cx),
+                        "N",
+                        |this, cx| this.create(false, cx),
+                        window,
+                        cx,
+                    ))
+                    .child(Self::empty_action(
+                        "Start Recording",
+                        crate::i18n::t_resolved("Start Recording", cx),
+                        "⇧ N",
+                        |this, cx| this.create(true, cx),
+                        window,
+                        cx,
+                    ))
+                    .child(div().my_1().h(px(1.)).bg(colors.accent))
+                    .child(Self::empty_action(
+                        "Settings",
+                        crate::i18n::t_resolved("Settings", cx),
+                        ",",
+                        |this, cx| this.navigate(Navigate::Open(Route::settings("app"), false), cx),
+                        window,
+                        cx,
+                    )),
+            );
+        }
+        column.child(
+            div()
+                .w_full()
+                .max_w(px(HOME_COLUMN_WIDTH))
+                .h_full()
+                .flex()
+                .flex_col()
+                .pt_2()
+                // Keeps the Upcoming card off the surface's edges in a narrow window.
+                .px_2()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        // The surface clears the selection only for clicks outside the
+                        // timeline, so ⌘- and ⇧-clicks on rows still add to it.
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(self.library.clone()),
+                ),
+        )
+    }
+
+    /// Home shows the timeline, and with it the sort button, unless the library is empty.
+    pub(super) fn home_shows_timeline(&self, cx: &gpui::App) -> bool {
+        self.page.is_none() || !self.library.read(cx).is_empty()
     }
 }
 
@@ -194,7 +265,7 @@ impl Render for WorkspaceView {
             .navigation
             .current()
             .map(|tab| tab.route.clone())
-            .unwrap_or(Route::Empty);
+            .unwrap_or(Route::Home);
         let layout_route = route.clone();
         let layout_sidebar = self.sidebar.clone();
         let chat_width = crate::chat::reserved_width(&self.chat, window, cx);
@@ -204,7 +275,7 @@ impl Render for WorkspaceView {
                 self.templates
                     .update(cx, |templates, cx| templates.render_nav(window, cx)),
             ),
-            Route::Folders | Route::Folder(_) => Some(
+            Route::Folders => Some(
                 self.folders
                     .update(cx, |folders, cx| folders.render_nav(window, cx)),
             ),
@@ -248,15 +319,9 @@ impl Render for WorkspaceView {
                 .flex_shrink_0()
                 .flex()
                 .flex_col()
-                .gap_1()
-                .child(self.sidebar_header(window, cx))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .w_full()
-                        .child(self.library.clone()),
-                )
+                .when(self.sidebar.expanded, |sidebar| {
+                    sidebar.child(self.navigation(&route, window, cx))
+                })
         };
         let surface = div()
             .flex_1()
@@ -292,12 +357,7 @@ impl Render for WorkspaceView {
                     )
                     .when(self.route_content.is_none(), |view| match &route {
                         _ if contacts.is_some() => view.child(contacts.clone().unwrap()),
-                        Route::Session(_) => {
-                            let expanded = self.sidebar.expanded;
-                            self.note
-                                .update(cx, |note, _| note.set_sidebar_expanded(expanded));
-                            view.child(self.note.clone())
-                        }
+                        Route::Session(_) => view.child(self.note.clone()),
                         Route::Calendar => view.child(self.calendar.clone()),
                         Route::Templates => view.child(self.templates.clone()),
                         Route::Folders | Route::Folder(_) => view.child(self.folders.clone()),
@@ -306,51 +366,7 @@ impl Render for WorkspaceView {
                         Route::DailySummary(_) => view,
                         Route::Edit(id) => view.child(self.edit_review(id.clone(), cx)),
                         Route::Changelog => view.child(self.changelog(window, cx)),
-                        Route::Empty => view.child(
-                            div()
-                                .size_full()
-                                .flex()
-                                .flex_col()
-                                .items_center()
-                                .justify_center()
-                                .child(
-                                    div()
-                                        .min_w(px(280.))
-                                        .flex()
-                                        .flex_col()
-                                        .gap_1()
-                                        .child(Self::empty_action(
-                                            "New Note",
-                                            crate::i18n::t_resolved("New Note", cx),
-                                            "N",
-                                            |this, cx| this.create(false, cx),
-                                            window,
-                                            cx,
-                                        ))
-                                        .child(Self::empty_action(
-                                            "Start Recording",
-                                            crate::i18n::t_resolved("Start Recording", cx),
-                                            "⇧ N",
-                                            |this, cx| this.create(true, cx),
-                                            window,
-                                            cx,
-                                        ))
-                                        .child(div().my_1().h(px(1.)).bg(colors.accent))
-                                        .child(Self::empty_action(
-                                            "Settings",
-                                            crate::i18n::t_resolved("Settings", cx),
-                                            ",",
-                                            |this, cx| {
-                                                this.navigate(
-                                                    Navigate::Open(Route::settings("app"), false),
-                                                    cx,
-                                                )
-                                            },
-                                            window,
-                                            cx,
-                                        )),
-                                ),
-                        ),
+                        Route::Home => view.child(self.home(window, cx)),
                         Route::Settings(_) => match self.native_startup.clone() {
                             Some(Err(error)) => {
                                 // Retry is the page's only action, so keyboard users land on it.
@@ -485,9 +501,6 @@ impl Render for WorkspaceView {
                     .child(surface)
                     .children(crate::chat::right_panel(&self.chat, window, cx)),
             )
-            .when(!self.sidebar.expanded, |view| {
-                view.child(self.collapsed_sidebar_chrome(window, cx))
-            })
             .child(
                 canvas(
                     move |bounds, window, cx| {
@@ -502,7 +515,7 @@ impl Render for WorkspaceView {
                                         .navigation
                                         .current()
                                         .map(|tab| tab.route.clone())
-                                        .unwrap_or(Route::Empty);
+                                        .unwrap_or(Route::Home);
                                     let old_width = this.sidebar.width();
                                     let was_expanded = this.sidebar.expanded;
                                     if let Some(expansion) = this.sidebar.layout(width, &route) {
