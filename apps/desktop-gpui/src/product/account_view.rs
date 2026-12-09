@@ -548,10 +548,9 @@ impl ProductPane {
                     crate::i18n::t("Sign in to create a shared workspace for your team.", cx),
                 ))
             }
-            "sync" if !signed_in => {
-                page(crate::i18n::t_resolved("Sync", cx)).child(self.sync_signed_out(colors, cx))
-            }
-            "sync" if !pro => page(crate::i18n::t_resolved("Sync", cx)).child(plan_gate(
+            "sync" if !signed_in => page(crate::i18n::t_resolved("Notes and sync", cx))
+                .child(self.sync_signed_out(colors, cx)),
+            "sync" if !pro => page(crate::i18n::t_resolved("Notes and sync", cx)).child(plan_gate(
                 false,
                 sync_preview(colors, cx),
                 cx.listener(|this, _, _, cx| this.notify_plan_required(cx)),
