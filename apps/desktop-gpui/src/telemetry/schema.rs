@@ -13,10 +13,16 @@ pub(super) const COMMON: &[&str] = &[
     "app_shell",
     "app_version",
     "arch",
+    "build_channel",
     "bundle_id",
+    "cpu_class",
     "git_hash",
     "is_internal",
+    "locale",
     "os",
+    "os_version",
+    "plan",
+    "ram_gb_bucket",
     "surface",
 ];
 
@@ -44,7 +50,7 @@ pub(super) const EVENTS: &[(&str, &[&str])] = &[
     ("app_exit_requested", &[]),
     ("app_first_opened", &["first_open_marker"]),
     ("app_opened", &[]),
-    ("app_started", &[]),
+    ("app_started", &["app_start_ms"]),
     (
         "auth_failed",
         &[
@@ -117,6 +123,7 @@ pub(super) const EVENTS: &[(&str, &[&str])] = &[
         &[
             "is_auto",
             "llm_provider",
+            "summary_latency_ms",
             "failure_stage",
             "error_code",
             "retryable",
@@ -126,6 +133,7 @@ pub(super) const EVENTS: &[(&str, &[&str])] = &[
     ),
     ("expanded_accept", &[]),
     ("file_uploaded", &["file_type", "token_count"]),
+    ("first_summary_viewed", &[]),
     ("footer_action", &[]),
     ("meeting_note_completed", &[]),
     ("message_sent", &[]),
@@ -133,7 +141,13 @@ pub(super) const EVENTS: &[(&str, &[&str])] = &[
     ("note_edited", &["has_content"]),
     (
         "note_enhanced",
-        &["is_auto", "llm_model", "llm_provider", "used_template"],
+        &[
+            "is_auto",
+            "llm_model",
+            "llm_provider",
+            "summary_latency_ms",
+            "used_template",
+        ],
     ),
     (
         "notification_actioned",
@@ -228,6 +242,7 @@ pub(super) const EVENTS: &[(&str, &[&str])] = &[
             "stt_provider",
             "transcription_mode",
             "setup_reason",
+            "start_latency_ms",
         ],
     ),
     ("settings_changed", crate::product::GENERAL_SETTINGS_KEYS),
@@ -244,12 +259,11 @@ pub(super) const EVENTS: &[(&str, &[&str])] = &[
         &["entry_point", "section_count", "target_count"],
     ),
     ("template_deleted", &["entry_point"]),
-    ("transcription_completed", &["mode", "provider"]),
     (
-        "transcription_failed",
+        "title_generation_failed",
         &[
-            "mode",
-            "provider",
+            "is_auto",
+            "llm_provider",
             "failure_stage",
             "error_code",
             "retryable",
@@ -257,7 +271,32 @@ pub(super) const EVENTS: &[(&str, &[&str])] = &[
             "sentry_event_id",
         ],
     ),
-    ("trial_checkout_started", &["period", "plan", "source"]),
+    (
+        "transcription_completed",
+        &[
+            "first_transcript_latency_ms",
+            "mode",
+            "provider",
+            "transcription_latency_ms",
+        ],
+    ),
+    (
+        "transcription_failed",
+        &[
+            "mode",
+            "provider",
+            "transcription_latency_ms",
+            "failure_stage",
+            "error_code",
+            "retryable",
+            "attempt",
+            "sentry_event_id",
+        ],
+    ),
+    (
+        "trial_checkout_started",
+        &["period", "source", "target_plan"],
+    ),
     (
         "trial_flow_client_error",
         &[
@@ -290,7 +329,7 @@ pub(super) const EVENTS: &[(&str, &[&str])] = &[
             "sentry_event_id",
         ],
     ),
-    ("upgrade_clicked", &["period", "plan", "source"]),
+    ("upgrade_clicked", &["period", "source", "target_plan"]),
     ("user_signed_in", &["download_token"]),
     ("user_signed_out", &[]),
     ("welcome_meeting_note_completed", &[]),

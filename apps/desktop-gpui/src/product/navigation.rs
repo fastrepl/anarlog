@@ -65,22 +65,21 @@ pub const PAGES: &[Page] = &[
     page_entry(
         "account",
         "App",
-        "Account",
+        "Account and billing",
         "product/UserIcon.svg",
         &[
+            "Account",
             "Your info",
             "Connected accounts",
             "Manage sign-in methods",
             "Sign out",
+            "Billing",
+            "Your plan",
+            "Manage billing",
+            "Add payment method",
+            "Invite friends",
+            "Your insights",
         ],
-        false,
-    ),
-    page_entry(
-        "billing",
-        "App",
-        "Billing",
-        "product/CreditCardIcon.svg",
-        &["Your plan", "Manage billing", "Add payment method"],
         false,
     ),
     page_entry(
@@ -111,7 +110,7 @@ pub const PAGES: &[Page] = &[
     page_entry(
         "sync",
         "App",
-        "Sync",
+        "Notes and sync",
         "product/RefreshIcon.svg",
         &[
             "Cloud sync",
@@ -339,10 +338,10 @@ const ADVANCED: &[(&str, &[&str])] = &[
     ),
 ];
 
-/// Release notes open from General's About section rather than the settings sidebar; Cmd-K
-/// still lists them.
+/// Release notes open from General's About section, and Invite friends and Insights from Account
+/// and billing, rather than the settings sidebar; Cmd-K still lists them.
 pub fn in_sidebar(page: Page) -> bool {
-    page.id != "changelog"
+    !matches!(page.id, "changelog" | "referrals" | "insights")
 }
 
 /// Pages that open a workspace view instead of a settings page.
@@ -364,6 +363,7 @@ pub fn page(id: &str) -> Page {
         "appearance" => "app",
         "stats" => "insights",
         "permissions" => "privacy",
+        "billing" => "account",
         id => id,
     };
     PAGES
@@ -444,6 +444,7 @@ mod tests {
             ("appearance", "app"),
             ("stats", "insights"),
             ("permissions", "privacy"),
+            ("billing", "account"),
         ] {
             assert_eq!(page(alias), page(canonical));
         }

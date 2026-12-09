@@ -349,7 +349,7 @@ mod tests {
             ["All Notes", "Shared roadmap"]
         );
         let settings = rows(&library(), &[], "settings");
-        assert_eq!(settings.iter().filter(|row| row.selectable()).count(), 19);
+        assert_eq!(settings.iter().filter(|row| row.selectable()).count(), 18);
         assert_eq!(
             settings[1].destination(),
             Some((Route::Settings("app".into()), true))

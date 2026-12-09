@@ -65,6 +65,11 @@ pub struct ProfileCard {
 }
 
 impl ProfileCard {
+    #[cfg(test)]
+    pub(super) fn loaded_for_test(&self) -> bool {
+        !matches!(self.load, Load::Loading)
+    }
+
     /// `account` is the signed-in user's id; signed out, the card edits the library owner.
     pub fn new(
         runtime: RuntimeHandle,

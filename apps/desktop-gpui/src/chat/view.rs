@@ -149,7 +149,7 @@ pub fn overlay(
     let mode = chat.read(cx).mode;
     // On the empty tab shipping's inline CTA wrapper adds a ~6px line-box gap below its
     // `bottom-3` offset; note pages use a block wrapper without it.
-    let lift = if matches!(route, Route::Empty) {
+    let lift = if matches!(route, Route::Home) {
         px(6.)
     } else {
         px(0.)
