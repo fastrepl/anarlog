@@ -251,6 +251,25 @@ function Start-Recording {
   Note "recording live (Stop visible) = $live"
   $live
 }
+# Waits for the app to exit after a confirmed quit, recording every toast and window it shows.
+function Watch-Quit($tag, $seconds) {
+  $log = Join-Path $Out "$tag-quit-watch.txt"
+  $start = Get-Date; $n = 0
+  while (((Get-Date) - $start).TotalSeconds -lt $seconds) {
+    if (-not (App-Pids)) { Note "$tag : app exited after $([int]((Get-Date) - $start).TotalSeconds) s"; return $true }
+    if ($n % 6 -eq 0) {
+      $t = [int]((Get-Date) - $start).TotalSeconds
+      $wins = (@(App-Windows) | ForEach-Object { "$($_.cls)'$($_.title)' $($_.w)x$($_.h)" }) -join '; '
+      $toasts = (@(Uia-Elements | Where-Object { $_.type -match 'StatusBar|Text' -and $_.name -match 'quit|Quit|paused|saving|Save|Recording' } | ForEach-Object name) | Sort-Object -Unique) -join ' / '
+      Add-Content $log "+$($t)s windows=[$wins] texts=[$toasts]"
+      if ($n % 18 -eq 0) { Shot ("{0}-quit-watch-{1:d3}s" -f $tag, $t) }
+    }
+    $n++
+    Start-Sleep -Milliseconds 500
+  }
+  Note "$tag : app still running after $seconds s"
+  $false
+}
 function Confirm-Dialog { App-Windows | Where-Object { $_.title -eq 'A recording is in progress' } | Select-Object -First 1 }
 # Windows shows the quit confirmation as an OK/Cancel message box; OK stops the recording and quits.
 function Confirm-Quit {
@@ -310,10 +329,17 @@ if ($Mode -eq 'explore') {
   Dump 'explore-after-ctrl-q' | Out-Null
   Check 'explore-confirm-shown' ([bool]$dialog) "dialog: $($dialog.title)"
   if ($dialog) { [void](Confirm-Quit) } else { Note 'no confirm; trying File > Quit'; [void](Click-Named '^File$' 3); Start-Sleep -Seconds 1; Dump 'explore-file-menu' | Out-Null; [void](Click-Named '^Quit' 3) }
-  $gone = Wait-NoApp 90
+  $gone = Watch-Quit 'explore' 90
   Shot 'explore-07-after-quit'
+  Dump 'explore-after-confirmed-quit' | Out-Null
   State 'explore-after-quit'
   Check 'explore-quit-exits' $gone 'app exited after Stop and Quit'
+  if (-not $gone) {
+    Press-CtrlQ
+    $gone = Watch-Quit 'explore-second-quit' 60
+    Shot 'explore-08-after-second-quit'
+    Check 'explore-second-quit-exits' $gone 'a second Ctrl+Q with no recording quits'
+  }
 }
 
 if ($Mode -eq 'prove') {
@@ -353,13 +379,19 @@ if ($Mode -eq 'prove') {
   Dump 'S4-confirm' | Out-Null
   Check 'S4-confirm-shown' $confirm "dialog 'A recording is in progress' (Stop recording and quit?)"
   if ($confirm) { [void](Confirm-Quit) }
+  $exited = Watch-Quit 'S4' 90
+  Dump 'S4-after-confirm' | Out-Null
+  Check 'S4-quit-exited' $exited 'the app exited after the confirmed quit'
+  if (-not $exited) {
+    Shot 'S4-c0-still-running-after-confirm'
+    Note 'the confirmed quit did not exit; ending the process so the next launch can be checked'
+    Get-Process -Name $exeName -ErrorAction SilentlyContinue | Stop-Process -Force
+    [void](Wait-NoApp 15)
+  }
   $installerSeen = @()
-  $deadline = (Get-Date).AddSeconds(60)
-  while ((Get-Date) -lt $deadline -and (App-Pids)) { $installerSeen += @(Get-Process -Name installer -ErrorAction SilentlyContinue | ForEach-Object Id); Start-Sleep -Milliseconds 250 }
   for ($i = 0; $i -lt 40; $i++) { $installerSeen += @(Get-Process -Name installer -ErrorAction SilentlyContinue | ForEach-Object Id); Start-Sleep -Milliseconds 250 }
   State 'S4-after-confirmed-quit'
   Shot 'S4-c-quit-no-install'
-  Check 'S4-quit-exited' (-not (App-Pids)) 'no app process after Stop and Quit'
   Check 'S4-no-install-at-quit' (((Installed-Version) -eq $VersionA) -and $installerSeen.Count -eq 0) "installed=$(Installed-Version) installer pids seen=$($installerSeen -join ',')"
   Check 'S4-pending-kept' (Test-Path (Join-Path $pendingDir $VersionB)) "pending=$(Pending)"
 

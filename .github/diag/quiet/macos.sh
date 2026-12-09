@@ -58,6 +58,19 @@ wait_window() {
   done
   return 1
 }
+watch_quit() {
+  local tag=$1 seconds=$2 start=$SECONDS n=0
+  while ((SECONDS - start < seconds)); do
+    [[ -z "$(app_pids)" ]] && { note "$tag: app exited after $((SECONDS - start)) s"; return 0; }
+    if ((n % 6 == 0)); then
+      echo "+$((SECONDS - start))s $("$ax" dump "$(main_pid)" 2>/dev/null | grep -Ei 'quit|paused|saving|save|recording' | tr '\n' '/')" >>"$out/$tag-quit-watch.txt"
+      ((n % 18 == 0)) && shot "$(printf '%s-quit-watch-%03d' "$tag" $((SECONDS - start)))"
+    fi
+    n=$((n + 1)); sleep 0.5
+  done
+  note "$tag: app still running after $seconds s"
+  return 1
+}
 wait_no_app() { local deadline=$((SECONDS + $1)); while ((SECONDS < deadline)); do [[ -z "$(app_pids)" ]] && return 0; sleep 0.25; done; return 1; }
 wait_pending() { local deadline=$((SECONDS + $2)); while ((SECONDS < deadline)); do [[ -f "$pending_dir/$1" ]] && return 0; sleep 0.5; done; return 1; }
 finish_onboarding() {
@@ -73,7 +86,8 @@ finish_onboarding() {
   fi
   for _ in 1 2 3 4 5 6 7 8; do
     has '^New note$' && break
-    press '^(Skip|Skip for now|Open Anarlog|Continue)$' 6 || break
+    if has '^Open Anarlog$'; then press '^Open Anarlog$' 3; sleep 3; continue; fi
+    press '^(Skip|Skip for now|Continue)$' 6 || break
     sleep 2
   done
   has '^New note$' 30
@@ -195,7 +209,7 @@ if [[ "$mode" == explore ]]; then
   confirm=0; has 'A recording is in progress|Stop recording and quit' 8 && confirm=1
   check explore-confirm-shown "$confirm" 'Stop and Quit dialog'
   if [[ $confirm == 1 ]]; then press '^(Stop and Quit|OK)$' 3; else "$ax" menu "$(main_pid)" '^Quit' ; fi
-  gone=0; wait_no_app 90 && gone=1
+  gone=0; watch_quit explore 90 && gone=1
   shot explore-07-after-quit
   state explore-after-quit
   check explore-quit-exits "$gone" 'app exited'
@@ -236,11 +250,17 @@ if [[ "$mode" == prove ]]; then
   dump S4-confirm
   check S4-confirm-shown $confirm 'Stop and Quit / Keep Recording alert'
   [[ $confirm == 1 ]] && press '^(Stop and Quit|OK)$' 3
-  wait_no_app 90
+  ok=0; watch_quit S4 90 && ok=1
+  check S4-quit-exited $ok 'the app exited after the confirmed quit'
+  if [[ $ok == 0 ]]; then
+    shot S4-c0-still-running-after-confirm
+    dump S4-after-confirm
+    note 'the confirmed quit did not exit; ending the process so the next launch can be checked'
+    pkill -9 -f "^$(exe_path)"; wait_no_app 15
+  fi
   sleep 10
   state S4-after-confirmed-quit
   shot S4-c-quit-no-install
-  ok=0; [[ -z "$(app_pids)" ]] && ok=1; check S4-quit-exited $ok 'no app process after Stop and Quit'
   ok=0; [[ "$(installed_version)" == "$version_a" && "$(package_version)" == "$version_a" ]] && ok=1; check S4-no-install-at-quit $ok "installed=$(installed_version) print_package=$(package_version)"
   ok=0; [[ -f "$pending_dir/$version_b" ]] && ok=1; check S4-pending-kept $ok "pending=$(pending)"
 
