@@ -165,6 +165,7 @@ async fn claim_cloudsync_workspace_in_transaction(
     if super::library::has_library_connections(transaction, &binding.workspace_id).await? {
         return Err(CloudsyncWorkspaceError::AccountMismatch);
     }
+    let bound_workspace_id = binding.workspace_id.clone();
     let binding = release_vestigial_binding(transaction, binding, account_user_id).await?;
     if binding.workspace_id == account_user_id
         && binding.account_user_id.as_deref() == Some(account_user_id)
@@ -199,11 +200,14 @@ async fn claim_cloudsync_workspace_in_transaction(
         )
         .await?;
     }
-    sqlx::query("UPDATE note_home_rules SET home_workspace_id = ? WHERE home_workspace_id = ?")
-        .bind(account_user_id)
-        .bind(&binding.workspace_id)
-        .execute(&mut **transaction)
-        .await?;
+    sqlx::query(
+        "UPDATE note_home_rules SET home_workspace_id = ?1 WHERE home_workspace_id IN (?2, ?3)",
+    )
+    .bind(account_user_id)
+    .bind(&binding.workspace_id)
+    .bind(&bound_workspace_id)
+    .execute(&mut **transaction)
+    .await?;
 
     rekey_local_user_identity(
         transaction,

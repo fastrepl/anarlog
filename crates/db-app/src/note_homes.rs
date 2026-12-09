@@ -144,7 +144,7 @@ pub async fn set_note_home_rule(
     match_value: &str,
     workspace_id: Option<&str>,
 ) -> Result<(), NoteHomeError> {
-    if match_value.is_empty() || match_value.len() > 512 {
+    if match_value.is_empty() || match_value.chars().count() > 512 {
         return Err(NoteHomeError::InvalidRule);
     }
     let Some(workspace_id) = workspace_id else {
@@ -285,5 +285,25 @@ mod tests {
             .await,
             Err(NoteHomeError::UnknownHome)
         ));
+        drop(conn);
+
+        crate::claim_cloudsync_workspace(db.pool(), "account-b")
+            .await
+            .unwrap();
+        let mut conn = db.pool().acquire().await.unwrap();
+        assert_eq!(
+            resolve_note_home(&mut conn, for_event("review"))
+                .await
+                .unwrap(),
+            "account-b"
+        );
+        set_note_home_rule(
+            &mut conn,
+            NoteHomeRuleKind::Calendar,
+            &"é".repeat(512),
+            Some(&device),
+        )
+        .await
+        .unwrap();
     }
 }
