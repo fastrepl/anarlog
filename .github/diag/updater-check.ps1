@@ -13,7 +13,7 @@ $dir = Join-Path $env:LOCALAPPDATA 'Anarlog'
 $exe = Join-Path $dir 'anarlog.exe'
 function State($label) {
   $ver = (Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue | ForEach-Object { Get-ItemProperty $_.PSPath } | Where-Object { $_.DisplayName -eq 'Anarlog' } | Select-Object -First 1).DisplayVersion
-  $hash = if (Test-Path $exe) { (Get-FileHash $exe).Hash.Substring(0, 12) } else { 'missing' }
+  $hash = try { if (Test-Path $exe) { (Get-FileHash $exe -ErrorAction Stop).Hash.Substring(0, 12) } else { 'missing' } } catch { 'locked' }
   $procs = @(Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'anarlog|setup|nsis|Au_' } | ForEach-Object { "$($_.Name)#$($_.ProcessId)" }) -join ','
   Note "$label version=$ver exe=$hash procs=[$procs]"
 }
@@ -82,10 +82,10 @@ Get-Process -Name anarlog -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Seconds 3
 State 'killed'
 Start-Process $exe -WorkingDirectory $dir -RedirectStandardError (Join-Path $Out 'launch2.stderr.txt') -RedirectStandardOutput (Join-Path $Out 'launch2.stdout.txt')
-for ($i = 0; $i -lt 16; $i++) {
+for ($i = 0; $i -lt 12; $i++) {
   Start-Sleep -Seconds 15
   State "launch2+$(15 * ($i + 1))s"
-  if ($i % 4 -eq 3) { Shot ("5-launch2-{0:d2}" -f $i) }
+  Shot ("5-launch2-{0:d2}" -f $i)
 }
 @(Names | ForEach-Object { "$($_.type) | $($_.name)" }) | Set-Content (Join-Path $Out 'uia-names-launch2.txt')
 Shot '6-end'
