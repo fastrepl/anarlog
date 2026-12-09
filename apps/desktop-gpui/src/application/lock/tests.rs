@@ -1454,6 +1454,32 @@ fn turning_the_lock_on_holds_until_the_setting_is_read_back(cx: &mut TestAppCont
     });
 }
 
+/// Turning the lock off while its turn-on was still saving queued the turn-off behind that write.
+/// When the turn-on then failed, both were dropped and the setting stayed off, but the app
+/// stayed locked until some other setting changed.
+#[gpui::test]
+fn a_failed_turn_on_cancelled_while_saving_restores_the_stored_setting(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        cx.set_global(device_auth::Installed(Arc::new(FakeAuth::default())));
+        cx.set_global(AppLock {
+            available: true,
+            ..Default::default()
+        });
+        set_enabled(Some(false), cx);
+        turn_on(cx);
+        cancel_turn_on(cx);
+        assert!(
+            app_locked(cx),
+            "turning it off applies once it is read back"
+        );
+        save_failed(&Value::Bool(true), cx);
+        assert!(
+            !app_locked(cx),
+            "the failed turn-on restores the stored off"
+        );
+    });
+}
+
 /// An unreadable setting acts as on: locked where device auth can unlock it, and as open as a
 /// stored on where it cannot.
 #[gpui::test]
