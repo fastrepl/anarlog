@@ -495,21 +495,13 @@ pub(crate) fn summary_has_content(body: &str, title: &str) -> bool {
         .any(has_meaningful_content)
 }
 
-/// Whether a summary shows more than a leading heading, whatever the heading says, so a
-/// title-only summary doesn't count as one the person has seen. A first block that repeats the
-/// note title doesn't count either, since the editor turns it into that heading on load.
-fn summary_has_body(body_format: &str, body: &str, title: &str) -> bool {
+/// Whether a summary document shows more than a leading heading, whatever the heading says,
+/// so a title-only summary doesn't count as one the person has seen. A first block that repeats
+/// the note title doesn't count either, since the editor turns it into that heading on load.
+fn summary_document_has_body(mut document: Value, title: &str) -> bool {
     fn blocks(document: &mut Value) -> Option<&mut Vec<Value>> {
         document.get_mut("content")?.as_array_mut()
     }
-    let document = if body_format == "markdown" {
-        anlg_tiptap::md_to_tiptap_json(body)
-    } else {
-        serde_json::from_str::<Value>(body).map_err(|error| error.to_string())
-    };
-    let Ok(mut document) = document else {
-        return summary_has_content(body, "");
-    };
     if let Some(blocks) = blocks(&mut document)
         && blocks
             .first()
@@ -2857,7 +2849,6 @@ impl NoteView {
             return Some(state);
         }
         let document = document?;
-        let (body_format, body) = (document.body_format.clone(), document.body.clone());
         // A clean editor opened before a generated revision landed reopens on it.
         let editor = match self.summary_editors.get(&document.id) {
             Some(summary)
@@ -2870,9 +2861,7 @@ impl NoteView {
         };
         // Render runs again when the editor's background load finishes, so a summary that fails
         // to load, or is left before it loads, is never counted.
-        if editor.read(cx).is_loaded()
-            && crate::telemetry::first_summary_viewed_pending()
-            && summary_has_body(&body_format, &body, &session.summary.title)
+        if crate::telemetry::first_summary_viewed_pending() && self.shows_summary_body(&editor, cx)
         {
             crate::telemetry::track_first_summary_viewed(self.details.is_welcome != Some(false));
         }
@@ -2886,6 +2875,19 @@ impl NoteView {
                 .child(editor)
                 .into_any_element(),
         )
+    }
+
+    /// Whether a summary editor has loaded and shows more than the note title. Judged from the
+    /// document on screen, since a dirty draft can differ from the stored summary.
+    fn shows_summary_body(&self, editor: &Entity<EditorPane>, cx: &gpui::App) -> bool {
+        let Some(session) = &self.current else {
+            return false;
+        };
+        let editor = editor.read(cx);
+        editor.is_loaded()
+            && editor
+                .document_value()
+                .is_some_and(|document| summary_document_has_body(document, &session.summary.title))
     }
 
     fn open_summary_editor(
@@ -4492,8 +4494,12 @@ mod tests {
                 false,
             ),
         ] {
+            let document = match body_format {
+                "markdown" => anlg_tiptap::md_to_tiptap_json(&body).unwrap(),
+                _ => serde_json::from_str(&body).unwrap(),
+            };
             assert_eq!(
-                summary_has_body(body_format, &body, "Standup"),
+                summary_document_has_body(document, "Standup"),
                 viewed,
                 "{body}"
             );
@@ -4869,6 +4875,27 @@ mod tests {
             });
             editor.read_with(cx, |editor, _| editor.is_dirty())
         });
+    }
+
+    /// A dirty title-only draft once counted as a viewed summary, because the check read the
+    /// stored summary's content instead of the draft on screen.
+    #[gpui::test]
+    fn a_title_only_draft_on_screen_is_not_a_viewed_summary(cx: &mut gpui::TestAppContext) {
+        let (fixture, cx) = summary_fixture(cx, "Standup", &["summary"]);
+        let note = fixture.note.clone();
+        let editor = summary_editor(&note, "summary", cx);
+        settle(cx, |cx| {
+            editor.read_with(cx, |editor, _| editor.is_loaded())
+        });
+        assert!(
+            note.read_with(cx, |note, cx| note.shows_summary_body(&editor, cx)),
+            "a clean editor showing the stored summary counts"
+        );
+        let title_only = json!({"type": "doc", "content": [
+            {"type": "heading", "attrs": {"level": 1}, "content": [{"type": "text", "text": "Standup"}]}
+        ]});
+        edit_summary(&editor, title_only.to_string(), cx);
+        assert!(!note.read_with(cx, |note, cx| note.shows_summary_body(&editor, cx)));
     }
 
     /// Switching summaries once dropped a summary whose save had lost to another revision,
