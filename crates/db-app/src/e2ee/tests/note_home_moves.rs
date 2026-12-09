@@ -377,7 +377,7 @@ async fn a_row_another_device_adds_to_a_moved_note_follows_it() {
     .unwrap();
     assert_eq!((home, human), (on_device.clone(), on_device.clone()));
 
-    // A participant can arrive before the contact it links to.
+    // A participant can arrive before its contact, and the contact before its organization.
     sqlx::query(
         "INSERT INTO session_participants (id, workspace_id, session_id, human_id)
          VALUES ('with-cy', 'account-a', 'note', 'cy')",
@@ -388,7 +388,11 @@ async fn a_row_another_device_adds_to_a_moved_note_follows_it() {
     for later in [
         None,
         Some(
-            "INSERT INTO humans (id, workspace_id, name, email) VALUES ('cy', 'account-a', 'Cy', 'cy@acme.com')",
+            "INSERT INTO humans (id, workspace_id, name, email, organization_id)
+             VALUES ('cy', 'account-a', 'Cy', 'cy@acme.com', 'globex')",
+        ),
+        Some(
+            "INSERT INTO organizations (id, workspace_id, name) VALUES ('globex', 'account-a', 'Globex')",
         ),
     ] {
         if let Some(sql) = later {
@@ -402,13 +406,15 @@ async fn a_row_another_device_adds_to_a_moved_note_follows_it() {
             .await
             .unwrap();
     }
-    let human: String = sqlx::query_scalar(
-        "SELECT human.workspace_id FROM session_participants AS participant
+    let homes: (String, String) = sqlx::query_as(
+        "SELECT human.workspace_id, organization.workspace_id
+         FROM session_participants AS participant
          JOIN humans AS human ON human.id = participant.human_id
+         JOIN organizations AS organization ON organization.id = human.organization_id
          WHERE participant.id = 'with-cy'",
     )
     .fetch_one(a.pool())
     .await
     .unwrap();
-    assert_eq!(human, on_device);
+    assert_eq!(homes, (on_device.clone(), on_device));
 }

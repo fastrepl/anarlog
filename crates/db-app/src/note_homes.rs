@@ -436,6 +436,29 @@ pub(crate) async fn follow_moved_note(
     table: &str,
     row_id: &str,
 ) -> Result<(), sqlx::Error> {
+    if table == "organizations" {
+        let members: Vec<(String, String)> = sqlx::query_as(
+            "SELECT human.id, human.workspace_id FROM humans AS human
+             WHERE human.organization_id = ?1 AND human.workspace_id != ?2
+               AND EXISTS(SELECT 1 FROM note_home_moves
+                          WHERE from_workspace_id = ?2 AND to_workspace_id = human.workspace_id)",
+        )
+        .bind(row_id)
+        .bind(workspace_id)
+        .fetch_all(&mut *conn)
+        .await?;
+        for (human_id, home) in members {
+            if let Some(copy) = copy_into_home(conn, "organizations", "name", row_id, &home).await?
+            {
+                sqlx::query("UPDATE humans SET organization_id = ?1 WHERE id = ?2")
+                    .bind(copy)
+                    .bind(human_id)
+                    .execute(&mut *conn)
+                    .await?;
+            }
+        }
+        return Ok(());
+    }
     let links: &[(&str, &str)] = match table {
         "humans" => &[
             ("session_participants", "human_id"),
@@ -563,21 +586,21 @@ pub(crate) async fn copy_into_home(
     {
         return Ok(Some(existing));
     }
-    // A contact without an email is found again by what its copy keeps.
-    if matched.is_empty()
-        && table == "humans"
-        && let Some(existing) = sqlx::query_scalar::<_, String>(
-            "SELECT copy.id FROM humans AS copy JOIN humans AS source ON source.id = ?1
-             WHERE copy.workspace_id = ?2 AND copy.email = '' AND copy.deleted_at IS NULL
-               AND copy.name = source.name AND copy.created_at = source.created_at
-             ORDER BY copy.id LIMIT 1",
-        )
-        .bind(source_id)
+    // Without a value to match on, a copy moving back finds the row it was copied from.
+    if matched.is_empty() {
+        let candidates: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT id FROM {table}
+             WHERE workspace_id = ?1 AND {match_column} = '' AND deleted_at IS NULL"
+        )))
         .bind(target)
-        .fetch_optional(&mut *conn)
-        .await?
-    {
-        return Ok(Some(existing));
+        .fetch_all(&mut *conn)
+        .await?;
+        if let Some(original) = candidates
+            .into_iter()
+            .find(|candidate| copy_id(&workspace_id, candidate) == source_id)
+        {
+            return Ok(Some(original));
+        }
     }
     let organization_id = if organization_id.is_empty() {
         organization_id
@@ -592,9 +615,7 @@ pub(crate) async fn copy_into_home(
         .await?
         .unwrap_or(organization_id)
     };
-    let copy_id = uuid::Uuid::from_slice(&Sha256::digest(format!("{target}\0{source_id}"))[..16])
-        .expect("a 16-byte slice")
-        .to_string();
+    let copy_id = copy_id(target, source_id);
     let columns: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info(?)")
         .bind(table)
         .fetch_all(&mut *conn)
@@ -621,6 +642,12 @@ pub(crate) async fn copy_into_home(
     .execute(&mut *conn)
     .await?;
     Ok(Some(copy_id))
+}
+
+fn copy_id(target: &str, source_id: &str) -> String {
+    uuid::Uuid::from_slice(&Sha256::digest(format!("{target}\0{source_id}"))[..16])
+        .expect("a 16-byte slice")
+        .to_string()
 }
 
 async fn known_home(
@@ -771,6 +798,9 @@ mod tests {
              INSERT INTO humans (id, workspace_id, name, email, organization_id) VALUES
                ('me', 'me', 'Me', '', ''), ('ada', 'me', 'Ada', 'ada@acme.com', 'acme'),
                ('cy', 'me', 'Cy', '', '');
+             UPDATE humans SET created_at = '2026-01-01T00:00:00Z' WHERE id = 'cy';
+             INSERT INTO humans (id, workspace_id, name, email, created_at)
+               VALUES ('cy-twin', 'me', 'Cy', '', '2026-01-01T00:00:00Z');
              INSERT INTO tags (id, workspace_id, name) VALUES ('urgent', 'me', 'Urgent');
              INSERT INTO sessions (id, workspace_id, owner_user_id, title)
                VALUES ('note', 'me', 'me', 'Plan'), ('team', 'team-workspace', 'me', 'Team');
@@ -778,7 +808,7 @@ mod tests {
                VALUES ('doc', 'me', 'note', 'Agenda');
              INSERT INTO session_participants (id, workspace_id, session_id, human_id)
                VALUES ('with-me', 'me', 'note', 'me'), ('with-ada', 'me', 'note', 'ada'),
-                 ('with-cy', 'me', 'note', 'cy');
+                 ('with-cy', 'me', 'note', 'cy'), ('with-cy-twin', 'me', 'note', 'cy-twin');
              INSERT INTO action_items (id, workspace_id, session_id, assignee_human_id)
                VALUES ('task', 'me', 'note', 'ada');
              INSERT INTO session_tags (id, workspace_id, session_id, tag_id)
@@ -891,19 +921,20 @@ mod tests {
         );
 
         let with_cy = || async {
-            sqlx::query_scalar::<_, String>(
-                "SELECT human_id FROM session_participants WHERE id = 'with-cy'",
+            sqlx::query_as::<_, (String, String)>(
+                "SELECT (SELECT human_id FROM session_participants WHERE id = 'with-cy'),
+                        (SELECT human_id FROM session_participants WHERE id = 'with-cy-twin')",
             )
             .fetch_one(db.pool())
             .await
             .unwrap()
         };
-        let cy_copy = with_cy().await;
-        assert_ne!(cy_copy, "cy");
+        let cy_copies = with_cy().await;
+        assert!(![cy_copies.0.as_str(), "cy", "cy-twin"].contains(&cy_copies.1.as_str()));
         move_session_home(db.pool(), "note", "me").await.unwrap();
-        assert_eq!(with_cy().await, "cy");
+        assert_eq!(with_cy().await, ("cy".to_string(), "cy-twin".to_string()));
         move_session_home(db.pool(), "note", &device).await.unwrap();
-        assert_eq!(with_cy().await, cy_copy);
+        assert_eq!(with_cy().await, cy_copies);
         let (home, _, again, _, tag_again, _) = links().await;
         assert_eq!((home, again, tag_again), (device.clone(), ada, tag));
         let counts: (i64, i64, i64, i64) = sqlx::query_as(
@@ -913,7 +944,7 @@ mod tests {
         .fetch_one(db.pool())
         .await
         .unwrap();
-        assert_eq!(counts, (5, 2, 2, 3));
+        assert_eq!(counts, (7, 2, 2, 3));
         assert!(matches!(
             move_session_home(db.pool(), "team", &device).await,
             Err(NoteHomeError::UnknownHome)
