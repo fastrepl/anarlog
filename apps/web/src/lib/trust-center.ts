@@ -13,7 +13,7 @@ export const securityReviewAnswers = [
     summary:
       "Canonical meeting data stays on employee devices. Fastrepl-operated cloud services run in the United States, while Local-Only, EU BYOK, and customer-hosted deployments keep data out of US cloud servers.",
     detail:
-      "Local notes, transcripts, and recordings live on the employee's computer in local SQLite (for example, ~/Library/Application Support/anarlog/app.db on macOS or %APPDATA%\\anarlog\\app.db on Windows). Fastrepl-operated cloud — accounts, optional Cloud Sync ciphertext, shared notes, and hosted AI/transcription gateways — currently runs in the United States, and we do not offer a certified-cloud EU SKU today. For EU, EEA, Swiss, and UK organizations that cannot send meeting data to US servers, lock cloud_sync_enabled and telemetry_consent to false via managed_settings.json and use on-device transcription (25 European languages via Soniqo on Apple Silicon) plus local models (Ollama/LM Studio), EU-hosted BYOK endpoints (Mistral, Gladia, Speechmatics EU, Azure EU), an internal gateway (such as Bifrost or LiteLLM), or the customer-hosted enterprise capture data plane.",
+      "Local notes, transcripts, and recordings live on the employee's computer in local SQLite (for example, ~/Library/Application Support/anarlog/app.db on macOS or %APPDATA%\\anarlog\\app.db on Windows). Fastrepl-operated cloud — accounts, optional Cloud Sync ciphertext, shared notes, and hosted AI/transcription gateways — currently runs in the United States, and we do not offer a certified-cloud EU SKU today. For EU, EEA, Swiss, and UK organizations that cannot send meeting data to US servers, lock cloud_sync_enabled, telemetry_consent, and antigravity_enabled (Google Antigravity sends meeting content to Google) to false via managed_settings.json and use on-device transcription (25 European languages via Soniqo on Apple Silicon) plus local models (Ollama/LM Studio), EU-hosted BYOK endpoints (Mistral, Gladia, Speechmatics EU, Azure EU), an internal gateway (such as Bifrost or LiteLLM), or the customer-hosted enterprise capture data plane.",
   },
   {
     question: "How long do you keep data?",
@@ -248,7 +248,7 @@ export const euDeploymentModes = [
 export const euGovernancePoints = [
   {
     title: "Data minimization by architecture (GDPR Art. 25)",
-    body: 'Lock cloud_sync_enabled: false, telemetry_consent: false, crash_reporting_consent: false, and audio_retention: "none" alongside an on-device STT provider (soniqo or apple_speech) and either a local LLM (ollama, lmstudio, unsloth, or apple_foundation) or intelligence_disabled: true via managed_settings.json so audio is deleted right after transcription; staying signed out of optional Anarlog Cloud features (sharing and Cloud API) keeps all data on the device.',
+    body: 'Lock cloud_sync_enabled: false, telemetry_consent: false, crash_reporting_consent: false, antigravity_enabled: false, and audio_retention: "none" alongside an on-device STT provider (soniqo or apple_speech) and either a local LLM (ollama, lmstudio, unsloth, or apple_foundation) or intelligence_disabled: true via managed_settings.json so audio is deleted right after transcription; staying signed out of optional Anarlog Cloud features (sharing and Cloud API) keeps all data on the device.',
   },
   {
     title: "Works council (Betriebsrat) friendly governance",
