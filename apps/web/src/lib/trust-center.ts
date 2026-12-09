@@ -27,7 +27,7 @@ export const securityReviewAnswers = [
     summary:
       "Fastrepl does not train models on notes, transcripts, audio, or connected calendar data. Review the selected AI provider if you use hosted or bring-your-own-key models.",
     detail:
-      "Fastrepl does not use notes, transcripts, audio, or connected calendar data to train AI models, and we do not sell that data. If a team uses on-device transcription and a local language model, meeting content never leaves the device for AI. If they use Anarlog Cloud or a bring-your-own-key provider, the audio or text needed for that request goes to the selected provider under that provider's terms — review that provider's retention and training policy before sending sensitive meetings.",
+      "Fastrepl does not use notes, transcripts, audio, or connected calendar data to train AI models, and we do not sell that data. If a team uses on-device transcription and a local language model, meeting content never leaves the device for AI. If they use Anarlog Cloud or a bring-your-own-key provider, the audio or text needed for that request goes to the selected provider under that provider's terms — review that provider's retention and training policy before sending sensitive meetings. Google Antigravity, an optional desktop sign-in to a Google AI plan, sends requests to Google under Google's Antigravity terms, which let Google use them to improve its products with human review; lock it off with antigravity_enabled set to false in managed_settings.json.",
   },
   {
     question: "Who are your subprocessors?",
