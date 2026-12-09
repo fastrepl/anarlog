@@ -202,26 +202,33 @@ impl Transcript {
                         word_ids: serde_json::from_value(value["word_ids"].clone())
                             .map_err(failure)?,
                     }
-                } else {
-                    let channel = value["channel"]
-                        .as_i64()
-                        .map(|channel| channel as i32)
-                        .or_else(|| anchor.map(|word| word.channel));
-                    let speaker = value["speaker_index"]
+                } else if let Some(channel) =
+                    value["channel"].as_i64().map(|channel| channel as i32)
+                {
+                    match value["speaker_index"]
                         .as_i64()
                         .map(|speaker| speaker as i32)
-                        .or_else(|| {
-                            anchor.and_then(|word| speakers.get(&word.id).copied().flatten())
-                        });
-                    match (channel, speaker) {
-                        (Some(channel), Some(speaker_index)) => IdentityScope::ChannelSpeaker {
+                    {
+                        Some(speaker_index) => IdentityScope::ChannelSpeaker {
                             channel: channel.into(),
                             speaker_index,
                         },
-                        (Some(channel), None) => IdentityScope::Channel {
+                        None => IdentityScope::Channel {
                             channel: channel.into(),
                         },
-                        _ => continue,
+                    }
+                } else {
+                    let Some(anchor) = anchor else {
+                        continue;
+                    };
+                    match speakers.get(&anchor.id).copied().flatten() {
+                        Some(speaker_index) => IdentityScope::ChannelSpeaker {
+                            channel: anchor.channel.into(),
+                            speaker_index,
+                        },
+                        None => IdentityScope::Channel {
+                            channel: anchor.channel.into(),
+                        },
                     }
                 };
                 assignments.push(IdentityAssignment {

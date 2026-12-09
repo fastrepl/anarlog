@@ -207,7 +207,8 @@ impl TranscriptStore {
             match &text {
                 Some(text) => snapshot.words[index].text = text.clone(),
                 None => {
-                    snapshot.words.remove(index);
+                    let removed = snapshot.words.remove(index);
+                    prune_deleted_word_hints(snapshot, &removed);
                 }
             }
             Ok(())
@@ -1697,6 +1698,91 @@ fn trim_segment_assignment_hint(
         hint["word_id"] = json!(next_anchor);
     }
     SegmentHintTrim::Retained(hint)
+}
+
+/// Drops `provider_speaker_index` hints for a deleted word, trims/re-anchors segment
+/// assignments, and materializes/re-anchors assignments that pointed at the deleted word.
+fn prune_deleted_word_hints(snapshot: &mut Transcript, removed: &Word) {
+    if snapshot.words.iter().any(|word| word.id == removed.id) {
+        return;
+    }
+    let removed_provider = snapshot
+        .hints
+        .iter()
+        .rfind(|hint| {
+            hint["type"].as_str() == Some("provider_speaker_index")
+                && hint["word_id"].as_str() == Some(removed.id.as_str())
+        })
+        .and_then(|hint| super::model::hint_value(hint).ok());
+    let removed_channel = removed_provider
+        .as_ref()
+        .and_then(|value| value["channel"].as_i64())
+        .unwrap_or(i64::from(removed.channel));
+    let removed_speaker_index = match &removed_provider {
+        Some(value) => value["speaker_index"].as_i64(),
+        None => removed.extra.get("speaker_index").and_then(Value::as_i64),
+    };
+    let mut used_ids: std::collections::HashSet<String> = snapshot
+        .hints
+        .iter()
+        .filter_map(|hint| hint["id"].as_str().map(str::to_owned))
+        .collect();
+    let removed_ids = std::collections::HashSet::from([removed.id.as_str()]);
+    let fallback_anchor = snapshot
+        .words
+        .iter()
+        .find(|word| i64::from(word.channel) == removed_channel)
+        .or_else(|| snapshot.words.first())
+        .map(|word| word.id.clone());
+    let mut hints = Vec::with_capacity(snapshot.hints.len());
+    for hint in std::mem::take(&mut snapshot.hints) {
+        if hint["type"].as_str() == Some("provider_speaker_index")
+            && hint["word_id"].as_str() == Some(removed.id.as_str())
+        {
+            continue;
+        }
+        match trim_segment_assignment_hint(hint, &removed_ids, None, &mut used_ids) {
+            SegmentHintTrim::Removed => {}
+            SegmentHintTrim::Retained(hint) => hints.push(hint),
+            SegmentHintTrim::NotSegment(mut hint) => {
+                if matches!(
+                    hint["type"].as_str(),
+                    Some("automatic_speaker_assignment" | "user_speaker_assignment")
+                ) && hint["word_id"].as_str() == Some(removed.id.as_str())
+                {
+                    if let Ok(mut value) = super::model::hint_value(&hint)
+                        && value.is_object()
+                        && value["scope"] != "segment"
+                        && value.get("scope").is_none_or(|scope| !scope.is_object())
+                    {
+                        if value["channel"].as_i64().is_some() {
+                            if value.get("scope").and_then(Value::as_str) != Some("speaker") {
+                                value["scope"] = json!("speaker");
+                            }
+                            if value.get("speaker_index").is_none() {
+                                value["speaker_index"] = Value::Null;
+                            }
+                        } else {
+                            value["scope"] = json!("speaker");
+                            value["channel"] = json!(removed_channel);
+                            value["speaker_index"] =
+                                removed_speaker_index.map_or(Value::Null, |index| json!(index));
+                        }
+                        hint["value"] = if hint["value"].is_string() {
+                            Value::String(value.to_string())
+                        } else {
+                            value
+                        };
+                    }
+                    if let Some(anchor) = &fallback_anchor {
+                        hint["word_id"] = json!(anchor);
+                    }
+                }
+                hints.push(hint);
+            }
+        }
+    }
+    snapshot.hints = hints;
 }
 
 /// Shipping's `unifyProviderSpeakerIndex`: the words' provider speaker index becomes

@@ -13,8 +13,10 @@ pub struct TranscriptContentUpdate<'a> {
     pub id: &'a str,
     pub session_id: &'a str,
     pub current_words_json: &'a str,
+    pub current_speaker_hints_json: &'a str,
     pub current_memo: &'a str,
     pub next_words_json: &'a str,
+    pub next_speaker_hints_json: &'a str,
     pub next_memo: &'a str,
     pub updated_at: &'a str,
 }
@@ -99,19 +101,22 @@ pub async fn update_session_transcript(
 ) -> Result<u64, sqlx::Error> {
     let result = sqlx::query(
         "UPDATE transcripts
-         SET words_json = ?, memo = ?, updated_at = ?
+         SET words_json = ?, speaker_hints_json = ?, memo = ?, content_revision = content_revision + 1, updated_at = ?
          WHERE id = ?
            AND session_id = ?
            AND words_json = ?
+           AND speaker_hints_json = ?
            AND memo = ?
            AND deleted_at IS NULL",
     )
     .bind(update.next_words_json)
+    .bind(update.next_speaker_hints_json)
     .bind(update.next_memo)
     .bind(update.updated_at)
     .bind(update.id)
     .bind(update.session_id)
     .bind(update.current_words_json)
+    .bind(update.current_speaker_hints_json)
     .bind(update.current_memo)
     .execute(&mut *conn)
     .await?;
