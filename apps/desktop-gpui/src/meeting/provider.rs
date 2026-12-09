@@ -1,7 +1,7 @@
 use std::{
     collections::{BTreeMap, VecDeque},
     sync::Arc,
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 use anlg_http::ANARLOG_USER_AGENT;
@@ -25,6 +25,12 @@ const CLOUD_TIMEOUT: Duration = Duration::from_secs(60);
 // Local and LAN-hosted models can spend minutes loading weights, prefilling long
 // transcripts, or reasoning before emitting the first visible token.
 const LOCAL_TIMEOUT: Duration = Duration::from_secs(300);
+// Shipping's `streamText` retried a request that failed before streaming began four times,
+// doubling a two-second delay.
+const MAX_RETRIES: u32 = 4;
+const FIRST_RETRY_DELAY: Duration = Duration::from_secs(2);
+// A server asking for a longer wait (a daily or subscription quota) fails at once instead.
+const MAX_RETRY_AFTER: Duration = Duration::from_secs(60);
 
 pub(crate) fn is_local_provider(provider: &str, base_url: &str) -> bool {
     matches!(
@@ -40,6 +46,63 @@ fn request_timeout(provider: &str, base_url: &str) -> Duration {
     } else {
         CLOUD_TIMEOUT
     }
+}
+
+fn backoff(retries: u32) -> Duration {
+    FIRST_RETRY_DELAY * 2u32.pow(retries)
+}
+
+/// How long to wait before repeating a request the server may accept later: timeouts,
+/// conflicts, rate limits, and server errors, honouring `retry-after` when it's short.
+fn retry_delay(
+    status: reqwest::StatusCode,
+    headers: &reqwest::header::HeaderMap,
+    retries: u32,
+) -> Option<Duration> {
+    if !matches!(status.as_u16(), 408 | 409 | 429 | 500..=599) {
+        return None;
+    }
+    let header = |name| headers.get(name).and_then(|value| value.to_str().ok());
+    let requested = header("retry-after-ms")
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .map(Duration::from_millis)
+        .or_else(|| {
+            let value = header("retry-after")?.trim();
+            value
+                .parse::<u64>()
+                .map(Duration::from_secs)
+                .ok()
+                .or_else(|| {
+                    let at = httpdate::parse_http_date(value).ok()?;
+                    Some(at.duration_since(SystemTime::now()).unwrap_or_default())
+                })
+        });
+    match requested {
+        Some(wait) if wait > MAX_RETRY_AFTER => None,
+        Some(wait) => Some(wait),
+        None => Some(backoff(retries)),
+    }
+}
+
+/// Whether a request that failed before any response is worth repeating: a refused, reset or
+/// aborted connection. Timeouts and TLS failures, such as an expired certificate, fail at once.
+fn retryable_send_error(error: &reqwest::Error) -> bool {
+    if error.is_timeout() {
+        return false;
+    }
+    let mut source = std::error::Error::source(error);
+    while let Some(cause) = source {
+        if let Some(io) = cause.downcast_ref::<std::io::Error>() {
+            return matches!(
+                io.kind(),
+                std::io::ErrorKind::ConnectionRefused
+                    | std::io::ErrorKind::ConnectionReset
+                    | std::io::ErrorKind::ConnectionAborted
+            );
+        }
+        source = cause.source();
+    }
+    false
 }
 
 #[derive(Clone, Copy)]
@@ -93,13 +156,17 @@ impl HttpProvider {
             _ => Protocol::OpenAi,
         };
         let timeout = request_timeout(&connection.provider, &connection.base_url);
+        let mut client = reqwest::Client::builder()
+            .user_agent(ANARLOG_USER_AGENT)
+            .connect_timeout(Duration::from_secs(15))
+            .redirect(reqwest::redirect::Policy::none());
+        if reqwest::Url::parse(connection.base_url.trim())
+            .is_ok_and(|url| url.host_str().is_some_and(anlg_http::is_loopback_host))
+        {
+            client = client.no_proxy();
+        }
         Ok(Self {
-            client: reqwest::Client::builder()
-                .user_agent(ANARLOG_USER_AGENT)
-                .connect_timeout(Duration::from_secs(15))
-                .redirect(reqwest::redirect::Policy::none())
-                .build()
-                .map_err(failure)?,
+            client: client.build().map_err(failure)?,
             connection,
             protocol,
             timeout,
@@ -286,9 +353,8 @@ impl ProviderAdapter for HttpProvider {
                     "enhance"
                 },
             );
-            if !self.connection.device_fingerprint.is_empty() {
-                builder =
-                    builder.header("x-device-fingerprint", &self.connection.device_fingerprint);
+            if let Some((name, value)) = anlg_host::usage_data_header() {
+                builder = builder.header(name, value);
             }
         }
         let subscription_provider = subscription
@@ -299,11 +365,31 @@ impl ProviderAdapter for HttpProvider {
             if body.to_string().len() > MAX_TEXT {
                 return Err(failure("Provider input exceeds context limit."));
             }
-            let response = tokio::select! {
-                _ = request.cancellation.cancelled() => return Err(ServiceError::Cancelled),
-                result = tokio::time::timeout(timeout, builder.send()) =>
-                    result.map_err(|_| failure("Provider connection timed out."))?
-                        .map_err(|_| failure("Provider connection failed."))?,
+            let mut retries = 0;
+            let response = loop {
+                let attempt = builder
+                    .try_clone()
+                    .ok_or_else(|| failure("Provider request can't be repeated."))?;
+                let result = tokio::select! {
+                    _ = request.cancellation.cancelled() => return Err(ServiceError::Cancelled),
+                    result = tokio::time::timeout(timeout, attempt.send()) =>
+                        result.map_err(|_| failure("Provider connection timed out."))?,
+                };
+                let delay = match &result {
+                    Ok(response) => retry_delay(response.status(), response.headers(), retries),
+                    Err(error) if retryable_send_error(error) => Some(backoff(retries)),
+                    Err(_) => None,
+                };
+                match delay {
+                    Some(delay) if retries < MAX_RETRIES => {
+                        retries += 1;
+                        tokio::select! {
+                            _ = request.cancellation.cancelled() => return Err(ServiceError::Cancelled),
+                            _ = tokio::time::sleep(delay) => {}
+                        }
+                    }
+                    _ => break result.map_err(|_| failure("Provider connection failed."))?,
+                }
             };
             if !response.status().is_success() {
                 let code = response.status().as_u16();
@@ -1219,7 +1305,6 @@ mod tests {
             base_url: format!("{}/v1", server.uri()),
             api_key: "test-key".into(),
             self_human_id: None,
-            device_fingerprint: String::new(),
         })
         .unwrap();
 
@@ -1245,6 +1330,133 @@ mod tests {
             }
         }
         assert_eq!(text, "ok");
+    }
+
+    #[tokio::test]
+    async fn refused_and_reset_requests_retry_but_tls_failures_fail_at_once() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let client = reqwest::Client::new();
+        let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let refused_url = format!("http://{}/", closed.local_addr().unwrap());
+        drop(closed);
+        let refused = client.get(refused_url).send().await.unwrap_err();
+        assert!(retryable_send_error(&refused));
+
+        // The server accepts the request, then resets the connection before any response.
+        let resetting = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let reset_url = format!("http://{}/", resetting.local_addr().unwrap());
+        let reset_server = tokio::spawn(async move {
+            while let Ok((mut socket, _)) = resetting.accept().await {
+                let _ = socket.read(&mut [0; 1024]).await;
+                let _ = socket.set_zero_linger();
+            }
+        });
+        let reset = client.post(reset_url).body("{}").send().await.unwrap_err();
+        assert!(!reset.is_connect());
+        assert!(retryable_send_error(&reset));
+        reset_server.abort();
+
+        // A plain HTTP server behind an https URL fails the TLS handshake inside the connector.
+        let plain = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let tls_url = format!("https://{}/", plain.local_addr().unwrap());
+        let tls_server = tokio::spawn(async move {
+            let mut open = Vec::new();
+            while let Ok((mut socket, _)) = plain.accept().await {
+                let _ = socket.write_all(b"HTTP/1.1 200 OK\r\n\r\n").await;
+                open.push(socket);
+            }
+        });
+        let tls = client.get(tls_url).send().await.unwrap_err();
+        assert!(tls.is_connect());
+        assert!(!retryable_send_error(&tls));
+        tls_server.abort();
+    }
+
+    #[tokio::test]
+    async fn overloaded_and_rate_limited_requests_retry_unless_the_wait_is_long() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let request = || Request {
+            session: desktop_runtime::SessionId("s1".into()),
+            messages: vec![Message {
+                id: "m1".into(),
+                role: Role::User,
+                parts: vec![Part::Text {
+                    text: "Summarize".into(),
+                }],
+            }],
+            tools_allowed: false,
+            structured: None,
+            cancellation: CancellationToken::new(),
+        };
+        let provider = |server: &MockServer| {
+            HttpProvider::new(Connection {
+                provider: "custom".into(),
+                model: "test-model".into(),
+                base_url: format!("{}/v1", server.uri()),
+                api_key: "test-key".into(),
+                self_human_id: None,
+            })
+            .unwrap()
+        };
+
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(529).insert_header("retry-after-ms", "10"))
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "0"))
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "text/event-stream")
+                    .set_body_string(concat!(
+                        "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\n",
+                        "data: [DONE]\n\n"
+                    )),
+            )
+            .mount(&server)
+            .await;
+        let mut stream = provider(&server).stream(request()).await.unwrap();
+        let mut text = String::new();
+        while let Some(event) = stream.next().await {
+            if let ProviderEvent::Text(chunk) = event.unwrap() {
+                text.push_str(&chunk);
+            }
+        }
+        assert_eq!(text, "ok");
+        assert_eq!(server.received_requests().await.unwrap().len(), 3);
+
+        let quota = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "3600"))
+            .mount(&quota)
+            .await;
+        assert!(provider(&quota).stream(request()).await.is_err());
+        assert_eq!(quota.received_requests().await.unwrap().len(), 1);
+
+        let dated = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(
+                ResponseTemplate::new(429)
+                    .insert_header("retry-after", "Thu, 31 Dec 2099 23:59:59 GMT"),
+            )
+            .mount(&dated)
+            .await;
+        assert!(provider(&dated).stream(request()).await.is_err());
+        assert_eq!(dated.received_requests().await.unwrap().len(), 1);
     }
 
     #[tokio::test]
@@ -1324,7 +1536,6 @@ mod tests {
             base_url: format!("{}/openai/v1///?api-version=2024-06-01", server.uri()),
             api_key: "   ".into(),
             self_human_id: None,
-            device_fingerprint: String::new(),
         })
         .unwrap();
 
@@ -1370,7 +1581,6 @@ mod tests {
                 base_url: base_url.into(),
                 api_key: String::new(),
                 self_human_id: None,
-                device_fingerprint: String::new(),
             })
             .unwrap()
             .timeout
@@ -1498,7 +1708,6 @@ mod tests {
             base_url: format!("http://{addr}/v1"),
             api_key: String::new(),
             self_human_id: None,
-            device_fingerprint: String::new(),
         })
         .unwrap();
         assert_eq!(provider.timeout, LOCAL_TIMEOUT);
@@ -1529,7 +1738,6 @@ mod tests {
             base_url: format!("http://{addr}/v1"),
             api_key: String::new(),
             self_human_id: None,
-            device_fingerprint: String::new(),
         })
         .unwrap()
         .with_timeout(Duration::from_millis(60))

@@ -13,6 +13,7 @@ pub(crate) mod navigation;
 pub mod onboarding;
 mod pages;
 mod preferences_view;
+pub(crate) use preferences_view::GENERAL_SETTINGS_KEYS;
 pub mod processing;
 mod profile;
 pub(crate) mod provider_catalog;
@@ -518,7 +519,7 @@ impl ProductPane {
         crate::telemetry::track(
             "upgrade_clicked",
             &[
-                ("plan", serde_json::json!("pro")),
+                ("target_plan", serde_json::json!("pro")),
                 ("period", serde_json::json!("monthly")),
                 ("source", serde_json::json!("feature_gate")),
             ],

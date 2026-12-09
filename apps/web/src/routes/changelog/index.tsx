@@ -3,7 +3,6 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { ArrowRight } from "@anlg/ui/components/icons";
 import { cn } from "@anlg/utils";
 
-import { ChangelogAvailability } from "@/components/changelog-availability";
 import { SiteFooter } from "@/components/site-footer";
 import { changelogEntries, formatChangelogDate } from "@/lib/changelog";
 import {
@@ -124,7 +123,6 @@ function Component() {
                           {formatChangelogDate(entry.date)}
                         </time>
                       )}
-                      <ChangelogAvailability entry={entry} />
                     </header>
                     <p className="text-brand-dark group-hover:text-brand-dark text-base leading-7 transition-colors md:text-lg md:leading-8">
                       {getEntrySummary(entry.summary ?? entry.content)}

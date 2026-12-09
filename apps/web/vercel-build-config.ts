@@ -39,14 +39,23 @@ export function versionsFrom(version: string) {
 // appends the request's query to the redirect, so the channel reaches CrabNebula unchanged.
 export function desktopUpdateRoutes(bridgeVersion: string | null) {
   const host = { type: "host" as const, value: "desktop.anarlog.so" };
+  const stable = { type: "query" as const, key: "channel", value: "stable" };
   const gate = bridgeVersion
     ? [
+        // Windows 1.4.36 fails on any `200` download (its resume code truncates an append-only
+        // file, which Windows refuses), so its manifest points at /update-asset/ below.
+        {
+          src: "^/update/windows-x86_64-nsis/1\\.4\\.36$",
+          has: [host, stable],
+          status: 302,
+          headers: {
+            Location:
+              "https://desktop.anarlog.so/api/desktop/windows-bridge-feed",
+          },
+        },
         {
           src: `^/update/([^/]+)/(${versionsFrom(bridgeVersion)})$`,
-          has: [
-            host,
-            { type: "query" as const, key: "channel", value: "stable" },
-          ],
+          has: [host, stable],
           status: 302,
           headers: {
             Location: `https://cdn.crabnebula.app/update/${GPUI_CRABNEBULA_APP}/$1/$2`,
@@ -54,8 +63,28 @@ export function desktopUpdateRoutes(bridgeVersion: string | null) {
         },
       ]
     : [];
+  // CrabNebula answers a ranged request with `206` and the full installer.
+  const asset = {
+    src: "^/update-asset/([0-9A-Z]{26})$",
+    has: [host],
+    dest: "https://cdn.crabnebula.app/asset/$1",
+    headers: { "Vercel-CDN-Cache-Control": "no-store" },
+  };
   return [
     ...gate,
+    {
+      ...asset,
+      missing: [{ type: "header" as const, key: "range" }],
+      transforms: [
+        {
+          type: "request.headers" as const,
+          op: "set" as const,
+          target: { key: "Range" },
+          args: "bytes=0-",
+        },
+      ],
+    },
+    asset,
     {
       src: "^/update/(.*)$",
       has: [host],

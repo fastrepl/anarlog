@@ -60,7 +60,13 @@ const config = defineConfig(async ({ command }): Promise<UserConfig> => {
             runtime: "nodejs22.x",
             regions: ["sfo1"],
             maxDuration: 300,
-            environment: { APP_VERSION: process.env.VITE_APP_VERSION ?? "dev" },
+            // Only web_cd's production deploy sets VITE_APP_VERSION; any other build is a preview.
+            environment: {
+              APP_VERSION: process.env.VITE_APP_VERSION ?? "dev",
+              SENTRY_ENVIRONMENT: process.env.VITE_APP_VERSION
+                ? "production"
+                : "preview",
+            },
           },
         },
       }),

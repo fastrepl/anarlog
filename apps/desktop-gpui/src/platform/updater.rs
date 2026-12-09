@@ -8,7 +8,6 @@ use std::{
     fs,
     io::{Cursor, Write},
     path::{Component, Path, PathBuf},
-    process::Command,
     sync::Mutex,
 };
 
@@ -435,7 +434,7 @@ impl NativeInstaller {
             Err(error) => return Err(failure(error)),
         }
         // Shipping touches the bundle so Finder and Launch Services see the new version.
-        let _ = Command::new("/usr/bin/touch")
+        let _ = super::process::command("/usr/bin/touch")
             .arg(&self.installation)
             .status();
         Ok(())
@@ -453,7 +452,7 @@ fn app_bundle(executable: &Path) -> Option<PathBuf> {
 }
 
 fn designated_requirement(bundle: &Path) -> Result<String> {
-    let output = Command::new("/usr/bin/codesign")
+    let output = super::process::command("/usr/bin/codesign")
         .args(["-d", "-r-"])
         .arg(bundle)
         .output()
@@ -466,7 +465,7 @@ fn designated_requirement(bundle: &Path) -> Result<String> {
 }
 
 fn verify_bundle(bundle: &Path, requirement: &str) -> Result<()> {
-    let verified = Command::new("/usr/bin/codesign")
+    let verified = super::process::command("/usr/bin/codesign")
         .args(["--verify", "--deep", "--strict"])
         .arg(format!("-R={requirement}"))
         .arg(bundle)
@@ -524,7 +523,7 @@ fn admin_replace_args(package: &Path, installation: &Path) -> Result<[String; 2]
 /// install, replaces atomically on that volume, and removes the stage once complete.
 fn replace_as_administrator(package: &Path, installation: &Path) -> Result<()> {
     let args = admin_replace_args(package, installation)?;
-    let moved = Command::new("/usr/bin/osascript")
+    let moved = super::process::command("/usr/bin/osascript")
         .args(["-e", ADMIN_REPLACE_SCRIPT, "--"])
         .args(&args)
         .status()

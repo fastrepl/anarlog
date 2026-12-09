@@ -29,6 +29,8 @@ pub enum CaptureMode {
     RecordOnly,
     /// Live transcription was requested but fell back to recording only.
     FallbackRecordOnly,
+    /// Transcription needs setup, so the audio is recorded to transcribe later.
+    SetupRequired(super::config::Setup),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -161,9 +163,10 @@ impl LiveState {
             session,
             mode,
             amplitude: level(mic).hypot(level(speaker)).min(1.),
-            capture: match (update.live_active, update.requested_live) {
-                (Some(false), Some(true)) => CaptureMode::FallbackRecordOnly,
-                (Some(false), _) => CaptureMode::RecordOnly,
+            capture: match (update.setup, update.live_active, update.requested_live) {
+                (Some(setup), ..) => CaptureMode::SetupRequired(setup),
+                (None, Some(false), Some(true)) => CaptureMode::FallbackRecordOnly,
+                (None, Some(false), _) => CaptureMode::RecordOnly,
                 _ => CaptureMode::Live,
             },
             warning: capture_warning(&update.health, update.audio_interrupted).map(Into::into),
@@ -282,6 +285,8 @@ mod tests {
             degraded: None,
             stalled: false,
             provider: "deepgram".into(),
+            setup: None,
+            audio_stopped_at_ms: None,
         }
     }
 

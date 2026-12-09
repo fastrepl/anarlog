@@ -54,7 +54,7 @@ pub const STT: &[ProviderInfo] = &[
     },
     ProviderInfo {
         id: "local_file",
-        name: "BYO-model",
+        name: "Whisper",
         badge: Some("On device"),
         base_url: "",
         needs_base_url: false,
@@ -776,6 +776,16 @@ pub fn stt_models(provider: &str) -> &'static [&'static str] {
         "anarlog" => &["cloud"],
         "soniqo" => &["soniqo-parakeet-streaming", "soniqo-parakeet-batch"],
         "apple_speech" => &["apple-speech"],
+        "local_file" => &[
+            "whisper-tiny",
+            "whisper-tiny-en",
+            "whisper-base",
+            "whisper-base-en",
+            "whisper-small",
+            "whisper-small-en",
+            "whisper-large-turbo",
+            "local-file",
+        ],
         "deepgram" => &[
             "flux-general-multi",
             "flux-general-en",
@@ -887,6 +897,13 @@ pub fn stt_model_label(model: &str) -> &str {
         "qwen3-asr" => "Qwen3 ASR",
         "cloud" => "Pro (Cloud)",
         "local-file" => "whisper.cpp .bin",
+        "whisper-tiny" => "Whisper Tiny (Multilingual)",
+        "whisper-tiny-en" => "Whisper Tiny (English)",
+        "whisper-base" => "Whisper Base (Multilingual)",
+        "whisper-base-en" => "Whisper Base (English)",
+        "whisper-small" => "Whisper Small (Multilingual)",
+        "whisper-small-en" => "Whisper Small (English)",
+        "whisper-large-turbo" => "Whisper Large Turbo (Multilingual)",
         "nova-3" | "nova-3-general" => "Nova 3",
         "nova-3-medical" => "Nova 3 Medical",
         "flux-general-multi" => "Flux General Multilingual",
@@ -996,10 +1013,21 @@ pub fn stt_model_label(model: &str) -> &str {
     }
 }
 
+/// The transcription model a saved choice means. Picking Anarlog while its hosted model was
+/// locked used to save no model, which no start could use even after the plan began.
+pub fn stt_model<'a>(provider: &str, model: &'a str) -> &'a str {
+    if model.is_empty() && matches!(provider, "anarlog" | "hyprnote") {
+        "cloud"
+    } else {
+        model
+    }
+}
+
 /// `getDefaultSttModel` (`stt/model-selection.ts`): the model a provider without a model list
 /// starts with.
 pub fn default_stt_model(provider: &str) -> Option<&'static str> {
     Some(match provider {
+        "anarlog" => "cloud",
         "soniqo" => "soniqo-parakeet-streaming",
         "apple_speech" => "apple-speech",
         "local_file" => "local-file",

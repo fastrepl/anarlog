@@ -142,12 +142,69 @@ fn is_safe_identifier(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || b"_.:/-".contains(&byte))
 }
 
+/// Keeps demangled Rust names such as `<T as Trait>::poll` and `run::{{closure}}`, which carry no
+/// runtime data, but nothing that could hold a path.
 fn is_safe_frame_symbol(value: &str) -> bool {
     !value.is_empty()
-        && value.len() <= 160
+        && value.len() <= 512
         && value
             .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"_:.$<>-[]".contains(&byte))
+            .all(|byte| byte.is_ascii_alphanumeric() || b"_:.$<>-[]{}(),&*'#! ".contains(&byte))
+}
+
+fn path_parts(path: &str) -> Vec<&str> {
+    path.split(['/', '\\'])
+        .filter(|part| !part.is_empty())
+        .collect()
+}
+
+/// Cargo's home on the build machine, where it unpacks dependency sources.
+fn cargo_home() -> Vec<&'static str> {
+    match (option_env!("CARGO_HOME"), option_env!("HOME")) {
+        (Some(cargo_home), _) => path_parts(cargo_home),
+        (None, Some(home)) => path_parts(home).into_iter().chain([".cargo"]).collect(),
+        (None, None) => Vec::new(),
+    }
+}
+
+fn strip_root<'a>(parts: &'a [&'a str], root: &[&'a str]) -> Option<&'a [&'a str]> {
+    if root.is_empty() {
+        return None;
+    }
+    parts.strip_prefix(root)
+}
+
+/// A frame's source file below a build-time root whose layout is known: this workspace
+/// (`apps/api/src/main.rs`), Cargo's registry (`<cargo home>/registry/src/<index>/tokio-1.47.1/...`
+/// keeps `tokio-1.47.1/...`) or its git checkouts (`<repo>-<hash>/<rev>/...`). Any other path
+/// keeps only its file name, never a directory the build machine chose.
+fn source_file(path: &str) -> Option<String> {
+    let parts = path_parts(path);
+    // This crate is built from `<workspace>/crates/user-error`.
+    let workspace = path_parts(env!("CARGO_MANIFEST_DIR"));
+    let workspace = &workspace[..workspace.len().saturating_sub(2)];
+    let relative = match strip_root(&parts, &cargo_home()) {
+        Some(["registry", "src", _index, dependency @ ..]) => Some(dependency),
+        Some(["git", "checkouts", dependency @ ..]) => Some(dependency),
+        Some(_) => None,
+        None => strip_root(&parts, workspace),
+    };
+    let relative = match relative {
+        Some(relative) if !relative.is_empty() && !relative.contains(&"..") => relative.join("/"),
+        _ => parts.last()?.to_string(),
+    };
+    is_safe_identifier(&relative).then_some(relative)
+}
+
+/// Only a signed-in account's UUID, which is also its PostHog distinct id, identifies a user.
+fn account_user(user: Option<sentry::User>) -> Option<sentry::User> {
+    let id = user?
+        .id
+        .filter(|id| sentry::types::Uuid::parse_str(id).is_ok())?;
+    Some(sentry::User {
+        id: Some(id),
+        ..Default::default()
+    })
 }
 
 fn sanitize_stacktrace(stacktrace: &mut sentry::protocol::Stacktrace) {
@@ -157,8 +214,12 @@ fn sanitize_stacktrace(stacktrace: &mut sentry::protocol::Stacktrace) {
             .function
             .take()
             .filter(|value| is_safe_frame_symbol(value));
-        frame.filename = Some("source".to_string());
-        frame.abs_path = None;
+        frame.filename = frame
+            .abs_path
+            .take()
+            .or(frame.filename.take())
+            .and_then(|path| source_file(&path))
+            .or_else(|| Some("source".to_string()));
         frame.module = None;
         frame.package = None;
         frame.symbol = None;
@@ -167,6 +228,26 @@ fn sanitize_stacktrace(stacktrace: &mut sentry::protocol::Stacktrace) {
         frame.post_context.clear();
         frame.vars.clear();
         frame.addr_mode = None;
+    }
+}
+
+fn is_safe_route(value: &str) -> bool {
+    value.starts_with('/')
+        && value.len() <= 128
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"_.:/-{}*".contains(&byte))
+}
+
+/// A field of the tracing event, or of its enclosing span as `span:field`.
+fn tracing_field(event: &Event<'_>, key: &str) -> Option<String> {
+    let Some(Context::Other(fields)) = event.contexts.get("Rust Tracing Fields") else {
+        return None;
+    };
+    match fields.get(key)? {
+        Value::String(value) => Some(value.clone()),
+        Value::Number(value) => Some(value.to_string()),
+        _ => None,
     }
 }
 
@@ -180,7 +261,35 @@ pub fn sanitize_sentry_event(mut event: Event<'static>) -> Option<Event<'static>
         .as_deref()
         .filter(|value| is_safe_identifier(value))
         .map(str::to_owned);
-    event.user = None;
+    // The event's own field wins over the one recorded on the request span.
+    let first_field = |keys: &[&str], is_safe: fn(&str) -> bool| {
+        keys.iter()
+            .find_map(|key| tracing_field(&event, key).filter(|value| is_safe(value)))
+    };
+    let cause_tags = [
+        (
+            "error.type",
+            first_field(
+                &["error.type", "http_request:error.type"],
+                is_safe_identifier,
+            ),
+        ),
+        (
+            "http.response.status_code",
+            first_field(
+                &[
+                    "http.response.status_code",
+                    "http_request:http.response.status_code",
+                ],
+                is_safe_identifier,
+            ),
+        ),
+        (
+            "http.route",
+            first_field(&["http_request:http.route"], is_safe_route),
+        ),
+    ];
+    event.user = account_user(event.user.take());
     event.request = None;
     event.contexts.clear();
     event.breadcrumbs = Default::default();
@@ -208,6 +317,11 @@ pub fn sanitize_sentry_event(mut event: Event<'static>) -> Option<Event<'static>
                 | "service.namespace"
         ) && is_safe_identifier(value)
     });
+    for (tag, value) in cause_tags {
+        if let Some(value) = value {
+            event.tags.insert(tag.to_string(), value);
+        }
+    }
 
     if let Some(stacktrace) = &mut event.stacktrace {
         sanitize_stacktrace(stacktrace);
@@ -247,7 +361,17 @@ pub fn sanitize_sentry_event(mut event: Event<'static>) -> Option<Event<'static>
         event
             .tags
             .insert("anarlog.operation".to_string(), grouping_key.clone());
-        event.fingerprint = vec!["server_error".into(), grouping_key.into()].into();
+        let mut fingerprint = vec!["server_error".to_string(), grouping_key];
+        fingerprint.extend(
+            ["error.type", "http.route"]
+                .into_iter()
+                .filter_map(|tag| event.tags.get(tag).cloned()),
+        );
+        event.fingerprint = fingerprint
+            .into_iter()
+            .map(Into::into)
+            .collect::<Vec<_>>()
+            .into();
     }
 
     Some(event)
@@ -334,17 +458,58 @@ mod tests {
     }
 
     #[test]
-    fn sanitizer_replaces_stack_paths_with_a_fixed_source_name() {
+    fn sanitizer_keeps_function_names_and_only_crate_relative_stack_files() {
+        let workspace_file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(2)
+            .unwrap()
+            .join("apps/api/src/routes/sync/push.rs");
+        let cargo_file = |path: &str| format!("/{}/{path}", cargo_home().join("/"));
+        let frame = |function: &str, filename: &str, abs_path: &str| Frame {
+            function: Some(function.to_string()),
+            filename: Some(filename.to_string()),
+            abs_path: Some(abs_path.to_string()),
+            module: Some("private.module".to_string()),
+            ..Default::default()
+        };
         let event = Event {
             exception: vec![Exception {
                 ty: "IoError".to_string(),
                 stacktrace: Some(Stacktrace {
-                    frames: vec![Frame {
-                        filename: Some("private@example.com.rs".to_string()),
-                        abs_path: Some("/Users/alice/private.rs".to_string()),
-                        module: Some("private.module".to_string()),
-                        ..Default::default()
-                    }],
+                    frames: vec![
+                        frame(
+                            "private@example.com",
+                            "private@example.com.rs",
+                            "/Users/alice/private.rs",
+                        ),
+                        frame(
+                            "api::routes::sync::push::{{closure}}",
+                            "push.rs",
+                            workspace_file.to_str().unwrap(),
+                        ),
+                        frame(
+                            "<tokio::runtime::task::Task<T> as core::future::future::Future>::poll",
+                            "mod.rs",
+                            &cargo_file("registry/src/index.crates.io-1949cf8c6b5b557f/tokio-1.47.1/src/runtime/task/mod.rs"),
+                        ),
+                        frame(
+                            "gpui::app::App::update",
+                            "app.rs",
+                            &cargo_file("git/checkouts/zed-a1b2c3d4e5f60718/f00dfee/crates/gpui/src/app.rs"),
+                        ),
+                        frame("ffi_call", "ffi.c", "/srv/git/checkouts/alice/side-project/ffi.c"),
+                        frame("ffi_call", "ffi.c", "/srv/registry/src/owners/alice/private/ffi.c"),
+                        frame(
+                            "build_script_build::main",
+                            "build.rs",
+                            "C:\\src\\anarlog\\apps\\api\\build.rs",
+                        ),
+                        frame(
+                            "build_script_build::main",
+                            "build.rs",
+                            "/Users/alice/src/anarlog/apps/api/build.rs",
+                        ),
+                    ],
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -354,10 +519,53 @@ mod tests {
         };
 
         let event = sanitize_sentry_event(event).unwrap();
-        let frame = &event.exception[0].stacktrace.as_ref().unwrap().frames[0];
-        assert_eq!(frame.filename.as_deref(), Some("source"));
-        assert!(frame.abs_path.is_none());
-        assert!(frame.module.is_none());
+        let frames = &event.exception[0].stacktrace.as_ref().unwrap().frames;
+        assert_eq!(
+            frames
+                .iter()
+                .map(|frame| (
+                    frame.function.as_deref(),
+                    frame.filename.as_deref(),
+                    frame.abs_path.as_deref(),
+                    frame.module.as_deref()
+                ))
+                .collect::<Vec<_>>(),
+            [
+                (None, Some("private.rs"), None, None),
+                (
+                    Some("api::routes::sync::push::{{closure}}"),
+                    Some("apps/api/src/routes/sync/push.rs"),
+                    None,
+                    None
+                ),
+                (
+                    Some("<tokio::runtime::task::Task<T> as core::future::future::Future>::poll"),
+                    Some("tokio-1.47.1/src/runtime/task/mod.rs"),
+                    None,
+                    None
+                ),
+                (
+                    Some("gpui::app::App::update"),
+                    Some("zed-a1b2c3d4e5f60718/f00dfee/crates/gpui/src/app.rs"),
+                    None,
+                    None
+                ),
+                (Some("ffi_call"), Some("ffi.c"), None, None),
+                (Some("ffi_call"), Some("ffi.c"), None, None),
+                (
+                    Some("build_script_build::main"),
+                    Some("build.rs"),
+                    None,
+                    None
+                ),
+                (
+                    Some("build_script_build::main"),
+                    Some("build.rs"),
+                    None,
+                    None
+                ),
+            ]
+        );
     }
 
     #[test]
@@ -391,6 +599,31 @@ mod tests {
         };
 
         assert!(drop_user_error_event(event).is_some());
+    }
+
+    #[test]
+    fn sanitizer_keeps_only_the_account_id_of_a_signed_in_user() {
+        let account = "6f9619ff-8b86-4d01-b42d-00cf4fc964ff";
+        let event = Event {
+            message: Some("database_write_failed".to_string()),
+            user: Some(sentry::User {
+                id: Some(account.to_string()),
+                email: Some("patient@example.com".to_string()),
+                ip_address: Some("203.0.113.7".parse().unwrap()),
+                username: Some("patient".to_string()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        let sanitized = sanitize_sentry_event(event).unwrap();
+        assert_eq!(
+            sanitized.user,
+            Some(sentry::User {
+                id: Some(account.to_string()),
+                ..Default::default()
+            })
+        );
     }
 
     #[test]
@@ -456,6 +689,58 @@ mod tests {
                 .map(|value| value.as_ref())
                 .collect::<Vec<_>>(),
             vec!["server_error", "database_write_failed"]
+        );
+    }
+
+    #[test]
+    fn sanitizer_groups_stackless_events_by_error_type_and_route() {
+        let fields = [
+            ("error.type", Value::from("e2ee_witness_unavailable")),
+            ("http_request:error.type", Value::from("502")),
+            (
+                "http_request:http.route",
+                Value::from("/sync/e2ee/witness/{user}"),
+            ),
+            ("http_request:http.response.status_code", Value::from(502)),
+            ("http_request:enduser.id", Value::from("user-1")),
+        ]
+        .into_iter()
+        .map(|(key, value)| (key.to_string(), value))
+        .collect();
+        let event = Event {
+            message: Some("api_error_response".to_string()),
+            contexts: [("Rust Tracing Fields".to_string(), Context::Other(fields))]
+                .into_iter()
+                .collect(),
+            ..Default::default()
+        };
+
+        let sanitized = sanitize_sentry_event(event).unwrap();
+        assert!(sanitized.contexts.is_empty());
+        assert_eq!(
+            sanitized.tags,
+            [
+                ("anarlog.operation", "api_error_response"),
+                ("error.type", "e2ee_witness_unavailable"),
+                ("http.response.status_code", "502"),
+                ("http.route", "/sync/e2ee/witness/{user}"),
+            ]
+            .into_iter()
+            .map(|(key, value)| (key.to_string(), value.to_string()))
+            .collect()
+        );
+        assert_eq!(
+            sanitized
+                .fingerprint
+                .iter()
+                .map(|value| value.as_ref())
+                .collect::<Vec<_>>(),
+            vec![
+                "server_error",
+                "api_error_response",
+                "e2ee_witness_unavailable",
+                "/sync/e2ee/witness/{user}"
+            ]
         );
     }
 }
