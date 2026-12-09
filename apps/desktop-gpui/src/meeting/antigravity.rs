@@ -69,7 +69,12 @@ fn prompt(request: &Request) -> (String, String) {
             .iter()
             .filter_map(|part| match part {
                 Part::Text { text } => Some(text.clone()),
-                Part::Tool { output, .. } => Some(output.to_string()),
+                Part::Tool {
+                    name,
+                    input,
+                    output,
+                    ..
+                } => Some(format!("Tool {name}({input}) returned {output}")),
                 Part::Reasoning { .. } => None,
             })
             .collect::<Vec<_>>()
