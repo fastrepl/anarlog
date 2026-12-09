@@ -158,8 +158,8 @@ test("the desktop paths cover what desktop CI builds on main", async () => {
   assert.deepEqual([...filtered].sort(), [...DESKTOP_PATHS].sort());
 });
 
-function dryRunFilter(workflow) {
-  const start = workflow.indexOf("jq -e \\");
+function dryRunFilter(workflow, after = "") {
+  const start = workflow.indexOf("jq -e \\", workflow.indexOf(after));
   const program = workflow.slice(
     workflow.indexOf("'\n", start) + 2,
     workflow.indexOf("' > /dev/null", start),
@@ -200,31 +200,36 @@ const dryRun = (overrides) => ({
   ...overrides,
 });
 
-test("publication takes a finished desktop_cd dry run or the release train run that calls it", async () => {
-  const accepts = dryRunFilter(
-    await readFile(".github/workflows/desktop_publish.yaml", "utf8"),
-  );
-  const train = {
-    path: ".github/workflows/desktop_release_train.yaml",
-    status: "in_progress",
-    conclusion: null,
-  };
-  assert.ok(accepts(dryRun(), 999));
-  assert.ok(accepts(dryRun(train), 100));
-  assert.ok(!accepts(dryRun(train), 999), "another train run");
-  assert.ok(
-    !accepts(dryRun({ ...train, run_attempt: 2 }), 100),
-    "a rerun train",
-  );
-  assert.ok(!accepts(dryRun({ status: "in_progress", conclusion: null }), 999));
-  assert.ok(!accepts(dryRun({ conclusion: "failure" }), 999));
-  assert.ok(!accepts(dryRun({ run_attempt: 2 }), 999));
-  assert.ok(!accepts(dryRun({ event: "push" }), 999));
-  assert.ok(!accepts(dryRun({ head_sha: "b".repeat(40) }), 999));
-  assert.ok(
-    !accepts(dryRun({ path: ".github/workflows/desktop_ci.yaml" }), 100),
-  );
-});
+for (const job of ["verify-windows-signature", "cn-publish"]) {
+  test(`${job} takes a finished desktop_cd dry run or the release train run that calls it`, async () => {
+    const accepts = dryRunFilter(
+      await readFile(".github/workflows/desktop_publish.yaml", "utf8"),
+      `\n  ${job}:\n`,
+    );
+    const train = {
+      path: ".github/workflows/desktop_release_train.yaml",
+      status: "in_progress",
+      conclusion: null,
+    };
+    assert.ok(accepts(dryRun(), 999));
+    assert.ok(accepts(dryRun(train), 100));
+    assert.ok(!accepts(dryRun(train), 999), "another train run");
+    assert.ok(
+      !accepts(dryRun({ ...train, run_attempt: 2 }), 100),
+      "a rerun train",
+    );
+    assert.ok(
+      !accepts(dryRun({ status: "in_progress", conclusion: null }), 999),
+    );
+    assert.ok(!accepts(dryRun({ conclusion: "failure" }), 999));
+    assert.ok(!accepts(dryRun({ run_attempt: 2 }), 999));
+    assert.ok(!accepts(dryRun({ event: "push" }), 999));
+    assert.ok(!accepts(dryRun({ head_sha: "b".repeat(40) }), 999));
+    assert.ok(
+      !accepts(dryRun({ path: ".github/workflows/desktop_ci.yaml" }), 100),
+    );
+  });
+}
 
 test("the GitHub release backfill takes a first-attempt train run that already finished", async () => {
   const accepts = dryRunFilter(
