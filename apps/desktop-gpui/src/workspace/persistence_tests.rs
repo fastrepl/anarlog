@@ -303,6 +303,19 @@ async fn execute(runtime: &RuntimeHandle, sql: &str, params: Vec<Value>) -> Vec<
         .unwrap()
 }
 
+/// Upcoming's events for a viewer in this machine's timezone.
+async fn upcoming_events(runtime: &RuntimeHandle) -> super::timeline::EventWindow {
+    super::timeline::load_events(
+        runtime,
+        CancellationToken::new(),
+        chrono::Local::now().date_naive(),
+    )
+    .unwrap()
+    .receive()
+    .await
+    .unwrap()
+}
+
 async fn start() -> (tempfile::TempDir, RuntimeHandle) {
     let directory = tempfile::tempdir().unwrap();
     let (runtime, ready) = RuntimeHandle::start(Profile {
@@ -356,20 +369,60 @@ fn timeline_events_skip_ignored_declined_and_noted_events() {
             vec![json!(r#"[{"tracking_id":"b"},"legacy"]"#)],
         )
         .await;
-        let window = super::timeline::load_events(&runtime, CancellationToken::new())
-            .unwrap()
-            .receive()
-            .await
-            .unwrap();
+        let window = upcoming_events(&runtime).await;
         let ids = window
             .events
             .iter()
             .map(|event| event.id.as_ref())
             .collect::<Vec<_>>();
         assert_eq!(ids, ["upcoming"]);
+        runtime.shutdown().await.unwrap();
+    });
+}
+
+#[test]
+fn timeline_events_carry_their_calendar_colour_and_whether_a_calendar_is_connected() {
+    block_on(async {
+        let (_directory, runtime) = start().await;
+        let load = || upcoming_events(&runtime);
+        let empty = load().await;
+        assert!(!empty.connected && empty.events.is_empty());
+        execute(
+            &runtime,
+            "INSERT INTO calendars(id,name,enabled,color) VALUES ('off','Off',0,'#111111')",
+            vec![],
+        )
+        .await;
         assert!(
-            window.later,
-            "next week's event leaves more for the calendar"
+            !load().await.connected,
+            "a disabled calendar is not connected"
+        );
+        execute(
+            &runtime,
+            "INSERT INTO calendars(id,name,enabled,color) VALUES ('work','Work',1,'#3b82f6')",
+            vec![],
+        )
+        .await;
+        let quiet = load().await;
+        assert!(quiet.connected && quiet.events.is_empty());
+        // Four days ahead is past Upcoming's last day, so that day loads in full at any hour.
+        execute(
+            &runtime,
+            "INSERT INTO events(id,title,calendar_id,started_at,ended_at)
+            VALUES ('late','Late','work',strftime('%Y-%m-%dT%H:%M:%SZ','now','+4 days'),
+                strftime('%Y-%m-%dT%H:%M:%SZ','now','+4 days','+1 hours'))",
+            vec![],
+        )
+        .await;
+        let window = load().await;
+        assert!(window.connected);
+        assert_eq!(
+            window
+                .events
+                .iter()
+                .map(|event| (event.id.as_ref(), event.color.as_ref()))
+                .collect::<Vec<_>>(),
+            [("late", "#3b82f6")]
         );
         runtime.shutdown().await.unwrap();
     });
@@ -5629,14 +5682,7 @@ fn deleting_an_event_or_its_series_hides_it_from_the_timeline() {
             )
             .await;
         }
-        let events = || async {
-            super::timeline::load_events(&runtime, CancellationToken::new())
-                .unwrap()
-                .receive()
-                .await
-                .unwrap()
-                .events
-        };
+        let events = || async { upcoming_events(&runtime).await.events };
         let first = events().await;
         assert_eq!(
             (first[0].tracking.as_ref(), first[1].series.as_ref()),

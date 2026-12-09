@@ -77,10 +77,14 @@ pub struct WorkspaceView {
     watch_cancel: CancellationToken,
     events_cancel: CancellationToken,
     events_loaded: Option<std::time::Instant>,
+    /// The events watch's cancel token and the local date its query reads.
+    events_watch: Option<(CancellationToken, chrono::NaiveDate)>,
     creating: bool,
     ready: bool,
     pub(super) picker_open: bool,
     pub(super) sort_menu: Option<super::sidebar::SortMenu>,
+    /// Folders whose subfolders the navigation sidebar hides.
+    pub(super) collapsed_folders: std::collections::HashSet<Arc<str>>,
     pub(super) return_focus: Option<FocusHandle>,
     pub(super) resizing: bool,
     pending: Option<Navigate>,
@@ -183,6 +187,7 @@ impl WorkspaceView {
         self.library.update(cx, |library, cx| {
             library.set_clock(use_24_hour_time, timezone, cx)
         });
+        self.follow_events_date(cx);
         self.note.update(cx, |note, cx| {
             note.set_clock(
                 super::open_note::Clock {
@@ -500,6 +505,7 @@ impl WorkspaceView {
                     this.picker.update(cx, |picker, cx| picker.load(cx));
                     this.watch(cx);
                     this.watch_events(cx);
+                    this.folders.update(cx, |folders, cx| folders.watch(cx));
                     this.tick(cx);
                 }
                 Err(error) => {
@@ -510,7 +516,7 @@ impl WorkspaceView {
         })
         .detach();
         let mut navigation = Navigation::default();
-        navigation.open(Route::Empty, true, false);
+        navigation.open(Route::Home, true, false);
         Self {
             runtime: context.runtime,
             focus,
@@ -534,10 +540,12 @@ impl WorkspaceView {
             watch_cancel: CancellationToken::new(),
             events_cancel: CancellationToken::new(),
             events_loaded: None,
+            events_watch: None,
             creating: false,
             ready: false,
             picker_open: false,
             sort_menu: None,
+            collapsed_folders: std::collections::HashSet::new(),
             return_focus: None,
             resizing: false,
             pending: None,
@@ -595,7 +603,6 @@ impl WorkspaceView {
     fn handle_unlocked_note(&mut self, event: &OpenNote, cx: &mut Context<Self>) {
         match event {
             OpenNote::Current(id) => self.open_session(id.clone(), cx),
-            OpenNote::Calendar => self.navigate(Navigate::Open(Route::Calendar, true), cx),
             OpenNote::StopListening => cx.emit(WorkspaceEvent::Meeting(MeetingIntent::Stop)),
             OpenNote::Event(event) => {
                 if !self.can_navigate(cx) || self.library.read(cx).opening() {
@@ -743,7 +750,7 @@ impl WorkspaceView {
             self.navigation.close(slot);
         }
         if self.navigation.tabs.is_empty() {
-            self.navigation.open(Route::Empty, true, false);
+            self.navigation.open(Route::Home, true, false);
         }
         // The tab now shown may be another note than the one last opened.
         if let Some(Route::Session(id)) = self.navigation.current().map(|tab| tab.route.clone())
@@ -763,7 +770,7 @@ impl WorkspaceView {
         self.navigation
             .current()
             .map(|tab| tab.route.clone())
-            .unwrap_or(Route::Empty)
+            .unwrap_or(Route::Home)
     }
 
     pub fn open_native_route(&mut self, route: Route, cx: &mut Context<Self>) {
@@ -890,7 +897,7 @@ impl WorkspaceView {
                 self.navigation
                     .tabs
                     .iter()
-                    .find(|tab| tab.route == Route::Empty)
+                    .find(|tab| tab.route == Route::Home)
                     .map(|tab| tab.slot)
             });
         cx.notify();
@@ -1026,7 +1033,7 @@ impl WorkspaceView {
         }
         self.navigation.close(slot);
         if self.navigation.tabs.is_empty() {
-            self.navigation.open(Route::Empty, true, false);
+            self.navigation.open(Route::Home, true, false);
         }
         let Some(active) = self.navigation.active else {
             return;
@@ -1106,7 +1113,10 @@ impl WorkspaceView {
             .navigation
             .current()
             .map(|tab| tab.route.clone())
-            .unwrap_or(Route::Empty);
+            .unwrap_or(Route::Home);
+        if route != Route::Home {
+            self.sort_menu = None;
+        }
         self.sidebar.set_route(&route);
         self.chat
             .update(cx, |chat, cx| chat.set_route(route.clone(), cx));
@@ -1152,14 +1162,9 @@ impl WorkspaceView {
                 templates.suspend(cx);
             }
         });
-        let folders_route = matches!(route, Route::Folders | Route::Folder(_));
-        self.folders.update(cx, |folders, cx| {
-            if folders_route {
-                folders.activate(cx);
-            } else {
-                folders.suspend(cx);
-            }
-        });
+        if !matches!(route, Route::Folders | Route::Folder(_)) {
+            self.folders.update(cx, |folders, cx| folders.suspend(cx));
+        }
         self.sync_contacts(&route, cx);
         let automations_route = route == Route::Automations;
         self.automations.update(cx, |automations, cx| {
@@ -1169,10 +1174,12 @@ impl WorkspaceView {
                 automations.suspend(cx);
             }
         });
-        if let Route::Folder(id) = &route {
-            self.folders
-                .update(cx, |folders, cx| folders.select_id(id.clone(), cx));
-        }
+        let folder = match &route {
+            Route::Folder(id) => Some(id.clone()),
+            _ => None,
+        };
+        self.folders
+            .update(cx, |folders, cx| folders.set_route(folder, cx));
         match &route {
             Route::Settings(section) => cx.emit(WorkspaceEvent::Product(match section.as_ref() {
                 "billing" => ProductRoute::Billing,
@@ -1298,7 +1305,8 @@ impl WorkspaceView {
         self.events_cancel.cancel();
         self.events_cancel = CancellationToken::new();
         self.events_loaded = Some(std::time::Instant::now());
-        let reply = super::timeline::load_events(&self.runtime, self.events_cancel.clone());
+        let today = self.library.read(cx).today();
+        let reply = super::timeline::load_events(&self.runtime, self.events_cancel.clone(), today);
         cx.spawn(async move |this, cx| {
             let result = match reply {
                 Ok(reply) => reply.receive().await,
@@ -1315,10 +1323,16 @@ impl WorkspaceView {
         .detach();
     }
 
-    /// Reloads timeline events whenever events, their notes or ignored events change.
+    /// Reloads timeline events whenever events, their notes or ignored events change. The query
+    /// reads the local date, so a new date restarts the watch.
     fn watch_events(&mut self, cx: &mut Context<Self>) {
-        let reply = super::timeline::watch_events(&self.runtime);
-        let cancel = self.watch_cancel.clone();
+        let today = self.library.read(cx).today();
+        if let Some((previous, _)) = self.events_watch.take() {
+            previous.cancel();
+        }
+        let cancel = self.watch_cancel.child_token();
+        self.events_watch = Some((cancel.clone(), today));
+        let reply = super::timeline::watch_events(&self.runtime, today);
         cx.spawn(async move |this, cx| {
             let mut watch = match reply {
                 Ok(reply) => match reply.receive().await {
@@ -1356,13 +1370,26 @@ impl WorkspaceView {
         .detach();
     }
 
-    /// Keeps the current-time line, muted future items and the meeting countdown current. The
-    /// event window is re-read periodically because it is relative to now.
+    /// Restarts the events watch once the local date its query reads has changed.
+    fn follow_events_date(&mut self, cx: &mut Context<Self>) {
+        let today = self.library.read(cx).today();
+        if self
+            .events_watch
+            .as_ref()
+            .is_some_and(|(_, date)| *date != today)
+        {
+            self.watch_events(cx);
+        }
+    }
+
+    /// Keeps Home's Upcoming and Past notes and the upcoming-meeting dot current as meetings
+    /// start and end. The event window is re-read periodically because it is relative to now.
     fn tick(&mut self, cx: &mut Context<Self>) {
         let cancel = self.watch_cancel.clone();
         cx.spawn(async move |this, cx| {
             loop {
                 let Ok(delay) = this.update(cx, |this, cx| {
+                    this.follow_events_date(cx);
                     if this.events_loaded.is_some_and(|loaded| {
                         loaded.elapsed() > std::time::Duration::from_secs(1800)
                     }) {
@@ -1441,22 +1468,11 @@ impl WorkspaceView {
     }
 
     fn show_page(&mut self, page: LibraryPage, cx: &mut Context<Self>) {
-        if self.page.as_ref().is_some_and(|previous| {
-            previous.offset == page.offset
-                && previous.has_more == page.has_more
-                && previous.items.len() == page.items.len()
-                && previous.items.iter().zip(page.items.iter()).all(|(a, b)| {
-                    a.id == b.id
-                        && a.title == b.title
-                        && a.created_at == b.created_at
-                        && a.folder_path == b.folder_path
-                        && a.tag_line == b.tag_line
-                        && a.event_start == b.event_start
-                        && a.event_end == b.event_end
-                        && a.has_event == b.has_event
-                        && a.has_content == b.has_content
-                })
-        }) {
+        if self
+            .page
+            .as_ref()
+            .is_some_and(|previous| same_page(previous, &page))
+        {
             return;
         }
         let page = Arc::new(page);
@@ -1493,7 +1509,7 @@ impl WorkspaceView {
                         );
                         if this.can_navigate(cx) {
                             let id = session.summary.id.clone();
-                            let new_slot = this.navigation.current().is_none_or(|tab| tab.route != Route::Empty);
+                            let new_slot = this.navigation.current().is_none_or(|tab| tab.route != Route::Home);
                             this.pending = Some(Navigate::Open(Route::Session(id.clone()), new_slot));
                             this.auto_start = listen.then_some(id);
                             this.note.update(cx, |note, cx| note.show(session, cx));
@@ -1611,7 +1627,7 @@ impl WorkspaceView {
         let Some(current) = self.navigation.current() else {
             return;
         };
-        if matches!(current.route, Route::Empty | Route::Onboarding) {
+        if matches!(current.route, Route::Home | Route::Onboarding) {
             return;
         }
         if let Some((slot, route)) = &current.return_to {
@@ -1634,11 +1650,11 @@ impl WorkspaceView {
             .navigation
             .tabs
             .iter()
-            .find(|tab| tab.route == Route::Empty)
+            .find(|tab| tab.route == Route::Home)
         {
             self.navigate(Navigate::Select(home.slot), cx);
         } else {
-            self.navigate(Navigate::Open(Route::Empty, false), cx);
+            self.navigate(Navigate::Open(Route::Home, false), cx);
         }
     }
 }
@@ -1649,5 +1665,134 @@ impl Drop for WorkspaceView {
         self.watch_cancel.cancel();
         self.events_cancel.cancel();
         self.subscriptions.clear();
+    }
+}
+
+/// Whether a reloaded library page shows what Home already has.
+fn same_page(previous: &LibraryPage, page: &LibraryPage) -> bool {
+    previous.offset == page.offset
+        && previous.has_more == page.has_more
+        && previous.items.len() == page.items.len()
+        && previous.items.iter().zip(page.items.iter()).all(|(a, b)| {
+            a.id == b.id
+                && a.title == b.title
+                && a.created_at == b.created_at
+                && a.folder_path == b.folder_path
+                && a.tag_line == b.tag_line
+                && a.event_start == b.event_start
+                && a.event_end == b.event_end
+                && a.event_all_day == b.event_all_day
+                && a.has_event == b.has_event
+                && a.has_content == b.has_content
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use desktop_runtime::SessionSummary;
+
+    use super::*;
+
+    /// Page equality skipped the all-day flag, so an event switching between timed and all-day
+    /// over the same midnight bounds left Home showing it the old way.
+    #[test]
+    fn a_note_whose_event_turns_all_day_is_a_changed_page() {
+        let page = |event_all_day| LibraryPage {
+            items: [SessionSummary {
+                id: SessionId("note".into()),
+                title: "Offsite".into(),
+                updated_at: "2026-12-01T10:00:00Z".into(),
+                created_at: "2026-12-01T10:00:00Z".into(),
+                folder_path: "".into(),
+                tag_line: "".into(),
+                event_start: "2026-12-10T00:00:00Z".into(),
+                event_end: "2026-12-11T00:00:00Z".into(),
+                event_all_day,
+                has_event: true,
+                has_content: false,
+            }]
+            .into(),
+            offset: 0,
+            has_more: false,
+        };
+        assert!(!same_page(&page(false), &page(true)));
+    }
+
+    fn settle(
+        cx: &mut gpui::VisualTestContext,
+        done: impl Fn(&mut gpui::VisualTestContext) -> bool,
+    ) {
+        for _ in 0..2000 {
+            cx.run_until_parked();
+            if done(cx) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("timed out");
+    }
+
+    /// Upcoming's event watch kept the local date it started on. Once a timezone change moved
+    /// that date back, deleting the new day's all-day event left it on Home.
+    #[gpui::test]
+    fn home_drops_an_event_deleted_after_the_timezone_moved_the_date_back(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        let cx = cx.add_empty_window();
+        let lane = LaneContext {
+            runtime: runtime.clone(),
+        };
+        let workspace =
+            cx.update(|window, cx| cx.new(|cx| WorkspaceView::new(lane, ready, window, cx)));
+        let set_timezone = |timezone: chrono_tz::Tz, cx: &mut gpui::VisualTestContext| {
+            workspace.update(cx, |workspace, cx| {
+                workspace.set_timeline_clock(false, Some(timezone), cx)
+            })
+        };
+        let home_is_empty = |cx: &mut gpui::VisualTestContext| {
+            workspace.read_with(cx, |workspace, cx| workspace.library.read(cx).is_empty())
+        };
+        let execute = |sql: String| {
+            futures::executor::block_on(
+                runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(sql, Vec::new())
+                            .await
+                            .map_err(|error| {
+                                desktop_runtime::ServiceError::Failed(error.to_string().into())
+                            })
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()
+        };
+
+        // UTC+14 and UTC-11 are always on different dates.
+        set_timezone(chrono_tz::Pacific::Kiritimati, cx);
+        settle(cx, |cx| {
+            workspace.read_with(cx, |workspace, _| workspace.events_loaded.is_some())
+        });
+        // Written before the switch, so the restarted watch's first snapshot already has it.
+        let today = chrono::Utc::now()
+            .with_timezone(&chrono_tz::Pacific::Pago_Pago)
+            .date_naive();
+        execute(format!(
+            "INSERT INTO events(id,title,started_at,ended_at,is_all_day) VALUES ('offsite','Offsite','{today}','{}',1)",
+            today + chrono::Days::new(1)
+        ));
+        set_timezone(chrono_tz::Pacific::Pago_Pago, cx);
+        settle(cx, |cx| !home_is_empty(cx));
+        execute("UPDATE events SET deleted_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id = 'offsite'".into());
+        settle(cx, home_is_empty);
+        let _ = futures::executor::block_on(runtime.shutdown());
     }
 }

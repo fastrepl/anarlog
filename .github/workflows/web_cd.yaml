@@ -74,6 +74,11 @@ jobs:
           VITE_API_URL: https://api.anarlog.so
           VITE_APP_VERSION: ${{ needs.compute-version.outputs.version }}
       - run: |
+          if [[ -z "$(find .vercel/output -type f -name '*.map' -print -quit)" ]]; then
+            echo "::error::The web build produced no source maps to upload to Sentry"
+            exit 1
+          fi
+
           response=$(
             curl --fail --silent --show-error --get \
               --header "Authorization: Bearer $INFISICAL_TOKEN" \

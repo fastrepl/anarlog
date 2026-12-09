@@ -1952,11 +1952,12 @@ fn plain_dialog(
 impl Render for SyncView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme(window);
+        let title = crate::i18n::t_resolved("Notes and sync", cx);
         let page = div()
             .flex()
             .flex_col()
             .gap_8()
-            .child(controls::page_title("Sync"));
+            .child(controls::page_title(title.text).a11y_language(title.locale));
         if self.state.is_none() {
             return page
                 .child(

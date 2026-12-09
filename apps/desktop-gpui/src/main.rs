@@ -133,6 +133,7 @@ fn main() -> anyhow::Result<()> {
                 .map(str::to_owned)
         });
     let zoom = desktop_gpui::zoom::Zoom::load_or(storage.root.join("zoom.json"), shipping_zoom);
+    desktop_gpui::product::catalog_remote::init(storage.root.join("model-catalog"));
     let application = zoom.application().with_assets(Assets);
     events.install(&application);
     // A `--profile` run of a channel build leaves the installed app's link handler alone.

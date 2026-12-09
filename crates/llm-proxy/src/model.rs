@@ -20,8 +20,12 @@ pub const SELECTABLE_MODELS: &[&str] = &[
     "~openai/gpt-luna-latest",
     "~google/gemini-pro-latest",
     "~google/gemini-flash-latest",
+    "~google/gemini-neon-latest",
+    "~google/gemini-hydrogen-latest",
+    "~google/gemini-carbon-latest",
     "~x-ai/grok-latest",
     "~moonshotai/kimi-latest",
+    "~moonshotai/kimi-pro-latest",
     "~deepseek/deepseek-pro-latest",
     "~deepseek/deepseek-flash-latest",
     "~z-ai/glm-latest",
@@ -138,6 +142,27 @@ pub const ANARLOG_MODELS: &[SelectableModel] = &[
         owned_by: "google",
     },
     SelectableModel {
+        id: "~google/gemini-neon-latest",
+        label: "Gemini Neon",
+        input_modalities: &["text", "image"],
+        object: "model",
+        owned_by: "google",
+    },
+    SelectableModel {
+        id: "~google/gemini-hydrogen-latest",
+        label: "Gemini Hydrogen",
+        input_modalities: &["text", "image"],
+        object: "model",
+        owned_by: "google",
+    },
+    SelectableModel {
+        id: "~google/gemini-carbon-latest",
+        label: "Gemini Carbon",
+        input_modalities: &["text", "image"],
+        object: "model",
+        owned_by: "google",
+    },
+    SelectableModel {
         id: "~x-ai/grok-latest",
         label: "Grok",
         input_modalities: &["text", "image"],
@@ -147,6 +172,13 @@ pub const ANARLOG_MODELS: &[SelectableModel] = &[
     SelectableModel {
         id: "~moonshotai/kimi-latest",
         label: "Kimi",
+        input_modalities: &["text", "image"],
+        object: "model",
+        owned_by: "moonshotai",
+    },
+    SelectableModel {
+        id: "~moonshotai/kimi-pro-latest",
+        label: "Kimi Pro",
         input_modalities: &["text", "image"],
         object: "model",
         owned_by: "moonshotai",
@@ -272,8 +304,8 @@ impl Default for StaticModelResolver {
         models.insert(
             MODEL_KEY_AUDIO.to_owned(),
             vec![
-                "google/gemini-3.1-pro-preview".into(),
-                "google/gemini-3.6-flash".into(),
+                "google/gemini-4-hydrogen".into(),
+                "google/gemini-3.8-flash".into(),
                 "mistralai/voxtral-small-24b-2507".into(),
             ],
         );
@@ -426,8 +458,8 @@ mod tests {
                 true,
                 None,
                 &[
-                    "google/gemini-3.1-pro-preview",
-                    "google/gemini-3.6-flash",
+                    "google/gemini-4-hydrogen",
+                    "google/gemini-3.8-flash",
                     "mistralai/voxtral-small-24b-2507",
                 ],
             ),
@@ -438,8 +470,8 @@ mod tests {
                 true,
                 None,
                 &[
-                    "google/gemini-3.1-pro-preview",
-                    "google/gemini-3.6-flash",
+                    "google/gemini-4-hydrogen",
+                    "google/gemini-3.8-flash",
                     "mistralai/voxtral-small-24b-2507",
                 ],
             ),

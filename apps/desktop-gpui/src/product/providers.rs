@@ -739,6 +739,8 @@ pub struct ProviderView {
     discovery_seq: u64,
     secret_revisions: std::collections::HashMap<(ProviderKind, String), u64>,
     generation: u64,
+    model_lists_open: CancellationToken,
+    window_hidden: bool,
     operation: Option<Operation>,
     pending_reload: Option<ReloadRestore>,
     status: String,
@@ -747,6 +749,7 @@ pub struct ProviderView {
 
 impl Drop for ProviderView {
     fn drop(&mut self) {
+        self.model_lists_open.cancel();
         if let Some(active) = self.subscription_connect.take()
             && !matches!(active.phase, ConnectPhase::Saving | ConnectPhase::Repairing)
         {
@@ -756,6 +759,23 @@ impl Drop for ProviderView {
 }
 
 impl ProviderView {
+    /// The Transcription and Intelligence pages are no longer shown: a pending model list check
+    /// is dropped and one in flight is abandoned, though an abandoned request still counts as the
+    /// day's check.
+    pub fn hide(&mut self) {
+        self.model_lists_open.cancel();
+    }
+
+    /// While the main window is hidden or inactive, which also covers app hiding and
+    /// minimizing, no check starts, even if a background change re-selects this page. Activating
+    /// the window again lifts this.
+    pub fn set_window_hidden(&mut self, hidden: bool) {
+        self.window_hidden = hidden;
+        if hidden {
+            self.hide();
+        }
+    }
+
     /// Shows `kind`'s page, starting from the saved choice unless edits are unsaved.
     pub fn select_kind(&mut self, kind: ProviderKind, cx: &mut Context<Self>) {
         if self.has_unsaved(cx) {
@@ -773,11 +793,34 @@ impl ProviderView {
         self.manual_model = false;
         self.effort_menu = false;
         self.refresh_on_device(cx);
+        self.refresh_model_catalog(cx);
         let active = self.provider();
         if !active.is_empty() {
             self.ensure_models(active, false, cx);
         }
         self.restore(cx);
+    }
+
+    /// Checks for newer model lists while a list is on screen, at most once a day.
+    fn refresh_model_catalog(&mut self, cx: &mut Context<Self>) {
+        if self.window_hidden {
+            return;
+        }
+        if self.model_lists_open.is_cancelled() {
+            self.model_lists_open = CancellationToken::new();
+        }
+        let open = self.model_lists_open.clone();
+        let Ok(reply) = self.services.runtime.service(move |_| async move {
+            Ok(super::catalog_remote::refresh_if_due(&open).await)
+        }) else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            if matches!(reply.receive().await, Ok(true)) {
+                let _ = this.update(cx, |_, cx| cx.notify());
+            }
+        })
+        .detach();
     }
 
     pub fn new(services: ProviderServices, cx: &mut Context<Self>) -> Self {
@@ -866,6 +909,8 @@ impl ProviderView {
             discovery_seq: 0,
             secret_revisions: std::collections::HashMap::new(),
             generation: 0,
+            model_lists_open: CancellationToken::new(),
+            window_hidden: false,
             operation: None,
             pending_reload: None,
             status: String::new(),
@@ -1528,6 +1573,13 @@ impl ProviderView {
                 (self.kind == ProviderKind::Stt && !is_local_stt_provider(self.kind, provider))
                     .then(|| provider_catalog::default_stt_model(provider))
                     .flatten()
+                    .filter(|model| {
+                        !super::catalog_remote::effective().is_retired(
+                            super::catalog_remote::Kind::Stt,
+                            provider,
+                            model,
+                        )
+                    })
                     .map(str::to_owned)
             })
             .unwrap_or_default()
@@ -4131,6 +4183,7 @@ impl ProviderView {
                 .flatten();
         let display = own_file
             .or_else(|| selected.as_ref().map(|(_, label)| label.clone()))
+            .or_else(|| super::provider_models::catalog_label(self.kind, provider, &current))
             .or_else(|| {
                 (!current.trim().is_empty()).then(|| match self.kind {
                     ProviderKind::Stt => provider_catalog::stt_model_label(&current).to_owned(),
@@ -4938,7 +4991,7 @@ mod tests {
         assert_eq!(fixture.setting("current_stt_provider").unwrap(), "deepgram");
         assert_eq!(
             fixture.setting("current_stt_model").unwrap(),
-            "flux-general-multi"
+            "nova-3-general"
         );
         assert!(fixture.view.read_with(cx, |view, cx| !view.has_unsaved(cx)));
         // A language model provider whose models are typed waits for one, without
@@ -5790,6 +5843,23 @@ mod tests {
             }
             view.ensure_models("openai".into(), false, cx);
             assert!(!has_stale(view, cx));
+        });
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn showing_the_page_in_a_hidden_main_window_starts_no_model_list_check(
+        cx: &mut TestAppContext,
+    ) {
+        let fixture = fixture(cx);
+        fixture.view.update(cx, |view, cx| {
+            view.set_window_hidden(true);
+            view.select_kind(ProviderKind::Stt, cx);
+            assert!(view.model_lists_open.is_cancelled());
+
+            view.set_window_hidden(false);
+            view.select_kind(ProviderKind::Stt, cx);
+            assert!(!view.model_lists_open.is_cancelled());
         });
         fixture.shutdown();
     }
