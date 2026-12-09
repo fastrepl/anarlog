@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use desktop_runtime::{
     CancellationToken, DocumentSnapshot, RenameSession, Result, RuntimeHandle, ServiceError,
+    SessionId, SessionSummary,
 };
 use serde_json::{Value, json};
 
@@ -19,8 +20,9 @@ const MAX_CHARS: usize = 160;
 
 /// Names the summary's note from it while the note is untitled, returning the title it gave the
 /// note while the note still holds it. `edited` reports whether the person changed the title or a
-/// summary since the summary job started. The rename is conditional on the title and revision
-/// read before generating, so a title saved meanwhile wins.
+/// summary since the summary job started. Once the title arrives the note is read again, and the
+/// rename runs only while it is still untitled, conditional on that read, so a title saved
+/// meanwhile wins and an unrelated change to the note doesn't cost the title.
 pub(super) async fn name_untitled(
     runtime: &RuntimeHandle,
     provider: &dyn ProviderAdapter,
@@ -30,12 +32,10 @@ pub(super) async fn name_untitled(
     cancellation: CancellationToken,
 ) -> Result<Option<Arc<str>>> {
     let session = summary.session_id.clone();
-    let base = runtime
-        .open_session(session.clone(), cancellation.clone())?
-        .receive()
+    if untitled(runtime, &session, &cancellation, &edited)
         .await?
-        .summary;
-    if !base.title.trim().is_empty() || edited() {
+        .is_none()
+    {
         return Ok(None);
     }
     let note = serde_json::from_str(&summary.body)
@@ -53,7 +53,7 @@ pub(super) async fn name_untitled(
     .map_err(failure)?;
     let reply = generate_with(
         provider,
-        session,
+        session.clone(),
         system,
         prompt,
         None,
@@ -69,9 +69,9 @@ pub(super) async fn name_untitled(
         )));
     }
     let title: Arc<str> = title.into();
-    if edited() {
+    let Some(base) = untitled(runtime, &session, &cancellation, &edited).await? else {
         return Ok(None);
-    }
+    };
     if cancellation.is_cancelled() {
         return Err(ServiceError::Cancelled);
     }
@@ -83,6 +83,21 @@ pub(super) async fn name_untitled(
         .receive()
         .await?;
     Ok((named.summary.title == title).then_some(title))
+}
+
+/// The note's stored session while it is untitled and the person hasn't edited it.
+async fn untitled(
+    runtime: &RuntimeHandle,
+    session: &SessionId,
+    cancellation: &CancellationToken,
+    edited: &impl Fn() -> bool,
+) -> Result<Option<SessionSummary>> {
+    let stored = runtime
+        .open_session(session.clone(), cancellation.clone())?
+        .receive()
+        .await?
+        .summary;
+    Ok((stored.title.trim().is_empty() && !edited()).then_some(stored))
 }
 
 /// Reports a title that couldn't be generated or saved, once, like a failed summary, and returns
@@ -497,6 +512,27 @@ mod tests {
         open.send(()).unwrap();
         fixture.finished(cx, &typed);
         assert_eq!(fixture.title(&typed), json!(""));
+        futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_note_changed_while_its_title_is_generated_is_still_named(cx: &mut TestAppContext) {
+        let fixture = Fixture::new(cx, Ok("Pricing page launch".into()));
+        let session = fixture.note("s", "");
+        let open = fixture.gate();
+        fixture.summarize(cx, &session);
+        let provider = fixture.provider.clone();
+        fixture.wait(cx, |_| provider.gate.lock().unwrap().is_none());
+
+        fixture.sql(
+            "UPDATE sessions SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+1 second')
+             WHERE id = ?",
+            vec![json!(session.0.as_ref())],
+        );
+        open.send(()).unwrap();
+        fixture.finished(cx, &session);
+
+        assert_eq!(fixture.title(&session), json!("Pricing page launch"));
         futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
     }
 
