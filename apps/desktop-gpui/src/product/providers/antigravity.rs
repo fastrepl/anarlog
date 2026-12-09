@@ -312,20 +312,7 @@ impl ProviderView {
             ));
         let mut actions = div().flex().flex_wrap().items_center().gap_2();
         match (&card.task, &card.agent) {
-            (None, _) if card.managed_off => {
-                section = section.child(note(MANAGED_OFF.into()));
-                if card.account.is_some() {
-                    actions = actions.child(destructive_ghost_button(
-                        "antigravity-sign-out",
-                        "Sign out",
-                        true,
-                        colors,
-                        Some(Box::new(
-                            cx.listener(|this, _, _, cx| this.sign_out_antigravity(cx)),
-                        )),
-                    ));
-                }
-            }
+            (None, _) if card.managed_off => section = section.child(note(MANAGED_OFF.into())),
             (Some(Task::Downloading), _) => {
                 let total = release::current().map_or(0, |asset| asset.bytes);
                 let received = card.received.load(Ordering::Relaxed).min(total);
@@ -418,7 +405,7 @@ impl ProviderView {
                     }
                     .into(),
                 ));
-                actions = match &card.account {
+                match &card.account {
                     Some(account) => {
                         let names = account
                             .models
@@ -431,27 +418,32 @@ impl ProviderView {
                         } else {
                             format!("Signed in. Models from your plan: {names}.")
                         }));
-                        actions.child(destructive_ghost_button(
-                            "antigravity-sign-out",
-                            "Sign out",
+                    }
+                    None => {
+                        actions = actions.child(primary_pill_button(
+                            "antigravity-sign-in",
+                            "Sign in with Google",
                             true,
                             colors,
                             Some(Box::new(
-                                cx.listener(|this, _, _, cx| this.sign_out_antigravity(cx)),
+                                cx.listener(|this, _, _, cx| this.sign_in_antigravity(cx)),
                             )),
-                        ))
+                        ));
                     }
-                    None => actions.child(primary_pill_button(
-                        "antigravity-sign-in",
-                        "Sign in with Google",
-                        true,
-                        colors,
-                        Some(Box::new(
-                            cx.listener(|this, _, _, cx| this.sign_in_antigravity(cx)),
-                        )),
-                    )),
-                };
+                }
             }
+        }
+        // Offered whatever the agent's state, so a sign-in can be removed without it.
+        if idle && card.account.is_some() {
+            actions = actions.child(destructive_ghost_button(
+                "antigravity-sign-out",
+                "Sign out",
+                true,
+                colors,
+                Some(Box::new(
+                    cx.listener(|this, _, _, cx| this.sign_out_antigravity(cx)),
+                )),
+            ));
         }
         if idle && card.downloaded {
             actions = actions.child(ghost_pill_button(

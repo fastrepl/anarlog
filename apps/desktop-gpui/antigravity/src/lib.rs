@@ -312,29 +312,29 @@ impl Antigravity {
     }
 
     /// Signs the agent out through its own `logout` when a runtime is there, then deletes the
-    /// profile, so no Google sign-in stays on disk either way.
+    /// profile, so no Google sign-in stays on disk either way. The `logout` is best effort; the
+    /// deletion isn't.
     pub async fn sign_out(&self, runtime: Option<&Runtime>) -> Result<(), Error> {
         let _changing = self.lock.write().await;
         let profile = self.profile();
         if let Some(runtime) = runtime
             && profile.exists()
+            && prepare_profile(&profile).is_ok()
+            && let Ok(cwd) = workspace()
+            && let Ok(agent) = Agent::spawn(runtime, &profile, cwd.path(), None)
         {
-            prepare_profile(&profile)?;
-            let cwd = workspace()?;
-            if let Ok(agent) = Agent::spawn(runtime, &profile, cwd.path(), None) {
-                let logout = async {
-                    let info = initialize(&agent, &self.client_version).await?;
-                    if info["agentCapabilities"]["auth"].get("logout").is_some() {
-                        agent
-                            .request("logout", json!({}))
-                            .await
-                            .map_err(Call::into_error)?;
-                    }
-                    Ok::<_, Error>(())
-                };
-                let _ = tokio::time::timeout(Duration::from_secs(30), logout).await;
-                agent.close().await;
-            }
+            let logout = async {
+                let info = initialize(&agent, &self.client_version).await?;
+                if info["agentCapabilities"]["auth"].get("logout").is_some() {
+                    agent
+                        .request("logout", json!({}))
+                        .await
+                        .map_err(Call::into_error)?;
+                }
+                Ok::<_, Error>(())
+            };
+            let _ = tokio::time::timeout(Duration::from_secs(30), logout).await;
+            agent.close().await;
         }
         self.forget_account();
         remove_dir(&profile)
