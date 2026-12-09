@@ -458,6 +458,7 @@ impl TranscriptView {
                     },
                 );
                 let transcript = split.transcript.clone();
+                let created_speaker = new_name.is_some();
                 let reply = TranscriptStore(self.runtime.clone()).split_speaker(
                     self.session.clone(),
                     SpeakerSplit {
@@ -473,13 +474,18 @@ impl TranscriptView {
                 let segment_id = split.segment_id;
                 cx.spawn(async move |this, cx| {
                     let result = async { reply?.receive().await }.await;
+                    if let Ok((_, assigned)) = result
+                        && assigned > 0
+                    {
+                        track_assignment("selection", assigned, created_speaker);
+                    }
                     let _ = this.update(cx, |this, cx| {
                         let waiters = match this.pending_splits.remove(&segment_id) {
                             Some(super::SplitState::Saving { waiters }) => waiters,
                             _ => Vec::new(),
                         };
                         match result {
-                            Ok(committed_revision) => {
+                            Ok((committed_revision, _)) => {
                                 if this
                                     .picker
                                     .as_ref()
@@ -582,6 +588,15 @@ impl TranscriptView {
                     return;
                 }
                 picker.assigning = true;
+                let scope = if selection {
+                    "selection"
+                } else if all {
+                    "all"
+                } else {
+                    "segment"
+                };
+                let word_count: usize = targets.iter().map(|target| target.word_ids.len()).sum();
+                let created_speaker = new_name.is_some();
                 let reply = TranscriptStore(self.runtime.clone()).assign_participants(
                     self.session.clone(),
                     assignments,
@@ -590,6 +605,9 @@ impl TranscriptView {
                 );
                 cx.spawn(async move |this, cx| {
                     let result = async { reply?.receive().await }.await;
+                    if result.is_ok() {
+                        track_assignment(scope, word_count, created_speaker);
+                    }
                     let _ = this.update(cx, |this, cx| {
                         match result {
                             Ok(()) => {
@@ -976,6 +994,26 @@ impl TranscriptView {
                 )
                 .into_any_element(),
         )
+    }
+}
+
+/// 1.x's `participant_assigned` and, when the assignment created the speaker, `contact_created`.
+pub(super) fn track_assignment(scope: &'static str, word_count: usize, created_speaker: bool) {
+    crate::telemetry::track(
+        "participant_assigned",
+        &[
+            ("assignment_scope", serde_json::json!(scope)),
+            ("word_count", serde_json::json!(word_count)),
+        ],
+    );
+    if created_speaker {
+        crate::telemetry::track(
+            "contact_created",
+            &[
+                ("entry_point", serde_json::json!("speaker_assignment")),
+                ("has_email", serde_json::json!(false)),
+            ],
+        );
     }
 }
 

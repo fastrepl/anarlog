@@ -7,17 +7,20 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use desktop_runtime::ServiceError;
 use gpui::{Context, SharedString, Window};
 use serde_json::{Value, json};
 
 use super::{ApplicationView, toasts};
 use crate::{
     contracts::ProductRoute,
+    meeting::config::Setup,
     platform::tray::UpdateMenu,
     product::settings::{self, Snapshot},
 };
 
 const DISMISSALS_KEY: &str = "gpui_toast_dismissals";
+const CAPTURE_SETUP_TOAST: &str = "capture-setup";
 const DAY_MS: i64 = 24 * 60 * 60 * 1_000;
 
 #[derive(Default)]
@@ -170,6 +173,8 @@ impl Notice {
 struct Inputs<'a> {
     /// `None` while auth is resolving, as it stays when cloud sign-in is not configured.
     signed_in: Option<bool>,
+    /// The signed-in account's plan is known to be Free, so Anarlog's hosted models refuse it.
+    free: bool,
     stt: (&'a str, &'a str),
     llm: (&'a str, &'a str),
     section: Option<&'a str>,
@@ -195,7 +200,7 @@ fn configured_stt(provider: &str, model: &str) -> bool {
         }
         "soniqo" => model.starts_with("soniqo-"),
         "apple_speech" => model == "apple-speech",
-        "local_file" => model == "local-file",
+        "local_file" => model == "local-file" || model.starts_with("whisper-"),
         _ => true,
     }
 }
@@ -288,9 +293,9 @@ fn registry(inputs: &Inputs) -> Vec<Notice> {
     let authed = inputs.signed_in == Some(true);
     let has_stt = configured_stt(inputs.stt.0, inputs.stt.1);
     let has_llm = !inputs.llm.0.is_empty() && !inputs.llm.1.is_empty();
-    let pro_stt = inputs.stt == ("anarlog", "cloud");
+    let pro_stt = matches!(inputs.stt, ("anarlog" | "hyprnote", "cloud"));
     let pro_llm = inputs.llm.0 == "anarlog";
-    let usable_stt = has_stt && (loading || authed || !pro_stt);
+    let usable_stt = has_stt && (!pro_stt || loading || (authed && !inputs.free));
     let usable_llm = has_llm && (loading || authed || !pro_llm);
     let signed_out = inputs.signed_in == Some(false);
     let mut notices = Vec::new();
@@ -580,10 +585,15 @@ impl ApplicationView {
             .native
             .as_ref()
             .is_some_and(|native| native.cloud.service.is_some());
-        let signed_in = cx
+        let account = cx
             .try_global::<crate::product::account::Account>()
-            .filter(|_| cloud)
-            .map(|account| account.signed_in());
+            .filter(|_| cloud);
+        let signed_in = account.map(|account| account.signed_in());
+        let free = account.is_some_and(|account| {
+            account.signed_in()
+                && account.tier(crate::product::account::now())
+                    == Some(crate::product::account::Tier::Free)
+        });
         let downloads = self.notifications.downloads.clone();
         let update = self.update_menu();
         // Session dismissals of a failed update or a finished download do not outlive them.
@@ -609,9 +619,13 @@ impl ApplicationView {
         } else {
             registry(&Inputs {
                 signed_in,
+                free,
                 stt: (
                     choice(&snapshot, "current_stt_provider"),
-                    choice(&snapshot, "current_stt_model"),
+                    crate::product::provider_catalog::stt_model(
+                        choice(&snapshot, "current_stt_provider"),
+                        choice(&snapshot, "current_stt_model"),
+                    ),
                 ),
                 llm: (
                     choice(&snapshot, "current_llm_provider"),
@@ -652,6 +666,33 @@ impl ApplicationView {
         });
     }
 
+    /// A recording whose audio stopped before the end keeps what was captured and says when.
+    pub(super) fn audio_stopped(&mut self, stopped_at_ms: u64, cx: &mut Context<Self>) {
+        let seconds = stopped_at_ms / 1000;
+        let at = if seconds >= 3600 {
+            format!(
+                "{}:{:02}:{:02}",
+                seconds / 3600,
+                seconds / 60 % 60,
+                seconds % 60
+            )
+        } else {
+            format!("{}:{:02}", seconds / 60, seconds % 60)
+        };
+        let (title, locale) =
+            crate::i18n::tf_resolved("Audio stopped {0} into the recording", &[("0", &at)], cx);
+        toasts::show(
+            toasts::Toast::warning(title)
+                .locale(locale)
+                .description(crate::i18n::t(
+                    "The rest of the meeting wasn't recorded. The note keeps what was captured.",
+                    cx,
+                ))
+                .sticky(),
+            cx,
+        );
+    }
+
     fn notice_toast(&self, notice: Notice, cx: &mut Context<Self>) -> toasts::Toast {
         let view = cx.entity().downgrade();
         let mut toast = if notice.loading {
@@ -679,6 +720,63 @@ impl ApplicationView {
         toast.on_dismiss(move |_, cx| {
             let _ = view.update(cx, |this, cx| this.dismiss_notice(&notice, cx));
         })
+    }
+
+    /// A recording that can't start until a setting changes gets a toast that opens it.
+    pub(super) fn capture_failed(&mut self, error: &ServiceError, cx: &mut Context<Self>) {
+        let Some(setup) = Setup::of(error) else {
+            return self.status(&error.to_string(), cx);
+        };
+        let message = crate::i18n::t_resolved(setup.message(), cx);
+        let toast = toasts::Toast::error(message.text).locale(message.locale);
+        self.setup_toast(toast, setup, cx);
+    }
+
+    /// A recording that started without transcription says so. Settings can't open while it
+    /// records, so only signing in is offered until it ends.
+    pub(super) fn recording_without_transcript(&mut self, setup: Setup, cx: &mut Context<Self>) {
+        let title = crate::i18n::t_resolved("Recording without a transcript", cx);
+        let toast = toasts::Toast::warning(title.text)
+            .locale(title.locale)
+            .description(setup.saved_audio_message(cx))
+            .sticky();
+        if setup == Setup::SignIn {
+            self.setup_toast(toast, setup, cx);
+        } else {
+            toasts::show(toast.id(CAPTURE_SETUP_TOAST), cx);
+        }
+    }
+
+    /// A failed recording saved no audio, so its notice that the audio is saved goes away.
+    pub(super) fn recording_without_transcript_failed(&mut self, cx: &mut Context<Self>) {
+        toasts::dismiss(CAPTURE_SETUP_TOAST, cx);
+    }
+
+    /// Once that recording ends, its fix is one click away.
+    pub(super) fn recorded_without_transcript(&mut self, setup: Setup, cx: &mut Context<Self>) {
+        let title = crate::i18n::t_resolved("Recording saved without a transcript", cx);
+        let toast = toasts::Toast::warning(title.text)
+            .locale(title.locale)
+            .description(crate::i18n::t(setup.message(), cx))
+            .sticky();
+        self.setup_toast(toast, setup, cx);
+    }
+
+    fn setup_toast(&mut self, toast: toasts::Toast, setup: Setup, cx: &mut Context<Self>) {
+        let (label, act) = match setup {
+            Setup::SignIn => ("Sign in", Act::SignIn),
+            _ => ("Open Settings", Act::Transcription),
+        };
+        let view = cx.entity().downgrade();
+        toasts::show(
+            toast.id(CAPTURE_SETUP_TOAST).localized_action(
+                crate::i18n::t_resolved(label, cx),
+                move |window, cx| {
+                    let _ = view.update(cx, |this, cx| this.notice_action(act, window, cx));
+                },
+            ),
+            cx,
+        );
     }
 
     fn notice_action(&mut self, act: Act, window: &mut Window, cx: &mut Context<Self>) {
@@ -783,6 +881,7 @@ mod tests {
     fn inputs<'a>(stt: (&'a str, &'a str), llm: (&'a str, &'a str)) -> Inputs<'a> {
         Inputs {
             signed_in: None,
+            free: false,
             stt,
             llm,
             section: None,
@@ -823,6 +922,20 @@ mod tests {
             ids(&registry(&signed_out)),
             ["sign-in-benefits", "missing-stt"]
         );
+        assert_eq!(
+            ids(&registry(&Inputs {
+                signed_in: Some(false),
+                ..inputs(("hyprnote", "cloud"), byok)
+            })),
+            ["sign-in-benefits", "missing-stt"]
+        );
+        // A lapsed plan can't record with Anarlog's hosted transcription either.
+        let free = Inputs {
+            signed_in: Some(true),
+            free: true,
+            ..inputs(cloud, byok)
+        };
+        assert_eq!(ids(&registry(&free)), ["missing-stt"]);
         let update = UpdateMenu::Available("1.2.0".into());
         let downloads = [("Parakeet".to_owned(), 40)];
         let busy = Inputs {

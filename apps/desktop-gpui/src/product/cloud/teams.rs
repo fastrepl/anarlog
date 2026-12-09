@@ -356,6 +356,9 @@ pub mod client {
     pub struct AutoJoin {
         pub domain: Option<Arc<str>>,
         pub enabled: bool,
+        /// Whether the workspace has proven it owns `domain`; joining waits for it.
+        /// `None` from a server that predates the flag.
+        pub verified: Option<bool>,
     }
 
     /// A claimed email domain and the DNS TXT record that proves it.
@@ -606,6 +609,7 @@ pub mod client {
         Ok(AutoJoin {
             domain: optional(&row["domain"]),
             enabled: row["enabled"] == true,
+            verified: row["verified"].as_bool(),
         })
     }
 
@@ -767,7 +771,8 @@ mod tests {
         client,
     };
 
-    /// Creates invitations, but neither email nor the clipboard works.
+    /// Creates invitations, but neither email nor the clipboard works. Its auto-join setting
+    /// comes from a server that predates the `verified` flag.
     #[derive(Default)]
     struct Offline {
         revoked: Mutex<Vec<Value>>,
@@ -783,6 +788,9 @@ mod tests {
                 "revoke_workspace_invitation" => {
                     self.revoked.lock().unwrap().push(body);
                     json!(null)
+                }
+                "get_workspace_email_auto_join" => {
+                    json!([{"domain": "northwind.example", "enabled": true}])
                 }
                 _ => json!([]),
             };
@@ -847,5 +855,15 @@ mod tests {
             *calls.revoked.lock().unwrap(),
             [json!({"p_invitation_id": "6e7f8a9b-0c1d-4e2f-8a3b-4c5d6e7f8a9b"})]
         );
+    }
+
+    #[tokio::test]
+    async fn auto_join_from_a_server_without_the_flag_is_not_reported_unverified() {
+        let setting =
+            client::auto_join(&Offline::default(), "5d8f2c1a-7b3e-4f6a-9c2d-1e0b7a6f5c4d")
+                .await
+                .unwrap();
+        assert!(setting.enabled);
+        assert_eq!(setting.verified, None);
     }
 }

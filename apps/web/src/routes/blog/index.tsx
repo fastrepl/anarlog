@@ -1,8 +1,15 @@
-import { Icon } from "@iconify-icon/react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import allArticleSummaries from "article-summaries";
 import { useState } from "react";
 
+import {
+  BookOpen,
+  Code,
+  Columns,
+  Package,
+  Rocket,
+  SquaresFour,
+} from "@anlg/ui/components/icons";
 import { cn } from "@anlg/utils";
 
 import { SiteFooter } from "@/components/site-footer";
@@ -29,16 +36,16 @@ export const Route = createFileRoute("/blog/")({
 function Component() {
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const categories = [
-    { label: "All", value: null, icon: "lucide:layout-grid" },
-    { label: "Product", value: "Product", icon: "lucide:package" },
-    { label: "Comparisons", value: "Comparisons", icon: "lucide:columns-2" },
-    { label: "Engineering", value: "Engineering", icon: "lucide:code-2" },
+    { label: "All", value: null, icon: SquaresFour },
+    { label: "Product", value: "Product", icon: Package },
+    { label: "Comparisons", value: "Comparisons", icon: Columns },
+    { label: "Engineering", value: "Engineering", icon: Code },
     {
       label: "Founders' notes",
       value: "Founders' notes",
-      icon: "lucide:rocket",
+      icon: Rocket,
     },
-    { label: "Guides", value: "Guides", icon: "lucide:book-open" },
+    { label: "Guides", value: "Guides", icon: BookOpen },
   ];
   const sortedArticles = [...allArticleSummaries].sort(
     (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime(),
@@ -91,12 +98,7 @@ function Component() {
                     : "border-border-subtle bg-surface text-fg-secondary hover:border-border hover:bg-surface-subtle",
                 ])}
               >
-                <Icon
-                  icon={category.icon}
-                  width={18}
-                  height={18}
-                  aria-hidden="true"
-                />
+                <category.icon size={18} aria-hidden="true" />
                 {category.label}
               </button>
             ))}

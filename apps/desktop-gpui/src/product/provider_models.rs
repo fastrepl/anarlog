@@ -576,16 +576,23 @@ async fn fetch_stt_models(
         .collect()
 }
 
-fn http_client() -> Option<&'static reqwest::Client> {
+fn http_client(url: &reqwest::Url) -> Option<&'static reqwest::Client> {
     static CLIENT: OnceLock<Option<reqwest::Client>> = OnceLock::new();
-    CLIENT
+    static LOOPBACK_CLIENT: OnceLock<Option<reqwest::Client>> = OnceLock::new();
+    let loopback = url.host_str().is_some_and(anlg_http::is_loopback_host);
+    if loopback { &LOOPBACK_CLIENT } else { &CLIENT }
         .get_or_init(|| {
-            reqwest::Client::builder()
+            let builder = reqwest::Client::builder()
                 .user_agent(ANARLOG_USER_AGENT)
                 .timeout(REQUEST_TIMEOUT)
-                .redirect(reqwest::redirect::Policy::none())
-                .build()
-                .ok()
+                .redirect(reqwest::redirect::Policy::none());
+            if loopback {
+                builder.no_proxy()
+            } else {
+                builder
+            }
+            .build()
+            .ok()
         })
         .as_ref()
 }
@@ -609,7 +616,7 @@ async fn get_json_owned(url: &str, headers: &[(&'static str, String)]) -> Option
 
 async fn get_json(url: &str, headers: &[(&'static str, &str)]) -> Option<Value> {
     let parsed = validate_url(url, !headers.is_empty())?;
-    let client = http_client()?;
+    let client = http_client(&parsed)?;
     let mut request = client.get(parsed);
     for (name, value) in headers {
         request = request.header(*name, *value);
@@ -619,7 +626,7 @@ async fn get_json(url: &str, headers: &[(&'static str, &str)]) -> Option<Value> 
 
 async fn post_json(url: &str, headers: &[(&'static str, &str)], body: &Value) -> Option<Value> {
     let parsed = validate_url(url, !headers.is_empty())?;
-    let client = http_client()?;
+    let client = http_client(&parsed)?;
     let mut request = client.post(parsed).json(body);
     for (name, value) in headers {
         request = request.header(*name, *value);

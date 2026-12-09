@@ -88,7 +88,6 @@ test("identifies new account groups before capturing signup events", async () =>
       $group_key: "user-live",
       $group_set: {
         name: "user-live",
-        email: null,
         created_at: "2026-07-25T03:00:00.000Z",
       },
       $insert_id: "account-group:user-live",
@@ -98,6 +97,60 @@ test("identifies new account groups before capturing signup events", async () =>
   assert.deepEqual(body.batch[1].properties.$groups, {
     account: "user-live",
   });
+});
+
+test("account emails never reach PostHog and only mark team accounts internal", async () => {
+  let request: { init?: RequestInit } | undefined;
+  const signup = (userId: string, email: string): AccountAnalyticsEvent => ({
+    id: `event-${userId}`,
+    event_name: "account_created",
+    user_id: userId,
+    occurred_at: "2026-07-25T03:00:00.000Z",
+    properties: {
+      source: "supabase_auth",
+      auth_provider: "google",
+      $set: { email, account_created_at: "2026-07-25T03:00:00.000Z" },
+    },
+    historical: false,
+  });
+
+  await sendPostHogBatch({
+    events: [
+      signup("user-team", "Person@FastRepl.com"),
+      signup("user-customer", "person@example.com"),
+    ],
+    projectToken: "project-token",
+    host: "https://us.i.posthog.com",
+    fetcher: async (_url, init) => {
+      request = { init };
+      return Response.json({ status: "Ok" });
+    },
+  });
+
+  const body = String(request?.init?.body);
+  assert.doesNotMatch(body, /@fastrepl\.com|@example\.com/i);
+  const batch = JSON.parse(body).batch;
+  assert.deepEqual(
+    batch.map(
+      (event: { event: string; properties: Record<string, unknown> }) => [
+        event.event,
+        event.properties.is_internal ??
+          (event.properties.$group_set as { is_internal: boolean }).is_internal,
+      ],
+    ),
+    [
+      ["$groupidentify", true],
+      ["account_created", true],
+      ["$groupidentify", false],
+      ["account_created", false],
+    ],
+  );
+  assert.deepEqual(batch[1].properties.$set, {
+    account_created_at: "2026-07-25T03:00:00.000Z",
+    is_internal: true,
+  });
+  assert.equal(batch[1].properties.auth_provider, "google");
+  assert.equal(batch[1].properties.source, "supabase_auth");
 });
 
 test("surfaces PostHog ingestion errors", async () => {

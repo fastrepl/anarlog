@@ -1,3 +1,4 @@
+import { ACCOUNT_SCOPE_CTE, visibleToAccount } from "@/data/account-scope";
 import {
   mapTimelineRows,
   type TimelineRow,
@@ -6,6 +7,7 @@ import {
 import { useLiveQuery } from "@/db";
 
 const SEARCH_SQL = `
+WITH ${ACCOUNT_SCOPE_CTE}
 SELECT DISTINCT
   sessions.id,
   sessions.title,
@@ -29,6 +31,7 @@ FROM sessions
 LEFT JOIN session_documents AS note
   ON note.session_id = sessions.id AND note.kind = 'note' AND note.deleted_at IS NULL
 WHERE sessions.deleted_at IS NULL
+  AND ${visibleToAccount("sessions")}
   AND (sessions.title LIKE ? ESCAPE '\\' OR note.body LIKE ? ESCAPE '\\')
 ORDER BY sessions.created_at DESC
 LIMIT 51
@@ -38,7 +41,10 @@ function escapeLike(term: string): string {
   return term.replace(/[\\%_]/g, (char) => `\\${char}`);
 }
 
-export function useSessionSearch(query: string): {
+export function useSessionSearch(
+  query: string,
+  accountUserId: string | null,
+): {
   results: TimelineSession[];
   isLoading: boolean;
   error: Error | null;
@@ -51,7 +57,7 @@ export function useSessionSearch(query: string): {
     TimelineSession[]
   >({
     sql: SEARCH_SQL,
-    params: [pattern, pattern],
+    params: [accountUserId, pattern, pattern],
     enabled: term !== "",
     mapRows: mapTimelineRows,
   });

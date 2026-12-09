@@ -12,9 +12,10 @@ use std::path::PathBuf;
 use sqlx::sqlite::SqliteConnectOptions;
 
 pub use api::{
-    CloudsyncConnectionInitializer, CloudsyncTableSpec, begin_alter, cleanup,
-    cleanup_on_connection, commit_alter, db_version, disable, enable, init, init_on_connection,
-    is_enabled, set_filter, siteid, terminate, uuid, version,
+    CloudsyncConnectionInitializer, CloudsyncTableSpec, InitializationFailure, begin_alter,
+    cleanup, cleanup_on_connection, commit_alter, db_version, disable, enable, init,
+    init_on_connection, is_enabled, report_initialization_failures, set_filter, siteid, terminate,
+    uuid, version,
 };
 pub use bundle::bundled_extension_path;
 pub use close::install_transaction_observer;

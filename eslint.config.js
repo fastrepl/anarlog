@@ -41,6 +41,11 @@ export default defineConfig(
               message:
                 "Use @anlg/ui/components/icons so interface icons come from the shared Hugeicons set.",
             },
+            {
+              group: ["iconify-icon", "@iconify-icon/*", "@iconify/react"],
+              message:
+                "Iconify components fetch icons from api.iconify.design in the visitor's browser. Bundle the SVG in apps/web/src/lib/icons instead.",
+            },
           ],
         },
       ],
