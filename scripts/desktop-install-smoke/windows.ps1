@@ -60,9 +60,12 @@ function Uia-Names {
   $names = @()
   foreach ($p in @(Get-Process -Name $exeName -ErrorAction SilentlyContinue)) {
     if ($p.MainWindowHandle -eq 0) { continue }
-    $root = [System.Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle)
-    $all = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
-    foreach ($e in $all) { if ($e.Current.Name) { $names += $e.Current.Name } }
+    # Elements can go away while the window lays out; the caller walks the tree again.
+    try {
+      $root = [System.Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle)
+      $all = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+    } catch { continue }
+    foreach ($e in $all) { try { if ($e.Current.Name) { $names += $e.Current.Name } } catch { } }
   }
   $names
 }
