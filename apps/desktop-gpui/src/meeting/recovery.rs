@@ -2242,12 +2242,7 @@ impl Recovery {
             result = run_batch(Arc::new(BatchAdapter(self.cancellation.clone())), params) => result?,
         };
         self.check(generation)?;
-        if let Some(coverage) = output.coverage {
-            self.coverage
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner())
-                .merge(coverage);
-        }
+        let coverage = output.coverage;
         let mut words = Vec::new();
         let mut hints = Vec::new();
         let mut text_bytes = 0;
@@ -2311,7 +2306,15 @@ impl Recovery {
             .parent()
             .and_then(|path| path.parent())
             .ok_or_else(|| failure("Invalid recovery chunk path."))?;
-        release(directory, chunk.id).await.map_err(Into::into)
+        release(directory, chunk.id).await?;
+        // Counted once the chunk is released, so a retried chunk isn't counted twice.
+        if let Some(coverage) = coverage {
+            self.coverage
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .merge(coverage);
+        }
+        Ok(())
     }
 
     fn check(&self, generation: u64) -> Result<()> {
