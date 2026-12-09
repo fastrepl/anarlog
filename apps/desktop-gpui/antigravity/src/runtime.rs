@@ -46,12 +46,23 @@ pub struct Runtime {
     pub version: String,
 }
 
-type Probe = (PathBuf, u64, Option<SystemTime>, Option<String>);
 /// A file's path, size and modification time.
 type Key = (PathBuf, u64, Option<SystemTime>);
 
+/// What starting a `PATH` candidate found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Checked {
+    /// A supported `antigravity-acp`, at this version.
+    Compatible(String),
+    /// It answered, but isn't a supported `antigravity-acp`.
+    Incompatible,
+    /// It couldn't be asked, say for want of a temporary directory. It's asked again when used,
+    /// but Settings offers the download meanwhile.
+    Unanswered,
+}
+
 /// The last `PATH` candidate checked, so a compatible agent isn't started on every request.
-static CHECKED: Mutex<Option<Probe>> = Mutex::new(None);
+static CHECKED: Mutex<Option<(Key, Checked)>> = Mutex::new(None);
 
 fn executable_name(name: &str) -> String {
     if cfg!(windows) {
@@ -147,26 +158,24 @@ fn supported(name: &str, version: &str) -> Result<String, Error> {
     }
 }
 
-/// The file's identity for the `PATH` check, and the version found for it last time: `Some(None)`
-/// when it was found incompatible, `None` when it hasn't been checked.
-fn checked(program: &Path) -> Option<(Key, Option<Option<String>>)> {
+/// The file's identity for the `PATH` check, and what the last check of it found, if any.
+fn checked(program: &Path) -> Option<(Key, Option<Checked>)> {
     let metadata = std::fs::metadata(program).ok()?;
     let key = (program.to_owned(), metadata.len(), metadata.modified().ok());
     let cached = CHECKED
         .lock()
         .expect("path probe")
         .as_ref()
-        .filter(|(path, len, modified, _)| (path, len, modified) == (&key.0, &key.1, &key.2))
-        .map(|probe| probe.3.clone());
+        .filter(|(checked, _)| checked == &key)
+        .map(|(_, found)| found.clone());
     Some((key, cached))
 }
 
-/// The `antigravity-acp` on `PATH`, found without starting it, unless it was already found
-/// incompatible.
+/// The `antigravity-acp` on `PATH`, found without starting it, unless its last check failed.
 pub(crate) fn path_candidate() -> Option<PathBuf> {
     let program = on_path()?;
     let (_, cached) = checked(&program)?;
-    (cached != Some(None)).then_some(program)
+    matches!(cached, None | Some(Checked::Compatible(_))).then_some(program)
 }
 
 /// Starts `runtime` and checks that it answers `initialize` as a supported `antigravity-acp`.
@@ -181,7 +190,7 @@ async fn validate(
 }
 
 /// A compatible `antigravity-acp` on `PATH`, checked once per file version. An agent that
-/// couldn't be asked, say for want of a temporary directory, is asked again next time.
+/// couldn't be asked is asked again next time.
 pub(crate) async fn from_path(profile: &Path, client_version: &str) -> Option<Runtime> {
     let program = on_path()?;
     let (key, cached) = checked(&program)?;
@@ -192,15 +201,23 @@ pub(crate) async fn from_path(profile: &Path, client_version: &str) -> Option<Ru
         source: Source::Path,
         version: String::new(),
     };
-    let version = match cached {
-        Some(version) => version,
-        None => {
-            let (name, version) = identify(&runtime, profile, client_version).await.ok()?;
-            let version = supported(&name, &version).ok();
-            *CHECKED.lock().expect("path probe") = Some((key.0, key.1, key.2, version.clone()));
-            version
+    let found = match cached {
+        Some(Checked::Compatible(version)) => Checked::Compatible(version),
+        Some(Checked::Incompatible) => return None,
+        None | Some(Checked::Unanswered) => {
+            let found = match identify(&runtime, profile, client_version).await {
+                Ok((name, version)) => {
+                    supported(&name, &version).map_or(Checked::Incompatible, Checked::Compatible)
+                }
+                Err(_) => Checked::Unanswered,
+            };
+            *CHECKED.lock().expect("path probe") = Some((key, found.clone()));
+            found
         }
-    }?;
+    };
+    let Checked::Compatible(version) = found else {
+        return None;
+    };
     runtime.version = version;
     Some(runtime)
 }
