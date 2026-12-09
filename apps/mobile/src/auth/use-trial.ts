@@ -7,6 +7,7 @@ import { iosCompanion } from "@/auth/companion";
 import { useAuth } from "@/auth/context";
 import { enrollInTrial } from "@/auth/trial";
 import { env } from "@/lib/env";
+import { usageDataHeaders } from "@/settings/privacy-store";
 
 export function useTrial() {
   const auth = useAuth();
@@ -35,6 +36,7 @@ export function useTrial() {
           apiUrl: env.apiUrl,
           accessToken: session.access_token,
           appVersion: Constants.expoConfig?.version,
+          usageDataHeaders,
           signal: timeout.signal,
           request: fetch,
         });

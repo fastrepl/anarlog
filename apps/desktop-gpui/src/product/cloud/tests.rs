@@ -545,7 +545,9 @@ async fn failed_publication_retries_the_identical_mutation_then_publishes_later_
         .await;
     Mock::given(method("POST"))
         .and(path(format!("/shared-notes/{SHARE}/recap/email")))
-        .and(body_partial_json(json!({"noteBody": "Revised draft"})))
+        .and(body_partial_json(
+            json!({"noteBody": "Revised draft", "footer": true}),
+        ))
         .respond_with(ResponseTemplate::new(204))
         .expect(1)
         .mount(&server)
@@ -576,7 +578,10 @@ async fn failed_publication_retries_the_identical_mutation_then_publishes_later_
     restored
         .share_command(
             scope,
-            ShareCommand::EmailRecap(vec!["lee@northwind.example".into()]),
+            ShareCommand::EmailRecap {
+                recipients: vec!["lee@northwind.example".into()],
+                footer: true,
+            },
         )
         .await
         .unwrap()
@@ -1007,6 +1012,48 @@ async fn transport_does_not_follow_redirects_with_credentials() {
         .unwrap();
     assert!(Transport::checked(response).is_err());
     assert!(second.received_requests().await.unwrap().is_empty());
+}
+
+#[test]
+fn hosted_api_requests_opt_out_of_analytics_while_usage_data_is_off() {
+    let _consent = crate::telemetry::consent_test_guard();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let server = runtime.block_on(MockServer::start());
+    let transport = Transport::new(config(&server, "usage-data")).unwrap();
+    let url = transport
+        .config
+        .api
+        .join("/subscription/start-trial")
+        .unwrap();
+    let send = || {
+        runtime
+            .block_on(transport.send(
+                reqwest::Method::POST,
+                url.clone(),
+                Some("fixture-token"),
+                None,
+                &[],
+            ))
+            .unwrap();
+    };
+    crate::telemetry::set_telemetry_enabled(false);
+    send();
+    crate::telemetry::set_telemetry_enabled(true);
+    send();
+    let requests = runtime.block_on(server.received_requests()).unwrap();
+    let opt_out: Vec<_> = requests
+        .iter()
+        .map(|request| {
+            request
+                .headers
+                .get("x-anarlog-usage-data")
+                .and_then(|value| value.to_str().ok())
+        })
+        .collect();
+    assert_eq!(opt_out, [Some("off"), None]);
 }
 
 #[tokio::test]
@@ -2082,7 +2129,7 @@ async fn share_popover_publishes_later_edits_before_sharing_or_emailing_them() {
     Mock::given(method("POST"))
         .and(path(format!("/shared-notes/{SHARE}/recap/email")))
         .and(body_partial_json(
-            json!({"recipients": ["lee@northwind.example"],
+            json!({"recipients": ["lee@northwind.example"], "footer": false,
             "noteTitle": "Web snapshot", "noteBody": "Revised decisions"}),
         ))
         .respond_with(ResponseTemplate::new(204))
@@ -2098,7 +2145,10 @@ async fn share_popover_publishes_later_edits_before_sharing_or_emailing_them() {
     let refreshed = cloud
         .share_command(
             scope,
-            ShareCommand::EmailRecap(vec!["lee@northwind.example".into()]),
+            ShareCommand::EmailRecap {
+                recipients: vec!["lee@northwind.example".into()],
+                footer: false,
+            },
         )
         .await
         .unwrap();
@@ -2173,7 +2223,13 @@ async fn recap_invites_only_recipients_the_api_wont_email_and_stops_if_an_invite
         .mount_as_scoped(&server)
         .await;
     let error = cloud
-        .share_command(scope.clone(), ShareCommand::EmailRecap(recipients.clone()))
+        .share_command(
+            scope.clone(),
+            ShareCommand::EmailRecap {
+                recipients: recipients.clone(),
+                footer: true,
+            },
+        )
         .await
         .unwrap_err();
     assert!(
@@ -2214,14 +2270,22 @@ async fn recap_invites_only_recipients_the_api_wont_email_and_stops_if_an_invite
     }
     Mock::given(method("POST"))
         .and(path(format!("/shared-notes/{SHARE}/recap/email")))
-        .and(body_partial_json(json!({"recipients": recipients})))
+        .and(body_partial_json(
+            json!({"recipients": recipients, "footer": true}),
+        ))
         .respond_with(ResponseTemplate::new(204))
         .expect(1)
         .mount(&server)
         .await;
     let before = server.received_requests().await.unwrap().len();
     cloud
-        .share_command(scope, ShareCommand::EmailRecap(recipients))
+        .share_command(
+            scope,
+            ShareCommand::EmailRecap {
+                recipients,
+                footer: true,
+            },
+        )
         .await
         .unwrap()
         .unwrap();
@@ -2296,7 +2360,10 @@ async fn recap_rejections_explain_missing_access_and_the_daily_email_limit() {
         let error = cloud
             .share_command(
                 scope.clone(),
-                ShareCommand::EmailRecap(vec!["lee@northwind.example".into()]),
+                ShareCommand::EmailRecap {
+                    recipients: vec!["lee@northwind.example".into()],
+                    footer: true,
+                },
             )
             .await
             .unwrap_err();
@@ -2359,7 +2426,7 @@ async fn recap_invites_nobody_when_the_api_predates_recap_recipients() {
     Mock::given(method("POST"))
         .and(path(format!("/shared-notes/{SHARE}/recap/email")))
         .and(body_partial_json(
-            json!({"recipients": ["lee@northwind.example"]}),
+            json!({"recipients": ["lee@northwind.example"], "footer": true}),
         ))
         .respond_with(ResponseTemplate::new(204))
         .expect(1)
@@ -2368,7 +2435,10 @@ async fn recap_invites_nobody_when_the_api_predates_recap_recipients() {
     cloud
         .share_command(
             scope.clone(),
-            ShareCommand::EmailRecap(vec!["lee@northwind.example".into()]),
+            ShareCommand::EmailRecap {
+                recipients: vec!["lee@northwind.example".into()],
+                footer: true,
+            },
         )
         .await
         .unwrap()
@@ -2424,7 +2494,10 @@ async fn recap_of_a_note_that_cannot_be_emailed_invites_nobody() {
     let error = cloud
         .share_command(
             scope,
-            ShareCommand::EmailRecap(vec!["lee@northwind.example".into()]),
+            ShareCommand::EmailRecap {
+                recipients: vec!["lee@northwind.example".into()],
+                footer: true,
+            },
         )
         .await
         .unwrap_err();

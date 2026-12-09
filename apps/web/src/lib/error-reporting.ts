@@ -3,9 +3,16 @@ import type { ErrorEvent, SeverityLevel } from "@sentry/tanstackstart-react";
 
 import { isUserError, isUserErrorEvent } from "@anlg/user-error";
 
+import {
+  readCookieConsent,
+  subscribeCookieConsentChange,
+} from "./cookie-consent.ts";
+
 type ErrorContextValue = null | boolean | number | string;
 const SAFE_IDENTIFIER_RE = /^[a-zA-Z0-9_.:/-]{1,128}$/;
 const SAFE_STACK_FUNCTION_RE = /^[a-zA-Z0-9_$.[\]<>-]{1,128}$/;
+const BUNDLE_ASSET_RE =
+  /^https?:\/\/[a-z0-9.-]+(?::\d+)?\/assets\/[\w.-]+\.m?js$/;
 
 function safeIdentifier(value: unknown): string | undefined {
   return typeof value === "string" && SAFE_IDENTIFIER_RE.test(value)
@@ -78,10 +85,22 @@ type ErrorException = NonNullable<
 >[number];
 type ErrorStacktrace = NonNullable<ErrorException["stacktrace"]>;
 
+// A built bundle served from this page's own origin holds no page or user data, and Sentry needs
+// its URL to match the frame to the source map uploaded under the bundle's debug ID.
+function isBundleAsset(value: unknown): value is string {
+  if (typeof value !== "string" || !BUNDLE_ASSET_RE.test(value)) return false;
+  // A throw here makes Sentry send its own report without beforeSend.
+  try {
+    return new URL(value).origin === globalThis.location?.origin;
+  } catch {
+    return false;
+  }
+}
+
 function sanitizeStacktrace(stacktrace: ErrorStacktrace) {
   stacktrace.frames = stacktrace.frames?.map((frame) => ({
     colno: frame.colno,
-    filename: "source",
+    filename: isBundleAsset(frame.filename) ? frame.filename : "source",
     function: safeStackFunction(frame.function),
     in_app: frame.in_app,
     lineno: frame.lineno,
@@ -122,6 +141,11 @@ export function sanitizeErrorEvent(event: ErrorEvent): ErrorEvent {
       }
       return sanitized;
     });
+  }
+  if (event.debug_meta?.images) {
+    event.debug_meta.images = event.debug_meta.images.filter(
+      (image) => image.type === "sourcemap" && isBundleAsset(image.code_file),
+    );
   }
   event.breadcrumbs = event.breadcrumbs?.map((breadcrumb) => ({
     category: breadcrumb.category,
@@ -206,6 +230,42 @@ export function captureOperationalError(
     }
     return Sentry.captureException(exception);
   });
+}
+
+// Browser Sentry runs only with analytics consent. The SDK can't be fully torn
+// down once started, so withdrawing consent stops sending and reloads the page.
+export function startWithAnalyticsConsent(start: () => void, stop: () => void) {
+  let started = false;
+  const startOnce = () => {
+    if (started) return;
+    started = true;
+    start();
+  };
+
+  if (readCookieConsent().analytics) startOnce();
+  return subscribeCookieConsentChange(({ next }) => {
+    if (next.analytics) startOnce();
+    else if (started) {
+      stop();
+      window.location.reload();
+    }
+  });
+}
+
+type BrowserTransport = ReturnType<typeof Sentry.makeFetchTransport>;
+
+// Another tab can reject cookies before this tab hears about it, so every
+// envelope (errors and sessions) rechecks the cookie and GPC itself.
+export function sendOnlyWithAnalyticsConsent(
+  transport: BrowserTransport,
+): BrowserTransport {
+  return {
+    ...transport,
+    send: (envelope) =>
+      readCookieConsent().analytics
+        ? transport.send(envelope)
+        : Promise.resolve({}),
+  };
 }
 
 export function setErrorReportingUser(_userId: string | null) {

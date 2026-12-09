@@ -1,6 +1,7 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
+import { Alert } from "react-native";
 
 import { accountPlanLabel, fetchWorkspacePlan } from "@/auth/account-plan";
 import { supabase } from "@/auth/client";
@@ -149,7 +150,21 @@ export default function AccountSettings() {
         <FieldGroup.Section>
           <SettingsRow
             title={signOut.isPending ? "Signing out…" : "Sign out"}
-            onPress={() => signOut.mutate()}
+            onPress={() =>
+              Alert.alert(
+                "Sign out of Anarlog?",
+                "You'll need to sign in again to use cloud sync and account features. If you remove this device's recovery key, you'll need it, or another signed-in device, to sync again.",
+                [
+                  { text: "Cancel", style: "cancel" },
+                  {
+                    text: "Sign out and remove recovery key",
+                    style: "destructive",
+                    onPress: () => signOut.mutate({ removeRecoveryKey: true }),
+                  },
+                  { text: "Sign out", onPress: () => signOut.mutate({}) },
+                ],
+              )
+            }
           />
           <SettingsRow
             title="Delete account"

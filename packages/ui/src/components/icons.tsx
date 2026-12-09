@@ -93,6 +93,8 @@ import {
   KanbanIcon,
   Key01Icon,
   LaptopPhoneSyncIcon,
+  LayoutGridIcon,
+  LayoutTwoColumnIcon,
   Leaf01Icon,
   LeftToRightListBulletIcon,
   LeftToRightListNumberIcon,
@@ -460,6 +462,10 @@ export const CloudWarning = /* @__PURE__ */ createIcon(
 );
 export const Code = /* @__PURE__ */ createIcon(CodeIcon, "Code");
 export const Coffee = /* @__PURE__ */ createIcon(Coffee01Icon, "Coffee");
+export const Columns = /* @__PURE__ */ createIcon(
+  LayoutTwoColumnIcon,
+  "Columns",
+);
 export const Compass = /* @__PURE__ */ createIcon(CompassIcon, "Compass");
 export const Copy = /* @__PURE__ */ createIcon(CopyIcon, "Copy");
 export const Cpu = /* @__PURE__ */ createIcon(CpuIcon, "Cpu");
@@ -737,6 +743,10 @@ export const SpeakerHigh = /* @__PURE__ */ createIcon(
 );
 export const SpeakerX = /* @__PURE__ */ createIcon(VolumeXIcon, "SpeakerX");
 export const Square = /* @__PURE__ */ createIcon(SquareIcon, "Square");
+export const SquaresFour = /* @__PURE__ */ createIcon(
+  LayoutGridIcon,
+  "SquaresFour",
+);
 export const Star = /* @__PURE__ */ createIcon(StarIcon, "Star");
 export const Stethoscope = /* @__PURE__ */ createIcon(
   StethoscopeIcon,

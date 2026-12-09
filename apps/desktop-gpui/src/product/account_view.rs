@@ -306,11 +306,11 @@ fn container(
 }
 
 fn page(title: crate::i18n::LocalizedText) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap_8()
-        .child(controls::page_title(title.text).a11y_language(title.locale))
+    body().child(controls::page_title(title.text).a11y_language(title.locale))
+}
+
+fn body() -> Div {
+    div().flex().flex_col().gap_8()
 }
 
 fn section(
@@ -439,12 +439,17 @@ impl ProductPane {
                         if action == Action::SignIn
                             && !matches!(error, desktop_runtime::ServiceError::Cancelled)
                         {
+                            let [failure_stage, error_code, retryable, attempt] =
+                                crate::telemetry::failure_properties(&error, "open_browser");
                             crate::telemetry::track(
                                 "auth_failed",
                                 &[
                                     ("entry_point", serde_json::json!("desktop_sign_in")),
                                     ("method", serde_json::json!("browser_handoff")),
-                                    ("failure_stage", serde_json::json!("open_browser")),
+                                    failure_stage,
+                                    error_code,
+                                    retryable,
+                                    attempt,
                                 ],
                             );
                         }
@@ -529,17 +534,23 @@ impl ProductPane {
         let signed_in = account.signed_in();
         let pro = account.is_pro(now);
         Some(match self.active.id {
-            "account" => self.account(&account, colors, cx),
-            "billing" => self.billing(&account, colors, cx),
+            "account" => {
+                let profile = (signed_in || !self.account_ui.signing_in)
+                    .then(|| self.profile_card(&account, cx));
+                page(crate::i18n::t_resolved("Account and billing", cx))
+                    .child(self.account(&account, colors, cx))
+                    .child(self.billing(&account, colors, cx))
+                    .children(profile)
+                    .child(self.more_links(colors, cx))
+            }
             "team" if !signed_in => {
                 page(crate::i18n::t_resolved("Teams", cx)).child(text_sm(colors, true).child(
                     crate::i18n::t("Sign in to create a shared workspace for your team.", cx),
                 ))
             }
-            "sync" if !signed_in => {
-                page(crate::i18n::t_resolved("Sync", cx)).child(self.sync_signed_out(colors, cx))
-            }
-            "sync" if !pro => page(crate::i18n::t_resolved("Sync", cx)).child(plan_gate(
+            "sync" if !signed_in => page(crate::i18n::t_resolved("Notes and sync", cx))
+                .child(self.sync_signed_out(colors, cx)),
+            "sync" if !pro => page(crate::i18n::t_resolved("Notes and sync", cx)).child(plan_gate(
                 false,
                 sync_preview(colors, cx),
                 cx.listener(|this, _, _, cx| this.notify_plan_required(cx)),
@@ -586,13 +597,13 @@ impl ProductPane {
         })
     }
 
+    /// Account and billing's sign-in or signed-in account rows.
     fn account(&mut self, account: &Account, colors: &Theme, cx: &mut Context<Self>) -> Div {
-        let profile = self.profile_card(account, cx);
         let error = self.error_notice(colors);
         let Some(user) = account.user.clone() else {
             if self.account_ui.signing_in {
                 let reopen = crate::i18n::t_resolved("Reopen sign-in page", cx);
-                return page(crate::i18n::t_resolved("Account", cx))
+                return body()
                     .child(
                         div()
                             .flex()
@@ -638,66 +649,59 @@ impl ProductPane {
             }
             let hover = colors.primary.opacity(0.9);
             let get_started = crate::i18n::t_resolved("Get started", cx);
-            return page(crate::i18n::t_resolved("Account", cx))
-                .child(
-                    div()
-                        .pb_4()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .items_start()
-                        .gap_4()
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap_2()
-                                .child(heading(crate::i18n::t_resolved("Sign in to Anarlog", cx)))
-                                .child(text_sm(colors, true).child(crate::i18n::t(
-                                    "Sign in for cloud transcription, AI models, and sharing.",
-                                    cx,
-                                ))),
-                        )
-                        .child(
-                            div()
-                                .id("account-get-started")
-                                .a11y_button(get_started.text)
-                                .a11y_language(get_started.locale)
-                                .h(px(40.))
-                                .px_6()
-                                .flex()
-                                .items_center()
-                                .rounded(radius::FULL)
-                                .border_2()
-                                .border_color(colors.primary)
-                                .bg(colors.primary)
-                                .text_color(colors.primary_foreground)
-                                .text_sm()
-                                .font_weight(crate::ui::theme::MEDIUM)
-                                // `shadow-[0_4px_14px_rgba(87,83,78,0.4)]`; GPUI's blur
-                                // radius is the Gaussian sigma, half of CSS's blur.
-                                .shadow(vec![gpui::BoxShadow {
-                                    color: gpui::hsla(34. / 360., 0.05, 0.33, 0.4),
-                                    offset: gpui::point(px(0.), px(4.)),
-                                    blur_radius: px(7.),
-                                    spread_radius: px(0.),
-                                    inset: false,
-                                }])
-                                .cursor_pointer()
-                                .hover(move |style| style.bg(hover))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.account_action(
-                                        Surface::Account,
-                                        Action::SignIn,
-                                        vec![],
-                                        cx,
-                                    )
-                                }))
-                                .child(get_started.text),
-                        )
-                        .children(error),
-                )
-                .child(profile);
+            return body().child(
+                div()
+                    .pb_4()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap_4()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .child(heading(crate::i18n::t_resolved("Sign in to Anarlog", cx)))
+                            .child(text_sm(colors, true).child(crate::i18n::t(
+                                "Sign in for cloud transcription, AI models, and sharing.",
+                                cx,
+                            ))),
+                    )
+                    .child(
+                        div()
+                            .id("account-get-started")
+                            .a11y_button(get_started.text)
+                            .a11y_language(get_started.locale)
+                            .h(px(40.))
+                            .px_6()
+                            .flex()
+                            .items_center()
+                            .rounded(radius::FULL)
+                            .border_2()
+                            .border_color(colors.primary)
+                            .bg(colors.primary)
+                            .text_color(colors.primary_foreground)
+                            .text_sm()
+                            .font_weight(crate::ui::theme::MEDIUM)
+                            // `shadow-[0_4px_14px_rgba(87,83,78,0.4)]`; GPUI's blur
+                            // radius is the Gaussian sigma, half of CSS's blur.
+                            .shadow(vec![gpui::BoxShadow {
+                                color: gpui::hsla(34. / 360., 0.05, 0.33, 0.4),
+                                offset: gpui::point(px(0.), px(4.)),
+                                blur_radius: px(7.),
+                                spread_radius: px(0.),
+                                inset: false,
+                            }])
+                            .cursor_pointer()
+                            .hover(move |style| style.bg(hover))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.account_action(Surface::Account, Action::SignIn, vec![], cx)
+                            }))
+                            .child(get_started.text),
+                    )
+                    .children(error),
+            );
         };
         let email_hover = colors.foreground;
         let user_id = user.id.clone();
@@ -711,7 +715,7 @@ impl ProductPane {
             },
             cx,
         );
-        page(crate::i18n::t_resolved("Account", cx))
+        body()
             .child(container(
                 crate::i18n::t_resolved("Your Account", cx),
                 Some(match user.email.clone() {
@@ -788,7 +792,54 @@ impl ProductPane {
                 ),
             ))
             .children(error)
-            .child(profile)
+    }
+
+    /// Invite friends and Your insights, which open from here instead of the settings sidebar.
+    fn more_links(&self, colors: &Theme, cx: &mut Context<Self>) -> Div {
+        let open = crate::i18n::t_resolved("Open", cx);
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(section(crate::i18n::t_resolved("More", cx), None, colors))
+            .children(
+                [
+                    ("referrals", "Invite friends"),
+                    ("insights", "Your insights"),
+                ]
+                .map(|(id, msgid)| {
+                    let title = crate::i18n::t_resolved(msgid, cx);
+                    // One language per name: a title translated while "Open" isn't reads as English.
+                    let (name, name_locale) = if title.locale == open.locale {
+                        (format!("{}, {}", title.text, open.text), open.locale)
+                    } else {
+                        (format!("{msgid}, Open"), crate::i18n::SOURCE_LOCALE)
+                    };
+                    container(
+                        title,
+                        None,
+                        Some(
+                            crate::i18n::locale_scope(
+                                SharedString::from(format!("locale:account-open-{id}")),
+                                open.locale,
+                                controls::outline_button(
+                                    SharedString::from(format!("account-open-{id}")),
+                                    open.text,
+                                    true,
+                                    colors,
+                                    Some(Box::new(cx.listener(move |this, _, _, cx| {
+                                        this.select_page(super::navigation::page(id), cx)
+                                    }))),
+                                )
+                                .a11y_button(name)
+                                .a11y_language(name_locale)
+                                .debug_selector(move || format!("account-open-{id}")),
+                            )
+                            .into_any_element(),
+                        ),
+                    )
+                }),
+            )
     }
 
     /// `DestructiveConfirmationDialog` for signing out, drawn over the whole pane.
@@ -981,48 +1032,30 @@ impl ProductPane {
         )
     }
 
+    /// Account and billing's plan rows; signed out, only the plan comparison, under the sign-in
+    /// above it.
     fn billing(&mut self, account: &Account, colors: &Theme, cx: &mut Context<Self>) -> Div {
         if !account.signed_in() {
-            let primary = colors.primary;
-            let sign_in = crate::i18n::t_resolved("Sign in to Anarlog", cx);
             let plans_title = crate::i18n::t_resolved("Plans", cx);
-            return page(crate::i18n::t_resolved("Billing", cx))
-                .child(
-                    div().flex().child(
+            return body().child(
+                div()
+                    .child(
                         div()
-                            .id("billing-sign-in")
-                            .a11y_button(sign_in.text)
-                            .a11y_language(sign_in.locale)
-                            .text_sm()
-                            .line_height(px(20.))
-                            .font_weight(crate::ui::theme::MEDIUM)
-                            .text_color(primary)
-                            .cursor_pointer()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.select_page(super::navigation::page("account"), cx)
-                            }))
-                            .child(sign_in.text),
-                    ),
-                )
-                .child(
-                    div()
-                        .child(
-                            div()
-                                .mb_4()
-                                .flex()
-                                .flex_col()
-                                .gap_1()
-                                .child(
-                                    controls::section_title(plans_title.text)
-                                        .a11y_language(plans_title.locale),
-                                )
-                                .child(text_sm(colors, true).child(crate::i18n::t(
-                                    "Compare Free, Pro, Team, and Enterprise.",
-                                    cx,
-                                ))),
-                        )
-                        .child(self.plan_tiers(account, Some(Tier::Free), false, colors, cx)),
-                );
+                            .mb_4()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                controls::section_title(plans_title.text)
+                                    .a11y_language(plans_title.locale),
+                            )
+                            .child(text_sm(colors, true).child(crate::i18n::t(
+                                "Compare Free, Pro, Team, and Enterprise.",
+                                cx,
+                            ))),
+                    )
+                    .child(self.plan_tiers(account, Some(Tier::Free), false, colors, cx)),
+            );
         }
         let now = account::now();
         let billing = account.billing(now);
@@ -1030,7 +1063,7 @@ impl ProductPane {
         let workspace_plan = account.workspace_tier().is_some();
         let trialing = !workspace_plan && billing.is_trialing;
         let paused = !workspace_plan && billing.is_paused;
-        page(crate::i18n::t_resolved("Billing", cx))
+        body()
             .child(self.plan_card(account, colors, cx))
             .when_some(self.plan_limits(account, colors, cx), |view, limits| {
                 view.child(limits)
@@ -1047,7 +1080,6 @@ impl ProductPane {
                     })
                     .child(self.plan_tiers(account, tier, trialing, colors, cx)),
             )
-            .children(self.error_notice(colors))
     }
 
     fn plan_card(&mut self, account: &Account, colors: &Theme, cx: &mut Context<Self>) -> Div {
@@ -1509,7 +1541,7 @@ impl ProductPane {
                 crate::telemetry::track(
                     "trial_checkout_started",
                     &[
-                        ("plan", serde_json::json!("pro")),
+                        ("target_plan", serde_json::json!("pro")),
                         ("period", serde_json::json!(period)),
                         ("source", serde_json::json!("settings")),
                     ],
@@ -1530,7 +1562,7 @@ impl ProductPane {
                 crate::telemetry::track(
                     "upgrade_clicked",
                     &[
-                        ("plan", serde_json::json!("pro")),
+                        ("target_plan", serde_json::json!("pro")),
                         ("period", serde_json::json!(period)),
                         ("source", serde_json::json!("settings")),
                     ],

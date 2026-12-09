@@ -1,9 +1,9 @@
 ---
 title: "Managed deployment and MDM"
-description: "Lock down desktop and mobile settings across managed devices with managed_settings.json."
+description: "Lock down Anarlog settings across managed devices with managed_settings.json."
 ---
 
-IT teams can lock critical desktop and mobile settings on managed endpoints by deploying a JSON policy file named `managed_settings.json` alongside Anarlog's application database (`app.db`).
+IT teams can lock critical Anarlog settings on managed endpoints by deploying a JSON policy file named `managed_settings.json` alongside Anarlog's application database (`app.db`).
 
 ## How managed configuration works
 
@@ -37,10 +37,11 @@ For default Stable desktop installations, place `managed_settings.json` in the a
 
 | Key | Allowed value | Effect when set |
 | --- | --- | --- |
-| `telemetry_consent` | `false` | Locks PostHog product analytics off on desktop (mobile analytics uses the app's device privacy store rather than this key) |
-| `crash_reporting_consent` | `false` | Locks sanitized Sentry error and crash reporting off on desktop (mobile crash reporting uses the app's device privacy store rather than this key) |
+| `telemetry_consent` | `false` | Locks PostHog product analytics off on desktop |
+| `crash_reporting_consent` | `false` | Locks sanitized Sentry error and crash reporting off on desktop |
 | `cloud_sync_enabled` | `false` | Locks Cloud Sync off so notes remain local-only |
 | `automatic_updates` | `false` | Locks automatic app updates off for IT-managed rollouts |
+| `model_catalog_updates` | `false` | Locks **Update model lists** off, so desktop never downloads the shared model catalog and Settings shows the lists built into the installed version, plus any live list a provider's API returns |
 | `intelligence_disabled` | `true` or `false` | Disables (`true`) or explicitly re-enables (`false`) Intelligence features (summaries, chat, title generation). Set `"intelligence_disabled": false` when migrating devices off an offline policy, since removing the key only unlocks the stored `true` value |
 | `current_llm_provider` | `""`, `"custom"`, `"ollama"`, `"lmstudio"`, `"unsloth"`, `"apple_foundation"`, `"mistral"`, `"azure_openai"`, or `"azure_ai"` | Locks Intelligence cleared (`""`) or pinned to an on-device, EU, Azure, or internal OpenAI-compatible gateway provider |
 | `current_llm_model` | String (up to 200 characters, including `""`) | Locks Intelligence model ID (or cleared with `""`) |
@@ -53,7 +54,7 @@ For default Stable desktop installations, place `managed_settings.json` in the a
 | `ai_provider:llm:<id>` | `{ "type": "llm", "base_url": "...", "api_key": "" }` | Locks base URL for `custom`, `mistral`, `azure_openai`, `azure_ai` (`https://` only), or `ollama`, `lmstudio`, `unsloth` (`https://` or loopback `http://`). `api_key` must be `""` |
 
 <Warning>
-  Policies using EU/local provider keys or non-`"forever"` `audio_retention` values require Anarlog Desktop `2.0.4` or later. Older clients fail closed on unknown keys or values under `schema_version: 1`, so roll back `managed_settings.json` before downgrading the app.
+  Policies using EU/local provider keys or non-`"forever"` `audio_retention` values require Anarlog Desktop `2.0.4` or later. `model_catalog_updates` requires a desktop release newer than `2.0.12`. Older clients fail closed on unknown keys or values under `schema_version: 1`, so roll back `managed_settings.json` before downgrading the app.
 </Warning>
 
 ## Example policies
@@ -68,6 +69,7 @@ For default Stable desktop installations, place `managed_settings.json` in the a
     "crash_reporting_consent": false,
     "cloud_sync_enabled": false,
     "automatic_updates": false,
+    "model_catalog_updates": false,
     "intelligence_disabled": true,
     "current_llm_provider": "",
     "current_llm_model": "",

@@ -72,9 +72,29 @@ fn provider_supports_model(
         ),
         Provider::Cohere => matches!(
             model,
-            "cohere-transcribe-03-2026" | "cohere-transcribe-arabic-07-2026"
+            "cohere-transcribe-2.0"
+                | "cohere-transcribe-2.0-nano"
+                | "cohere-transcribe-03-2026"
+                | "cohere-transcribe-arabic-07-2026"
         ),
         _ => model == provider.default_live_model() || model == provider.default_batch_model(),
+    }
+}
+
+/// The requested live model as telemetry may record it: an exact model ID this provider supports,
+/// never an open-ended client value.
+pub(super) fn telemetry_model(provider: Provider, model: Option<&str>) -> &str {
+    let Some(model) = model else {
+        return "default";
+    };
+    let open_ended = matches!(provider, Provider::Mistral | Provider::DashScope)
+        && model != provider.default_live_model()
+        && model != provider.default_batch_model();
+    if is_meta_model(model) || (!open_ended && provider_supports_model(provider, model, &[], false))
+    {
+        model
+    } else {
+        "other"
     }
 }
 

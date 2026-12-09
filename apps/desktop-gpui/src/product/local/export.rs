@@ -26,6 +26,28 @@ impl Format {
     }
 }
 
+/// Replaces the characters file systems reject and those that break Obsidian `[[wikilinks]]`
+/// with `_`, and drops the trailing spaces and dots Windows strips. Returns `fallback` when
+/// nothing is left.
+pub fn sanitize_file_name(name: &str, fallback: &str) -> String {
+    let safe = name
+        .chars()
+        .map(|ch| {
+            if ch.is_control() || "<>:\"/\\|?*[]#^".contains(ch) {
+                '_'
+            } else {
+                ch
+            }
+        })
+        .collect::<String>();
+    let safe = safe.trim_end_matches([' ', '.']);
+    if safe.is_empty() {
+        fallback.to_owned()
+    } else {
+        safe.to_owned()
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct ExportOptions {
     pub format: Format,

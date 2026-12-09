@@ -440,7 +440,7 @@ impl NotePicker {
     }
 
     fn key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if self.input.read(cx).buffer.marked.is_some() {
+        if self.input.read(cx).buffer.marked.is_some() || event.prefer_character_input {
             return;
         }
         let modifiers = event.keystroke.modifiers;
@@ -828,7 +828,7 @@ impl Render for NotePicker {
                     .h(top)
                     .on_mouse_down(MouseButton::Left, |_, window, cx| {
                         cx.stop_propagation();
-                        window.start_window_move();
+                        crate::platform::windows::start_window_move(window);
                     }),
             )
             .child(

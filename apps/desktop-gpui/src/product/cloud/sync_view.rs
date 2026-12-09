@@ -469,6 +469,8 @@ impl SyncView {
                     );
                 }
                 Err(error) => {
+                    let [failure_stage, error_code, retryable, attempt] =
+                        crate::telemetry::failure_properties_text(&error, "preference");
                     crate::telemetry::track(
                         "cloud_sync_failed",
                         &[
@@ -476,7 +478,10 @@ impl SyncView {
                                 "trigger",
                                 serde_json::json!(if enabled { "enable" } else { "disable" }),
                             ),
-                            ("failure_stage", serde_json::json!("preference")),
+                            failure_stage,
+                            error_code,
+                            retryable,
+                            attempt,
                         ],
                     );
                     crate::telemetry::capture_operational_error(
@@ -1013,11 +1018,18 @@ impl SyncView {
                                     |this, result, _| match result {
                                         Ok(_) => {}
                                         Err(error) => {
+                                            let [failure_stage, error_code, retryable, attempt] =
+                                                crate::telemetry::failure_properties_text(
+                                                    &error, "sync",
+                                                );
                                             crate::telemetry::track(
                                                 "cloud_sync_failed",
                                                 &[
                                                     ("trigger", serde_json::json!("manual")),
-                                                    ("failure_stage", serde_json::json!("sync")),
+                                                    failure_stage,
+                                                    error_code,
+                                                    retryable,
+                                                    attempt,
                                                 ],
                                             );
                                             crate::telemetry::capture_operational_error(
@@ -1940,11 +1952,12 @@ fn plain_dialog(
 impl Render for SyncView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme(window);
+        let title = crate::i18n::t_resolved("Notes and sync", cx);
         let page = div()
             .flex()
             .flex_col()
             .gap_8()
-            .child(controls::page_title("Sync"));
+            .child(controls::page_title(title.text).a11y_language(title.locale));
         if self.state.is_none() {
             return page
                 .child(

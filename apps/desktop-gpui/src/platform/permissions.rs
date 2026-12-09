@@ -118,7 +118,7 @@ impl NativePermissions {
                 ("systemsettings", vec!["kcm_pulseaudio"]),
                 ("pavucontrol", vec![]),
             ] {
-                match std::process::Command::new(command).args(args).spawn() {
+                match super::process::command(command).args(args).spawn() {
                     Ok(_) => return Ok(()),
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
                     Err(error) => return Err(ServiceError::Failed(error.to_string().into())),

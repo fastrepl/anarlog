@@ -49,7 +49,7 @@ function createTimelineClock(sessions: TimelineSession[]) {
   };
 }
 
-export function useTimelineSessions() {
+export function useTimelineSessions(accountUserId: string | null) {
   const [limit, setLimit] = useState(TIMELINE_PAGE_SIZE);
   const [orderedAt, setOrderedAt] = useState(Date.now);
   const previousData = useRef<TimelineSession[]>([]);
@@ -58,7 +58,7 @@ export function useTimelineSessions() {
     TimelineSession[]
   >({
     sql: TIMELINE_SQL,
-    params: [new Date(orderedAt).toISOString(), limit + 1],
+    params: [accountUserId, new Date(orderedAt).toISOString(), limit + 1],
     mapRows: mapTimelineRows,
   });
   // Keep the current rows mounted while the larger live query subscribes.

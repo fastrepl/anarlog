@@ -2,23 +2,23 @@ Origin: Anarlog
 Label: Anarlog
 Suite: stable
 Codename: stable
-Version: 2.0.9
-Date: Sun, 06 Dec 2026 15:41:37 GMT
+Version: 2.0.12
+Date: Wed, 09 Dec 2026 12:27:38 GMT
 Architectures: amd64 arm64
 Components: main
 Description: Anarlog stable desktop releases
 MD5Sum:
- 8d861d9d34e1538b062b97fd0bcb7b1e 786 main/binary-amd64/Packages
- a97dfc8bc07e2d302105832ca5c0b4f9 507 main/binary-amd64/Packages.gz
- 369be38867540564ad2bedcac5b61247 786 main/binary-arm64/Packages
- ed8b124dca07840b8563f9b9cc3011a4 506 main/binary-arm64/Packages.gz
+ 551179e8313b8f13855c8b39a5d6d78d 788 main/binary-amd64/Packages
+ d6ed8354ddcc3e335a2d6e3c6f53d241 506 main/binary-amd64/Packages.gz
+ 579d1c738f3341799c63816f77bdfb87 788 main/binary-arm64/Packages
+ d709ff12cf12ec2e85d8580015d86397 506 main/binary-arm64/Packages.gz
 SHA1:
- 28fb81016ae6f304226f57c57d5adc388e2323df 786 main/binary-amd64/Packages
- e2f2a6051909e5802fdef8bea11993a3a280bb0f 507 main/binary-amd64/Packages.gz
- a8bf80f86e285b0a5b28aed9e094601c5470d9bd 786 main/binary-arm64/Packages
- a0b8bc028e095bae38aa6f8b1af9fba8024a8d12 506 main/binary-arm64/Packages.gz
+ b86edcf9eee66fd349bf55f988c5b57daa745e3a 788 main/binary-amd64/Packages
+ 585afac89be1e6b8b65a252bad5bb4868a7aa92c 506 main/binary-amd64/Packages.gz
+ e059591f638bc787646c7282761cea66297d0f18 788 main/binary-arm64/Packages
+ b1f842242d595407c9021b3b3b369824191cf32f 506 main/binary-arm64/Packages.gz
 SHA256:
- 9fc52c0c72fd637bccbf8b78e30c9813000d8be494113eee869dacb65058d6cb 786 main/binary-amd64/Packages
- ace48b327ec3809be2984040e3c3f905de48d7b5cacffafeb3feb827c8602a5c 507 main/binary-amd64/Packages.gz
- d9183086fcce6c98681167ae569652bbfb3c6e1f37a5a4c8a85e15b00c5569a4 786 main/binary-arm64/Packages
- 3bfc6379d73be553c4e91cb042438e6f2e8196eee825e0cd09342da0681cae40 506 main/binary-arm64/Packages.gz
+ 0df4ae8c1da54c7dd96b8f90da72fd3b3186bbbef3dbc9f736e6644081f664d3 788 main/binary-amd64/Packages
+ 21d51f063d079b5ee9ace18e738d0c48db821ae8fedc522be50c4fe80433eb3d 506 main/binary-amd64/Packages.gz
+ 146ceca3721f014a248647b5d0c427fdbd7f49a9bcc1a95dc5ddc3fd38586c1c 788 main/binary-arm64/Packages
+ 5b1d758d6af9be9be311487dba609c44f309b7f579302755451c973a3f74a79e 506 main/binary-arm64/Packages.gz

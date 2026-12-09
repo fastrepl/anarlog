@@ -16,7 +16,7 @@ use super::{NoteEvent, NoteView, icon, neutral};
 use crate::ui::a11y::Accessible;
 use crate::{
     contracts::{ProductRoute, WorkspaceEvent},
-    editor::holds::NoteHolds,
+    editor::holds::{EditorRevisions, NoteHolds},
     meeting::{
         ai::StreamObserver, ai_view::AiViewServices, context, model::failure, widgets::spinner,
     },
@@ -512,17 +512,28 @@ pub enum SummaryEvent {
         session: SessionId,
         document: DocumentId,
         title: String,
+        /// The title this job gave the untitled note, if it named it.
+        named_title: Option<Arc<str>>,
     },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SummaryTrigger {
     Manual,
-    Auto { if_empty: bool },
+    /// Generate pressed on a summary an earlier run left unwritten: skipped unless the summary is
+    /// still unwritten when the queued job reads it, so anything saved meanwhile stands.
+    ManualIfUnwritten,
+    Auto {
+        if_empty: bool,
+    },
 }
 
 enum SummaryOutcome {
-    Completed { document: DocumentId, title: String },
+    Completed {
+        document: DocumentId,
+        title: String,
+        named_title: Option<Arc<str>>,
+    },
     Skipped,
 }
 
@@ -636,6 +647,7 @@ struct PendingCompletion {
     session: SessionId,
     document: DocumentId,
     title: String,
+    named_title: Option<Arc<str>>,
     runtime: RuntimeHandle,
 }
 
@@ -828,6 +840,7 @@ impl SummaryJobs {
         let session = completion.session.clone();
         let document = completion.document.clone();
         let fallback_title = completion.title.clone();
+        let named_title = completion.named_title.clone();
         cx.spawn(async move |this, cx| {
             let valid_title = loop {
                 if token.is_cancelled() {
@@ -894,6 +907,7 @@ impl SummaryJobs {
                         session,
                         document,
                         title,
+                        named_title,
                         runtime,
                     });
                     return;
@@ -902,6 +916,7 @@ impl SummaryJobs {
                     session,
                     document,
                     title,
+                    named_title,
                 });
                 cx.notify();
             });
@@ -1141,6 +1156,7 @@ impl SummaryJobs {
         };
         let is_auto = matches!(trigger, SummaryTrigger::Auto { .. });
         let if_empty = matches!(trigger, SummaryTrigger::Auto { if_empty: true });
+        let if_unwritten = matches!(trigger, SummaryTrigger::ManualIfUnwritten);
         let stream = Arc::new(Mutex::new((String::new(), String::new())));
         let cancellation = self.root_cancel.child_token();
         let job_cancel = cancellation.clone();
@@ -1161,6 +1177,8 @@ impl SummaryJobs {
         let reservation = InFlightReservation::new(self.in_flight.enter());
         let task_reservation = reservation.clone();
         let job_runtime = runtime.clone();
+        let revisions = cx.default_global::<EditorRevisions>().clone();
+        let revision = revisions.current(&session);
         let reply = match services.ai.enqueue(Box::pin(async move {
             let Some(_in_flight) = task_reservation.start() else {
                 return Err(desktop_runtime::ServiceError::Cancelled);
@@ -1172,9 +1190,15 @@ impl SummaryJobs {
             if cancellation.is_cancelled() {
                 return Err(desktop_runtime::ServiceError::Cancelled);
             }
-            let Some((base, context)) =
-                context::load_summary(&runtime, id.clone(), target, template, if_empty).await?
-            else {
+            let loaded = match target {
+                Some(target) if if_unwritten => {
+                    context::load_unwritten_summary(&runtime, id.clone(), target).await?
+                }
+                target => {
+                    context::load_summary(&runtime, id.clone(), target, template, if_empty).await?
+                }
+            };
+            let Some((base, context)) = loaded else {
                 return Ok(SummaryOutcome::Skipped);
             };
             if cancellation.is_cancelled() {
@@ -1192,15 +1216,35 @@ impl SummaryJobs {
                 .map(|p| p.text("current_llm_model"))
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| "unknown".to_owned());
-            let result = ai.summarize(base, context, cancellation, observer).await;
+            let language = context.system.language.clone();
+            let started = std::time::Instant::now();
+            let result = ai
+                .summarize_with_provider(base, context, cancellation.clone(), observer)
+                .await;
             crate::meeting::ai::record_enhancement_result(
                 is_auto,
                 &provider,
                 &model,
                 used_template,
+                started.elapsed(),
                 &result,
             );
-            let saved = result?;
+            let (saved, llm) = result?;
+            // Named before the completion event, so the summary notification and automations
+            // see the title.
+            let named_title = super::auto_title::name_untitled(
+                &runtime,
+                llm.as_ref(),
+                &saved,
+                language,
+                || revisions.current(&id) != revision,
+                cancellation,
+            )
+            .await
+            .unwrap_or_else(|error| {
+                super::auto_title::record_failure(is_auto, &provider, &error);
+                None
+            });
             let title = match runtime.read(CancellationToken::new(), move |services| async move {
                 services
                     .executor
@@ -1226,6 +1270,7 @@ impl SummaryJobs {
             Ok(SummaryOutcome::Completed {
                 document: saved.id,
                 title,
+                named_title,
             })
         })) {
             Ok(reply) => reply,
@@ -1268,12 +1313,17 @@ impl SummaryJobs {
                         && !NoteHolds::held(cx, &session)
                     {
                         match result {
-                            Ok(SummaryOutcome::Completed { document, title }) => {
+                            Ok(SummaryOutcome::Completed {
+                                document,
+                                title,
+                                named_title,
+                            }) => {
                                 this.deliver_paused_completion(
                                     PendingCompletion {
                                         session,
                                         document,
                                         title,
+                                        named_title,
                                         runtime: paused_job.runtime,
                                     },
                                     cx,
@@ -1324,11 +1374,16 @@ impl SummaryJobs {
                 if job_cancel.is_cancelled() || this.paused || NoteHolds::held(cx, &session) {
                     if this.paused && !NoteHolds::held(cx, &session) {
                         match result {
-                            Ok(SummaryOutcome::Completed { document, title }) => {
+                            Ok(SummaryOutcome::Completed {
+                                document,
+                                title,
+                                named_title,
+                            }) => {
                                 this.queue_pending_completion(PendingCompletion {
                                     session,
                                     document,
                                     title,
+                                    named_title,
                                     runtime: active.runtime.clone(),
                                 });
                             }
@@ -1348,12 +1403,17 @@ impl SummaryJobs {
                     return;
                 }
                 match result {
-                    Ok(SummaryOutcome::Completed { document, title }) => {
+                    Ok(SummaryOutcome::Completed {
+                        document,
+                        title,
+                        named_title,
+                    }) => {
                         this.clear_failure(&session);
                         cx.emit(SummaryEvent::Completed {
                             session,
                             document,
                             title,
+                            named_title,
                         });
                     }
                     Ok(SummaryOutcome::Skipped) | Err(desktop_runtime::ServiceError::Cancelled) => {
@@ -1637,6 +1697,7 @@ impl NoteView {
         &mut self,
         document: Option<&DocumentId>,
         has_content: bool,
+        unwritten: bool,
         title: &str,
         colors: Theme,
         cx: &mut Context<Self>,
@@ -1662,14 +1723,24 @@ impl NoteView {
             .is_some_and(|model| !model.configured || (model.hosted && !pro));
         match document {
             None if config_error => Some(self.config_error(colors, cx)),
-            None => Some(self.generate_screen(colors, cx)),
+            None => Some(self.generate_screen(None, colors, cx)),
             Some(_) if config_error && !has_content => Some(self.config_error(colors, cx)),
+            // A generation that failed or was cut off in an earlier run leaves an empty summary
+            // behind; offer to generate it again instead of an empty editor.
+            Some(document) if unwritten && !self.summary_editors.contains_key(document) => {
+                Some(self.generate_screen(Some(document.clone()), colors, cx))
+            }
             Some(_) => None,
         }
     }
 
-    /// Shipping's `EmptySummary`.
-    fn generate_screen(&self, colors: Theme, cx: &mut Context<Self>) -> AnyElement {
+    /// Shipping's `EmptySummary`, generating into `target` when the summary already exists.
+    fn generate_screen(
+        &self,
+        target: Option<DocumentId>,
+        colors: Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let label = crate::i18n::t_resolved("Generate summary", cx);
         centered()
             .flex()
@@ -1680,8 +1751,28 @@ impl NoteView {
             .px_6()
             .child(
                 button("generate-summary", label.text, true, false, colors)
+                    .debug_selector(|| "generate-summary".into())
                     .a11y_language(label.locale)
-                    .on_click(cx.listener(|this, _, _, cx| this.generate_summary(None, None, cx))),
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        match &target {
+                            Some(target) => {
+                                if let Some(session) = this
+                                    .current
+                                    .as_ref()
+                                    .map(|session| session.summary.id.clone())
+                                {
+                                    this.generate_summary_with_trigger(
+                                        session,
+                                        Some(target.clone()),
+                                        None,
+                                        SummaryTrigger::ManualIfUnwritten,
+                                        cx,
+                                    );
+                                }
+                            }
+                            None => this.generate_summary(None, None, cx),
+                        }
+                    })),
             )
             .into_any_element()
     }
@@ -2755,6 +2846,80 @@ mod tests {
             .unwrap();
         assert_eq!(after_retry["body"].as_str(), Some(user_saved.body.as_ref()));
 
+        // Generate on a summary a failed run left unwritten skips it once anything was saved there:
+        // content, or a deliberately cleared summary.
+        cx.update(|cx| {
+            jobs.update(cx, |jobs, cx| {
+                assert!(
+                    jobs.generate(
+                        runtime.clone(),
+                        session.clone(),
+                        Some(DocumentId("d".into())),
+                        None,
+                        SummaryTrigger::ManualIfUnwritten,
+                        cx,
+                    )
+                    .is_started()
+                );
+            });
+        });
+        wait_until(cx, |cx| {
+            cx.read(|cx| {
+                if let Some(failed) = jobs.read(cx).failed(&session) {
+                    panic!("generate skip failed unexpectedly: {}", failed.error);
+                }
+                !jobs.read(cx).has_job(&session)
+            })
+        });
+        assert_eq!(provider_calls.load(Ordering::SeqCst), 0);
+        let after_generate = sql("SELECT body FROM session_documents WHERE id = 'd'", vec![])
+            .into_iter()
+            .next()
+            .unwrap();
+        assert_eq!(
+            after_generate["body"].as_str(),
+            Some(user_saved.body.as_ref())
+        );
+        let cleared = json!({"type": "doc", "content": [{"type": "paragraph"}]}).to_string();
+        sql(
+            "UPDATE session_documents SET body = ? WHERE id = 'd'",
+            vec![json!(cleared)],
+        );
+        cx.update(|cx| {
+            jobs.update(cx, |jobs, cx| {
+                assert!(
+                    jobs.generate(
+                        runtime.clone(),
+                        session.clone(),
+                        Some(DocumentId("d".into())),
+                        None,
+                        SummaryTrigger::ManualIfUnwritten,
+                        cx,
+                    )
+                    .is_started()
+                );
+            });
+        });
+        wait_until(cx, |cx| {
+            cx.read(|cx| {
+                if let Some(failed) = jobs.read(cx).failed(&session) {
+                    panic!("generate skip failed unexpectedly: {}", failed.error);
+                }
+                !jobs.read(cx).has_job(&session)
+            })
+        });
+        assert_eq!(provider_calls.load(Ordering::SeqCst), 0);
+        let after_cleared = sql(
+            "SELECT kind, template_id, body FROM session_documents WHERE id = 'd'",
+            vec![],
+        )
+        .into_iter()
+        .next()
+        .unwrap();
+        assert_eq!(after_cleared["body"].as_str(), Some(cleared.as_str()));
+        assert_eq!(after_cleared["kind"].as_str(), Some("summary"));
+        assert_eq!(after_cleared["template_id"].as_str(), Some(""));
+
         // Explicit regeneration still replaces the non-empty summary and applies template metadata.
         cx.update(|cx| {
             jobs.update(cx, |jobs, cx| {
@@ -2804,6 +2969,53 @@ mod tests {
         assert_eq!(after_regen["template_id"].as_str(), Some("tpl-1"));
         assert!(
             after_regen["body"]
+                .as_str()
+                .is_some_and(|body| body.contains("Replacement summary"))
+        );
+
+        // Generate on an unwritten summary fills it with its own template, keeping its metadata.
+        sql(
+            "UPDATE session_documents SET kind = 'summary', template_id = '', title = 'Summary', body = ? WHERE id = 'd'",
+            vec![json!(empty_body)],
+        );
+        cx.update(|cx| {
+            jobs.update(cx, |jobs, cx| {
+                assert!(
+                    jobs.generate(
+                        runtime.clone(),
+                        session.clone(),
+                        Some(DocumentId("d".into())),
+                        None,
+                        SummaryTrigger::ManualIfUnwritten,
+                        cx,
+                    )
+                    .is_started()
+                );
+            });
+        });
+        wait_until(cx, |cx| {
+            cx.read(|cx| {
+                if let Some(failed) = jobs.read(cx).failed(&session) {
+                    panic!(
+                        "generate into unwritten failed unexpectedly: {}",
+                        failed.error
+                    );
+                }
+                !jobs.read(cx).has_job(&session)
+            })
+        });
+        assert_eq!(provider_calls.load(Ordering::SeqCst), 2);
+        let after_unwritten = sql(
+            "SELECT kind, template_id, body FROM session_documents WHERE id = 'd'",
+            vec![],
+        )
+        .into_iter()
+        .next()
+        .unwrap();
+        assert_eq!(after_unwritten["kind"].as_str(), Some("summary"));
+        assert_eq!(after_unwritten["template_id"].as_str(), Some(""));
+        assert!(
+            after_unwritten["body"]
                 .as_str()
                 .is_some_and(|body| body.contains("Replacement summary"))
         );

@@ -4,13 +4,12 @@
 use std::{collections::HashSet, sync::Arc, time::Duration};
 
 use desktop_runtime::{CancellationToken, RuntimeHandle, ServiceError};
-use gpui::{Context, EventEmitter, Global, ScrollHandle, SharedString, Subscription, Task, Window};
-use serde_json::Value;
+use gpui::{Context, EventEmitter, Global, ScrollHandle, SharedString, Subscription, Window};
 
 use super::{
-    Access, ConnectAction, Permission, PermissionAction, Step, TrialPhase, TrialStartOutcome,
-    bgm::Bgm, connect_action, is_switchable_account, next, permission_action, permissions_complete,
-    steps, trial_decision,
+    Access, ConnectAction, OnDevice, Permission, PermissionAction, Step, TrialPhase,
+    TrialStartOutcome, bgm::Bgm, connect_action, is_switchable_account, next, permission_action,
+    permissions_complete, steps, trial_decision,
 };
 use crate::{
     contracts::ProductEvent,
@@ -20,7 +19,6 @@ use crate::{
         services::{
             Action, Mutation, Operation, Outcome, ProductServices, Request, Scope, Surface,
         },
-        settings::{self, Setting},
     },
     workspace::calendar_sidebar::{self, CalendarRow},
 };
@@ -28,6 +26,7 @@ use crate::{
 mod sections;
 
 const SCROLL_DELAY: Duration = Duration::from_millis(70);
+const SPEECH_POLL: Duration = Duration::from_secs(1);
 
 /// Everything the sections render. Live onboarding fills it from the product services; a
 /// [`OnboardingPreview`] supplies it directly.
@@ -44,6 +43,8 @@ pub struct State {
     pub switching_account: bool,
     pub switch_failed: bool,
     pub trial: Option<TrialPhase>,
+    /// `None` where Apple Speech or Apple Intelligence can't run, or managed settings choose.
+    pub on_device: Option<OnDevice>,
     pub enabled_calendars: usize,
     /// The calendars connected accounts discovered, which start out disabled.
     pub calendars: Vec<CalendarRow>,
@@ -56,10 +57,6 @@ pub struct State {
     pub finishing: bool,
     pub finish_failed: bool,
     pub muted: bool,
-    /// `telemetry_consent` is off: Settings → Privacy's "Share usage data", shown on every step.
-    pub usage_sharing_off: bool,
-    /// `telemetry_consent` is locked by managed settings.
-    pub usage_sharing_locked: bool,
 }
 
 /// Seeded onboarding for headless captures and tests. While this global is set, onboarding
@@ -94,10 +91,6 @@ pub struct OnboardingView {
     troubleshooting_actions: bool,
     bgm: Option<Bgm>,
     scroll: ScrollHandle,
-    /// The stored `telemetry_consent`, the base its next write is checked against.
-    usage: Option<Setting>,
-    usage_saving: bool,
-    _usage_watch: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -133,9 +126,6 @@ impl OnboardingView {
             troubleshooting_actions: false,
             bgm: None,
             scroll: ScrollHandle::new(),
-            usage: None,
-            usage_saving: false,
-            _usage_watch: None,
             _subscriptions: Vec::new(),
         };
         if live {
@@ -157,9 +147,9 @@ impl OnboardingView {
             this.state.signed_in = this.account_id.is_some();
             this.sync_trial_hold(cx);
             this.watch_identity(cx);
-            this._usage_watch = Some(this.watch_usage(cx));
             this.refresh_permissions(cx);
             this.refresh_calendars(cx);
+            this.check_on_device(cx);
             this.after_change(cx);
         } else {
             this.preview(cx);
@@ -310,10 +300,14 @@ impl OnboardingView {
         }
     }
 
-    fn skip(&mut self, cx: &mut Context<Self>) {
+    fn skip(&mut self, on_device: bool, cx: &mut Context<Self>) {
         if self.live {
             if self.current == Step::Login {
-                crate::telemetry::track("onboarding_login_skipped", &[]);
+                let choice = if on_device { "on_device" } else { "skip" };
+                crate::telemetry::track(
+                    "onboarding_login_skipped",
+                    &[("choice", serde_json::json!(choice))],
+                );
             }
             Self::track_step_event("onboarding_step_skipped", self.current);
         }
@@ -321,6 +315,102 @@ impl OnboardingView {
             self.state.skipped_login = true;
         }
         self.step_next(cx);
+    }
+
+    fn check_on_device(&mut self, cx: &mut Context<Self>) {
+        let runtime = self.runtime.clone();
+        cx.spawn(async move |this, cx| {
+            if super::on_device_offered(&runtime).await {
+                let _ = this.update(cx, |this, cx| {
+                    this.state.on_device.get_or_insert(OnDevice::Offered);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Waits for Apple Speech's language model, then saves the on-device choice and moves on
+    /// like Skip, since no account is involved. Signing in meanwhile cancels it, so the
+    /// account's hosted models aren't overwritten.
+    pub(super) fn use_on_device(&mut self, cx: &mut Context<Self>) {
+        if !self.live
+            || !matches!(
+                self.state.on_device,
+                Some(OnDevice::Offered | OnDevice::Failed)
+            )
+        {
+            return;
+        }
+        self.state.on_device = Some(OnDevice::Preparing(None));
+        let runtime = self.runtime.clone();
+        cx.spawn(async move |this, cx| {
+            // Auth publishes a sign-in before the view's identity watcher catches up.
+            let signed_in = |this: &gpui::WeakEntity<Self>, cx: &mut gpui::AsyncApp| {
+                let signed_in = this.update(cx, |this, cx| {
+                    let signed_in = this.state.signed_in || this.account().is_some();
+                    if signed_in {
+                        this.state.on_device = Some(OnDevice::Offered);
+                        cx.notify();
+                    }
+                    signed_in
+                });
+                signed_in.unwrap_or(true)
+            };
+            let mut started = false;
+            let result = loop {
+                if signed_in(&this, cx) {
+                    return;
+                }
+                match super::prepare_apple_speech(&runtime, started).await {
+                    Ok(None) => {
+                        let Ok(cloud) = this.update(cx, |this, _| this.cloud.clone()) else {
+                            return;
+                        };
+                        let account = move || {
+                            cloud.is_some_and(|cloud| {
+                                cloud.auth_provider().identity().account_id.is_some()
+                            })
+                        };
+                        match super::use_on_device(&runtime, account).await {
+                            Ok(true) => break Ok(()),
+                            // Signing in while this waited wins: the account's models apply.
+                            Ok(false) => {
+                                signed_in(&this, cx);
+                                return;
+                            }
+                            Err(error) => break Err(error),
+                        }
+                    }
+                    Ok(Some(progress)) => {
+                        started = true;
+                        let _ = this.update(cx, |this, cx| {
+                            this.state.on_device = Some(OnDevice::Preparing(progress));
+                            cx.notify();
+                        });
+                    }
+                    Err(error) => break Err(error),
+                }
+                cx.background_executor().timer(SPEECH_POLL).await;
+            };
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(()) => {
+                        this.state.on_device = Some(OnDevice::Chosen);
+                        if this.current == Step::Login && !this.state.signed_in {
+                            this.skip(true, cx);
+                        }
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "on-device AI setup failed");
+                        this.state.on_device = Some(OnDevice::Failed);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
     }
 
     fn set_muted(&mut self, cx: &mut Context<Self>) {
@@ -478,72 +568,6 @@ impl OnboardingView {
         .detach();
     }
 
-    fn watch_usage(&self, cx: &mut Context<Self>) -> Task<()> {
-        let reply = settings::watch(&self.runtime);
-        cx.spawn(async move |this, cx| {
-            let Ok(mut watch) = async { reply?.receive().await }.await else {
-                return;
-            };
-            while watch.terminal_error().is_none() {
-                let rows = watch.snapshots.borrow_and_update().rows.clone();
-                let usage = cx
-                    .background_executor()
-                    .spawn(async move { settings::decode(&rows).ok()?.remove("telemetry_consent") })
-                    .await;
-                if this
-                    .update(cx, |this, cx| this.show_usage(usage, cx))
-                    .is_err()
-                    || watch.snapshots.changed().await.is_err()
-                {
-                    break;
-                }
-            }
-        })
-    }
-
-    fn show_usage(&mut self, usage: Option<Setting>, cx: &mut Context<Self>) {
-        if let Some(setting) = &usage {
-            self.state.usage_sharing_off = setting.value == Value::Bool(false);
-            self.state.usage_sharing_locked = setting.source == "Managed";
-        }
-        self.usage = usage;
-        cx.notify();
-    }
-
-    /// Writes `telemetry_consent` the way Settings → Privacy does.
-    pub(super) fn toggle_usage_sharing(&mut self, cx: &mut Context<Self>) {
-        if !self.live || self.usage_saving || self.state.usage_sharing_locked {
-            return;
-        }
-        let Some(base) = self.usage.clone() else {
-            return;
-        };
-        let share = self.state.usage_sharing_off;
-        let reply = settings::save(
-            &self.runtime,
-            "telemetry_consent".into(),
-            base,
-            Value::Bool(share),
-        );
-        self.usage_saving = true;
-        self.state.usage_sharing_off = !share;
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            let result = async { reply?.receive().await }.await;
-            let _ = this.update(cx, |this, cx| {
-                this.usage_saving = false;
-                match result {
-                    Ok(setting) => this.show_usage(Some(setting), cx),
-                    Err(error) => {
-                        this.show_usage(this.usage.clone(), cx);
-                        this.fail(error, cx);
-                    }
-                }
-            });
-        })
-        .detach();
-    }
-
     fn sign_in(&mut self, cx: &mut Context<Self>) {
         if !self.live || self.state.signing_in {
             return;
@@ -564,12 +588,17 @@ impl OnboardingView {
                 this.state.signing_in = false;
                 if let Err(error) = result {
                     if !matches!(error, ServiceError::Cancelled) {
+                        let [failure_stage, error_code, retryable, attempt] =
+                            crate::telemetry::failure_properties(&error, "open_browser");
                         crate::telemetry::track(
                             "auth_failed",
                             &[
                                 ("entry_point", serde_json::json!("desktop_onboarding")),
                                 ("method", serde_json::json!("browser_handoff")),
-                                ("failure_stage", serde_json::json!("open_browser")),
+                                failure_stage,
+                                error_code,
+                                retryable,
+                                attempt,
                             ],
                         );
                     }
@@ -611,9 +640,11 @@ impl OnboardingView {
                 }
                 Err(error) => {
                     if !matches!(error, ServiceError::Cancelled) {
+                        let [failure_stage, error_code, retryable, attempt] =
+                            crate::telemetry::failure_properties(&error, "decision");
                         crate::telemetry::track(
                             "trial_flow_client_error",
-                            &[("stage", serde_json::json!("decision"))],
+                            &[failure_stage, error_code, retryable, attempt],
                         );
                         crate::telemetry::capture_operational_error(
                             "onboarding_trial",
@@ -689,9 +720,11 @@ impl OnboardingView {
                 Ok(TrialStartOutcome::NotEligible) => TrialPhase::NotEligible,
                 Err(error) => {
                     if !matches!(error, ServiceError::Cancelled) {
+                        let [failure_stage, error_code, retryable, attempt] =
+                            crate::telemetry::failure_properties(&error, "start_trial");
                         crate::telemetry::track(
                             "trial_flow_client_error",
-                            &[("stage", serde_json::json!("start_trial"))],
+                            &[failure_stage, error_code, retryable, attempt],
                         );
                         crate::telemetry::capture_operational_error(
                             "onboarding_trial",

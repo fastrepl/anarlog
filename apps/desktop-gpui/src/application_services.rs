@@ -128,6 +128,7 @@ impl HostEffects for Effects {
             let (kind, provider) = match &model {
                 anlg_local_model::LocalModel::Soniqo(_) => ("stt", "soniqo"),
                 anlg_local_model::LocalModel::AppleSpeech(_) => ("stt", "apple_speech"),
+                anlg_local_model::LocalModel::Whisper(_) => ("stt", "local_file"),
                 anlg_local_model::LocalModel::GgufLlm(_) => ("llm", "local"),
                 _ => ("stt", "anarlog"),
             };
@@ -212,11 +213,8 @@ impl NativeServices {
         host: Arc<NativeHost>,
     ) -> Result<Self> {
         let api = std::env::var("VITE_API_URL").unwrap_or_else(|_| "https://api.anarlog.so".into());
+        anlg_host::set_first_party_api(&api);
         let cloud_config = config(&runtime, &storage, &api).await;
-        let provider_fingerprint = cloud_config
-            .as_ref()
-            .map(|config| config.device_fingerprint.clone())
-            .unwrap_or_else(|_| anlg_host::fingerprint());
         let shipping_store = storage.shipping_store();
         let profile = storage.root;
         // A channel run uses the shipping channel's secure store and names, so the secrets the
@@ -268,6 +266,7 @@ impl NativeServices {
             .map(PathBuf::from)
             .ok_or_else(|| failure("No home directory configured"))?;
         let capture_effects = Arc::downgrade(&effects);
+        let languages_runtime = runtime.clone();
         let models = Arc::new(
             ModelService::new(
                 profile.join("models"),
@@ -281,6 +280,14 @@ impl NativeServices {
                 capture_effects
                     .upgrade()
                     .is_some_and(|effects| effects.is_capturing())
+            }))
+            .with_meeting_languages(Arc::new(move || {
+                let runtime = languages_runtime.clone();
+                Box::pin(async move {
+                    crate::meeting::config::preferences(&runtime)
+                        .await?
+                        .languages()
+                })
             })),
         );
         let model_runtime = runtime.clone();
@@ -291,7 +298,6 @@ impl NativeServices {
         let providers = ProviderServices {
             runtime: runtime.clone(),
             api_url: api.clone(),
-            device_fingerprint: provider_fingerprint,
             cloud: Arc::new(move || {
                 let cloud = provider_cloud.configured();
                 Box::pin(async move { cloud?.provider_access().await })
@@ -304,12 +310,7 @@ impl NativeServices {
                     runtime
                         .service(move |services| async move {
                             if let Some(path) = request.file {
-                                if !path.is_file() {
-                                    return Err(failure(
-                                        "The selected local model file does not exist",
-                                    ));
-                                }
-                                return Ok(path.to_string_lossy().into_owned());
+                                return models.start_file(&path).await;
                             }
                             let model = ModelService::resolve(&request.model)?;
                             let cancel = services.shutdown_requested.clone();
@@ -345,6 +346,7 @@ impl NativeServices {
                                         model,
                                         anlg_local_model::LocalModel::Soniqo(_)
                                             | anlg_local_model::LocalModel::AppleSpeech(_)
+                                            | anlg_local_model::LocalModel::Whisper(_)
                                     ) && models
                                         .state(model.clone())
                                         .await

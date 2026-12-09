@@ -1,4 +1,5 @@
 import { env } from "./env.ts";
+import { normalizePath } from "./lib/analytics-sanitization.ts";
 import { isTelemetryPrivateLocation } from "./lib/auth-route-privacy.ts";
 import { readCookieConsent } from "./lib/cookie-consent.ts";
 import { hasGlobalPrivacyControl } from "./lib/global-privacy-control.ts";
@@ -20,6 +21,12 @@ type BrowserTelemetryModules = {
   ) => ReturnType<
     typeof import("@opentelemetry/auto-instrumentations-web").getWebAutoInstrumentations
   >;
+};
+
+type SpanAttributes = Record<string, unknown>;
+type EndingSpan = {
+  attributes: SpanAttributes;
+  events: { attributes?: SpanAttributes }[];
 };
 
 let telemetryGeneration = 0;
@@ -100,6 +107,68 @@ function getPropagationTargets(): string[] {
   return [...targets];
 }
 
+// Honeycomb's browser SDK records full page and request URLs, the referrer,
+// error text and DOM selectors. Keep each URL to its http(s) origin and route,
+// with identifier-like path segments masked, and drop everything else.
+const DROPPED_ATTRIBUTES = new Set([
+  "http.status_text",
+  "target_xpath",
+  "target_element",
+  "lcp.element",
+  "inp.element",
+  "inp.interaction_target",
+  "cls.largest_shift_target",
+  "cls.element",
+]);
+const PATH_ATTRIBUTES = new Set(["page.route", "url.path", "http.target"]);
+const URL_VALUE = /^(https?|data|blob|file|wss?|[a-z-]+-extension):/i;
+
+function scrubUrl(value: string) {
+  try {
+    const url = new URL(value, document.baseURI);
+    return /^https?:$/.test(url.protocol)
+      ? `${url.origin}${normalizePath(url.pathname)}`
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function scrubAttributes(attributes: SpanAttributes | undefined) {
+  if (!attributes) return;
+  for (const [key, value] of Object.entries(attributes)) {
+    if (
+      DROPPED_ATTRIBUTES.has(key) ||
+      /(^|\.)(search|hash|query|fragment)$|referrer/i.test(key)
+    ) {
+      delete attributes[key];
+    } else if (typeof value !== "string") {
+      continue;
+    } else if (PATH_ATTRIBUTES.has(key)) {
+      const path = URL_VALUE.test(value)
+        ? scrubUrl(value)?.replace(/^https?:\/\/[^/]+/, "")
+        : normalizePath(value.split(/[?#]/, 1)[0]);
+      if (path) attributes[key] = path;
+      else delete attributes[key];
+    } else if (/(^|[._])url$|^url\.full$/i.test(key) || URL_VALUE.test(value)) {
+      const url = scrubUrl(value);
+      if (url) attributes[key] = url;
+      else delete attributes[key];
+    }
+  }
+}
+
+export const urlScrubbingSpanProcessor = {
+  onStart() {},
+  onEnding(span: EndingSpan) {
+    scrubAttributes(span.attributes);
+    for (const event of span.events) scrubAttributes(event.attributes);
+  },
+  onEnd() {},
+  forceFlush: () => Promise.resolve(),
+  shutdown: () => Promise.resolve(),
+};
+
 function canStartBrowserTelemetry(): boolean {
   return (
     typeof window !== "undefined" &&
@@ -154,6 +223,10 @@ export async function bootstrapBrowserTelemetry(options?: {
 
   const sdk = new HoneycombWebSDK({
     endpoint: normalizeUrl(endpoint),
+    // Sentry owns error reporting, with its own sanitizer.
+    globalErrorsInstrumentationConfig: { enabled: false },
+    entryPageAttributes: { hash: false, referrer: false },
+    spanProcessors: [urlScrubbingSpanProcessor],
     instrumentations: [
       getWebAutoInstrumentations({
         "@opentelemetry/instrumentation-fetch": {
@@ -167,6 +240,7 @@ export async function bootstrapBrowserTelemetry(options?: {
       }),
     ],
     resourceAttributes: {
+      "entry_page.path": normalizePath(window.location.pathname),
       "deployment.environment":
         options?.deploymentEnvironment ??
         (import.meta.env.DEV ? "development" : "production"),
