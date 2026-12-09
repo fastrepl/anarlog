@@ -277,35 +277,29 @@ fn safe_frame_symbol(value: String) -> Option<String> {
     .then_some(value)
 }
 
-/// A frame's source file from the crate directory down, such as
-/// `tokio-1.47.1/src/runtime/park.rs`, else its file name: never a directory above the crate.
-fn source_file(path: &str, home_dir: Option<&str>) -> Option<String> {
-    let path = home_dir
-        .and_then(|home| path.strip_prefix(home))
-        .unwrap_or(path);
-    let parts = path
-        .split(['/', '\\'])
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>();
-    let relative = match parts.iter().rposition(|part| *part == "src") {
-        Some(src) => parts[src.saturating_sub(1)..].join("/"),
-        None => parts.last()?.to_string(),
-    };
-    safe_identifier(&relative).map(str::to_owned)
-}
-
 /// An exception type such as `PoolTimedOut` or `sqlx_core::error::Error`. The SDK takes it from
-/// the start of the error's `Debug` output, which for some errors is their message instead.
-fn safe_exception_type(value: &str) -> &str {
-    let is_type_path = value.len() <= 128
-        && value
-            .chars()
-            .next()
-            .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
-        && value
-            .chars()
-            .all(|character| character.is_ascii_alphanumeric() || "_:".contains(character));
-    if is_type_path { value } else { "Error" }
+/// the first word of the error's `Debug` output, which for some errors is their message, so a
+/// type that isn't a Rust path or that also starts the message is sent as `Error`.
+fn safe_exception_type<'a>(ty: &'a str, message: Option<&str>) -> &'a str {
+    let is_type_path = ty.len() <= 128
+        && ty.split("::").all(|segment| {
+            segment
+                .chars()
+                .next()
+                .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+                && segment
+                    .chars()
+                    .all(|character| character.is_ascii_alphanumeric() || character == '_')
+        });
+    let starts_message = message
+        .and_then(|message| message.split_whitespace().next())
+        .map(|word| word.trim_matches(|character: char| !character.is_ascii_alphanumeric()))
+        .is_some_and(|word| word.eq_ignore_ascii_case(ty));
+    if is_type_path && !starts_message {
+        ty
+    } else {
+        "Error"
+    }
 }
 
 /// The cause of a `tracing` error whose `error` field holds the error's text.
@@ -362,14 +356,14 @@ fn redact_sensitive_text(value: &str, home_dir: Option<&str>) -> String {
         .into_owned()
 }
 
-fn sanitize_stacktrace(stacktrace: &mut Stacktrace, home_dir: Option<&str>) {
+fn sanitize_stacktrace(stacktrace: &mut Stacktrace) {
     for frame in &mut stacktrace.frames {
         frame.function = frame.function.take().and_then(safe_frame_symbol);
         frame.filename = frame
             .abs_path
             .take()
             .or(frame.filename.take())
-            .and_then(|path| source_file(&path, home_dir))
+            .and_then(|path| anlg_user_error::source_file(&path))
             .or_else(|| Some("source".to_string()));
         frame.module = None;
         frame.package = None;
@@ -434,13 +428,23 @@ fn sanitize_sentry_event_with_home(
     home_dir: Option<&str>,
 ) -> Event<'static> {
     let default_fingerprint = Event::default().fingerprint;
-    let operation = event
-        .message
-        .as_deref()
-        .and_then(safe_identifier)
-        .map(str::to_owned);
     let location = tracing_location_key(&event);
-    let field_code = tracing_error_code(&event);
+    // Only `capture_operational_error` and `report_failure` name an operation; a tracing event
+    // is keyed by where it was emitted, never by its text.
+    let operation = location
+        .is_none()
+        .then(|| event.tags.get("anarlog.operation"))
+        .flatten()
+        .and_then(|operation| safe_identifier(operation))
+        .map(str::to_owned);
+    // A tracing event without a message gets its `error` field as the message instead.
+    let field_code = tracing_error_code(&event).or_else(|| {
+        location
+            .as_ref()
+            .filter(|_| event.exception.is_empty())
+            .and(event.message.as_deref())
+            .map(super::reason::error_code_text)
+    });
     if event.fingerprint != default_fingerprint
         && !event
             .fingerprint
@@ -476,7 +480,7 @@ fn sanitize_sentry_event_with_home(
         });
     }
     for exception in &mut event.exception {
-        exception.ty = safe_exception_type(&exception.ty).to_owned();
+        exception.ty = safe_exception_type(&exception.ty, exception.value.as_deref()).to_owned();
         exception.value = Some(format!("{} captured", exception.ty));
         if let Some(mechanism) = &mut exception.mechanism {
             mechanism.description = None;
@@ -484,21 +488,21 @@ fn sanitize_sentry_event_with_home(
             mechanism.data.clear();
         }
         if let Some(stacktrace) = &mut exception.stacktrace {
-            sanitize_stacktrace(stacktrace, home_dir);
+            sanitize_stacktrace(stacktrace);
         }
         if let Some(stacktrace) = &mut exception.raw_stacktrace {
-            sanitize_stacktrace(stacktrace, home_dir);
+            sanitize_stacktrace(stacktrace);
         }
     }
     if let Some(stacktrace) = &mut event.stacktrace {
-        sanitize_stacktrace(stacktrace, home_dir);
+        sanitize_stacktrace(stacktrace);
     }
     for thread in &mut event.threads {
         if let Some(stacktrace) = &mut thread.stacktrace {
-            sanitize_stacktrace(stacktrace, home_dir);
+            sanitize_stacktrace(stacktrace);
         }
         if let Some(stacktrace) = &mut thread.raw_stacktrace {
-            sanitize_stacktrace(stacktrace, home_dir);
+            sanitize_stacktrace(stacktrace);
         }
     }
     if let Some(template) = &mut event.template {
@@ -542,11 +546,11 @@ fn sanitize_sentry_event_with_home(
         || event
             .exception
             .iter()
-            .any(|exception| exception.stacktrace.is_some())
+            .any(|exception| exception.stacktrace.is_some() || exception.raw_stacktrace.is_some())
         || event
             .threads
             .iter()
-            .any(|thread| thread.stacktrace.is_some());
+            .any(|thread| thread.stacktrace.is_some() || thread.raw_stacktrace.is_some());
     if !has_stacktrace {
         let logger = event
             .logger
@@ -899,7 +903,13 @@ mod tests {
     }
 
     #[test]
-    fn stack_frames_keep_function_names_and_only_crate_relative_source_files() {
+    fn stack_frames_keep_function_names_and_only_workspace_relative_source_files() {
+        let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(2)
+            .unwrap()
+            .display()
+            .to_string();
         let frame = |function: &str, abs_path: &str| Frame {
             function: Some(function.into()),
             filename: abs_path.rsplit(['/', '\\']).next().map(str::to_owned),
@@ -913,11 +923,7 @@ mod tests {
                     frames: vec![
                         frame(
                             "desktop_gpui::meeting::capture::run::{{closure}}",
-                            "/Users/runner/work/anarlog/anarlog/apps/desktop-gpui/src/meeting/capture.rs",
-                        ),
-                        frame(
-                            "<tokio::runtime::task::Task<T> as core::future::future::Future>::poll",
-                            "/Users/alice/.cargo/registry/src/index.crates.io-6f17d22bba15001f/tokio-1.47.1/src/runtime/task/mod.rs",
+                            &format!("{repo}/apps/desktop-gpui/src/meeting/capture.rs"),
                         ),
                         frame("main", "/Users/alice/src/main.rs"),
                         frame(
@@ -933,7 +939,7 @@ mod tests {
             ..Default::default()
         };
 
-        let sanitized = sanitize_sentry_event_with_home(event, Some("/Users/alice"));
+        let sanitized = sanitize_sentry_event_with_home(event, Some("/Users/bob"));
         let frames = &sanitized.exception[0].stacktrace.as_ref().unwrap().frames;
         assert_eq!(
             frames
@@ -947,18 +953,35 @@ mod tests {
             [
                 (
                     Some("desktop_gpui::meeting::capture::run::{{closure}}"),
-                    Some("desktop-gpui/src/meeting/capture.rs"),
+                    Some("apps/desktop-gpui/src/meeting/capture.rs"),
                     None
                 ),
-                (
-                    Some("<tokio::runtime::task::Task<T> as core::future::future::Future>::poll"),
-                    Some("tokio-1.47.1/src/runtime/task/mod.rs"),
-                    None
-                ),
-                (Some("main"), Some("src/main.rs"), None),
+                (Some("main"), Some("main.rs"), None),
                 (None, Some("bindings.rs"), None),
             ]
         );
+    }
+
+    #[test]
+    fn events_with_only_raw_stacks_keep_sentry_stack_grouping() {
+        let event = Event {
+            exception: vec![Exception {
+                ty: "panic".into(),
+                raw_stacktrace: Some(Stacktrace {
+                    frames: vec![Frame {
+                        function: Some("main".into()),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }]
+            .into(),
+            ..Default::default()
+        };
+
+        let sanitized = sanitize_sentry_event_with_home(event, None);
+        assert_eq!(sanitized.fingerprint, Event::default().fingerprint);
     }
 
     #[test]
@@ -1220,7 +1243,7 @@ mod tests {
         struct NamedError;
         impl fmt::Debug for NamedError {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("/Users/alice/Meeting with Bob.m4a is missing")
+                f.write_str("Alice could not open /Users/alice/Meeting with Bob.m4a")
             }
         }
         impl fmt::Display for NamedError {
@@ -1247,13 +1270,14 @@ mod tests {
                         error = %"error returned from database: database is locked at /Users/alice/app.db",
                         "error returned from after_connect"
                     );
+                    tracing::error!(target: "db_core::app_db", error = %"notes/Alice.md");
                 },
             );
         });
         super::super::set_crash_reporting_enabled(false);
 
         let fingerprints = fingerprints(&captured);
-        assert_eq!(fingerprints.len(), 3);
+        assert_eq!(fingerprints.len(), 4);
         let emit_site = &fingerprints[0][0];
         assert!(emit_site.starts_with("desktop_gpui::telemetry::sentry::tests:"));
         assert_eq!(
@@ -1263,6 +1287,9 @@ mod tests {
         assert_eq!(fingerprints[1], [emit_site.as_str(), "none", "Error"]);
         assert_eq!(fingerprints[2][1..], ["none", "storage"]);
         assert_ne!(&fingerprints[2][0], emit_site);
+        assert!(fingerprints[3][0].starts_with("desktop_gpui::telemetry::sentry::tests:"));
+        assert_ne!(fingerprints[3][0], fingerprints[2][0]);
+        assert_eq!(fingerprints[3][1..], ["none", "other"]);
         assert_eq!(
             captured
                 .iter()
@@ -1277,6 +1304,7 @@ mod tests {
             &captured,
             &[
                 "alice",
+                "Alice",
                 "Bob",
                 "Meeting",
                 "app.db",

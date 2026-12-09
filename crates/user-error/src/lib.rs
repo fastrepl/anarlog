@@ -178,7 +178,7 @@ fn strip_root<'a>(parts: &'a [&'a str], root: &[&'a str]) -> Option<&'a [&'a str
 /// (`apps/api/src/main.rs`), Cargo's registry (`<cargo home>/registry/src/<index>/tokio-1.47.1/...`
 /// keeps `tokio-1.47.1/...`) or its git checkouts (`<repo>-<hash>/<rev>/...`). Any other path
 /// keeps only its file name, never a directory the build machine chose.
-fn source_file(path: &str) -> Option<String> {
+pub fn source_file(path: &str) -> Option<String> {
     let parts = path_parts(path);
     // This crate is built from `<workspace>/crates/user-error`.
     let workspace = path_parts(env!("CARGO_MANIFEST_DIR"));
