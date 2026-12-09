@@ -20,7 +20,9 @@ export function withRangedAsset<T extends { url?: unknown }>(manifest: T): T {
   };
 }
 
-export function noUpdate() {
+export const WINDOWS_BRIDGE_PAUSED = true;
+
+function noUpdate() {
   return new Response(null, {
     status: 204,
     headers: { "Cache-Control": "no-store" },
@@ -38,4 +40,9 @@ export async function windowsBridgeFeed(request = fetch) {
       "Vercel-CDN-Cache-Control": CDN_CACHE,
     },
   });
+}
+
+export async function windowsBridgeResponse(request = fetch) {
+  if (WINDOWS_BRIDGE_PAUSED) return noUpdate();
+  return windowsBridgeFeed(request);
 }
