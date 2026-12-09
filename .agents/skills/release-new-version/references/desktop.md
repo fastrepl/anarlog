@@ -18,7 +18,8 @@ Do not trigger a stable release from an unmerged branch. Complete the coordinato
   artifacts from `desktop_cd.yaml` with `channel=staging` for candidate testing.
   Staging has a separate profile; do not reset or copy a user's live database
   merely to prepare a release.
-- Target weekly ordinary stable releases. Verify the exact candidate through
+- Ordinary stable releases ship on the [release train](#release-train). For a
+  manual release, verify the exact candidate through
   required CI, staging checks, and final stable package checks. Disable automatic
   updates while testing and record results for affected behavior. Proceed with
   publication when the required technical release gates pass.
@@ -41,6 +42,39 @@ through verification, build, and publish dispatches. Check every run's `headSha`
 if main advances, do not combine old build evidence with the new workflow SHA.
 Select and verify a fresh candidate before continuing. Historical immutable
 Nightly refs remain supported for their existing candidates only.
+
+## Release Train
+
+`desktop_release_train.yaml` releases stable on the cron in that file (00:00 and
+12:00 UTC) under the release-train runbook John approved on 2026-12-09. The
+manual procedure below remains for hotfixes and for anything the train skips.
+
+- A scheduled run skips when no `feat`, `fix`, `perf` or `revert` commit touched
+  the desktop paths in `scripts/desktop-release-train.mjs` since the newest
+  `desktop_v` tag, or when main CI isn't green: the newest push run of
+  `desktop_ci.yaml`, `cli_ci.yaml` and `api_ci.yaml` covering the commit. A
+  failed first attempt gets one rerun of its failed jobs; a second failure skips.
+- Otherwise it pushes `chore(release): prepare desktop <version>` to main with
+  the next patch version and notes generated from those commits' PR titles. A
+  version main already prepares past the newest tag is kept, and so are its
+  notes when a person wrote them. It then dispatches the release run on that
+  commit.
+- The release run builds staging and stable through `desktop_cd.yaml`, installs
+  the stable installers on Windows, macOS and Linux with
+  `desktop_install_smoke.yaml`, and only then publishes through
+  `desktop_publish.yaml` with its own run as the dry run. It dispatches
+  `web_cd.yaml` for the notes and opens and merges the APT and AUR pull request.
+  Homebrew's autobump picks up the GitHub Release.
+- Hold it with `gh workflow disable desktop_release_train.yaml` and lift the hold
+  with `gh workflow enable desktop_release_train.yaml`. A running train checks
+  the hold again before it pushes to main and before it publishes. Never rerun a
+  train run: publication accepts only first attempts, and the next train starts
+  fresh.
+- `desktop_release_watch.yaml` compares each release with the previous one in
+  Sentry from six hours to a day after publication. On a regression it purges
+  the release from CrabNebula, which is irreversible and serves the previous
+  release to updaters and downloads, holds the train, and fails.
+- The Microsoft Store and mobile are not on the train.
 
 ## Release Workflow Requirements
 
