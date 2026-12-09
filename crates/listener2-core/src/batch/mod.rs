@@ -154,6 +154,10 @@ pub struct BatchRunOutput {
     pub session_id: String,
     pub mode: BatchRunMode,
     pub response: owhisper_interface::batch::Response,
+    /// Window coverage, for engines whose windows the pipeline runs itself. In-process only.
+    #[serde(skip)]
+    #[cfg_attr(feature = "specta", specta(skip))]
+    pub coverage: Option<anlg_transcribe_core::CoverageCounts>,
 }
 
 pub async fn run_batch(

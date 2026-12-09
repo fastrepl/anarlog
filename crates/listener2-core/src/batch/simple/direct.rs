@@ -349,6 +349,7 @@ pub(super) async fn run_channel_split_batch<A: BatchSttAdapter>(
         session_id: params.session_id,
         mode: BatchRunMode::Direct,
         response: merge_channel_responses(responses),
+        coverage: None,
     })
 }
 
@@ -431,6 +432,7 @@ async fn run_segmented_batch<A: BatchSttAdapter>(
         session_id: params.session_id,
         mode: BatchRunMode::Direct,
         response: merge_segment_responses(responses, segment_duration),
+        coverage: None,
     })
 }
 
@@ -594,6 +596,7 @@ pub(super) async fn run_direct_batch_with_timeout<A: BatchSttAdapter>(
             session_id: params.session_id,
             mode: BatchRunMode::Direct,
             response,
+            coverage: None,
         })
     }
     .instrument(span)

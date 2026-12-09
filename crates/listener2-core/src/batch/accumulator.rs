@@ -120,6 +120,7 @@ impl StreamBatchAccumulator {
                 session_id: session_id.to_string(),
                 mode: BatchRunMode::Streamed,
                 response,
+                coverage: None,
             };
         }
 
@@ -174,6 +175,7 @@ impl StreamBatchAccumulator {
                 metadata: serde_json::json!({ "duration": duration }),
                 results: owhisper_interface::batch::Results { channels },
             },
+            coverage: None,
         }
     }
 }
