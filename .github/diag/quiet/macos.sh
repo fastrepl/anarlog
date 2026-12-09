@@ -93,7 +93,8 @@ finish_onboarding() {
   fi
   for _ in 1 2 3 4 5 6 7 8; do
     has '^New note$' && break
-    if has '^Open Anarlog$'; then press '^Open Anarlog$' 3; sleep 3; continue; fi
+    if has '^Open Anarlog$' 2; then press '^Open Anarlog$' 3; sleep 3; continue; fi
+    has 'Ready to go' 1 && { press '^Open Anarlog$' 5; sleep 3; continue; }
     press '^(Skip|Skip for now|Continue)$' 6 || break
     sleep 2
   done
