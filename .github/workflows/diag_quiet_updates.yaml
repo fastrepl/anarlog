@@ -1,0 +1,213 @@
+# Diagnostic only (diag/quiet-updates-proof): proves the quiet desktop updates of fastrepl/anarlog#8653
+# on packaged builds. Installs build A, serves build B from a local HTTPS feed whose throwaway CA the
+# runner trusts, and walks the quit, kill and recording scenarios with screenshots. Publishes nothing.
+name: diag_quiet_updates
+on:
+  push:
+    branches: [diag/quiet-updates-proof]
+    paths: [.github/workflows/diag_quiet_updates.yaml, .github/diag/quiet/**]
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [explore, prove]
+        default: prove
+      os:
+        type: choice
+        options: [both, windows, macos]
+        default: both
+      run_a:
+        type: string
+        default: ""
+      run_b:
+        type: string
+        default: ""
+      version_a:
+        type: string
+        default: ""
+      version_b:
+        type: string
+        default: ""
+permissions:
+  contents: read
+  actions: read
+env:
+  MODE: ${{ inputs.mode || 'explore' }}
+  CHANNEL: ${{ (inputs.mode || 'explore') == 'explore' && 'stable' || 'staging' }}
+  RUN_A: ${{ inputs.run_a }}
+  RUN_B: ${{ inputs.run_b }}
+  VERSION_A: ${{ inputs.version_a || '2.0.12' }}
+  VERSION_B: ${{ inputs.version_b }}
+  FEED_URL: https://127.0.0.1:8443/feed/{{current_version}}
+jobs:
+  windows:
+    if: ${{ github.event_name == 'push' || inputs.os != 'macos' }}
+    runs-on: windows-2025
+    timeout-minutes: 50
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/diag/quiet
+      - run: |
+          $hosts = "$env:SystemRoot\System32\drivers\etc\hosts"
+          $block = 'us.i.posthog.com', 'eu.i.posthog.com', 'i.posthog.com', 'app.posthog.com', 'desktop.anarlog.so'
+          Add-Content -Path $hosts -Value ("`r`n" + (($block | ForEach-Object { "0.0.0.0 $_" }) -join "`r`n"))
+          ipconfig /flushdns | Out-Null
+      # A virtual microphone and speaker (VB-CABLE, as mozilla/cubeb's CI installs it), so a recording can start.
+      - run: |
+          Set-Service Audiosrv -StartupType Automatic; Set-Service AudioEndpointBuilder -StartupType Automatic
+          Start-Service AudioEndpointBuilder; Start-Service Audiosrv
+          $work = "$env:RUNNER_TEMP\vbcable"; New-Item -ItemType Directory -Force $work | Out-Null
+          Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/LABSN/sound-ci-helpers/20a2b9bbd21fd005d8fe89933901506dba84ea4e/windows/devcon.exe' -OutFile "$work\devcon.exe"
+          if ((Get-FileHash "$work\devcon.exe").Hash -ne '97CFF42F8C0FE4FBDF991273159516BF78090625A933C3983EBD6F62284E329A') { throw 'devcon hash' }
+          Invoke-WebRequest -Uri 'https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack43.zip' -OutFile "$work\vbcable.zip" -MaximumRetryCount 3
+          if ((Get-FileHash "$work\vbcable.zip").Hash -ne '66FD0A4D9F4896FF41632B7E3D53892C085C4561F53E8AE8D0F0BC10EEDD1CDD') { throw 'vbcable hash' }
+          Expand-Archive "$work\vbcable.zip" "$work\driver"
+          $cert = (Get-AuthenticodeSignature "$work\driver\vbaudio_cable64_win7.cat").SignerCertificate
+          [IO.File]::WriteAllBytes("$work\vbcable.cer", $cert.Export('Cert'))
+          certutil -addstore -f TrustedPublisher "$work\vbcable.cer" | Out-Null
+          & "$work\devcon.exe" install "$work\driver\vbMmeCable64_win7.inf" VBAudioVACWDM
+          Restart-Service Audiosrv -Force
+          foreach ($key in 'HKCU:\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone', 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone') {
+            New-Item -Path $key -Force | Out-Null; Set-ItemProperty -Path $key -Name Value -Value Allow
+            New-Item -Path "$key\NonPackaged" -Force | Out-Null; Set-ItemProperty -Path "$key\NonPackaged" -Name Value -Value Allow
+          }
+          Start-Sleep -Seconds 3
+          Get-PnpDevice -Class AudioEndpoint -ErrorAction SilentlyContinue | Format-Table -AutoSize FriendlyName, Status
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ($env:MODE -eq 'explore') {
+            gh release download desktop_v2.0.12 -R $env:GITHUB_REPOSITORY -p 'anarlog-windows-x86_64-setup.exe' -D "$env:RUNNER_TEMP\a"
+          } else {
+            gh run download $env:RUN_A -R $env:GITHUB_REPOSITORY -n anarlog-gpui-staging-windows-x64 -D "$env:RUNNER_TEMP\a"
+            gh run download $env:RUN_B -R $env:GITHUB_REPOSITORY -n anarlog-gpui-staging-windows-x64 -D "$env:RUNNER_TEMP\b"
+          }
+          Get-ChildItem -Recurse "$env:RUNNER_TEMP\a", "$env:RUNNER_TEMP\b" -ErrorAction SilentlyContinue | Format-Table -AutoSize FullName, Length
+      - shell: bash
+        run: bash .github/diag/quiet/certs.sh "$RUNNER_TEMP/certs"
+      - run: |
+          certutil -addstore -f Root "$env:RUNNER_TEMP\certs\ca.pem"
+          if ($LASTEXITCODE -ne 0) { throw 'certutil' }
+      - run: |
+          $out = "$env:RUNNER_TEMP\out"; $feed = "$env:RUNNER_TEMP\feed"
+          New-Item -ItemType Directory -Force $out, "$feed\files" | Out-Null
+          $stamp = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+          if ($env:MODE -eq 'prove') {
+            $b = @(Get-ChildItem "$env:RUNNER_TEMP\b" -Recurse -File -Filter '*-setup.exe')[0]
+            Copy-Item $b.FullName "$feed\files\update-setup.exe"
+            $signature = (Get-Content "$($b.FullName).sig" -Raw).Trim()
+            $manifest = [ordered]@{ version = $env:VERSION_B; notes = 'quiet-update diag'; pub_date = $stamp; url = 'https://127.0.0.1:8443/files/update-setup.exe'; signature = $signature }
+          } else {
+            $manifest = [ordered]@{ version = '0.0.1'; notes = 'tls probe'; pub_date = $stamp; url = 'https://127.0.0.1:8443/files/none'; signature = 'none' }
+          }
+          $manifest | ConvertTo-Json | Set-Content "$feed\feed.json" -Encoding utf8NoBOM
+          Get-Content "$feed\feed.json" | ForEach-Object { if ($_ -match 'signature') { '  "signature": <redacted>' } else { $_ } }
+          $server = Start-Process python -PassThru -WindowStyle Hidden -ArgumentList @('.github/diag/quiet/feed.py', '--cert', "$env:RUNNER_TEMP\certs\leaf.pem", '--key', "$env:RUNNER_TEMP\certs\leaf.key", '--manifest', "$feed\feed.json", '--files', "$feed\files", '--log', "$out\feed-server.log")
+          Start-Sleep -Seconds 3
+          $probe = Invoke-WebRequest -UseBasicParsing 'https://127.0.0.1:8443/feed/tls-probe-from-powershell'
+          Write-Host "TLS probe through the Windows trust store: HTTP $($probe.StatusCode)"
+          $a = @(Get-ChildItem "$env:RUNNER_TEMP\a" -Recurse -File -Filter '*-setup.exe')[0].FullName
+          ./.github/diag/quiet/windows.ps1 -Mode $env:MODE -InstallerA $a -Channel $env:CHANNEL -VersionA $env:VERSION_A -VersionB $env:VERSION_B -Out $out -FeedUrl $env:FEED_URL
+          Stop-Process -Id $server.Id -ErrorAction SilentlyContinue
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: diag-quiet-${{ inputs.mode || 'explore' }}-windows
+          path: ${{ runner.temp }}/out
+          retention-days: 7
+
+  macos:
+    if: ${{ github.event_name == 'push' || inputs.os != 'windows' }}
+    runs-on: macos-26
+    timeout-minutes: 50
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/diag/quiet
+      - run: printf '0.0.0.0 %s\n' us.i.posthog.com eu.i.posthog.com i.posthog.com app.posthog.com desktop.anarlog.so | sudo tee -a /etc/hosts >/dev/null
+      - run: |
+          csrutil status || true
+          sw_vers
+          swiftc -O -o "$RUNNER_TEMP/axtool" .github/diag/quiet/axtool.swift
+          "$RUNNER_TEMP/axtool" trusted
+      # A virtual microphone (BlackHole) as the default input, and the app's privacy grants, which a
+      # person would give in onboarding; hosted runners have SIP off, so TCC.db takes them directly.
+      - run: |
+          brew install --cask blackhole-2ch
+          brew install switchaudio-osx
+          sudo killall coreaudiod || true
+          sleep 5
+          SwitchAudioSource -a || true
+          SwitchAudioSource -t input -s "BlackHole 2ch" || true
+          SwitchAudioSource -c -t input || true
+      - run: |
+          bundle="com.hyprnote.${CHANNEL}"
+          user_db="$HOME/Library/Application Support/com.apple.TCC/TCC.db"
+          system_db="/Library/Application Support/com.apple.TCC/TCC.db"
+          grant() {
+            sudo sqlite3 "$1" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, indirect_object_identifier, flags, last_modified) VALUES ('$2', '$bundle', 0, 2, 3, 1, 'UNUSED', 0, CAST(strftime('%s','now') AS INTEGER));"
+          }
+          grant "$user_db" kTCCServiceMicrophone
+          grant "$user_db" kTCCServiceAudioCapture
+          grant "$system_db" kTCCServiceAudioCapture
+          grant "$system_db" kTCCServiceAccessibility
+          grant "$system_db" kTCCServiceScreenCapture
+          sudo killall tccd || true
+          killall tccd || true
+          sudo sqlite3 "$user_db" "SELECT service, client, auth_value FROM access WHERE client='$bundle';"
+          sudo sqlite3 "$system_db" "SELECT service, client, auth_value FROM access WHERE client='$bundle';"
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$MODE" == explore ]]; then
+            gh release download desktop_v2.0.12 -R "$GITHUB_REPOSITORY" -p 'anarlog-macos-aarch64.dmg' -D "$RUNNER_TEMP/a"
+          else
+            gh run download "$RUN_A" -R "$GITHUB_REPOSITORY" -n anarlog-gpui-staging-macos-silicon -D "$RUNNER_TEMP/a"
+            gh run download "$RUN_B" -R "$GITHUB_REPOSITORY" -n anarlog-gpui-staging-macos-silicon -D "$RUNNER_TEMP/b"
+          fi
+          find "$RUNNER_TEMP/a" "$RUNNER_TEMP/b" -type f -exec ls -l {} + 2>/dev/null || true
+      - run: |
+          bash .github/diag/quiet/certs.sh "$RUNNER_TEMP/certs"
+          sudo security authorizationdb write com.apple.trust-settings.admin allow
+          sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain "$RUNNER_TEMP/certs/ca.pem"
+          security verify-cert -c "$RUNNER_TEMP/certs/leaf.pem" -p ssl -s 127.0.0.1
+      - run: |
+          out="$RUNNER_TEMP/out"; feed="$RUNNER_TEMP/feed"
+          mkdir -p "$out" "$feed/files"
+          stamp=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          if [[ "$MODE" == prove ]]; then
+            tarball=$(find "$RUNNER_TEMP/b" -name '*.app.tar.gz' | head -1)
+            cp "$tarball" "$feed/files/update.app.tar.gz"
+            jq -n --arg v "$VERSION_B" --arg d "$stamp" --rawfile s "$tarball.sig" \
+              '{version: $v, notes: "quiet-update diag", pub_date: $d, url: "https://127.0.0.1:8443/files/update.app.tar.gz", signature: ($s | rtrimstr("\n"))}' >"$feed/feed.json"
+          else
+            jq -n --arg d "$stamp" '{version: "0.0.1", notes: "tls probe", pub_date: $d, url: "https://127.0.0.1:8443/files/none", signature: "none"}' >"$feed/feed.json"
+          fi
+          jq '.signature = "<redacted>"' "$feed/feed.json"
+          python3 .github/diag/quiet/feed.py --cert "$RUNNER_TEMP/certs/leaf.pem" --key "$RUNNER_TEMP/certs/leaf.key" \
+            --manifest "$feed/feed.json" --files "$feed/files" --log "$out/feed-server.log" >/dev/null 2>&1 &
+          server=$!
+          sleep 3
+          nscurl --verbose https://127.0.0.1:8443/feed/tls-probe-from-nscurl 2>&1 | tail -n 3 || true
+          export ANARLOG_NATIVE_UPDATE_URL="$FEED_URL" ANARLOG_DISABLE_SENTRY=1 RUST_LOG='info,ort=warn,tantivy=warn'
+          launchctl setenv ANARLOG_NATIVE_UPDATE_URL "$FEED_URL"
+          launchctl setenv ANARLOG_DISABLE_SENTRY 1
+          launchctl setenv RUST_LOG 'info,ort=warn,tantivy=warn'
+          dmg=$(find "$RUNNER_TEMP/a" -name '*.dmg' | head -1)
+          bash .github/diag/quiet/macos.sh "$MODE" "$dmg" "$CHANNEL" "$VERSION_A" "$VERSION_B" "$out" "$RUNNER_TEMP/axtool"
+          kill "$server" || true
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: diag-quiet-${{ inputs.mode || 'explore' }}-macos
+          path: ${{ runner.temp }}/out
+          retention-days: 7
