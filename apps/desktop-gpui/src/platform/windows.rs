@@ -68,7 +68,7 @@ pub fn run_requested_restart() -> std::io::Result<()> {
     let (executable, arguments) = LAUNCH.get().cloned().unwrap_or_default();
     let mut command = match restart {
         Restart::App => {
-            let mut command = std::process::Command::new(match executable {
+            let mut command = super::process::command(match executable {
                 Some(executable) => executable,
                 None => std::env::current_exe()?,
             });
@@ -76,7 +76,7 @@ pub fn run_requested_restart() -> std::io::Result<()> {
             command
         }
         Restart::Installer(installer) => {
-            let mut command = std::process::Command::new(installer);
+            let mut command = super::process::command(installer);
             command.args(crate::platform::updater::NSIS_UPDATE_ARGS);
             #[cfg(windows)]
             {
@@ -455,6 +455,20 @@ pub fn show_main(window: &Window, cx: &App) -> Result<()> {
     {
         let _ = (window, cx);
         Ok(())
+    }
+}
+
+/// A Windows release build has no console of its own, so a command-line flag's output goes to
+/// the console it was started from unless that output is already redirected.
+pub fn attach_parent_console() {
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::System::Console::{
+            ATTACH_PARENT_PROCESS, AttachConsole, GetStdHandle, STD_OUTPUT_HANDLE,
+        };
+        if unsafe { GetStdHandle(STD_OUTPUT_HANDLE) }.is_err() {
+            let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+        }
     }
 }
 
