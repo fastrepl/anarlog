@@ -1,5 +1,5 @@
 ---
-date: "2026-12-08"
+date: "2026-12-09"
 title: "Privacy Policy"
 summary: "What we collect, what stays on your device, and the choices you have."
 ---
@@ -81,6 +81,7 @@ If you connect an issue tracker like Linear or GitHub, we access the issues, pul
 - **Cloud transcription.** When you use cloud transcription (after granting permission in the mobile app, or when cloud transcription is selected on desktop), your meeting audio recordings (along with your language and custom dictionary settings) travel through our servers to the speech-to-text providers listed in Section 8.2, and a request may fail over between them for reliability and language support. We delete uploaded audio from our storage once the job completes. The transcript result is stored so your devices can fetch it, and deleted with your account.
 - **Cloud AI (summaries, titles, and chat).** When you use cloud AI features (after granting permission in the mobile app, or when cloud AI is selected on desktop) — including automated summaries, title generation, and chat — the transcripts, meeting notes, instructions, and any event context associated with that note travel through our AI gateway to the model providers listed in Section 8.2. For Anarlog Cloud AI requests routed through OpenRouter, we enforce zero data retention and opt out of provider data collection on every request. If you use AI chat with web search, your search queries go to our search providers. We never use your notes, transcripts, audio, or connected calendar data to train AI models.
 - **Your own providers.** If you connect your own third-party AI provider (using an API key, connected provider subscription, or custom HTTPS endpoint) or a local desktop endpoint, content goes directly to the provider you chose under your agreement and their privacy policy.
+- **Model list updates (desktop).** While Settings → Transcription or Settings → Intelligence is open, the desktop app checks `https://fastrepl.github.io/model-catalog/v1/manifest.json`, a list of transcription and AI models we publish on GitHub Pages, at most once a day. The request carries no account, device, or usage identifiers and sends none of your notes, recordings, settings, or API keys; GitHub, which hosts the file, sees the request itself, including your IP address, as with any web request. The list only changes which models Settings offers, never where your requests or keys go. Turn it off with Settings → General → `Update model lists`, or lock it off for an organization with `model_catalog_updates: false` in managed settings.
 
 ## 5. Cloud Sync, sharing, and the Cloud API
 
@@ -130,6 +131,7 @@ We don't sell, trade, or rent your personal information — including connected 
 We share information with providers who do work on our behalf:
 
 - **Hosting, infrastructure, and sync storage** (e.g., Vercel for our websites, Fly.io, Supabase, Render, Amazon Web Services, Cloudflare) for running the service, storing data and end-to-end encrypted Cloud Sync records securely, delivering downloads, and checking for bots on sign-in forms (Cloudflare Turnstile)
+- **Model list hosting** (GitHub Pages) for the model list the desktop app checks (see Section 4); GitHub receives only that request, with your IP address
 - **Documentation hosting** (Mintlify) for our documentation site, docs.anarlog.so. Opening a docs page connects your browser to Mintlify and to the content delivery networks it uses for icons and images (mintcdn.com and Amazon CloudFront), whatever your cookie choice
 - **Integrations** (e.g., Nango) for encrypted OAuth credential storage, token refresh, and the proxy that retrieves connected-account data
 - **Payments** (Stripe)
@@ -142,7 +144,7 @@ We share information with providers who do work on our behalf:
 - **Web search** (e.g., Exa, Jina) when you use AI features that search the web
 - **Email** (Loops) for transactional and marketing messages
 
-We require all third-party service providers that process personal information or meeting content on our behalf — including our speech-to-text and AI model providers — to provide the same or equal protection of user data as stated in this Privacy Policy, to process your data only to deliver the requested service, and not to sell it or use it to train their AI models. When you configure your own third-party AI provider (such as OpenAI, Anthropic, Google, Deepgram, AssemblyAI, ElevenLabs, Soniox, OpenRouter, Groq, Mistral, or a custom endpoint) via an API key or connected subscription, your app sends data directly to that provider under your own agreement and their privacy policy.
+We require all third-party service providers that process personal information or meeting content on our behalf — including our speech-to-text and AI model providers — to provide the same or equal protection of user data as stated in this Privacy Policy, to process your data only to deliver the requested service, and not to sell it or use it to train their AI models. When you configure your own third-party AI provider (such as OpenAI, Anthropic, Google, Deepgram, AssemblyAI, ElevenLabs, Soniox, Fish Audio, OpenRouter, Groq, Mistral, or a custom endpoint) via an API key or connected subscription, your app sends data directly to that provider under your own agreement and their privacy policy.
 
 ### 8.3 Connected calendar data
 
