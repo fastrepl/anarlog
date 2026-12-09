@@ -1,0 +1,345 @@
+# The desktop release train (the release-train runbook John approved on 2026-12-09).
+#
+# A scheduled run cuts from main. It skips when no user-visible desktop change landed since the
+# newest desktop_v tag or main CI isn't green, and otherwise pushes the version bump and notes
+# generated from the merged PR titles to main and dispatches the release run on that commit. The
+# release run builds staging and stable through desktop_cd.yaml, installs the stable installers on
+# Windows, macOS and Linux (desktop_install_smoke.yaml), and only then publishes through
+# desktop_publish.yaml and refreshes APT and AUR. desktop_release_watch.yaml checks each release's
+# health six hours later and rolls the updater feed back when it got worse.
+#
+# Cadence: the cron below. Hold: `gh workflow disable desktop_release_train.yaml`, and
+# `gh workflow enable` to lift it; a run that is already going checks the hold again before it
+# pushes to main and before it publishes. Never rerun a train run: publication accepts only first
+# attempts, and the next train starts fresh.
+name: Desktop release train
+run-name: ${{ inputs.version && format('Desktop release {0}', inputs.version) || 'Desktop release train' }}
+
+on:
+  schedule:
+    - cron: "0 0,12 * * *"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Leave empty to run the train now; the train sets it for its release run"
+        type: string
+        default: ""
+      candidate_sha:
+        description: "Release commit the train pushed to main; the train sets it"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ inputs.version && 'release' || 'plan' }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: ${{ !inputs.version }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    permissions:
+      actions: write
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - id: plan
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "::error::The release train runs only from main, got $GITHUB_REF"
+            exit 1
+          fi
+          node scripts/desktop-release-train.mjs plan
+      # Main CI is the newest push run of each workflow that covers this commit. A failed first
+      # attempt gets one rerun of its failed jobs, for flaky tests; a second failure skips the train.
+      - id: ci
+        if: ${{ steps.plan.outputs.skip == 'false' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          deadline=$(($(date +%s) + 150 * 60))
+          wait_for() {
+            local run=$1 attempt=$2 state
+            while true; do
+              state=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '"\(.run_attempt) \(.status) \(.conclusion)"')
+              read -r current status conclusion <<<"$state"
+              if ((current >= attempt)) && [[ "$status" == "completed" ]]; then
+                echo "$current $conclusion"
+                return
+              fi
+              if (($(date +%s) > deadline)); then
+                echo "$current timed_out"
+                return
+              fi
+              sleep 60
+            done
+          }
+
+          red=()
+          for workflow in desktop_ci.yaml cli_ci.yaml api_ci.yaml; do
+            run=""
+            while read -r id sha; do
+              if git merge-base --is-ancestor "$sha" HEAD 2>/dev/null; then
+                run=$id
+                break
+              fi
+            done < <(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?branch=main&event=push&per_page=50" \
+              --jq '.workflow_runs[] | "\(.id) \(.head_sha)"')
+            if [[ -z "$run" ]]; then
+              red+=("$workflow has no push run on main that covers $GITHUB_SHA")
+              continue
+            fi
+            read -r attempt conclusion < <(wait_for "$run" 1)
+            if [[ "$conclusion" == "failure" && "$attempt" == "1" ]]; then
+              echo "::warning::$workflow run $run failed; rerunning its failed jobs once"
+              gh run rerun "$run" --failed --repo "$GITHUB_REPOSITORY"
+              read -r attempt conclusion < <(wait_for "$run" 2)
+            fi
+            if [[ "$conclusion" != "success" ]]; then
+              red+=("$workflow run $run attempt $attempt: $conclusion")
+            fi
+          done
+
+          if [[ ${#red[@]} -gt 0 ]]; then
+            printf '::warning::Main CI is not green: %s\n' "${red[@]}"
+            echo "green=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "green=true" >> "$GITHUB_OUTPUT"
+          fi
+      - id: push
+        if: ${{ steps.ci.outputs.green == 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          state=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/desktop_release_train.yaml" --jq .state)
+          if [[ "$state" != "active" ]]; then
+            echo "::warning::The release train is held ($state)"
+            echo "pushed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          node scripts/release-version.mjs "$VERSION"
+          node scripts/sync-desktop-changelogs.mjs
+          git add release-version.json apps/watch/apple/Version.xcconfig packages/changelog/content
+          if ! git diff --cached --quiet; then
+            git commit --quiet -m "chore(release): prepare desktop $VERSION"
+          fi
+
+          gh auth setup-git
+          if ! git push origin "HEAD:refs/heads/main"; then
+            # Main moved while the train ran. Commits that leave the desktop app alone ride along;
+            # a desktop change waits for the next train, after its own CI.
+            git fetch origin main
+            mapfile -t paths < <(node scripts/desktop-release-train.mjs paths)
+            if [[ -n "$(git diff --name-only "$GITHUB_SHA" origin/main -- "${paths[@]}")" ]]; then
+              echo "::warning::A desktop change landed on main while the train ran; the next train takes it"
+              echo "pushed=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            git rebase origin/main
+            git push origin "HEAD:refs/heads/main"
+          fi
+          echo "pushed=true" >> "$GITHUB_OUTPUT"
+          echo "candidate_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - if: ${{ steps.push.outputs.pushed == 'true' }}
+        env:
+          CANDIDATE_SHA: ${{ steps.push.outputs.candidate_sha }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          gh workflow run desktop_release_train.yaml --repo "$GITHUB_REPOSITORY" --ref main \
+            -f version="$VERSION" -f candidate_sha="$CANDIDATE_SHA"
+      - if: ${{ always() }}
+        env:
+          CANDIDATE_SHA: ${{ steps.push.outputs.candidate_sha }}
+          GREEN: ${{ steps.ci.outputs.green }}
+          PUSHED: ${{ steps.push.outputs.pushed }}
+          REASON: ${{ steps.plan.outputs.reason }}
+          SKIP: ${{ steps.plan.outputs.skip }}
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          {
+            echo "## Desktop release train"
+            echo
+            if [[ "$SKIP" == "true" ]]; then
+              echo "Skipped: $REASON."
+            elif [[ "$GREEN" != "true" ]]; then
+              echo "Skipped $VERSION: main CI is not green (see the warnings)."
+            elif [[ "$PUSHED" != "true" ]]; then
+              echo "Skipped $VERSION: the train is held, or a desktop change landed while it ran."
+            else
+              echo "Releasing $VERSION ($REASON) from $CANDIDATE_SHA."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  check:
+    if: ${{ inputs.version }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      candidate_sha: ${{ steps.check.outputs.candidate_sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - id: check
+        env:
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "::error::Train releases run only from main, got $GITHUB_REF"
+            exit 1
+          fi
+          if [[ ! "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::Version must be a canonical semantic version such as 2.0.13"
+            exit 1
+          fi
+          node scripts/release-version.mjs --check "$VERSION"
+          if [[ ! -f "packages/changelog/content/desktop/$VERSION.md" ]]; then
+            echo "::error::Missing changelog for $VERSION"
+            exit 1
+          fi
+          if git rev-parse -q --verify "refs/tags/desktop_v$VERSION" >/dev/null; then
+            echo "::error::desktop_v$VERSION already exists"
+            exit 1
+          fi
+          if [[ -n "$CANDIDATE_SHA" ]]; then
+            mapfile -t paths < <(node scripts/desktop-release-train.mjs paths)
+            if ! git merge-base --is-ancestor "$CANDIDATE_SHA" HEAD ||
+              [[ -n "$(git diff --name-only "$CANDIDATE_SHA" HEAD -- "${paths[@]}")" ]]; then
+              echo "::error::Main moved past the release commit $CANDIDATE_SHA with a desktop change"
+              exit 1
+            fi
+          fi
+          state=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/desktop_release_train.yaml" --jq .state)
+          if [[ "$state" != "active" ]]; then
+            echo "::error::The release train is held ($state)"
+            exit 1
+          fi
+          echo "candidate_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  staging:
+    needs: check
+    permissions:
+      contents: read
+      id-token: write
+    uses: $/.github/workflows/desktop_cd.yaml
+    with:
+      channel: staging
+      candidate_sha: ${{ needs.check.outputs.candidate_sha }}
+    secrets: inherit
+
+  stable:
+    needs: check
+    permissions:
+      contents: read
+      id-token: write
+    uses: $/.github/workflows/desktop_cd.yaml
+    with:
+      channel: stable
+      candidate_sha: ${{ needs.check.outputs.candidate_sha }}
+      version: ${{ inputs.version }}
+    secrets: inherit
+
+  smoke:
+    needs: stable
+    permissions:
+      actions: read
+      contents: read
+    uses: $/.github/workflows/desktop_install_smoke.yaml
+    with:
+      run_id: ${{ github.run_id }}
+      channel: stable
+      version: ${{ inputs.version }}
+
+  go:
+    needs: [staging, smoke]
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    steps:
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          state=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/desktop_release_train.yaml" --jq .state)
+          if [[ "$state" != "active" ]]; then
+            echo "::error::The release train was held before publication ($state)"
+            exit 1
+          fi
+
+  publish:
+    needs: [check, go]
+    permissions:
+      actions: read
+      contents: write
+    uses: $/.github/workflows/desktop_publish.yaml
+    with:
+      version: ${{ inputs.version }}
+      candidate_sha: ${{ needs.check.outputs.candidate_sha }}
+      dry_run_id: ${{ github.run_id }}
+      include_linux: true
+      include_windows: true
+    secrets:
+      CN_API_KEY: ${{ secrets.CN_API_KEY }}
+
+  changelog:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run web_cd.yaml --repo "$GITHUB_REPOSITORY" --ref main
+
+  linux-packages:
+    needs: publish
+    permissions:
+      contents: read
+    uses: $/.github/workflows/desktop_linux_packages.yaml
+    with:
+      version: ${{ inputs.version }}
+    secrets:
+      APT_REPOSITORY_GPG_PRIVATE_KEY: ${{ secrets.APT_REPOSITORY_GPG_PRIVATE_KEY }}
+      REPO_GITHUB_TOKEN: ${{ secrets.REPO_GITHUB_TOKEN }}
+
+  # desktop_linux_packages.yaml opens a pull request; the train merges it once its checks pass,
+  # which deploys the APT metadata with the web app.
+  merge-linux-packages:
+    needs: linux-packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - env:
+          GH_TOKEN: ${{ secrets.REPO_GITHUB_TOKEN }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          read -r number head < <(gh pr list --repo "$GITHUB_REPOSITORY" --state open --base main \
+            --head "chore/linux-packages-$VERSION" --json number,headRefOid --jq '.[0] | "\(.number) \(.headRefOid)"')
+          if [[ -z "$number" ]]; then
+            echo "::error::No open chore/linux-packages-$VERSION pull request"
+            exit 1
+          fi
+          sleep 30
+          gh pr checks "$number" --repo "$GITHUB_REPOSITORY" --watch --fail-fast --interval 30
+          gh pr merge "$number" --repo "$GITHUB_REPOSITORY" --squash --match-head-commit "$head"

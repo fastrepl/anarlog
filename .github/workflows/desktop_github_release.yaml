@@ -134,20 +134,24 @@ jobs:
           if ! echo "$RUN" | jq -e \
             --arg repo "$GITHUB_REPOSITORY" \
             --arg sha "$EXPECTED_SHA" \
-            --arg workflow ".github/workflows/desktop_cd.yaml" \
             --argjson run_id "$RUN_ID" \
             '
               .id == $run_id
-              and .status == "completed"
-              and .conclusion == "success"
               and .run_attempt == 1
               and .event == "workflow_dispatch"
               and (.head_sha | ascii_downcase) == $sha
               and .repository.full_name == $repo
               and .head_repository.full_name == $repo
-              and (.path | split("@")[0]) == $workflow
+              and (
+                (
+                  (.path | split("@")[0]) == ".github/workflows/desktop_cd.yaml"
+                  and .status == "completed"
+                  and .conclusion == "success"
+                )
+                or (.path | split("@")[0]) == ".github/workflows/desktop_release_train.yaml"
+              )
             ' > /dev/null; then
-            echo "::error::Run $RUN_ID is not an unrerun, successful desktop CD run for candidate $EXPECTED_SHA"
+            echo "::error::Run $RUN_ID is neither an unrerun, successful desktop CD run nor a first-attempt release train run for candidate $EXPECTED_SHA"
             exit 1
           fi
 

@@ -3,7 +3,9 @@
 # --channel stable) while leaving fastrepl/hyprnote2 untouched as the legacy
 # 1.4.36 bridge release. After a fastrepl/anarlog publication, it attaches the
 # verified installers and SHA-256 sidecars to the desktop_v<version> GitHub
-# Release through desktop_github_release.yaml.
+# Release through desktop_github_release.yaml. desktop_release_train.yaml
+# calls it with its own run as the dry run, after that run built and
+# smoke-tested the candidate.
 #
 # Cutover safety while the Vercel bridge version gate is active:
 # - Do NOT run linux-package-bump: APT (apps/web/public/apt) and AUR
@@ -40,6 +42,29 @@ on:
         description: "Publish Windows artifacts from the candidate"
         type: boolean
         default: true
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+      candidate_sha:
+        required: true
+        type: string
+      dry_run_id:
+        required: true
+        type: string
+      cn_application:
+        type: string
+        default: "fastrepl/anarlog"
+      include_linux:
+        type: boolean
+        default: true
+      include_windows:
+        type: boolean
+        default: true
+    secrets:
+      CN_API_KEY:
+        required: true
 
 concurrency:
   group: desktop-gpui-stable-release
@@ -185,20 +210,28 @@ jobs:
           if ! echo "$RUN" | jq -e \
             --arg repo "$GITHUB_REPOSITORY" \
             --arg sha "$EXPECTED_SHA" \
-            --arg workflow ".github/workflows/desktop_cd.yaml" \
             --argjson run_id "$RUN_ID" \
+            --argjson current_run_id "$GITHUB_RUN_ID" \
             '
               .id == $run_id
-              and .status == "completed"
-              and .conclusion == "success"
               and .run_attempt == 1
               and .event == "workflow_dispatch"
               and (.head_sha | ascii_downcase) == $sha
               and .repository.full_name == $repo
               and .head_repository.full_name == $repo
-              and (.path | split("@")[0]) == $workflow
+              and (
+                (
+                  (.path | split("@")[0]) == ".github/workflows/desktop_cd.yaml"
+                  and .status == "completed"
+                  and .conclusion == "success"
+                )
+                or (
+                  (.path | split("@")[0]) == ".github/workflows/desktop_release_train.yaml"
+                  and .id == $current_run_id
+                )
+              )
             ' > /dev/null; then
-            echo "::error::Run $RUN_ID is not an unrerun, successful desktop CD run for candidate $EXPECTED_SHA"
+            echo "::error::Run $RUN_ID is neither an unrerun, successful desktop CD run nor this release train run for candidate $EXPECTED_SHA"
             exit 1
           fi
 
@@ -284,20 +317,28 @@ jobs:
           if ! echo "$RUN" | jq -e \
             --arg repo "$GITHUB_REPOSITORY" \
             --arg sha "$EXPECTED_SHA" \
-            --arg workflow ".github/workflows/desktop_cd.yaml" \
             --argjson run_id "$RUN_ID" \
+            --argjson current_run_id "$GITHUB_RUN_ID" \
             '
               .id == $run_id
-              and .status == "completed"
-              and .conclusion == "success"
               and .run_attempt == 1
               and .event == "workflow_dispatch"
               and (.head_sha | ascii_downcase) == $sha
               and .repository.full_name == $repo
               and .head_repository.full_name == $repo
-              and (.path | split("@")[0]) == $workflow
+              and (
+                (
+                  (.path | split("@")[0]) == ".github/workflows/desktop_cd.yaml"
+                  and .status == "completed"
+                  and .conclusion == "success"
+                )
+                or (
+                  (.path | split("@")[0]) == ".github/workflows/desktop_release_train.yaml"
+                  and .id == $current_run_id
+                )
+              )
             ' > /dev/null; then
-            echo "::error::Run $RUN_ID is not an unrerun, successful desktop CD run for candidate $EXPECTED_SHA"
+            echo "::error::Run $RUN_ID is neither an unrerun, successful desktop CD run nor this release train run for candidate $EXPECTED_SHA"
             exit 1
           fi
 
