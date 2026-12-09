@@ -121,7 +121,9 @@ fn error_code(error: &ServiceError) -> &'static str {
     }
 }
 
-fn error_code_text(message: &str) -> &'static str {
+/// The enumerated cause failure events send as `error_code`, read from an error's text so the
+/// text never leaves the device. Sentry groups by the same code.
+pub(super) fn error_code_text(message: &str) -> &'static str {
     let text = message.to_ascii_lowercase();
     if anlg_user_error::is_user_error_text(&text) {
         return "provider_account";

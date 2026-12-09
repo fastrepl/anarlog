@@ -78,7 +78,7 @@ Every failure event (`session_start_failed`, `recording_failed`, `transcription_
 | `onboarding_login_skipped` | `choice`: `skip`, or `on_device` when on-device AI (Apple Speech and Apple Intelligence) was picked instead of an account | Account step left signed out |
 | `auth_started` | `entry_point`, `method` | Sign-in begins |
 | `auth_failed` | `entry_point`, `method`, failure properties | Sign-in fails |
-| `user_signed_in` | `download_token` (once, consented website download only) | Sign-in completes |
+| `user_signed_in` | `download_utm_source`, `download_utm_medium`, `download_utm_campaign`, `download_landing_path`, `download_referrer_domain`: first-touch labels of a consented website download, once, from the sign-in hand-off | Sign-in completes |
 | `user_signed_out` | | Sign-out |
 | `permission_requested` | `permission`, `entry_point`, `action`, `previous_status` | macOS permission prompt |
 | `permission_resolved` | `permission`, `entry_point`, `status` | Permission answered |

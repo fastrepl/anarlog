@@ -51,17 +51,17 @@ Under **Settings → Intelligence**, you can choose a model family instead of Au
 
 - **Claude Sonnet**, **Claude Opus**, and **Claude Haiku**
 - **GPT Sol**, **GPT Astra**, **GPT Terra**, and **GPT Luna**
-- **Gemini Pro** and **Gemini Flash**
-- **Grok** and **Kimi**
+- **Gemini Pro**, **Gemini Flash**, **Gemini Neon**, **Gemini Hydrogen**, and **Gemini Carbon**
+- **Grok**, **Kimi**, and **Kimi Pro**
 - **DeepSeek Pro** and **DeepSeek Flash**
 - **GLM** and **GLM Flash**
 
-Anarlog tries your selected model first, then Claude Sonnet if needed. These choices track model families; use your own provider when you need a fixed model ID. **DeepSeek Pro** and **GLM** accept text only, so their selections disable image attachments. Requests containing audio continue to use the audio route below.
+On a trial, **Claude Opus**, **GPT Astra**, **Gemini Pro**, **Gemini Neon**, and **Gemini Carbon** need a paid plan; the other choices are available. Anarlog tries your selected model first, then Claude Sonnet if needed. These choices track model families; use your own provider when you need a fixed model ID. **DeepSeek Pro** and **GLM** accept text only, so their selections disable image attachments. Requests containing audio continue to use the audio route below.
 
 Hosted Intelligence requests that contain audio use a separate ordered model pool:
 
-1. `google/gemini-3.1-pro-preview`
-2. `google/gemini-3.6-flash`
+1. `google/gemini-4-hydrogen`
+2. `google/gemini-3.8-flash`
 3. `mistralai/voxtral-small-24b-2507`
 
 This audio-capable Intelligence route is separate from normal meeting transcription.
@@ -116,6 +116,12 @@ When you configure a provider with your own API key:
 
 Anarlog supports dedicated provider integrations and OpenAI-compatible endpoints. Intelligence model lists are loaded from the provider when its API supports discovery, so **Settings → Intelligence** is the current source of truth for available model IDs.
 
+### Model list updates
+
+When you open **Settings → Transcription** or **Settings → Intelligence**, the desktop app checks `https://fastrepl.github.io/model-catalog/v1/manifest.json` for updated model lists, at most once a day. The check is a plain GET with no account, device, or usage identifiers; GitHub, which hosts the file, sees the request like any web request. The file only changes which model IDs and names Settings offers, and which model a new provider setup starts with; saved choices stay as they are. It never changes where Anarlog sends your requests or API keys.
+
+To use the lists built into your installed version instead, turn off **Settings → General → Update model lists**, or set `model_catalog_updates` to `false` in [managed settings](/enterprise/managed-deployment). This only stops the catalog download: when a provider's API lists its models, Settings still shows that live list.
+
 You can also connect a subscription for Intelligence instead of an API key: **Claude**, **ChatGPT**, **Grok**, **GitHub Copilot**, or **Kimi Code**. Open **Settings → Intelligence → Configure Providers** and use **Connect**.
 
 Recent bring-your-own Intelligence providers include **Venice**, configured with a Venice API key, and **Meta Muse** (`muse-spark-1.3` and the other `muse-spark` models), configured with a Meta Model API key.
@@ -125,6 +131,10 @@ Recent bring-your-own Transcription models in Settings include:
 - **ElevenLabs Scribe v3** (`scribe_v3` after recording) and **Scribe v3 Live** (`scribe_v3_live` during the meeting)
 - **AssemblyAI STT 3.7** (`assemblyai-stt-3-7` after recording) and **STT 3.7 Realtime** (`assemblyai-stt-3-7-realtime` during the meeting), alongside **Universal 3.5 Pro** (`universal-3-5-pro-realtime` during the meeting, `universal-3-5-pro` after recording)
 - **Google Gemini 3.5 Transcribe** (`gemini-3.5-transcribe-live` during the meeting, `gemini-3.5-transcribe` after recording)
+- **Mistral Voxtral Mini Transcribe 3** and **Voxtral Small Transcribe 3** (`voxtral-mini-transcribe-3-0` and `voxtral-small-transcribe-3-0` after recording, in 53 languages) with **Voxtral Realtime 3** (`voxtral-mini-transcribe-realtime-3-0`) during the meeting. Mistral lists all three as a public preview.
+- **Cohere Transcribe 2** (`cohere-transcribe-2.0`) and **Cohere Transcribe 2 Nano** (`cohere-transcribe-2.0-nano`) after recording. They detect the language, so a meeting with several of Cohere's 14 languages no longer needs a single one.
+- **Fish Audio Transcribe 2 Pro** (`transcribe-2-pro`) and **Transcribe 1 Pro** (`transcribe-1-pro`) after recording, with speaker labels. Fish Audio accepts at most 60 minutes per request. On desktop, Anarlog sends longer recordings in 55-minute parts. On mobile, Anarlog sends the recording as one file of up to 50 MiB, about 27 minutes of mobile audio, so longer mobile recordings need another provider.
+- **MAI-Transcribe 2.5** (preview, `MAI-Transcribe-2.5`) through your Azure AI Speech resource, after recording with speaker labels, in the Azure regions Microsoft lists for MAI-Transcribe.
 - **Smallest AI Pulse** (`pulse`) and **Pulse Pro** (`pulse-pro`) for live and after-recording transcription
 - **Meta Muse Voice Transcribe** (`muse-voice-transcribe-1.0`) for live and after-recording transcription with speaker labels
 - **Nari Labs** for live transcription with a Nari API key. Saved beta model IDs that ended in `:free` move to the current models.

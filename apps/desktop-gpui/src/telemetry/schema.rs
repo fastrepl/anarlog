@@ -338,7 +338,16 @@ pub(super) const EVENTS: &[(&str, &[&str])] = &[
         ],
     ),
     ("upgrade_clicked", &["period", "source", "target_plan"]),
-    ("user_signed_in", &["download_token"]),
+    (
+        "user_signed_in",
+        &[
+            "download_landing_path",
+            "download_referrer_domain",
+            "download_utm_campaign",
+            "download_utm_medium",
+            "download_utm_source",
+        ],
+    ),
     ("user_signed_out", &[]),
     ("welcome_meeting_note_completed", &[]),
 ];

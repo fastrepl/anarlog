@@ -34,7 +34,7 @@ impl ApplicationView {
             }
             Request::NewMeeting if !self.writers_paused && !self.closing => {
                 if self.product.is_some() {
-                    self.leave_product(Route::Empty, cx);
+                    self.leave_product(Route::Home, cx);
                 }
                 self.workspace.update(cx, |view, cx| view.create(true, cx));
             }

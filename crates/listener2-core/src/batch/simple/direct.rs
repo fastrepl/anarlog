@@ -6,11 +6,11 @@ use std::time::Duration;
 use owhisper_client::{
     AdapterKind, AnarlogAdapter, AquaVoiceAdapter, ArgmaxAdapter, AssemblyAIAdapter,
     AwsTranscribeAdapter, AzureSpeechAdapter, BatchSttAdapter, BatchUploadLimit, CartesiaAdapter,
-    CohereAdapter, DeepgramAdapter, ElevenLabsAdapter, FireworksAdapter, GladiaAdapter,
-    GoogleCloudAdapter, GoogleGenerativeAiAdapter, GroqAdapter, MetaAdapter, MistralAdapter,
-    OpenAIAdapter, OpenRouterAdapter, PyannoteAdapter, RevAiAdapter, SiliconFlowAdapter,
-    SmallestAIAdapter, SonioxAdapter, SpeechmaticsAdapter, TogetherAdapter, WisprFlowAdapter,
-    XaiAdapter, ZaiAdapter,
+    CohereAdapter, DeepgramAdapter, ElevenLabsAdapter, FireworksAdapter, FishAudioAdapter,
+    GladiaAdapter, GoogleCloudAdapter, GoogleGenerativeAiAdapter, GroqAdapter, MetaAdapter,
+    MistralAdapter, OpenAIAdapter, OpenRouterAdapter, PyannoteAdapter, RevAiAdapter,
+    SiliconFlowAdapter, SmallestAIAdapter, SonioxAdapter, SpeechmaticsAdapter, TogetherAdapter,
+    WisprFlowAdapter, XaiAdapter, ZaiAdapter,
 };
 use owhisper_interface::batch::{Alternatives, Channel, Response, Results};
 use tracing::Instrument;
@@ -123,6 +123,7 @@ pub(in crate::batch) async fn run_direct_batch_for_adapter_kind(
         Anarlog => AnarlogAdapter,
         AquaVoice => AquaVoiceAdapter,
         Cohere => CohereAdapter,
+        FishAudio => FishAudioAdapter,
         AwsTranscribe => AwsTranscribeAdapter,
         AzureSpeech => AzureSpeechAdapter,
         GoogleCloud => GoogleCloudAdapter,

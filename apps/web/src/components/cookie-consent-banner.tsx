@@ -100,13 +100,13 @@ function buildConfig(
               {
                 title: "Necessary",
                 description:
-                  "Sign-in, security, and remembering this choice. Always on.",
+                  "Sign-in, security, remembering this choice, and remembering a referral link you opened. Always on.",
                 linkedCategory: "necessary",
               },
               {
                 title: "Analytics",
                 description:
-                  "PostHog, Google Analytics, and Microsoft Clarity: page views, clicks, and masked session replays that help us improve the site.",
+                  "PostHog, Google Analytics, Microsoft Clarity, Honeycomb, and Sentry: page views, clicks, masked session replays, performance traces, and error reports that help us improve the site.",
                 linkedCategory: "analytics",
               },
               {
@@ -118,7 +118,7 @@ function buildConfig(
               {
                 title: "Anonymous page counts",
                 description:
-                  "Until you answer this banner, your browser tells our server the path of each page you open and whether it's the first page in that tab. When you answer, it sends your answer once. If you accept analytics, the page counts continue; if you reject analytics, nothing more is sent. We count these in PostHog without cookies, a visitor identifier, or your IP address, so a count can't be tied to you or to your other page views. If your browser sends Global Privacy Control, nothing is sent at all.",
+                  "Until you answer this banner, your browser tells our server which page you open (its route, without identifiers from the address) and whether it's the first page since the site loaded in that tab. When you answer, it sends your answer once. If you accept analytics, the page counts continue; if you reject analytics, no more page counts are sent. We count these in PostHog without cookies, a visitor identifier, or your IP address, so a count can't be tied to you or to your other page views. If your browser sends Global Privacy Control, nothing is sent at all.",
               },
               {
                 title: "More information",
