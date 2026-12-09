@@ -294,6 +294,8 @@ async fn service_queue(
         tokio::select! {
             biased;
             _ = services.shutdown_requested.cancelled(), if matches!(stage, ServiceDrainStage::Running) => {
+                *crate::DIAG_SHUTDOWN.lock().unwrap() = Some(std::time::Instant::now());
+                eprintln!("DIAG shutdown requested, in-flight: {:?}, queued: {}", crate::DIAG_INFLIGHT.lock().unwrap(), receiver.len());
                 stage = ServiceDrainStage::Grace;
                 receiver.close();
                 grace_timer
@@ -320,6 +322,7 @@ async fn service_queue(
                             .reset(tokio::time::Instant::now() + finalize_grace);
                     }
                     ServiceDrainStage::Finalizing => {
+                        eprintln!("DIAG stalled service jobs: {:?}", crate::DIAG_INFLIGHT.lock().unwrap());
                         let aborted = jobs.len();
                         jobs.abort_all();
                         let _ = tokio::time::timeout(abort_drain_timeout, async {

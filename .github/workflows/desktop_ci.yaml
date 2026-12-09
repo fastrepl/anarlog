@@ -87,20 +87,22 @@ jobs:
           prefix-key: v0-gpui-macos
           # PRs restore main's cache; saving one per PR is slow and pushed macOS past its limit.
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo fmt --check
-      - working-directory: .
-        run: python3 -m unittest discover -s apps/desktop-gpui/packaging
-      - run: cargo test --locked --workspace
-      - run: cargo clippy --locked --workspace --all-targets --no-deps -- -D warnings
-      # cargo test already links the real app binary, which the package's integration tests need,
-      # but with dev-dependency features on (gpui test-support, hyper full). Check the shipping
-      # feature set without compiling the app a second time.
-      - run: cargo check --locked
-      - working-directory: .
-        run: python3 .github/scripts/check_swift_bridge_modules.py --archives apps/desktop-gpui/target/debug
+      - run: cargo test --locked -p desktop-gpui --lib --no-run
+      - name: Diagnose account refresh shutdown drain (sequential)
+        run: |
+          for i in $(seq 1 30); do
+            echo "### run $i"
+            cargo test --locked -p desktop-gpui --lib -- --exact application::account_refresh::tests::revoked_refresh_token_keeps_a_sign_in_again_toast_until_the_session_renews --nocapture 2>&1 | grep -E "DIAG|test result|panicked|Err" || true
+          done
+      - name: Diagnose account refresh shutdown drain (with first neighbours)
+        run: |
+          for i in $(seq 1 10); do
+            echo "### run $i"
+            cargo test --locked -p desktop-gpui --lib -- application::account_refresh application::attachment_pause_tests application::instruction --test-threads=3 --nocapture 2>&1 | grep -E "DIAG (slow|stalled|job)|test result|panicked|Err\(|FAILED" || true
+          done
 
   gpui_linux:
-    if: ${{ !startsWith(github.head_ref || '', 'blog/') }}
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -138,7 +140,7 @@ jobs:
       - run: cargo build --locked
 
   js_ci:
-    if: ${{ !startsWith(github.head_ref || '', 'blog/') }}
+    if: false
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

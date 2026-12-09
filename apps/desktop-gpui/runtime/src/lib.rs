@@ -37,6 +37,10 @@ pub use library::has_note_body_content;
 pub use metrics::RuntimeMetrics;
 pub use shutdown::ShutdownPhase;
 pub use types::*;
+pub static DIAG_SHUTDOWN: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+pub static DIAG_NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub static DIAG_INFLIGHT: std::sync::LazyLock<std::sync::Mutex<std::collections::BTreeMap<u64, String>>> =
+    std::sync::LazyLock::new(Default::default);
 pub use watch::{DocumentWatch, DocumentWatchEvent, MAX_WATCH_ROWS, QueryWatch, WatchSnapshot};
 
 pub const QUEUE_CAPACITY: usize = 64;
@@ -574,12 +578,35 @@ impl RuntimeHandle {
 
     /// Independent bounded jobs; durable producers must observe shutdown and finish persisting
     /// through `Services::submit`.
+    #[track_caller]
     pub fn service<T, F, Fut>(&self, work: F) -> Result<Reply<T>>
     where
         T: Send + 'static,
         F: FnOnce(Services) -> Fut + Send + 'static,
         Fut: Future<Output = Result<T>> + Send + 'static,
     {
+        let diag_loc = std::panic::Location::caller();
+        let work = move |services: Services| {
+            let id = DIAG_NEXT.fetch_add(1, Ordering::Relaxed);
+            DIAG_INFLIGHT.lock().unwrap().insert(id, diag_loc.to_string());
+            async move {
+                struct Done(u64, std::time::Instant);
+                impl Drop for Done {
+                    fn drop(&mut self) {
+                        let loc = DIAG_INFLIGHT.lock().unwrap().remove(&self.0);
+                        let took = self.1.elapsed();
+                        if took > std::time::Duration::from_millis(50) {
+                            eprintln!("DIAG slow job {loc:?} took {took:?}");
+                        }
+                        if let (Some(at), Some(loc)) = (*DIAG_SHUTDOWN.lock().unwrap(), loc) {
+                            eprintln!("DIAG job {loc} ended {:?} after shutdown (ran {took:?})", at.elapsed());
+                        }
+                    }
+                }
+                let _done = Done(id, std::time::Instant::now());
+                work(services).await
+            }
+        };
         let admission = self.admission.lock().map_err(types::failure)?;
         if !*admission {
             return Err(ServiceError::Closed);
