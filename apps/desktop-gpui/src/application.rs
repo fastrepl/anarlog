@@ -79,13 +79,14 @@ const NATIVE_STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
 /// Every native-startup failure toast shares this id, so a late success can clear it.
 const STARTUP_FAILED_TOAST: &str = "native-startup-failed";
 
-/// Tests hold native startup here, after the runtime is ready, and release it with a result.
-#[cfg(test)]
-struct HeldStartup(
-    std::sync::Mutex<Option<futures::channel::oneshot::Receiver<Result<(), ServiceError>>>>,
+/// Tests and the screens harness hold native startup here, after the runtime is ready, and
+/// release it with a result.
+#[cfg(any(test, debug_assertions))]
+pub struct HeldStartup(
+    pub std::sync::Mutex<Option<futures::channel::oneshot::Receiver<Result<(), ServiceError>>>>,
 );
 
-#[cfg(test)]
+#[cfg(any(test, debug_assertions))]
 impl gpui::Global for HeldStartup {}
 
 struct PendingProduct {
@@ -465,7 +466,7 @@ impl ApplicationView {
         let test_capture = cx
             .try_global::<crate::meeting::capture::TestCapture>()
             .cloned();
-        #[cfg(test)]
+        #[cfg(any(test, debug_assertions))]
         let held_startup = cx.try_global::<HeldStartup>().and_then(|held| {
             held.0
                 .lock()
@@ -484,7 +485,7 @@ impl ApplicationView {
                 }
                 state.changed().await.map_err(|_| ServiceError::Closed)?;
             }
-            #[cfg(test)]
+            #[cfg(any(test, debug_assertions))]
             if let Some(held) = held_startup {
                 held.await.map_err(|_| ServiceError::Closed)??;
             }
@@ -2111,7 +2112,7 @@ impl ApplicationView {
         self.product_subscriptions = vec![
             cx.observe(&product, |_, _, cx| cx.notify()),
             cx.subscribe(&product, |this, _, event, cx| match event {
-                ProductEvent::NavigateWorkspace => this.leave_product(Route::Empty, cx),
+                ProductEvent::NavigateWorkspace => this.leave_product(Route::Home, cx),
                 ProductEvent::OpenSession(id) => this.leave_product(Route::Session(id.clone()), cx),
                 ProductEvent::Failed(error) => this.status(&error.to_string(), cx),
             }),
@@ -2694,6 +2695,7 @@ impl Render for ApplicationView {
                 .when(self.has_window_chrome(), |view| {
                     view.child(self.title_bar(window, cx))
                 })
+                .children(self.top_row(window, cx))
                 .child(
                     div()
                         .id("application-content-scope")

@@ -3203,7 +3203,7 @@ mod tests {
                 assert!(!app.native_ready());
                 assert_eq!(
                     app.workspace.read(cx).current_route(),
-                    crate::workspace::navigation::Route::Empty
+                    crate::workspace::navigation::Route::Home
                 );
                 assert!(app.pending_product.is_none());
             });
@@ -3220,7 +3220,7 @@ mod tests {
             let _ = futures::executor::block_on(runtime.shutdown());
         }
 
-        // Case 3: tray-origin Settings requested from Route::Empty cancels if the user navigates away.
+        // Case 3: tray-origin Settings requested from Route::Home cancels if the user navigates away.
         {
             let _quit_guard = QUIT_TEST_LOCK
                 .lock()
