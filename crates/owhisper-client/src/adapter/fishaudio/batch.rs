@@ -263,13 +263,35 @@ fn build_batch_response(response: FishAudioResponse) -> BatchResponse {
 }
 
 /// Turns are ordered and can share a boundary, so a word belongs to the turn
-/// holding its midpoint rather than the first turn touching its start.
+/// holding its midpoint rather than the first turn touching its start. Turns
+/// overlap during crosstalk; then the holding turn whose text has the word wins.
 fn turn_index(turns: &[FishAudioSpeakerTurn], segment: &FishAudioSegment) -> Option<usize> {
     let midpoint = (segment.start + segment.end) / 2.0;
-    turns
-        .iter()
-        .position(|turn| midpoint < turn.end)
-        .or(turns.len().checked_sub(1))
+    let holding: Vec<usize> = (0..turns.len())
+        .filter(|&index| turns[index].start <= midpoint && midpoint < turns[index].end)
+        .collect();
+    match holding.as_slice() {
+        [] => turns
+            .iter()
+            .position(|turn| midpoint < turn.end)
+            .or(turns.len().checked_sub(1)),
+        [only] => Some(*only),
+        [first, ..] => {
+            let needle = comparable(&segment.text);
+            holding
+                .iter()
+                .copied()
+                .find(|&index| comparable(&turns[index].text).contains(&needle))
+                .or(Some(*first))
+        }
+    }
+}
+
+fn comparable(text: &str) -> String {
+    text.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
 }
 
 /// Segment text drops punctuation and can normalize numbers (`35` for `3.5`),
@@ -564,6 +586,46 @@ mod tests {
             .map(|word| word.speaker)
             .collect();
         assert_eq!(speakers, [Some(0), Some(1)]);
+    }
+
+    #[test]
+    fn assigns_crosstalk_words_to_the_overlapping_turn_that_says_them() {
+        let response: FishAudioResponse = serde_json::from_value(serde_json::json!({
+            "text": "<|speaker:0|> Hello again. <|speaker:1|> Yes.",
+            "segments": [
+                { "text": "Hello", "start": 0.0, "end": 0.5 },
+                { "text": "Yes", "start": 1.0, "end": 2.0 },
+                { "text": "again", "start": 2.5, "end": 3.0 }
+            ],
+            "speaker_turns": [
+                { "speaker": "speaker:0", "text": "Hello again.", "start": 0.0, "end": 3.0 },
+                { "speaker": "speaker:1", "text": "Yes.", "start": 1.0, "end": 2.0 }
+            ]
+        }))
+        .unwrap();
+
+        let response = build_batch_response(response);
+
+        let words: Vec<_> = response.results.channels[0].alternatives[0]
+            .words
+            .iter()
+            .map(|word| {
+                (
+                    word.punctuated_word.as_deref().unwrap(),
+                    word.speaker,
+                    word.start,
+                    word.end,
+                )
+            })
+            .collect();
+        assert_eq!(
+            words,
+            [
+                ("Hello", Some(0), 0.0, 0.5),
+                ("again.", Some(0), 2.5, 3.0),
+                ("Yes.", Some(1), 1.0, 2.0)
+            ]
+        );
     }
 
     #[test]
