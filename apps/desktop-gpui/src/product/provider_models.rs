@@ -630,6 +630,10 @@ fn http_client(url: &reqwest::Url) -> Option<&'static reqwest::Client> {
                 .user_agent(ANARLOG_USER_AGENT)
                 .timeout(REQUEST_TIMEOUT)
                 .redirect(reqwest::redirect::Policy::none());
+            // Each test drives this shared client from its own Tokio runtime, and a pooled
+            // connection dies with the runtime that opened it.
+            #[cfg(test)]
+            let builder = builder.pool_max_idle_per_host(0);
             if loopback {
                 builder.no_proxy()
             } else {
