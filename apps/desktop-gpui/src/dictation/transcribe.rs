@@ -62,7 +62,8 @@ pub fn choose(selected: Selected, fallback: Option<Target>) -> Result<Target> {
                 selected.label,
                 match fallback.provider {
                     BatchProvider::Anarlog => "Pro cloud transcription",
-                    _ => "Soniqo batch transcription",
+                    BatchProvider::Soniqo => "Soniqo batch transcription",
+                    _ => "on-device transcription",
                 }
             )),
             ..fallback
@@ -153,7 +154,8 @@ pub(crate) async fn target(services: &ProviderServices, request: &Request) -> Re
         is_local(&provider, &model) && !LOCAL_AVAILABLE
     };
     let batch = batch_provider(&provider, &model).ok();
-    let mut not_downloaded = None;
+    // Without a fallback, a choice that needs setup names its fix.
+    let mut setup = provider.is_empty().then_some(Setup::Provider);
     let target = match (&batch, unavailable_here) {
         (Some(batch), false) => {
             match services
@@ -167,13 +169,10 @@ pub(crate) async fn target(services: &ProviderServices, request: &Request) -> Re
                     api_key: connection.api_key,
                     replaced: None,
                 }),
-                Err(error)
-                    if is_local(&provider, &model) && Setup::of(&error) == Some(Setup::Model) =>
-                {
-                    not_downloaded = Some(error);
+                Err(error) => {
+                    setup = setup.or(Setup::of(&error));
                     None
                 }
-                Err(_) => None,
             }
         }
         _ => None,
@@ -185,35 +184,53 @@ pub(crate) async fn target(services: &ProviderServices, request: &Request) -> Re
     )
     .unwrap_or(true);
     let supported = target.is_some() && languages_supported;
-    let cloud = (services.cloud)()
-        .await
-        .ok()
-        .filter(|access| access.is_paid && !access.access_token.is_empty());
-    let fallback = match cloud {
-        Some(access) => Some(Target {
-            provider: BatchProvider::Anarlog,
-            model: "cloud".into(),
-            base_url: format!("{}/stt", services.api_url.trim_end_matches('/')),
-            api_key: access.access_token,
-            replaced: None,
-        }),
-        None if LOCAL_AVAILABLE => Some(Target {
-            provider: BatchProvider::Soniqo,
-            model: "soniqo-parakeet-batch".into(),
-            base_url: "soniqo://local".into(),
-            api_key: String::new(),
-            replaced: None,
-        }),
-        None => None,
+    let fallback = if setup == Some(Setup::Provider) {
+        // Without a provider choice, only an engine already on this device that handles the
+        // languages may run, as when Record starts: never Pro cloud, and never a download.
+        services
+            .ready_on_device(preferences, true)
+            .await
+            .and_then(|connection| {
+                Some(Target {
+                    provider: batch_provider(&connection.provider, &connection.model).ok()?,
+                    model: connection.model,
+                    base_url: connection.base_url,
+                    api_key: connection.api_key,
+                    replaced: None,
+                })
+            })
+    } else {
+        let cloud = (services.cloud)()
+            .await
+            .ok()
+            .filter(|access| access.is_paid && !access.access_token.is_empty());
+        match cloud {
+            Some(access) => Some(Target {
+                provider: BatchProvider::Anarlog,
+                model: "cloud".into(),
+                base_url: format!("{}/stt", services.api_url.trim_end_matches('/')),
+                api_key: access.access_token,
+                replaced: None,
+            }),
+            None if LOCAL_AVAILABLE => Some(Target {
+                provider: BatchProvider::Soniqo,
+                model: "soniqo-parakeet-batch".into(),
+                base_url: "soniqo://local".into(),
+                api_key: String::new(),
+                replaced: None,
+            }),
+            None => None,
+        }
     };
     // An on-device model that only needs downloading must not send the audio to Pro cloud.
-    if let Some(error) = not_downloaded
+    if setup == Some(Setup::Model)
+        && is_local(&provider, &model)
         && languages_supported
         && fallback
             .as_ref()
             .is_some_and(|fallback| matches!(fallback.provider, BatchProvider::Anarlog))
     {
-        return Err(error);
+        return Err(Setup::Model.into());
     }
     choose(
         Selected {
@@ -224,6 +241,7 @@ pub(crate) async fn target(services: &ProviderServices, request: &Request) -> Re
         },
         fallback,
     )
+    .map_err(|error| setup.map_or(error, Into::into))
 }
 
 struct Batch(CancellationToken);
