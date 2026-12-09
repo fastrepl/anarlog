@@ -1076,7 +1076,12 @@ where
         );
 
         let text = text.trim();
-        let status = match detect_speech(&chunk.samples) {
+        let speech = if chunk_rms < SONIQO_DIRECT_MIC_MIN_RMS {
+            Ok((0.0, None))
+        } else {
+            detect_speech(&chunk.samples)
+        };
+        let status = match speech {
             Ok((speech_seconds, speech_end)) => {
                 classify_window(true, text, speech_seconds, speech_end, None)
             }
