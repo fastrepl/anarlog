@@ -11,7 +11,7 @@ import {
 } from "@/lib/auth-route-privacy";
 import { readCookieConsent } from "@/lib/cookie-consent";
 import { desktopDownloadSections } from "@/lib/download";
-import { rememberDownloadToken } from "@/lib/download-token";
+import { rememberDownloadAttribution } from "@/lib/download-attribution";
 import { hasGlobalPrivacyControl } from "@/lib/global-privacy-control";
 import { reportDownloadConversion } from "@/lib/google-ads-conversion";
 import {
@@ -35,19 +35,17 @@ export function useAnalytics() {
       properties?: Record<string, any>,
       click?: MouseEvent<HTMLAnchorElement>,
     ) => {
-      const downloadToken =
+      if (
         eventName === "download_clicked" &&
         desktopDownloadSections.some(
           (section) => section.platform === properties?.platform,
         )
-          ? rememberDownloadToken()
-          : null;
+      ) {
+        rememberDownloadAttribution();
+      }
       runOrQueue((client) => {
         client.capture(sanitizeAnalyticsEventName(eventName), {
-          ...sanitizeAnalyticsProperties({
-            ...properties,
-            ...(downloadToken ? { download_token: downloadToken } : {}),
-          }),
+          ...sanitizeAnalyticsProperties(properties ?? {}),
           surface: "web",
           analytics_schema_version: 1,
           app_version: env.VITE_APP_VERSION ?? "unknown",
