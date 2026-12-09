@@ -280,10 +280,11 @@ impl Antigravity {
             result = signing_in => result,
         };
         agent.close().await;
-        remove_session_files(&profile, session.as_deref()).await?;
-        let account = result?;
-        self.save_account(&account)?;
-        Ok(account)
+        let cleaned = remove_session_files(&profile, session.as_deref()).await;
+        let account = result.and_then(|account| self.save_account(&account).map(|()| account));
+        // A failed deletion is reported even after a sign-in that worked or was cancelled; one
+        // that worked keeps its model list.
+        cleaned.and(account)
     }
 
     /// Signs the agent out through its own `logout` when a runtime is there, then deletes the
