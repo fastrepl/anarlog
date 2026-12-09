@@ -257,10 +257,11 @@ impl Agent {
             .unwrap_or_else(|| Error::Failed(STOPPED.into()))
     }
 
-    /// Lets the agent exit by closing its input, then stops it if it doesn't.
+    /// Lets the agent exit by closing its input, then stops it if it hasn't within 2 seconds, so
+    /// cleanup after a quit fits in the runtime's shutdown grace.
     pub async fn close(mut self) {
         self.stdin.lock().await.take();
-        if tokio::time::timeout(Duration::from_secs(5), self.child.wait())
+        if tokio::time::timeout(Duration::from_secs(2), self.child.wait())
             .await
             .is_err()
         {
