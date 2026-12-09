@@ -169,17 +169,6 @@ impl PreferencesView {
                                     .child(
                                         controls::nested(&colors)
                                             .pt_2()
-                                            .child(self.switch_row(
-                                                "summary_use_main_language",
-                                                i18n::t_resolved(
-                                                    "Use main language for summaries",
-                                                    cx,
-                                                ),
-                                                None,
-                                                true,
-                                                &colors,
-                                                cx,
-                                            ))
                                             .child(self.spoken_languages(&colors, window, cx)),
                                     ),
                             )
@@ -1637,7 +1626,6 @@ impl PreferencesView {
                         ),
                         &colors,
                     ))
-                    .child(self.primary_recording_device(window, cx))
                     .child(plan_gate(
                         pro,
                         div()
@@ -1751,14 +1739,6 @@ impl PreferencesView {
                                     cx,
                                 ),
                                 &colors,
-                            ))
-                            .child(self.switch_row(
-                                "remember_speakers",
-                                i18n::t_resolved("Remember speakers", cx),
-                                None,
-                                true,
-                                &colors,
-                                cx,
                             )),
                     ),
             )
@@ -1985,70 +1965,6 @@ impl PreferencesView {
                 false,
                 controls::CONTROL_WIDTH,
                 |this, value, cx| this.set("microphone_device", json!(value), cx),
-                window,
-                cx,
-            ),
-            &colors,
-        )
-        .into_any_element()
-    }
-
-    /// `PrimaryRecordingDeviceSelector`: Pro accounts can prefer this computer.
-    fn primary_recording_device(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let colors = theme(window);
-        let account = super::account::current(cx);
-        let pro = super::account::is_pro(cx);
-        let stored = self.text("primary_recording_device");
-        let recorder = account
-            .devices
-            .as_ref()
-            .and_then(|devices| devices.recorder.clone());
-        let mut options = vec![SelectOption::localized(
-            "ask",
-            i18n::t_resolved("Ask each meeting", cx),
-        )];
-        if let Some(recorder) = &recorder {
-            options.push(SelectOption::new(
-                recorder.fingerprint.to_string(),
-                recorder.name.to_string(),
-            ));
-        }
-        if !stored.is_empty() && recorder.is_none_or(|recorder| *recorder.fingerprint != *stored) {
-            options.push(SelectOption::localized(
-                stored.clone(),
-                i18n::t_resolved("Unavailable device", cx),
-            ));
-        }
-        let selected = if stored.is_empty() {
-            "ask".into()
-        } else {
-            stored
-        };
-        setting_row(
-            i18n::t_resolved("Primary recording device", cx),
-            if !account.signed_in() {
-                Some(i18n::t("Sign in to choose a primary recording device.", cx).into())
-            } else if !pro {
-                Some(i18n::t("Anarlog Pro coordinates recording across your devices.", cx).into())
-            } else {
-                None
-            },
-            true,
-            self.dropdown_select(
-                "primary_recording_device",
-                options,
-                &selected,
-                i18n::t_resolved("Choose a device", cx),
-                account.signed_in()
-                    && pro
-                    && account.devices.is_some()
-                    && self.writable("primary_recording_device"),
-                false,
-                controls::CONTROL_WIDTH,
-                |this, value, cx| {
-                    let value = if value == "ask" { String::new() } else { value };
-                    this.set("primary_recording_device", json!(value), cx)
-                },
                 window,
                 cx,
             ),
