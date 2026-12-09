@@ -461,6 +461,20 @@ impl AiServices {
         cancellation: CancellationToken,
         observe: StreamObserver,
     ) -> Result<DocumentSnapshot> {
+        self.summarize_with_provider(base, context, cancellation, observe)
+            .await
+            .map(|(saved, _)| saved)
+    }
+
+    /// `summarize`, also returning the provider that wrote the summary, so a follow-up request
+    /// about it (the note's title) goes to the same model.
+    pub async fn summarize_with_provider(
+        &self,
+        base: DocumentSnapshot,
+        context: SummaryContext,
+        cancellation: CancellationToken,
+        observe: StreamObserver,
+    ) -> Result<(DocumentSnapshot, Arc<dyn ProviderAdapter>)> {
         if (self.capture_active)(&base.session_id) {
             return Err(ServiceError::Busy);
         }
@@ -554,7 +568,7 @@ impl AiServices {
         {
             crate::telemetry::track(event, &[]);
         }
-        Ok(saved)
+        Ok((saved, provider))
     }
 }
 
@@ -627,49 +641,76 @@ impl AiServices {
         if system.len() + prompt.len() > MAX_TEXT {
             return Err(failure("Prompt exceeds the bounded provider input."));
         }
-        let request = Request {
-            session: session.clone(),
-            messages: vec![
-                Message {
-                    id: "system".into(),
-                    role: Role::System,
-                    parts: vec![Part::Text { text: system }],
-                },
-                Message {
-                    id: "prompt".into(),
-                    role: Role::User,
-                    parts: vec![Part::Text { text: prompt }],
-                },
-            ],
-            tools_allowed: false,
-            structured,
-            cancellation: cancellation.clone(),
-        };
         let provider = tokio::select! {
             _ = cancellation.cancelled() => return Err(ServiceError::Cancelled),
-            result = (self.resolve)(session) => result?,
+            result = (self.resolve)(session.clone()) => result?,
         };
-        let stream = tokio::select! {
-            _ = cancellation.cancelled() => return Err(ServiceError::Cancelled),
-            result = provider.stream(request) => result?,
-        };
-        let output = consume(stream, &cancellation, 0, &observe).await?;
-        // Anthropic answers a structured request through its forced `json` tool.
-        match output.tools.into_iter().next() {
-            Some((_, name, input)) if name == "json" => Ok(input.to_string()),
-            Some(_) => Err(failure("Provider returned an unexpected tool call.")),
-            None => Ok(output.text),
-        }
+        generate_with(
+            provider.as_ref(),
+            session,
+            system,
+            prompt,
+            structured,
+            cancellation,
+            observe,
+        )
+        .await
     }
 }
 
-pub fn record_enhancement_result(
+/// [`AiServices::generate`] with a provider already resolved.
+pub async fn generate_with(
+    provider: &dyn ProviderAdapter,
+    session: SessionId,
+    system: String,
+    prompt: String,
+    structured: Option<Structured>,
+    cancellation: CancellationToken,
+    observe: StreamObserver,
+) -> Result<String> {
+    if system.len() + prompt.len() > MAX_TEXT {
+        return Err(failure("Prompt exceeds the bounded provider input."));
+    }
+    let request = Request {
+        session,
+        messages: vec![
+            Message {
+                id: "system".into(),
+                role: Role::System,
+                parts: vec![Part::Text { text: system }],
+            },
+            Message {
+                id: "prompt".into(),
+                role: Role::User,
+                parts: vec![Part::Text { text: prompt }],
+            },
+        ],
+        tools_allowed: false,
+        structured,
+        cancellation: cancellation.clone(),
+    };
+    let stream = tokio::select! {
+        _ = cancellation.cancelled() => return Err(ServiceError::Cancelled),
+        result = provider.stream(request) => result?,
+    };
+    let output = consume(stream, &cancellation, 0, &observe).await?;
+    // Anthropic answers a structured request through its forced `json` tool.
+    match output.tools.into_iter().next() {
+        Some((_, name, input)) if name == "json" => Ok(input.to_string()),
+        Some(_) => Err(failure("Provider returned an unexpected tool call.")),
+        None => Ok(output.text),
+    }
+}
+
+pub fn record_enhancement_result<T>(
     is_auto: bool,
     provider: &str,
     model: &str,
     used_template: bool,
-    result: &Result<DocumentSnapshot>,
+    latency: std::time::Duration,
+    result: &Result<T>,
 ) {
+    let latency_ms = json!(latency.as_millis() as u64);
     match result {
         Ok(_) => {
             crate::telemetry::track(
@@ -679,6 +720,7 @@ pub fn record_enhancement_result(
                     ("llm_provider", json!(provider)),
                     ("llm_model", json!(model)),
                     ("used_template", json!(used_template)),
+                    ("summary_latency_ms", latency_ms),
                 ],
             );
             if used_template {
@@ -700,6 +742,7 @@ pub fn record_enhancement_result(
                 &[
                     ("is_auto", json!(is_auto)),
                     ("llm_provider", json!(provider)),
+                    ("summary_latency_ms", latency_ms),
                     failure_stage,
                     error_code,
                     retryable,

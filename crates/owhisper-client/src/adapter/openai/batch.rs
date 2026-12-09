@@ -66,7 +66,7 @@ impl OpenAIAdapter {
         let form = build_multipart_form(file_part, options)?;
         let url = transcription_url(api_base)?;
 
-        let response = crate::http_client::build_reqwest_client()
+        let response = crate::http_client::build_reqwest_client(url.as_str())
             .post(url.to_string())
             .header("Authorization", format!("Bearer {}", api_key))
             .multipart(form)

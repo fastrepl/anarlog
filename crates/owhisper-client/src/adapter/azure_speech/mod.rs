@@ -88,6 +88,14 @@ async fn do_transcribe_file(
 }
 
 fn transcription_definition(params: &ListenParams) -> serde_json::Value {
+    if let Some(model) = params
+        .model
+        .as_deref()
+        .filter(|model| model.starts_with("MAI-Transcribe"))
+    {
+        return mai_transcribe_definition(model, params);
+    }
+
     let locales = params
         .languages
         .iter()
@@ -104,6 +112,25 @@ fn transcription_definition(params: &ListenParams) -> serde_json::Value {
         "enabled": true,
         "maxSpeakers": azure_max_speakers(params),
     });
+    definition
+}
+
+/// MAI-Transcribe runs through fast transcription's `enhancedMode`. It takes at most one ISO 639-1
+/// locale and detects the language, including code switching, when none is set. Its timestamps
+/// default to none, which leaves `phrases[].words` empty, so it asks for word timestamps:
+/// https://learn.microsoft.com/en-us/azure/ai-services/speech-service/mai-transcribe
+fn mai_transcribe_definition(model: &str, params: &ListenParams) -> serde_json::Value {
+    let mut definition = serde_json::json!({
+        "enhancedMode": {
+            "enabled": true,
+            "model": model,
+            "modelOptions": { "timestamps": "word" },
+        },
+        "diarization": { "enabled": true },
+    });
+    if let [language] = params.languages.as_slice() {
+        definition["locales"] = serde_json::json!([language.iso639_code()]);
+    }
     definition
 }
 
@@ -310,6 +337,45 @@ mod tests {
                     "enabled": true,
                     "maxSpeakers": 5
                 }
+            })
+        );
+    }
+
+    #[test]
+    fn mai_transcribe_uses_enhanced_mode_with_word_timestamps_and_at_most_one_locale() {
+        let definition = |languages: Vec<anlg_language::Language>| {
+            transcription_definition(&ListenParams {
+                model: Some("MAI-Transcribe-2.5".to_string()),
+                languages,
+                num_speakers: Some(3),
+                ..ListenParams::default()
+            })
+        };
+
+        assert_eq!(
+            definition(vec![anlg_language::ISO639::Ko.into()]),
+            serde_json::json!({
+                "enhancedMode": {
+                    "enabled": true,
+                    "model": "MAI-Transcribe-2.5",
+                    "modelOptions": { "timestamps": "word" }
+                },
+                "diarization": { "enabled": true },
+                "locales": ["ko"]
+            })
+        );
+        assert_eq!(
+            definition(vec![
+                anlg_language::ISO639::En.into(),
+                anlg_language::ISO639::Ko.into()
+            ]),
+            serde_json::json!({
+                "enhancedMode": {
+                    "enabled": true,
+                    "model": "MAI-Transcribe-2.5",
+                    "modelOptions": { "timestamps": "word" }
+                },
+                "diarization": { "enabled": true }
             })
         );
     }

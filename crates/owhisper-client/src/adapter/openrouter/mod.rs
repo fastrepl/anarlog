@@ -15,6 +15,23 @@ const DEFAULT_API_BASE: &str = "https://openrouter.ai/api/v1";
 const DEFAULT_MODEL: &str = "openai/gpt-transcribe";
 const TRANSCRIPTION_PATH: &str = "audio/transcriptions";
 
+/// Ids OpenRouter no longer serves, with the same provider's successor, so a
+/// saved selection keeps transcribing instead of failing upstream.
+const RETIRED_MODELS: &[(&str, &str)] = &[
+    ("x-ai/grok-stt-1.0", "x-ai/grok-stt-2.0"),
+    (
+        "qwen/qwen3-asr-flash-2026-02-10",
+        "qwen/qwen-audio-3.1-asr-flash",
+    ),
+];
+
+fn current_model(model: &str) -> &str {
+    RETIRED_MODELS
+        .iter()
+        .find(|(retired, _)| *retired == model)
+        .map_or(model, |(_, successor)| successor)
+}
+
 // App attribution per https://openrouter.ai/docs/app-attribution
 const APP_REFERER: &str = "https://anarlog.so";
 const APP_TITLE: &str = "Anarlog";
@@ -65,7 +82,14 @@ impl BatchSttAdapter for OpenRouterAdapter {
     ) -> BatchFuture<'a> {
         let path = file_path.as_ref().to_path_buf();
         Box::pin(async move {
-            let model = openai_compatible_batch::resolve_model(params, DEFAULT_MODEL);
+            let model = current_model(openai_compatible_batch::resolve_model(
+                params,
+                DEFAULT_MODEL,
+            ));
+            let params = &ListenParams {
+                model: Some(model.to_string()),
+                ..params.clone()
+            };
 
             match provider_options_for_model(model, params) {
                 Some(request) => {
@@ -131,7 +155,7 @@ fn provider_options_for_model(
                 needs_verbose_json: false,
             })
         }
-        "microsoft/mai-transcribe-2" => {
+        "microsoft/mai-transcribe-2" | "microsoft/mai-transcribe-2.5" => {
             let mut options = serde_json::Map::new();
             options.insert(
                 "azure".to_string(),
@@ -142,16 +166,16 @@ fn provider_options_for_model(
                 needs_verbose_json: true,
             })
         }
-        "x-ai/grok-stt-1.0"
+        "x-ai/grok-stt-2.0"
             if params.num_speakers.is_some()
                 || params.min_speakers.is_some()
                 || params.max_speakers.is_some() =>
         {
             // Mirrors the direct xAI adapter's own gating and field name
-            // (crates/owhisper-client/src/adapter/xai/batch.rs), since xAI's
-            // API has no public docs to independently confirm the field
-            // against; only enable it once we know how many speakers to
-            // expect.
+            // (crates/owhisper-client/src/adapter/xai/batch.rs), which xAI
+            // documents as `diarize` at
+            // https://docs.grok.com/developers/model-capabilities/audio/speech-to-text;
+            // only enable it once we know how many speakers to expect.
             let mut options = serde_json::Map::new();
             options.insert("xai".to_string(), serde_json::json!({ "diarize": true }));
             Some(ProviderOptionsRequest {
@@ -282,6 +306,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn saved_retired_models_are_sent_as_their_successor() {
+        for (saved, sent) in [
+            ("x-ai/grok-stt-1.0", "x-ai/grok-stt-2.0"),
+            (
+                "qwen/qwen3-asr-flash-2026-02-10",
+                "qwen/qwen-audio-3.1-asr-flash",
+            ),
+            ("fish-audio/transcribe-1", "fish-audio/transcribe-1"),
+        ] {
+            let params = ListenParams {
+                model: Some(saved.to_string()),
+                ..Default::default()
+            };
+
+            let (request, _) =
+                transcribe_with(&params, serde_json::json!({"text": "Hello."})).await;
+
+            let body = String::from_utf8_lossy(&request.body);
+            assert!(
+                body.contains(&format!("\r\n\r\n{sent}\r\n")),
+                "saved: {saved}"
+            );
+            assert!(saved == sent || !body.contains(saved), "saved: {saved}");
+        }
+    }
+
+    #[tokio::test]
     async fn multipart_upload_is_used_when_no_json_path_option_is_needed() {
         for model in [
             "openai/gpt-4o-mini-transcribe",
@@ -289,7 +340,7 @@ mod tests {
             // Keywords do not reroute models outside the known-capable list.
             "google/chirp-3",
             // xAI only switches to the JSON path on an explicit speaker hint.
-            "x-ai/grok-stt-1.0",
+            "x-ai/grok-stt-2.0",
             // Regression guard: this model rejects
             // response_format=verbose_json outright (confirmed via a live
             // 400 from OpenRouter), so it must never be routed through the
@@ -373,7 +424,12 @@ mod tests {
                 &["azure", "diarization", "enabled"][..],
             ),
             (
-                "x-ai/grok-stt-1.0",
+                "microsoft/mai-transcribe-2.5",
+                ListenParams::default(),
+                &["azure", "diarization", "enabled"][..],
+            ),
+            (
+                "x-ai/grok-stt-2.0",
                 ListenParams {
                     num_speakers: Some(2),
                     ..Default::default()
@@ -392,7 +448,8 @@ mod tests {
                 ..params_extra
             };
 
-            let response_json = if model == "microsoft/mai-transcribe-2" {
+            let is_azure = model.starts_with("microsoft/mai-transcribe-");
+            let response_json = if is_azure {
                 serde_json::json!({
                     "text": "Hello there. Hi, how are you?",
                     "segments": [
@@ -444,7 +501,7 @@ mod tests {
             // exactly one speaker and collapses every diarized label back
             // into one there.
             assert_eq!(words[0].channel, crate::adapter::MIXED_CAPTURE_CHANNEL);
-            if model != "microsoft/mai-transcribe-2" {
+            if !is_azure {
                 assert_eq!(words[1].speaker, Some(1));
             } else {
                 assert_eq!(words[1].speaker, Some(0));

@@ -52,6 +52,12 @@ enum Dialog {
 /// The selected folder's fields.
 struct Editor {
     path: Arc<str>,
+    /// Assigned when the editor is built or retargeted; replies issued for an earlier
+    /// generation are dropped, since its path may now hold another folder.
+    generation: u64,
+    /// The folder's catalog id when it has one, so only its own rename moves this editor and its
+    /// text saves to no other folder.
+    id: Option<Arc<str>>,
     name: Entity<TextInput>,
     instructions: Entity<TextInput>,
     saved_instructions: Arc<str>,
@@ -63,8 +69,11 @@ pub struct FoldersView {
     runtime: RuntimeHandle,
     library: Arc<Library>,
     selected: Option<Arc<str>>,
+    /// The catalog id `Route::Folder` shows, so a rename elsewhere keeps that folder open.
+    route: Option<Arc<str>>,
     search: Entity<TextInput>,
     editor: Option<Editor>,
+    editor_generation: u64,
     dialog: Option<Dialog>,
     picker: Option<(Entity<IconPicker>, Subscription)>,
     /// Icons chosen but not yet read back, so the change shows immediately.
@@ -117,8 +126,10 @@ impl FoldersView {
             runtime,
             library: Arc::default(),
             selected: None,
+            route: None,
             search,
             editor: None,
+            editor_generation: 0,
             dialog: None,
             picker: None,
             icon_overrides: std::collections::HashMap::new(),
@@ -160,9 +171,9 @@ impl FoldersView {
         cx.notify();
     }
 
-    pub fn activate(&mut self, cx: &mut Context<Self>) {
-        self.cancel.cancel();
-        self.cancel = CancellationToken::new();
+    /// Watches the folder list for the life of the workspace: the navigation sidebar lists it
+    /// too.
+    pub fn watch(&mut self, cx: &mut Context<Self>) {
         list::watch(
             &self.runtime,
             folders::LIBRARY_SQL,
@@ -172,11 +183,7 @@ impl FoldersView {
                 match rows {
                     Ok(rows) => {
                         this.message.clear();
-                        let library = folders::decode_library(&rows);
-                        this.icon_overrides
-                            .retain(|path, icon| library.icon(path) != *icon);
-                        this.library = Arc::new(library);
-                        this.sync_editor(cx);
+                        this.apply_library(folders::decode_library(&rows), cx);
                     }
                     Err(error) => this.message = format!("Could not load folders: {error}"),
                 }
@@ -185,14 +192,48 @@ impl FoldersView {
         );
     }
 
+    fn apply_library(&mut self, library: Library, cx: &mut Context<Self>) {
+        self.icon_overrides
+            .retain(|path, icon| library.icon(path) != *icon);
+        self.library = Arc::new(library);
+        // An inferred folder gets its catalog row on its first save; later saves go by that id.
+        if let Some(editor) = self.editor.as_mut().filter(|editor| editor.id.is_none()) {
+            editor.id = self.library.ids.get(&editor.path).cloned();
+        }
+        self.follow_route(cx);
+        // A folder renamed, deleted or replaced elsewhere takes its editor along. Its unsaved
+        // context saves by catalog id, which follows a rename but reaches neither a deleted folder
+        // nor the one now at its path; without an id, saving would create the folder again.
+        if self.editor.as_ref().is_some_and(|editor| {
+            !self.library.paths.contains(&editor.path)
+                || editor
+                    .id
+                    .as_ref()
+                    .is_some_and(|id| self.library.ids.get(&editor.path) != Some(id))
+        }) {
+            if self
+                .editor
+                .as_ref()
+                .is_some_and(|editor| editor.id.is_some())
+            {
+                self.commit_instructions(cx);
+            }
+            self.editor = None;
+        }
+        self.sync_editor(cx);
+    }
+
     pub fn suspend(&mut self, cx: &mut Context<Self>) {
-        self.cancel.cancel();
         self.actions_open = false;
         self.commit_instructions(cx);
     }
 
-    /// Selects a folder by catalog row id (pinned folder tabs).
-    pub fn select_id(&mut self, id: Arc<str>, cx: &mut Context<Self>) {
+    /// Shows the folder `Route::Folder` names by catalog row id; `None` once the route shows
+    /// something else.
+    pub fn set_route(&mut self, id: Option<Arc<str>>, cx: &mut Context<Self>) {
+        self.route = id.clone();
+        let Some(id) = id else { return };
+        let shown = id.clone();
         let reply = self
             .runtime
             .read(CancellationToken::new(), move |services| async move {
@@ -211,16 +252,67 @@ impl FoldersView {
             });
         self.run(
             reply,
-            |this, path, cx| {
-                if let Some(path) = path {
-                    this.select(path, cx);
+            move |this, path, cx| {
+                if this.route.as_ref() != Some(&shown) {
+                    return;
+                }
+                match path {
+                    Some(path) => this.select(path, cx),
+                    None => this.leave_route(cx),
                 }
             },
             cx,
         );
     }
 
-    fn icon(&self, path: &str) -> Glyph {
+    /// Keeps the route's folder open when another client renames it, and leaves the route once
+    /// the folder is deleted.
+    fn follow_route(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = &self.route else { return };
+        let Some(path) = self
+            .library
+            .ids
+            .iter()
+            .find(|(_, folder)| *folder == id)
+            .map(|(path, _)| path.clone())
+        else {
+            self.leave_route(cx);
+            return;
+        };
+        self.selected = Some(path.clone());
+        // Retargeting keeps typed context, which would otherwise save under the old path. Only
+        // the routed folder's own editor moves: another folder's is still open while a new
+        // route's path is read.
+        let Some(editor) = self
+            .editor
+            .as_mut()
+            .filter(|editor| editor.id.as_ref() == Some(id) && editor.path != path)
+        else {
+            return;
+        };
+        self.editor_generation += 1;
+        let generation = self.editor_generation;
+        editor.generation = generation;
+        editor.path = path.clone();
+        editor.name.update(cx, |input, cx| {
+            input.set_text(folders::display_name(&path).into(), cx)
+        });
+        self.load_instructions(path.clone(), generation, cx);
+        self.refresh_materials(path, generation, cx);
+    }
+
+    fn leave_route(&mut self, cx: &mut Context<Self>) {
+        self.route = None;
+        cx.emit(FoldersEvent::Navigate(
+            crate::workspace::navigation::Route::Folders,
+        ));
+    }
+
+    pub(super) fn library(&self) -> &Library {
+        &self.library
+    }
+
+    pub(super) fn icon(&self, path: &str) -> Glyph {
         self.icon_overrides
             .get(path)
             .cloned()
@@ -234,9 +326,15 @@ impl FoldersView {
             return;
         }
         let path = editor.path.clone();
+        let generation = editor.generation;
         let picker = cx.new(|cx| IconPicker::new(self.icon(&path), cx));
         let subscription = cx.subscribe(&picker, move |this, _, event, cx| match event {
             IconPickerEvent::Changed { icon, close } => {
+                if this.editor_at(generation).is_none() {
+                    this.picker = None;
+                    cx.notify();
+                    return;
+                }
                 this.icon_overrides.insert(path.clone(), icon.clone());
                 let reply =
                     folders::update(&this.runtime, path.clone(), Update::Icon(icon.clone()));
@@ -259,7 +357,7 @@ impl FoldersView {
             .or_else(|| self.library.paths.first().cloned())
     }
 
-    fn select(&mut self, path: Arc<str>, cx: &mut Context<Self>) {
+    pub(super) fn select(&mut self, path: Arc<str>, cx: &mut Context<Self>) {
         self.selected = Some(path);
         self.actions_open = false;
         self.sync_editor(cx);
@@ -294,24 +392,36 @@ impl FoldersView {
                 this.commit_name(cx);
             }
         })];
+        self.editor_generation += 1;
+        let generation = self.editor_generation;
         let editor = Editor {
             path: path.clone(),
+            generation,
+            id: self.library.ids.get(&path).cloned(),
             name,
             instructions,
             saved_instructions: "".into(),
             materials: Vec::new(),
             _subscriptions: subscriptions,
         };
-        let reply = folders::instructions(&self.runtime, path.clone());
-        let for_instructions = path.clone();
+        self.load_instructions(path.clone(), generation, cx);
+        self.refresh_materials(path, generation, cx);
+        editor
+    }
+
+    /// The editor a reply was issued for, unless another has replaced or retargeted it since.
+    fn editor_at(&mut self, generation: u64) -> Option<&mut Editor> {
+        self.editor
+            .as_mut()
+            .filter(|editor| editor.generation == generation)
+    }
+
+    fn load_instructions(&mut self, path: Arc<str>, generation: u64, cx: &mut Context<Self>) {
+        let reply = folders::instructions(&self.runtime, path);
         self.run(
             reply,
             move |this, text, cx| {
-                if let Some(editor) = this
-                    .editor
-                    .as_mut()
-                    .filter(|editor| editor.path == for_instructions)
-                {
+                if let Some(editor) = this.editor_at(generation) {
                     // Text typed before the first read arrives is kept; it saves on blur.
                     let typed = editor.instructions.read(cx).buffer.text.as_str();
                     if typed.is_empty() && editor.saved_instructions.is_empty() {
@@ -326,16 +436,14 @@ impl FoldersView {
             },
             cx,
         );
-        self.refresh_materials(path, cx);
-        editor
     }
 
-    fn refresh_materials(&mut self, path: Arc<str>, cx: &mut Context<Self>) {
-        let reply = folders::materials(&self.runtime, path.clone());
+    fn refresh_materials(&mut self, path: Arc<str>, generation: u64, cx: &mut Context<Self>) {
+        let reply = folders::materials(&self.runtime, path);
         self.run(
             reply,
             move |this, materials, _| {
-                if let Some(editor) = this.editor.as_mut().filter(|editor| editor.path == path) {
+                if let Some(editor) = this.editor_at(generation) {
                     editor.materials = materials;
                 }
             },
@@ -366,6 +474,7 @@ impl FoldersView {
     fn commit_name(&mut self, cx: &mut Context<Self>) {
         let Some(editor) = &self.editor else { return };
         let path = editor.path.clone();
+        let generation = editor.generation;
         let current = folders::display_name(&path).to_owned();
         let draft = editor.name.read(cx).buffer.text.trim().to_owned();
         let parent = path.rsplit_once('/').map(|(parent, _)| parent);
@@ -392,11 +501,13 @@ impl FoldersView {
                 this.busy = false;
                 match result {
                     Ok(path) => {
-                        this.editor = None;
-                        this.select(path, cx);
+                        if this.editor_at(generation).is_some() {
+                            this.editor = None;
+                            this.select(path, cx);
+                        }
                     }
                     Err(_) => {
-                        if let Some(editor) = &this.editor {
+                        if let Some(editor) = this.editor_at(generation) {
                             editor
                                 .name
                                 .update(cx, |input, cx| input.set_text(current, cx));
@@ -419,11 +530,14 @@ impl FoldersView {
             return;
         }
         editor.saved_instructions = text.clone();
-        let reply = folders::update(
-            &self.runtime,
-            editor.path.clone(),
-            Update::Instructions(text),
-        );
+        let reply = match editor.id.clone() {
+            Some(id) => folders::save_instructions(&self.runtime, id, text),
+            None => folders::update(
+                &self.runtime,
+                editor.path.clone(),
+                Update::Instructions(text),
+            ),
+        };
         self.run(reply, |_, (), _| {}, cx);
     }
 
@@ -433,6 +547,7 @@ impl FoldersView {
             return;
         }
         let path = editor.path.clone();
+        let generation = editor.generation;
         let picker = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -460,8 +575,8 @@ impl FoldersView {
                 if let Err(error) = result {
                     this.message = error.to_string();
                 }
-                if let Some(path) = this.editor.as_ref().map(|editor| editor.path.clone()) {
-                    this.refresh_materials(path, cx);
+                if this.editor_at(generation).is_some() {
+                    this.refresh_materials(path, generation, cx);
                 }
                 cx.notify();
             });
@@ -475,6 +590,7 @@ impl FoldersView {
             return;
         }
         let path = editor.path.clone();
+        let generation = editor.generation;
         self.busy = true;
         let reply =
             folders::material_command(&self.runtime, path.clone(), MaterialCommand::Remove(id));
@@ -482,7 +598,9 @@ impl FoldersView {
             reply,
             move |this, (), cx| {
                 this.busy = false;
-                this.refresh_materials(path, cx);
+                if this.editor_at(generation).is_some() {
+                    this.refresh_materials(path, generation, cx);
+                }
             },
             cx,
         );
@@ -551,6 +669,11 @@ impl FoldersView {
             return;
         }
         let path = path.clone();
+        let generation = self
+            .editor
+            .as_ref()
+            .filter(|editor| editor.path == path)
+            .map(|editor| editor.generation);
         self.busy = true;
         let reply = folders::delete(&self.runtime, path.clone());
         self.run(
@@ -561,7 +684,9 @@ impl FoldersView {
                 if this.selected.as_ref() == Some(&path) {
                     this.selected = None;
                 }
-                this.editor = None;
+                if generation.is_some_and(|generation| this.editor_at(generation).is_some()) {
+                    this.editor = None;
+                }
                 this.sync_editor(cx);
             },
             cx,
@@ -1213,6 +1338,649 @@ mod tests {
         )
         .unwrap();
         assert_eq!(saved.as_ref(), "Typed context");
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    fn settle(
+        cx: &mut gpui::TestAppContext,
+        runtime: &RuntimeHandle,
+        view: &Entity<FoldersView>,
+        condition: &str,
+        done: impl Fn(&FoldersView) -> bool,
+    ) {
+        for _ in 0..2000 {
+            block_on(runtime.flush().unwrap().receive()).unwrap();
+            cx.run_until_parked();
+            if view.read_with(cx, |view, _| done(view)) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("timed out waiting until {condition}");
+    }
+
+    /// Another client renaming the open folder moved its route onto the folder sorted first, and
+    /// deleting it left the route showing that other folder. Unsaved context then outlived the
+    /// folder: replacing it with a new one at the same path saved that context to the new one.
+    #[gpui::test]
+    fn an_open_folder_follows_a_rename_elsewhere_and_leaves_its_route_once_deleted(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::{cell::Cell, rc::Rc};
+
+        use crate::workspace::navigation::Route;
+
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        for name in ["Archive", "Clients"] {
+            block_on(folders::create(&runtime, name.into()).unwrap().receive()).unwrap();
+        }
+        let view = cx.new(|cx| FoldersView::new(runtime.clone(), cx));
+        let left = Rc::new(Cell::new(false));
+        cx.update(|cx| {
+            let left = left.clone();
+            cx.subscribe(&view, move |_, event, _| {
+                if matches!(event, FoldersEvent::Navigate(Route::Folders)) {
+                    left.set(true);
+                }
+            })
+            .detach();
+        });
+        view.update(cx, |view, cx| view.watch(cx));
+        settle(cx, &runtime, &view, "Clients is listed", |view| {
+            view.library.ids.contains_key("Clients")
+        });
+        let id = view.read_with(cx, |view, _| view.library.ids["Clients"].clone());
+        view.update(cx, |view, cx| view.set_route(Some(id), cx));
+        let editing = |view: &FoldersView| view.editor.as_ref().map(|editor| editor.path.clone());
+        settle(cx, &runtime, &view, "the editor opens Clients", |view| {
+            editing(view).as_deref() == Some("Clients")
+        });
+
+        block_on(
+            folders::rename(&runtime, "Clients".into(), "Customers".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        settle(cx, &runtime, &view, "Customers is listed", |view| {
+            view.library.ids.contains_key("Customers")
+        });
+        view.read_with(cx, |view, _| {
+            assert_eq!(editing(view).as_deref(), Some("Customers"));
+        });
+        assert!(!left.get());
+
+        view.update(cx, |view, cx| {
+            let editor = view.editor.as_ref().unwrap();
+            editor
+                .instructions
+                .update(cx, |input, cx| input.set_text("Unsaved context".into(), cx));
+        });
+        block_on(
+            folders::delete(&runtime, "Customers".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        settle(cx, &runtime, &view, "the folder route is left", |_| {
+            left.get()
+        });
+        assert!(left.get(), "a deleted folder leaves its route");
+        block_on(runtime.flush().unwrap().receive()).unwrap();
+        let live = block_on(
+            runtime
+                .read(CancellationToken::new(), |services| async move {
+                    services
+                        .executor
+                        .execute(
+                            "SELECT id FROM folders WHERE path = 'Customers' AND deleted_at IS NULL"
+                                .into(),
+                            vec![],
+                        )
+                        .await
+                        .map_err(super::super::mutations::failure)
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        assert!(
+            live.is_empty(),
+            "unsaved context never recreates a deleted folder"
+        );
+
+        let archive = view.read_with(cx, |view, _| view.library.ids["Archive"].clone());
+        view.update(cx, |view, cx| view.set_route(Some(archive.clone()), cx));
+        settle(cx, &runtime, &view, "the editor opens Archive", |view| {
+            editing(view).as_deref() == Some("Archive")
+        });
+        view.update(cx, |view, cx| {
+            let editor = view.editor.as_ref().unwrap();
+            editor
+                .instructions
+                .update(cx, |input, cx| input.set_text("Unsaved context".into(), cx));
+        });
+        // Another client replaces the folder with a new one at the same path in one sync.
+        block_on(
+            runtime
+                .submit(move |services| async move {
+                    use super::super::mutations::{statement, transaction};
+                    transaction(
+                        &services.executor,
+                        vec![
+                            statement(
+                                "UPDATE folders SET deleted_at = '2026-12-08T00:00:00Z' WHERE id = ?"
+                                    .into(),
+                                vec![serde_json::json!(archive.as_ref())],
+                                Some(1),
+                            ),
+                            statement(
+                                "INSERT INTO folders (id, path, instructions)
+                                 VALUES ('replacement', 'Archive', 'Replacement context')"
+                                    .into(),
+                                vec![],
+                                Some(1),
+                            ),
+                        ],
+                    )
+                    .await
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        settle(cx, &runtime, &view, "Archive is replaced", |view| {
+            view.library
+                .ids
+                .get("Archive")
+                .is_some_and(|id| &**id == "replacement")
+        });
+        view.update(cx, |view, cx| view.suspend(cx));
+        block_on(runtime.flush().unwrap().receive()).unwrap();
+        let replacement = block_on(
+            folders::instructions(&runtime, "Archive".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        assert_eq!(
+            replacement.as_ref(),
+            "Replacement context",
+            "unsaved context never overwrites the folder that took its path"
+        );
+        settle(
+            cx,
+            &runtime,
+            &view,
+            "the replacement's context loads",
+            |view| {
+                view.editor
+                    .as_ref()
+                    .is_some_and(|editor| &*editor.saved_instructions == "Replacement context")
+            },
+        );
+        view.read_with(cx, |view, cx| {
+            let editor = view.editor.as_ref().unwrap();
+            assert_eq!(
+                editor.instructions.read(cx).buffer.text.to_string(),
+                "Replacement context"
+            );
+        });
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// A rename on another device dropped the context typed for the folder open on the Folders
+    /// page, which follows no route, without saving it.
+    #[gpui::test]
+    fn a_rename_elsewhere_saves_the_open_folders_unsaved_context(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        block_on(
+            folders::create(&runtime, "Clients".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let view = cx.new(|cx| FoldersView::new(runtime.clone(), cx));
+        view.update(cx, |view, cx| view.watch(cx));
+        settle(cx, &runtime, &view, "Clients opens with its id", |view| {
+            view.editor
+                .as_ref()
+                .is_some_and(|editor| &*editor.path == "Clients" && editor.id.is_some())
+        });
+        view.update(cx, |view, cx| {
+            let editor = view.editor.as_ref().unwrap();
+            editor
+                .instructions
+                .update(cx, |input, cx| input.set_text("Unsaved context".into(), cx));
+        });
+
+        block_on(
+            folders::rename(&runtime, "Clients".into(), "Customers".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        settle(cx, &runtime, &view, "Customers is listed", |view| {
+            view.library.ids.contains_key("Customers")
+        });
+        block_on(runtime.flush().unwrap().receive()).unwrap();
+        let saved = block_on(
+            folders::instructions(&runtime, "Customers".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        assert_eq!(saved.as_ref(), "Unsaved context");
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// Retargeting the routed folder's editor after a rename elsewhere dropped its first reads,
+    /// still in flight for the old path, so it showed no context or materials until the next sync.
+    #[gpui::test]
+    fn a_rename_during_the_first_read_still_shows_the_folders_context_and_materials(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        block_on(
+            folders::create(&runtime, "Clients".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let stored = Update::Instructions("Stored context".into());
+        block_on(
+            folders::update(&runtime, "Clients".into(), stored)
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        block_on(
+            runtime
+                .submit(|services| async move {
+                    services
+                        .executor
+                        .execute(
+                            "INSERT INTO folder_attachments (id, folder_path, filename)
+                             VALUES ('brief', 'Clients', 'Brief.pdf')"
+                                .into(),
+                            vec![],
+                        )
+                        .await
+                        .map_err(super::super::mutations::failure)
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let library = || {
+            let rows = block_on(
+                runtime
+                    .read(CancellationToken::new(), |services| async move {
+                        services
+                            .executor
+                            .execute(folders::LIBRARY_SQL.into(), vec![])
+                            .await
+                            .map_err(super::super::mutations::failure)
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap();
+            folders::decode_library(&rows)
+        };
+        let view = cx.new(|cx| FoldersView::new(runtime.clone(), cx));
+        view.update(cx, |view, cx| {
+            view.apply_library(library(), cx);
+            let id = view.library.ids["Clients"].clone();
+            view.set_route(Some(id), cx);
+            view.select("Clients".into(), cx);
+        });
+        // The rename arrives before the editor's first reads are delivered.
+        block_on(
+            folders::rename(&runtime, "Clients".into(), "Customers".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        view.update(cx, |view, cx| view.apply_library(library(), cx));
+        settle(
+            cx,
+            &runtime,
+            &view,
+            "its context and materials load",
+            |view| {
+                view.editor.as_ref().is_some_and(|editor| {
+                    !editor.saved_instructions.is_empty() && !editor.materials.is_empty()
+                })
+            },
+        );
+        let shown = view.read_with(cx, |view, cx| {
+            view.editor.as_ref().map(|editor| {
+                (
+                    editor.path.to_string(),
+                    editor.instructions.read(cx).buffer.text.to_string(),
+                    editor
+                        .materials
+                        .iter()
+                        .map(|material| material.name.to_string())
+                        .collect::<Vec<_>>(),
+                )
+            })
+        });
+        assert_eq!(
+            shown,
+            Some((
+                "Customers".into(),
+                "Stored context".into(),
+                vec!["Brief.pdf".into()]
+            ))
+        );
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// Replies found their editor by path, so a read issued for a folder that was then replaced
+    /// at the same path filled the replacement's editor with the old folder's context.
+    #[gpui::test]
+    fn a_replaced_folders_late_reply_never_fills_its_replacements_editor(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        block_on(
+            folders::create(&runtime, "Clients".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let stored = Update::Instructions("Old context".into());
+        block_on(
+            folders::update(&runtime, "Clients".into(), stored)
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let execute = |sql: &'static str| {
+            block_on(
+                runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(sql.into(), vec![])
+                            .await
+                            .map_err(super::super::mutations::failure)
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()
+        };
+        execute(
+            "INSERT INTO folder_attachments (id, folder_path, filename)
+             VALUES ('old', 'Clients', 'Old.pdf')",
+        );
+        let library = || {
+            let rows = block_on(
+                runtime
+                    .read(CancellationToken::new(), |services| async move {
+                        services
+                            .executor
+                            .execute(folders::LIBRARY_SQL.into(), vec![])
+                            .await
+                            .map_err(super::super::mutations::failure)
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap();
+            folders::decode_library(&rows)
+        };
+        let view = cx.new(|cx| FoldersView::new(runtime.clone(), cx));
+        view.update(cx, |view, cx| {
+            view.apply_library(library(), cx);
+            view.select("Clients".into(), cx);
+        });
+        // The database runs jobs in order, so the old editor's reads finish before the swap.
+        execute("UPDATE folders SET deleted_at = '2026-12-08T00:00:00Z' WHERE path = 'Clients'");
+        execute("UPDATE folder_attachments SET deleted_at = '2026-12-08T00:00:00Z'");
+        execute(
+            "INSERT INTO folders (id, path, instructions)
+             VALUES ('replacement', 'Clients', 'New context')",
+        );
+        execute(
+            "INSERT INTO folder_attachments (id, folder_path, filename)
+             VALUES ('new', 'Clients', 'New.pdf')",
+        );
+        let replaced = library();
+        // Hold the database so the old replies arrive after the replacement's editor is built
+        // but before its own reads.
+        let (release, held) = futures::channel::oneshot::channel::<()>();
+        let hold = runtime
+            .submit(|_| async move {
+                let _ = held.await;
+                Ok(())
+            })
+            .unwrap();
+        view.update(cx, |view, cx| view.apply_library(replaced, cx));
+        cx.run_until_parked();
+        release.send(()).unwrap();
+        block_on(hold.receive()).unwrap();
+        settle(
+            cx,
+            &runtime,
+            &view,
+            "the replacement's context and materials load",
+            |view| {
+                view.editor.as_ref().is_some_and(|editor| {
+                    &*editor.saved_instructions == "New context" && !editor.materials.is_empty()
+                })
+            },
+        );
+        let shown = view.read_with(cx, |view, cx| {
+            view.editor.as_ref().map(|editor| {
+                (
+                    editor.instructions.read(cx).buffer.text.to_string(),
+                    editor
+                        .materials
+                        .iter()
+                        .map(|material| material.name.to_string())
+                        .collect::<Vec<_>>(),
+                )
+            })
+        });
+        assert_eq!(shown, Some(("New context".into(), vec!["New.pdf".into()])));
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// An inferred folder's editor kept no catalog id after its first save created one, so context
+    /// typed later saved by path into the folder that then replaced it there.
+    #[gpui::test]
+    fn an_inferred_folders_later_context_never_saves_into_its_replacement(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        let execute = |sql: &'static str| {
+            block_on(
+                runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(sql.into(), vec![])
+                            .await
+                            .map_err(super::super::mutations::failure)
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()
+        };
+        // Only a material names the folder, so it has no catalog row yet.
+        execute(
+            "INSERT INTO folder_attachments (id, folder_path, filename)
+             VALUES ('memo', 'Inbox', 'Memo.pdf')",
+        );
+        let library = || {
+            let rows = block_on(
+                runtime
+                    .read(CancellationToken::new(), |services| async move {
+                        services
+                            .executor
+                            .execute(folders::LIBRARY_SQL.into(), vec![])
+                            .await
+                            .map_err(super::super::mutations::failure)
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap();
+            folders::decode_library(&rows)
+        };
+        let type_context = |view: &mut FoldersView, text: &str, cx: &mut Context<FoldersView>| {
+            let editor = view.editor.as_ref().unwrap();
+            editor
+                .instructions
+                .update(cx, |input, cx| input.set_text(text.into(), cx));
+        };
+        let view = cx.new(|cx| FoldersView::new(runtime.clone(), cx));
+        view.update(cx, |view, cx| {
+            view.apply_library(library(), cx);
+            view.select("Inbox".into(), cx);
+        });
+        settle(cx, &runtime, &view, "Inbox's materials load", |view| {
+            view.editor
+                .as_ref()
+                .is_some_and(|editor| editor.id.is_none() && !editor.materials.is_empty())
+        });
+        view.update(cx, |view, cx| {
+            type_context(view, "First context", cx);
+            view.commit_instructions(cx);
+        });
+        block_on(runtime.flush().unwrap().receive()).unwrap();
+        let saved = library();
+        view.update(cx, |view, cx| {
+            view.apply_library(saved, cx);
+            type_context(view, "Later context", cx);
+        });
+
+        execute("UPDATE folders SET deleted_at = '2026-12-08T00:00:00Z' WHERE path = 'Inbox'");
+        execute(
+            "INSERT INTO folders (id, path, instructions)
+             VALUES ('replacement', 'Inbox', 'Replacement context')",
+        );
+        let replaced = library();
+        view.update(cx, |view, cx| {
+            view.apply_library(replaced, cx);
+            view.suspend(cx);
+        });
+        block_on(runtime.flush().unwrap().receive()).unwrap();
+        let replacement = block_on(
+            folders::instructions(&runtime, "Inbox".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        assert_eq!(replacement.as_ref(), "Replacement context");
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// A folder list arriving while a new folder route's path was still being read moved the
+    /// previous folder's editor, with its context, onto the new folder's page.
+    #[gpui::test]
+    fn switching_folder_routes_opens_the_next_folder_instead_of_moving_the_open_one(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        for (name, context) in [
+            ("Archive", "Archive context"),
+            ("Clients", "Client context"),
+        ] {
+            block_on(folders::create(&runtime, name.into()).unwrap().receive()).unwrap();
+            let update = Update::Instructions(context.into());
+            block_on(
+                folders::update(&runtime, name.into(), update)
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap();
+        }
+        let view = cx.new(|cx| FoldersView::new(runtime.clone(), cx));
+        view.update(cx, |view, cx| view.watch(cx));
+        settle(cx, &runtime, &view, "both folders are listed", |view| {
+            view.library.ids.len() == 2
+        });
+        let (archive, clients) = view.read_with(cx, |view, _| {
+            (
+                view.library.ids["Archive"].clone(),
+                view.library.ids["Clients"].clone(),
+            )
+        });
+        let shown = |view: &FoldersView, cx: &gpui::App| {
+            view.editor.as_ref().map(|editor| {
+                (
+                    editor.path.to_string(),
+                    editor.instructions.read(cx).buffer.text.to_string(),
+                )
+            })
+        };
+        let showing = |cx: &mut gpui::TestAppContext, path: &str, context: &str| {
+            for _ in 0..2000 {
+                block_on(runtime.flush().unwrap().receive()).unwrap();
+                cx.run_until_parked();
+                let expected = Some((path.to_string(), context.to_string()));
+                if view.read_with(cx, |view, cx| shown(view, cx)) == expected {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            panic!("timed out waiting until {path} shows {context:?}");
+        };
+        view.update(cx, |view, cx| view.set_route(Some(archive), cx));
+        showing(cx, "Archive", "Archive context");
+
+        view.update(cx, |view, cx| {
+            view.set_route(Some(clients), cx);
+            let library = (*view.library).clone();
+            view.apply_library(library, cx);
+        });
+        showing(cx, "Clients", "Client context");
+        assert_eq!(
+            view.read_with(cx, |view, cx| shown(view, cx)),
+            Some(("Clients".into(), "Client context".into()))
+        );
         block_on(runtime.shutdown()).unwrap();
     }
 }

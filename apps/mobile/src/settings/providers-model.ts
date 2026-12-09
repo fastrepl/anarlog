@@ -23,7 +23,7 @@ export const TRANSCRIPTION_PROVIDERS = [
     id: "assemblyai",
     name: "AssemblyAI",
     baseUrl: "https://api.assemblyai.com",
-    model: "universal-3-5-pro",
+    model: "assemblyai-stt-3-7",
   },
   {
     id: "openai",
@@ -83,7 +83,7 @@ export const TRANSCRIPTION_PROVIDERS = [
     id: "elevenlabs",
     name: "ElevenLabs",
     baseUrl: "https://api.elevenlabs.io",
-    model: "scribe_v2",
+    model: "scribe_v3",
   },
   {
     id: "soniox",
@@ -107,7 +107,7 @@ export const TRANSCRIPTION_PROVIDERS = [
     id: "mistral",
     name: "Mistral",
     baseUrl: "https://api.mistral.ai/v1",
-    model: "voxtral-mini-2602",
+    model: "voxtral-mini-transcribe-3-0",
   },
   {
     id: "revai",
@@ -167,7 +167,7 @@ export const TRANSCRIPTION_PROVIDERS = [
     id: "cohere",
     name: "Cohere",
     baseUrl: "https://api.cohere.com/v2",
-    model: "cohere-transcribe-03-2026",
+    model: "cohere-transcribe-2.0",
   },
   {
     id: "wisprflow",

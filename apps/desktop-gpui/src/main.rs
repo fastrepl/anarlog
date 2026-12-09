@@ -1,3 +1,6 @@
+// Release builds run without a console; debug builds keep one for logs.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 use std::path::PathBuf;
 
 use anlg_desktop_identity::Locations;
@@ -16,6 +19,7 @@ use gpui::AppContext;
 use tracing_subscriber::prelude::*;
 
 fn main() -> anyhow::Result<()> {
+    desktop_gpui::telemetry::mark_process_start();
     let (mode, urls) = match launch::parse(
         std::env::args_os().skip(1),
         launch::COMPILED_CHANNEL,
@@ -25,11 +29,13 @@ fn main() -> anyhow::Result<()> {
             .map(PathBuf::from),
     )? {
         Launch::Help => {
+            desktop_gpui::platform::windows::attach_parent_console();
             println!("{}", launch::HELP);
             return Ok(());
         }
         Launch::CrashReporter => return Ok(()),
         Launch::Package => {
+            desktop_gpui::platform::windows::attach_parent_console();
             println!("{}", package::report());
             return Ok(());
         }
@@ -126,6 +132,7 @@ fn main() -> anyhow::Result<()> {
                 .map(str::to_owned)
         });
     let zoom = desktop_gpui::zoom::Zoom::load_or(storage.root.join("zoom.json"), shipping_zoom);
+    desktop_gpui::product::catalog_remote::init(storage.root.join("model-catalog"));
     let application = zoom.application().with_assets(Assets);
     events.install(&application);
     // A `--profile` run of a channel build leaves the installed app's link handler alone.
