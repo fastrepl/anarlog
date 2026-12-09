@@ -128,6 +128,14 @@ impl CoverageCounts {
     }
 }
 
+/// Whether a window's detected speech can change how a window without timings classifies:
+/// text with at least one letter or digit per second of the whole window can't fall below the
+/// rate, so it's `Ok` whatever the speech.
+pub fn needs_speech(text: &str, window_seconds: f64) -> bool {
+    let chars = text.chars().filter(|c| c.is_alphanumeric()).count() as f64;
+    chars < window_seconds * TRUNCATED_MIN_CHARS_PER_SPEECH_SECOND
+}
+
 /// Classifies one transcribed window. `transcribed` is false when the engine failed;
 /// `speech_end` and `last_timing_end` are seconds from the start of the window.
 pub fn classify_window(

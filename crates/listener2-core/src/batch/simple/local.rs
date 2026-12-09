@@ -13,7 +13,9 @@ use anlg_audio_chunking::{
     AudioChunk, Chunker, SpeechChunkExt, SpeechChunker, SpeechChunkingConfig,
 };
 use anlg_audio_utils::Source;
-use anlg_transcribe_core::{CoverageCounts, TARGET_SAMPLE_RATE, WindowStatus, classify_window};
+use anlg_transcribe_core::{
+    CoverageCounts, TARGET_SAMPLE_RATE, WindowStatus, classify_window, needs_speech,
+};
 
 use super::super::{
     BatchParams, BatchRunMode, BatchRunOutput, format_user_friendly_error, log_batch_failure,
@@ -1076,7 +1078,9 @@ where
         );
 
         let text = text.trim();
-        let speech = if chunk_rms < SONIQO_DIRECT_MIC_MIN_RMS {
+        let window_seconds = chunk.samples.len() as f64 / TARGET_SAMPLE_RATE as f64;
+        let speech = if chunk_rms < SONIQO_DIRECT_MIC_MIN_RMS || !needs_speech(text, window_seconds)
+        {
             Ok((0.0, None))
         } else {
             detect_speech(&chunk.samples)
