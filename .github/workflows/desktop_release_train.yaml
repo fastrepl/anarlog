@@ -1,10 +1,11 @@
 # The desktop release train (the release-train runbook John approved on 2026-12-09).
 #
 # A scheduled run cuts from main. It skips when no user-visible desktop change landed since the
-# newest desktop_v tag or main CI isn't green, and otherwise pushes the version bump and notes
-# generated from the merged PR titles to main and dispatches the release run on that commit. The
-# release run builds staging and stable through desktop_cd.yaml, installs the stable installers on
-# Windows, macOS and Linux (desktop_install_smoke.yaml), and only then publishes through
+# newest published desktop release or main CI isn't green, and otherwise pushes the version bump
+# and notes generated from the merged PR titles to main and dispatches the release run on that
+# commit. The release run runs desktop_ci.yaml's native jobs with CloudSync rebuilt from source,
+# builds staging and stable through desktop_cd.yaml, installs the stable installers on Windows,
+# macOS and Linux (desktop_install_smoke.yaml), and only then publishes through
 # desktop_publish.yaml and refreshes APT and AUR. desktop_release_watch.yaml checks each release's
 # health six hours later and rolls the updater feed back when it got worse.
 #
@@ -238,6 +239,14 @@ jobs:
           fi
           echo "candidate_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
+  native:
+    needs: check
+    permissions:
+      contents: read
+    uses: $/.github/workflows/desktop_ci.yaml
+    with:
+      rebuild_cloudsync: true
+
   staging:
     needs: check
     permissions:
@@ -273,7 +282,7 @@ jobs:
       version: ${{ inputs.version }}
 
   go:
-    needs: [staging, smoke]
+    needs: [native, staging, smoke]
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -281,6 +290,17 @@ jobs:
       - env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          # A skipped job passes a reusable workflow call, so require each native job by name.
+          jobs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" \
+            --jq '.jobs[] | "\(.name)\t\(.conclusion)"')
+          for job in gpui_macos gpui_linux js_ci macos_ci windows_ci linux_ci desktop_swift; do
+            results=$(awk -F '\t' -v job="native / $job" 'index($1, job) == 1 { print $2 }' <<<"$jobs")
+            if [[ -z "$results" ]] || grep -qv '^success$' <<<"$results"; then
+              echo "::error::desktop_ci $job did not pass for this candidate: ${results:-missing}"
+              exit 1
+            fi
+          done
+
           state=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/desktop_release_train.yaml" --jq .state)
           if [[ "$state" != "active" ]]; then
             echo "::error::The release train was held before publication ($state)"
