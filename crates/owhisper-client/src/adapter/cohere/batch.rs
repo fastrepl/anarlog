@@ -69,19 +69,18 @@ struct CohereResponse {
 }
 
 fn language_code(params: &ListenParams) -> Result<&str, Error> {
-    if !CohereAdapter::language_support_batch(&params.languages, params.model.as_deref())
-        .is_supported()
-    {
+    let model = CohereAdapter::resolve_model(params.model.as_deref());
+    if !CohereAdapter::language_support_batch(&params.languages, Some(model)).is_supported() {
         return Err(Error::AudioProcessing(
             "Cohere Transcribe requires one supported language".to_string(),
         ));
     }
 
-    Ok(params
-        .languages
-        .first()
-        .map(anlg_language::Language::iso639_code)
-        .unwrap_or("en"))
+    Ok(match params.languages.as_slice() {
+        [language] => language.iso639_code(),
+        _ if CohereAdapter::detects_language(model) => "auto",
+        _ => "en",
+    })
 }
 
 fn transcription_url(api_base: &str) -> Result<url::Url, Error> {
@@ -137,23 +136,38 @@ mod tests {
         );
     }
 
+    fn params(model: Option<&str>, languages: &[ISO639]) -> ListenParams {
+        ListenParams {
+            model: model.map(str::to_owned),
+            languages: languages.iter().map(|&language| language.into()).collect(),
+            ..Default::default()
+        }
+    }
+
     #[test]
-    fn defaults_to_english_and_uses_selected_language() {
-        assert_eq!(language_code(&ListenParams::default()).unwrap(), "en");
-        assert_eq!(
-            language_code(&ListenParams {
-                languages: vec![ISO639::Ko.into()],
-                ..Default::default()
-            })
-            .unwrap(),
-            "ko"
-        );
+    fn legacy_models_default_to_english_and_use_selected_language() {
+        let legacy = Some("cohere-transcribe-03-2026");
+        assert_eq!(language_code(&params(legacy, &[])).unwrap(), "en");
+        assert_eq!(language_code(&params(legacy, &[ISO639::Ko])).unwrap(), "ko");
+    }
+
+    #[test]
+    fn transcribe_2_detects_unless_one_language_is_selected() {
+        for model in [None, Some("cohere-transcribe-2.0-nano")] {
+            assert_eq!(language_code(&params(model, &[])).unwrap(), "auto");
+            assert_eq!(
+                language_code(&params(model, &[ISO639::En, ISO639::Ko])).unwrap(),
+                "auto"
+            );
+            assert_eq!(language_code(&params(model, &[ISO639::Ko])).unwrap(), "ko");
+        }
     }
 
     #[test]
     fn rejects_multiple_or_unsupported_languages() {
         assert!(
             language_code(&ListenParams {
+                model: Some("cohere-transcribe-03-2026".to_string()),
                 languages: vec![ISO639::En.into(), ISO639::Ko.into()],
                 ..Default::default()
             })

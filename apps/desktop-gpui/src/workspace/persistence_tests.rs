@@ -232,6 +232,30 @@ fn malformed_workflow_storage_is_an_error_and_remains_unchanged() {
     });
 }
 
+/// Without planner statistics, SQLite read every note to find one session's note body, which
+/// held the note list behind a seconds-long note picker load at startup.
+#[test]
+fn note_picker_finds_each_note_body_through_its_session() {
+    block_on(async {
+        let (_directory, runtime) = start().await;
+        let plan = execute(
+            &runtime,
+            &format!("EXPLAIN QUERY PLAN {NOTES_QUERY}"),
+            vec![json!("viewer")],
+        )
+        .await;
+        assert!(!plan.is_empty());
+        assert!(
+            !plan.iter().any(|row| row["detail"]
+                .as_str()
+                .unwrap()
+                .contains("idx_session_documents_kind")),
+            "{plan:#?}"
+        );
+        runtime.shutdown().await.unwrap();
+    });
+}
+
 async fn execute(runtime: &RuntimeHandle, sql: &str, params: Vec<Value>) -> Vec<Value> {
     let sql = sql.to_owned();
     runtime
@@ -246,6 +270,19 @@ async fn execute(runtime: &RuntimeHandle, sql: &str, params: Vec<Value>) -> Vec<
         .receive()
         .await
         .unwrap()
+}
+
+/// Upcoming's events for a viewer in this machine's timezone.
+async fn upcoming_events(runtime: &RuntimeHandle) -> super::timeline::EventWindow {
+    super::timeline::load_events(
+        runtime,
+        CancellationToken::new(),
+        chrono::Local::now().date_naive(),
+    )
+    .unwrap()
+    .receive()
+    .await
+    .unwrap()
 }
 
 async fn start() -> (tempfile::TempDir, RuntimeHandle) {
@@ -301,20 +338,60 @@ fn timeline_events_skip_ignored_declined_and_noted_events() {
             vec![json!(r#"[{"tracking_id":"b"},"legacy"]"#)],
         )
         .await;
-        let window = super::timeline::load_events(&runtime, CancellationToken::new())
-            .unwrap()
-            .receive()
-            .await
-            .unwrap();
+        let window = upcoming_events(&runtime).await;
         let ids = window
             .events
             .iter()
             .map(|event| event.id.as_ref())
             .collect::<Vec<_>>();
         assert_eq!(ids, ["upcoming"]);
+        runtime.shutdown().await.unwrap();
+    });
+}
+
+#[test]
+fn timeline_events_carry_their_calendar_colour_and_whether_a_calendar_is_connected() {
+    block_on(async {
+        let (_directory, runtime) = start().await;
+        let load = || upcoming_events(&runtime);
+        let empty = load().await;
+        assert!(!empty.connected && empty.events.is_empty());
+        execute(
+            &runtime,
+            "INSERT INTO calendars(id,name,enabled,color) VALUES ('off','Off',0,'#111111')",
+            vec![],
+        )
+        .await;
         assert!(
-            window.later,
-            "next week's event leaves more for the calendar"
+            !load().await.connected,
+            "a disabled calendar is not connected"
+        );
+        execute(
+            &runtime,
+            "INSERT INTO calendars(id,name,enabled,color) VALUES ('work','Work',1,'#3b82f6')",
+            vec![],
+        )
+        .await;
+        let quiet = load().await;
+        assert!(quiet.connected && quiet.events.is_empty());
+        // Four days ahead is past Upcoming's last day, so that day loads in full at any hour.
+        execute(
+            &runtime,
+            "INSERT INTO events(id,title,calendar_id,started_at,ended_at)
+            VALUES ('late','Late','work',strftime('%Y-%m-%dT%H:%M:%SZ','now','+4 days'),
+                strftime('%Y-%m-%dT%H:%M:%SZ','now','+4 days','+1 hours'))",
+            vec![],
+        )
+        .await;
+        let window = load().await;
+        assert!(window.connected);
+        assert_eq!(
+            window
+                .events
+                .iter()
+                .map(|event| (event.id.as_ref(), event.color.as_ref()))
+                .collect::<Vec<_>>(),
+            [("late", "#3b82f6")]
         );
         runtime.shutdown().await.unwrap();
     });
@@ -5574,14 +5651,7 @@ fn deleting_an_event_or_its_series_hides_it_from_the_timeline() {
             )
             .await;
         }
-        let events = || async {
-            super::timeline::load_events(&runtime, CancellationToken::new())
-                .unwrap()
-                .receive()
-                .await
-                .unwrap()
-                .events
-        };
+        let events = || async { upcoming_events(&runtime).await.events };
         let first = events().await;
         assert_eq!(
             (first[0].tracking.as_ref(), first[1].series.as_ref()),

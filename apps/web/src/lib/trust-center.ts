@@ -1,4 +1,4 @@
-export const TRUST_CENTER_UPDATED_ON = "2026-11-25";
+export const TRUST_CENTER_UPDATED_ON = "2026-12-09";
 
 export const securityReviewAnswers = [
   {
@@ -66,10 +66,24 @@ export const architectureLayers = [
 
 export const subprocessors = [
   {
-    name: "Fly.io, Netlify, Supabase, Render, Amazon Web Services, Cloudflare",
-    purpose: "Hosting, authentication, encrypted sync storage, and downloads",
+    name: "Vercel, Fly.io, Supabase, Render, Amazon Web Services, Cloudflare",
+    purpose:
+      "Hosting, authentication, encrypted sync storage, downloads, and bot checks on sign-in forms",
     receives:
       "Account data, operational metadata, end-to-end encrypted Cloud Sync records, and any server-side records created by an enabled cloud feature",
+  },
+  {
+    name: "GitHub Pages",
+    purpose:
+      "Hosting the model list the desktop app checks at most once a day while model settings are open (fastrepl.github.io)",
+    receives:
+      "That request, including IP address; no account, device, or usage identifiers, and no notes, recordings, or API keys",
+  },
+  {
+    name: "Mintlify",
+    purpose: "Documentation site hosting (docs.anarlog.so)",
+    receives:
+      "Requests from documentation visitors, including IP address and browser details",
   },
   {
     name: "Nango",
@@ -87,6 +101,12 @@ export const subprocessors = [
     purpose: "Product and website analytics",
     receives:
       "Pseudonymous usage events, page views, and optional website session replay — not meeting audio, transcripts, notes, or summaries",
+  },
+  {
+    name: "Google Ads",
+    purpose: "Ad conversion measurement on the marketing website",
+    receives:
+      "Ad clicks and desktop download conversions, only after a visitor accepts marketing cookies; never used for ad personalization",
   },
   {
     name: "Sentry, Honeycomb",

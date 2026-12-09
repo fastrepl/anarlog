@@ -132,6 +132,7 @@ fn main() -> anyhow::Result<()> {
                 .map(str::to_owned)
         });
     let zoom = desktop_gpui::zoom::Zoom::load_or(storage.root.join("zoom.json"), shipping_zoom);
+    desktop_gpui::product::catalog_remote::init(storage.root.join("model-catalog"));
     let application = zoom.application().with_assets(Assets);
     events.install(&application);
     // A `--profile` run of a channel build leaves the installed app's link handler alone.
@@ -182,15 +183,33 @@ fn main() -> anyhow::Result<()> {
         match result {
             Ok(main) => {
                 let mut dock = desktop_gpui::platform::dock::DockIndicator::default();
+                // The tray also follows the app lock at once instead of on the next tick.
+                let (lock_changed, mut lock_changes) = futures::channel::mpsc::unbounded();
+                let mut gated = None;
+                cx.observe_global::<desktop_gpui::application::lock::AppLock>(move |cx| {
+                    let now = desktop_gpui::application::lock::is_gated(cx);
+                    if gated.replace(now) != Some(now) {
+                        let _ = lock_changed.unbounded_send(());
+                    }
+                })
+                .detach();
                 cx.spawn(async move |cx| {
                     loop {
-                        cx.background_executor()
-                            .timer(std::time::Duration::from_millis(100))
-                            .await;
+                        let tick = cx
+                            .background_executor()
+                            .timer(std::time::Duration::from_millis(100));
+                        let woken = futures::future::select(
+                            tick,
+                            futures::StreamExt::next(&mut lock_changes),
+                        )
+                        .await;
+                        if let futures::future::Either::Right((None, tick)) = woken {
+                            tick.await;
+                        }
                         let done = cx.update(|cx| {
                             let Ok((tray, update, phase)) = main.update(cx, |view, _, cx| {
                                 view.native_tick(cx);
-                                (view.tray_model(), view.update_menu(), view.dock_phase())
+                                (view.tray_model(cx), view.update_menu(), view.dock_phase())
                             }) else {
                                 return true;
                             };

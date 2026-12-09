@@ -248,6 +248,8 @@ fn prosemirror_value_has_content(node: &serde_json::Value) -> bool {
 
 /// Notes ordered like shipping's timeline: by the start of the calendar event they were created
 /// from (the live event, else the copy saved on the note), falling back to creation time.
+/// `+d.kind` keeps the note-body lookups on the session index; without planner statistics
+/// SQLite picks the kind index instead and reads every note for each session.
 fn library_sql(filter: &str, oldest: bool) -> String {
     let order = if oldest { "ASC" } else { "DESC" };
     format!(
@@ -272,6 +274,8 @@ fn library_sql(filter: &str, oldest: bool) -> String {
                     ELSE (SELECT started_at FROM events WHERE id = live) END AS event_start,
                 CASE WHEN live IS NULL THEN json_extract(saved, '$.ended_at')
                     ELSE (SELECT ended_at FROM events WHERE id = live) END AS event_end,
+                CASE WHEN live IS NULL THEN json_extract(saved, '$.is_all_day')
+                    ELSE (SELECT is_all_day FROM events WHERE id = live) END AS event_all_day,
                 CASE WHEN locked <> 0
                     OR EXISTS(SELECT 1 FROM session_documents d WHERE d.session_id = linked.id
                         AND d.kind <> 'note' AND d.deleted_at IS NULL)
@@ -293,16 +297,17 @@ fn library_sql(filter: &str, oldest: bool) -> String {
         SELECT id, title, created_at, updated_at, folder_path,
             COALESCE(CAST(event_start AS TEXT), '') AS event_start,
             COALESCE(CAST(event_end AS TEXT), '') AS event_end,
+            CASE WHEN event_all_day = 1 THEN 1 ELSE 0 END AS event_all_day,
             has_event,
             has_related_content,
             CASE WHEN has_related_content = 0 THEN COALESCE(
                 (SELECT d.body FROM session_documents d
-                    WHERE d.session_id = timed.id AND d.kind = 'note' AND d.deleted_at IS NULL
+                    WHERE d.session_id = timed.id AND +d.kind = 'note' AND d.deleted_at IS NULL
                     ORDER BY CASE WHEN d.id = d.session_id THEN 0 ELSE 1 END, d.created_at, d.id LIMIT 1), '')
             ELSE '' END AS note_body,
             CASE WHEN has_related_content = 0 THEN COALESCE(
                 (SELECT d.body_format FROM session_documents d
-                    WHERE d.session_id = timed.id AND d.kind = 'note' AND d.deleted_at IS NULL
+                    WHERE d.session_id = timed.id AND +d.kind = 'note' AND d.deleted_at IS NULL
                     ORDER BY CASE WHEN d.id = d.session_id THEN 0 ELSE 1 END, d.created_at, d.id LIMIT 1), '')
             ELSE '' END AS note_format
         FROM timed
@@ -324,6 +329,7 @@ struct LibraryRow {
     folder_path: String,
     event_start: String,
     event_end: String,
+    event_all_day: i64,
     has_event: i64,
     has_related_content: i64,
     note_body: String,
@@ -372,6 +378,7 @@ async fn read_rows(
                 folder_path: row.folder_path.into(),
                 event_start: row.event_start.into(),
                 event_end: row.event_end.into(),
+                event_all_day: row.event_all_day != 0,
                 has_event: row.has_event != 0,
                 has_content,
             }
@@ -497,11 +504,12 @@ impl RuntimeHandle {
             services
                 .executor
                 .execute_transaction(vec![
-                    // Like shipping's `insert_session`: the note joins the synced workspace and
-                    // is owned by the active library, or CloudSync never uploads it.
+                    // Like shipping's `insert_session`: the note joins its note home and is
+                    // owned by the active library, or CloudSync never uploads it.
                     TransactionStatement {
                         sql: "INSERT INTO sessions (id, title, kind, workspace_id, owner_user_id)
-                              SELECT ?, ?, 'note', COALESCE(binding.workspace_id, ''),
+                              SELECT ?, ?, 'note',
+                                COALESCE((SELECT workspace_id FROM new_note_homes WHERE event_id = ''), ''),
                                 COALESCE((SELECT library_workspace_id FROM local_library_connections WHERE active = 1),
                                          NULLIF(binding.workspace_id, ''), '')
                               FROM (SELECT (SELECT json_extract(value_json, '$.workspace_id') FROM app_settings
@@ -652,7 +660,7 @@ async fn load_session(services: &Services, id: SessionId) -> Result<OpenSession>
             None
         }
     };
-    let (event_start, event_end, has_event, has_content) =
+    let (event_start, event_end, event_all_day, has_event, has_content) =
         sqlx::query_as::<_, LibraryRow>(sqlx::AssertSqlSafe(library_sql("id = ?1", false)))
             .bind(id.0.as_ref())
             .bind(1_i64)
@@ -665,6 +673,7 @@ async fn load_session(services: &Services, id: SessionId) -> Result<OpenSession>
                 (
                     row.event_start,
                     row.event_end,
+                    row.event_all_day != 0,
                     row.has_event != 0,
                     has_content,
                 )
@@ -674,6 +683,7 @@ async fn load_session(services: &Services, id: SessionId) -> Result<OpenSession>
         summary: SessionSummary {
             event_start: event_start.into(),
             event_end: event_end.into(),
+            event_all_day,
             has_event,
             has_content,
             tag_line: services
@@ -694,6 +704,37 @@ async fn load_session(services: &Services, id: SessionId) -> Result<OpenSession>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Without planner statistics, SQLite read every note to find one session's note body,
+    /// which made the note list take seconds to load with a few thousand notes.
+    #[tokio::test]
+    async fn note_list_finds_each_note_body_through_its_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let profile = crate::Profile {
+            database: dir.path().join("library.sqlite"),
+        };
+        let db = crate::startup::open(&profile, |_| {}).await.unwrap();
+        let plan: Vec<String> = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "EXPLAIN QUERY PLAN {}",
+            library_sql(SEARCH_FILTER, false)
+        )))
+        .bind("")
+        .bind(1_i64)
+        .bind(0_i64)
+        .fetch_all(db.pool())
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| sqlx::Row::get(row, "detail"))
+        .collect();
+        assert!(!plan.is_empty());
+        assert!(
+            !plan
+                .iter()
+                .any(|detail| detail.contains("idx_session_documents_kind")),
+            "{plan:#?}"
+        );
+    }
 
     #[test]
     fn posix_tags_match_javascriptcore_case_and_accent_order() {

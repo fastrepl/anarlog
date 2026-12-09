@@ -414,14 +414,15 @@ impl ApplicationView {
             .map_or(Phase::Idle, |(phase, ..)| phase)
     }
 
-    pub fn tray_model(&self) -> TrayModel {
+    /// The menu-bar tray, which a locked app keeps free of the recording note's title.
+    pub fn tray_model(&self, cx: &App) -> TrayModel {
         let (phase, session, degraded) = self.capture_phase().unwrap_or((Phase::Idle, None, false));
         let recording = matches!(phase, Phase::Loading | Phase::Listening);
         let recording_title = self
             .lifecycle
             .recording_title
             .as_ref()
-            .filter(|(id, _)| Some(id) == session.as_ref())
+            .filter(|(id, _)| Some(id) == session.as_ref() && !super::lock::is_gated(cx))
             .and_then(|(_, title)| title.clone());
         let now_ms = Utc::now().timestamp_millis() as f64;
         TrayModel::new(
@@ -456,8 +457,9 @@ impl ApplicationView {
         match crate::platform::windows::hide_main(window, cx) {
             Ok(()) => {
                 self.main_window_active = false;
-                self.sync_floating_bar(cx);
+                self.sync_product_window_hidden(cx);
                 super::lock::main_hidden(cx);
+                self.sync_floating_bar(cx);
             }
             Err(ServiceError::Unsupported(_)) => self.request_quit(cx),
             Err(error) => self.status(&error.to_string(), cx),
@@ -580,8 +582,9 @@ impl ApplicationView {
                 match crate::platform::windows::hide_main(window, cx) {
                     Ok(()) => {
                         self.main_window_active = false;
-                        self.sync_floating_bar(cx);
+                        self.sync_product_window_hidden(cx);
                         super::lock::main_hidden(cx);
+                        self.sync_floating_bar(cx);
                     }
                     Err(error) => self.status(&error.to_string(), cx),
                 }
@@ -3203,7 +3206,7 @@ mod tests {
                 assert!(!app.native_ready());
                 assert_eq!(
                     app.workspace.read(cx).current_route(),
-                    crate::workspace::navigation::Route::Empty
+                    crate::workspace::navigation::Route::Home
                 );
                 assert!(app.pending_product.is_none());
             });
@@ -3220,7 +3223,7 @@ mod tests {
             let _ = futures::executor::block_on(runtime.shutdown());
         }
 
-        // Case 3: tray-origin Settings requested from Route::Empty cancels if the user navigates away.
+        // Case 3: tray-origin Settings requested from Route::Home cancels if the user navigates away.
         {
             let _quit_guard = QUIT_TEST_LOCK
                 .lock()
@@ -5719,6 +5722,69 @@ mod tests {
         assert!(!cx.read(|cx| fixture.app_entity.read(cx).meeting_live()));
         let _ = cx.update(|cx| {
             cx.update_window(fixture.main_window, |_, window, _| window.remove_window())
+        });
+        let _ = futures::executor::block_on(fixture.runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn a_locked_app_replaces_the_detached_note_window_title(cx: &mut gpui::TestAppContext) {
+        let fixture = open_app_with_detached_note(cx);
+        let title = |cx: &mut gpui::TestAppContext| {
+            gpui::VisualTestContext::from_window(fixture.detached_window, cx).window_title()
+        };
+        assert_eq!(title(cx).as_deref(), Some("Quit drain note"));
+
+        let approve = cx.update(crate::application::lock::lock_for_test);
+        cx.run_until_parked();
+        assert_eq!(title(cx).as_deref(), Some("Anarlog"));
+
+        approve.store(true, std::sync::atomic::Ordering::SeqCst);
+        cx.update(|cx| crate::application::lock::unlock_app(cx).detach());
+        cx.run_until_parked();
+        assert_eq!(title(cx).as_deref(), Some("Quit drain note"));
+
+        let _ = cx.update(|cx| {
+            let _ = cx.update_window(fixture.detached_window, |_, win, _| win.remove_window());
+            cx.update_window(fixture.main_window, |_, win, _| win.remove_window())
+        });
+        let _ = futures::executor::block_on(fixture.runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn a_locked_app_keeps_the_recording_title_out_of_the_tray(cx: &mut gpui::TestAppContext) {
+        let fixture = open_app_with_detached_note(cx);
+        let mut gated = install_gated_capture(&fixture, cx);
+        let _start = gated.capture.start(fixture.session_id.clone()).unwrap();
+        let tray_title = |cx: &mut gpui::TestAppContext| {
+            cx.update(|cx| {
+                fixture.app_entity.update(cx, |app, cx| {
+                    app.native_tick(cx);
+                    app.tray_model(cx).title
+                })
+            })
+        };
+        wait_until(cx, |cx| {
+            tray_title(cx).as_deref() == Some("Quit drain note")
+        });
+
+        let approve = cx.update(crate::application::lock::lock_for_test);
+        cx.run_until_parked();
+        assert_eq!(tray_title(cx), None);
+
+        approve.store(true, std::sync::atomic::Ordering::SeqCst);
+        cx.update(|cx| crate::application::lock::unlock_app(cx).detach());
+        cx.run_until_parked();
+        assert_eq!(tray_title(cx).as_deref(), Some("Quit drain note"));
+
+        if let Some(release) = gated.resolver_release_tx.take() {
+            let _ = release.send(());
+        }
+        wait_until(cx, |cx| {
+            cx.read(|cx| !fixture.app_entity.read(cx).recording_in_progress())
+        });
+        let _ = cx.update(|cx| {
+            let _ = cx.update_window(fixture.detached_window, |_, win, _| win.remove_window());
+            cx.update_window(fixture.main_window, |_, win, _| win.remove_window())
         });
         let _ = futures::executor::block_on(fixture.runtime.shutdown());
     }

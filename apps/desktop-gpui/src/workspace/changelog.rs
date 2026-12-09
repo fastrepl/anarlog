@@ -173,7 +173,6 @@ pub struct ChangelogView {
     version: SharedString,
     content: Content,
     workspace: WeakEntity<WorkspaceView>,
-    sidebar_expanded: bool,
     focus: FocusHandle,
     selection: TextSelection,
 }
@@ -207,14 +206,9 @@ impl ChangelogView {
             version,
             content,
             workspace,
-            sidebar_expanded: true,
             focus: cx.focus_handle(),
             selection: TextSelection::new(),
         }
-    }
-
-    pub fn set_sidebar_expanded(&mut self, expanded: bool) {
-        self.sidebar_expanded = expanded;
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
@@ -643,11 +637,6 @@ impl Render for ChangelogView {
             selection: self.selection.render(),
             code_pill: code_pill_style(&colors, dark),
         };
-        let gutter = if cfg!(target_os = "macos") {
-            f32::from(crate::zoom::window_controls_gutter(cx))
-        } else {
-            0.
-        };
         let notice = |text: &'static str| {
             div()
                 .text_color(colors.muted_foreground)
@@ -730,17 +719,12 @@ impl Render for ChangelogView {
                         .w_full()
                         .flex()
                         .items_center()
-                        .when(!self.sidebar_expanded, |view| view.pl(px(gutter + 80.)))
                         .child(
                             div()
                                 .absolute()
                                 .top_0()
                                 .bottom_0()
-                                .left(px(if self.sidebar_expanded {
-                                    0.
-                                } else {
-                                    gutter + 28.
-                                }))
+                                .left_0()
                                 .right(px(70.))
                                 .flex()
                                 .items_center()
@@ -822,12 +806,9 @@ impl WorkspaceView {
     ) -> gpui::Entity<ChangelogView> {
         let fetch = http(self.runtime.clone());
         let workspace = cx.weak_entity();
-        let view = window.use_keyed_state("changelog", cx, move |_, cx| {
+        window.use_keyed_state("changelog", cx, move |_, cx| {
             ChangelogView::new(current_version().into(), fetch, workspace, cx)
-        });
-        let expanded = self.sidebar.expanded;
-        view.update(cx, |view, _| view.set_sidebar_expanded(expanded));
-        view
+        })
     }
 }
 

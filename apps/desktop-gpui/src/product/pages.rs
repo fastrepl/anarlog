@@ -113,6 +113,17 @@ impl PreferencesView {
                         &colors,
                         cx,
                     ))
+                    .child(self.switch_row(
+                        "model_catalog_updates",
+                        i18n::t_resolved("Update model lists", cx),
+                        Some(i18n::t(
+                            "Download the latest provider model lists from GitHub at most once a day, when model settings open. Turn off to use the lists built into this version.",
+                            cx,
+                        )),
+                        true,
+                        &colors,
+                        cx,
+                    ))
                     .when(macos, |view| {
                         view.child(self.switch_row(
                             "show_app_in_dock",
@@ -139,122 +150,104 @@ impl PreferencesView {
                         div()
                             .flex()
                             .flex_col()
-                            .gap_6()
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap_4()
-                                    .child(setting_row(
-                                        i18n::t_resolved("Main language", cx),
-                                        None,
-                                        true,
-                                        self.dropdown_select(
-                                            "ai_language",
-                                            languages,
-                                            &main_value,
-                                            i18n::t_resolved("Select language", cx),
-                                            self.writable("ai_language"),
-                                            true,
-                                            controls::CONTROL_WIDTH,
-                                            |this, value, cx| {
-                                                i18n::set_locale(&value, cx);
-                                                this.set("ai_language", json!(value), cx)
-                                            },
-                                            window,
-                                            cx,
-                                        ),
-                                        &colors,
-                                    ))
-                                    .child(
-                                        controls::nested(&colors)
-                                            .pt_2()
-                                            .child(self.switch_row(
-                                                "summary_use_main_language",
-                                                i18n::t_resolved(
-                                                    "Use main language for summaries",
-                                                    cx,
-                                                ),
-                                                None,
-                                                true,
-                                                &colors,
-                                                cx,
-                                            ))
-                                            .child(self.spoken_languages(&colors, window, cx)),
-                                    ),
-                            )
+                            .gap_4()
                             .child(setting_row(
-                                i18n::t_resolved("Timezone", cx),
+                                i18n::t_resolved("Main language", cx),
                                 None,
                                 true,
                                 self.dropdown_select(
-                                    "timezone",
-                                    timezones,
-                                    &timezone,
-                                    i18n::t_resolved("Select timezone", cx),
-                                    self.writable("timezone"),
+                                    "ai_language",
+                                    languages,
+                                    &main_value,
+                                    i18n::t_resolved("Select language", cx),
+                                    self.writable("ai_language"),
                                     true,
-                                    288.,
+                                    controls::CONTROL_WIDTH,
                                     |this, value, cx| {
-                                        let value = if value == locale::system_timezone() {
-                                            String::new()
-                                        } else {
-                                            value
-                                        };
-                                        this.set("timezone", json!(value), cx)
+                                        i18n::set_locale(&value, cx);
+                                        this.set("ai_language", json!(value), cx)
                                     },
                                     window,
                                     cx,
                                 ),
                                 &colors,
                             ))
-                            .child(setting_row(
-                                i18n::t_resolved("Week starts on", cx),
-                                None,
-                                true,
-                                self.dropdown_select(
-                                    "week_start",
-                                    vec![
-                                        SelectOption::localized(
-                                            "sunday",
-                                            i18n::t_resolved("Sunday", cx),
-                                        ),
-                                        SelectOption::localized(
-                                            "monday",
-                                            i18n::t_resolved("Monday", cx),
-                                        ),
-                                    ],
-                                    &week_start,
-                                    i18n::t_resolved("Select day", cx),
-                                    self.writable("week_start"),
-                                    false,
-                                    controls::CONTROL_WIDTH,
-                                    |this, value, cx| {
-                                        let value = if value == locale::system_week_start() {
-                                            String::new()
-                                        } else {
-                                            value
-                                        };
-                                        this.set("week_start", json!(value), cx)
-                                    },
-                                    window,
-                                    cx,
-                                ),
-                                &colors,
-                            )),
+                            .child(
+                                controls::nested(&colors)
+                                    .pt_2()
+                                    .child(self.spoken_languages(&colors, window, cx)),
+                            ),
                     ),
             )
             .child(
                 div()
-                    .child(section_title(i18n::t_resolved("Storage", cx)).mb_4())
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_3()
-                            .children(self.data_location(&colors, cx))
-                            .child(self.export_location(&colors, cx)),
-                    ),
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .child(self.advanced_toggle(&colors, cx))
+                    .when(self.advanced_open(), |view| {
+                        view.child(setting_row(
+                            i18n::t_resolved("Timezone", cx),
+                            None,
+                            true,
+                            self.dropdown_select(
+                                "timezone",
+                                timezones,
+                                &timezone,
+                                i18n::t_resolved("Select timezone", cx),
+                                self.writable("timezone"),
+                                true,
+                                288.,
+                                |this, value, cx| {
+                                    let value = if value == locale::system_timezone() {
+                                        String::new()
+                                    } else {
+                                        value
+                                    };
+                                    this.set("timezone", json!(value), cx)
+                                },
+                                window,
+                                cx,
+                            ),
+                            &colors,
+                        ))
+                        .child(setting_row(
+                            i18n::t_resolved("Week starts on", cx),
+                            None,
+                            true,
+                            self.dropdown_select(
+                                "week_start",
+                                vec![
+                                    SelectOption::localized(
+                                        "sunday",
+                                        i18n::t_resolved("Sunday", cx),
+                                    ),
+                                    SelectOption::localized(
+                                        "monday",
+                                        i18n::t_resolved("Monday", cx),
+                                    ),
+                                ],
+                                &week_start,
+                                i18n::t_resolved("Select day", cx),
+                                self.writable("week_start"),
+                                false,
+                                controls::CONTROL_WIDTH,
+                                |this, value, cx| {
+                                    let value = if value == locale::system_week_start() {
+                                        String::new()
+                                    } else {
+                                        value
+                                    };
+                                    this.set("week_start", json!(value), cx)
+                                },
+                                window,
+                                cx,
+                            ),
+                            &colors,
+                        ))
+                        .children(self.data_location(&colors, cx))
+                        .child(self.export_location(&colors, cx))
+                    }),
             )
             .into_any_element()
     }
@@ -1637,7 +1630,6 @@ impl PreferencesView {
                         ),
                         &colors,
                     ))
-                    .child(self.primary_recording_device(window, cx))
                     .child(plan_gate(
                         pro,
                         div()
@@ -1751,14 +1743,6 @@ impl PreferencesView {
                                     cx,
                                 ),
                                 &colors,
-                            ))
-                            .child(self.switch_row(
-                                "remember_speakers",
-                                i18n::t_resolved("Remember speakers", cx),
-                                None,
-                                true,
-                                &colors,
-                                cx,
                             )),
                     ),
             )
@@ -1985,70 +1969,6 @@ impl PreferencesView {
                 false,
                 controls::CONTROL_WIDTH,
                 |this, value, cx| this.set("microphone_device", json!(value), cx),
-                window,
-                cx,
-            ),
-            &colors,
-        )
-        .into_any_element()
-    }
-
-    /// `PrimaryRecordingDeviceSelector`: Pro accounts can prefer this computer.
-    fn primary_recording_device(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let colors = theme(window);
-        let account = super::account::current(cx);
-        let pro = super::account::is_pro(cx);
-        let stored = self.text("primary_recording_device");
-        let recorder = account
-            .devices
-            .as_ref()
-            .and_then(|devices| devices.recorder.clone());
-        let mut options = vec![SelectOption::localized(
-            "ask",
-            i18n::t_resolved("Ask each meeting", cx),
-        )];
-        if let Some(recorder) = &recorder {
-            options.push(SelectOption::new(
-                recorder.fingerprint.to_string(),
-                recorder.name.to_string(),
-            ));
-        }
-        if !stored.is_empty() && recorder.is_none_or(|recorder| *recorder.fingerprint != *stored) {
-            options.push(SelectOption::localized(
-                stored.clone(),
-                i18n::t_resolved("Unavailable device", cx),
-            ));
-        }
-        let selected = if stored.is_empty() {
-            "ask".into()
-        } else {
-            stored
-        };
-        setting_row(
-            i18n::t_resolved("Primary recording device", cx),
-            if !account.signed_in() {
-                Some(i18n::t("Sign in to choose a primary recording device.", cx).into())
-            } else if !pro {
-                Some(i18n::t("Anarlog Pro coordinates recording across your devices.", cx).into())
-            } else {
-                None
-            },
-            true,
-            self.dropdown_select(
-                "primary_recording_device",
-                options,
-                &selected,
-                i18n::t_resolved("Choose a device", cx),
-                account.signed_in()
-                    && pro
-                    && account.devices.is_some()
-                    && self.writable("primary_recording_device"),
-                false,
-                controls::CONTROL_WIDTH,
-                |this, value, cx| {
-                    let value = if value == "ask" { String::new() } else { value };
-                    this.set("primary_recording_device", json!(value), cx)
-                },
                 window,
                 cx,
             ),
