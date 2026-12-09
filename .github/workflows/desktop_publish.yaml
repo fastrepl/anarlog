@@ -259,6 +259,8 @@ jobs:
     needs: [parse, verify-candidate, verify-windows-signature]
     if: ${{ !cancelled() && needs.parse.result == 'success' && needs.verify-candidate.result == 'success' && (needs.parse.outputs.include_windows != 'true' || needs.verify-windows-signature.result == 'success') }}
     runs-on: ubuntu-latest
+    outputs:
+      publish_needed: ${{ steps.upload.outputs.publish_needed }}
     permissions:
       actions: read
       contents: write
@@ -548,7 +550,7 @@ jobs:
 
   sentry-deploy:
     needs: [parse, cn-publish]
-    if: ${{ !cancelled() && needs.cn-publish.result == 'success' && needs.parse.outputs.cn_application == 'fastrepl/anarlog' }}
+    if: ${{ !cancelled() && needs.cn-publish.result == 'success' && needs.cn-publish.outputs.publish_needed == 'true' && needs.parse.outputs.cn_application == 'fastrepl/anarlog' }}
     runs-on: ubuntu-latest
     steps:
       - uses: $/.github/actions/sentry_cli
