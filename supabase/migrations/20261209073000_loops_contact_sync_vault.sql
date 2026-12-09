@@ -4,6 +4,25 @@
 
 CREATE EXTENSION IF NOT EXISTS pg_net WITH SCHEMA extensions;
 
+-- Loops matches contacts by user ID and can import only email and the first_name and
+-- last_name metadata keys, so the payload carries nothing else from the auth user.
+CREATE FUNCTION private.loops_contact_record(auth_user jsonb)
+RETURNS jsonb
+LANGUAGE sql
+IMMUTABLE
+STRICT
+SET search_path = ''
+AS $$
+  SELECT jsonb_build_object(
+    'id', auth_user -> 'id',
+    'email', auth_user -> 'email',
+    'raw_user_meta_data', jsonb_strip_nulls(jsonb_build_object(
+      'first_name', auth_user #> '{raw_user_meta_data,first_name}',
+      'last_name', auth_user #> '{raw_user_meta_data,last_name}'
+    ))
+  );
+$$;
+
 CREATE FUNCTION private.sync_auth_user_to_loops()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -31,8 +50,8 @@ BEGIN
   PERFORM net.http_post(
     url := btrim(endpoint_url),
     body := jsonb_build_object(
-      'old_record', OLD,
-      'record', NEW,
+      'old_record', private.loops_contact_record(to_jsonb(OLD)),
+      'record', private.loops_contact_record(to_jsonb(NEW)),
       'type', TG_OP,
       'table', TG_TABLE_NAME,
       'schema', TG_TABLE_SCHEMA
@@ -48,6 +67,8 @@ BEGIN
 END;
 $$;
 
+REVOKE ALL ON FUNCTION private.loops_contact_record(jsonb)
+  FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION private.sync_auth_user_to_loops()
   FROM PUBLIC, anon, authenticated;
 
