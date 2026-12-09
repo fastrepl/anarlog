@@ -54,6 +54,8 @@ enum Turn {
     Hold,
     /// Never opens the session, so the reply stays in setup.
     HoldSession,
+    /// Stops reading its input once the session is open, so a long prompt can't be written.
+    StopReading,
 }
 
 #[test]
@@ -81,6 +83,13 @@ fn fake_agent_holding_the_reply() {
 fn fake_agent_holding_the_session() {
     if let Some(home) = home() {
         serve(&home, Turn::HoldSession, "1.5.2");
+    }
+}
+
+#[test]
+fn fake_agent_that_stops_reading() {
+    if let Some(home) = home() {
+        serve(&home, Turn::StopReading, "1.5.2");
     }
 }
 
@@ -218,6 +227,13 @@ fn serve(home: &Path, turn: Turn, version: &str) {
             _ => continue,
         };
         send(json!({"jsonrpc": "2.0", "id": id, "result": result}));
+        if turn == Turn::StopReading && message["method"] == "session/new" && token.exists() {
+            record(home, "not-reading.json", json!(true));
+            while !home.join("release").exists() {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            return;
+        }
     }
 }
 
@@ -391,6 +407,47 @@ async fn a_stop_before_the_reply_starts_keeps_the_transcript_from_the_agent() {
     .unwrap();
     assert_eq!(result, Err(Error::Cancelled));
     assert!(!profile.join("prompt.json").exists());
+}
+
+#[tokio::test]
+async fn a_stop_while_a_long_prompt_is_still_being_written_ends_the_reply() {
+    let root = tempfile::tempdir().unwrap();
+    let profile = root.path().join("profile");
+    let antigravity = Antigravity::new(root.path().to_owned(), "test");
+    sign_in(&antigravity, &fake("fake_agent"), &profile).await;
+
+    let stop = CancellationToken::new();
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let not_reading = fake("fake_agent_that_stops_reading");
+    // Far more than a pipe holds, so the write blocks while the agent isn't reading.
+    let transcript = "Transcript: hello. ".repeat(64 * 1024);
+    let reply = antigravity.generate(
+        &not_reading,
+        "",
+        "Write meeting notes.",
+        &transcript,
+        &tx,
+        &stop,
+    );
+    let press_stop = async {
+        appears(&profile.join("not-reading.json")).await;
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        stop.cancel();
+    };
+    let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        tokio::join!(reply, press_stop)
+    })
+    .await
+    .expect("Stop ends the reply while the prompt is still being written");
+    std::fs::write(profile.join("release"), "").unwrap();
+    assert_eq!(result, Err(Error::Cancelled));
+    assert!(
+        !profile
+            .join("antigravity-acp")
+            .join("conversations")
+            .join(format!("{SESSION}.db"))
+            .exists()
+    );
 }
 
 async fn appears(path: &Path) {
