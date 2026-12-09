@@ -3531,6 +3531,50 @@ mod tests {
             let _ = futures::executor::block_on(runtime.shutdown());
         }
 
+        // Case 5: the update notice's What's new cancels a queued Settings section.
+        {
+            let _quit_guard = QUIT_TEST_LOCK
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            let (_profile, runtime, window, app) = start_app(cx);
+            let main_window: gpui::AnyWindowHandle = window.into();
+            cx.update(|cx| {
+                app.update(cx, |app, cx| {
+                    assert!(!app.native_ready());
+                    app.workspace.update(cx, |workspace, cx| {
+                        workspace.open_route(
+                            crate::workspace::navigation::Route::settings("intelligence"),
+                            false,
+                            cx,
+                        );
+                    });
+                });
+            });
+            cx.read(|cx| {
+                assert!(app.read(cx).pending_product.is_some());
+            });
+            cx.update(|cx| {
+                app.update(cx, |app, cx| {
+                    crate::application::release_notes::open_whats_new(app, cx);
+                });
+            });
+            wait_until(cx, |cx| {
+                cx.executor().advance_clock(Duration::from_millis(5));
+                cx.read(|cx| app.read(cx).native_ready())
+            });
+            cx.read(|cx| {
+                let app = app.read(cx);
+                assert!(app.product.is_none() && app.pending_product.is_none());
+                assert_eq!(
+                    app.workspace.read(cx).current_route(),
+                    crate::workspace::navigation::Route::Changelog
+                );
+            });
+            let _ = cx
+                .update(|cx| cx.update_window(main_window, |_, window, _| window.remove_window()));
+            let _ = futures::executor::block_on(runtime.shutdown());
+        }
+
         let retry_shown = |window: gpui::AnyWindowHandle, cx: &mut gpui::TestAppContext| {
             let mut visual = gpui::VisualTestContext::from_window(window, cx);
             visual.update(|window, cx| window.draw(cx).clear(cx));
