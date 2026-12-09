@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use serde::Serialize;
 use serde_json::Value;
-use sqlx::{Sqlite, SqlitePool, Transaction};
+use sqlx::{Sqlite, SqliteConnection, SqlitePool, Transaction};
 
 use super::chunks::{ChunkPart, join_chunks, parse_chunk_field};
 use super::library::LibraryIdentity;
@@ -193,6 +193,20 @@ pub(super) async fn keep_edits_to_moved_row(
     Ok(Some(edits))
 }
 
+/// A conflict value in this device's own ids, as restoring it in
+/// `workspace_id` would write it.
+pub(crate) async fn local_conflict_value(
+    conn: &mut SqliteConnection,
+    workspace_id: &str,
+    table: &str,
+    field: &str,
+    value: Value,
+) -> sqlx::Result<Value> {
+    Ok(LibraryIdentity::load(&mut *conn, workspace_id)
+        .await?
+        .to_local(table, field, value))
+}
+
 #[derive(Debug, Default)]
 pub(super) struct MovedRowEdits {
     pub recorded: u64,
@@ -203,19 +217,24 @@ pub(super) struct MovedRowEdits {
 /// The old home's whole column as the other device left it, or `None` while
 /// a chunk its count names hasn't arrived.
 fn old_home_chunked_value(table: &str, records: &[&DecryptedRecord]) -> Option<Value> {
-    let mut count = None;
+    let count =
+        records.iter().find_map(
+            |record| match parse_chunk_field(table, &record.field.field) {
+                Some((_, ChunkPart::Count)) => record.field.value.as_u64(),
+                _ => None,
+            },
+        )?;
+    let count = usize::try_from(count).ok()?;
+    // Chunks at or past the count were retired by a shorter transcript.
     let mut chunks = BTreeMap::new();
     for record in records {
-        match parse_chunk_field(table, &record.field.field)? {
-            (_, ChunkPart::Count) => {
-                count = Some(usize::try_from(record.field.value.as_u64()?).ok()?);
-            }
-            (_, ChunkPart::Index(index)) => {
-                chunks.insert(index, record.field.value.as_array()?.clone());
-            }
+        if let Some((_, ChunkPart::Index(index))) = parse_chunk_field(table, &record.field.field)
+            && index < count
+        {
+            chunks.insert(index, record.field.value.as_array()?.clone());
         }
     }
-    let chunks = (0..count?)
+    let chunks = (0..count)
         .map(|index| chunks.remove(&index))
         .collect::<Option<Vec<_>>>()?;
     Some(join_chunks(&chunks))

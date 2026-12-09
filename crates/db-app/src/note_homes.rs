@@ -344,9 +344,9 @@ async fn move_session(
         })
         .collect::<Vec<_>>()
         .join(" OR ");
-    let conflicts: Vec<(String, String, String, String)> =
+    let conflicts: Vec<(String, String, String, String, String)> =
         sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "SELECT id, table_name, field_name, value_json FROM e2ee_field_conflicts
+            "SELECT id, workspace_id, table_name, field_name, value_json FROM e2ee_field_conflicts
              WHERE resolved_at IS NULL AND workspace_id != ?2
                AND ((table_name = 'sessions' AND row_id = ?1) OR {note_rows})"
         )))
@@ -354,11 +354,16 @@ async fn move_session(
         .bind(&target)
         .fetch_all(&mut *conn)
         .await?;
-    for (id, table, field, value_json) in conflicts {
+    for (id, workspace_id, table, field, value_json) in conflicts {
         let value_json = match serde_json::from_str::<Value>(&value_json) {
-            Ok(value) => relink_into_home(conn, &table, &field, value, &target, &owner)
-                .await?
-                .to_string(),
+            Ok(value) => {
+                let value =
+                    crate::e2ee::local_conflict_value(conn, &workspace_id, &table, &field, value)
+                        .await?;
+                relink_into_home(conn, &table, &field, value, &target, &owner)
+                    .await?
+                    .to_string()
+            }
             Err(_) => value_json,
         };
         sqlx::query(
@@ -424,12 +429,47 @@ pub(crate) async fn relink_into_home(
 /// A row another device adds to a note after this device moved the note away
 /// lands in the old home. It follows the note, as the move would have taken
 /// it. Attachments stay until the attachments phase can move their objects.
+/// A contact or tag that arrives after the rows linking to it relinks them.
 pub(crate) async fn follow_moved_note(
     conn: &mut SqliteConnection,
     workspace_id: &str,
     table: &str,
     row_id: &str,
 ) -> Result<(), sqlx::Error> {
+    let links: &[(&str, &str)] = match table {
+        "humans" => &[
+            ("session_participants", "human_id"),
+            ("action_items", "assignee_human_id"),
+        ],
+        "tags" => &[("session_tags", "tag_id")],
+        _ => &[],
+    };
+    for (link_table, column) in links {
+        let linking: Vec<(String, String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT row.id, session.workspace_id, session.owner_user_id
+             FROM {link_table} AS row JOIN sessions AS session ON session.id = row.session_id
+             WHERE row.{column} = ?1 AND row.workspace_id = session.workspace_id
+               AND session.workspace_id != ?2
+               AND EXISTS(SELECT 1 FROM note_home_moves
+                          WHERE session_id = session.id AND from_workspace_id = ?2)"
+        )))
+        .bind(row_id)
+        .bind(workspace_id)
+        .fetch_all(&mut *conn)
+        .await?;
+        for (linking_id, home, owner) in linking {
+            let relinked =
+                relink_into_home(conn, link_table, column, Value::from(row_id), &home, &owner)
+                    .await?;
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "UPDATE {link_table} SET {column} = ?1 WHERE id = ?2"
+            )))
+            .bind(relinked.as_str().unwrap_or(row_id))
+            .bind(linking_id)
+            .execute(&mut *conn)
+            .await?;
+        }
+    }
     if table == "session_attachments" || !SESSION_CHILD_TABLES.contains(&table) {
         return Ok(());
     }
@@ -518,6 +558,22 @@ pub(crate) async fn copy_into_home(
         )))
         .bind(target)
         .bind(&matched)
+        .fetch_optional(&mut *conn)
+        .await?
+    {
+        return Ok(Some(existing));
+    }
+    // A contact without an email is found again by what its copy keeps.
+    if matched.is_empty()
+        && table == "humans"
+        && let Some(existing) = sqlx::query_scalar::<_, String>(
+            "SELECT copy.id FROM humans AS copy JOIN humans AS source ON source.id = ?1
+             WHERE copy.workspace_id = ?2 AND copy.email = '' AND copy.deleted_at IS NULL
+               AND copy.name = source.name AND copy.created_at = source.created_at
+             ORDER BY copy.id LIMIT 1",
+        )
+        .bind(source_id)
+        .bind(target)
         .fetch_optional(&mut *conn)
         .await?
     {
@@ -713,14 +769,16 @@ mod tests {
         sqlx::query(
             "INSERT INTO organizations (id, workspace_id, name) VALUES ('acme', 'me', 'Acme');
              INSERT INTO humans (id, workspace_id, name, email, organization_id) VALUES
-               ('me', 'me', 'Me', '', ''), ('ada', 'me', 'Ada', 'ada@acme.com', 'acme');
+               ('me', 'me', 'Me', '', ''), ('ada', 'me', 'Ada', 'ada@acme.com', 'acme'),
+               ('cy', 'me', 'Cy', '', '');
              INSERT INTO tags (id, workspace_id, name) VALUES ('urgent', 'me', 'Urgent');
              INSERT INTO sessions (id, workspace_id, owner_user_id, title)
                VALUES ('note', 'me', 'me', 'Plan'), ('team', 'team-workspace', 'me', 'Team');
              INSERT INTO session_documents (id, workspace_id, session_id, body)
                VALUES ('doc', 'me', 'note', 'Agenda');
              INSERT INTO session_participants (id, workspace_id, session_id, human_id)
-               VALUES ('with-me', 'me', 'note', 'me'), ('with-ada', 'me', 'note', 'ada');
+               VALUES ('with-me', 'me', 'note', 'me'), ('with-ada', 'me', 'note', 'ada'),
+                 ('with-cy', 'me', 'note', 'cy');
              INSERT INTO action_items (id, workspace_id, session_id, assignee_human_id)
                VALUES ('task', 'me', 'note', 'ada');
              INSERT INTO session_tags (id, workspace_id, session_id, tag_id)
@@ -749,7 +807,10 @@ mod tests {
                id, workspace_id, table_name, row_id, field_name, lost_side, writer_id, revision, value_json
              ) VALUES
                ('ada-conflict', 'me', 'session_participants', 'with-ada', 'human_id', 'remote', 'w', 1, '\"ada\"'),
-               ('doc-conflict', 'me', 'session_documents', 'doc', 'body', 'remote', 'w', 1, '\"Other agenda\"');",
+               ('doc-conflict', 'me', 'session_documents', 'doc', 'body', 'remote', 'w', 1, '\"Other agenda\"'),
+               ('owner-conflict', 'account-b', 'session_participants', 'with-me', 'human_id', 'remote', 'w', 1, '\"account-b\"');
+             INSERT INTO local_library_connections (account_user_id, library_workspace_id)
+               VALUES ('account-b', 'me');",
         )
         .execute(db.pool())
         .await
@@ -793,7 +854,8 @@ mod tests {
             conflicts,
             [
                 (device.clone(), serde_json::json!(ada).to_string()),
-                (device.clone(), "\"Other agenda\"".to_string())
+                (device.clone(), "\"Other agenda\"".to_string()),
+                (device.clone(), "\"me\"".to_string())
             ]
         );
         assert!(
@@ -828,8 +890,20 @@ mod tests {
             .map(|(name, home)| (home.to_string(), name.to_string()))
         );
 
+        let with_cy = || async {
+            sqlx::query_scalar::<_, String>(
+                "SELECT human_id FROM session_participants WHERE id = 'with-cy'",
+            )
+            .fetch_one(db.pool())
+            .await
+            .unwrap()
+        };
+        let cy_copy = with_cy().await;
+        assert_ne!(cy_copy, "cy");
         move_session_home(db.pool(), "note", "me").await.unwrap();
+        assert_eq!(with_cy().await, "cy");
         move_session_home(db.pool(), "note", &device).await.unwrap();
+        assert_eq!(with_cy().await, cy_copy);
         let (home, _, again, _, tag_again, _) = links().await;
         assert_eq!((home, again, tag_again), (device.clone(), ada, tag));
         let counts: (i64, i64, i64, i64) = sqlx::query_as(
@@ -839,7 +913,7 @@ mod tests {
         .fetch_one(db.pool())
         .await
         .unwrap();
-        assert_eq!(counts, (3, 2, 2, 3));
+        assert_eq!(counts, (5, 2, 2, 3));
         assert!(matches!(
             move_session_home(db.pool(), "team", &device).await,
             Err(NoteHomeError::UnknownHome)

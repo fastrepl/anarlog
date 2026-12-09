@@ -641,6 +641,7 @@ pub(super) async fn apply_e2ee_replica_changes_inner(
         {
             stats.recorded_conflicts += edits.recorded;
             if !edits.deferred.is_empty() {
+                stats.skipped_local_changes += edits.deferred.len() as u64;
                 stats.incomplete_chunk_columns += 1;
                 pending.retain(|(record_id, _)| !edits.deferred.contains(record_id));
             }

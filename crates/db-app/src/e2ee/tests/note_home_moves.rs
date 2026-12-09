@@ -146,6 +146,8 @@ async fn kept_values(
                 conflict.value_json,
             )
         })
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
         .collect()
 }
 
@@ -222,6 +224,7 @@ async fn unseen_old_home_versions_of_a_moved_note_are_kept_whatever_their_clock(
         .await
         .unwrap();
     assert_eq!(stats.recorded_conflicts, 2);
+    assert!(stats.skipped_local_changes > 0);
     assert!(
         kept_values(&a, "transcripts", "transcript")
             .await
@@ -263,6 +266,34 @@ async fn unseen_old_home_versions_of_a_moved_note_are_kept_whatever_their_clock(
         .await
         .unwrap();
 
+    // A shorter transcript retires its tail chunk with a null.
+    seal_into(
+        &a,
+        &workspace_keys,
+        &[
+            (
+                "transcripts",
+                "transcript",
+                "words_json#n",
+                101,
+                Some(1),
+                json!(1),
+            ),
+            (
+                "transcripts",
+                "transcript",
+                "words_json#1",
+                102,
+                Some(1),
+                Value::Null,
+            ),
+        ],
+    )
+    .await;
+    apply_e2ee_replica_changes(a.pool(), &workspace_keys)
+        .await
+        .unwrap();
+
     let bob_on_device: String = sqlx::query_scalar(
         "SELECT id FROM humans WHERE workspace_id = ? AND email = 'bob@acme.com'",
     )
@@ -285,6 +316,7 @@ async fn unseen_old_home_versions_of_a_moved_note_are_kept_whatever_their_clock(
         [
             kept("words_json", json!(json!(["b0", "b1"]).to_string())),
             kept("words_json", json!(json!(["b0", "b1", "b2"]).to_string())),
+            kept("words_json", json!(json!(["b0"]).to_string())),
         ]
         .into_iter()
         .collect::<std::collections::BTreeSet<_>>()
@@ -343,5 +375,40 @@ async fn a_row_another_device_adds_to_a_moved_note_follows_it() {
     .fetch_one(a.pool())
     .await
     .unwrap();
-    assert_eq!((home, human), (on_device.clone(), on_device));
+    assert_eq!((home, human), (on_device.clone(), on_device.clone()));
+
+    // A participant can arrive before the contact it links to.
+    sqlx::query(
+        "INSERT INTO session_participants (id, workspace_id, session_id, human_id)
+         VALUES ('with-cy', 'account-a', 'note', 'cy')",
+    )
+    .execute(b.pool())
+    .await
+    .unwrap();
+    for later in [
+        None,
+        Some(
+            "INSERT INTO humans (id, workspace_id, name, email) VALUES ('cy', 'account-a', 'Cy', 'cy@acme.com')",
+        ),
+    ] {
+        if let Some(sql) = later {
+            sqlx::query(sql).execute(b.pool()).await.unwrap();
+        }
+        encrypt_e2ee_replica_changes(b.pool(), &workspace_keys)
+            .await
+            .unwrap();
+        copy_replica(b.pool(), a.pool()).await;
+        apply_e2ee_replica_changes(a.pool(), &workspace_keys)
+            .await
+            .unwrap();
+    }
+    let human: String = sqlx::query_scalar(
+        "SELECT human.workspace_id FROM session_participants AS participant
+         JOIN humans AS human ON human.id = participant.human_id
+         WHERE participant.id = 'with-cy'",
+    )
+    .fetch_one(a.pool())
+    .await
+    .unwrap();
+    assert_eq!(human, on_device);
 }
