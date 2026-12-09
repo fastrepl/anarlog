@@ -512,6 +512,8 @@ pub enum SummaryEvent {
         session: SessionId,
         document: DocumentId,
         title: String,
+        /// The note's revision (`updated_at`) when this job named it, if it did.
+        named_at: Option<Arc<str>>,
     },
 }
 
@@ -527,7 +529,11 @@ enum SummaryTrigger {
 }
 
 enum SummaryOutcome {
-    Completed { document: DocumentId, title: String },
+    Completed {
+        document: DocumentId,
+        title: String,
+        named_at: Option<Arc<str>>,
+    },
     Skipped,
 }
 
@@ -641,6 +647,7 @@ struct PendingCompletion {
     session: SessionId,
     document: DocumentId,
     title: String,
+    named_at: Option<Arc<str>>,
     runtime: RuntimeHandle,
 }
 
@@ -833,6 +840,7 @@ impl SummaryJobs {
         let session = completion.session.clone();
         let document = completion.document.clone();
         let fallback_title = completion.title.clone();
+        let named_at = completion.named_at.clone();
         cx.spawn(async move |this, cx| {
             let valid_title = loop {
                 if token.is_cancelled() {
@@ -899,6 +907,7 @@ impl SummaryJobs {
                         session,
                         document,
                         title,
+                        named_at,
                         runtime,
                     });
                     return;
@@ -907,6 +916,7 @@ impl SummaryJobs {
                     session,
                     document,
                     title,
+                    named_at,
                 });
                 cx.notify();
             });
@@ -1222,7 +1232,7 @@ impl SummaryJobs {
             let (saved, llm) = result?;
             // Named before the completion event, so the summary notification and automations
             // see the title.
-            if let Err(error) = super::auto_title::name_untitled(
+            let named_at = super::auto_title::name_untitled(
                 &runtime,
                 llm.as_ref(),
                 &saved,
@@ -1231,9 +1241,10 @@ impl SummaryJobs {
                 cancellation,
             )
             .await
-            {
+            .unwrap_or_else(|error| {
                 super::auto_title::record_failure(is_auto, &provider, &error);
-            }
+                None
+            });
             let title = match runtime.read(CancellationToken::new(), move |services| async move {
                 services
                     .executor
@@ -1259,6 +1270,7 @@ impl SummaryJobs {
             Ok(SummaryOutcome::Completed {
                 document: saved.id,
                 title,
+                named_at,
             })
         })) {
             Ok(reply) => reply,
@@ -1301,12 +1313,17 @@ impl SummaryJobs {
                         && !NoteHolds::held(cx, &session)
                     {
                         match result {
-                            Ok(SummaryOutcome::Completed { document, title }) => {
+                            Ok(SummaryOutcome::Completed {
+                                document,
+                                title,
+                                named_at,
+                            }) => {
                                 this.deliver_paused_completion(
                                     PendingCompletion {
                                         session,
                                         document,
                                         title,
+                                        named_at,
                                         runtime: paused_job.runtime,
                                     },
                                     cx,
@@ -1357,11 +1374,16 @@ impl SummaryJobs {
                 if job_cancel.is_cancelled() || this.paused || NoteHolds::held(cx, &session) {
                     if this.paused && !NoteHolds::held(cx, &session) {
                         match result {
-                            Ok(SummaryOutcome::Completed { document, title }) => {
+                            Ok(SummaryOutcome::Completed {
+                                document,
+                                title,
+                                named_at,
+                            }) => {
                                 this.queue_pending_completion(PendingCompletion {
                                     session,
                                     document,
                                     title,
+                                    named_at,
                                     runtime: active.runtime.clone(),
                                 });
                             }
@@ -1381,12 +1403,17 @@ impl SummaryJobs {
                     return;
                 }
                 match result {
-                    Ok(SummaryOutcome::Completed { document, title }) => {
+                    Ok(SummaryOutcome::Completed {
+                        document,
+                        title,
+                        named_at,
+                    }) => {
                         this.clear_failure(&session);
                         cx.emit(SummaryEvent::Completed {
                             session,
                             document,
                             title,
+                            named_at,
                         });
                     }
                     Ok(SummaryOutcome::Skipped) | Err(desktop_runtime::ServiceError::Cancelled) => {

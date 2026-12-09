@@ -17,10 +17,10 @@ use crate::meeting::{
 /// Shipping's `GENERATED_TITLE_MAX_LENGTH`.
 const MAX_CHARS: usize = 160;
 
-/// Names the summary's note from it while the note is untitled. `edited` reports whether the
-/// person changed the title or a summary since the summary job started. The rename is
-/// conditional on the title and revision read before generating, so a title saved meanwhile
-/// wins.
+/// Names the summary's note from it while the note is untitled, returning the note's revision
+/// (`updated_at`) after the rename. `edited` reports whether the person changed the title or a
+/// summary since the summary job started. The rename is conditional on the title and revision
+/// read before generating, so a title saved meanwhile wins.
 pub(super) async fn name_untitled(
     runtime: &RuntimeHandle,
     provider: &dyn ProviderAdapter,
@@ -28,7 +28,7 @@ pub(super) async fn name_untitled(
     language: Option<String>,
     edited: impl Fn() -> bool,
     cancellation: CancellationToken,
-) -> Result<()> {
+) -> Result<Option<Arc<str>>> {
     let session = summary.session_id.clone();
     let base = runtime
         .open_session(session.clone(), cancellation.clone())?
@@ -36,7 +36,7 @@ pub(super) async fn name_untitled(
         .await?
         .summary;
     if !base.title.trim().is_empty() || edited() {
-        return Ok(());
+        return Ok(None);
     }
     let note = serde_json::from_str(&summary.body)
         .map_err(failure)
@@ -64,16 +64,16 @@ pub(super) async fn name_untitled(
     let title =
         parse(&reply).ok_or_else(|| failure("Title provider returned no content for a title."))?;
     if edited() {
-        return Ok(());
+        return Ok(None);
     }
-    runtime
+    let named = runtime
         .rename_session(RenameSession {
             base,
             title: title.into(),
         })?
         .receive()
         .await?;
-    Ok(())
+    Ok(Some(named.summary.updated_at))
 }
 
 /// Reports a title that couldn't be generated or saved, once, like a failed summary, and returns

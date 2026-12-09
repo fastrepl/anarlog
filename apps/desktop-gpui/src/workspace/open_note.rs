@@ -197,6 +197,9 @@ pub struct NoteView {
     /// A newer stored session found while a title draft kept `current` as its base, paired with
     /// that base. Discarding the draft takes the newer one while `current` is still the base.
     newer_session: Option<(Arc<OpenSession>, Arc<OpenSession>)>,
+    /// The revision at which a summary job named the open note, read once the title save in
+    /// flight settles.
+    named_refresh: Option<Arc<str>>,
     /// The open session's live capture mode.
     mode: SessionMode,
     /// Saved audio for the open session, which enables the transcript tab and its player.
@@ -778,7 +781,8 @@ impl NoteView {
                 summary::SummaryEvent::Completed {
                     session,
                     document,
-                    title,
+                    named_at,
+                    ..
                 } => {
                     if this.session_id() == Some(session) {
                         if this
@@ -788,13 +792,8 @@ impl NoteView {
                         {
                             this.summary_editors.remove(document);
                         }
-                        // The summary job names untitled notes, and a title being typed wins
-                        // over the generated one.
-                        if let Some(current) = &this.current
-                            && current.summary.title.as_ref() != title
-                        {
-                            let untitled = current.summary.title.trim().is_empty();
-                            this.refresh_session(untitled, cx);
+                        if named_at.is_some() {
+                            this.refresh_session(named_at.clone(), cx);
                         }
                         cx.notify();
                     }
@@ -844,6 +843,7 @@ impl NoteView {
             rename_generation: 0,
             rename_waiters: Vec::new(),
             newer_session: None,
+            named_refresh: None,
             mode: SessionMode::Inactive,
             audio: None,
             batch: None,
@@ -1428,6 +1428,7 @@ impl NoteView {
         self.rename_generation = self.rename_generation.wrapping_add(1);
         self.rename_state = RenameState::Idle;
         self.newer_session = None;
+        self.named_refresh = None;
     }
 
     pub fn remove_sessions(&mut self, ids: &[SessionId], cx: &mut Context<Self>) {
@@ -2165,6 +2166,11 @@ impl NoteView {
                         });
                     }
                 }
+                if !this.rename_state.is_saving()
+                    && let Some(named_at) = this.named_refresh.take()
+                {
+                    this.refresh_session(Some(named_at), cx);
+                }
                 cx.notify();
             });
         })
@@ -2301,17 +2307,17 @@ impl NoteView {
                 cx.emit(NoteEvent::OpenTemplates);
                 cx.notify();
             }
-            MeetingInfoEvent::DateChanged => this.refresh_session(false, cx),
+            MeetingInfoEvent::DateChanged => this.refresh_session(None, cx),
         });
         self.meeting_info = Some((info, subscription));
         cx.notify();
     }
 
     /// Takes the stored session after a write that moved its revision, so the next rename's
-    /// conditional update does not report a conflict. With `draft_wins` (a generated title), a
-    /// title being typed stays in the input on the new base, so saving it replaces the stored
-    /// title.
-    fn refresh_session(&mut self, draft_wins: bool, cx: &mut Context<Self>) {
+    /// conditional update does not report a conflict. When the stored revision is `named_at`, the
+    /// title a summary job generated, a title being typed stays in the input on that base, so
+    /// saving it replaces the generated title; any other stored title keeps the conflict.
+    fn refresh_session(&mut self, named_at: Option<Arc<str>>, cx: &mut Context<Self>) {
         let Some(id) = self.session_id().cloned() else {
             return;
         };
@@ -2323,9 +2329,23 @@ impl NoteView {
                 return;
             };
             let _ = this.update(cx, |this, cx| {
-                // A rename, title reload, or version mutation in flight owns the session state.
-                if this.is_busy() || this.session_id() != Some(&id) {
+                if this.session_id() != Some(&id) {
                     return;
+                }
+                // A title save that started before the generated title landed settles first.
+                if named_at.is_some() && this.rename_state.is_saving() {
+                    this.named_refresh = named_at;
+                    return;
+                }
+                // A rename, title reload, or version mutation in flight owns the session state.
+                if this.is_busy() {
+                    return;
+                }
+                let generated = named_at.as_deref() == Some(session.summary.updated_at.as_ref());
+                if generated {
+                    // Clean summary editors reopen under the generated title.
+                    this.summary_editors
+                        .retain(|_, summary| summary.editor.read(cx).is_dirty());
                 }
                 let previous = this.current.as_ref().map(|s| s.summary.title.clone());
                 let stored = session.summary.title.clone();
@@ -2334,21 +2354,23 @@ impl NoteView {
                     // reports the conflict instead of overwriting the new title; discarding it
                     // shows the new title.
                     let input = this.title.read(cx).buffer.text.clone();
-                    if input != *stored {
-                        if previous.as_deref() != Some(input.as_str()) {
-                            if !draft_wins {
-                                this.newer_session =
-                                    this.current.clone().map(|base| (base, Arc::new(session)));
-                                return;
-                            }
-                        } else {
-                            this.title
-                                .update(cx, |title, cx| title.set_text(stored.to_string(), cx));
-                        }
+                    let draft = input != *stored && previous.as_deref() != Some(input.as_str());
+                    if draft && !generated {
+                        this.newer_session =
+                            this.current.clone().map(|base| (base, Arc::new(session)));
+                        return;
+                    }
+                    if input != *stored && !draft {
+                        this.title
+                            .update(cx, |title, cx| title.set_text(stored.to_string(), cx));
                     }
                     let session = Arc::new(session);
                     this.current = Some(session.clone());
                     cx.emit(NoteEvent::TitleUpdated(session));
+                    // A draft save that hit the generated title retries on top of it.
+                    if draft && this.rename_state.is_failed() {
+                        this.rename(cx);
+                    }
                 } else {
                     this.current = Some(Arc::new(session));
                 }
@@ -5802,6 +5824,7 @@ mod tests {
                     session: session.clone(),
                     document: first_doc.clone(),
                     title: "Sync".into(),
+                    named_at: None,
                 });
             });
         });
@@ -5866,6 +5889,7 @@ mod tests {
                     session,
                     document: first_doc.clone(),
                     title: "Sync".into(),
+                    named_at: None,
                 });
             });
         });
@@ -6047,69 +6071,112 @@ mod tests {
         futures::executor::block_on(ready.receive()).unwrap();
         let (note, cx) =
             cx.add_window_view(|window, cx| NoteView::new(runtime.clone(), window, cx));
-
-        // The summary job names an untitled note, then reports the stored title on completion.
-        let summarize = |cx: &mut gpui::VisualTestContext, draft: Option<&str>| {
+        let rename = |base: desktop_runtime::SessionSummary, title: &str| {
+            futures::executor::block_on(
+                runtime
+                    .rename_session(RenameSession {
+                        base,
+                        title: title.into(),
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()
+            .summary
+        };
+        let stored = |id: &SessionId| {
+            execute(
+                &runtime,
+                "SELECT title FROM sessions WHERE id = ?",
+                vec![json!(id.0.as_ref())],
+            )[0]["title"]
+                .clone()
+        };
+        // An untitled note open with `draft` typed, which the summary job then names.
+        let open = |cx: &mut gpui::VisualTestContext, draft: Option<&str>| {
             let session =
                 futures::executor::block_on(runtime.create_note("".into()).unwrap().receive())
                     .unwrap();
-            let id = session.summary.id.clone();
             note.update(cx, |note, cx| {
                 note.show(session.clone(), cx);
                 if let Some(draft) = draft {
                     note.edit_title_draft(draft.into(), cx);
                 }
             });
-            futures::executor::block_on(
-                runtime
-                    .rename_session(RenameSession {
-                        base: session.summary,
-                        title: "Pricing page launch".into(),
-                    })
-                    .unwrap()
-                    .receive(),
-            )
-            .unwrap();
+            let named = rename(session.summary.clone(), "Pricing page launch");
+            (session.summary.id, named)
+        };
+        let complete = |cx: &mut gpui::VisualTestContext, id: &SessionId, named_at: Arc<str>| {
             cx.update(|_, cx| {
                 SummaryJobs::global(cx).update(cx, |_, cx| {
                     cx.emit(SummaryEvent::Completed {
                         session: id.clone(),
                         document: DocumentId("summary".into()),
                         title: "Pricing page launch".into(),
+                        named_at: Some(named_at),
                     })
                 })
             });
-            settle(cx, |cx| {
-                note.read_with(cx, |note, _| {
-                    note.current.as_ref().is_some_and(|current| {
-                        current.summary.title.as_ref() == "Pricing page launch"
-                    })
-                })
-            });
-            id
+        };
+        let save_draft = |cx: &mut gpui::VisualTestContext| {
+            note.update(cx, |note, cx| note.rename(cx));
+            settle(cx, |cx| note.read_with(cx, |note, _| !note.is_renaming()));
         };
 
-        summarize(cx, None);
-        note.read_with(cx, |note, cx| {
-            assert_eq!(note.title.read(cx).buffer.text, "Pricing page launch");
-            assert!(!note.has_unsaved_title(cx));
+        // Nothing typed: the note shows the generated title.
+        let (id, named) = open(cx, None);
+        complete(cx, &id, named.updated_at);
+        settle(cx, |cx| {
+            note.read_with(cx, |note, cx| {
+                note.title.read(cx).buffer.text == "Pricing page launch"
+                    && !note.has_unsaved_title(cx)
+            })
         });
 
-        let id = summarize(cx, Some("Q3 pricing review"));
-        note.read_with(cx, |note, cx| {
-            assert_eq!(note.title.read(cx).buffer.text, "Q3 pricing review");
+        // Typed before the title was generated: saving the draft replaces it.
+        let (id, named) = open(cx, Some("Q3 pricing review"));
+        complete(cx, &id, named.updated_at);
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| {
+                note.current
+                    .as_ref()
+                    .is_some_and(|current| current.summary.title.as_ref() == "Pricing page launch")
+            })
         });
-        note.update(cx, |note, cx| note.rename(cx));
-        settle(cx, |cx| note.read_with(cx, |note, _| !note.is_renaming()));
+        note.read_with(cx, |note, cx| {
+            assert_eq!(note.title.read(cx).buffer.text, "Q3 pricing review")
+        });
+        save_draft(cx);
         note.read_with(cx, |note, _| assert!(!note.rename_state.is_failed()));
-        assert_eq!(
-            execute(
-                &runtime,
-                "SELECT title FROM sessions WHERE id = ?",
-                vec![json!(id.0.as_ref())],
-            )[0]["title"],
-            json!("Q3 pricing review")
-        );
+        assert_eq!(stored(&id), json!("Q3 pricing review"));
+
+        // Saved while the generated title was landing: the save retries on top of it.
+        let (id, named) = open(cx, Some("Hiring plan"));
+        let (release, gate) = futures::channel::oneshot::channel::<()>();
+        let blocked = runtime
+            .submit(move |_| async move {
+                let _ = gate.await;
+                Ok(())
+            })
+            .unwrap();
+        note.update(cx, |note, cx| note.rename(cx));
+        complete(cx, &id, named.updated_at);
+        release.send(()).unwrap();
+        futures::executor::block_on(blocked.receive()).unwrap();
+        settle(cx, |_| stored(&id) == json!("Hiring plan"));
+        note.read_with(cx, |note, _| assert!(!note.rename_state.is_failed()));
+
+        // Renamed in another window after the generated title: the draft still conflicts.
+        let (id, named) = open(cx, Some("Local draft"));
+        let named_at = named.updated_at.clone();
+        rename(named, "Other window");
+        complete(cx, &id, named_at);
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.newer_session.is_some())
+        });
+        save_draft(cx);
+        note.read_with(cx, |note, _| assert!(note.rename_state.is_failed()));
+        assert_eq!(stored(&id), json!("Other window"));
 
         drop(note);
         futures::executor::block_on(runtime.shutdown()).unwrap();
