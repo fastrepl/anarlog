@@ -2705,7 +2705,7 @@ mod tests {
         // A pipe holds the import inside its read until the newer version has synced.
         let path = fixture.directory.join("meeting.srt");
         assert!(
-            std::process::Command::new("mkfifo")
+            crate::platform::process::command("mkfifo")
                 .arg(&path)
                 .status()
                 .unwrap()
