@@ -9,7 +9,7 @@ category: "Comparisons"
 date: "2026-12-09"
 ---
 
-**Read AI is safe to use if a US-hosted cloud archive of your meetings is acceptable.** It documents SOC 2 Type II, AES-256 at rest plus TLS 1.2 in transit, a GDPR DPA for eligible Workspace customers, and an opt-in Customer Experience Program so meeting content is not used to train models unless you check that box. The real risks sit elsewhere: calendar auto-join defaults to every event, reports can spread additively when more than one person invites the assistant, data is stored in AWS us-east-1 in Northern Virginia, and Read AI, Inc. is a US company subject to the CLOUD Act even if a future disk volume sits in the EU.
+**Read AI is safe to use if a US-hosted cloud archive of your meetings is acceptable.** It documents SOC 2 Type II, AES-256 at rest plus TLS 1.2 in transit, a GDPR DPA for eligible Workspace customers, and an opt-in Customer Experience Program so meeting content is not used to train models unless you check that box. The real risks sit elsewhere: calendar auto-join defaults to every event, reports can spread additively when more than one person invites the assistant, data is stored in AWS us-east-1 in Northern Virginia, and as a US provider it falls under the CLOUD Act wherever its data is stored.
 
 This article is for two readers. An IT, security, or privacy lead deciding whether to allow [Read AI](https://www.read.ai/) into Zoom, Teams, or Meet. And a participant who found "read.ai meeting notes" on the roster and wants to know what happens to their speech, and how to get it out. I co-founded [Anarlog](/), an MIT-licensed local-first alternative, so the bias toward keeping transcripts on the device is explicit. Primary sources were checked on December 9, 2026. Nothing here is legal advice.
 
@@ -93,7 +93,7 @@ What the documents actually give you:
 
 - A claim that for eligible Workspace customers in the EU and EEA, Read acts as a processor under [GDPR Article 28](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng) and offers a DPA, with the EU-U.S. Data Privacy Framework and Standard Contractual Clauses as transfer safeguards ([privacy page](https://www.read.ai/privacy); DPA via [trust.read.ai](https://trust.read.ai/)).
 - Active [DPF participation](https://www.dataprivacyframework.gov/participant/9561) for EU-U.S., UK Extension, and Swiss-U.S., covering HR and non-HR data.
-- An EU and UK [Article 27](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng) representative (Adam Brogden of GDPRLocal Ltd., `contact@gdprlocal.com`) named in the privacy policy.
+- An EU and UK [Article 27](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng) representative (GDPRLocal Ltd.) named in the privacy policy.
 - A data-subject request form at [read.ai/account-and-privacy-center/data-subject-request](https://www.read.ai/account-and-privacy-center/data-subject-request).
 - Documented storage in AWS us-east-1, United States. International transfers are to "servers located in the United States and other countries."
 
@@ -101,7 +101,7 @@ What they do not give you:
 
 - **EU-only processing.** There is no published EU region for meeting audio and transcripts. "Contact sales about another location" is not residency you can put in a record of processing.
 - A guarantee that employee "consent" is a valid [Article 6](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng) basis. [GDPR Recital 43](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng) treats consent as not freely given where there is a clear imbalance between the data subject and the controller, "in particular where the controller is a public authority." A meeting-join prompt is not a substitute for a lawful basis your DPO has documented.
-- An answer for German Works Councils. [Section 87(1) no. 6 BetrVG](https://www.gesetze-im-internet.de/betrvg/__87.html) gives the Betriebsrat co-determination over technical systems **designed to** monitor behavior or performance. Read Score, talk-time analytics, inferred affect, and a searchable org-wide recap archive are that kind of system even if HR promises not to look.
+- An answer for German Works Councils. [Section 87(1) no. 6 BetrVG](https://www.gesetze-im-internet.de/betrvg/__87.html) gives the Betriebsrat co-determination over technical systems **designed to** monitor behavior or performance. German case law reads "designed to" as objectively capable of monitoring, so features like Read Score, talk-time analytics, inferred affect, and a searchable org-wide recap archive are likely to trigger co-determination. Brief the Betriebsrat and get the works agreement before rollout.
 
 **The CLOUD Act is about control, not the city on the rack.** [18 U.S.C. section 2713](https://www.law.cornell.edu/uscode/text/18/2713), enacted through the CLOUD Act, requires a US provider of electronic communication or remote computing services to preserve or disclose customer records in its "possession, custody, or control, regardless of whether such communication, record, or other information is located within or outside of the United States." The [US Department of Justice CLOUD Act overview](https://www.justice.gov/criminal/cloud-act-resources) describes that as access to electronic information held by US-based global providers, wherever it happens to be located. An EU disk volume would not remove a Seattle parent from that statute.
 
