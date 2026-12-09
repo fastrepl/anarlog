@@ -51,17 +51,17 @@ Under **Settings → Intelligence**, you can choose a model family instead of Au
 
 - **Claude Sonnet**, **Claude Opus**, and **Claude Haiku**
 - **GPT Sol**, **GPT Astra**, **GPT Terra**, and **GPT Luna**
-- **Gemini Pro** and **Gemini Flash**
-- **Grok** and **Kimi**
+- **Gemini Pro**, **Gemini Flash**, **Gemini Neon**, **Gemini Hydrogen**, and **Gemini Carbon**
+- **Grok**, **Kimi**, and **Kimi Pro**
 - **DeepSeek Pro** and **DeepSeek Flash**
 - **GLM** and **GLM Flash**
 
-Anarlog tries your selected model first, then Claude Sonnet if needed. These choices track model families; use your own provider when you need a fixed model ID. **DeepSeek Pro** and **GLM** accept text only, so their selections disable image attachments. Requests containing audio continue to use the audio route below.
+On a trial, **Claude Opus**, **GPT Astra**, **Gemini Pro**, **Gemini Neon**, and **Gemini Carbon** need a paid plan; the other choices are available. Anarlog tries your selected model first, then Claude Sonnet if needed. These choices track model families; use your own provider when you need a fixed model ID. **DeepSeek Pro** and **GLM** accept text only, so their selections disable image attachments. Requests containing audio continue to use the audio route below.
 
 Hosted Intelligence requests that contain audio use a separate ordered model pool:
 
-1. `google/gemini-3.1-pro-preview`
-2. `google/gemini-3.6-flash`
+1. `google/gemini-4-hydrogen`
+2. `google/gemini-3.8-flash`
 3. `mistralai/voxtral-small-24b-2507`
 
 This audio-capable Intelligence route is separate from normal meeting transcription.
@@ -115,6 +115,12 @@ When you configure a provider with your own API key:
 - The provider's pricing, retention, and training policies apply.
 
 Anarlog supports dedicated provider integrations and OpenAI-compatible endpoints. Intelligence model lists are loaded from the provider when its API supports discovery, so **Settings → Intelligence** is the current source of truth for available model IDs.
+
+### Model list updates
+
+When you open **Settings → Transcription** or **Settings → Intelligence**, the desktop app checks `https://fastrepl.github.io/model-catalog/v1/manifest.json` for updated model lists, at most once a day. The check is a plain GET with no account, device, or usage identifiers; GitHub, which hosts the file, sees the request like any web request. The file only changes which model IDs and names Settings offers, and which model a new provider setup starts with; saved choices stay as they are. It never changes where Anarlog sends your requests or API keys.
+
+To use the lists built into your installed version instead, turn off **Settings → General → Update model lists**, or set `model_catalog_updates` to `false` in [managed settings](/enterprise/managed-deployment). This only stops the catalog download: when a provider's API lists its models, Settings still shows that live list.
 
 You can also connect a subscription for Intelligence instead of an API key: **Claude**, **ChatGPT**, **Grok**, **GitHub Copilot**, or **Kimi Code**. Open **Settings → Intelligence → Configure Providers** and use **Connect**.
 

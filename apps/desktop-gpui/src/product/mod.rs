@@ -1,6 +1,7 @@
 pub mod account;
 mod account_view;
 pub mod assets;
+pub mod catalog_remote;
 pub mod cloud;
 mod controls;
 pub mod crm;
@@ -288,6 +289,20 @@ impl ProductPane {
         self.active.id
     }
 
+    /// Drops a model list check that hasn't started once no model list is on screen.
+    fn hide_model_lists(&mut self, cx: &mut Context<Self>) {
+        if let Some(providers) = &self.providers {
+            providers.update(cx, |view, _| view.hide());
+        }
+    }
+
+    /// No model list check starts while the main window is hidden or inactive.
+    pub fn set_main_window_hidden(&mut self, hidden: bool, cx: &mut Context<Self>) {
+        if let Some(providers) = &self.providers {
+            providers.update(cx, |view, _| view.set_window_hidden(hidden));
+        }
+    }
+
     pub fn cancel_shortcut_capture(&mut self, cx: &mut Context<Self>) {
         if let Some(preferences) = &self.preferences {
             preferences.update(cx, |view, cx| view.cancel_shortcut_capture(cx));
@@ -312,6 +327,9 @@ impl ProductPane {
     }
 
     fn show_surface(&mut self, surface: Option<Surface>, cx: &mut Context<Self>) {
+        if surface.is_some() || !matches!(self.active.id, "transcription" | "intelligence") {
+            self.hide_model_lists(cx);
+        }
         if let Some(previous) = self.service.take() {
             previous.update(cx, |view, cx| view.suspend(cx));
         }

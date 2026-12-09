@@ -673,7 +673,7 @@ fn event_session_insert_statement(
     statement(
         format!(
             "INSERT INTO sessions(id,workspace_id,owner_user_id,title,started_at,ended_at,event_id,external_event_id,external_provider,series_id,event_json)
-                SELECT ?1,NULLIF((SELECT json_extract(value_json,'$.workspace_id') FROM app_settings WHERE id='cloudsync_workspace_binding'),''),
+                SELECT ?1,(SELECT workspace_id FROM new_note_homes WHERE event_id=?3),
                     COALESCE((SELECT library_workspace_id FROM local_library_connections WHERE active=1),NULLIF(NULLIF(?6,''),'00000000-0000-0000-0000-000000000000'),NULLIF((SELECT json_extract(value_json,'$.workspace_id') FROM app_settings WHERE id='cloudsync_workspace_binding'),'')),
                     title,started_at,ended_at,id,tracking_id_event,provider,recurrence_series_id,?2
                 FROM events WHERE id=?3 AND deleted_at IS NULL{schedule_guard}
@@ -3522,6 +3522,84 @@ mod tests {
             .unwrap();
         // Only a newly created note is filed.
         assert_eq!(&*folder("sync-1").await, "");
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn new_notes_follow_their_calendar_account_and_default_home() {
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: root.path().join("homes.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        runtime
+            .submit(|services| async move {
+                for sql in [
+                    "INSERT INTO calendars(id,provider,connection_id) VALUES ('work','google','connection-1'),('family','google','connection-2')",
+                    "INSERT INTO events(id,tracking_id_event,calendar_id,title,started_at,ended_at) VALUES
+                        ('review','t1','work','Review','2026-11-16T09:00:00Z','2026-11-16T10:00:00Z'),
+                        ('dinner','t2','family','Dinner','2026-11-16T19:00:00Z','2026-11-16T20:00:00Z')",
+                    "INSERT INTO app_settings(id,value_json) SELECT 'note_home_default',value_json FROM app_settings WHERE id='device_home_workspace_id'",
+                    "INSERT INTO note_home_rules(id,match_kind,match_value,home_workspace_id)
+                        SELECT 'work','calendar_account','google:connection-1',json_extract(value_json,'$.workspace_id')
+                        FROM app_settings WHERE id='cloudsync_workspace_binding'",
+                ] {
+                    services.executor.execute(sql.into(), vec![]).await.map_err(failure)?;
+                }
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        let home = |id: String| {
+            let runtime = runtime.clone();
+            async move {
+                runtime
+                    .submit(move |services| async move {
+                        let rows = services
+                            .executor
+                            .execute(
+                                "SELECT CASE workspace_id
+                                    WHEN (SELECT json_extract(value_json,'$') FROM app_settings WHERE id='device_home_workspace_id') THEN 'device'
+                                    WHEN (SELECT json_extract(value_json,'$.workspace_id') FROM app_settings WHERE id='cloudsync_workspace_binding') THEN 'personal'
+                                    ELSE workspace_id END AS home
+                                 FROM sessions WHERE id = ?"
+                                    .into(),
+                                vec![json!(id)],
+                            )
+                            .await
+                            .map_err(failure)?;
+                        Ok(field(&rows[0], "home"))
+                    })
+                    .unwrap()
+                    .receive()
+                    .await
+                    .unwrap()
+            }
+        };
+        let event_note = |event: &'static str| {
+            let runtime = runtime.clone();
+            async move {
+                open_event(&runtime, event.into(), None)
+                    .unwrap()
+                    .receive()
+                    .await
+                    .unwrap()
+                    .0
+                    .to_string()
+            }
+        };
+        let note = runtime
+            .create_note("Ad hoc".into())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert_eq!(&*home(note.summary.id.0.to_string()).await, "device");
+        assert_eq!(&*home(event_note("review").await).await, "personal");
+        assert_eq!(&*home(event_note("dinner").await).await, "device");
         runtime.shutdown().await.unwrap();
     }
 

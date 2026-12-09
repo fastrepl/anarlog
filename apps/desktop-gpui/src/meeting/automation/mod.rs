@@ -726,8 +726,14 @@ impl MeetingAutomation {
     }
 }
 
-/// Called when a summary finishes saving, from wherever it was generated.
+/// Called when a summary finishes saving, from wherever it was generated. With the app lock on,
+/// the notification leaves out the note's title, since it can stay on screen after a relock.
 pub fn summary_ready(session: &SessionId, title: &str, cx: &mut App) {
+    let title = if crate::application::lock::enforced(cx) {
+        ""
+    } else {
+        title
+    };
     if let Some(automation) = MeetingAutomation::global(cx) {
         automation.update(cx, |automation, _| automation.summary_ready(session, title));
     }
@@ -1020,5 +1026,89 @@ impl Platform for NativePlatform {
             .into_iter()
             .map(|app| MicApp::new(app.id, app.name))
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use super::*;
+
+    #[derive(Default)]
+    struct Recorder(Mutex<Vec<Notification>>);
+
+    impl Platform for Recorder {
+        fn start(&self, _: Sink) {}
+
+        fn show(&self, notification: &Notification) -> Result<()> {
+            self.0.lock().unwrap().push(notification.clone());
+            Ok(())
+        }
+
+        fn clear(&self) {}
+
+        fn do_not_disturb(&self) -> bool {
+            false
+        }
+
+        fn play(&self, _: &'static str) {}
+
+        fn request_attention(&self) {}
+
+        fn open_url(&self, _: &str) -> Result<()> {
+            Ok(())
+        }
+
+        fn installed_apps(&self) -> Vec<MicApp> {
+            Vec::new()
+        }
+    }
+
+    #[gpui::test]
+    fn the_app_lock_keeps_the_note_title_out_of_the_summary_notification(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use futures::executor::block_on;
+
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        let recorder = Arc::new(Recorder::default());
+        cx.update(|cx| cx.set_global(Installed(recorder.clone())));
+        let (_, cx) = cx.add_window_view(|_, _| gpui::Empty);
+        let automation = cx.update(|window, cx| {
+            cx.new(|cx| MeetingAutomation::new(runtime.clone(), None, window, cx))
+        });
+        automation.update(cx, |automation, _| automation.window_active = false);
+        let session = SessionId("s-summary".into());
+        let ready = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|_, cx| summary_ready(&session, "Board offsite", cx));
+            recorder
+                .0
+                .lock()
+                .unwrap()
+                .pop()
+                .expect("a notification")
+                .message
+        };
+
+        assert!(ready(cx).contains("Board offsite"));
+
+        let approve = cx.update(|_, cx| crate::application::lock::lock_for_test(cx));
+        cx.run_until_parked();
+        assert!(!ready(cx).contains("Board offsite"));
+
+        approve.store(true, std::sync::atomic::Ordering::SeqCst);
+        cx.update(|_, cx| crate::application::lock::unlock_app(cx).detach());
+        cx.run_until_parked();
+        assert!(cx.read(|cx| !crate::application::lock::is_gated(cx)));
+        assert!(!ready(cx).contains("Board offsite"));
+
+        block_on(runtime.shutdown()).unwrap();
     }
 }
