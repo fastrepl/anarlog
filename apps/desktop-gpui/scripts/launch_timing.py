@@ -101,6 +101,20 @@ class Windows:
         length = self.libproc.proc_pidpath(pid, buffer, 4096)
         return buffer.value[:length].decode(errors="replace") if length > 0 else ""
 
+    def processes(self, binary: Path) -> set[int]:
+        """Pids of the running processes started from 'binary'."""
+        target = os.path.realpath(binary)
+        count = self.libproc.proc_listallpids(None, 0)
+        if count <= 0:
+            return set()
+        pids = (ctypes.c_int * (count + 64))()
+        count = self.libproc.proc_listallpids(pids, ctypes.sizeof(pids))
+        return {
+            pid
+            for pid in pids[: max(count, 0)]
+            if pid and (path := self.path(pid)) and os.path.realpath(path) == target
+        }
+
     def owners(self) -> set[int]:
         return {pid for pid, _ in self.visible()}
 
@@ -159,6 +173,16 @@ def executable(app: Path) -> Path:
         return app
     with info.open("rb") as file:
         return app / "Contents" / "MacOS" / plistlib.load(file)["CFBundleExecutable"]
+
+
+def is_anarlog(app: Path) -> bool:
+    """Anarlog bundles are com.hyprnote.*; a bare executable here is always Anarlog."""
+    info = app / "Contents" / "Info.plist"
+    if not info.is_file():
+        return True
+    with info.open("rb") as file:
+        identifier = plistlib.load(file).get("CFBundleIdentifier", "")
+    return identifier.startswith("com.hyprnote.")
 
 
 def read_marks(path: Path) -> dict[str, int]:
@@ -233,8 +257,11 @@ def drop_caches(app: Path, profile: Path | None) -> str:
         if MACOS
         else ["sudo", "-n", "sh", "-c", "sync; echo 3 > /proc/sys/vm/drop_caches"]
     )
-    if subprocess.run(command, capture_output=True).returncode == 0:
-        return "purge" if MACOS else "drop_caches"
+    try:
+        if subprocess.run(command, capture_output=True).returncode == 0:
+            return "purge" if MACOS else "drop_caches"
+    except FileNotFoundError:
+        pass
     evict([app] + ([profile] if profile else []))
     return "evict"
 
@@ -259,6 +286,11 @@ class Launch:
         args = (["--profile", str(self.profile)] if self.profile else []) + self.args
         env = {"ANLG_STARTUP_TIMING": str(self.marks)} if self.profile else {}
         before = self.windows.owners() if self.windows else set()
+        running = (
+            self.windows.processes(executable(self.app))
+            if self.windows and not self.direct
+            else set()
+        )
         deadline = time.monotonic() + TIMEOUT_S
         if self.direct:
             command = [str(executable(self.app))] + args
@@ -281,6 +313,10 @@ class Launch:
             seen = self.windows.first(self.app, before, deadline, self.process)
             if seen:
                 window, self.pid = seen
+            elif not self.direct:
+                # No window before the deadline; still quit the instance 'open' started.
+                launched = self.windows.processes(executable(self.app)) - running
+                self.pid = min(launched, default=None)
         marks = wait_for_mark(self.marks, until, deadline) if self.profile else {}
         result = {"window": window}
         result.update(marks)
@@ -414,6 +450,10 @@ def main() -> int:
     if not app.exists():
         parser.error(f"{app} does not exist")
     profile = options.profile.resolve() if options.profile else None
+    if not profile and is_anarlog(app):
+        parser.error(
+            "Anarlog needs an isolated --profile; without one it opens real data"
+        )
     label = options.label or app.name
     with tempfile.TemporaryDirectory(prefix="launch-timing-") as scratch:
         launch = Launch(

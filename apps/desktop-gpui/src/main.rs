@@ -175,9 +175,9 @@ fn main() -> anyhow::Result<()> {
                 root
             },
         );
-        desktop_gpui::startup_timing::mark("window_opened");
         match result {
             Ok(main) => {
+                desktop_gpui::startup_timing::mark("window_opened");
                 let mut dock = desktop_gpui::platform::dock::DockIndicator::default();
                 cx.spawn(async move |cx| {
                     loop {
