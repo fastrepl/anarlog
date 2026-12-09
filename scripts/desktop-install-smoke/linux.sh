@@ -15,14 +15,16 @@ mkdir -p "$out"
 
 sudo apt-get install -y "$deb" >"$out/apt.log" 2>&1
 package=$(dpkg-deb --field "$deb" Package)
-exe=$(dpkg -L "$package" | grep -m1 '^/usr/bin/')
+# The bundler names the app's binary after the package; the package also ships anarlog-cli.
+exe="/usr/bin/$package"
 
 failures=()
 if "$exe" --print-package >"$out/print-package.json" 2>"$out/print-package.err"; then
   jq -e --arg channel "$channel" --arg version "$version" \
     '.channel == $channel and .version == $version and .bundle_type == "Deb" and .resources != null' \
-    "$out/print-package.json" >/dev/null ||
-    failures+=("--print-package reported $(jq -c . "$out/print-package.json"), expected $channel $version Deb with resources")
+    "$out/print-package.json" >/dev/null &&
+    [[ -d "$(jq -r .resources "$out/print-package.json")" ]] ||
+    failures+=("--print-package reported $(jq -c . "$out/print-package.json"), expected $channel $version Deb with an existing resources directory")
 else
   failures+=("--print-package failed")
 fi
