@@ -330,6 +330,7 @@ pub fn former_labels(page: Page) -> &'static [&'static str] {
     match page.id {
         "app" => &["Appearance"],
         "account" => &["Billing"],
+        "privacy" => &["Permissions"],
         _ => &[],
     }
 }
