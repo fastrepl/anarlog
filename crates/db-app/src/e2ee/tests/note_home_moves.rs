@@ -92,3 +92,117 @@ async fn a_moved_note_leaves_other_devices_and_their_later_edits_become_conflict
         (on_device.as_str(), "body", "remote", "\"Agenda from B\"")
     );
 }
+
+#[tokio::test]
+async fn old_home_edits_to_a_moved_note_keep_untimed_transcript_and_relationship_values() {
+    let workspace_keys = keys("account-a");
+    let a = device_of("account-a").await;
+    sqlx::query(
+        "INSERT INTO humans (id, workspace_id, name, email) VALUES
+           ('ada', 'account-a', 'Ada', 'ada@acme.com'), ('bob', 'account-a', 'Bob', 'bob@acme.com');
+         INSERT INTO sessions (id, workspace_id, owner_user_id, title)
+           VALUES ('note', 'account-a', 'account-a', 'Plan');
+         INSERT INTO session_participants (id, workspace_id, session_id, human_id)
+           VALUES ('with-ada', 'account-a', 'note', 'ada');
+         INSERT INTO transcripts (id, workspace_id, session_id, words_json)
+           VALUES ('transcript', 'account-a', 'note', '[{\"id\":\"w0\"}]')",
+    )
+    .execute(a.pool())
+    .await
+    .unwrap();
+    encrypt_e2ee_replica_changes(a.pool(), &workspace_keys)
+        .await
+        .unwrap();
+    let on_device = crate::ensure_device_home(a.pool()).await.unwrap();
+    crate::move_session_home(a.pool(), "note", &on_device)
+        .await
+        .unwrap();
+
+    let after_move = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64
+        + 60_000;
+    let key = workspace_keys["account-a"].active();
+    for (table, row_id, field, edited_at_ms, value) in [
+        ("sessions", "note", "title", None, json!("Plan from B")),
+        (
+            "session_participants",
+            "with-ada",
+            "human_id",
+            Some(after_move),
+            json!("bob"),
+        ),
+        (
+            "transcripts",
+            "transcript",
+            "words_json#0",
+            Some(after_move),
+            json!([{ "id": "w0" }, { "id": "w1" }]),
+        ),
+    ] {
+        let sealed = key
+            .seal_field_at(
+                "account-a",
+                table,
+                row_id,
+                field,
+                "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                100,
+                false,
+                edited_at_ms,
+                value,
+            )
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO e2ee_records (id, workspace_id, payload) VALUES (?, 'account-a', ?)
+             ON CONFLICT(id) DO UPDATE SET payload = excluded.payload",
+        )
+        .bind(sealed.record_id)
+        .bind(sealed.payload)
+        .execute(a.pool())
+        .await
+        .unwrap();
+    }
+    let stats = apply_e2ee_replica_changes(a.pool(), &workspace_keys)
+        .await
+        .unwrap();
+
+    assert_eq!(stats.recorded_conflicts, 3);
+    let bob_on_device: String = sqlx::query_scalar(
+        "SELECT id FROM humans WHERE workspace_id = ? AND email = 'bob@acme.com'",
+    )
+    .bind(&on_device)
+    .fetch_one(a.pool())
+    .await
+    .unwrap();
+    let mut kept = Vec::new();
+    for (table, row_id) in [
+        ("sessions", "note"),
+        ("session_participants", "with-ada"),
+        ("transcripts", "transcript"),
+    ] {
+        for conflict in list_e2ee_field_conflicts(a.pool(), table, row_id, false)
+            .await
+            .unwrap()
+        {
+            kept.push((
+                conflict.workspace_id,
+                conflict.field_name,
+                conflict.value_json,
+            ));
+        }
+    }
+    assert_eq!(
+        kept,
+        [
+            ("title", json!("Plan from B")),
+            ("human_id", json!(bob_on_device)),
+            (
+                "words_json",
+                json!(json!([{ "id": "w0" }, { "id": "w1" }]).to_string())
+            ),
+        ]
+        .map(|(field, value)| (on_device.clone(), field.to_string(), value.to_string()))
+    );
+}

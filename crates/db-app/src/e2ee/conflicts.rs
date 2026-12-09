@@ -1,10 +1,15 @@
+use std::collections::BTreeMap;
+
 use serde::Serialize;
 use serde_json::Value;
 use sqlx::{Sqlite, SqlitePool, Transaction};
 
+use super::chunks::{
+    ChunkPart, chunk_size_for, join_chunks, parse_array, parse_chunk_field, split_chunks,
+};
 use super::library::LibraryIdentity;
 use super::replica_apply::field_keeps_conflict_copies;
-use super::replica_storage::{read_field, table_columns, update_field};
+use super::replica_storage::{read_column, read_field, table_columns, update_field};
 use super::{
     DecryptedRecord, E2EE_DOMAIN_TABLES, E2eeReplicaError, E2eeReplicaResult, ROW_MANIFEST_FIELD,
 };
@@ -93,9 +98,10 @@ pub(super) async fn keep_edits_to_moved_row(
     };
     let identity = LibraryIdentity::load(&mut **transaction, workspace_id).await?;
     let row_id = identity.local_row_id(table, row_id);
-    let Some((home, moved_at_ms)): Option<(String, i64)> =
+    let Some((home, owner, moved_at_ms)): Option<(String, String, i64)> =
         sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT row.workspace_id,
+               COALESCE((SELECT owner_user_id FROM sessions WHERE id = row.{session_column}), ''),
                CAST((julianday(moved.created_at) - 2440587.5) * 86400000 AS INTEGER)
              FROM {table} AS row
              JOIN note_home_moves AS moved ON moved.session_id = row.{session_column}
@@ -110,45 +116,161 @@ pub(super) async fn keep_edits_to_moved_row(
         return Ok(None);
     };
     let mut recorded = 0;
+    let mut chunked = BTreeMap::<&str, Vec<&DecryptedRecord>>::new();
     for record in records {
         let field = &record.field;
-        let edited_after_move = field.edited_at_ms.is_some_and(|edited_at_ms| {
+        // An edit without a time can't be placed before the move, so it's kept.
+        let edited_after_move = field.edited_at_ms.is_none_or(|edited_at_ms| {
             i64::try_from(edited_at_ms).unwrap_or(i64::MAX) > moved_at_ms
         });
-        if field.field == ROW_MANIFEST_FIELD
-            || field.deleted
-            || !edited_after_move
-            || !field_keeps_conflict_copies(&field.field)
-        {
+        if field.field == ROW_MANIFEST_FIELD || field.deleted || !edited_after_move {
+            continue;
+        }
+        if let Some((column, _)) = parse_chunk_field(table, &field.field) {
+            chunked.entry(column).or_default().push(record);
+            continue;
+        }
+        if !field_keeps_conflict_copies(&field.field) {
             continue;
         }
         let value = identity.to_local(table, &field.field, field.value.clone());
-        if read_field(transaction, table, &home, row_id, &field.field).await? == Some(value.clone())
-        {
-            continue;
-        }
-        let kept = record_conflict(
+        let value =
+            relink_into_home(transaction, table, &field.field, value, &home, &owner).await?;
+        recorded += keep_moved_edit(
             transaction,
-            &ConflictCopy {
-                id: format!("{}:{}", record.record_id, record.payload_hash),
-                workspace_id: &home,
-                table_name: table,
-                row_id,
-                field_name: &field.field,
-                lost_side: ConflictLoser::Remote,
-                writer_id: &field.writer_id,
-                revision: i64::try_from(field.revision)
-                    .map_err(|_| E2eeReplicaError::InvalidRow)?,
-                edited_at_ms: field
-                    .edited_at_ms
-                    .map(|ms| i64::try_from(ms).unwrap_or(i64::MAX)),
-                value: &value,
-            },
+            &home,
+            table,
+            row_id,
+            &field.field,
+            &[record],
+            value,
         )
         .await?;
-        recorded += u64::from(kept);
+    }
+    for (column, records) in chunked {
+        let value = with_edited_chunks(transaction, &home, table, row_id, column, &records).await?;
+        recorded +=
+            keep_moved_edit(transaction, &home, table, row_id, column, &records, value).await?;
     }
     Ok(Some(recorded))
+}
+
+/// The move relinked the note's contacts and tags to their copies in its new
+/// home, so a relationship edited in the old home is relinked the same way.
+/// The owner's own human is shared by every home.
+async fn relink_into_home(
+    transaction: &mut Transaction<'_, Sqlite>,
+    table: &str,
+    field: &str,
+    value: Value,
+    home: &str,
+    owner: &str,
+) -> E2eeReplicaResult<Value> {
+    let (linked_table, match_column) = match (table, field) {
+        ("session_participants", "human_id") | ("action_items", "assignee_human_id") => {
+            ("humans", "email")
+        }
+        ("session_tags", "tag_id") => ("tags", "name"),
+        _ => return Ok(value),
+    };
+    let Some(linked_id) = value.as_str().filter(|id| !id.is_empty() && *id != owner) else {
+        return Ok(value);
+    };
+    let copy =
+        crate::note_homes::copy_into_home(transaction, linked_table, match_column, linked_id, home)
+            .await?;
+    Ok(copy.map_or(value, Value::from))
+}
+
+/// The moved row's chunked column with the edited chunks in place of its own.
+async fn with_edited_chunks(
+    transaction: &mut Transaction<'_, Sqlite>,
+    home: &str,
+    table: &str,
+    row_id: &str,
+    column: &str,
+    records: &[&DecryptedRecord],
+) -> E2eeReplicaResult<Value> {
+    let chunk_size = chunk_size_for(table, column).unwrap_or(1);
+    let mut chunks = read_column(transaction, table, home, row_id, column)
+        .await?
+        .as_ref()
+        .and_then(parse_array)
+        .map(|items| split_chunks(&items, chunk_size))
+        .unwrap_or_default();
+    let mut count = None;
+    for record in records {
+        match parse_chunk_field(table, &record.field.field) {
+            Some((_, ChunkPart::Count)) => {
+                count = record
+                    .field
+                    .value
+                    .as_u64()
+                    .map(|count| count.min(1 << 20) as usize);
+            }
+            Some((_, ChunkPart::Index(index))) if index < 1 << 20 => {
+                if chunks.len() <= index {
+                    chunks.resize(index + 1, Vec::new());
+                }
+                chunks[index] = record.field.value.as_array().cloned().unwrap_or_default();
+            }
+            _ => {}
+        }
+    }
+    if let Some(count) = count {
+        chunks.resize(count, Vec::new());
+    }
+    Ok(join_chunks(&chunks))
+}
+
+async fn keep_moved_edit(
+    transaction: &mut Transaction<'_, Sqlite>,
+    home: &str,
+    table: &str,
+    row_id: &str,
+    field_name: &str,
+    records: &[&DecryptedRecord],
+    value: Value,
+) -> E2eeReplicaResult<u64> {
+    let Some(latest) = records
+        .iter()
+        .max_by_key(|record| (record.field.edited_at_ms, record.field.revision))
+    else {
+        return Ok(0);
+    };
+    if read_field(transaction, table, home, row_id, field_name).await? == Some(value.clone()) {
+        return Ok(0);
+    }
+    let mut versions = records
+        .iter()
+        .map(|record| format!("{}:{}", record.record_id, record.payload_hash))
+        .collect::<Vec<_>>();
+    versions.sort_unstable();
+    let id = match versions.as_slice() {
+        [version] => version.clone(),
+        versions => anlg_e2ee::payload_hash(&versions.join("\n")),
+    };
+    let kept = record_conflict(
+        transaction,
+        &ConflictCopy {
+            id,
+            workspace_id: home,
+            table_name: table,
+            row_id,
+            field_name,
+            lost_side: ConflictLoser::Remote,
+            writer_id: &latest.field.writer_id,
+            revision: i64::try_from(latest.field.revision)
+                .map_err(|_| E2eeReplicaError::InvalidRow)?,
+            edited_at_ms: latest
+                .field
+                .edited_at_ms
+                .map(|ms| i64::try_from(ms).unwrap_or(i64::MAX)),
+            value: &value,
+        },
+    )
+    .await?;
+    Ok(u64::from(kept))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, sqlx::FromRow)]
