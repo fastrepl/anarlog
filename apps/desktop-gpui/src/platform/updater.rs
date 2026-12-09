@@ -363,14 +363,13 @@ fn install_pending_file(version: &str, path: &Path, channel_run: bool) -> Result
         .enable_all()
         .build()
         .map_err(failure)?;
-    let check = tokio::time::timeout(LAUNCH_CHECK_TIMEOUT, updater.check_now());
-    let offered = match runtime.block_on(check) {
-        Ok(Ok(offered)) => offered,
-        Ok(Err(error)) => {
+    let offered = match block_on_within(&runtime, LAUNCH_CHECK_TIMEOUT, updater.check_now()) {
+        Some(Ok(offered)) => offered,
+        Some(Err(error)) => {
             tracing::info!(%error, "the pending update waits for the feed");
             return Ok(None);
         }
-        Err(_) => return Ok(None),
+        None => return Ok(None),
     };
     // Only the exact version downloaded installs: one the feed withdrew or replaced (a rollback
     // or a newer release) is dropped.
@@ -381,6 +380,16 @@ fn install_pending_file(version: &str, path: &Path, channel_run: bool) -> Result
     runtime
         .block_on(NativeInstaller::current()?.install(update))
         .map(Some)
+}
+
+/// `future` on `runtime` for at most `limit`; `None` once it runs out. The timer starts inside
+/// the runtime, which Tokio requires.
+fn block_on_within<T>(
+    runtime: &tokio::runtime::Runtime,
+    limit: Duration,
+    future: impl Future<Output = T>,
+) -> Option<T> {
+    runtime.block_on(async { tokio::time::timeout(limit, future).await.ok() })
 }
 
 /// The installed package an update replaces.
@@ -749,6 +758,23 @@ mod tests {
         assert_eq!(managed_automatic_updates(&policy), Some(false));
         fs::write(&policy, "{").unwrap();
         assert_eq!(managed_automatic_updates(&policy), None);
+    }
+
+    #[test]
+    fn the_launch_feed_check_gives_up_after_its_time_limit() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let silent_feed = std::future::pending::<()>();
+        assert_eq!(
+            block_on_within(&runtime, Duration::from_millis(10), silent_feed),
+            None
+        );
+        assert_eq!(
+            block_on_within(&runtime, LAUNCH_CHECK_TIMEOUT, async { 1 }),
+            Some(1)
+        );
     }
 
     #[test]
