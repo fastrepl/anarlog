@@ -60,6 +60,26 @@ confirm_quit() {
   sleep 2
   shot "$tag-after-confirm-click"
 }
+# Polls every running copy of the app for a toast for $2 seconds from now, in the background;
+# its marker file and screenshot are named after $1.
+watch_toast() {
+  local tag=$1 seconds=$2 re='(?i)account updated|configure cloud sign-in'
+  rm -f "$out/$tag-toast-seen"
+  (
+    local end=$((SECONDS + seconds)) pid
+    while ((SECONDS < end)); do
+      for pid in $(app_pids); do
+        if "$ax" has "$pid" "$re" 0 >/dev/null 2>&1; then
+          echo "pid=$pid +$((seconds - (end - SECONDS)))s" >"$out/$tag-toast-seen"
+          shot "$tag-toast"
+          exit 0
+        fi
+      done
+      sleep 0.3
+    done
+  ) &
+  toast_watcher=$!
+}
 cmd_key() { frontmost; osascript -e "tell application \"System Events\" to keystroke \"$1\" using command down"; note "pressed Cmd+$1"; }
 launch() {
   launch_n=$((launch_n + 1))
@@ -385,11 +405,13 @@ if [[ "$mode" == prove ]]; then
   state S6-killed
   case "$channel" in stable) scheme=anarlog ;; *) scheme="anarlog-$channel" ;; esac
   link="$scheme://billing/refresh"
+  watch_toast S6 45
   open --stdout "$out/L-S6-link.log" --stderr "$out/L-S6-link.log" "$link" || open "$link"
   note "opened $link with the app closed and $version_b pending"
   sample_launch S6-link-launch 25
   wait_window 60
-  opened=0; has '(?i)account updated|configure cloud sign-in' 10 && opened=1
+  wait "$toast_watcher"
+  opened=0; [[ -f "$out/S6-toast-seen" ]] && opened=1 && note "S6 toast seen: $(cat "$out/S6-toast-seen")"
   shot S6-a-link-opened
   dump S6-link-launch
   if [[ $opened == 0 ]]; then
@@ -418,10 +440,12 @@ if [[ "$mode" == prove ]]; then
   # Control: the same cold link launch with nothing pending shows the link's toast.
   rm -rf "$pending_dir"
   state S6c-before
+  watch_toast S6c 45
   open --stdout "$out/L-S6c-link.log" --stderr "$out/L-S6c-link.log" "$link" || open "$link"
   note "opened $link with the app closed and nothing pending"
   wait_window 60
-  opened=0; has '(?i)account updated|configure cloud sign-in' 25 && opened=1
+  wait "$toast_watcher"
+  opened=0; [[ -f "$out/S6c-toast-seen" ]] && opened=1 && note "S6c toast seen: $(cat "$out/S6c-toast-seen")"
   shot S6c-link-opened-nothing-pending
   if [[ $opened == 0 ]]; then
     r=$("$ax" ocr "$out/S6c-link-opened-nothing-pending.png" '(?i)account updated|configure cloud sign-in' 2>&1); note "S6c ocr: $r"
