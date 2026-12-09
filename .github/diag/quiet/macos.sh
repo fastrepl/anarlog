@@ -370,8 +370,9 @@ if [[ "$mode" == prove ]]; then
   pkill -9 -f "$app/Contents/MacOS/"
   wait_no_app 15
 
-  # Scenario 6: a link that launches the app while an update is pending is not lost. An
-  # unknown route is harmless and answers with a visible "Invalid or unsupported deep link".
+  # Scenario 6: a link that launches the app while an update is pending is not lost. Signed
+  # out, billing/refresh is a no-op refresh without network that answers "Account updated."
+  # (or "Configure cloud sign-in..." without cloud). Unknown routes are dropped at intake.
   install_a
   /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app"
   launch L7
@@ -383,20 +384,20 @@ if [[ "$mode" == prove ]]; then
   wait_no_app 15
   state S6-killed
   case "$channel" in stable) scheme=anarlog ;; *) scheme="anarlog-$channel" ;; esac
-  link="$scheme://diag/quiet-proof"
+  link="$scheme://billing/refresh"
   open --stdout "$out/L-S6-link.log" --stderr "$out/L-S6-link.log" "$link" || open "$link"
   note "opened $link with the app closed and $version_b pending"
   sample_launch S6-link-launch 25
   wait_window 60
-  opened=0; has '(?i)unsupported deep link|invalid deep link' 10 && opened=1
+  opened=0; has '(?i)account updated|configure cloud sign-in' 10 && opened=1
   shot S6-a-link-opened
   dump S6-link-launch
   if [[ $opened == 0 ]]; then
-    r=$("$ax" ocr "$out/S6-a-link-opened.png" '(?i)unsupported deep link|invalid deep link' 2>&1); note "S6 ocr: $r"
+    r=$("$ax" ocr "$out/S6-a-link-opened.png" '(?i)account updated|configure cloud sign-in' 2>&1); note "S6 ocr: $r"
     [[ "$r" == *"read '"* ]] && opened=1
   fi
   state S6-after-link-launch
-  check S6-link-opened $opened "the app handled $link (Invalid or unsupported deep link status)"
+  check S6-link-opened $opened "the app handled $link (its Account updated toast)"
   ok=0; running_is "$version_a" && ok=1; check S6-link-launch-kept-old $ok "the link launch skipped the install: $(running_version)"
   ok=0; [[ -f "$pending_dir/$version_b" ]] && ok=1; check S6-pending-kept $ok "pending=$(pending)"
   pkill -9 -f "$app/Contents/MacOS/"
@@ -420,10 +421,10 @@ if [[ "$mode" == prove ]]; then
   open --stdout "$out/L-S6c-link.log" --stderr "$out/L-S6c-link.log" "$link" || open "$link"
   note "opened $link with the app closed and nothing pending"
   wait_window 60
-  opened=0; has '(?i)unsupported deep link|invalid deep link' 25 && opened=1
+  opened=0; has '(?i)account updated|configure cloud sign-in' 25 && opened=1
   shot S6c-link-opened-nothing-pending
   if [[ $opened == 0 ]]; then
-    r=$("$ax" ocr "$out/S6c-link-opened-nothing-pending.png" '(?i)unsupported deep link|invalid deep link' 2>&1); note "S6c ocr: $r"
+    r=$("$ax" ocr "$out/S6c-link-opened-nothing-pending.png" '(?i)account updated|configure cloud sign-in' 2>&1); note "S6c ocr: $r"
     [[ "$r" == *"read '"* ]] && opened=1
   fi
   check S6c-control-link-opens-nothing-pending $opened "cold $link launch with nothing pending shows its toast"
