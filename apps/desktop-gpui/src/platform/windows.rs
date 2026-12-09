@@ -68,7 +68,7 @@ pub fn run_requested_restart() -> std::io::Result<()> {
     let (executable, arguments) = LAUNCH.get().cloned().unwrap_or_default();
     let mut command = match restart {
         Restart::App => {
-            let mut command = std::process::Command::new(match executable {
+            let mut command = super::process::command(match executable {
                 Some(executable) => executable,
                 None => std::env::current_exe()?,
             });
@@ -76,7 +76,7 @@ pub fn run_requested_restart() -> std::io::Result<()> {
             command
         }
         Restart::Installer(installer) => {
-            let mut command = std::process::Command::new(installer);
+            let mut command = super::process::command(installer);
             command.args(crate::platform::updater::NSIS_UPDATE_ARGS);
             #[cfg(windows)]
             {
