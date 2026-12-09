@@ -523,6 +523,12 @@ impl ApplicationView {
                                 });
                                 crate::telemetry::apply_consent(&snapshot);
                                 crate::telemetry::sync_settings_properties(&snapshot);
+                                crate::product::catalog_remote::set_enabled(
+                                    snapshot
+                                        .get("model_catalog_updates")
+                                        .and_then(|setting| setting.value.as_bool())
+                                        .unwrap_or(true),
+                                );
                                 this.automation.update(cx, |automation, _| {
                                     automation.set_preferences(snapshot.clone())
                                 });

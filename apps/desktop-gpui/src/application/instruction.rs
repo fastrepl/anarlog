@@ -482,6 +482,14 @@ impl super::ApplicationView {
         }
     }
 
+    /// Model list checks run only while the main window is shown and active.
+    pub(super) fn sync_product_window_hidden(&self, cx: &mut Context<Self>) {
+        let hidden = !self.main_window_active;
+        if let Some(product) = &self.product {
+            product.update(cx, |product, cx| product.set_main_window_hidden(hidden, cx));
+        }
+    }
+
     /// The window while the card shows; quitting still works from the keyboard.
     pub(super) fn instruction_root(&self, cx: &mut Context<Self>) -> gpui::Div {
         div()

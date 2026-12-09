@@ -5,37 +5,37 @@ Origin: Anarlog
 Label: Anarlog
 Suite: stable
 Codename: stable
-Version: 2.0.11
-Date: Wed, 09 Dec 2026 02:11:29 GMT
+Version: 2.0.12
+Date: Wed, 09 Dec 2026 12:27:38 GMT
 Architectures: amd64 arm64
 Components: main
 Description: Anarlog stable desktop releases
 MD5Sum:
- b3988d0b3fce935fe35311ae5614df3a 788 main/binary-amd64/Packages
- b1a56059e1e9bfad0219cbba74b320e7 506 main/binary-amd64/Packages.gz
- 729c10554f77ad7ca2f49302564a09f0 788 main/binary-arm64/Packages
- 44d05dcf36f273ee022af99a117b69a2 506 main/binary-arm64/Packages.gz
+ 551179e8313b8f13855c8b39a5d6d78d 788 main/binary-amd64/Packages
+ d6ed8354ddcc3e335a2d6e3c6f53d241 506 main/binary-amd64/Packages.gz
+ 579d1c738f3341799c63816f77bdfb87 788 main/binary-arm64/Packages
+ d709ff12cf12ec2e85d8580015d86397 506 main/binary-arm64/Packages.gz
 SHA1:
- 038581ff4e928392fc0aebd49bd44bb02066c623 788 main/binary-amd64/Packages
- 208127baea25802a0c06af8f3dba4f6fee598aa6 506 main/binary-amd64/Packages.gz
- bcd0d15240459d992e4a01100982cf9ceb3f131f 788 main/binary-arm64/Packages
- ff58305c4a3f92074dc551f69cf5faf9e624e2a6 506 main/binary-arm64/Packages.gz
+ b86edcf9eee66fd349bf55f988c5b57daa745e3a 788 main/binary-amd64/Packages
+ 585afac89be1e6b8b65a252bad5bb4868a7aa92c 506 main/binary-amd64/Packages.gz
+ e059591f638bc787646c7282761cea66297d0f18 788 main/binary-arm64/Packages
+ b1f842242d595407c9021b3b3b369824191cf32f 506 main/binary-arm64/Packages.gz
 SHA256:
- 593a91875956eb5c9c87061fc9f3c60d2cf56fd85ded93887cf3646844a845f7 788 main/binary-amd64/Packages
- 98a4a9cf89690e352962dd64ed11b66b732db32b1471a4d050cf4c429917bdaa 506 main/binary-amd64/Packages.gz
- 3a5aaac873fc4e2437104f09865463090273b36a0a35b7e8dc7fc0714b5dfbb7 788 main/binary-arm64/Packages
- cce195092976fdfbaf1d1eb7e6366758faca96352b7369ed4fce44e2f852d47b 506 main/binary-arm64/Packages.gz
+ 0df4ae8c1da54c7dd96b8f90da72fd3b3186bbbef3dbc9f736e6644081f664d3 788 main/binary-amd64/Packages
+ 21d51f063d079b5ee9ace18e738d0c48db821ae8fedc522be50c4fe80433eb3d 506 main/binary-amd64/Packages.gz
+ 146ceca3721f014a248647b5d0c427fdbd7f49a9bcc1a95dc5ddc3fd38586c1c 788 main/binary-arm64/Packages
+ 5b1d758d6af9be9be311487dba609c44f309b7f579302755451c973a3f74a79e 506 main/binary-arm64/Packages.gz
 -----BEGIN PGP SIGNATURE-----
 
-iQGzBAEBCgAdFiEEJ1B7jKGV92hWmxTHGO3nP4OmCy0FAmsYuqsACgkQGO3nP4Om
-Cy3h/gv/Zl9tUSkjkTJP/sY49WveEfe8+0usHnCcxTrUBqUvoj3tMktTMrFAhDk/
-wZKqymiMGtTCJstRwIXyTLT3Ie7D9TWBRKG8j0H2NWYuc6G2s6q0+1zj5bz0dEwV
-q7Fgx5yyeOMGElkzPK12KkNcuEOHnT5W/zxovgYC8VCt4n+RBbtQE72eBmMbi6/v
-w9EzBqFKbr+kr/EJLWPe6swfnNurAIwgIg7S1ptfddXs3jVoRSlA+lSGnMB04+oz
-uV4U+fJEb3RYclEP871pxx79uYYoLC0EX5PALsv4q1jA7RGiAn9fcsT/E79JsN6T
-HKd/xEYTNubFhI//smhb+RNF/mL0myDQzmd5LTlXIFCvXb9H9zQJtKG/KOr/ucDM
-0RnTI5csYyJNThqMJ3JQ++mXvLifDDwBeRRyYWcREtot8M2ktOIdazSI7iry1A8L
-PxkN9LHTqEHiKIWqNECsYY5YDDGQ64kBgjuOSkLTw39uJsysAMdKWRuUbz8Hgl8a
-rTpbsR6P
-=ZE5n
+iQGzBAEBCgAdFiEEJ1B7jKGV92hWmxTHGO3nP4OmCy0FAmsZSZwACgkQGO3nP4Om
+Cy3UKAwAqIx5S1dIMrCXnDVCmBYuoGDxhT4CGeyj2G/TWCNQWDSu/HfUCJd7gAC4
+lQnyqG01g5asWjiZP26iYh3PlPl0vZT6nizbwsJwxfGt689wjFMc0J1loc56GQR5
+SNt14lYXjRnRTerd8xElaINzCCj3SEIC2jqZUbOwG1f8gUSx9EEGW3D7h+NA5zXK
+klaMbcA497QL/G/9mumOel/q5fiBk+palE/XevZfgKHPTl4kEyM/YkmGax0iZ3FZ
+UdnXX7SbtifMtJaIzb6eqXtscEGjGkKcz/ALWm/A0WulV2nBkW6CdF3gEADncbY6
+2MIGMvUrMxY9ONUw+/V/cX9CShpHD+bCsSEKAtYWjwuqteqeJvpTR93U5XlbxeY8
+SPrjvfK1Wc+uJujr8GdXXmKMF5zLLKN2yhrTvMPsSqg6EXPiq34ss03zuRSsYhcb
+0nStA6G9wMHuyi3clColaL0STedwV0Gxl1Hd3KopPMGKR7HsXyvOajXke95olcpz
+m0n4/PTg
+=1BBK
 -----END PGP SIGNATURE-----
