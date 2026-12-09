@@ -19,7 +19,7 @@ impl SonioxAdapter {
         params: &ListenParams,
         file_path: &Path,
     ) -> Result<BatchResponse, Error> {
-        let client = crate::http_client::build_reqwest_client();
+        let client = crate::http_client::build_reqwest_client(api_base);
 
         let file_name = file_path
             .file_name()

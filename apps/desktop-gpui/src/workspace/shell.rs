@@ -117,6 +117,7 @@ impl Focusable for WorkspaceView {
 /// it, and reads the list again itself if this read failed.
 pub struct StartupNoteList(
     pub(super) futures::channel::oneshot::Receiver<desktop_runtime::Result<LibraryPage>>,
+    pub(super) CancellationToken,
 );
 
 impl gpui::Global for StartupNoteList {}
@@ -124,14 +125,16 @@ impl gpui::Global for StartupNoteList {}
 impl StartupNoteList {
     pub fn request(runtime: &RuntimeHandle) -> Self {
         let runtime = runtime.clone();
+        let cancel = CancellationToken::new();
+        let read = cancel.clone();
         let (sender, receiver) = futures::channel::oneshot::channel();
         // The runtime refuses reads until the library opens, so the wait runs off the main thread.
         let _ = std::thread::Builder::new()
             .name("startup-note-list".into())
             .spawn(move || {
-                let _ = sender.send(futures::executor::block_on(read_when_open(&runtime)));
+                let _ = sender.send(futures::executor::block_on(read_when_open(&runtime, read)));
             });
-        Self(receiver)
+        Self(receiver, cancel)
     }
 
     /// A read that finished before the main window opened.
@@ -139,19 +142,19 @@ impl StartupNoteList {
     pub fn finished(result: desktop_runtime::Result<LibraryPage>) -> Self {
         let (sender, receiver) = futures::channel::oneshot::channel();
         let _ = sender.send(result);
-        Self(receiver)
+        Self(receiver, CancellationToken::new())
     }
 }
 
-async fn read_when_open(runtime: &RuntimeHandle) -> desktop_runtime::Result<LibraryPage> {
+async fn read_when_open(
+    runtime: &RuntimeHandle,
+    cancel: CancellationToken,
+) -> desktop_runtime::Result<LibraryPage> {
     let mut state = runtime.state();
     while matches!(*state.borrow_and_update(), RuntimeState::Starting) {
         state.changed().await.map_err(|_| ServiceError::Closed)?;
     }
-    runtime
-        .library(startup_query(), CancellationToken::new())?
-        .receive()
-        .await
+    runtime.library(startup_query(), cancel)?.receive().await
 }
 
 /// Shipping's timeline lists the whole library; the runtime orders it.
@@ -510,10 +513,15 @@ impl WorkspaceView {
                     this.ready = true;
                     // The runtime reads one query at a time: the visible note list goes first.
                     match startup_list {
-                        // A sort picked before the library opened needs its own read.
                         Some(list) if !this.query.oldest => this.show_startup_list(list, cx),
+                        // A sort picked before the library opened needs its own read, which
+                        // would otherwise queue behind the startup read.
+                        Some(list) => {
+                            list.1.cancel();
+                            this.reload(cx);
+                        }
                         None if first_frame && !this.query.oldest => {}
-                        _ => this.reload(cx),
+                        None => this.reload(cx),
                     }
                     this.picker.update(cx, |picker, cx| picker.load(cx));
                     this.watch(cx);
@@ -1258,16 +1266,19 @@ impl WorkspaceView {
         let reply = self.runtime.watch_library();
         let cancel = self.watch_cancel.clone();
         cx.spawn(async move |this, cx| {
-            let mut watch = match reply {
-                Ok(reply) => match reply.receive().await {
-                    Ok(watch) => watch,
-                    Err(error) => {
-                        let _ = this.update(cx, |this, cx| this.set_status(error.to_string(), cx));
-                        return;
-                    }
-                },
+            let watch = match reply {
+                Ok(reply) => reply.receive().await,
+                Err(error) => Err(error),
+            };
+            let mut watch = match watch {
+                Ok(watch) => watch,
+                // The startup read stood in for the first reload; without the watch's own first
+                // reload, read the current list once.
                 Err(error) => {
-                    let _ = this.update(cx, |this, cx| this.set_status(error.to_string(), cx));
+                    let _ = this.update(cx, |this, cx| {
+                        this.set_status(error.to_string(), cx);
+                        this.reload(cx);
+                    });
                     return;
                 }
             };
@@ -1436,6 +1447,9 @@ impl WorkspaceView {
     }
 
     fn show_startup_list(&mut self, list: StartupNoteList, cx: &mut Context<Self>) {
+        // The startup read stands in for a reload, so the next reload cancels it the same way.
+        self.cancellation.cancel();
+        self.cancellation = list.1;
         let generation = self.generation.advance();
         cx.spawn(async move |this, cx| {
             let result = list.0.await;

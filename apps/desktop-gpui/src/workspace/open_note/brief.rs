@@ -2680,6 +2680,12 @@ impl NoteView {
 
 #[cfg(test)]
 impl NoteView {
+    /// Whether the model and brief reads `show` starts have landed. A model or brief a test
+    /// sets before then is overwritten when they do.
+    pub(crate) fn brief_loaded_for_test(&self) -> bool {
+        self.model.is_some() && self.brief.is_some()
+    }
+
     pub(crate) fn brief_available_for_test(&self, cx: &gpui::App) -> bool {
         self.brief_available(cx)
     }
@@ -3585,7 +3591,7 @@ mod tests {
         });
         for _ in 0..400 {
             cx.run_until_parked();
-            if note.read_with(cx, |note, _| note.brief.is_some()) {
+            if note.read_with(cx, |note, _| note.brief_loaded_for_test()) {
                 break;
             }
             std::thread::sleep(Duration::from_millis(5));

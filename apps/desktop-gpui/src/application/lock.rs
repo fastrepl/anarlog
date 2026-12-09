@@ -791,7 +791,9 @@ fn screen_for_locale(
         .flex_col()
         .items_center()
         .justify_center()
-        .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
+        .on_mouse_down(MouseButton::Left, |_, window, _| {
+            crate::platform::windows::start_window_move(window)
+        })
         .child(
             div()
                 .max_w(px(384.))
