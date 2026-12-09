@@ -611,6 +611,7 @@ pub(super) fn capture_operational_error(
     error: &str,
     provider: Option<&str>,
     status_code: Option<u16>,
+    error_code: Option<&'static str>,
 ) {
     if !super::crash_reporting_enabled() {
         return;
@@ -630,7 +631,10 @@ pub(super) fn capture_operational_error(
             if let Some(code) = status_code {
                 scope.set_tag("http.response.status_code", code.to_string());
             }
-            scope.set_tag("error.code", super::reason::error_code_text(error));
+            scope.set_tag(
+                "error.code",
+                error_code.unwrap_or_else(|| super::reason::error_code_text(error)),
+            );
         },
         || {
             ::sentry::capture_message(operation, ::sentry::Level::Error);
@@ -1070,13 +1074,21 @@ mod tests {
         ));
 
         super::super::set_crash_reporting_enabled(false);
-        capture_operational_error("cloud_sync_manual", Some("push"), "timeout", None, None);
+        capture_operational_error(
+            "cloud_sync_manual",
+            Some("push"),
+            "timeout",
+            None,
+            None,
+            None,
+        );
 
         super::super::set_crash_reporting_enabled(true);
         capture_operational_error(
             "cloud_sync_manual",
             Some("push"),
             "insufficient_quota: upgrade plan",
+            None,
             None,
             None,
         );
@@ -1086,6 +1098,7 @@ mod tests {
             "connection reset by alice@example.com",
             Some("anarlog"),
             Some(502),
+            None,
         );
         super::super::set_crash_reporting_enabled(false);
 
@@ -1165,7 +1178,14 @@ mod tests {
                 "Provider returned HTTP 503 while transcribing alice@example.com",
                 "Provider connection timed out uploading /Users/alice/Meeting with Bob.m4a",
             ] {
-                capture_operational_error("transcription", Some("provider"), error, None, None);
+                capture_operational_error(
+                    "transcription",
+                    Some("provider"),
+                    error,
+                    None,
+                    None,
+                    None,
+                );
             }
         });
         super::super::set_crash_reporting_enabled(false);
@@ -1317,14 +1337,28 @@ mod tests {
                 json!(false),
             )
             .unwrap();
-            capture_operational_error("cloud_sync_manual", Some("push"), "timeout", None, None);
+            capture_operational_error(
+                "cloud_sync_manual",
+                Some("push"),
+                "timeout",
+                None,
+                None,
+                None,
+            );
             ::sentry::capture_message("right_after_opt_out", ::sentry::Level::Error);
             saved.receive().await.unwrap();
 
             let stored = read().await;
             assert_eq!(stored["crash_reporting_consent"].source, "Default");
             super::super::apply_consent(&stored);
-            capture_operational_error("cloud_sync_manual", Some("push"), "timeout", None, None);
+            capture_operational_error(
+                "cloud_sync_manual",
+                Some("push"),
+                "timeout",
+                None,
+                None,
+                None,
+            );
             settings.shutdown().await.unwrap();
         });
         assert_eq!(

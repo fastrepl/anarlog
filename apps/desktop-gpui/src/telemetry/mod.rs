@@ -298,7 +298,7 @@ pub fn capture_operational_error(
     provider: Option<&str>,
     status_code: Option<u16>,
 ) {
-    sentry::capture_operational_error(operation, stage, error, provider, status_code);
+    sentry::capture_operational_error(operation, stage, error, provider, status_code, None);
 }
 
 /// Ends the release-health session and sends queued reports, waiting up to `timeout`.
@@ -320,14 +320,7 @@ pub fn capture_operational_error_with_code(
     provider: Option<&str>,
     error_code: Option<&'static str>,
 ) {
-    ::sentry::with_scope(
-        |scope| {
-            if let Some(code) = error_code {
-                scope.set_tag("error.code", code);
-            }
-        },
-        || sentry::capture_operational_error(operation, stage, error, provider, None),
-    );
+    sentry::capture_operational_error(operation, stage, error, provider, None, error_code);
 }
 
 pub fn track(event: impl Into<String>, props: &[(&str, Value)]) {
