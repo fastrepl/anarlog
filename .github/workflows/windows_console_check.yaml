@@ -1,0 +1,43 @@
+# Temporary: verifies this branch on a Windows runner. Remove before merging.
+name: windows_console_check
+on:
+  push:
+    branches: [fix/windows-console-window]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/rust_install
+        with:
+          platform: windows
+      - shell: bash
+        working-directory: apps/desktop-gpui
+        run: |
+          rustup toolchain install
+          cargo build --locked --release
+      - name: The release binary is a GUI program
+        shell: bash
+        run: python -c "import sys; sys.path.insert(0, 'apps/desktop-gpui/packaging'); import bundle; s = bundle.pe_subsystem('apps/desktop-gpui/target/release/desktop-gpui.exe'); print('subsystem', s); sys.exit(s != bundle.PE_SUBSYSTEM_WINDOWS_GUI)"
+      - name: Launch it and look for a console
+        shell: pwsh
+        run: |
+          $json = .github/scripts/windows-probe.ps1 -Exe "apps\desktop-gpui\target\release\desktop-gpui.exe" -OutDir "$env:RUNNER_TEMP\probe" -Label console-fix
+          $report = $json | ConvertFrom-Json
+          if (-not $report.main_window_found) { throw "the main window never appeared" }
+          if ($report.pe_subsystem -ne "WINDOWS_GUI") { throw "not a GUI program" }
+          if ($report.console_host_children -ne 0) { throw "a console host started: $($report.child_processes -join ', ')" }
+          if ($report.visible_console_windows -ne 0) { throw "a console window is visible" }
+      - name: The hooks crate builds for Windows
+        shell: bash
+        run: cargo test --locked -p hooks
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: probe-console-fix
+          path: ${{ runner.temp }}/probe
