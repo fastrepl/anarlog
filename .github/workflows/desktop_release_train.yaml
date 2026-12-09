@@ -7,7 +7,7 @@
 # builds staging and stable through desktop_cd.yaml, installs the stable installers on Windows,
 # macOS and Linux (desktop_install_smoke.yaml), and only then publishes through
 # desktop_publish.yaml and refreshes APT and AUR. desktop_release_watch.yaml checks each release's
-# health six hours later and rolls the updater feed back when it got worse.
+# health six hours later; when it got worse, it holds the train and leaves the release to a person.
 #
 # Rollout gate: every run skips until a release with the quiet updater (QUIET_UPDATER in
 # scripts/desktop-release-train.mjs, null until that release ships) runs on 80% of the desktop users

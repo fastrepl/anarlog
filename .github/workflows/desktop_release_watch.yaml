@@ -1,9 +1,10 @@
 # Watches every stable desktop release from six hours to a day after it was published. It compares
 # the release's crash-free sessions and its capture-start and summary failures per session in
 # Sentry against the previous release's week before (scripts/desktop-release-watch.mjs). When they
-# got worse, it purges the release from the CrabNebula feed, which serves the previous release to
-# updaters and downloads again, holds the release train, and fails so the failure notifies.
-# Purging is irreversible; the GitHub Release, APT, AUR and Homebrew keep the purged version.
+# got worse, it holds the release train, tags the release desktop_regressed_v<version> and fails
+# so the failure notifies, and a person decides what happens to the release; the run summary lists
+# the choices. It never touches the updater feed: CrabNebula's only rollback, `cn release purge`,
+# deletes the release for good. A tagged release isn't watched again.
 name: Desktop release watch
 
 on:
@@ -24,7 +25,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       actions: write
-      contents: read
+      contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -60,21 +61,16 @@ jobs:
             echo "watch=false" >> "$GITHUB_OUTPUT"
           fi
       - if: ${{ steps.releases.outputs.watch == 'true' }}
-        id: cn-install
-        uses: $/.github/actions/cn_install
-      - if: ${{ steps.releases.outputs.watch == 'true' }}
         env:
-          CN_API_KEY: ${{ secrets.CN_API_KEY }}
-          CN_CLI: ${{ steps.cn-install.outputs.path }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           INFISICAL_PROJECT_ID: ${{ secrets.INFISICAL_PROJECT_ID }}
           INFISICAL_TOKEN: ${{ secrets.INFISICAL_SENTRY_TOKEN }}
         run: |
-          rolled_back=()
+          regressed=()
           while read -r version published previous; do
-            status=$("$CN_CLI" release show fastrepl/anarlog "$version" --channel stable | jq -r '.status // empty | ascii_downcase')
-            if [[ "$status" != "published" ]]; then
-              echo "Desktop $version is $status on the CrabNebula feed; nothing to watch"
+            marker="desktop_regressed_v$version"
+            if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$marker" --silent 2>/dev/null; then
+              echo "Desktop $version was already found worse ($marker); a person decides it"
               continue
             fi
             result=$(node scripts/desktop-release-watch.mjs "$version" "$previous" "$published")
@@ -84,18 +80,21 @@ jobs:
             fi
 
             reasons=$(jq -r '.reasons | join("; ")' <<<"$result")
-            gh workflow disable desktop_release_train.yaml --repo "$GITHUB_REPOSITORY" || true
-            "$CN_CLI" release purge fastrepl/anarlog "$version" --channel stable
+            gh workflow disable desktop_release_train.yaml --repo "$GITHUB_REPOSITORY"
+            gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" --silent -f "ref=refs/tags/$marker" \
+              -f "sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/desktop_v$version" --jq .sha)"
             {
-              echo "## Desktop $version rolled back"
+              echo "## Desktop $version regressed"
               echo
-              echo "$reasons."
+              echo "Desktop $version is worse than $previous: $reasons."
               echo
-              echo "CrabNebula serves the release before it to updaters and downloads again, and the release"
-              echo "train is held (\`gh workflow enable desktop_release_train.yaml\` lifts it). The GitHub Release,"
-              echo "APT, AUR and Homebrew still offer $version."
+              echo "The release train is held, and $version is still on the updater feed and /download. Decide one of:"
+              echo
+              echo "- Fix forward: merge the fix, then \`gh workflow enable desktop_release_train.yaml\` so the next train ships it."
+              echo "- Pull $version: \`cn release purge fastrepl/anarlog $version --channel stable\` serves $previous to updaters and downloads again. It deletes $version from CrabNebula for good; the GitHub Release, APT, AUR and Homebrew keep it."
+              echo "- False alarm: \`gh workflow enable desktop_release_train.yaml\`."
             } >> "$GITHUB_STEP_SUMMARY"
-            echo "::error::Desktop $version regressed ($reasons) and was purged from the CrabNebula feed"
-            rolled_back+=("$version")
+            echo "::error::Desktop $version regressed ($reasons); the release train is held"
+            regressed+=("$version")
           done < "$RUNNER_TEMP/pairs.txt"
-          [[ ${#rolled_back[@]} -eq 0 ]]
+          [[ ${#regressed[@]} -eq 0 ]]
