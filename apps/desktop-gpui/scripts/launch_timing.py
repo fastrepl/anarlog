@@ -189,23 +189,30 @@ def read_marks(path: Path) -> dict[str, int]:
     marks: dict[str, int] = {}
     if not path.is_file():
         return marks
-    for line in path.read_text(errors="replace").splitlines():
+    # Whole lines only: the app may be appending the last one.
+    for line in path.read_text(errors="replace").split("\n")[:-1]:
         if not line.startswith(MARK_PREFIX):
             continue
-        name, *fields = line[len(MARK_PREFIX) :].split()
+        name, *fields = line[len(MARK_PREFIX) :].split() or [""]
         values = dict(field.split("=", 1) for field in fields if "=" in field)
-        if "epoch_us" in values:
+        if name and values.get("epoch_us", "").isdigit():
             marks.setdefault(name, int(values["epoch_us"]))
     return marks
 
 
-def wait_for_mark(path: Path, mark: str, deadline: float) -> dict[str, int]:
+def wait_for_mark(launch: Launch, mark: str, deadline: float, window: bool) -> dict:
     while time.monotonic() < deadline:
-        marks = read_marks(path)
+        marks = read_marks(launch.marks)
         if mark in marks:
             return marks
+        # Anarlog marks 'main' long before its window, so a window without marks is a build
+        # without the hook.
+        if window and not marks:
+            return marks
+        if launch.exited():
+            raise SystemExit(f"{launch.app.name} exited before {mark}")
         time.sleep(0.01)
-    return read_marks(path)
+    return read_marks(launch.marks)
 
 
 def evict(paths: list[Path]) -> None:
@@ -317,13 +324,28 @@ class Launch:
                 # No window before the deadline; still quit the instance 'open' started.
                 launched = self.windows.processes(executable(self.app)) - running
                 self.pid = min(launched, default=None)
-        marks = wait_for_mark(self.marks, until, deadline) if self.profile else {}
+        marks = (
+            wait_for_mark(self, until, deadline, window is not None)
+            if self.profile
+            else {}
+        )
         result = {"window": window}
         result.update(marks)
         return {
             name: None if at is None else (at - start) / 1000
             for name, at in result.items()
         }
+
+    def exited(self) -> bool:
+        if self.direct:
+            return self.process is not None and self.process.poll() is not None
+        if not self.pid:
+            return False
+        try:
+            os.kill(self.pid, 0)
+        except ProcessLookupError:
+            return True
+        return False
 
     def quit(self, settle_s: float = 0.0) -> None:
         if settle_s:
