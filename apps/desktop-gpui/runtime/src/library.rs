@@ -502,11 +502,12 @@ impl RuntimeHandle {
             services
                 .executor
                 .execute_transaction(vec![
-                    // Like shipping's `insert_session`: the note joins the synced workspace and
-                    // is owned by the active library, or CloudSync never uploads it.
+                    // Like shipping's `insert_session`: the note joins its note home and is
+                    // owned by the active library, or CloudSync never uploads it.
                     TransactionStatement {
                         sql: "INSERT INTO sessions (id, title, kind, workspace_id, owner_user_id)
-                              SELECT ?, ?, 'note', COALESCE(binding.workspace_id, ''),
+                              SELECT ?, ?, 'note',
+                                COALESCE((SELECT workspace_id FROM new_note_homes WHERE event_id = ''), ''),
                                 COALESCE((SELECT library_workspace_id FROM local_library_connections WHERE active = 1),
                                          NULLIF(binding.workspace_id, ''), '')
                               FROM (SELECT (SELECT json_extract(value_json, '$.workspace_id') FROM app_settings
