@@ -152,8 +152,11 @@ fn supported(name: &str, version: &str) -> Result<String, Error> {
     }
     match parse_version(version) {
         Some(found) if found >= MIN_VERSION => Ok(version.to_owned()),
-        _ => Err(Error::Failed(format!(
+        Some(_) => Err(Error::Failed(format!(
             "Google Antigravity {version} is too old. Version 1.5.1 or later is needed."
+        ))),
+        None => Err(Error::Failed(format!(
+            "Google Antigravity reported a version Anarlog doesn't recognize: \"{version}\". Version 1.5.1 or later is needed."
         ))),
     }
 }

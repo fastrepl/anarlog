@@ -116,6 +116,10 @@ impl ProviderView {
                 antigravity.downloaded(),
             ))
         }) else {
+            self.antigravity.agent = Some(Err(Error::Failed(
+                "Anarlog couldn't check Google Antigravity. Try again.".into(),
+            )));
+            cx.notify();
             return;
         };
         self.antigravity.task = Some(Task::Checking);

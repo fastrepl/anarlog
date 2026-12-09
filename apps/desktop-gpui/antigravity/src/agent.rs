@@ -351,9 +351,10 @@ async fn read_stdout(
         match read_line(&mut reader, &mut line, MAX_LINE).await {
             Ok(true) => {}
             Ok(false) => break Error::Failed(STOPPED.into()),
-            Err(_) => {
+            Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
                 break Error::Failed("Google Antigravity sent a message that is too large.".into());
             }
+            Err(_) => break Error::Failed(STOPPED.into()),
         }
         let text = String::from_utf8_lossy(&line);
         if let Some(link) = text.strip_prefix(SIGN_IN_PREFIX) {
