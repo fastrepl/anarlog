@@ -179,6 +179,9 @@ impl CleanupWorker {
         if let Err(error) = self.run_retention_batch().await {
             tracing::warn!(error = %error, "workspace_retention_batch_failed");
         }
+        if let Err(error) = self.purge_unlinked_trial_claims().await {
+            tracing::warn!(error = %error, "trial_claim_purge_failed");
+        }
         attachment_count == ATTACHMENT_BATCH_SIZE
             || shared_attachment_count == ATTACHMENT_BATCH_SIZE
             || account_count == ACCOUNT_BATCH_SIZE
@@ -193,6 +196,12 @@ impl CleanupWorker {
             return Err(invalid_upstream("workspace retention deleted count"));
         }
         Ok(deleted)
+    }
+
+    async fn purge_unlinked_trial_claims(&self) -> Result<i32> {
+        self.supabase
+            .admin_rpc("purge_unlinked_trial_identity_claims", &json!({}))
+            .await
     }
 
     async fn run_attachment_batch(&self, cancellation: &CancellationToken) -> Result<usize> {

@@ -1979,8 +1979,12 @@ pub enum ShareCommand {
     /// Opens the shared note's web copy in the browser.
     OpenWebCopy,
     /// Invites each address that has no access yet as a viewer, then emails the published
-    /// summary to every address (`deliverSessionShareRecapEmail`).
-    EmailRecap(Vec<String>),
+    /// summary to every address (`deliverSessionShareRecapEmail`), ending with the
+    /// "Made with Anarlog" line when `footer` is set.
+    EmailRecap {
+        recipients: Vec<String>,
+        footer: bool,
+    },
 }
 
 pub const RECAP_INVITE_FAILED: &str =
@@ -2467,7 +2471,7 @@ impl Core {
                     .await;
             }
             ShareCommand::CopyLink => return self.copy_share_url(lease, share).await,
-            ShareCommand::EmailRecap(recipients) => {
+            ShareCommand::EmailRecap { recipients, footer } => {
                 if recipients.is_empty() || recipients.len() > 20 {
                     return Err(failure("Email between 1 and 20 people at a time"));
                 }
@@ -2487,7 +2491,7 @@ impl Core {
                     }
                 }
                 let count = recipients.len();
-                self.email_recap(lease, share, &recipients, &title, &body)
+                self.email_recap(lease, share, &recipients, footer, &title, &body)
                     .await?;
                 crate::telemetry::track(
                     "share_recap_sent",
@@ -2680,6 +2684,7 @@ impl Core {
         lease: &AuthLease,
         share: &str,
         recipients: &[String],
+        footer: bool,
         title: &str,
         body: &str,
     ) -> Result<()> {
@@ -2688,7 +2693,7 @@ impl Core {
                 lease,
                 Method::POST,
                 &format!("/shared-notes/{share}/recap/email"),
-                Some(&json!({"recipients": recipients,
+                Some(&json!({"recipients": recipients, "footer": footer,
                 "senderName": lease.identity.email.as_deref().unwrap_or("An Anarlog user"),
                 "noteTitle": title, "noteBody": body, "deliveryId": uuid::Uuid::new_v4().to_string()})),
             )

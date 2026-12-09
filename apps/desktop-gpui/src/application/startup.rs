@@ -293,7 +293,9 @@ pub fn gate(window: &mut Window, cx: &mut App) -> Option<Div> {
             .justify_center()
             .bg(colors.background)
             .text_color(colors.foreground)
-            .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
+            .on_mouse_down(MouseButton::Left, |_, window, _| {
+                crate::platform::windows::start_window_move(window)
+            })
             .child(
                 div()
                     .id("startup-gate")
