@@ -512,8 +512,8 @@ pub enum SummaryEvent {
         session: SessionId,
         document: DocumentId,
         title: String,
-        /// The note's revision (`updated_at`) when this job named it, if it did.
-        named_at: Option<Arc<str>>,
+        /// The title this job gave the untitled note, if it named it.
+        named_title: Option<Arc<str>>,
     },
 }
 
@@ -532,7 +532,7 @@ enum SummaryOutcome {
     Completed {
         document: DocumentId,
         title: String,
-        named_at: Option<Arc<str>>,
+        named_title: Option<Arc<str>>,
     },
     Skipped,
 }
@@ -647,7 +647,7 @@ struct PendingCompletion {
     session: SessionId,
     document: DocumentId,
     title: String,
-    named_at: Option<Arc<str>>,
+    named_title: Option<Arc<str>>,
     runtime: RuntimeHandle,
 }
 
@@ -840,7 +840,7 @@ impl SummaryJobs {
         let session = completion.session.clone();
         let document = completion.document.clone();
         let fallback_title = completion.title.clone();
-        let named_at = completion.named_at.clone();
+        let named_title = completion.named_title.clone();
         cx.spawn(async move |this, cx| {
             let valid_title = loop {
                 if token.is_cancelled() {
@@ -907,7 +907,7 @@ impl SummaryJobs {
                         session,
                         document,
                         title,
-                        named_at,
+                        named_title,
                         runtime,
                     });
                     return;
@@ -916,7 +916,7 @@ impl SummaryJobs {
                     session,
                     document,
                     title,
-                    named_at,
+                    named_title,
                 });
                 cx.notify();
             });
@@ -1232,7 +1232,7 @@ impl SummaryJobs {
             let (saved, llm) = result?;
             // Named before the completion event, so the summary notification and automations
             // see the title.
-            let named_at = super::auto_title::name_untitled(
+            let named_title = super::auto_title::name_untitled(
                 &runtime,
                 llm.as_ref(),
                 &saved,
@@ -1270,7 +1270,7 @@ impl SummaryJobs {
             Ok(SummaryOutcome::Completed {
                 document: saved.id,
                 title,
-                named_at,
+                named_title,
             })
         })) {
             Ok(reply) => reply,
@@ -1316,14 +1316,14 @@ impl SummaryJobs {
                             Ok(SummaryOutcome::Completed {
                                 document,
                                 title,
-                                named_at,
+                                named_title,
                             }) => {
                                 this.deliver_paused_completion(
                                     PendingCompletion {
                                         session,
                                         document,
                                         title,
-                                        named_at,
+                                        named_title,
                                         runtime: paused_job.runtime,
                                     },
                                     cx,
@@ -1377,13 +1377,13 @@ impl SummaryJobs {
                             Ok(SummaryOutcome::Completed {
                                 document,
                                 title,
-                                named_at,
+                                named_title,
                             }) => {
                                 this.queue_pending_completion(PendingCompletion {
                                     session,
                                     document,
                                     title,
-                                    named_at,
+                                    named_title,
                                     runtime: active.runtime.clone(),
                                 });
                             }
@@ -1406,14 +1406,14 @@ impl SummaryJobs {
                     Ok(SummaryOutcome::Completed {
                         document,
                         title,
-                        named_at,
+                        named_title,
                     }) => {
                         this.clear_failure(&session);
                         cx.emit(SummaryEvent::Completed {
                             session,
                             document,
                             title,
-                            named_at,
+                            named_title,
                         });
                     }
                     Ok(SummaryOutcome::Skipped) | Err(desktop_runtime::ServiceError::Cancelled) => {

@@ -197,8 +197,8 @@ pub struct NoteView {
     /// A newer stored session found while a title draft kept `current` as its base, paired with
     /// that base. Discarding the draft takes the newer one while `current` is still the base.
     newer_session: Option<(Arc<OpenSession>, Arc<OpenSession>)>,
-    /// The revision at which a summary job named the open note, taken once the rename, title
-    /// reload, or version mutation in flight settles.
+    /// The title a summary job gave the open note, taken once the rename, title reload, or
+    /// version mutation in flight settles.
     named_refresh: Option<Arc<str>>,
     /// The open session's live capture mode.
     mode: SessionMode,
@@ -781,7 +781,7 @@ impl NoteView {
                 summary::SummaryEvent::Completed {
                     session,
                     document,
-                    named_at,
+                    named_title,
                     ..
                 } => {
                     if this.session_id() == Some(session) {
@@ -792,8 +792,8 @@ impl NoteView {
                         {
                             this.summary_editors.remove(document);
                         }
-                        if named_at.is_some() {
-                            this.refresh_session(named_at.clone(), cx);
+                        if named_title.is_some() {
+                            this.refresh_session(named_title.clone(), cx);
                         }
                         cx.notify();
                     }
@@ -2314,17 +2314,18 @@ impl NoteView {
     /// owned the session state.
     fn settle_named_refresh(&mut self, cx: &mut Context<Self>) {
         if !self.is_busy()
-            && let Some(named_at) = self.named_refresh.take()
+            && let Some(named_title) = self.named_refresh.take()
         {
-            self.refresh_session(Some(named_at), cx);
+            self.refresh_session(Some(named_title), cx);
         }
     }
 
     /// Takes the stored session after a write that moved its revision, so the next rename's
-    /// conditional update does not report a conflict. When the stored revision is `named_at`, the
-    /// title a summary job generated, a title being typed stays in the input on that base, so
-    /// saving it replaces the generated title; any other stored title keeps the conflict.
-    fn refresh_session(&mut self, named_at: Option<Arc<str>>, cx: &mut Context<Self>) {
+    /// conditional update does not report a conflict. While the stored title is still
+    /// `named_title`, the title a summary job generated, a title being typed stays in the input on
+    /// that base, so saving it replaces the generated title; any other stored title keeps the
+    /// conflict.
+    fn refresh_session(&mut self, named_title: Option<Arc<str>>, cx: &mut Context<Self>) {
         let Some(id) = self.session_id().cloned() else {
             return;
         };
@@ -2342,12 +2343,12 @@ impl NoteView {
                 // A rename, title reload, or version mutation in flight owns the session state.
                 // A generated title is taken once it settles.
                 if this.is_busy() {
-                    if named_at.is_some() {
-                        this.named_refresh = named_at;
+                    if named_title.is_some() {
+                        this.named_refresh = named_title;
                     }
                     return;
                 }
-                let generated = named_at.as_deref() == Some(session.summary.updated_at.as_ref());
+                let generated = named_title.as_deref() == Some(session.summary.title.as_ref());
                 if generated {
                     // Clean summary editors reopen under the generated title.
                     this.summary_editors
@@ -5830,7 +5831,7 @@ mod tests {
                     session: session.clone(),
                     document: first_doc.clone(),
                     title: "Sync".into(),
-                    named_at: None,
+                    named_title: None,
                 });
             });
         });
@@ -5895,7 +5896,7 @@ mod tests {
                     session,
                     document: first_doc.clone(),
                     title: "Sync".into(),
-                    named_at: None,
+                    named_title: None,
                 });
             });
         });
@@ -6112,14 +6113,14 @@ mod tests {
             let named = rename(session.summary.clone(), "Pricing page launch");
             (session.summary.id, named)
         };
-        let complete = |cx: &mut gpui::VisualTestContext, id: &SessionId, named_at: Arc<str>| {
+        let complete = |cx: &mut gpui::VisualTestContext, id: &SessionId, named_title: Arc<str>| {
             cx.update(|_, cx| {
                 SummaryJobs::global(cx).update(cx, |_, cx| {
                     cx.emit(SummaryEvent::Completed {
                         session: id.clone(),
                         document: DocumentId("summary".into()),
                         title: "Pricing page launch".into(),
-                        named_at: Some(named_at),
+                        named_title: Some(named_title),
                     })
                 })
             });
@@ -6131,7 +6132,7 @@ mod tests {
 
         // Nothing typed: the note shows the generated title.
         let (id, named) = open(cx, None);
-        complete(cx, &id, named.updated_at);
+        complete(cx, &id, named.title);
         settle(cx, |cx| {
             note.read_with(cx, |note, cx| {
                 note.title.read(cx).buffer.text == "Pricing page launch"
@@ -6139,9 +6140,16 @@ mod tests {
             })
         });
 
-        // Typed before the title was generated: saving the draft replaces it.
+        // Typed before the title was generated, and the note changed again after it: saving the
+        // draft replaces the generated title.
         let (id, named) = open(cx, Some("Q3 pricing review"));
-        complete(cx, &id, named.updated_at);
+        execute(
+            &runtime,
+            "UPDATE sessions SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+1 second')
+             WHERE id = ?",
+            vec![json!(id.0.as_ref())],
+        );
+        complete(cx, &id, named.title);
         settle(cx, |cx| {
             note.read_with(cx, |note, _| {
                 note.current
@@ -6180,7 +6188,7 @@ mod tests {
         // Saved while the generated title was landing: the save retries on top of it.
         let (id, named) = open(cx, Some("Hiring plan"));
         let release_reload = hold();
-        complete(cx, &id, named.updated_at);
+        complete(cx, &id, named.title);
         let release_rename = hold();
         note.update(cx, |note, cx| note.rename(cx));
         release_reload();
@@ -6202,7 +6210,7 @@ mod tests {
             note.read_with(cx, |note, _| note.version_conflicts_len() == 1)
         });
         let release_reload = hold();
-        complete(cx, &id, named.updated_at);
+        complete(cx, &id, named.title);
         let release_version = hold();
         note.update(cx, |note, cx| note.keep_this_version(cx));
         release_reload();
@@ -6225,9 +6233,9 @@ mod tests {
 
         // Renamed in another window after the generated title: the draft still conflicts.
         let (id, named) = open(cx, Some("Local draft"));
-        let named_at = named.updated_at.clone();
+        let named_title = named.title.clone();
         rename(named, "Other window");
-        complete(cx, &id, named_at);
+        complete(cx, &id, named_title);
         settle(cx, |cx| {
             note.read_with(cx, |note, _| note.newer_session.is_some())
         });

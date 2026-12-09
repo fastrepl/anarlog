@@ -17,8 +17,8 @@ use crate::meeting::{
 /// Shipping's `GENERATED_TITLE_MAX_LENGTH`.
 const MAX_CHARS: usize = 160;
 
-/// Names the summary's note from it while the note is untitled, returning the note's revision
-/// (`updated_at`) after the rename. `edited` reports whether the person changed the title or a
+/// Names the summary's note from it while the note is untitled, returning the title it gave the
+/// note. `edited` reports whether the person changed the title or a
 /// summary since the summary job started. The rename is conditional on the title and revision
 /// read before generating, so a title saved meanwhile wins.
 pub(super) async fn name_untitled(
@@ -73,7 +73,7 @@ pub(super) async fn name_untitled(
         })?
         .receive()
         .await?;
-    Ok(Some(named.summary.updated_at))
+    Ok(Some(named.summary.title))
 }
 
 /// Reports a title that couldn't be generated or saved, once, like a failed summary, and returns
@@ -545,4 +545,5 @@ mod tests {
         );
         futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
     }
+
 }
