@@ -1162,6 +1162,17 @@ impl ApplicationView {
                 )
                 .await;
             }
+            // Automatic updates hide the update toast that would otherwise report this.
+            if source == Source::Toast
+                && let Ok((_, Some(error))) = &outcome
+            {
+                let message = format!("Failed to install update: {error}");
+                let _ = this.update(cx, |this, cx| {
+                    if this.notifications.automatic_updates() == Some(true) {
+                        super::toasts::error(message, cx);
+                    }
+                });
+            }
             matches!(outcome, Ok((true, _)))
         }))
     }
