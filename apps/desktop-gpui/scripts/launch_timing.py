@@ -19,11 +19,11 @@ Anarlog reports its own milestones when ANLG_STARTUP_TIMING names a file (see
 apps/desktop-gpui/src/startup_timing.rs). Builds without that hook report only 'window'.
 Anarlog always runs with an isolated '--profile'; never point it at real data.
 
-'seed' fills a profile with the fixture from the GPUI benchmarks: N notes (default 5,000), half
-of them with a summary, and one 20,000-word note. Warm runs follow an untimed launch. Cold runs
-drop the file cache first: 'purge' on macOS, drop_caches on Linux (both need passwordless
-sudo); without it the run evicts the app bundle and the profile from the cache instead and says
-so in its output.
+'seed' fills a profile with N meetings (default 5,000), like a real library: each has its
+notes, half of them a summary, and one has 20,000 words of notes. Warm runs follow an untimed
+launch. Cold runs drop the file cache first: 'purge' on macOS, drop_caches on Linux (both need
+passwordless sudo); without it the run evicts the app bundle and the profile from the cache
+instead and says so in its output.
 """
 
 from __future__ import annotations
@@ -370,8 +370,10 @@ class Launch:
 def fixture(database: Path, notes: int) -> None:
     connection = sqlite3.connect(database)
     with connection:
+        # One transaction, so a failed seed leaves no partial library.
         connection.executescript(
             f"""
+            BEGIN;
             WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {notes})
             INSERT INTO sessions (id, title, created_at, started_at, ended_at, folder_path)
             SELECT printf('bench-%05d', i), printf('Benchmark meeting %d', i),
@@ -394,6 +396,7 @@ def fixture(database: Path, notes: int) -> None:
               0
             FROM n WHERE i % 2 = 0;
             INSERT OR REPLACE INTO app_settings (id, value_json) VALUES ('onboarding_needed', 'false');
+            COMMIT;
             """
         )
     connection.close()
