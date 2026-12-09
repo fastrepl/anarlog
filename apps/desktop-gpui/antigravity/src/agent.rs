@@ -206,6 +206,16 @@ impl Agent {
     }
 
     pub async fn request(&self, method: &str, params: Value) -> Result<Value, Call> {
+        self.send(method, params).await?.await
+    }
+
+    /// Writes a request and returns its reply still to come, so the caller knows the whole
+    /// request went out.
+    pub async fn send(
+        &self,
+        method: &str,
+        params: Value,
+    ) -> Result<impl Future<Output = Result<Value, Call>> + '_, Call> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
         {
@@ -224,8 +234,10 @@ impl Agent {
             self.state.lock().expect("agent state").pending.remove(&id);
             return Err(Call::Stopped(self.closed_error()));
         }
-        rx.await
-            .unwrap_or_else(|_| Err(Call::Stopped(self.closed_error())))
+        Ok(async move {
+            rx.await
+                .unwrap_or_else(|_| Err(Call::Stopped(self.closed_error())))
+        })
     }
 
     pub async fn notify(&self, method: &str, params: Value) {

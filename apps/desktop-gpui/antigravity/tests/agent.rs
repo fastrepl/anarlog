@@ -45,13 +45,15 @@ fn home() -> Option<PathBuf> {
         .flatten()
 }
 
-/// What the fake does with a prompt.
+/// How the fake gets through a reply.
 #[derive(Clone, Copy, PartialEq)]
 enum Turn {
     Answer,
     UseTool,
-    /// Never answers, so the reply stays in flight.
+    /// Never answers the prompt, so the reply stays in flight.
     Hold,
+    /// Never opens the session, so the reply stays in setup.
+    HoldSession,
 }
 
 #[test]
@@ -72,6 +74,13 @@ fn fake_agent_with_tools() {
 fn fake_agent_holding_the_reply() {
     if let Some(home) = home() {
         serve(&home, Turn::Hold, "1.5.2");
+    }
+}
+
+#[test]
+fn fake_agent_holding_the_session() {
+    if let Some(home) = home() {
+        serve(&home, Turn::HoldSession, "1.5.2");
     }
 }
 
@@ -141,6 +150,10 @@ fn serve(home: &Path, turn: Turn, version: &str) {
                 if !token.exists() {
                     // Like the real agent with `auth.type` set: start a sign-in and wait for it.
                     eprintln!("{SIGN_IN_PREFIX}{LINK}");
+                    continue;
+                }
+                if turn == Turn::HoldSession {
+                    record(home, "opening.json", json!(true));
                     continue;
                 }
                 record(home, "session.json", params.clone());
@@ -354,24 +367,36 @@ async fn a_stop_before_the_reply_starts_keeps_the_transcript_from_the_agent() {
     let root = tempfile::tempdir().unwrap();
     let profile = root.path().join("profile");
     let antigravity = Antigravity::new(root.path().to_owned(), "test");
-    let runtime = fake("fake_agent");
-    sign_in(&antigravity, &runtime, &profile).await;
+    sign_in(&antigravity, &fake("fake_agent"), &profile).await;
 
-    let stopped = CancellationToken::new();
-    stopped.cancel();
+    let stop = CancellationToken::new();
     let (tx, _rx) = mpsc::unbounded_channel();
-    let result = antigravity
-        .generate(
-            &runtime,
-            "",
-            "Write meeting notes.",
-            "Transcript: hello",
-            &tx,
-            &stopped,
-        )
-        .await;
+    let holding = fake("fake_agent_holding_the_session");
+    let reply = antigravity.generate(
+        &holding,
+        "",
+        "Write meeting notes.",
+        "Transcript: hello",
+        &tx,
+        &stop,
+    );
+    let press_stop = async {
+        appears(&profile.join("opening.json")).await;
+        stop.cancel();
+    };
+    let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        tokio::join!(reply, press_stop)
+    })
+    .await
+    .unwrap();
     assert_eq!(result, Err(Error::Cancelled));
     assert!(!profile.join("prompt.json").exists());
+}
+
+async fn appears(path: &Path) {
+    while !path.exists() {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
 }
 
 #[tokio::test]
@@ -397,9 +422,7 @@ async fn quitting_stops_a_reply_and_deletes_its_conversation_before_returning() 
         .join("conversations")
         .join(format!("{SESSION}.db"));
     let quit = async {
-        while !profile.join("held.json").exists() {
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
+        appears(&profile.join("held.json")).await;
         antigravity.close().await;
         conversation.exists()
     };

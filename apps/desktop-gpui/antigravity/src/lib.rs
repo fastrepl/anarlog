@@ -173,7 +173,11 @@ impl Antigravity {
         progress: &(dyn Fn(u64, u64) + Send + Sync),
         cancel: &CancellationToken,
     ) -> Result<Runtime, Error> {
-        let _changing = self.lock.write().await;
+        let _changing = tokio::select! {
+            biased;
+            _ = self.stopped(cancel) => return Err(Error::Cancelled),
+            changing = self.lock.write() => changing,
+        };
         let profile = self.profile();
         prepare_profile(&profile)?;
         runtime::install(
@@ -269,7 +273,12 @@ impl Antigravity {
             // The agent holds a sign-in from here on, so Sign out stays offered even if listing
             // the models fails.
             self.save_account(&Account::default())?;
-            within(START_TIMEOUT, list_models(&agent, cwd.path(), &mut session)).await
+            let listing = within(START_TIMEOUT, list_models(&agent, cwd.path(), &mut session));
+            tokio::select! {
+                biased;
+                _ = self.stopped(cancel) => Err(Error::Cancelled),
+                listed = listing => listed,
+            }
         }
         .await;
         agent.close().await;
@@ -368,9 +377,8 @@ impl Antigravity {
         let result = async {
             let started = within(START_TIMEOUT, async {
                 let info = initialize(&agent, &self.client_version).await?;
-                let appends = info["agentCapabilities"]["_meta"]["antigravity"]["systemPrompt"]
-                    ["append"]
-                    == true;
+                let meta = &info["agentCapabilities"]["_meta"]["antigravity"];
+                let appends = meta["systemPrompt"]["append"] == true;
                 let mut params = json!({"cwd": cwd.path(), "mcpServers": []});
                 if appends && !instructions.is_empty() {
                     params["_meta"] =
@@ -403,24 +411,30 @@ impl Antigravity {
                 events,
                 bytes: 0,
             };
-            let prompt = agent.request(
-                "session/prompt",
-                json!({"sessionId": id, "prompt": [{"type": "text", "text": text}]}),
-            );
             let deadline = tokio::time::sleep(REPLY_TIMEOUT);
-            tokio::pin!(prompt, deadline);
+            tokio::pin!(deadline);
+            let late = || Error::Failed("Google Antigravity didn't answer in time.".into());
+            // A Stop while the prompt is still being written leaves half a message, so nothing
+            // more is written before the agent is closed.
+            let params = json!({"sessionId": id, "prompt": [{"type": "text", "text": text}]});
+            let prompt = tokio::select! {
+                biased;
+                _ = self.stopped(cancel) => return Err(Error::Cancelled),
+                sent = agent.send("session/prompt", params) => sent.map_err(Call::into_error)?,
+                _ = &mut deadline => return Err(late()),
+            };
+            tokio::pin!(prompt);
             let done = loop {
                 tokio::select! {
                     biased;
                     _ = self.stopped(cancel) => {
-                        agent.notify("session/cancel", json!({"sessionId": id})).await;
+                        let notice = agent.notify("session/cancel", json!({"sessionId": id}));
+                        let _ = tokio::time::timeout(Duration::from_secs(1), notice).await;
                         return Err(Error::Cancelled);
                     }
                     done = &mut prompt => break done.map_err(Call::into_error)?,
                     Some(message) = incoming.recv() => reply.handle(message)?,
-                    _ = &mut deadline => {
-                        return Err(Error::Failed("Google Antigravity didn't answer in time.".into()));
-                    }
+                    _ = &mut deadline => return Err(late()),
                 }
             };
             // Updates sent before the reply are queued ahead of it.

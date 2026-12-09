@@ -320,12 +320,13 @@ async fn download(
     let failed = |error: &dyn std::fmt::Display| {
         Error::Failed(format!("Couldn't download Google Antigravity: {error}"))
     };
-    let response = client
-        .get(asset.url)
-        .send()
-        .await
-        .and_then(reqwest::Response::error_for_status)
-        .map_err(|e| failed(&e))?;
+    let response = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => return Err(Error::Cancelled),
+        response = client.get(asset.url).send() => response,
+    }
+    .and_then(reqwest::Response::error_for_status)
+    .map_err(|e| failed(&e))?;
     let mut file = tokio::fs::File::create(path)
         .await
         .map_err(|e| failed(&e))?;

@@ -226,7 +226,12 @@ impl ProviderView {
             let on_link = move |link: String| {
                 let _ = links_tx.unbounded_send(link);
             };
-            let runtime = antigravity.runtime().await?;
+            // Finding a PATH agent can start it to check it, which Cancel also stops.
+            let runtime = tokio::select! {
+                biased;
+                _ = cancel.cancelled() => return Err(Error::Cancelled),
+                runtime = antigravity.runtime() => runtime?,
+            };
             antigravity.sign_in(&runtime, &on_link, &cancel).await
         });
         self.run_antigravity(
