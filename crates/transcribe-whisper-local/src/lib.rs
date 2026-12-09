@@ -1,6 +1,8 @@
+mod engine;
 mod error;
 mod service;
 
+pub use engine::*;
 pub use error::*;
 pub use service::*;
 
