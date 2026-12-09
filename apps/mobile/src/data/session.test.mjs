@@ -312,12 +312,15 @@ test("restoring a deleted meeting rejects without resolving its conflict", async
 test("new notes join the default note home", async () => {
   db.exec(`INSERT INTO app_settings (id, value_json) VALUES
     ('cloudsync_workspace_binding', '{"workspace_id":"personal","account_user_id":null}'),
-    ('device_home_workspace_id', '"device"')`);
-  const personal = await createSession({ trackCreated: false });
-  db.exec(
-    `INSERT INTO app_settings (id, value_json) VALUES ('note_home_default', '"device"')`,
-  );
+    ('device_home_workspace_id', '"device"'),
+    ('note_home_default', '"device"')`);
   const device = await createSession({ trackCreated: false });
+  db.exec(
+    `UPDATE app_settings SET value_json = '"gone"' WHERE id = 'note_home_default'`,
+  );
+  const fallback = await createSession({ trackCreated: false });
+  db.exec(`DELETE FROM app_settings WHERE id = 'note_home_default'`);
+  const personal = await createSession({ trackCreated: false });
   const homes = (sessionId) =>
     db
       .prepare(
@@ -328,4 +331,12 @@ test("new notes join the default note home", async () => {
       .map((row) => row.workspace_id);
   assert.deepEqual(homes(personal), ["personal", "personal"]);
   assert.deepEqual(homes(device), ["device", "device"]);
+  assert.deepEqual(homes(fallback), ["personal", "personal"]);
+  assert.deepEqual(
+    db
+      .prepare("SELECT workspace_id FROM humans")
+      .all()
+      .map((row) => row.workspace_id),
+    ["personal"],
+  );
 });

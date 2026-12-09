@@ -598,6 +598,18 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(homes, vec![device.clone(), device.clone(), device]);
+        let personal = anlg_db_app::list_note_homes(&mut db.pool().acquire().await.unwrap())
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|home| home.kind == anlg_db_app::NoteHomeKind::Personal)
+            .unwrap()
+            .workspace_id;
+        let owner: String = sqlx::query_scalar("SELECT workspace_id FROM humans")
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+        assert_eq!(owner, personal);
     }
 
     #[tokio::test]
