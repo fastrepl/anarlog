@@ -192,9 +192,11 @@ mod tests {
         let db = anlg_db_core::Db::connect_memory_plain().await.unwrap();
         crate::prepare_schema(&db).await.unwrap();
         sqlx::query(
-            "INSERT INTO calendars (id, provider, connection_id) VALUES
-               ('work', 'google', 'connection-1'), ('standups', 'google', 'connection-1');
-             INSERT INTO events (id, calendar_id) VALUES ('review', 'work'), ('standup', 'standups')",
+            "INSERT INTO calendars (id, provider, connection_id, source) VALUES
+               ('work', 'google', 'connection-1', ''), ('standups', 'google', 'connection-1', ''),
+               ('icloud', 'apple', 'apple', 'iCloud');
+             INSERT INTO events (id, calendar_id) VALUES
+               ('review', 'work'), ('standup', 'standups'), ('gym', 'icloud')",
         )
         .execute(db.pool())
         .await
@@ -237,11 +239,20 @@ mod tests {
         )
         .await
         .unwrap();
+        set_note_home_rule(
+            &mut conn,
+            NoteHomeRuleKind::CalendarAccount,
+            "apple:iCloud",
+            Some(&personal),
+        )
+        .await
+        .unwrap();
         for (origin, home) in [
             (NewNoteOrigin::default(), &device),
             (for_event("gone"), &device),
             (for_event("standup"), &device),
             (for_event("review"), &personal),
+            (for_event("gym"), &personal),
         ] {
             assert_eq!(&resolve_note_home(&mut conn, origin).await.unwrap(), home);
         }

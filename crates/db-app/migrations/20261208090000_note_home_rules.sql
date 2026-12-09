@@ -42,9 +42,9 @@ SELECT events.id AS event_id, COALESCE(
      AND home_workspace_id IN (SELECT workspace_id FROM homes)),
   (SELECT home_workspace_id FROM note_home_rules
    WHERE match_kind = 'calendar_account'
-     AND match_value = calendars.provider || ':' || CASE
-       WHEN calendars.connection_id <> '' THEN calendars.connection_id
-       ELSE calendars.source
+     AND match_value = calendars.provider || ':' || CASE calendars.provider
+       WHEN 'apple' THEN calendars.source
+       ELSE calendars.connection_id
      END
      AND home_workspace_id IN (SELECT workspace_id FROM homes)),
   (SELECT workspace_id FROM fallback)
