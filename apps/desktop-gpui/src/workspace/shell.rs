@@ -32,6 +32,7 @@ use crate::{
     chat::{ChatView, state::ChatEvent},
     contracts::{EditorEvent, LaneContext, MeetingIntent, ProductRoute, WorkspaceEvent},
     editor::menu::EditorRequest,
+    product::settings,
 };
 
 #[derive(Clone)]
@@ -118,6 +119,8 @@ impl Focusable for WorkspaceView {
 pub struct StartupNoteList(
     pub(super) futures::channel::oneshot::Receiver<desktop_runtime::Result<LibraryPage>>,
     pub(super) CancellationToken,
+    /// How the rows are drawn, read just before the list so a first-frame list already has it.
+    pub(super) futures::channel::oneshot::Receiver<settings::Timeline>,
 );
 
 impl gpui::Global for StartupNoteList {}
@@ -128,23 +131,35 @@ impl StartupNoteList {
         let cancel = CancellationToken::new();
         let read = cancel.clone();
         let (sender, receiver) = futures::channel::oneshot::channel();
+        let (timeline_sender, timeline) = futures::channel::oneshot::channel();
         // The runtime refuses reads until the library opens, so the wait runs off the main thread.
         let _ = std::thread::Builder::new()
             .name("startup-note-list".into())
             .spawn(move || {
-                let _ = sender.send(futures::executor::block_on(read_when_open(&runtime, read)));
+                let _ = sender.send(futures::executor::block_on(read_when_open(
+                    &runtime,
+                    read,
+                    timeline_sender,
+                )));
             });
-        Self(receiver, cancel)
+        Self(receiver, cancel, timeline)
     }
 }
 
 async fn read_when_open(
     runtime: &RuntimeHandle,
     cancel: CancellationToken,
+    timeline: futures::channel::oneshot::Sender<settings::Timeline>,
 ) -> desktop_runtime::Result<LibraryPage> {
     let mut state = runtime.state();
     while matches!(*state.borrow_and_update(), RuntimeState::Starting) {
         state.changed().await.map_err(|_| ServiceError::Closed)?;
+    }
+    if let Ok(reply) = settings::read(runtime)
+        && let Ok(rows) = reply.receive().await
+        && let Ok(snapshot) = settings::decode(&rows)
+    {
+        let _ = timeline.send(settings::Timeline::new(&snapshot));
     }
     runtime.library(startup_query(), cancel)?.receive().await
 }
@@ -486,9 +501,17 @@ impl WorkspaceView {
         let first_page = match startup_list.as_mut().map(|list| list.0.try_recv()) {
             None | Some(Ok(None)) => None,
             Some(Ok(Some(Ok(page)))) => {
-                startup_list = None;
+                let timeline = startup_list
+                    .take()
+                    .and_then(|mut list| list.2.try_recv().ok().flatten());
                 let page = Arc::new(page);
-                library.update(cx, |library, cx| library.set_page(page.clone(), cx));
+                library.update(cx, |library, cx| {
+                    if let Some(timeline) = timeline {
+                        library.set_clock(timeline.use_24_hour_time, timeline.timezone, cx);
+                        library.set_metadata(timeline.show_folder, timeline.show_tags, cx);
+                    }
+                    library.set_page(page.clone(), cx)
+                });
                 Some(page)
             }
             // The read failed, so the ready handler reads the list itself.
