@@ -1,9 +1,7 @@
 name: diag train proof
 
 on:
-  push:
-    branches:
-      - diag/train-dryrun
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -24,6 +22,15 @@ jobs:
           INFISICAL_PROJECT_ID: ${{ secrets.INFISICAL_PROJECT_ID }}
           INFISICAL_TOKEN: ${{ secrets.INFISICAL_SENTRY_TOKEN }}
         run: |
+          for secret in sentry/SENTRY_READ_TOKEN github/SENTRY_AUTH_TOKEN; do
+            code=$(curl --silent --output /dev/null --write-out '%{http_code}' --get \
+              --header "Authorization: Bearer $INFISICAL_TOKEN" \
+              --data-urlencode "projectId=$INFISICAL_PROJECT_ID" \
+              --data-urlencode "environment=prod" \
+              --data-urlencode "secretPath=/anarlog/${secret%%/*}" \
+              "https://app.infisical.com/api/v4/secrets/${secret#*/}")
+            echo "Infisical prod:/anarlog/$secret -> HTTP $code"
+          done
           echo "## plan as merged (QUIET_UPDATER = null)"
           node scripts/desktop-release-train.mjs plan
           for quiet in 2.0.12 2.0.11; do
