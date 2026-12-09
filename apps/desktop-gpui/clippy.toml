@@ -1,8 +1,13 @@
+# Start child processes through `platform::process`: a Windows release build has no console, so a
+# console program started without `CREATE_NO_WINDOW` opens a console window of its own.
+#
 # Keep corner radii calibrated to `ui::theme::radius` tokens (`XS`, `SM`, `MD`, `LG`, `XL`,
 # `FULL`) by disallowing GPUI's uncalibrated preset shortcuts. Use `.rounded(radius::*)` (or
 # directional `.rounded_t`/`.rounded_b`/etc.) and `PaintQuad::corner_radii` instead.
 disallowed-methods = [
   { path = "gpui::Window::start_window_move", reason = "use crate::platform::windows::start_window_move, which also moves windows on Windows" },
+  { path = "std::process::Command::new", reason = "use crate::platform::process::command" },
+  { path = "tokio::process::Command::new", reason = "use crate::platform::process::async_command" },
   "gpui::Styled::rounded_xs",
   "gpui::Styled::rounded_sm",
   "gpui::Styled::rounded_md",

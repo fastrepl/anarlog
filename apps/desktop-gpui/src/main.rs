@@ -1,3 +1,6 @@
+// Release builds run without a console; debug builds keep one for logs.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 use std::path::PathBuf;
 
 use anlg_desktop_identity::Locations;
@@ -26,11 +29,13 @@ fn main() -> anyhow::Result<()> {
             .map(PathBuf::from),
     )? {
         Launch::Help => {
+            desktop_gpui::platform::windows::attach_parent_console();
             println!("{}", launch::HELP);
             return Ok(());
         }
         Launch::CrashReporter => return Ok(()),
         Launch::Package => {
+            desktop_gpui::platform::windows::attach_parent_console();
             println!("{}", package::report());
             return Ok(());
         }
