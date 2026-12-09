@@ -6,6 +6,8 @@ mod error;
 #[cfg(test)]
 mod hub_anonymous;
 mod model;
+#[cfg(test)]
+mod parakeet_joint;
 mod platform;
 mod responses;
 #[cfg(test)]
