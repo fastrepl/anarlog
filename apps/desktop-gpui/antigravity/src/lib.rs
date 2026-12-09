@@ -70,7 +70,7 @@ pub struct Model {
     pub name: String,
 }
 
-/// The signed-in account's models, as the agent listed them at sign-in or the last refresh.
+/// The signed-in account's models, as the agent listed them at sign-in.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Account {
     pub models: Vec<Model>,
@@ -287,34 +287,6 @@ impl Antigravity {
         cleaned?;
         self.save_account(&account)?;
         Ok(account)
-    }
-
-    /// Lists the signed-in account's models again.
-    pub async fn refresh(&self, runtime: &Runtime) -> Result<Account, Error> {
-        let _using = self.lock.read().await;
-        let profile = self.profile();
-        prepare_profile(&profile)?;
-        let cwd = workspace()?;
-        let agent = Agent::spawn(runtime, &profile, cwd.path(), None)?;
-        let mut session = None;
-        let result = within(START_TIMEOUT, async {
-            initialize(&agent, &self.client_version).await?;
-            list_models(&agent, cwd.path(), &mut session).await
-        })
-        .await;
-        agent.close().await;
-        let cleaned = remove_session_files(&profile, session.as_deref()).await;
-        match result.and_then(|account| cleaned.map(|()| account)) {
-            Ok(account) => {
-                self.save_account(&account)?;
-                Ok(account)
-            }
-            Err(Error::SignInRequired) => {
-                self.forget_account();
-                Err(Error::SignInRequired)
-            }
-            Err(error) => Err(error),
-        }
     }
 
     /// Signs the agent out through its own `logout` when a runtime is there, then deletes the
