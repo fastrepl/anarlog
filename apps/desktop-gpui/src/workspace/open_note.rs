@@ -6156,21 +6156,72 @@ mod tests {
         note.read_with(cx, |note, _| assert!(!note.rename_state.is_failed()));
         assert_eq!(stored(&id), json!("Q3 pricing review"));
 
+        // Holds the runtime queue until released, so the generated title's reload can land while
+        // a rename or version operation still owns the note.
+        let hold = || {
+            let (release, gate) = futures::channel::oneshot::channel::<()>();
+            let held = runtime
+                .submit(move |_| async move {
+                    let _ = gate.await;
+                    Ok(())
+                })
+                .unwrap();
+            move || {
+                release.send(()).unwrap();
+                futures::executor::block_on(held.receive()).unwrap();
+            }
+        };
+        let deferred = |cx: &mut gpui::VisualTestContext| {
+            settle(cx, |cx| {
+                note.read_with(cx, |note, _| note.named_refresh.is_some())
+            })
+        };
+
         // Saved while the generated title was landing: the save retries on top of it.
         let (id, named) = open(cx, Some("Hiring plan"));
-        let (release, gate) = futures::channel::oneshot::channel::<()>();
-        let blocked = runtime
-            .submit(move |_| async move {
-                let _ = gate.await;
-                Ok(())
-            })
-            .unwrap();
-        note.update(cx, |note, cx| note.rename(cx));
+        let release_reload = hold();
         complete(cx, &id, named.updated_at);
-        release.send(()).unwrap();
-        futures::executor::block_on(blocked.receive()).unwrap();
+        let release_rename = hold();
+        note.update(cx, |note, cx| note.rename(cx));
+        release_reload();
+        deferred(cx);
+        release_rename();
         settle(cx, |_| stored(&id) == json!("Hiring plan"));
         note.read_with(cx, |note, _| assert!(!note.rename_state.is_failed()));
+
+        // Named while a version operation owned the note: the generated title is taken once the
+        // operation finishes, so saving the draft replaces it.
+        let (id, named) = open(cx, Some("Launch retro"));
+        execute(
+            &runtime,
+            "INSERT INTO e2ee_field_conflicts (id, table_name, row_id, field_name, value_json)
+             VALUES ('generated-title', 'sessions', ?, 'title', '\"Remote title\"')",
+            vec![json!(id.0.as_ref())],
+        );
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.version_conflicts_len() == 1)
+        });
+        let release_reload = hold();
+        complete(cx, &id, named.updated_at);
+        let release_version = hold();
+        note.update(cx, |note, cx| note.keep_this_version(cx));
+        release_reload();
+        deferred(cx);
+        release_version();
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| {
+                !note.is_versions_busy()
+                    && note.current.as_ref().is_some_and(|current| {
+                        current.summary.title.as_ref() == "Pricing page launch"
+                    })
+            })
+        });
+        note.read_with(cx, |note, cx| {
+            assert_eq!(note.title.read(cx).buffer.text, "Launch retro")
+        });
+        save_draft(cx);
+        note.read_with(cx, |note, _| assert!(!note.rename_state.is_failed()));
+        assert_eq!(stored(&id), json!("Launch retro"));
 
         // Renamed in another window after the generated title: the draft still conflicts.
         let (id, named) = open(cx, Some("Local draft"));
