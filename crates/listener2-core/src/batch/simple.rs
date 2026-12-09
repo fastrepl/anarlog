@@ -1,6 +1,9 @@
 mod direct;
+mod engines;
 mod google_cloud;
 mod local;
+
+pub use engines::{AppleSpeechEngine, SoniqoEngine};
 
 pub(super) use direct::{CHANNEL_SPLIT_METADATA_KEY, run_direct_batch_for_adapter_kind};
 pub(super) use local::{

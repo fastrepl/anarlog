@@ -218,6 +218,7 @@ pub(super) async fn spawn_rx_task(
     }, batch_only: [
         AmazonBedrock,
         AquaVoice,
+        FishAudio,
         Pyannote,
         Cohere,
         AwsTranscribe,
