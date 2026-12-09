@@ -16,7 +16,7 @@ use super::{NoteEvent, NoteView, icon, neutral};
 use crate::ui::a11y::Accessible;
 use crate::{
     contracts::{ProductRoute, WorkspaceEvent},
-    editor::holds::NoteHolds,
+    editor::holds::{EditorRevisions, NoteHolds},
     meeting::{
         ai::StreamObserver, ai_view::AiViewServices, context, model::failure, widgets::spinner,
     },
@@ -1167,6 +1167,8 @@ impl SummaryJobs {
         let reservation = InFlightReservation::new(self.in_flight.enter());
         let task_reservation = reservation.clone();
         let job_runtime = runtime.clone();
+        let revisions = cx.default_global::<EditorRevisions>().clone();
+        let revision = revisions.current(&session);
         let reply = match services.ai.enqueue(Box::pin(async move {
             let Some(_in_flight) = task_reservation.start() else {
                 return Err(desktop_runtime::ServiceError::Cancelled);
@@ -1204,8 +1206,11 @@ impl SummaryJobs {
                 .map(|p| p.text("current_llm_model"))
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| "unknown".to_owned());
+            let language = context.system.language.clone();
             let started = std::time::Instant::now();
-            let result = ai.summarize(base, context, cancellation, observer).await;
+            let result = ai
+                .summarize_with_provider(base, context, cancellation.clone(), observer)
+                .await;
             crate::meeting::ai::record_enhancement_result(
                 is_auto,
                 &provider,
@@ -1214,7 +1219,21 @@ impl SummaryJobs {
                 started.elapsed(),
                 &result,
             );
-            let saved = result?;
+            let (saved, llm) = result?;
+            // Named before the completion event, so the summary notification and automations
+            // see the title.
+            if let Err(error) = super::auto_title::name_untitled(
+                &runtime,
+                llm.as_ref(),
+                &saved,
+                language,
+                || revisions.current(&id) != revision,
+                cancellation,
+            )
+            .await
+            {
+                super::auto_title::record_failure(is_auto, &provider, &error);
+            }
             let title = match runtime.read(CancellationToken::new(), move |services| async move {
                 services
                     .executor

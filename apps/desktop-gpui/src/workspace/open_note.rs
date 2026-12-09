@@ -1,3 +1,4 @@
+mod auto_title;
 pub(super) mod brief;
 mod event_contacts;
 mod export_modal;
@@ -775,7 +776,9 @@ impl NoteView {
                     }
                 }
                 summary::SummaryEvent::Completed {
-                    session, document, ..
+                    session,
+                    document,
+                    title,
                 } => {
                     if this.session_id() == Some(session) {
                         if this
@@ -784,6 +787,14 @@ impl NoteView {
                             .is_some_and(|summary| !summary.editor.read(cx).is_dirty())
                         {
                             this.summary_editors.remove(document);
+                        }
+                        // The summary job names untitled notes, and a title being typed wins
+                        // over the generated one.
+                        if let Some(current) = &this.current
+                            && current.summary.title.as_ref() != title
+                        {
+                            let untitled = current.summary.title.trim().is_empty();
+                            this.refresh_session(untitled, cx);
                         }
                         cx.notify();
                     }
@@ -2290,15 +2301,17 @@ impl NoteView {
                 cx.emit(NoteEvent::OpenTemplates);
                 cx.notify();
             }
-            MeetingInfoEvent::DateChanged => this.refresh_session(cx),
+            MeetingInfoEvent::DateChanged => this.refresh_session(false, cx),
         });
         self.meeting_info = Some((info, subscription));
         cx.notify();
     }
 
     /// Takes the stored session after a write that moved its revision, so the next rename's
-    /// conditional update does not report a conflict.
-    fn refresh_session(&mut self, cx: &mut Context<Self>) {
+    /// conditional update does not report a conflict. With `draft_wins` (a generated title), a
+    /// title being typed stays in the input on the new base, so saving it replaces the stored
+    /// title.
+    fn refresh_session(&mut self, draft_wins: bool, cx: &mut Context<Self>) {
         let Some(id) = self.session_id().cloned() else {
             return;
         };
@@ -2323,12 +2336,15 @@ impl NoteView {
                     let input = this.title.read(cx).buffer.text.clone();
                     if input != *stored {
                         if previous.as_deref() != Some(input.as_str()) {
-                            this.newer_session =
-                                this.current.clone().map(|base| (base, Arc::new(session)));
-                            return;
+                            if !draft_wins {
+                                this.newer_session =
+                                    this.current.clone().map(|base| (base, Arc::new(session)));
+                                return;
+                            }
+                        } else {
+                            this.title
+                                .update(cx, |title, cx| title.set_text(stored.to_string(), cx));
                         }
-                        this.title
-                            .update(cx, |title, cx| title.set_text(stored.to_string(), cx));
                     }
                     let session = Arc::new(session);
                     this.current = Some(session.clone());
@@ -6011,6 +6027,88 @@ mod tests {
         assert!(
             events.lock().unwrap().is_empty(),
             "stale session A rename completion must not emit TitleUpdated/RenameFailed for B"
+        );
+
+        drop(note);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn generated_title_shows_in_the_note_and_never_beats_a_title_being_typed(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("generated-title.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let (note, cx) =
+            cx.add_window_view(|window, cx| NoteView::new(runtime.clone(), window, cx));
+
+        // The summary job names an untitled note, then reports the stored title on completion.
+        let summarize = |cx: &mut gpui::VisualTestContext, draft: Option<&str>| {
+            let session =
+                futures::executor::block_on(runtime.create_note("".into()).unwrap().receive())
+                    .unwrap();
+            let id = session.summary.id.clone();
+            note.update(cx, |note, cx| {
+                note.show(session.clone(), cx);
+                if let Some(draft) = draft {
+                    note.edit_title_draft(draft.into(), cx);
+                }
+            });
+            futures::executor::block_on(
+                runtime
+                    .rename_session(RenameSession {
+                        base: session.summary,
+                        title: "Pricing page launch".into(),
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap();
+            cx.update(|_, cx| {
+                SummaryJobs::global(cx).update(cx, |_, cx| {
+                    cx.emit(SummaryEvent::Completed {
+                        session: id.clone(),
+                        document: DocumentId("summary".into()),
+                        title: "Pricing page launch".into(),
+                    })
+                })
+            });
+            settle(cx, |cx| {
+                note.read_with(cx, |note, _| {
+                    note.current.as_ref().is_some_and(|current| {
+                        current.summary.title.as_ref() == "Pricing page launch"
+                    })
+                })
+            });
+            id
+        };
+
+        summarize(cx, None);
+        note.read_with(cx, |note, cx| {
+            assert_eq!(note.title.read(cx).buffer.text, "Pricing page launch");
+            assert!(!note.has_unsaved_title(cx));
+        });
+
+        let id = summarize(cx, Some("Q3 pricing review"));
+        note.read_with(cx, |note, cx| {
+            assert_eq!(note.title.read(cx).buffer.text, "Q3 pricing review");
+        });
+        note.update(cx, |note, cx| note.rename(cx));
+        settle(cx, |cx| note.read_with(cx, |note, _| !note.is_renaming()));
+        note.read_with(cx, |note, _| assert!(!note.rename_state.is_failed()));
+        assert_eq!(
+            execute(
+                &runtime,
+                "SELECT title FROM sessions WHERE id = ?",
+                vec![json!(id.0.as_ref())],
+            )[0]["title"],
+            json!("Q3 pricing review")
         );
 
         drop(note);
