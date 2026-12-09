@@ -175,19 +175,55 @@ fn picker_scopes_shared_cache_to_viewer_and_deduplicates_managed_local_notes() {
     });
 }
 
+/// A runtime that stays opening until the returned lock file is closed, as while another app
+/// still holds the profile.
+fn opening_runtime(directory: &tempfile::TempDir) -> (RuntimeHandle, std::fs::File) {
+    let held =
+        std::fs::File::create(directory.path().join("com.hyprnote.staging.running.lock")).unwrap();
+    held.try_lock().unwrap();
+    let (runtime, _ready) = RuntimeHandle::start_with(
+        Profile {
+            database: directory.path().join("workspace.sqlite"),
+        },
+        desktop_runtime::Startup {
+            lock_wait: std::time::Duration::from_secs(30),
+            ..desktop_runtime::Startup::shipping(
+                directory.path().to_path_buf(),
+                "com.hyprnote.staging",
+            )
+        },
+    )
+    .unwrap();
+    (runtime, held)
+}
+
 /// The note list read at launch starts while the library is still opening. It must wait for the
 /// library instead of failing, which would leave the window to read the list after its first frame.
 #[test]
 fn launch_note_list_waits_for_the_library_to_open() {
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, held) = opening_runtime(&directory);
+    let list = StartupNoteList::request(&runtime);
+    drop(held);
     block_on(async {
-        let directory = tempfile::tempdir().unwrap();
-        let (runtime, ready) = RuntimeHandle::start(Profile {
-            database: directory.path().join("workspace.sqlite"),
-        })
-        .unwrap();
-        let list = StartupNoteList::request(&runtime);
         list.0.await.unwrap().unwrap();
-        ready.receive().await.unwrap();
+        runtime.shutdown().await.unwrap();
+    });
+}
+
+/// A launch read that a reload supersedes is cancelled, so the reload doesn't queue behind it.
+#[test]
+fn a_superseded_launch_note_list_is_cancelled() {
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, held) = opening_runtime(&directory);
+    let list = StartupNoteList::request(&runtime);
+    list.1.cancel();
+    drop(held);
+    block_on(async {
+        assert!(matches!(
+            list.0.await.unwrap(),
+            Err(ServiceError::Cancelled)
+        ));
         runtime.shutdown().await.unwrap();
     });
 }
