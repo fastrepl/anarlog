@@ -76,16 +76,20 @@ fn megabytes(bytes: u64) -> u64 {
     bytes.div_ceil(1_000_000)
 }
 
-/// Runs `work` as a runtime service that stops with the app.
+/// Runs `work` as a runtime service. Quitting presses the card's Cancel, so the work still
+/// stops its agent and deletes its session itself, within the runtime's shutdown grace.
 fn service<T: Send + 'static>(
     view: &ProviderView,
     work: impl Future<Output = std::result::Result<T, Error>> + Send + 'static,
 ) -> Result<desktop_runtime::Reply<std::result::Result<T, Error>>> {
+    let cancel = view.antigravity.cancel.clone();
     view.services.runtime.service(move |services| async move {
-        Ok(tokio::select! {
-            result = work => result,
-            _ = services.shutdown_requested.cancelled() => Err(Error::Cancelled),
-        })
+        tokio::pin!(work);
+        tokio::select! {
+            result = &mut work => return Ok(result),
+            _ = services.shutdown_requested.cancelled() => cancel.cancel(),
+        }
+        Ok(work.await)
     })
 }
 
