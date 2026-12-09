@@ -135,6 +135,7 @@ jobs:
             --arg repo "$GITHUB_REPOSITORY" \
             --arg sha "$EXPECTED_SHA" \
             --argjson run_id "$RUN_ID" \
+            --argjson current_run_id "$GITHUB_RUN_ID" \
             '
               .id == $run_id
               and .run_attempt == 1
@@ -148,10 +149,13 @@ jobs:
                   and .status == "completed"
                   and .conclusion == "success"
                 )
-                or (.path | split("@")[0]) == ".github/workflows/desktop_release_train.yaml"
+                or (
+                  (.path | split("@")[0]) == ".github/workflows/desktop_release_train.yaml"
+                  and (.id == $current_run_id or .status == "completed")
+                )
               )
             ' > /dev/null; then
-            echo "::error::Run $RUN_ID is neither an unrerun, successful desktop CD run nor a first-attempt release train run for candidate $EXPECTED_SHA"
+            echo "::error::Run $RUN_ID is neither an unrerun, successful desktop CD run nor this or a finished first-attempt release train run for candidate $EXPECTED_SHA"
             exit 1
           fi
 

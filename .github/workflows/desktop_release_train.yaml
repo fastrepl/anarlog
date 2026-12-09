@@ -2,7 +2,7 @@
 #
 # A scheduled run cuts from main. It skips when no user-visible desktop change landed since the
 # newest published desktop release or main CI isn't green, and otherwise pushes the version bump
-# and notes generated from the merged PR titles to main and dispatches the release run on that
+# and notes generated from the merged commits' subjects to main and dispatches the release run on that
 # commit. The release run runs desktop_ci.yaml's native jobs with CloudSync rebuilt from source,
 # builds staging and stable through desktop_cd.yaml, installs the stable installers on Windows,
 # macOS and Linux (desktop_install_smoke.yaml), and only then publishes through
@@ -13,8 +13,9 @@
 # scripts/desktop-release-train.mjs, null until that release ships) runs on 80% of the desktop users
 # Sentry release health counted in the last 24 hours, so merging this workflow releases nothing.
 #
-# Dry run: `gh workflow run desktop_release_train.yaml --ref main -f dry_run=true` plans and checks
-# main CI without pushing. With `-f version=<version main prepares>` added, the release run goes
+# Dry run: `gh workflow run desktop_release_train.yaml --ref main -f dry_run=true` plans without
+# pushing, and checks main CI only when the plan would release, so not while the rollout gate holds.
+# With `-f version=<version main prepares>` added, the release run skips the plan and goes
 # through every gate and desktop_publish.yaml's checks, then stops before the CrabNebula draft, the
 # tag, the GitHub Release, the notes deploy and APT/AUR.
 #
@@ -46,9 +47,11 @@ on:
 permissions:
   contents: read
 
+# One queue for plan and release runs, so a plan waits for a release that is still going.
 concurrency:
-  group: ${{ github.workflow }}-${{ inputs.version && 'release' || 'plan' }}
+  group: desktop-release-train
   cancel-in-progress: false
+  queue: max
 
 jobs:
   plan:

@@ -153,7 +153,7 @@ test("the desktop paths cover what desktop CI builds on main", async () => {
   const filtered = [...push.matchAll(/^ {6}- (.+)$/gm)]
     .map(([, path]) => path.replace(/\/\*\*$/, ""))
     .filter(
-      (path) => !path.startsWith(".github/") && !path.startsWith("scripts/"),
+      (path) => !path.startsWith(".github/") && !path.endsWith(".test.mjs"),
     );
   assert.deepEqual([...filtered].sort(), [...DESKTOP_PATHS].sort());
 });
@@ -234,8 +234,11 @@ test("the GitHub release backfill takes a first-attempt train run that already f
     path: ".github/workflows/desktop_release_train.yaml",
     conclusion: "failure",
   };
+  const running = { ...train, status: "in_progress", conclusion: null };
   assert.ok(accepts(dryRun(), 999));
   assert.ok(accepts(dryRun(train), 999));
+  assert.ok(accepts(dryRun(running), 100), "the train run that calls it");
+  assert.ok(!accepts(dryRun(running), 999), "another train still running");
   assert.ok(!accepts(dryRun({ ...train, run_attempt: 2 }), 999));
   assert.ok(!accepts(dryRun({ conclusion: "failure" }), 999));
 });

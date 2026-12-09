@@ -22,6 +22,7 @@ export const DESKTOP_PATHS = [
   "crates",
   "packages/design-system/src/tokens.css",
   "packages/utils",
+  "scripts/repack-linux-appimage.mjs",
   "tools/camera-watermark",
   "tools/meeting-capture",
 ];
