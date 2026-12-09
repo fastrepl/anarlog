@@ -290,7 +290,11 @@ impl Antigravity {
     /// profile, so no Google sign-in stays on disk either way. The `logout` is best effort; the
     /// deletion isn't.
     pub async fn sign_out(&self, runtime: Option<&Runtime>) -> Result<(), Error> {
-        let _changing = self.lock.write().await;
+        let _changing = tokio::select! {
+            biased;
+            _ = self.closing.cancelled() => return Err(Error::Cancelled),
+            changing = self.lock.write() => changing,
+        };
         let profile = self.profile();
         if let Some(runtime) = runtime
             && profile.exists()
