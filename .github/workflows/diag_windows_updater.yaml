@@ -1,0 +1,41 @@
+name: diag_windows_updater
+on:
+  push:
+    branches: [diag/windows-rc-verify]
+    paths: [.github/workflows/diag_windows_updater.yaml, .github/diag/updater-check.ps1]
+permissions:
+  contents: read
+jobs:
+  updater:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/diag
+      - name: Block telemetry
+        run: |
+          $hosts = "$env:SystemRoot\System32\drivers\etc\hosts"
+          $block = @('us.i.posthog.com','us.posthog.com','app.posthog.com','eu.i.posthog.com','i.posthog.com','us-assets.i.posthog.com','eu-assets.i.posthog.com')
+          Add-Content -Path $hosts -Value ("`r`n" + (($block | ForEach-Object { "0.0.0.0 $_" }) -join "`r`n"))
+          ipconfig /flushdns | Out-Null
+      - name: Download 2.0.11
+        run: |
+          $dl = "$env:RUNNER_TEMP\dl"; New-Item -ItemType Directory -Force $dl | Out-Null
+          gh release download desktop_v2.0.11 -R $env:GITHUB_REPOSITORY -p 'anarlog-windows-x86_64-setup.exe' -D $dl
+          "INSTALLER=$dl\anarlog-windows-x86_64-setup.exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Launch 2.0.11 while 2.0.12 is live
+        env:
+          ANARLOG_DISABLE_SENTRY: "1"
+        run: ./.github/diag/updater-check.ps1 -Installer $env:INSTALLER -Out "$env:RUNNER_TEMP\out"
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: diag-updater
+          path: ${{ runner.temp }}/out
+          retention-days: 3

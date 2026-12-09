@@ -2,6 +2,7 @@ name: diag_windows_rc
 on:
   push:
     branches: [diag/windows-rc-verify]
+    paths: [.github/workflows/diag_windows_rc.yaml, .github/diag/rc-check.ps1]
 permissions:
   contents: read
   actions: read
