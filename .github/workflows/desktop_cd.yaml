@@ -53,7 +53,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ format('{0}-{1}-{2}', github.workflow, github.ref, inputs.channel) }}
+  group: ${{ format('{0}-{1}-{2}-{3}', github.workflow, github.ref, inputs.channel, inputs.version) }}
   cancel-in-progress: ${{ inputs.channel != 'stable' }}
 
 env:
@@ -149,9 +149,6 @@ jobs:
           - target: aarch64-apple-darwin
             arch: aarch64
             artifact_name: silicon
-          - target: x86_64-apple-darwin
-            arch: x86_64
-            artifact_name: intel
     defaults:
       run:
         shell: bash
@@ -332,8 +329,7 @@ jobs:
             --team-id "$APPLE_TEAM_ID" \
             "$BUNDLE_DIR"
           python3 scripts/verify-packaged-cli.py "${apps[0]}" "$APP_VERSION"
-      - if: ${{ inputs.channel != 'staging' }}
-        run: |
+      - run: |
           shopt -s nullglob
           artifacts=("$BUNDLE_DIR"/macos/*.app.tar.gz)
           if [[ ${#artifacts[@]} -ne 1 ]]; then
@@ -857,8 +853,7 @@ jobs:
           file-digest: SHA256
           timestamp-rfc3161: http://timestamp.acs.microsoft.com
           timestamp-digest: SHA256
-      - if: ${{ inputs.channel != 'staging' }}
-        shell: pwsh
+      - shell: pwsh
         env:
           INSTALLER_PATH: ${{ steps.installer.outputs.path }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
