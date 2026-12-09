@@ -251,7 +251,22 @@ function Start-Recording {
   Note "recording live (Stop visible) = $live"
   $live
 }
-function Confirm-Dialog-Buttons { @(Uia-Elements | Where-Object { $_.name -match '^(Stop and Quit|Keep Recording)$' }) }
+function Confirm-Dialog { App-Windows | Where-Object { $_.title -eq 'A recording is in progress' } | Select-Object -First 1 }
+# Windows shows the quit confirmation as an OK/Cancel message box; OK stops the recording and quits.
+function Confirm-Quit {
+  $dialog = Confirm-Dialog
+  if (-not $dialog) { return $false }
+  $ok = Uia-Elements | Where-Object { $_.hwnd -eq $dialog.hwnd -and $_.name -match '^(OK|Stop and Quit)$' } | Select-Object -First 1
+  if ($ok) { $how = Invoke-Element $ok.el; Note "confirmed the quit with '$($ok.name)' ($how)" }
+  Start-Sleep -Seconds 2
+  if (Confirm-Dialog) {
+    [W]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero); [void][W]::SetForegroundWindow([IntPtr]$dialog.hwnd); [W]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 300
+    [W]::keybd_event(0x0D, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60; [W]::keybd_event(0x0D, 0, 2, [UIntPtr]::Zero)
+    Note 'pressed Enter on the confirmation (default button OK)'
+  }
+  $true
+}
 
 # Launches from Explorer and from the NSIS relaunch inherit the user environment, so the feed
 # override and logging are set there as well as in this process.
@@ -291,10 +306,10 @@ if ($Mode -eq 'explore') {
   Start-Sleep -Seconds 3
   Shot 'explore-06-after-ctrl-q'
   (App-Windows -All) | Format-Table -AutoSize | Out-String | Set-Content (Join-Path $Out 'explore-windows-after-ctrl-q.txt')
-  $buttons = Confirm-Dialog-Buttons
+  $dialog = Confirm-Dialog
   Dump 'explore-after-ctrl-q' | Out-Null
-  Check 'explore-confirm-shown' ($buttons.Count -gt 0) "confirm buttons: $(($buttons | ForEach-Object name) -join ', ')"
-  if ($buttons.Count -gt 0) { [void](Click-Named '^Stop and Quit$' 3) } else { Note 'no confirm; trying File > Quit'; [void](Click-Named '^File$' 3); Start-Sleep -Seconds 1; Dump 'explore-file-menu' | Out-Null; [void](Click-Named '^Quit' 3) }
+  Check 'explore-confirm-shown' ([bool]$dialog) "dialog: $($dialog.title)"
+  if ($dialog) { [void](Confirm-Quit) } else { Note 'no confirm; trying File > Quit'; [void](Click-Named '^File$' 3); Start-Sleep -Seconds 1; Dump 'explore-file-menu' | Out-Null; [void](Click-Named '^Quit' 3) }
   $gone = Wait-NoApp 90
   Shot 'explore-07-after-quit'
   State 'explore-after-quit'
@@ -332,12 +347,12 @@ if ($Mode -eq 'prove') {
   Press-CtrlQ
   $confirm = $false
   $deadline = (Get-Date).AddSeconds(10)
-  while ((Get-Date) -lt $deadline -and -not $confirm) { $confirm = (Confirm-Dialog-Buttons).Count -gt 0; if (-not $confirm) { Start-Sleep -Milliseconds 500 } }
+  while ((Get-Date) -lt $deadline -and -not $confirm) { $confirm = [bool](Confirm-Dialog); if (-not $confirm) { Start-Sleep -Milliseconds 500 } }
   Shot 'S4-b-confirm'
   (App-Windows -All) | Format-Table -AutoSize | Out-String | Set-Content (Join-Path $Out 'S4-windows-at-confirm.txt')
   Dump 'S4-confirm' | Out-Null
-  Check 'S4-confirm-shown' $confirm 'Stop and Quit / Keep Recording dialog'
-  if ($confirm) { [void](Click-Named '^Stop and Quit$' 3) }
+  Check 'S4-confirm-shown' $confirm "dialog 'A recording is in progress' (Stop recording and quit?)"
+  if ($confirm) { [void](Confirm-Quit) }
   $installerSeen = @()
   $deadline = (Get-Date).AddSeconds(60)
   while ((Get-Date) -lt $deadline -and (App-Pids)) { $installerSeen += @(Get-Process -Name installer -ErrorAction SilentlyContinue | ForEach-Object Id); Start-Sleep -Milliseconds 250 }

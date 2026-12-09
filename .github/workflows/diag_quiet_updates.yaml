@@ -139,8 +139,7 @@ jobs:
           sw_vers
           swiftc -O -o "$RUNNER_TEMP/axtool" .github/diag/quiet/axtool.swift
           "$RUNNER_TEMP/axtool" trusted
-      # A virtual microphone (BlackHole) as the default input, and the app's privacy grants, which a
-      # person would give in onboarding; hosted runners have SIP off, so TCC.db takes them directly.
+      # A virtual microphone (BlackHole) as the default input; macos.sh writes the app's privacy grants.
       - run: |
           brew install --cask blackhole-2ch
           brew install switchaudio-osx
@@ -149,22 +148,6 @@ jobs:
           SwitchAudioSource -a || true
           SwitchAudioSource -t input -s "BlackHole 2ch" || true
           SwitchAudioSource -c -t input || true
-      - run: |
-          bundle="com.hyprnote.${CHANNEL}"
-          user_db="$HOME/Library/Application Support/com.apple.TCC/TCC.db"
-          system_db="/Library/Application Support/com.apple.TCC/TCC.db"
-          grant() {
-            sudo sqlite3 "$1" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, indirect_object_identifier, flags, last_modified) VALUES ('$2', '$bundle', 0, 2, 3, 1, 'UNUSED', 0, CAST(strftime('%s','now') AS INTEGER));"
-          }
-          grant "$user_db" kTCCServiceMicrophone
-          grant "$user_db" kTCCServiceAudioCapture
-          grant "$system_db" kTCCServiceAudioCapture
-          grant "$system_db" kTCCServiceAccessibility
-          grant "$system_db" kTCCServiceScreenCapture
-          sudo killall tccd || true
-          killall tccd || true
-          sudo sqlite3 "$user_db" "SELECT service, client, auth_value FROM access WHERE client='$bundle';"
-          sudo sqlite3 "$system_db" "SELECT service, client, auth_value FROM access WHERE client='$bundle';"
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |

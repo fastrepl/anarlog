@@ -63,6 +63,14 @@ wait_pending() { local deadline=$((SECONDS + $2)); while ((SECONDS < deadline));
 finish_onboarding() {
   has '^(Skip|Get started|Open Anarlog|New note|Start with permissions|Create account)$' 90 || note 'onboarding controls never appeared'
   dump onboarding-start
+  grant_system_audio
+  if has 'Help Anarlog listen to others' 2; then
+    shot onboarding-permissions-stuck
+    skip_onboarding_in_db
+    launch "relaunch-after-onboarding-fallback"
+    wait_window 90
+    sleep 3
+  fi
   for _ in 1 2 3 4 5 6 7 8; do
     has '^New note$' && break
     press '^(Skip|Skip for now|Open Anarlog|Continue)$' 6 || break
@@ -94,6 +102,45 @@ sample_launch() {
   note "sampled $tag: $(wc -l <"$out/$tag-windows.txt") window rows, $(wc -l <"$out/$tag-procs.txt") processes"
 }
 toasts() { local pid; pid=$(main_pid); [[ -n "$pid" ]] && "$ax" dump "$pid" 2>/dev/null | grep -Ei "$toast_re" || true; }
+# The privacy grants a person gives in onboarding, written to TCC.db (hosted runners have SIP off)
+# with the app's designated requirement, which tccd checks for system audio recording.
+grant_tcc() {
+  local req hex user_db system_db
+  req=$(codesign -d -r- "$app" 2>&1 | sed -n 's/^designated => //p')
+  echo "$req" | csreq -r- -b "$out/csreq.bin"
+  hex=$(xxd -p "$out/csreq.bin" | tr -d '\n')
+  user_db="$HOME/Library/Application Support/com.apple.TCC/TCC.db"
+  system_db="/Library/Application Support/com.apple.TCC/TCC.db"
+  for row in "$user_db:kTCCServiceMicrophone" "$user_db:kTCCServiceAudioCapture" "$system_db:kTCCServiceAudioCapture" "$system_db:kTCCServiceAccessibility" "$system_db:kTCCServiceScreenCapture"; do
+    sudo sqlite3 "${row%%:*}" "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, csreq, indirect_object_identifier, flags, last_modified) VALUES ('${row##*:}', '$identifier', 0, 2, 3, 1, X'$hex', 'UNUSED', 0, CAST(strftime('%s','now') AS INTEGER));"
+  done
+  sudo killall tccd 2>/dev/null; killall tccd 2>/dev/null
+  note "granted TCC for $identifier with requirement: $req"
+}
+# Onboarding's permission step needs microphone, system audio and Accessibility. When the TCC rows
+# don't satisfy system audio, ask for it the way a person would and allow the system prompt.
+grant_system_audio() {
+  has 'Help Anarlog listen to others' 3 || return 0
+  note 'system audio not granted by TCC.db; requesting it'
+  press 'Help Anarlog listen to others' 3
+  sleep 3
+  shot onboarding-system-audio-prompt
+  for name in UserNotificationCenter universalAccessAuthWarn tccd SecurityAgent CoreServicesUIAgent; do
+    for pid in $(pgrep -x "$name"); do
+      "$ax" dump "$pid" >"$out/ax-prompt-$name.txt" 2>&1
+      if "$ax" press "$pid" '^(Allow|OK|Open System Settings)$' 1 >>"$timeline" 2>&1; then note "pressed a prompt button in $name"; fi
+    done
+  done
+  sleep 3
+}
+# Last resort for onboarding: mark it done in the app's settings table while the app is closed.
+skip_onboarding_in_db() {
+  local db
+  db=$(find "$HOME/Library/Application Support" -name app.db -print0 2>/dev/null | xargs -0 ls -t 2>/dev/null | head -1)
+  note "onboarding fallback: setting onboarding_needed=false in $db"
+  pkill -f "^$(exe_path)"; wait_no_app 20
+  sqlite3 "$db" "INSERT OR REPLACE INTO app_settings (id, value_json) VALUES ('onboarding_needed', 'false');" 2>&1 | tee -a "$timeline"
+}
 install_a() {
   pkill -9 -f "$app/Contents/MacOS/" 2>/dev/null; sleep 1
   local mount; mount=$(mktemp -d)
@@ -102,6 +149,7 @@ install_a() {
   ditto "$mount/$product.app" "$app"
   hdiutil detach "$mount" >/dev/null
   note "installed A from dmg: installed=$(installed_version) print_package=$(package_version)"
+  grant_tcc
 }
 start_recording() {
   press '^New note$' 10 || return 1
@@ -144,9 +192,9 @@ if [[ "$mode" == explore ]]; then
   sleep 3
   shot explore-06-after-cmd-q
   dump explore-after-cmd-q
-  confirm=0; has '^(Stop and Quit|Keep Recording)$' 5 && confirm=1
+  confirm=0; has 'A recording is in progress|Stop recording and quit' 8 && confirm=1
   check explore-confirm-shown "$confirm" 'Stop and Quit dialog'
-  if [[ $confirm == 1 ]]; then press '^Stop and Quit$' 3; else "$ax" menu "$(main_pid)" '^Quit' ; fi
+  if [[ $confirm == 1 ]]; then press '^(Stop and Quit|OK)$' 3; else "$ax" menu "$(main_pid)" '^Quit' ; fi
   gone=0; wait_no_app 90 && gone=1
   shot explore-07-after-quit
   state explore-after-quit
@@ -183,11 +231,11 @@ if [[ "$mode" == prove ]]; then
   shot S4-a-recording
   check S4-recording-live $live 'Record pressed and Stop shown'
   cmd_key q
-  confirm=0; has '^(Stop and Quit|Keep Recording)$' 10 && confirm=1
+  confirm=0; has 'A recording is in progress|Stop recording and quit' 10 && confirm=1
   shot S4-b-confirm
   dump S4-confirm
   check S4-confirm-shown $confirm 'Stop and Quit / Keep Recording alert'
-  [[ $confirm == 1 ]] && press '^Stop and Quit$' 3
+  [[ $confirm == 1 ]] && press '^(Stop and Quit|OK)$' 3
   wait_no_app 90
   sleep 10
   state S4-after-confirmed-quit
