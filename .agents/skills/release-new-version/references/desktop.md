@@ -62,7 +62,8 @@ manual procedure below remains for hotfixes and for anything the train skips.
   failed first attempt gets one rerun of its failed jobs; a second failure skips.
 - Otherwise it pushes `chore(release): prepare desktop <version>` to main with
   the next patch after the newest `desktop_v` tag (a tag whose publication
-  failed is never reused) and notes generated from those commits' PR titles. A
+  failed is never reused) and notes generated from those commits' subjects (the
+  squash-merged PR titles). A
   version main already prepares past the newest tag is kept, and so are its
   notes when a person wrote them. It then dispatches the release run on that
   commit.
@@ -75,8 +76,10 @@ manual procedure below remains for hotfixes and for anything the train skips.
   notes and opens and merges the APT and AUR pull request. Homebrew's autobump
   picks up the GitHub Release.
 - `gh workflow run desktop_release_train.yaml --ref main -f dry_run=true` plans
-  and checks main CI without pushing. Adding `-f version=<version main
-  prepares>` runs the release run through every gate and `desktop_publish.yaml`'s
+  without pushing. It checks main CI only when the plan would release, so not
+  while the rollout gate holds. Adding `-f version=<version main prepares>`
+  skips the plan and runs the release run through every gate and
+  `desktop_publish.yaml`'s
   checks with `verify_only`, then stops before the CrabNebula draft, the tag, the
   GitHub Release, the notes deploy and APT/AUR. Its stable build still records
   the Sentry release and uploads debug symbols, as any stable dry run does.
@@ -91,8 +94,12 @@ manual procedure below remains for hotfixes and for anything the train skips.
   flagged again, and fails; the run summary lists the choices. A person then
   fixes forward, lifts the hold, or pulls the release with
   `cn release purge fastrepl/anarlog <version> --channel stable`, which is
-  irreversible and serves the previous release to updaters and downloads. The
-  watch never changes the feed itself.
+  irreversible and serves the previous release to updaters and CrabNebula
+  downloads; the GitHub Release, APT, AUR and Homebrew keep the pulled version.
+  The watch never changes the feed itself. The watch starts with the train:
+  until `QUIET_UPDATER` names a release it skips, because it reads Sentry with a
+  read-only token CI doesn't have yet. Granting CI that token is a prerequisite
+  for setting `QUIET_UPDATER`.
 - The Microsoft Store and mobile are not on the train.
 
 ## Release Workflow Requirements
