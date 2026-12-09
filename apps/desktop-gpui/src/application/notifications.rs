@@ -644,7 +644,8 @@ impl ApplicationView {
         }
         self.notifications.downloading = !downloads.is_empty();
         let locale = crate::i18n::current_locale(cx);
-        // After a failed native startup, setup nudges would bury its error; only an update helps.
+        // After a failed native startup, setup nudges would bury its error; only an update helps,
+        // so it is offered even with automatic updates on.
         let notices = if self.startup_error.is_some() {
             update_notice(&update, self.update_installing(), locale)
                 .into_iter()
