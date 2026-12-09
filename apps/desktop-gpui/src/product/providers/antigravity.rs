@@ -95,15 +95,20 @@ impl ProviderView {
         let runtime = self.services.runtime.clone();
         let Ok(reply) = self.services.runtime.service(move |_| async move {
             let settings = crate::meeting::config::preferences(&runtime).await?;
-            if crate::meeting::antigravity::managed_off(&settings) {
-                return Ok(None);
-            }
-            let found = antigravity.runtime().await;
-            Ok(Some((
+            let managed_off = crate::meeting::antigravity::managed_off(&settings);
+            // Turned off, the agent isn't started, but a sign-in or download left from before
+            // can still be removed.
+            let found = if managed_off {
+                None
+            } else {
+                Some(antigravity.runtime().await)
+            };
+            Ok((
+                managed_off,
                 found,
                 antigravity.account(),
                 antigravity.downloaded(),
-            )))
+            ))
         }) else {
             return;
         };
@@ -114,13 +119,9 @@ impl ProviderView {
                 let card = &mut this.antigravity;
                 card.task = None;
                 match result {
-                    Ok(None) => {
-                        card.managed_off = true;
-                        card.runtime = None;
-                    }
-                    Ok(Some((found, account, downloaded))) => {
-                        card.managed_off = false;
-                        card.runtime = Some(found);
+                    Ok((managed_off, found, account, downloaded)) => {
+                        card.managed_off = managed_off;
+                        card.runtime = found;
                         card.account = account;
                         card.downloaded = downloaded;
                     }
@@ -308,11 +309,22 @@ impl ProviderView {
                 "Uses the Gemini models in your Google AI plan through Google's own Antigravity agent, signed in with your Google account. Summaries and chat send the note's transcript and your messages to Google. Google's Antigravity terms let Google use what you send to improve its products, with human reviewers, and ask you not to send confidential information.",
                 colors,
             ));
-        if card.managed_off {
-            return section.child(note(MANAGED_OFF.into()));
-        }
         let mut actions = div().flex().flex_wrap().items_center().gap_2();
         match (&card.task, &card.runtime) {
+            (None, _) if card.managed_off => {
+                section = section.child(note(MANAGED_OFF.into()));
+                if card.account.is_some() {
+                    actions = actions.child(destructive_ghost_button(
+                        "antigravity-sign-out",
+                        "Sign out",
+                        true,
+                        colors,
+                        Some(Box::new(
+                            cx.listener(|this, _, _, cx| this.sign_out_antigravity(cx)),
+                        )),
+                    ));
+                }
+            }
             (Some(Task::Downloading), _) => {
                 let total = release::current().map_or(0, |asset| asset.bytes);
                 let received = card.received.load(Ordering::Relaxed).min(total);
