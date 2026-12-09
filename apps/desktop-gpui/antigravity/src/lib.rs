@@ -134,9 +134,18 @@ impl Antigravity {
 
     /// A compatible `antigravity-acp` on `PATH`, else the downloaded agent.
     pub async fn runtime(&self) -> Result<Runtime, Error> {
+        // Checking a PATH agent starts it, which mustn't happen once quit begins.
+        if self.closing.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
         let profile = self.profile();
         prepare_profile(&profile)?;
-        if let Some(runtime) = runtime::from_path(&profile, &self.client_version).await {
+        let found = tokio::select! {
+            biased;
+            _ = self.closing.cancelled() => return Err(Error::Cancelled),
+            found = runtime::from_path(&profile, &self.client_version) => found,
+        };
+        if let Some(runtime) = found {
             return Ok(runtime);
         }
         if release::current().is_none() {
