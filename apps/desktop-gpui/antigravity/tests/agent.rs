@@ -56,6 +56,8 @@ enum Turn {
     HoldSession,
     /// Stops reading its input once the session is open, so a long prompt can't be written.
     StopReading,
+    /// Never answers `initialize`.
+    HoldInitialize,
 }
 
 #[test]
@@ -90,6 +92,13 @@ fn fake_agent_holding_the_session() {
 fn fake_agent_that_stops_reading() {
     if let Some(home) = home() {
         serve(&home, Turn::StopReading, "1.5.2");
+    }
+}
+
+#[test]
+fn fake_agent_that_never_starts() {
+    if let Some(home) = home() {
+        serve(&home, Turn::HoldInitialize, "1.5.2");
     }
 }
 
@@ -137,6 +146,10 @@ fn serve(home: &Path, turn: Turn, version: &str) {
         let id = message["id"].clone();
         let params = &message["params"];
         let result = match message["method"].as_str().unwrap_or_default() {
+            "initialize" if turn == Turn::HoldInitialize => {
+                record(home, "initializing.json", json!(true));
+                continue;
+            }
             "initialize" => json!({
                 "protocolVersion": 1,
                 "agentCapabilities": {
@@ -448,6 +461,27 @@ async fn a_stop_while_a_long_prompt_is_still_being_written_ends_the_reply() {
             .join(format!("{SESSION}.db"))
             .exists()
     );
+}
+
+#[tokio::test]
+async fn cancel_stops_a_sign_in_whose_agent_never_starts() {
+    let root = tempfile::tempdir().unwrap();
+    let profile = root.path().join("profile");
+    let antigravity = Antigravity::new(root.path().to_owned(), "test");
+
+    let cancel = CancellationToken::new();
+    let never_starts = fake("fake_agent_that_never_starts");
+    let signing_in = antigravity.sign_in(&never_starts, &|_| {}, &cancel);
+    let press_cancel = async {
+        appears(&profile.join("initializing.json")).await;
+        cancel.cancel();
+    };
+    let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        tokio::join!(signing_in, press_cancel)
+    })
+    .await
+    .expect("Cancel ends the sign-in well before the agent's start timeout");
+    assert_eq!(result, Err(Error::Cancelled));
 }
 
 #[cfg(unix)]
