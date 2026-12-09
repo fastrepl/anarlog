@@ -178,6 +178,14 @@ pub struct WorkspaceInvitationEmailRequest {
 #[derive(Deserialize, utoipa::ToSchema)]
 pub struct MeetingRecapEmailRequest {
     recipients: Vec<String>,
+    /// Ends the email with a "Made with Anarlog" line. Senders can turn it off.
+    #[serde(default = "recap_footer_default")]
+    #[schema(default = true)]
+    footer: bool,
+}
+
+fn recap_footer_default() -> bool {
+    true
 }
 
 #[derive(Deserialize)]

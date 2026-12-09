@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use anlg_listener2_core::{BatchEvent, BatchParams, BatchRuntime, run_batch};
+use anlg_listener2_core::{BatchEvent, BatchFailureKind, BatchParams, BatchRuntime, run_batch};
 use anlg_transcript::{
     BatchRefinementOutcome, BatchRefinementRequest, BatchRefinementSource,
     BatchTranscriptPromotion, StoredLiveTranscriptDelta, StoredSpeakerHint, StoredTranscriptWord,
@@ -148,7 +148,9 @@ pub fn provider_transcriber(services: ProviderServices) -> Transcriber {
               -> BoxFuture<'static, Result<Transcription>> {
             let services = services.clone();
             Box::pin(async move {
+                let requested = std::time::Instant::now();
                 let mut provider = None;
+                let mut kind = None;
                 let result = async {
                     let request = crate::dictation::transcribe::Request {
                         preferences: config::preferences(&services.runtime).await?,
@@ -188,7 +190,13 @@ pub fn provider_transcriber(services: ProviderServices) -> Transcriber {
                     });
                     let output = tokio::select! {
                         _ = cancellation.cancelled() => return Err(ServiceError::Cancelled),
-                        result = run_batch(batch, params) => result.map_err(failure)?,
+                        result = run_batch(batch, params) => result.map_err(|error| match error.kind() {
+                            BatchFailureKind::Cancelled => ServiceError::Cancelled,
+                            failed => {
+                                kind = Some(failed);
+                                failure(error)
+                            }
+                        })?,
                     };
                     Ok::<_, ServiceError>(Transcription {
                         response: output.response,
@@ -198,7 +206,7 @@ pub fn provider_transcriber(services: ProviderServices) -> Transcriber {
                 }
                 .await;
                 if let Err(error) = &result {
-                    report_provider_failure(error, provider.as_deref());
+                    report_provider_failure(error, provider.as_deref(), kind, requested.elapsed());
                 }
                 result
             })
@@ -206,14 +214,25 @@ pub fn provider_transcriber(services: ProviderServices) -> Transcriber {
     )
 }
 
-fn report_provider_failure(error: &ServiceError, provider: Option<&str>) {
+fn report_provider_failure(
+    error: &ServiceError,
+    provider: Option<&str>,
+    kind: Option<BatchFailureKind>,
+    latency: std::time::Duration,
+) {
     if matches!(error, ServiceError::Cancelled) {
         return;
     }
-    let [failure_stage, error_code, retryable, attempt] =
-        crate::telemetry::failure_properties(error, "provider");
+    let [failure_stage, error_code, retryable, attempt] = match kind {
+        Some(kind) => crate::telemetry::failure_code_properties("provider", kind.as_str()),
+        None => crate::telemetry::failure_properties(error, "provider"),
+    };
     let mut properties = vec![
         ("mode", json!("batch")),
+        (
+            "transcription_latency_ms",
+            json!(latency.as_millis() as u64),
+        ),
         failure_stage,
         error_code,
         retryable,
@@ -223,12 +242,12 @@ fn report_provider_failure(error: &ServiceError, provider: Option<&str>) {
         properties.push(("provider", json!(provider)));
     }
     crate::telemetry::track("transcription_failed", &properties);
-    crate::telemetry::capture_operational_error(
+    crate::telemetry::capture_operational_error_with_code(
         "transcription",
         Some("provider"),
         &error.to_string(),
         provider,
-        None,
+        kind.map(BatchFailureKind::as_str),
     );
 }
 
@@ -292,30 +311,12 @@ pub async fn import_audio(
     Ok(path)
 }
 
-fn audio_file_metadata(
-    path: &Path,
-) -> std::io::Result<anlg_fs_sync_core::audio::AudioFileMetadata> {
+/// The catalog's size and sha256 of an audio file's bytes.
+fn hash_file(path: &Path) -> std::io::Result<(u64, String)> {
     use sha2::{Digest, Sha256};
     use std::fmt::Write as _;
     use std::io::Read;
 
-    let Some(filename) = path.file_name().and_then(|name| name.to_str()) else {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "audio_filename_missing",
-        ));
-    };
-    let content_type = match filename {
-        "audio.mp3" => "audio/mpeg",
-        "audio.wav" => "audio/wav",
-        "audio.ogg" => "audio/ogg",
-        _ => {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "unsupported_audio_filename",
-            ));
-        }
-    };
     let mut file = std::fs::File::open(path)?;
     let mut hasher = Sha256::new();
     let mut buffer = [0_u8; 64 * 1024];
@@ -337,6 +338,30 @@ fn audio_file_metadata(
             write!(&mut output, "{byte:02x}").unwrap();
             output
         });
+    Ok((size_bytes, sha256))
+}
+
+fn audio_file_metadata(
+    path: &Path,
+) -> std::io::Result<anlg_fs_sync_core::audio::AudioFileMetadata> {
+    let Some(filename) = path.file_name().and_then(|name| name.to_str()) else {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "audio_filename_missing",
+        ));
+    };
+    let content_type = match filename {
+        "audio.mp3" => "audio/mpeg",
+        "audio.wav" => "audio/wav",
+        "audio.ogg" => "audio/ogg",
+        _ => {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "unsupported_audio_filename",
+            ));
+        }
+    };
+    let (size_bytes, sha256) = hash_file(path)?;
     Ok(anlg_fs_sync_core::audio::AudioFileMetadata {
         filename: filename.to_string(),
         content_type: content_type.to_string(),
@@ -359,26 +384,30 @@ pub(crate) async fn catalog_session_audio(
             .map_err(failure)?
             .map_err(failure)?
             .ok_or_else(|| failure("audio_path_not_found"))?;
-    catalog_session_audio_metadata(runtime, metadata, session).await
+    catalog_session_audio_metadata(runtime, metadata, session, false).await
 }
 
 /// Catalogs a specific validated finalized recording file path as `session-audio:{session_id}`.
+/// `untranscribed` records, in the same transaction, that the archive holds audio recorded
+/// without transcription.
 pub(crate) async fn catalog_session_audio_file(
     runtime: &RuntimeHandle,
     audio_path: PathBuf,
     session: SessionId,
+    untranscribed: bool,
 ) -> Result<()> {
     let metadata = tokio::task::spawn_blocking(move || audio_file_metadata(&audio_path))
         .await
         .map_err(failure)?
         .map_err(failure)?;
-    catalog_session_audio_metadata(runtime, metadata, session).await
+    catalog_session_audio_metadata(runtime, metadata, session, untranscribed).await
 }
 
 async fn catalog_session_audio_metadata(
     runtime: &RuntimeHandle,
     metadata: anlg_fs_sync_core::audio::AudioFileMetadata,
     session: SessionId,
+    untranscribed: bool,
 ) -> Result<()> {
     runtime
         .submit(move |services| async move {
@@ -448,6 +477,15 @@ async fn catalog_session_audio_metadata(
             )
             .await
             .map_err(failure)?;
+            if untranscribed {
+                sqlx::query(
+                    "UPDATE session_attachments SET metadata_json = json_set(metadata_json, '$.untranscribed_audio', json('true')) WHERE id = ? AND json_valid(metadata_json)",
+                )
+                .bind(&attachment)
+                .execute(&mut *transaction)
+                .await
+                .map_err(failure)?;
+            }
             transaction.commit().await.map_err(failure)
         })?
         .receive()
@@ -456,6 +494,8 @@ async fn catalog_session_audio_metadata(
 
 /// Shipping's `markSessionAudioTranscriptionComplete`: marks the catalogued `session_audio` row's
 /// `metadata_json.transcript_status` as `'complete'` once live or batch transcription finishes.
+/// A capture transcribes only its own part of the archive, so an archive holding audio recorded
+/// without transcription stays `processing` until the whole archive is transcribed.
 pub(crate) async fn mark_session_audio_transcription_complete(
     runtime: &RuntimeHandle,
     session: SessionId,
@@ -468,14 +508,60 @@ pub(crate) async fn mark_session_audio_transcription_complete(
                 .begin_with("BEGIN IMMEDIATE")
                 .await
                 .map_err(failure)?;
-            anlg_db_app::mark_session_audio_transcription_complete(&mut transaction, &session.0)
+            let untranscribed: bool = sqlx::query_scalar(HAS_UNTRANSCRIBED_AUDIO)
+                .bind(session.0.as_ref())
+                .fetch_one(&mut *transaction)
                 .await
                 .map_err(failure)?;
+            if !untranscribed {
+                anlg_db_app::mark_session_audio_transcription_complete(
+                    &mut transaction,
+                    &session.0,
+                )
+                .await
+                .map_err(failure)?;
+            }
             transaction.commit().await.map_err(failure)
         })?
         .receive()
         .await
 }
+
+/// Completes a session's archive. One holding audio recorded without transcription completes only
+/// if it is still the version with this sha256; any other completes as before. Binds the session
+/// twice, then the sha256.
+const MARK_ARCHIVE_TRANSCRIBED: &str = "UPDATE session_attachments SET metadata_json = json_remove(json_set(CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END, '$.transcript_status', 'complete'), '$.untranscribed_audio'), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = 'session-audio:' || ? AND session_id = ? AND source_type = 'session_audio' AND source_id = 'primary' AND deleted_at IS NULL AND (sha256 = ? OR COALESCE(json_extract(CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END, '$.untranscribed_audio'), 0) <> 1)";
+
+/// Marks the whole archive transcribed. Audio recorded without transcription counts only when the
+/// transcribed bytes are the catalogued version: sync can replace the row or the file with a newer
+/// one holding untranscribed audio. False when a newer version stays to be transcribed.
+async fn mark_session_audio_archive_transcribed(
+    transaction: &mut sqlx::SqliteConnection,
+    session: &str,
+    audio_sha256: Option<&str>,
+) -> Result<bool> {
+    let marked = sqlx::query(MARK_ARCHIVE_TRANSCRIBED)
+        .bind(session)
+        .bind(session)
+        .bind(audio_sha256)
+        .execute(&mut *transaction)
+        .await
+        .map_err(failure)?
+        .rows_affected();
+    if marked > 0 {
+        return Ok(true);
+    }
+    let archived: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM session_attachments WHERE id = 'session-audio:' || ? AND deleted_at IS NULL)",
+    )
+    .bind(session)
+    .fetch_one(transaction)
+    .await
+    .map_err(failure)?;
+    Ok(!archived)
+}
+
+const HAS_UNTRANSCRIBED_AUDIO: &str = "SELECT EXISTS (SELECT 1 FROM session_attachments WHERE id = 'session-audio:' || ? AND deleted_at IS NULL AND COALESCE(json_extract(CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END, '$.untranscribed_audio'), 0) = 1)";
 
 /// Resolves the specific primary audio version (`sha256`) targeted for eviction on this device,
 /// preferring the on-disk recording's hash so an empty or stale sweep never overwrites an earlier
@@ -644,7 +730,26 @@ pub async fn transcribe(
     cancellation: CancellationToken,
 ) -> Result<()> {
     let started_at = chrono::Utc::now();
-    let output = transcriber(session.clone(), audio, progress, warn, cancellation.clone()).await?;
+    let requested = std::time::Instant::now();
+    let latency_ms = || json!(requested.elapsed().as_millis() as u64);
+    let digest = |audio: PathBuf| async move {
+        tokio::task::spawn_blocking(move || hash_file(&audio).map(|(_, sha256)| sha256))
+            .await
+            .ok()
+            .and_then(|hashed| hashed.ok())
+    };
+    let before = digest(audio.clone()).await;
+    let output = transcriber(
+        session.clone(),
+        audio.clone(),
+        progress,
+        warn,
+        cancellation.clone(),
+    )
+    .await?;
+    // The transcript covers these bytes only if the file didn't change while it was read.
+    let after = digest(audio).await;
+    let audio_sha256 = before.filter(|before| after.as_ref() == Some(before));
     if cancellation.is_cancelled() {
         return Err(ServiceError::Cancelled);
     }
@@ -660,6 +765,7 @@ pub async fn transcribe(
                 ("error_code", json!("empty_transcript")),
                 ("retryable", json!(false)),
                 ("attempt", json!(1)),
+                ("transcription_latency_ms", latency_ms()),
             ],
         );
         return Err(failure(EMPTY_TRANSCRIPT));
@@ -674,6 +780,7 @@ pub async fn transcribe(
                 output.model,
                 words,
                 hints,
+                audio_sha256,
             )
             .await
         })?
@@ -694,6 +801,7 @@ pub async fn transcribe(
                         error_code,
                         retryable,
                         attempt,
+                        ("transcription_latency_ms", latency_ms()),
                     ],
                 );
                 crate::telemetry::capture_operational_error(
@@ -717,6 +825,7 @@ pub async fn transcribe(
                 ("error_code", json!("truncated_replacement")),
                 ("retryable", json!(false)),
                 ("attempt", json!(1)),
+                ("transcription_latency_ms", latency_ms()),
             ],
         );
         return Err(failure(INCOMPLETE_TRANSCRIPT));
@@ -726,6 +835,7 @@ pub async fn transcribe(
         &[
             ("mode", json!("batch")),
             ("provider", json!(provider_for_event)),
+            ("transcription_latency_ms", latency_ms()),
         ],
     );
     Ok(())
@@ -733,6 +843,7 @@ pub async fn transcribe(
 
 /// The transcription plugin's `save_batch_transcript` for a whole-session promotion; false
 /// when refinement refuses a truncated replacement.
+#[allow(clippy::too_many_arguments)]
 async fn save_whole_session(
     pool: &sqlx::SqlitePool,
     session: SessionId,
@@ -741,6 +852,7 @@ async fn save_whole_session(
     model: String,
     words: Vec<StoredTranscriptWord>,
     hints: Vec<StoredSpeakerHint>,
+    audio_sha256: Option<String>,
 ) -> Result<bool> {
     let session = session.0.to_string();
     let mut transaction = pool.begin_with("BEGIN IMMEDIATE").await.map_err(failure)?;
@@ -818,14 +930,14 @@ async fn save_whole_session(
         .await
         .map_err(failure)?;
     }
-    if replace_session {
+    let covered =
+        mark_session_audio_archive_transcribed(&mut transaction, &session, audio_sha256.as_deref())
+            .await?;
+    if replace_session && covered {
         anlg_db_app::clear_incomplete_capture_markers(&mut transaction, &session)
             .await
             .map_err(failure)?;
     }
-    anlg_db_app::mark_session_audio_transcription_complete(&mut transaction, &session)
-        .await
-        .map_err(failure)?;
     transaction.commit().await.map_err(failure)?;
     Ok(true)
 }
@@ -963,6 +1075,21 @@ pub async fn import_subtitle(
     session: SessionId,
     path: PathBuf,
 ) -> Result<usize> {
+    // The transcript covers the audio there was when the import began, not a version synced
+    // while it was read.
+    let archive = session.clone();
+    let audio_sha256 = runtime
+        .submit(move |services| async move {
+            sqlx::query_scalar::<_, String>(
+                "SELECT sha256 FROM session_attachments WHERE id = 'session-audio:' || ? AND deleted_at IS NULL",
+            )
+            .bind(archive.0.as_ref())
+            .fetch_optional(services.db.pool())
+            .await
+            .map_err(failure)
+        })?
+        .receive()
+        .await?;
     let subtitle = tokio::task::spawn_blocking(move || {
         anlg_listener2_core::parse_subtitle_from_path(&path).map_err(failure)
     })
@@ -1001,6 +1128,10 @@ pub async fn import_subtitle(
                  FROM sessions AS session WHERE session.id = ? AND session.deleted_at IS NULL AND (session.locked = 0 OR session.id IN (SELECT value FROM json_each(?)))",
                 vec![json!(transcript), json!(now.timestamp_millis()), json!(words), json!(created_at), json!(created_at), json!(session), super::access::param()],
                 Some(1),
+            ), statement(
+                MARK_ARCHIVE_TRANSCRIBED,
+                vec![json!(session), json!(session), json!(audio_sha256)],
+                None,
             )]).await.map_err(failure)?;
             Ok(count)
         })?
@@ -1097,7 +1228,17 @@ async fn apply_retention(
     let session_for_check = session.clone();
     let processed = runtime
         .submit(move |services| async move {
-            anlg_db_app::session_audio_is_processed(services.db.pool(), &session_for_check.0)
+            let pool = services.db.pool();
+            // Audio recorded without transcription is kept until it is transcribed.
+            let untranscribed: bool = sqlx::query_scalar(HAS_UNTRANSCRIBED_AUDIO)
+                .bind(session_for_check.0.as_ref())
+                .fetch_one(pool)
+                .await
+                .map_err(failure)?;
+            if untranscribed {
+                return Ok(false);
+            }
+            anlg_db_app::session_audio_is_processed(pool, &session_for_check.0)
                 .await
                 .map_err(failure)
         })?
@@ -2099,6 +2240,76 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn dont_save_audio_keeps_a_transcribed_archive_while_it_holds_untranscribed_audio() {
+        let fixture = Fixture::new().await;
+        let directory = fixture.audio_directory();
+        import_audio(
+            &fixture.runtime,
+            directory.clone(),
+            fixture.session.clone(),
+            fixture.wav(),
+            quiet(),
+        )
+        .await
+        .unwrap();
+        let words =
+            json!([{"id": "w1", "text": "hello", "start_ms": 0, "end_ms": 400, "channel": 0}])
+                .to_string();
+        let session_id = fixture.session.0.to_string();
+        fixture
+            .runtime
+            .submit(move |services| async move {
+                let pool = services.db.pool();
+                sqlx::query(
+                    "INSERT INTO app_settings (id, value_json) VALUES ('audio_retention', '\"none\"')",
+                )
+                .execute(pool)
+                .await
+                .map_err(failure)?;
+                sqlx::query(
+                    "INSERT INTO transcripts (id, session_id, started_at_ms, words_json)
+                     VALUES ('t1', ?, 0, ?)",
+                )
+                .bind(&session_id)
+                .bind(&words)
+                .execute(pool)
+                .await
+                .map_err(failure)?;
+                sqlx::query(
+                    "UPDATE session_attachments
+                     SET metadata_json = '{\"transcript_status\":\"complete\",\"untranscribed_audio\":true}'
+                     WHERE session_id = ? AND source_type = 'session_audio'",
+                )
+                .bind(&session_id)
+                .execute(pool)
+                .await
+                .map_err(failure)?;
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+
+        assert!(
+            !apply_retention(&fixture.runtime, directory.clone(), fixture.session.clone())
+                .await
+                .unwrap()
+        );
+        assert!(directory.join("audio.mp3").exists());
+
+        fixture
+            .rows("UPDATE session_attachments SET metadata_json = json_remove(metadata_json, '$.untranscribed_audio') WHERE session_id = ?")
+            .await;
+        assert!(
+            apply_retention(&fixture.runtime, directory.clone(), fixture.session.clone())
+                .await
+                .unwrap()
+        );
+        assert!(!directory.join("audio.mp3").exists());
+    }
+
+    #[tokio::test]
     async fn retention_removal_of_backed_up_audio_cancels_queued_restore_and_skips_rehydration() {
         let fixture = Fixture::new().await;
         let directory = fixture.audio_directory();
@@ -2318,6 +2529,236 @@ mod tests {
             (Some("Hello there."), Some(1000), Some(2500))
         );
         assert_eq!(words[1]["channel"], 2);
+    }
+
+    #[tokio::test]
+    async fn transcribing_an_older_audio_version_leaves_newer_untranscribed_audio_processing() {
+        let fixture = Fixture::new().await;
+        let audio = fixture.audio_directory().join("audio.wav");
+        std::fs::create_dir_all(fixture.audio_directory()).unwrap();
+        std::fs::copy(fixture.wav(), &audio).unwrap();
+        catalog_session_audio_file(
+            &fixture.runtime,
+            audio.clone(),
+            fixture.session.clone(),
+            false,
+        )
+        .await
+        .unwrap();
+        let words = fake(&["Hello", "there."]);
+        let (runtime, session, appended) = (
+            fixture.runtime.clone(),
+            fixture.session.clone(),
+            audio.clone(),
+        );
+        let syncing: Transcriber = Arc::new(move |id, path, progress, warn, cancellation| {
+            let (runtime, session, appended) = (runtime.clone(), session.clone(), appended.clone());
+            let transcribed = words(id, path, progress, warn, cancellation);
+            Box::pin(async move {
+                // Another device appends audio recorded without transcription meanwhile.
+                std::fs::write(&appended, b"RIFF-appended-audio-only").unwrap();
+                catalog_session_audio_file(&runtime, appended, session, true).await?;
+                transcribed.await
+            })
+        });
+
+        transcribe(
+            &fixture.runtime,
+            fixture.session.clone(),
+            audio,
+            syncing,
+            quiet(),
+            Arc::new(|_| {}),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+
+        let rows = fixture
+            .rows("SELECT json_extract(metadata_json, '$.transcript_status') AS status, json_extract(metadata_json, '$.untranscribed_audio') AS untranscribed FROM session_attachments WHERE session_id = ? AND source_type = 'session_audio'")
+            .await;
+        assert_eq!(rows[0]["status"], "processing");
+        assert_eq!(rows[0]["untranscribed"], 1);
+    }
+
+    #[tokio::test]
+    async fn a_recording_completes_even_if_its_file_cannot_be_hashed_after_transcription() {
+        let fixture = Fixture::new().await;
+        let audio = fixture.audio_directory().join("audio.wav");
+        std::fs::create_dir_all(fixture.audio_directory()).unwrap();
+        std::fs::copy(fixture.wav(), &audio).unwrap();
+        catalog_session_audio_file(
+            &fixture.runtime,
+            audio.clone(),
+            fixture.session.clone(),
+            false,
+        )
+        .await
+        .unwrap();
+        let words = fake(&["Hello", "there."]);
+        let removed = audio.clone();
+        let removing: Transcriber = Arc::new(move |id, path, progress, warn, cancellation| {
+            let transcribed = words(id, path, progress, warn, cancellation);
+            let removed = removed.clone();
+            Box::pin(async move {
+                let output = transcribed.await;
+                std::fs::remove_file(&removed).unwrap();
+                output
+            })
+        });
+
+        transcribe(
+            &fixture.runtime,
+            fixture.session.clone(),
+            audio,
+            removing,
+            quiet(),
+            Arc::new(|_| {}),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+
+        let rows = fixture
+            .rows("SELECT json_extract(metadata_json, '$.transcript_status') AS status FROM session_attachments WHERE session_id = ? AND source_type = 'session_audio'")
+            .await;
+        assert_eq!(rows[0]["status"], "complete");
+    }
+
+    #[tokio::test]
+    async fn a_transcript_of_the_local_file_leaves_a_newer_synced_catalog_version_processing() {
+        let fixture = Fixture::new().await;
+        let audio = fixture.audio_directory().join("audio.wav");
+        std::fs::create_dir_all(fixture.audio_directory()).unwrap();
+        std::fs::copy(fixture.wav(), &audio).unwrap();
+        catalog_session_audio_file(
+            &fixture.runtime,
+            audio.clone(),
+            fixture.session.clone(),
+            false,
+        )
+        .await
+        .unwrap();
+        // Sync brings the row of a newer version with untranscribed audio before its file.
+        fixture
+            .rows("UPDATE session_attachments SET sha256 = 'newer-version', metadata_json = json_set(metadata_json, '$.untranscribed_audio', json('true')) WHERE session_id = ? AND source_type = 'session_audio'")
+            .await;
+
+        transcribe(
+            &fixture.runtime,
+            fixture.session.clone(),
+            audio,
+            fake(&["Hello", "there."]),
+            quiet(),
+            Arc::new(|_| {}),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+
+        let rows = fixture
+            .rows("SELECT json_extract(metadata_json, '$.transcript_status') AS status, json_extract(metadata_json, '$.untranscribed_audio') AS untranscribed FROM session_attachments WHERE session_id = ? AND source_type = 'session_audio'")
+            .await;
+        assert_eq!(rows[0]["status"], "processing");
+        assert_eq!(rows[0]["untranscribed"], 1);
+        let transcripts = fixture
+            .rows("SELECT id FROM transcripts WHERE session_id = ? AND deleted_at IS NULL")
+            .await;
+        assert_eq!(
+            transcripts.len(),
+            1,
+            "the transcript of the older audio is kept"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_uploaded_transcript_lets_retention_expire_audio_recorded_without_one() {
+        let fixture = Fixture::new().await;
+        let audio = fixture.audio_directory().join("audio.wav");
+        std::fs::create_dir_all(fixture.audio_directory()).unwrap();
+        std::fs::copy(fixture.wav(), &audio).unwrap();
+        catalog_session_audio_file(&fixture.runtime, audio, fixture.session.clone(), true)
+            .await
+            .unwrap();
+        let path = fixture.directory.join("meeting.srt");
+        std::fs::write(&path, "1\n00:00:01,000 --> 00:00:02,000\nHello.\n").unwrap();
+        import_subtitle(&fixture.runtime, fixture.session.clone(), path)
+            .await
+            .unwrap();
+        let rows = fixture
+            .rows("SELECT json_extract(metadata_json, '$.transcript_status') AS status, json_extract(metadata_json, '$.untranscribed_audio') AS untranscribed FROM session_attachments WHERE session_id = ? AND source_type = 'session_audio'")
+            .await;
+        assert_eq!(rows[0]["status"], "complete");
+        assert!(rows[0]["untranscribed"].is_null());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_uploaded_transcript_leaves_audio_synced_while_it_was_read_untranscribed() {
+        let fixture = Fixture::new().await;
+        let audio = fixture.audio_directory().join("audio.wav");
+        std::fs::create_dir_all(fixture.audio_directory()).unwrap();
+        std::fs::copy(fixture.wav(), &audio).unwrap();
+        catalog_session_audio_file(&fixture.runtime, audio, fixture.session.clone(), false)
+            .await
+            .unwrap();
+        // A pipe holds the import inside its read until the newer version has synced.
+        let path = fixture.directory.join("meeting.srt");
+        assert!(
+            crate::platform::process::command("mkfifo")
+                .arg(&path)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let (reading, reader_opened) = std::sync::mpsc::channel();
+        let (synced, sync_done) = std::sync::mpsc::channel::<()>();
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (pipe, finished) = (path.clone(), done.clone());
+        // The parser opens the file once per pass, so each open gets its own write.
+        let writer = std::thread::spawn(move || {
+            let mut first = true;
+            loop {
+                let Ok(mut writer) = std::fs::OpenOptions::new().write(true).open(&pipe) else {
+                    return;
+                };
+                if finished.load(std::sync::atomic::Ordering::SeqCst) {
+                    return;
+                }
+                if std::mem::take(&mut first) {
+                    let _ = reading.send(());
+                    let _ = sync_done.recv();
+                }
+                let _ = std::io::Write::write_all(
+                    &mut writer,
+                    b"1\n00:00:01,000 --> 00:00:02,000\nHello.\n",
+                );
+            }
+        });
+        let (runtime, session, pipe) = (
+            fixture.runtime.clone(),
+            fixture.session.clone(),
+            path.clone(),
+        );
+        let import = tokio::spawn(async move { import_subtitle(&runtime, session, pipe).await });
+        tokio::task::spawn_blocking(move || reader_opened.recv().unwrap())
+            .await
+            .unwrap();
+        fixture
+            .rows("UPDATE session_attachments SET sha256 = 'newer-version', metadata_json = json_set(metadata_json, '$.untranscribed_audio', json('true')) WHERE session_id = ? AND source_type = 'session_audio'")
+            .await;
+        synced.send(()).unwrap();
+        assert_eq!(import.await.unwrap().unwrap(), 1);
+        // One more open releases the writer waiting for a reader, and it stops.
+        done.store(true, std::sync::atomic::Ordering::SeqCst);
+        drop(std::fs::File::open(&path).unwrap());
+        writer.join().unwrap();
+
+        let rows = fixture
+            .rows("SELECT json_extract(metadata_json, '$.transcript_status') AS status, json_extract(metadata_json, '$.untranscribed_audio') AS untranscribed FROM session_attachments WHERE session_id = ? AND source_type = 'session_audio'")
+            .await;
+        assert_eq!(rows[0]["status"], "processing");
+        assert_eq!(rows[0]["untranscribed"], 1);
     }
 
     #[tokio::test]

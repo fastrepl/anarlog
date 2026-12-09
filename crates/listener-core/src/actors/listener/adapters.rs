@@ -17,8 +17,8 @@ use owhisper_interface::{ControlMessage, MixedMessage};
 
 use super::stream::process_stream;
 use super::{
-    ChannelSender, DEVICE_FINGERPRINT_HEADER, ListenerArgs, ListenerMsg, actor_error,
-    actor_error_with_degraded, actor_error_with_degraded_retry,
+    ChannelSender, ListenerArgs, ListenerMsg, actor_error, actor_error_with_degraded,
+    actor_error_with_degraded_retry,
 };
 
 use crate::{DegradedError, SessionErrorEvent};
@@ -573,7 +573,7 @@ async fn spawn_rx_task_single_with_adapter<A: RealtimeSttAdapter>(
         .api_key(args.api_key.clone())
         .params(build_listen_params(&args))
         .connect_policy(desktop_connect_policy())
-        .extra_header(DEVICE_FINGERPRINT_HEADER, anlg_host::fingerprint())
+        .request_headers(anlg_host::usage_data_headers)
         .build_single()
         .await
         .map_err(|error| client_build_error(&args, error))?;
@@ -624,7 +624,7 @@ async fn spawn_rx_task_dual_with_adapter<A: RealtimeSttAdapter>(
         .api_key(args.api_key.clone())
         .params(build_listen_params(&args))
         .connect_policy(desktop_connect_policy())
-        .extra_header(DEVICE_FINGERPRINT_HEADER, anlg_host::fingerprint())
+        .request_headers(anlg_host::usage_data_headers)
         .build_dual()
         .await
         .map_err(|error| client_build_error(&args, error))?;
@@ -828,6 +828,7 @@ mod tests {
         let error = anlg_ws_client::Error::ConnectRetriesExhausted {
             attempts: 3,
             last_error: "HTTP 503 Service Unavailable".to_string(),
+            status_code: Some(503),
             retry_after_secs: None,
         };
         assert!(matches!(
@@ -866,5 +867,62 @@ mod tests {
 
         let args = listener_args("http://localhost:50060/v1", "whisper-small");
         assert_eq!(soniqo_model_for_args(&args).unwrap(), None);
+    }
+
+    struct IgnoredListener;
+
+    #[ractor::async_trait]
+    impl ractor::Actor for IgnoredListener {
+        type Msg = ListenerMsg;
+        type State = ();
+        type Arguments = ();
+
+        async fn pre_start(
+            &self,
+            _myself: ActorRef<ListenerMsg>,
+            _args: (),
+        ) -> Result<(), ActorProcessingErr> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    #[allow(
+        clippy::result_large_err,
+        reason = "Tungstenite requires an unboxed HTTP response in handshake callbacks"
+    )]
+    async fn hosted_live_stt_handshake_omits_device_fingerprint() {
+        use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
+
+        let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = socket.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (stream, _) = socket.accept().await.unwrap();
+            let mut headers = None;
+            let ws = tokio_tungstenite::accept_hdr_async(
+                stream,
+                |request: &Request, response: Response| {
+                    headers = Some(request.headers().clone());
+                    Ok(response)
+                },
+            )
+            .await
+            .unwrap();
+            (headers.unwrap(), ws)
+        });
+        let (listener, listener_task) = ractor::Actor::spawn(None, IgnoredListener, ())
+            .await
+            .unwrap();
+        let mut args = listener_args(&format!("http://{address}/stt"), "cloud");
+        args.api_key = "hosted-token".into();
+
+        let (_sender, rx_task, _shutdown, _) = spawn_rx_task(args, listener.clone()).await.unwrap();
+        let (headers, _ws) = server.await.unwrap();
+
+        assert_eq!(headers["authorization"], "Bearer hosted-token");
+        assert!(!headers.contains_key("x-device-fingerprint"));
+        rx_task.abort();
+        listener.stop(None);
+        listener_task.await.unwrap();
     }
 }

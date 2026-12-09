@@ -1,4 +1,3 @@
-import { Icon } from "@iconify-icon/react";
 import { Link } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 
@@ -8,6 +7,7 @@ import { Spinner } from "@anlg/ui/components/ui/spinner";
 import { cn } from "@anlg/utils";
 
 import { AnarlogLogo } from "@/components/anarlog-logo";
+import { Icon } from "@/components/icon";
 import { useAnalytics } from "@/hooks/use-posthog";
 import { useMountEffect } from "@/hooks/useMountEffect";
 import { toAnalyticsToken } from "@/lib/analytics-sanitization";
@@ -16,6 +16,11 @@ import {
   detectDownloadPlatform,
   getOrderedDownloadSections,
 } from "@/lib/download";
+import {
+  simpleIconsApple,
+  simpleIconsLinux,
+  simpleIconsWindows,
+} from "@/lib/icons";
 import { getResizedImageUrl } from "@/lib/image-cdn";
 import { runWhenIdle } from "@/lib/run-when-idle";
 import { createTrackedTimers } from "@/lib/tracked-timers";
@@ -423,23 +428,6 @@ function DownloadButton() {
                 return null;
               }
 
-              if (!section.available) {
-                return (
-                  <div
-                    key={download.url}
-                    role="menuitem"
-                    aria-disabled="true"
-                    className="text-color-muted flex cursor-not-allowed items-center gap-3 rounded-full px-3.5 py-2.5 opacity-60"
-                  >
-                    {getPlatformIcon(section.platform, 20)}
-                    <span>{section.name}</span>
-                    <span className="border-color-subtle ml-auto rounded-full border px-2 py-0.5 text-[11px] leading-none font-medium tracking-wide uppercase">
-                      {section.status}
-                    </span>
-                  </div>
-                );
-              }
-
               return (
                 <a
                   key={download.url}
@@ -485,12 +473,10 @@ function DownloadButton() {
 function getPlatformIcon(platform: DownloadPlatform, size: number) {
   const icon =
     platform === "windows"
-      ? "simple-icons:windows11"
+      ? simpleIconsWindows
       : platform === "linux"
-        ? "simple-icons:linux"
-        : platform === "android"
-          ? "simple-icons:android"
-          : "simple-icons:apple";
+        ? simpleIconsLinux
+        : simpleIconsApple;
   return (
     <Icon
       icon={icon}
@@ -506,8 +492,6 @@ function getDownloadOptionLabel(
   platform: DownloadPlatform,
   downloadName: string,
 ) {
-  if (platform === "ios") return "iOS";
-  if (platform === "android") return "Android";
   if (platform === "macos" && downloadName === "Intel") return "Apple Intel";
   const label = downloadName.replace(/ x64$/, "");
   if (platform === "linux") return `Linux ${label}`;

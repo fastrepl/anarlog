@@ -7,6 +7,9 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 use crate::config::HooksConfig;
 use crate::event::HookEvent;
 
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
 const HOOK_TIMEOUT: Duration = Duration::from_secs(5);
 const HOOK_OUTPUT_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(1);
 const MAX_HOOKS_PER_EVENT: usize = 32;
@@ -63,6 +66,9 @@ async fn execute_hook(command: &str, args: &[OsString]) -> HookResult {
     }
 
     let mut cmd = tokio::process::Command::new(parts[0]);
+    // The desktop app has no console on Windows, so a console hook would open a window.
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
 
     if parts.len() > 1 {
         cmd.args(&parts[1..]);

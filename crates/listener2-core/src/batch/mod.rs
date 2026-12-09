@@ -233,7 +233,7 @@ async fn run_batch_inner(
     let metadata_result = match metadata_joined {
         Ok(result) => result,
         Err(_err) => {
-            tracing::error!(error.type = "audio_metadata_task_join_failed", "audio_metadata_task_join_failed");
+            tracing::warn!(error.type = "audio_metadata_task_join_failed", "audio_metadata_task_join_failed");
             return Err(crate::BatchFailure::AudioMetadataJoinFailed.into());
         }
     };
@@ -345,7 +345,7 @@ pub(super) fn log_batch_failure(operation: &str, error: &str) {
             "batch_operation_rejected"
         );
     } else {
-        tracing::error!(
+        tracing::warn!(
             anarlog.operation = operation,
             error.type = "batch_operation_failed",
             "batch_operation_failed"
@@ -617,5 +617,63 @@ mod tests {
             })
             .expect("BatchResponse event must be emitted");
         assert_eq!(emitted_response, output.response);
+    }
+
+    struct ErrorEvents(Arc<std::sync::atomic::AtomicUsize>);
+
+    impl tracing::Subscriber for ErrorEvents {
+        fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+            true
+        }
+        fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+        fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+        fn event(&self, event: &tracing::Event<'_>) {
+            if *event.metadata().level() == tracing::Level::ERROR {
+                self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+        fn enter(&self, _: &tracing::span::Id) {}
+        fn exit(&self, _: &tracing::span::Id) {}
+    }
+
+    #[tokio::test]
+    async fn a_failed_batch_returns_its_kind_without_logging_an_error_event() {
+        let source = tempfile::Builder::new().suffix(".wav").tempfile().unwrap();
+        let mut writer = hound::WavWriter::create(
+            source.path(),
+            hound::WavSpec {
+                channels: 1,
+                sample_rate: 16_000,
+                bits_per_sample: 16,
+                sample_format: hound::SampleFormat::Int,
+            },
+        )
+        .unwrap();
+        for _ in 0..16_000 {
+            writer.write_sample(1000_i16).unwrap();
+        }
+        writer.finalize().unwrap();
+
+        let app = axum::Router::new().fallback(|_audio: axum::body::Bytes| async {
+            axum::http::StatusCode::SERVICE_UNAVAILABLE
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let errors = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let _subscriber = tracing::subscriber::set_default(ErrorEvents(errors.clone()));
+        let mut params = batch_params(BatchProvider::Deepgram, &format!("http://{address}/v1"));
+        params.file_path = source.path().to_string_lossy().into_owned();
+        let error = run_batch(Arc::new(test_fixtures::NeverCancelled), params)
+            .await
+            .unwrap_err();
+        server.abort();
+
+        assert_eq!(error.kind().as_str(), "provider_unavailable");
+        assert_eq!(errors.load(std::sync::atomic::Ordering::SeqCst), 0);
     }
 }

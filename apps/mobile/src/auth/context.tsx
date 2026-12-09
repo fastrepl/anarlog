@@ -66,6 +66,7 @@ import {
 import { useMountEffect } from "@/lib/use-mount-effect";
 import {
   refreshMobileSyncSession,
+  removeMobileSyncDeviceKeys,
   suspendMobileSync,
 } from "@/sync/mobile-sync";
 import { updateWatchAccount } from "@/watch-connectivity";
@@ -79,7 +80,7 @@ export type AuthState = {
   lastSignInMethod: SignInMethod | null;
   signIn: (method: SignInMethod) => Promise<void>;
   refreshBilling: () => Promise<boolean>;
-  signOut: () => Promise<void>;
+  signOut: (options?: { removeRecoveryKey?: boolean }) => Promise<void>;
 };
 
 const AuthContext = createContext<AuthState | null>(null);
@@ -142,7 +143,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     null,
   );
   const lastCommittedUserIdRef = useRef<string | null>(null);
-  const identifiedUserIdRef = useRef<string | null>(null);
+  const identifiedUserIdRef = useRef<string | null | undefined>(undefined);
   const reportedUndecodableUserIdRef = useRef<string | null>(null);
   const billingRefreshRef = useRef<Promise<boolean> | null>(null);
   const operationsRef = useRef<AuthSessionOperations | null>(null);
@@ -185,11 +186,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } else if (!next) {
       reportedUndecodableUserIdRef.current = null;
     }
-    if (userId && userId !== identifiedUserIdRef.current) {
+    if (userId !== identifiedUserIdRef.current) {
       identifiedUserIdRef.current = userId;
       identifyAnalytics(userId);
-    } else if (!userId) {
-      identifiedUserIdRef.current = null;
     }
   }, []);
 
@@ -256,9 +255,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       storage: AsyncStorage,
       storageKey: authStorageKey,
       onStateChange: syncSideEffectsForState,
+      removeDeviceKeys: removeMobileSyncDeviceKeys,
       onSignOutStarted: () => {
         suspendMobileSync();
-        captureAnalytics("user_signed_out");
         resetAnalytics();
       },
       onNeedsStartupRestore: () => runStartupRestore(client),
@@ -281,6 +280,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       onStorageClearError: (storageError) => {
         captureOperationalError(storageError, {
           operation: "auth_storage_clear",
+          level: "warning",
+        });
+      },
+      onDeviceKeyRemovalError: (error) => {
+        captureOperationalError(error, {
+          operation: "auth_sign_out_device_keys",
           level: "warning",
         });
       },
@@ -520,13 +525,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return task;
   }, [syncSideEffectsForState]);
 
-  const signOut = useCallback(async () => {
-    const operations = operationsRef.current;
-    if (!operations) {
-      return;
-    }
-    await operations.signOut();
-  }, []);
+  const signOut = useCallback(
+    async (options?: { removeRecoveryKey?: boolean }) => {
+      const operations = operationsRef.current;
+      if (!operations) {
+        return;
+      }
+      captureAnalytics("user_signed_out");
+      await operations.signOut(options);
+    },
+    [],
+  );
 
   const session = bypass ? null : machineState.session;
   const accessToken = session?.access_token ?? null;

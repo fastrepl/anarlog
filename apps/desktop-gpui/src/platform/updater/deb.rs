@@ -10,7 +10,7 @@ use std::{
     ffi::OsStr,
     io::Write,
     path::Path,
-    process::{Command, Output, Stdio},
+    process::{Output, Stdio},
 };
 
 use desktop_runtime::{Result, ServiceError};
@@ -80,7 +80,7 @@ fn install_with(programs: &Programs, package: &Path) -> Result<()> {
 }
 
 fn simulate_apt_install_with(apt_bin: &OsStr, package: &Path) -> std::io::Result<Output> {
-    Command::new(apt_bin)
+    crate::platform::process::command(apt_bin)
         .env("LC_ALL", "C")
         .arg("--simulate")
         .args(APT_INSTALL)
@@ -121,7 +121,7 @@ fn apt_env_command<'a>(env_bin: &'a OsStr, direct: &[&'a OsStr]) -> Vec<&'a OsSt
 }
 
 fn run_pkexec(pkexec_bin: &OsStr, command: &[&OsStr]) -> Option<Result<()>> {
-    let output = match Command::new(pkexec_bin)
+    let output = match crate::platform::process::command(pkexec_bin)
         .env("DEBIAN_FRONTEND", "noninteractive")
         .env("LC_ALL", "C")
         .args(command)
@@ -151,7 +151,7 @@ fn run_sudo_with_password(
     preserve_env: bool,
     command: &[&OsStr],
 ) -> std::io::Result<Output> {
-    let mut cmd = Command::new(sudo_bin);
+    let mut cmd = crate::platform::process::command(sudo_bin);
     cmd.env("DEBIAN_FRONTEND", "noninteractive")
         .env("LC_ALL", "C")
         .args(["-S", "-p", ""]);
@@ -214,7 +214,7 @@ fn run_sudo_non_interactive(
     direct_fallback: Option<&[&OsStr]>,
 ) -> Result<()> {
     let run = |args: &[&OsStr], preserve_env: bool| {
-        let mut cmd = Command::new(sudo_bin);
+        let mut cmd = crate::platform::process::command(sudo_bin);
         cmd.env("DEBIAN_FRONTEND", "noninteractive")
             .env("LC_ALL", "C")
             .arg("-n");
@@ -294,7 +294,10 @@ fn non_interactive_auth_unavailable() -> ServiceError {
 /// `Ok(None)` when neither prompt is installed.
 fn ask_password(programs: &Programs) -> Result<Option<String>> {
     for (program, args) in programs.prompts.into_iter().zip(PROMPT_ARGS) {
-        let Ok(output) = Command::new(program).args(args).output() else {
+        let Ok(output) = crate::platform::process::command(program)
+            .args(args)
+            .output()
+        else {
             continue;
         };
         if !output.status.success() {
