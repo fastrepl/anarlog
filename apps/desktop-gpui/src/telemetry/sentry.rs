@@ -861,6 +861,7 @@ mod tests {
         let mut fields = ::sentry::protocol::Map::new();
         fields.insert("transcript.window_count".into(), json!(4));
         fields.insert("transcript.empty_on_speech_window_count".into(), json!(1));
+        fields.insert("transcript.truncated_window_count".into(), json!(1));
         fields.insert("transcript.failed_window_count".into(), json!("1"));
         fields.insert("transcript.text".into(), json!("private words"));
         fields.insert("file.path".into(), json!("/Users/alice/private.wav"));
@@ -877,6 +878,7 @@ mod tests {
             kept.keys().map(String::as_str).collect::<Vec<_>>(),
             [
                 "transcript.empty_on_speech_window_count",
+                "transcript.truncated_window_count",
                 "transcript.window_count"
             ]
         );
