@@ -8279,24 +8279,22 @@ async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
         .await;
     assert!(resolver(fixture.session.clone()).await.is_ok());
 
-    // 8a. Google Antigravity answers only through Google's agent: before the agent is set up, or
-    // once an administrator turns it off, it stops with the reason instead of using another model.
-    services.antigravity = Some(desktop_antigravity::Antigravity::new(
-        fixture.tempdir.path().join("antigravity"),
-        "0.0.0",
-    ));
-    let antigravity = services.ai_resolver();
+    // 8a. Google Antigravity answers only through Google's agent: when the agent can't run, or
+    // once an administrator turns it off, it stops with the reason instead of using another
+    // model. Both are decided before any agent on PATH is looked for.
     fixture
         .setting("current_llm_provider", json!("antigravity"))
         .await;
     fixture
         .setting("current_llm_model", json!("gemini-3-pro"))
         .await;
-    let error = antigravity(fixture.session.clone()).await.err().unwrap();
-    assert_eq!(
-        error.to_string(),
-        desktop_antigravity::Error::NotInstalled.to_string()
-    );
+    let error = resolver(fixture.session.clone()).await.err().unwrap();
+    assert!(error.to_string().contains("Google Antigravity"));
+    services.antigravity = Some(desktop_antigravity::Antigravity::new(
+        fixture.tempdir.path().join("antigravity"),
+        "0.0.0",
+    ));
+    let antigravity = services.ai_resolver();
     for table in ["app_settings", "managed_app_settings"] {
         fixture
             .sql(
