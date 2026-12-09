@@ -128,7 +128,7 @@ You can also connect a subscription for Intelligence instead of an API key: **Cl
 
 On desktop, **Google Antigravity** uses the Gemini models in your Google AI plan through Google's own `antigravity-acp` agent, which Anarlog runs on your computer over the Agent Client Protocol:
 
-1. In **Settings → Intelligence → Configure Providers → Google Antigravity**, choose **Download Google Antigravity**. Anarlog downloads Google's agent from `dl.google.com` and checks its size and SHA-256 before using it: about 100 MB on macOS and Windows (up to about 320 MB unpacked) and about 270 MB on Linux (about 850 MB unpacked). An `antigravity-acp` 1.5.1 or later on your `PATH` is used instead when there is one; Anarlog checks only that it reports itself as `antigravity-acp` with a supported version, not a pinned SHA-256.
+1. Open **Settings → Intelligence → Configure Providers → Google Antigravity**. When it offers **Download Google Antigravity**, choose it: Anarlog downloads Google's agent from `dl.google.com` and checks its size and SHA-256 before using it: about 100 MB on macOS and Windows (up to about 320 MB unpacked) and about 270 MB on Linux (about 850 MB unpacked). When an `antigravity-acp` is on your `PATH`, Settings skips the download and uses that agent; Anarlog checks only that it reports itself as `antigravity-acp` 1.5.1 or later, not a pinned SHA-256, and offers the download when it doesn't.
 2. Choose **Sign in with Google** and finish Google's sign-in in your browser. The agent keeps the sign-in in Anarlog's own app data folder, apart from any other Antigravity or Gemini setup; Anarlog never reads it.
 3. Pick Google Antigravity and one of the models your plan lists under **Model being used**.
 
