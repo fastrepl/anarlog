@@ -308,126 +308,15 @@ fn safe_exception_type(value: &str) -> &str {
     if is_type_path { value } else { "Error" }
 }
 
-/// The enumerated cause PostHog failure events send as `error_code`, read from an error's text so
-/// Sentry groups the same failures without the text leaving the device.
-fn error_code_text(message: &str) -> &'static str {
-    let text = message.to_ascii_lowercase();
-    if anlg_user_error::is_user_error_text(&text) {
-        return "provider_account";
-    }
-    if let Some(status) = http_status(&text) {
-        return match status {
-            401 | 403 => "provider_auth",
-            402 => "provider_account",
-            404 => "model_not_found",
-            408 => "timeout",
-            429 => "rate_limited",
-            500..=599 => "provider_unavailable",
-            _ => "provider_rejected",
-        };
-    }
-    ERROR_CODE_MARKERS
-        .iter()
-        .find(|(_, markers)| markers.iter().any(|marker| text.contains(marker)))
-        .map_or("other", |(code, _)| code)
-}
-
-const ERROR_CODE_MARKERS: &[(&str, &[&str])] = &[
-    ("timeout", &["timed out", "timeout", "stalled"]),
-    (
-        "network",
-        &[
-            "connection failed",
-            "error sending request",
-            "dns error",
-            "connection refused",
-            "connection reset",
-            "network",
-        ],
-    ),
-    (
-        "stream_interrupted",
-        &[
-            "stream interrupted",
-            "ended before completion",
-            "did not complete",
-        ],
-    ),
-    (
-        "input_too_large",
-        &[
-            "exceeds the bounded",
-            "exceeds context limit",
-            "exceeds safe stream bounds",
-        ],
-    ),
-    ("empty_output", &["returned no content"]),
-    (
-        "output_truncated",
-        &["output limit", "stopped before completing"],
-    ),
-    (
-        "bad_response",
-        &[
-            "malformed",
-            "invalid utf-8",
-            "unexpected tool call",
-            "reported a stream error",
-            "stream limit",
-            "incomplete provider tool call",
-        ],
-    ),
-    ("already_recording", &["already active"]),
-    ("account_changed", &["belongs to another account"]),
-    ("stale", &["no longer current"]),
-    ("session_unavailable", &["missing or locked"]),
-    (
-        "audio_unavailable",
-        &[
-            "audio_capture_unavailable",
-            "audio_mic_unavailable",
-            "audio_speaker_unavailable",
-        ],
-    ),
-    ("transcript_incomplete", &["incomplete"]),
-    (
-        "transcription_pending",
-        &["still waiting for transcription"],
-    ),
-    ("permission_denied", &["permission"]),
-    ("recovery_key_unavailable", &["recovery key"]),
-    (
-        "keyring_unavailable",
-        &["credential storage", "keychain", "keyring"],
-    ),
-    ("reauth_required", &["reconnect"]),
-    (
-        "storage",
-        &[
-            "audio_storage_unavailable",
-            "audio_disk_low",
-            "no space left",
-            "disk full",
-            "read-only file system",
-            "database",
-            "os error",
-        ],
-    ),
-];
-
-fn http_status(text: &str) -> Option<u16> {
-    let rest = &text[text.find("http ")? + 5..];
-    let digits = rest.get(..3)?;
-    let status = digits.parse().ok()?;
-    (rest.len() == 3 || !rest.as_bytes()[3].is_ascii_digit()).then_some(status)
-}
-
 /// The cause of a `tracing` error whose `error` field holds the error's text.
 fn tracing_error_code(event: &Event<'_>) -> Option<&'static str> {
     let Context::Other(fields) = event.contexts.get("Rust Tracing Fields")? else {
         return None;
     };
-    fields.get("error")?.as_str().map(error_code_text)
+    fields
+        .get("error")?
+        .as_str()
+        .map(super::reason::error_code_text)
 }
 
 fn safe_tag_value(value: &Value) -> Option<String> {
@@ -741,7 +630,7 @@ pub(super) fn capture_operational_error(
             if let Some(code) = status_code {
                 scope.set_tag("http.response.status_code", code.to_string());
             }
-            scope.set_tag("error.code", error_code_text(error));
+            scope.set_tag("error.code", super::reason::error_code_text(error));
         },
         || {
             ::sentry::capture_message(operation, ::sentry::Level::Error);
