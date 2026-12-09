@@ -225,8 +225,11 @@ impl Antigravity {
             .map_err(|error| Error::Failed(format!("Couldn't save the model list: {error}")))
     }
 
-    fn forget_account(&self) {
-        let _ = std::fs::remove_file(self.account_path());
+    fn forget_account(&self) -> std::io::Result<()> {
+        match std::fs::remove_file(self.account_path()) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            result => result,
+        }
     }
 
     /// Runs the agent's own Google sign-in (`oauth-personal`). `on_link` gets the sign-in page
@@ -334,8 +337,8 @@ impl Antigravity {
         remove_dir(&profile).await.map_err(|error| {
             Error::Failed(format!("Couldn't remove the Google sign-in: {error}"))
         })?;
-        self.forget_account();
-        Ok(())
+        self.forget_account()
+            .map_err(|error| Error::Failed(format!("Couldn't remove the Google sign-in: {error}")))
     }
 
     /// One reply from `model` (the agent's default when empty), streamed into `events`.
@@ -440,7 +443,7 @@ impl Antigravity {
         agent.close().await;
         let cleaned = remove_session_files(&profile, session.as_deref()).await;
         if result == Err(Error::SignInRequired) {
-            self.forget_account();
+            let _ = self.forget_account();
         }
         // A failed deletion is reported even over a Stop: the conversation is still on disk.
         cleaned.and(result)
