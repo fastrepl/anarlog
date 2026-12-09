@@ -398,18 +398,6 @@ pub(in crate::batch) async fn run_soniqo_batch(
             }
         })?;
         let (transcribed, coverage) = transcribed;
-        if coverage.lost() > 0 {
-            tracing::error!(
-                anarlog.stt.provider.name = "soniqo",
-                anarlog.stt.model = %model,
-                transcript.window_count = coverage.windows,
-                transcript.failed_window_count = coverage.failed,
-                transcript.empty_on_speech_window_count = coverage.empty_on_speech,
-                transcript.truncated_window_count = coverage.truncated,
-                error.type = "incomplete_transcript",
-                "soniqo_batch_incomplete"
-            );
-        }
 
         tracing::info!(
             anarlog.stt.provider.name = "soniqo",
@@ -557,6 +545,19 @@ fn transcribe_soniqo_file(
                 transcribed_channel_count,
             ));
         }
+    }
+
+    if coverage.lost() > 0 {
+        tracing::error!(
+            anarlog.stt.provider.name = "soniqo",
+            anarlog.stt.model = %model,
+            transcript.window_count = coverage.windows,
+            transcript.failed_window_count = coverage.failed,
+            transcript.empty_on_speech_window_count = coverage.empty_on_speech,
+            transcript.truncated_window_count = coverage.truncated,
+            error.type = "incomplete_transcript",
+            "soniqo_batch_incomplete"
+        );
     }
 
     let mut transcripts = collect_soniqo_channel_transcripts(channel_results)?;

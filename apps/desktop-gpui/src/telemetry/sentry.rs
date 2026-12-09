@@ -41,6 +41,13 @@ const SAFE_TAGS: &[&str] = &[
     "service.namespace",
 ];
 
+/// Tracing fields an error event may keep: counts only, never text.
+const SAFE_COUNT_FIELDS: &[&str] = &[
+    "transcript.empty_on_speech_window_count",
+    "transcript.failed_window_count",
+    "transcript.window_count",
+];
+
 /// The distinct id analytics sends as, as analytics last reported it.
 static DISTINCT_ID: RwLock<Option<String>> = RwLock::new(None);
 static RELEASE_HEALTH: Mutex<Option<ReleaseHealth>> = Mutex::new(None);
@@ -363,6 +370,12 @@ fn sanitize_context(key: &str, context: &mut Context, home_dir: Option<&str>) ->
                 }
                 "line" => matches!(value, Value::Number(_)),
                 _ => false,
+            });
+            return !values.is_empty();
+        }
+        Context::Other(values) if key == "Rust Tracing Fields" => {
+            values.retain(|field, value| {
+                SAFE_COUNT_FIELDS.contains(&field.as_str()) && matches!(value, Value::Number(_))
             });
             return !values.is_empty();
         }
@@ -840,6 +853,32 @@ mod tests {
         );
         assert!(!kept.contains_key("anarlog.session.id"));
         assert!(!kept.contains_key("anarlog.session.secret"));
+    }
+
+    #[test]
+    fn sanitize_keeps_only_window_counts_from_tracing_fields() {
+        let mut fields = ::sentry::protocol::Map::new();
+        fields.insert("transcript.window_count".into(), json!(4));
+        fields.insert("transcript.empty_on_speech_window_count".into(), json!(1));
+        fields.insert("transcript.failed_window_count".into(), json!("1"));
+        fields.insert("transcript.text".into(), json!("private words"));
+        fields.insert("file.path".into(), json!("/Users/alice/private.wav"));
+        let mut event = Event::default();
+        event
+            .contexts
+            .insert("Rust Tracing Fields".into(), Context::Other(fields));
+
+        let sanitized = sanitize_sentry_event_with_home(event, None);
+        let Context::Other(kept) = sanitized.contexts.get("Rust Tracing Fields").unwrap() else {
+            panic!("expected Rust Tracing Fields context");
+        };
+        assert_eq!(
+            kept.keys().map(String::as_str).collect::<Vec<_>>(),
+            [
+                "transcript.empty_on_speech_window_count",
+                "transcript.window_count"
+            ]
+        );
     }
 
     #[test]
