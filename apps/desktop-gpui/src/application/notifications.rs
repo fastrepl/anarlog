@@ -834,10 +834,7 @@ impl ApplicationView {
             Act::Intelligence => self.open_product(ProductRoute::Intelligence, window, cx),
             Act::Download => self.download_update(false, cx),
             Act::Install => self.apply_update(false, cx),
-            Act::WhatsNew => {
-                self.notifications.updated = None;
-                super::release_notes::open_changelog_route(self, cx);
-            }
+            Act::WhatsNew => super::release_notes::open_whats_new(self, cx),
         }
     }
 

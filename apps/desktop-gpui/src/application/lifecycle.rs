@@ -3230,6 +3230,21 @@ mod tests {
             cx.read(|cx| crate::application::toasts::is_showing(&failed, cx))
         });
 
+        cx.update(|cx| {
+            app.update(cx, |app, cx| {
+                crate::application::release_notes::open_whats_new(app, cx)
+            })
+        });
+        cx.read(|cx| {
+            let app = app.read(cx);
+            assert!(app.product.is_none(), "What's new leaves Settings");
+            assert_eq!(
+                app.workspace.read(cx).current_route(),
+                crate::workspace::navigation::Route::Changelog
+            );
+            assert_eq!(app.notifications.updated, None);
+        });
+
         let main_window: gpui::AnyWindowHandle = window.into();
         let _ =
             cx.update(|cx| cx.update_window(main_window, |_, window, _| window.remove_window()));
