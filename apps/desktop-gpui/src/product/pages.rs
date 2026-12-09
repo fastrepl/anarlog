@@ -608,9 +608,9 @@ impl PreferencesView {
             &[("0", version.as_ref())],
             cx,
         );
-        let detail = self
-            .flag("automatic_updates")
-            .then(|| i18n::t_shared("It installs when you quit Anarlog.", cx));
+        let detail = (self.flag("automatic_updates")
+            && crate::platform::updater::installs_automatically())
+        .then(|| i18n::t_shared("It installs when you quit Anarlog.", cx));
         let restart = i18n::t_resolved("Restart to Apply Update", cx);
         Some(
             controls::nested(colors).child(

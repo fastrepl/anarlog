@@ -315,9 +315,9 @@ pub fn config(channel_run: bool) -> Result<UpdateConfig> {
     ))
 }
 
-/// Whether a pending update installs at launch, before the window opens. A deb update asks for
-/// an administrator password, so it installs only as the app quits rather than at every login.
-pub fn installs_before_window() -> bool {
+/// Whether a downloaded update installs on its own, as the app quits or at the next launch. A deb
+/// update asks for an administrator password, so it installs only through Restart.
+pub fn installs_automatically() -> bool {
     matches!(
         PackageKind::current(),
         Ok(PackageKind::MacBundle | PackageKind::AppImage | PackageKind::WindowsNsis)
@@ -331,7 +331,7 @@ pub fn installs_before_window() -> bool {
 pub fn install_pending(dir: &Path, channel_run: bool, managed_settings: &Path) -> Option<Restart> {
     let (version, path) = pending::find(dir)?;
     let installs = version != package::VERSION
-        && installs_before_window()
+        && installs_automatically()
         && managed_automatic_updates(managed_settings)?;
     let installed = if installs {
         match install_pending_file(&version, &path, channel_run) {

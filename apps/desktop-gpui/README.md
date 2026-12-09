@@ -197,17 +197,18 @@ only hides it), unless a meeting is live, and nothing relaunches. The download i
 the channel's cache folder (`pending-update`, the profile in a sandbox), so one the app didn't
 install as it quit (a live meeting, an exit without Quit) installs at the next launch before the
 library opens or any window shows, and the new version starts instead. That launch waits at most
-5 seconds for the feed and otherwise opens as usual; a launch that carries links, a deb package
-(its install asks for a password) and a managed `automatic_updates: false` skip it. macOS
-delivers a link only after launch, so a link that starts the app then opens the new version
-without that link. The tray, the macOS app menu and Settings › General offer Restart to Apply
-Update for a downloaded update at any time. With automatic updates off, the toast and tray offer
-Download and Restart, and nothing installs at quit. A downloaded update installs only while the
-feed still offers that version, which every install re-checks (waiting at most 10 seconds); one
-the feed withdrew or replaced (a rollback) is dropped. After an update, the first launch shows an
-"Updated to Anarlog X" notice whose What's new opens the release notes; Settings › Release notes
-and ⌘K also open them. Installing pauses writers and quits through the drain; Restart relaunches
-into the new version:
+5 seconds for the feed and otherwise opens as usual; a launch that carries links and a managed
+`automatic_updates: false` skip it. macOS delivers a link only after launch, so a link that
+starts the app then opens the new version without that link. A deb package never installs on its
+own, at quit or at launch, because its install asks for an administrator password; it downloads
+quietly and installs through Restart only. The tray, the macOS app menu and Settings › General
+offer Restart to Apply Update for a downloaded update at any time. With automatic updates off,
+the toast and tray offer Download and Restart, and nothing installs at quit. A downloaded update
+installs only while the feed still offers that version, which every install re-checks (waiting at
+most 10 seconds); one the feed withdrew or replaced (a rollback) is dropped. After an update, the
+first launch shows an "Updated to Anarlog X" notice whose What's new opens the release notes;
+Settings › Release notes and ⌘K also open them. Installing pauses writers and quits through the
+drain; Restart relaunches into the new version:
 
 - macOS: the `.app.tar.gz` bundle must satisfy the running app's designated requirement
   (identifier and team), then replaces the bundle in place, keeping the previous one beside it

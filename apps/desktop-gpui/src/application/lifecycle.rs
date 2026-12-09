@@ -1193,13 +1193,15 @@ impl ApplicationView {
 
     /// A quit with automatic updates on installs the downloaded update first, through the same
     /// guards as Restart, and never relaunches. A live meeting, an install that can't start or
-    /// one that fails leaves it to the next launch, and the quit goes on as usual.
+    /// one that fails leaves it to the next launch, and the quit goes on as usual. A deb update
+    /// never installs here (`installs_automatically`).
     pub(super) fn install_at_quit(&mut self, cx: &mut Context<Self>) -> bool {
         if self.lifecycle.quit_install.is_some() {
             return true;
         }
         // A relaunch the app asked for (Retry after a failed startup) quits as it always did.
         if self.notifications.automatic_updates() != Some(true)
+            || !crate::platform::updater::installs_automatically()
             || crate::platform::windows::restart_requested()
         {
             return false;
@@ -1230,7 +1232,7 @@ impl ApplicationView {
             return;
         };
         if self.notifications.automatic_updates() != Some(true)
-            || !crate::platform::updater::installs_before_window()
+            || !crate::platform::updater::installs_automatically()
         {
             return;
         }
