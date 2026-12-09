@@ -40,7 +40,29 @@ impl Harness {
         })
         .unwrap();
         prepare(&runtime);
-        Self::open_main(profile, runtime, ready)
+        Self::open_main(profile, runtime, ready, |_| {})
+    }
+
+    /// The main window over the screens library with native startup held once the runtime is
+    /// ready, until the returned sender releases it with a result.
+    #[cfg(debug_assertions)]
+    pub fn held_startup() -> (
+        Self,
+        futures::channel::oneshot::Sender<desktop_runtime::Result<()>>,
+    ) {
+        desktop_gpui::platform::os::go_headless();
+        let profile = tempfile::tempdir().unwrap();
+        let (runtime, ready) = desktop_gpui::runtime_bridge::start(Profile {
+            database: profile.path().join("library.sqlite"),
+        })
+        .unwrap();
+        prepare(&runtime);
+        let (release, held) = futures::channel::oneshot::channel();
+        let held = std::sync::Mutex::new(Some(held));
+        let app = Self::open_main(profile, runtime, ready, |cx| {
+            cx.set_global(desktop_gpui::application::HeldStartup(held))
+        });
+        (app, release)
     }
 
     /// The main window over shipping data whose startup refused to open: shipping has yet to
@@ -69,10 +91,26 @@ impl Harness {
         while matches!(*state.borrow_and_update(), RuntimeState::Starting) {
             futures::executor::block_on(state.changed()).unwrap();
         }
-        Self::open_main(profile, runtime, ready)
+        Self::open_main(profile, runtime, ready, |_| {})
     }
 
-    fn open_main(profile: tempfile::TempDir, runtime: RuntimeHandle, ready: Reply<()>) -> Self {
+    /// The main window over a library that fails to open.
+    pub fn unopenable() -> Self {
+        desktop_gpui::platform::os::go_headless();
+        let profile = tempfile::tempdir().unwrap();
+        let (runtime, ready) = desktop_gpui::runtime_bridge::start(Profile {
+            database: profile.path().to_path_buf(),
+        })
+        .unwrap();
+        Self::open_main(profile, runtime, ready, |_| {})
+    }
+
+    fn open_main(
+        profile: tempfile::TempDir,
+        runtime: RuntimeHandle,
+        ready: Reply<()>,
+        setup: impl FnOnce(&mut gpui::App),
+    ) -> Self {
         let platform = A11yPlatform::new();
         platform.dispatcher.allow_parking();
         let app = Application::with_platform(platform.clone())
@@ -95,6 +133,7 @@ impl Harness {
             cx.set_global(desktop_gpui::meeting::capture::TestCapture {
                 audio: Arc::new(anlg_audio_mock::MockAudio::new(1)),
             });
+            setup(cx);
         });
         let window = app.update(|cx| {
             let runtime = runtime.clone();

@@ -32,7 +32,8 @@ impl RealtimeSttAdapter for MistralAdapter {
         let default = crate::providers::Provider::Mistral.default_live_model();
         let model = match params.model.as_deref() {
             Some(m) if crate::providers::is_meta_model(m) => default,
-            Some("voxtral-mini-2602" | "voxtral-mini-latest") => default,
+            Some("voxtral-mini-2602" | "voxtral-mini-latest") => super::VOXTRAL_2_REALTIME_MODEL,
+            Some(m) if super::is_voxtral_3_batch_model(m) => super::VOXTRAL_3_REALTIME_MODEL,
             Some(m) => m,
             None => default,
         };
@@ -369,6 +370,33 @@ mod tests {
             .unwrap();
 
         run_dual_test_with_rate(client, "mistral", MISTRAL_SAMPLE_RATE).await;
+    }
+
+    #[test]
+    fn ws_url_uses_the_realtime_model_of_each_voxtral_generation() {
+        let realtime_3 = "voxtral-mini-transcribe-realtime-3-0";
+        let realtime_2 = "voxtral-mini-transcribe-realtime-2602";
+        for (model, expected) in [
+            (None, realtime_3),
+            (Some("cloud"), realtime_3),
+            (Some("voxtral-mini-transcribe-3-0"), realtime_3),
+            (Some("voxtral-small-transcribe-3-0"), realtime_3),
+            (Some("voxtral-small-transcribe-3"), realtime_3),
+            (Some(realtime_3), realtime_3),
+            (Some("voxtral-mini-2602"), realtime_2),
+            (Some(realtime_2), realtime_2),
+        ] {
+            let params = owhisper_interface::ListenParams {
+                model: model.map(str::to_owned),
+                ..Default::default()
+            };
+            let url = MistralAdapter::default().build_ws_url("", &params, 1);
+            assert_eq!(
+                url.as_str(),
+                format!("wss://api.mistral.ai/v1/audio/transcriptions/realtime?model={expected}"),
+                "{model:?}"
+            );
+        }
     }
 
     #[test]

@@ -2930,6 +2930,7 @@ mod tests {
                     retention: super::super::model::Retention::Forever,
                     memo: String::new(),
                     recovery: None,
+                    setup: None,
                 })
             })
         });
@@ -3090,6 +3091,7 @@ mod tests {
                     retention: super::super::model::Retention::Forever,
                     memo: String::new(),
                     recovery: None,
+                    setup: None,
                 })
             })
         });

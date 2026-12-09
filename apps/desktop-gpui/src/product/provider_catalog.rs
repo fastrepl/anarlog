@@ -808,16 +808,18 @@ pub fn stt_models(provider: &str) -> &'static [&'static str] {
         "openrouter" => &[
             "openai/gpt-transcribe",
             "assemblyai/universal-3-6-pro",
+            "mistralai/voxtral-small-transcribe-3-0",
+            "mistralai/voxtral-mini-transcribe-3-0",
             "mistralai/voxtral-mini-transcribe",
             "openai/whisper-large-v3-turbo",
             "openai/whisper-large-v3",
-            "fish-audio/transcribe-1",
-            "x-ai/grok-stt-1.0",
+            "x-ai/grok-stt-2.0",
             "deepgram/nova-3",
+            "microsoft/mai-transcribe-2.5",
             "microsoft/mai-transcribe-2",
-            "microsoft/mai-transcribe-1.5",
+            "nvidia/nemotron-3.5-transcribe",
             "nvidia/parakeet-tdt-0.6b-v3",
-            "qwen/qwen3-asr-flash-2026-02-10",
+            "qwen/qwen-audio-3.1-asr-flash",
             "qwen/qwen3-asr-1.7b",
             "qwen/qwen3-asr-0.6b",
             "nvidia/nemotron-3.5-asr-streaming-multilingual-0.6b",
@@ -853,7 +855,7 @@ pub fn stt_models(provider: &str) -> &'static [&'static str] {
             "nvidia/nemotron-3-asr-streaming-0.6b",
         ],
         "speechmatics" => &["enhanced", "standard"],
-        "azure_speech" => &["fast-transcription"],
+        "azure_speech" => &["fast-transcription", "MAI-Transcribe-2.5"],
         "google_cloud" => &["latest_long"],
         "google_generative_ai" => &["gemini-3.5-transcribe-live", "gemini-3.5-transcribe"],
         "aws_transcribe" => &["amazon-transcribe"],
@@ -869,10 +871,18 @@ pub fn stt_models(provider: &str) -> &'static [&'static str] {
             "scribe_v2",
             "scribe_v2_realtime",
         ],
-        "mistral" => &["voxtral-mini-2602", "voxtral-mini-transcribe-realtime-2602"],
+        "mistral" => &[
+            "voxtral-mini-transcribe-3-0",
+            "voxtral-small-transcribe-3-0",
+            "voxtral-mini-transcribe-realtime-3-0",
+            "voxtral-mini-2602",
+            "voxtral-mini-transcribe-realtime-2602",
+        ],
         "pyannote" => &["parakeet-tdt-0.6b-v3", "faster-whisper-large-v3-turbo"],
         "aquavoice" => &["avalon-v1.5"],
         "cohere" => &[
+            "cohere-transcribe-2.0",
+            "cohere-transcribe-2.0-nano",
             "cohere-transcribe-03-2026",
             "cohere-transcribe-arabic-07-2026",
         ],
@@ -924,16 +934,21 @@ pub fn stt_model_label(model: &str) -> &str {
         "gpt-4o-transcribe" => "GPT-4o Transcribe",
         "gpt-4o-transcribe-diarize" => "GPT-4o Transcribe Diarize",
         "gpt-4o-mini-transcribe" => "GPT-4o mini Transcribe",
-        "voxtral-mini-transcribe-realtime-2602" => "Voxtral Realtime",
+        "voxtral-mini-transcribe-realtime-3-0" => "Voxtral Realtime 3",
+        "voxtral-mini-transcribe-realtime-2602" => "Voxtral Realtime 2",
         "qwen-audio-3.1-asr-flash-streaming" => "Qwen-Audio 3.1 ASR Flash Streaming",
         "qwen3-asr-flash-realtime" => "Qwen3 ASR Flash Realtime",
         "qwen3-asr-flash-realtime-2026-02-10" => "Qwen3 ASR Flash Realtime (2026-02-10)",
         "glm-asr-2512" => "GLM ASR",
         "FunAudioLLM/SenseVoiceSmall" => "SenseVoice Small",
         "TeleAI/TeleSpeechASR" => "TeleSpeech ASR",
+        "voxtral-mini-transcribe-3-0" => "Voxtral Mini Transcribe 3",
+        "voxtral-small-transcribe-3-0" => "Voxtral Small Transcribe 3",
         "voxtral-mini-2602" => "Voxtral Mini Transcribe 2",
         "avalon-v1.5" => "Avalon 1.5",
         "avalon-v1-en" => "Avalon V1",
+        "cohere-transcribe-2.0" => "Cohere Transcribe 2",
+        "cohere-transcribe-2.0-nano" => "Cohere Transcribe 2 Nano",
         "cohere-transcribe-03-2026" => "Cohere Transcribe",
         "cohere-transcribe-arabic-07-2026" => "Cohere Transcribe Arabic",
         "whisper-large-v3-turbo" => "Whisper Large V3 Turbo",
@@ -943,6 +958,13 @@ pub fn stt_model_label(model: &str) -> &str {
         "xai-stt" => "xAI Speech to Text",
         "pulse" => "Pulse",
         "pulse-pro" => "Pulse Pro",
+        "flow" => "Flow",
+        "inworld/inworld-stt-1" => "Inworld STT 1",
+        "default" => "Default",
+        "velma-2-stt-streaming-multilingual-vfast" => "Velma 2 Multilingual",
+        "velma-2-stt-streaming-english-v2" => "Velma 2 English",
+        "alebex-asr" => "Alebex ASR",
+        "amazon.nova-2-sonic-v1:0" => "Nova 2 Sonic",
         "gemini-3.5-transcribe-live" | "gemini-3.5-transcribe-live-preview" => {
             "3.5 Transcribe Live"
         }
@@ -950,6 +972,7 @@ pub fn stt_model_label(model: &str) -> &str {
         "enhanced" => "Enhanced",
         "standard" => "Standard",
         "fast-transcription" => "Fast Transcription",
+        "MAI-Transcribe-2.5" => "MAI-Transcribe 2.5 (Preview)",
         "latest_long" => "Latest Long",
         "amazon-transcribe" => "Amazon Transcribe",
         "machine" => "Machine Transcription",
@@ -963,19 +986,25 @@ pub fn stt_model_label(model: &str) -> &str {
         "faster-whisper-large-v3-turbo" => "Faster Whisper Large V3 Turbo",
         "assemblyai/universal-3-6-pro" => "Universal 3.6 Pro",
         "fish-audio/transcribe-1" => "Transcribe 1",
+        "x-ai/grok-stt-2.0" => "Grok STT 2.0",
         "x-ai/grok-stt-1.0" => "Grok STT 1.0",
         "deepgram/nova-3" => "Nova 3",
+        "microsoft/mai-transcribe-2.5" => "MAI Transcribe 2.5 (Preview)",
         "microsoft/mai-transcribe-2" => "MAI Transcribe 2",
         "microsoft/mai-transcribe-1.5" => "MAI Transcribe 1.5",
+        "nvidia/nemotron-3.5-transcribe" => "Nemotron 3.5 Transcribe",
         "nvidia/parakeet-tdt-0.6b-v3" => "Parakeet TDT 0.6B V3",
         "nvidia/nemotron-3-asr-streaming-0.6b" => "Nemotron 3 ASR 0.6B",
         "nvidia/nemotron-3.5-asr-streaming-0.6b" => "Nemotron 3.5 ASR 0.6B",
         "nvidia/nemotron-3.5-asr-streaming-multilingual-0.6b" => {
             "Nemotron 3.5 ASR Multilingual 0.6B"
         }
+        "mistralai/voxtral-small-transcribe-3-0" => "Voxtral Small Transcribe 3",
+        "mistralai/voxtral-mini-transcribe-3-0" => "Voxtral Mini Transcribe 3",
         "mistralai/voxtral-mini-transcribe" => "Voxtral Mini Transcribe",
         "mistralai/voxtral-mini-3b-2507" => "Voxtral Mini 3B",
         "mistralai/voxtral-small-24b-2507-stt" => "Voxtral Small 24B",
+        "qwen/qwen-audio-3.1-asr-flash" => "Qwen-Audio 3.1 ASR Flash",
         "qwen/qwen3-asr-flash-2026-02-10" => "Qwen3 ASR Flash",
         "qwen/qwen3-asr-0.6b" => "Qwen3 ASR 0.6B",
         "qwen/qwen3-asr-1.7b" => "Qwen3 ASR 1.7B",
@@ -1003,20 +1032,20 @@ pub fn default_stt_model(provider: &str) -> Option<&'static str> {
         "apple_speech" => "apple-speech",
         "local_file" => "local-file",
         "deepgram" => "nova-3-general",
-        "assemblyai" => "universal-3-5-pro",
+        "assemblyai" => "assemblyai-stt-3-7",
         "openai" => "gpt-live-transcribe",
         "openrouter" => "openai/gpt-transcribe",
         "cartesia" => "ink-2",
         "cloudflare_workers_ai" => "nova-3",
         "gladia" => "solaria-1",
         "soniox" => "stt-rt-v6",
-        "elevenlabs" => "scribe_v2",
-        "mistral" => "voxtral-mini-2602",
+        "elevenlabs" => "scribe_v3",
+        "mistral" => "voxtral-mini-transcribe-3-0",
         "meta" => "muse-voice-transcribe-1.0",
         "pyannote" => "parakeet-tdt-0.6b-v3",
         "wisprflow" => "flow",
         "aquavoice" => "avalon-v1.5",
-        "cohere" => "cohere-transcribe-03-2026",
+        "cohere" => "cohere-transcribe-2.0",
         "dashscope" => "qwen3-asr-flash-realtime",
         "zai" => "glm-asr-2512",
         "siliconflow" => "FunAudioLLM/SenseVoiceSmall",
@@ -1066,4 +1095,18 @@ pub const ANARLOG_LLM_MODELS: &[(&str, &str)] = &[
 /// A transcription provider's `description`, shown under its name in the provider menu.
 pub fn stt_description(provider: &str) -> Option<&'static str> {
     (provider == "custom").then_some("Deepgram-compatible")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_listed_transcription_model_has_a_label() {
+        for provider in STT {
+            for model in stt_models(provider.id) {
+                assert_ne!(stt_model_label(model), *model, "{}/{model}", provider.id);
+            }
+        }
+    }
 }

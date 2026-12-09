@@ -41,7 +41,7 @@ impl WhisperCppAdapter {
 
         let url = build_batch_url(api_base, params)?;
 
-        let response = crate::http_client::build_reqwest_client()
+        let response = crate::http_client::build_reqwest_client(url.as_str())
             .post(url.as_str())
             .header("Content-Type", &content_type)
             .header("Accept", "text/event-stream")

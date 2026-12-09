@@ -81,6 +81,10 @@ fn main() {
 }
 
 /// About's SHA: `ANARLOG_GIT_SHA` when set, else the checkout's short commit, else "unknown".
+#[expect(
+    clippy::disallowed_methods,
+    reason = "runs on the build machine, not in the app"
+)]
 fn emit_git_sha() {
     println!("cargo:rerun-if-env-changed=ANARLOG_GIT_SHA");
     let git = |args: &[&str]| {
