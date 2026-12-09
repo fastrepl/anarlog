@@ -9,7 +9,7 @@ Then render and mux it like the 16:9 cut:
 
 The template lays itself out from one constant, FORMAT. Flipping it to "9:16" switches the stage to
 1080x1920 and applies the template's vertical rules: the copy column runs full width from y=230
-(headline at 76px, footnote hidden), the demo box sits at x=100, y=640..1520, the top rail drops its
+(headline at 76px, footnote hidden), the demo box sits at x=100, y=560..1500, the top rail drops its
 dock slot, and the wordmark docks at the bottom centre (y~1765) instead of the top rail. The page
 then draws the captions: one square, solid line at y=1560, above the docked mark.
 

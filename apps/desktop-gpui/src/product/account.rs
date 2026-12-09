@@ -319,6 +319,7 @@ pub fn set(account: Account, cx: &mut App) {
             };
             crate::telemetry::identify(
                 &user.id,
+                user.email.as_deref(),
                 plan,
                 billing.trial_end,
                 user.created_at.as_deref(),

@@ -1,18 +1,22 @@
 mod analytics;
+mod device;
 mod reason;
+mod schema;
 mod sentry;
 
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use anlg_desktop_identity::{Channel, store_json::StoreJson};
 use serde_json::{Map, Value, json};
 
 use crate::product::settings::{self, Snapshot};
 
-pub use reason::{failure_code_properties, failure_properties, failure_properties_text};
+pub use reason::{
+    failure_code_properties, failure_properties, failure_properties_text, setup_reason,
+};
 
 static CRASH_REPORTING_ENABLED: AtomicBool = AtomicBool::new(false);
 static TELEMETRY_ENABLED: AtomicBool = AtomicBool::new(false);
@@ -21,9 +25,22 @@ static TELEMETRY_REVOKED: AtomicBool = AtomicBool::new(false);
 static CRASH_REPORTING_REVOKED: AtomicBool = AtomicBool::new(false);
 /// Whether error reports follow usage data, as of the last applied settings snapshot.
 static CRASH_REPORTING_FOLLOWS_TELEMETRY: AtomicBool = AtomicBool::new(true);
+static PROCESS_START: LazyLock<Instant> = LazyLock::new(Instant::now);
+
+/// Called first in `main`, so `app_start_ms` counts from process start.
+pub fn mark_process_start() {
+    LazyLock::force(&PROCESS_START);
+}
+
+/// Milliseconds since `mark_process_start`.
+pub fn app_start_ms() -> u64 {
+    PROCESS_START.elapsed().as_millis() as u64
+}
 
 pub fn set_telemetry_enabled(enabled: bool) {
     TELEMETRY_ENABLED.store(enabled, Ordering::SeqCst);
+    anlg_host::set_usage_data_shared(enabled);
+    sentry::refresh_session();
     if enabled {
         analytics::sync_identity();
         analytics::sync_settings_properties_if_pending();
@@ -32,6 +49,7 @@ pub fn set_telemetry_enabled(enabled: bool) {
 
 pub fn set_crash_reporting_enabled(enabled: bool) {
     CRASH_REPORTING_ENABLED.store(enabled, Ordering::SeqCst);
+    sentry::refresh_session();
 }
 
 /// Called as a consent setting is written. Turning a consent off applies at once, before the
@@ -81,7 +99,7 @@ pub fn apply_consent(snapshot: &Snapshot) {
 /// Serializes tests that flip the process-wide consent flags or the global Sentry client, and
 /// clears revocations an earlier test left behind.
 #[cfg(test)]
-fn consent_test_guard() -> std::sync::MutexGuard<'static, ()> {
+pub(crate) fn consent_test_guard() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let guard = LOCK.lock().unwrap_or_else(|poison| poison.into_inner());
     TELEMETRY_REVOKED.store(false, Ordering::SeqCst);
@@ -235,11 +253,31 @@ fn read_database_consent_rows(database: &Path) -> Option<Vec<Value>> {
 }
 
 pub fn init_sentry(channel: Option<Channel>) -> Option<::sentry::ClientInitGuard> {
+    desktop_runtime::report_cloudsync_initialization_failures(|failure| {
+        capture_operational_error_with_code(
+            "cloud_sync_initialize",
+            None,
+            "",
+            None,
+            Some(failure.as_str()),
+        )
+    });
     sentry::init(channel)
 }
 
 pub fn init_analytics(channel: Option<Channel>, shipping_store: Option<Arc<StoreJson>>) {
     analytics::init(channel, shipping_store);
+    report_distinct_id();
+}
+
+/// Gives Sentry the distinct id analytics now sends as, once analytics has started. Reading and
+/// handing it over under one lock keeps a report racing a newer one from handing over an older id.
+fn report_distinct_id() {
+    static REPORTING: Mutex<()> = Mutex::new(());
+    let _reporting = REPORTING.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(id) = analytics::distinct_id() {
+        sentry::set_distinct_id(id);
+    }
 }
 
 pub fn sentry_tracing_layer<S>() -> impl tracing_subscriber::Layer<S>
@@ -263,6 +301,35 @@ pub fn capture_operational_error(
     sentry::capture_operational_error(operation, stage, error, provider, status_code);
 }
 
+/// Ends the release-health session and sends queued reports, waiting up to `timeout`.
+pub fn close_sentry(timeout: Duration) {
+    sentry::close(timeout);
+}
+
+/// Captures a Sentry event for a failure also reported to PostHog, while crash reporting is on,
+/// and returns its id for the event's `sentry_event_id` property. Takes codes, never error text.
+pub fn report_failure(event: &str, failure_stage: &str, error_code: &str) -> Option<String> {
+    sentry::report_failure(event, failure_stage, error_code)
+}
+
+/// `capture_operational_error` tagged with a content-free `error.code` when one is known.
+pub fn capture_operational_error_with_code(
+    operation: &'static str,
+    stage: Option<&'static str>,
+    error: &str,
+    provider: Option<&str>,
+    error_code: Option<&'static str>,
+) {
+    ::sentry::with_scope(
+        |scope| {
+            if let Some(code) = error_code {
+                scope.set_tag("error.code", code);
+            }
+        },
+        || sentry::capture_operational_error(operation, stage, error, provider, None),
+    );
+}
+
 pub fn track(event: impl Into<String>, props: &[(&str, Value)]) {
     analytics::track(event, props);
 }
@@ -271,20 +338,51 @@ pub fn set_properties(set: Map<String, Value>, set_once: Map<String, Value>) {
     analytics::set_properties(set, set_once);
 }
 
-pub fn identify(user_id: &str, plan: &str, trial_end: Option<i64>, created_at: Option<&str>) {
-    analytics::identify(user_id, plan, trial_end, created_at);
+/// Attributes analytics to the locally signed-in account as soon as it is known, before the
+/// account and its plan load. Only whether the email is on a team domain is kept.
+pub fn set_account(user_id: Option<&str>, email: Option<&str>) {
+    analytics::set_account(user_id, email);
+    report_distinct_id();
+}
+
+pub fn identify(
+    user_id: &str,
+    email: Option<&str>,
+    plan: &str,
+    trial_end: Option<i64>,
+    created_at: Option<&str>,
+) {
+    analytics::identify(user_id, email, plan, trial_end, created_at);
+    report_distinct_id();
 }
 
 pub fn sync_settings_properties(snapshot: &Snapshot) {
     analytics::sync_settings_properties(snapshot);
 }
 
+/// Startup has restored the saved sign-in, or found none. Settings are sent from then on, so
+/// they reach the person the restored session belongs to.
+pub fn restore_identity_finished() {
+    analytics::restore_identity_finished();
+}
+
 pub fn track_first_open_if_needed(shipping_store: Option<&Arc<StoreJson>>) {
     analytics::track_first_open_if_needed(shipping_store);
 }
 
+/// Whether `first_summary_viewed` can still be sent; cheap enough to check on every render.
+pub fn first_summary_viewed_pending() -> bool {
+    analytics::first_summary_viewed_pending()
+}
+
+/// Sends `first_summary_viewed` once per install, skipping the onboarding demo note.
+pub fn track_first_summary_viewed(onboarding_demo: bool) {
+    analytics::track_first_summary_viewed(onboarding_demo);
+}
+
 pub fn clear_identity() {
     analytics::clear_identity();
+    report_distinct_id();
 }
 
 pub fn flush(timeout: Duration) -> bool {
@@ -338,6 +436,36 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(consent_from_settings(&direct_override), (true, false));
+    }
+
+    /// Onboarding no longer offers the usage-data switch, so a fresh install shares usage data
+    /// and error reports, without the API opt-out header, until Settings → Privacy turns it off.
+    #[test]
+    fn a_fresh_install_shares_usage_data_until_it_opts_out() {
+        let _consent = consent_test_guard();
+        let fresh = crate::product::settings::decode(&[]).unwrap();
+        let shared = || {
+            (
+                telemetry_enabled(),
+                crash_reporting_enabled(),
+                anlg_host::usage_data_header(),
+            )
+        };
+        for opt_out in [
+            row("telemetry_consent", "false"),
+            row(
+                "legacy_settings_document",
+                r#"{"general":{"telemetry_consent":false}}"#,
+            ),
+        ] {
+            apply_consent(&fresh);
+            assert_eq!(shared(), (true, true, None));
+            apply_consent(&crate::product::settings::decode(&[opt_out]).unwrap());
+            assert_eq!(
+                shared(),
+                (false, false, Some(("x-anarlog-usage-data", "off")))
+            );
+        }
     }
 
     #[test]

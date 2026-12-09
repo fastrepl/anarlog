@@ -28,7 +28,6 @@
     "@anlg/utils": "workspace:*",
     "@floating-ui/dom": "^1.7.6",
     "@honeycombio/opentelemetry-web": "^1.3.0",
-    "@iconify-icon/react": "^3.0.3",
     "@nangohq/frontend": "^0.69.48",
     "@opentelemetry/auto-instrumentations-web": "^0.49.1",
     "@sentry/tanstackstart-react": "^10.48.0",

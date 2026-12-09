@@ -213,11 +213,8 @@ impl NativeServices {
         host: Arc<NativeHost>,
     ) -> Result<Self> {
         let api = std::env::var("VITE_API_URL").unwrap_or_else(|_| "https://api.anarlog.so".into());
+        anlg_host::set_first_party_api(&api);
         let cloud_config = config(&runtime, &storage, &api).await;
-        let provider_fingerprint = cloud_config
-            .as_ref()
-            .map(|config| config.device_fingerprint.clone())
-            .unwrap_or_else(|_| anlg_host::fingerprint());
         let shipping_store = storage.shipping_store();
         let profile = storage.root;
         // A channel run uses the shipping channel's secure store and names, so the secrets the
@@ -269,6 +266,7 @@ impl NativeServices {
             .map(PathBuf::from)
             .ok_or_else(|| failure("No home directory configured"))?;
         let capture_effects = Arc::downgrade(&effects);
+        let languages_runtime = runtime.clone();
         let models = Arc::new(
             ModelService::new(
                 profile.join("models"),
@@ -282,6 +280,14 @@ impl NativeServices {
                 capture_effects
                     .upgrade()
                     .is_some_and(|effects| effects.is_capturing())
+            }))
+            .with_meeting_languages(Arc::new(move || {
+                let runtime = languages_runtime.clone();
+                Box::pin(async move {
+                    crate::meeting::config::preferences(&runtime)
+                        .await?
+                        .languages()
+                })
             })),
         );
         let model_runtime = runtime.clone();
@@ -292,7 +298,6 @@ impl NativeServices {
         let providers = ProviderServices {
             runtime: runtime.clone(),
             api_url: api.clone(),
-            device_fingerprint: provider_fingerprint,
             cloud: Arc::new(move || {
                 let cloud = provider_cloud.configured();
                 Box::pin(async move { cloud?.provider_access().await })

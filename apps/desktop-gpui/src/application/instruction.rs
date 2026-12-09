@@ -646,7 +646,9 @@ impl Render for Instruction {
             ))
             .text_color(colors.foreground)
             // Shipping makes the whole card a window drag region; its controls stop the drag.
-            .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
+            .on_mouse_down(MouseButton::Left, |_, window, _| {
+                crate::platform::windows::start_window_move(window)
+            })
             .child(
                 div()
                     .absolute()

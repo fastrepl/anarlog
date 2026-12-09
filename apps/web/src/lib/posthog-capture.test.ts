@@ -5,7 +5,10 @@ import test from "node:test";
 import { gunzipSync } from "node:zlib";
 import type { CaptureResult } from "posthog-js";
 
-import { sanitizePostHogEvent } from "./analytics-sanitization.ts";
+import {
+  sanitizePostHogEvent,
+  sanitizePostHogPersistence,
+} from "./analytics-sanitization.ts";
 import { isTelemetryPrivateLocation } from "./auth-route-privacy.ts";
 import { getPostHogPersistenceName } from "./private-route-analytics-identity.ts";
 
@@ -30,12 +33,29 @@ test(
       compression: string | null;
       pathname: string;
     }[] = [];
+    const flagRequests: { person_properties?: Record<string, unknown> }[] = [];
     const server = createServer(async (req, res) => {
       const chunks: Buffer[] = [];
       for await (const chunk of req) chunks.push(Buffer.from(chunk));
       const url = new URL(req.url!, "http://localhost");
       const compression = url.searchParams.get("compression");
       const bytes = Buffer.concat(chunks);
+      if (url.pathname.startsWith("/array/")) {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end("{}");
+        return;
+      }
+      if (url.pathname === "/flags/") {
+        const data = new URLSearchParams(bytes.toString()).get("data") ?? "";
+        flagRequests.push(
+          JSON.parse(Buffer.from(data, "base64").toString("utf8")),
+        );
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({ flags: {}, errorsWhileComputingFlags: false }),
+        );
+        return;
+      }
       const decoded = compression === "gzip-js" ? gunzipSync(bytes) : bytes;
       const payload = JSON.parse(decoded.toString());
       const events: CaptureResult[] = Array.isArray(payload)
@@ -76,6 +96,7 @@ test(
       "document",
       "navigator",
       "location",
+      "localStorage",
       "XMLHttpRequest",
     ] as const) {
       const previous = Object.getOwnPropertyDescriptor(globalThis, key);
@@ -194,6 +215,150 @@ test(
       for (const cookie of document.cookie.split("; ")) {
         document.cookie = `${cookie.split("=")[0]}=; max-age=0; path=/`;
       }
+    }
+
+    // posthog-js reads the referrer from persistence for /flags/ requests and
+    // person properties, outside before_send.
+    Object.defineProperty(document, "referrer", {
+      configurable: true,
+      value: "https://www.google.com/search?q=privatekeyword",
+    });
+    for (const returning of [false, true]) {
+      await t.test(
+        `referrer reaches PostHog only as the referring site with returning=${returning}`,
+        async () => {
+          const start = requests.length;
+          const flagStart = flagRequests.length;
+          window.sessionStorage.clear();
+          dom.window.history.replaceState({}, "", "/pricing");
+          if (returning) {
+            window.localStorage.setItem(
+              `ph_${getPostHogPersistenceName(projectToken)}`,
+              JSON.stringify({
+                $initial_person_info: {
+                  r: "https://github.com/fastrepl/anarlog/issues?q=privatestored",
+                  u: `${host}/pricing?token=private-stored`,
+                },
+                $stored_person_properties: {
+                  $initial_referrer:
+                    "https://github.com/fastrepl/anarlog/issues?q=privatestored",
+                  plan: "pro",
+                },
+              }),
+            );
+          }
+          const client = new PostHog();
+          client.init(projectToken, {
+            api_host: host,
+            persistence_name: getPostHogPersistenceName(projectToken),
+            autocapture: false,
+            capture_pageview: true,
+            capture_pageleave: false,
+            disable_session_recording: true,
+            disable_external_dependency_loading: true,
+            request_batching: false,
+            remote_config_refresh_interval_ms: 0,
+            before_send: (event) => {
+              sanitizePostHogPersistence(client, window.location.origin);
+              return sanitizePostHogEvent(
+                event,
+                window.location.origin,
+                projectToken,
+              );
+            },
+          });
+          sanitizePostHogPersistence(client, window.location.origin);
+          const sent = (name: string) =>
+            requests
+              .slice(start)
+              .some((request) =>
+                request.events.some((event) => event.event === name),
+              );
+          const flagsSince = (index: number) =>
+            flagRequests
+              .slice(index)
+              .filter(
+                (request) => request.person_properties?.$initial_referrer,
+              );
+          const waitFor = async (ready: () => boolean) => {
+            const deadline = Date.now() + 5000;
+            while (!ready() && Date.now() < deadline) {
+              await new Promise((resolve) => setTimeout(resolve, 25));
+            }
+          };
+          try {
+            client.identify("019c1234-abcd-7000-8000-123456789abc");
+            await waitFor(
+              () =>
+                sent("$pageview") &&
+                sent("$identify") &&
+                flagsSince(flagStart).length > 0,
+            );
+            const events = requests.slice(start).flatMap((r) => r.events);
+            const site = returning
+              ? "https://github.com/"
+              : "https://www.google.com/";
+            const identify = events.find(
+              (event) => event.event === "$identify",
+            );
+            assert.equal(identify?.$set_once?.$initial_referrer, site);
+            const flags = flagsSince(flagStart).at(-1)?.person_properties;
+            assert.equal(flags?.$initial_referrer, site);
+            assert.equal(flags?.plan, returning ? "pro" : undefined);
+            assert.equal(
+              events.find((event) => event.event === "$pageview")?.properties
+                .$referrer,
+              "https://www.google.com/",
+            );
+
+            // $set reaches the flag overrides before before_send runs.
+            const setStart = flagRequests.length;
+            client.capture(
+              "download_clicked",
+              {},
+              { $set: { $referrer: document.referrer } },
+            );
+            await waitFor(() => flagRequests.length > setStart);
+            assert.equal(
+              flagRequests.at(-1)?.person_properties?.$referrer,
+              "https://www.google.com/",
+            );
+
+            // reset() clears persistence and the next capture stores it again.
+            const resetStart = flagRequests.length;
+            client.reset();
+            client.capture("$pageview");
+            client.reloadFeatureFlags();
+            await waitFor(() => flagsSince(resetStart).length > 0);
+            assert.equal(
+              flagsSince(resetStart).at(-1)?.person_properties
+                ?.$initial_referrer,
+              "https://www.google.com/",
+            );
+
+            const serialized = JSON.stringify({
+              events: requests.slice(start).flatMap((r) => r.events),
+              flags: flagRequests.slice(flagStart),
+            });
+            for (const secret of [
+              "privatekeyword",
+              "privatestored",
+              "private-stored",
+              "/search",
+              "/issues",
+            ]) {
+              assert.equal(serialized.includes(secret), false, secret);
+            }
+          } finally {
+            client.opt_out_capturing();
+            client.sessionManager?.destroy();
+            window.localStorage.clear();
+            for (const cookie of document.cookie.split("; ")) {
+              document.cookie = `${cookie.split("=")[0]}=; max-age=0; path=/`;
+            }
+          }
+        },
+      );
     }
   },
 );
