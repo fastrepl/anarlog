@@ -234,11 +234,15 @@ async fn deliver(
     body: &str,
     delivery_id: &str,
 ) -> WebhookDelivery {
-    let client = match reqwest::Client::builder()
+    let mut client = reqwest::Client::builder()
         .user_agent(ANARLOG_USER_AGENT)
-        .timeout(Duration::from_secs(10))
-        .build()
+        .timeout(Duration::from_secs(10));
+    if reqwest::Url::parse(&endpoint.url)
+        .is_ok_and(|url| url.host_str().is_some_and(anlg_http::is_loopback_host))
     {
+        client = client.no_proxy();
+    }
+    let client = match client.build() {
         Ok(client) => client,
         Err(error) => {
             return WebhookDelivery {

@@ -161,7 +161,7 @@ impl HttpProvider {
             .connect_timeout(Duration::from_secs(15))
             .redirect(reqwest::redirect::Policy::none());
         if reqwest::Url::parse(connection.base_url.trim())
-            .is_ok_and(|url| crate::product::providers::is_loopback_url(&url))
+            .is_ok_and(|url| url.host_str().is_some_and(anlg_http::is_loopback_host))
         {
             client = client.no_proxy();
         }

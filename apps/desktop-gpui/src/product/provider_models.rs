@@ -577,7 +577,7 @@ async fn fetch_stt_models(
 fn http_client(url: &reqwest::Url) -> Option<&'static reqwest::Client> {
     static CLIENT: OnceLock<Option<reqwest::Client>> = OnceLock::new();
     static LOOPBACK_CLIENT: OnceLock<Option<reqwest::Client>> = OnceLock::new();
-    let loopback = super::providers::is_loopback_url(url);
+    let loopback = url.host_str().is_some_and(anlg_http::is_loopback_host);
     if loopback { &LOOPBACK_CLIENT } else { &CLIENT }
         .get_or_init(|| {
             let builder = reqwest::Client::builder()

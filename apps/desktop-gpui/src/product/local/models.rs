@@ -416,7 +416,13 @@ impl ModelService {
                     .spawn()
                     .map_err(failure)?;
                 let url = format!("http://127.0.0.1:{port}/v1");
-                let client = anlg_am::Client::new(&url);
+                let client = anlg_am::Client::with_client(
+                    reqwest::Client::builder()
+                        .no_proxy()
+                        .build()
+                        .map_err(failure)?,
+                    &url,
+                );
                 let mut ready = false;
                 for _ in 0..40 {
                     if cancel.is_cancelled() {

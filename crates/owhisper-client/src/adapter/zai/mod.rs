@@ -88,7 +88,7 @@ mod tests {
 
         let response = ZaiAdapter
             .transcribe_file(
-                &crate::http_client::create_client(),
+                &crate::http_client::create_client(&server.uri()),
                 &server.uri(),
                 "test-key",
                 &params,

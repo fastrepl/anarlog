@@ -12,34 +12,44 @@ use reqwest_tracing::TracingMiddleware;
 pub(crate) type RequestHeaders =
     Arc<dyn Fn(&url::Url) -> Option<Vec<(String, String)>> + Send + Sync>;
 
-pub(crate) fn build_reqwest_client() -> reqwest::Client {
-    reqwest::Client::builder()
-        .user_agent(ANARLOG_USER_AGENT)
+/// A client for requests to `destination`, skipping the system proxy when it's this machine.
+fn client_builder(destination: &str) -> reqwest::ClientBuilder {
+    let builder = reqwest::Client::builder().user_agent(ANARLOG_USER_AGENT);
+    if url::Url::parse(destination)
+        .is_ok_and(|url| url.host_str().is_some_and(anlg_http::is_loopback_host))
+    {
+        builder.no_proxy()
+    } else {
+        builder
+    }
+}
+
+pub(crate) fn build_reqwest_client(destination: &str) -> reqwest::Client {
+    client_builder(destination)
         .build()
         .expect("valid Anarlog user agent")
 }
 
-pub fn create_client() -> ClientWithMiddleware {
-    create_client_with_headers(&[], None)
+pub fn create_client(destination: &str) -> ClientWithMiddleware {
+    create_client_with_headers(destination, &[], None)
 }
 
 pub fn create_client_with_headers(
+    destination: &str,
     extra_headers: &[(String, String)],
     request_headers: Option<RequestHeaders>,
 ) -> ClientWithMiddleware {
     let mut headers = HeaderMap::new();
     insert_headers(&mut headers, extra_headers);
     let proxy_headers = !headers.is_empty();
-    let mut builder = reqwest::Client::builder()
-        .user_agent(ANARLOG_USER_AGENT)
+    let mut builder = client_builder(destination)
         .redirect(redirect_policy(proxy_headers, request_headers.clone()));
     if proxy_headers {
         builder = builder.default_headers(headers);
     }
     let reqwest_client = builder.build().unwrap_or_else(|_| {
         // The fallback drops the default headers, but the middleware still adds request headers.
-        reqwest::Client::builder()
-            .user_agent(ANARLOG_USER_AGENT)
+        client_builder(destination)
             .redirect(redirect_policy(false, request_headers.clone()))
             .build()
             .expect("valid Anarlog user agent")

@@ -73,7 +73,7 @@ impl RealtimeSttAdapter for NvidiaAdapter {
             .ok()?;
         endpoint.set_path("/v1/realtime/transcription_sessions");
         endpoint.set_query(None);
-        let mut request = crate::http_client::create_client()
+        let mut request = crate::http_client::create_client(endpoint.as_str())
             .post(endpoint)
             .timeout(std::time::Duration::from_secs(10));
         if let Some(key) = key.filter(|key| !key.is_empty()) {
