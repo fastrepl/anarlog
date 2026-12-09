@@ -239,7 +239,7 @@ impl Antigravity {
         let (links_tx, mut links) = mpsc::unbounded_channel();
         let agent = Agent::spawn(runtime, &profile, cwd.path(), Some(links_tx))?;
         let mut session = None;
-        let result = async {
+        let signing_in = async {
             let info = within(START_TIMEOUT, initialize(&agent, &self.client_version)).await?;
             let offered = info["authMethods"]
                 .as_array()
@@ -264,7 +264,6 @@ impl Antigravity {
                         break;
                     }
                     Some(link) = links.recv() => on_link(link),
-                    _ = self.stopped(cancel) => return Err(Error::Cancelled),
                     _ = &mut deadline => {
                         return Err(Error::Failed("Google sign-in timed out. Try again.".into()));
                     }
@@ -273,14 +272,13 @@ impl Antigravity {
             // The agent holds a sign-in from here on, so Sign out stays offered even if listing
             // the models fails.
             self.save_account(&Account::default())?;
-            let listing = within(START_TIMEOUT, list_models(&agent, cwd.path(), &mut session));
-            tokio::select! {
-                biased;
-                _ = self.stopped(cancel) => Err(Error::Cancelled),
-                listed = listing => listed,
-            }
-        }
-        .await;
+            within(START_TIMEOUT, list_models(&agent, cwd.path(), &mut session)).await
+        };
+        let result = tokio::select! {
+            biased;
+            _ = self.stopped(cancel) => Err(Error::Cancelled),
+            result = signing_in => result,
+        };
         agent.close().await;
         remove_session_files(&profile, session.as_deref()).await?;
         let account = result?;
