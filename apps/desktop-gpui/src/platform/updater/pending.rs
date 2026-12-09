@@ -9,21 +9,24 @@ use std::{
 
 const PARTIAL: &str = ".partial";
 
-/// Keeps `bytes` as the pending update, named by its version, replacing any other.
+/// Keeps `bytes` as the pending update, named by its version, replacing any other. A save that
+/// fails leaves no pending update.
 pub fn save(dir: &Path, version: &str, bytes: &[u8]) -> io::Result<()> {
     fs::create_dir_all(dir)?;
-    let partial = dir.join(PARTIAL);
-    let mut file = fs::File::create(&partial)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(&partial, dir.join(version))?;
-    for entry in fs::read_dir(dir)?.flatten() {
-        if entry.file_name() != version {
-            let _ = fs::remove_file(entry.path());
-        }
+    for entry in fs::read_dir(dir)? {
+        fs::remove_file(entry?.path())?;
     }
-    Ok(())
+    let partial = dir.join(PARTIAL);
+    let saved = fs::File::create(&partial)
+        .and_then(|mut file| {
+            file.write_all(bytes)?;
+            file.sync_all()
+        })
+        .and_then(|()| fs::rename(&partial, dir.join(version)));
+    if saved.is_err() {
+        let _ = fs::remove_file(&partial);
+    }
+    saved
 }
 
 /// The pending update's version and file; a save that didn't finish leaves none.
@@ -63,6 +66,15 @@ mod tests {
         assert_eq!(fs::read(path).unwrap(), b"two");
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
 
+        assert!(save(&dir, "missing/2.0.15", b"three").is_err());
+        assert_eq!(find(&dir), None, "a failed save keeps neither update");
+        assert_eq!(
+            fs::read_dir(&dir).unwrap().count(),
+            0,
+            "nor its partial file"
+        );
+
+        save(&dir, "2.0.14", b"two").unwrap();
         clear(&dir);
         assert_eq!(find(&dir), None);
         clear(&dir);
