@@ -94,7 +94,7 @@ mod tests {
         };
         let response = AmazonBedrockAdapter
             .transcribe_file(
-                &crate::http_client::create_client(&server.uri()),
+                &crate::http_client::create_client(),
                 &format!("{}/v1?provider=amazon_bedrock", server.uri()),
                 "test-key",
                 &params,

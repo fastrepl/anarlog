@@ -416,7 +416,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let client = crate::http_client::create_client(&server.uri());
+        let client = crate::http_client::create_client();
         let Err(error) = wait_for_transcript(&client, &server.uri(), "test-key", "job-1").await
         else {
             panic!("expected rejected job error");

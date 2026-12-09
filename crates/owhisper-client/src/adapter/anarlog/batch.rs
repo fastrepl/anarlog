@@ -131,7 +131,7 @@ mod tests {
         };
 
         do_transcribe_file(
-            &create_client(&server.uri()),
+            &create_client(),
             &server.uri(),
             "test-key",
             &params,

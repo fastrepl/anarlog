@@ -259,7 +259,7 @@ mod tests {
 
         let response = OpenRouterAdapter
             .transcribe_file(
-                &crate::http_client::create_client(&server.uri()),
+                &crate::http_client::create_client(),
                 &server.uri(),
                 "test-key",
                 params,

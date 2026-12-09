@@ -144,7 +144,7 @@ impl<A: BatchSttAdapter> BatchClient<A> {
         } else {
             Vec::new()
         };
-        let client = create_client_with_headers(&api_base, &extra_headers, request_headers);
+        let client = create_client_with_headers(&extra_headers, request_headers);
         let api_base = Self::normalize_api_base(api_base);
         let params = normalize_listen_params(params);
 
