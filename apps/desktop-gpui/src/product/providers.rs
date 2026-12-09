@@ -1051,7 +1051,7 @@ impl ProviderView {
             .collect();
         let secret_reader = self.services.secret.clone();
         let runtime = self.services.runtime.clone();
-        let reply = self.services.runtime.service(move |_| async move {
+        let reload = async move {
             let snapshot = runtime
                 .read(CancellationToken::new(), |services| async move {
                     let rows = services.executor.execute("SELECT id,value_json FROM app_settings WHERE (id LIKE 'ai_provider:%' OR id IN ('legacy_settings_document','current_stt_provider','current_stt_model','local_stt_model_path','current_llm_provider','current_llm_model','current_llm_reasoning_effort')) AND length(CAST(value_json AS BLOB)) <= 524288 LIMIT 256".into(), vec![]).await.map_err(failure)?;
@@ -1126,6 +1126,13 @@ impl ProviderView {
                 sub_states.insert(provider_id, state);
             }
             Ok((snapshot, sub_states))
+        };
+        let reply = self.services.runtime.service(move |services| async move {
+            tokio::select! {
+                biased;
+                _ = services.shutdown_requested.cancelled() => Err(ServiceError::Cancelled),
+                reload = reload => reload,
+            }
         });
         let on_device = (self.services.on_device)();
         cx.spawn(async move |this, cx| {
