@@ -225,6 +225,7 @@ pub(crate) async fn install(
     let archive = staging.path().join("archive.zip");
     download(&archive, asset, client, progress, cancel).await?;
 
+    // A Cancel from here on drops `staging`, so nothing unpacked is installed.
     let unpacked = staging.path().join("runtime");
     let (from, to) = (archive.clone(), unpacked.clone());
     tokio::task::spawn_blocking(move || anlg_model_downloader::extract_zip(from, to))
@@ -232,6 +233,9 @@ pub(crate) async fn install(
         .map_err(|e| failed(&e))?
         .map_err(|e| failed(&e))?;
     let _ = tokio::fs::remove_file(&archive).await;
+    if cancel.is_cancelled() {
+        return Err(Error::Cancelled);
+    }
     for name in [asset.executable, asset.harness] {
         let path = unpacked.join(name);
         if !path.is_file() {
@@ -254,7 +258,11 @@ pub(crate) async fn install(
         source: Source::Managed,
         version: asset.version.into(),
     };
-    validate(&candidate, profile, client_version).await?;
+    tokio::select! {
+        biased;
+        _ = cancel.cancelled() => return Err(Error::Cancelled),
+        checked = validate(&candidate, profile, client_version) => checked?,
+    };
     let installed = Installed {
         version: asset.version.into(),
         executable: asset.executable.into(),
@@ -265,6 +273,9 @@ pub(crate) async fn install(
     tokio::fs::write(unpacked.join(INSTALLED), record)
         .await
         .map_err(|e| failed(&e))?;
+    if cancel.is_cancelled() {
+        return Err(Error::Cancelled);
+    }
 
     let home = dir.join(AGENT_DIR);
     if home.exists() {

@@ -45,24 +45,40 @@ fn home() -> Option<PathBuf> {
         .flatten()
 }
 
+/// What the fake does with a prompt.
+#[derive(Clone, Copy, PartialEq)]
+enum Turn {
+    Answer,
+    UseTool,
+    /// Never answers, so the reply stays in flight.
+    Hold,
+}
+
 #[test]
 fn fake_agent() {
     if let Some(home) = home() {
-        serve(&home, false, "1.5.2");
+        serve(&home, Turn::Answer, "1.5.2");
     }
 }
 
 #[test]
 fn fake_agent_with_tools() {
     if let Some(home) = home() {
-        serve(&home, true, "1.5.2");
+        serve(&home, Turn::UseTool, "1.5.2");
+    }
+}
+
+#[test]
+fn fake_agent_holding_the_reply() {
+    if let Some(home) = home() {
+        serve(&home, Turn::Hold, "1.5.2");
     }
 }
 
 #[test]
 fn fake_agent_too_old() {
     if let Some(home) = home() {
-        serve(&home, false, "1.4.9");
+        serve(&home, Turn::Answer, "1.4.9");
     }
 }
 
@@ -80,7 +96,7 @@ fn record(home: &Path, name: &str, value: Value) {
     std::fs::write(home.join(name), value.to_string()).unwrap();
 }
 
-fn serve(home: &Path, tools: bool, version: &str) {
+fn serve(home: &Path, turn: Turn, version: &str) {
     // Ends any line the test harness started, so each message is a line of its own.
     send(Value::Null);
     let token = home.join("antigravity-acp").join("acp_token.json");
@@ -149,7 +165,11 @@ fn serve(home: &Path, tools: bool, version: &str) {
                 json!({"configOptions": []})
             }
             "session/prompt" => {
-                if tools {
+                if turn == Turn::Hold {
+                    record(home, "held.json", json!(true));
+                    continue;
+                }
+                if turn == Turn::UseTool {
                     send(
                         json!({"jsonrpc": "2.0", "id": "permission", "method": "session/request_permission", "params": {
                             "sessionId": SESSION,
@@ -352,6 +372,47 @@ async fn a_stop_before_the_reply_starts_keeps_the_transcript_from_the_agent() {
         .await;
     assert_eq!(result, Err(Error::Cancelled));
     assert!(!profile.join("prompt.json").exists());
+}
+
+#[tokio::test]
+async fn quitting_stops_a_reply_and_deletes_its_conversation_before_returning() {
+    let root = tempfile::tempdir().unwrap();
+    let profile = root.path().join("profile");
+    let antigravity = Antigravity::new(root.path().to_owned(), "test");
+    let runtime = fake("fake_agent_holding_the_reply");
+    sign_in(&antigravity, &runtime, &profile).await;
+
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let not_stopped = CancellationToken::new();
+    let reply = antigravity.generate(
+        &runtime,
+        "",
+        "Write meeting notes.",
+        "Transcript: hello",
+        &tx,
+        &not_stopped,
+    );
+    let conversation = profile
+        .join("antigravity-acp")
+        .join("conversations")
+        .join(format!("{SESSION}.db"));
+    let quit = async {
+        while !profile.join("held.json").exists() {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        antigravity.close().await;
+        conversation.exists()
+    };
+    let (result, left_behind) = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        tokio::join!(reply, quit)
+    })
+    .await
+    .unwrap();
+    assert_eq!(result, Err(Error::Cancelled));
+    assert!(
+        !left_behind,
+        "the conversation is deleted before quit goes on"
+    );
 }
 
 fn archive(dir: &Path, executable: &str, harness: &str) -> PathBuf {

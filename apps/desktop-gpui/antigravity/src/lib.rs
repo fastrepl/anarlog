@@ -91,6 +91,8 @@ pub struct Antigravity {
     client_version: String,
     /// Sign-in, sign-out and runtime changes wait for replies in flight, and replies for them.
     lock: Arc<RwLock<()>>,
+    /// Cancelled when Anarlog quits.
+    closing: CancellationToken,
 }
 
 impl Antigravity {
@@ -99,6 +101,22 @@ impl Antigravity {
             root,
             client_version: client_version.into(),
             lock: Arc::default(),
+            closing: CancellationToken::new(),
+        }
+    }
+
+    /// For Anarlog's quit: stops sign-in and replies in flight, and returns once each has
+    /// stopped its agent and deleted its conversation. Nothing starts afterwards.
+    pub async fn close(&self) {
+        self.closing.cancel();
+        let _idle = self.lock.write().await;
+    }
+
+    /// Resolves once `cancel` fires or Anarlog quits.
+    async fn stopped(&self, cancel: &CancellationToken) {
+        tokio::select! {
+            _ = cancel.cancelled() => {}
+            _ = self.closing.cancelled() => {}
         }
     }
 
@@ -206,7 +224,11 @@ impl Antigravity {
         on_link: &(dyn Fn(String) + Send + Sync),
         cancel: &CancellationToken,
     ) -> Result<Account, Error> {
-        let _changing = self.lock.write().await;
+        let _changing = tokio::select! {
+            biased;
+            _ = self.stopped(cancel) => return Err(Error::Cancelled),
+            changing = self.lock.write() => changing,
+        };
         let profile = self.profile();
         prepare_profile(&profile)?;
         let cwd = workspace()?;
@@ -238,7 +260,7 @@ impl Antigravity {
                         break;
                     }
                     Some(link) = links.recv() => on_link(link),
-                    _ = cancel.cancelled() => return Err(Error::Cancelled),
+                    _ = self.stopped(cancel) => return Err(Error::Cancelled),
                     _ = &mut deadline => {
                         return Err(Error::Failed("Google sign-in timed out. Try again.".into()));
                     }
@@ -332,7 +354,11 @@ impl Antigravity {
         events: &mpsc::UnboundedSender<Event>,
         cancel: &CancellationToken,
     ) -> Result<(), Error> {
-        let _using = self.lock.read().await;
+        let _using = tokio::select! {
+            biased;
+            _ = self.stopped(cancel) => return Err(Error::Cancelled),
+            using = self.lock.read() => using,
+        };
         let profile = self.profile();
         prepare_profile(&profile)?;
         let cwd = workspace()?;
@@ -362,7 +388,7 @@ impl Antigravity {
             // A Stop before the prompt goes out keeps the transcript from the agent.
             let (id, appends) = tokio::select! {
                 biased;
-                _ = cancel.cancelled() => return Err(Error::Cancelled),
+                _ = self.stopped(cancel) => return Err(Error::Cancelled),
                 started = started => started?,
             };
             let mut text = String::from(GUARD);
@@ -386,7 +412,7 @@ impl Antigravity {
             let done = loop {
                 tokio::select! {
                     biased;
-                    _ = cancel.cancelled() => {
+                    _ = self.stopped(cancel) => {
                         agent.notify("session/cancel", json!({"sessionId": id})).await;
                         return Err(Error::Cancelled);
                     }
