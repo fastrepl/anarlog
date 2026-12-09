@@ -111,6 +111,8 @@ pub struct SessionSummary {
     /// still exists, else the copy saved on the note); empty for notes without one.
     pub event_start: Arc<str>,
     pub event_end: Arc<str>,
+    /// Whether that event lasts all day, so its bounds are calendar dates rather than instants.
+    pub event_all_day: bool,
     /// Whether this note is linked to a calendar event (even if its live event was removed).
     pub has_event: bool,
     /// Whether this note has any persisted content beyond its title (memo text/media, summary,
