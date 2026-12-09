@@ -181,7 +181,8 @@ install_a() {
   rm -rf "$app"
   ditto "$mount/$product.app" "$app"
   hdiutil detach "$mount" >/dev/null
-  note "installed A from dmg: installed=$(installed_version) print_package=$(package_version)"
+  rm -rf "$pending_dir"
+  note "installed A from dmg: installed=$(installed_version) print_package=$(package_version) pending=[$(pending)]"
   grant_tcc
 }
 start_recording() {

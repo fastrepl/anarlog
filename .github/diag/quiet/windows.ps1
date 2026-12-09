@@ -410,6 +410,8 @@ if ($Mode -eq 'prove') {
 
   # Scenario 3: an exit without Quit leaves the download for the next launch.
   Install $InstallerA "A $VersionA again"
+  Remove-Item -Recurse -Force $pendingDir -ErrorAction SilentlyContinue
+  Note "cleared pending-update so this scenario downloads afresh: [$(Pending)]"
   $p = Launch 'L4'
   [void](Wait-Main 90)
   $downloaded = Wait-Pending $VersionB 180
@@ -440,6 +442,8 @@ if ($Mode -eq 'prove') {
 
   # Scenario 2: a real Quit installs the download and relaunches nothing.
   Install $InstallerA "A $VersionA for the quit install"
+  Remove-Item -Recurse -Force $pendingDir -ErrorAction SilentlyContinue
+  Note "cleared pending-update so this scenario downloads afresh: [$(Pending)]"
   $null = Launch 'L6'
   [void](Wait-Main 90)
   $downloaded = Wait-Pending $VersionB 180
