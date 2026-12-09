@@ -450,6 +450,48 @@ async fn a_stop_while_a_long_prompt_is_still_being_written_ends_the_reply() {
     );
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn a_stopped_reply_reports_a_conversation_it_couldnt_delete() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = tempfile::tempdir().unwrap();
+    let profile = root.path().join("profile");
+    let antigravity = Antigravity::new(root.path().to_owned(), "test");
+    let runtime = fake("fake_agent_holding_the_reply");
+    sign_in(&antigravity, &runtime, &profile).await;
+
+    let stop = CancellationToken::new();
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let reply = antigravity.generate(
+        &runtime,
+        "",
+        "Write meeting notes.",
+        "Transcript: hello",
+        &tx,
+        &stop,
+    );
+    let conversations = profile.join("antigravity-acp").join("conversations");
+    let locked = |mode| {
+        std::fs::set_permissions(&conversations, std::fs::Permissions::from_mode(mode)).unwrap()
+    };
+    let press_stop = async {
+        appears(&profile.join("held.json")).await;
+        locked(0o500);
+        stop.cancel();
+    };
+    let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        tokio::join!(reply, press_stop)
+    })
+    .await
+    .unwrap();
+    locked(0o700);
+    assert!(
+        matches!(&result, Err(Error::Failed(message)) if message.contains("Couldn't delete")),
+        "{result:?}"
+    );
+}
+
 async fn appears(path: &Path) {
     while !path.exists() {
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
