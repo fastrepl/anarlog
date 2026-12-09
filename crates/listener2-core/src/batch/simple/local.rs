@@ -398,18 +398,6 @@ pub(in crate::batch) async fn run_soniqo_batch(
                 message,
             }
         })?;
-        let (transcribed, windows) = transcribed;
-        if windows.is_incomplete() {
-            tracing::error!(
-                anarlog.stt.provider.name = "soniqo",
-                anarlog.stt.model = %model,
-                transcript.window_count = windows.transcribed,
-                transcript.failed_window_count = windows.failed,
-                transcript.empty_on_speech_window_count = windows.empty_on_speech,
-                error.type = "incomplete_transcript",
-                "soniqo_batch_incomplete"
-            );
-        }
 
         tracing::info!(
             anarlog.stt.provider.name = "soniqo",
@@ -438,13 +426,7 @@ fn transcribe_soniqo_file(
     num_speakers: Option<u32>,
     progress: Option<&SoniqoProgressReporter>,
     async_runtime: &tokio::runtime::Handle,
-) -> std::result::Result<
-    (
-        Vec<anlg_transcribe_soniqo::FileTranscript>,
-        SoniqoWindowReport,
-    ),
-    String,
-> {
+) -> std::result::Result<Vec<anlg_transcribe_soniqo::FileTranscript>, String> {
     ensure_local_batch_running(progress)?;
     let source = anlg_audio_utils::source_from_path(file_path).map_err(|e| e.to_string())?;
     let channel_count = u16::from(source.channels()).max(1) as usize;
@@ -564,6 +546,18 @@ fn transcribe_soniqo_file(
         }
     }
 
+    if windows.is_incomplete() {
+        tracing::error!(
+            anarlog.stt.provider.name = "soniqo",
+            anarlog.stt.model = %model,
+            transcript.window_count = windows.transcribed,
+            transcript.failed_window_count = windows.failed,
+            transcript.empty_on_speech_window_count = windows.empty_on_speech,
+            error.type = "incomplete_transcript",
+            "soniqo_batch_incomplete"
+        );
+    }
+
     let mut transcripts = collect_soniqo_channel_transcripts(channel_results)?;
     for (transcript, speaker_segments) in transcripts
         .iter_mut()
@@ -571,7 +565,7 @@ fn transcribe_soniqo_file(
     {
         transcript.speaker_segments = speaker_segments;
     }
-    Ok((transcripts, windows))
+    Ok(transcripts)
 }
 
 struct SoniqoProgressReporter {
