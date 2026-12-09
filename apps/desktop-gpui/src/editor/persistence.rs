@@ -688,7 +688,12 @@ mod tests {
         for _ in 0..3 * desktop_runtime::QUEUE_CAPACITY {
             let (journal, _events) =
                 block_on(SaveJournal::start(runtime.clone(), base.clone())).unwrap();
+            let shared = Arc::downgrade(&journal.shared);
             drop(journal);
+            // The registration lasts until the save thread lets go of the closed journal.
+            while shared.strong_count() > 0 {
+                std::thread::yield_now();
+            }
         }
         block_on(runtime.shutdown()).unwrap();
     }
