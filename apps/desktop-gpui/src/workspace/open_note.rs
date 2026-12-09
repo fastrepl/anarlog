@@ -493,6 +493,38 @@ pub(crate) fn summary_has_content(body: &str, title: &str) -> bool {
         .any(has_meaningful_content)
 }
 
+/// Whether a summary shows more than a leading heading, whatever the heading says, so a
+/// title-only summary doesn't count as one the person has seen. A first block that repeats the
+/// note title doesn't count either, since the editor turns it into that heading on load.
+fn summary_has_body(body_format: &str, body: &str, title: &str) -> bool {
+    fn blocks(document: &mut Value) -> Option<&mut Vec<Value>> {
+        document.get_mut("content")?.as_array_mut()
+    }
+    let document = if body_format == "markdown" {
+        anlg_tiptap::md_to_tiptap_json(body)
+    } else {
+        serde_json::from_str::<Value>(body).map_err(|error| error.to_string())
+    };
+    let Ok(mut document) = document else {
+        return summary_has_content(body, "");
+    };
+    if let Some(blocks) = blocks(&mut document)
+        && blocks
+            .first()
+            .is_some_and(|block| block["type"] == "heading")
+    {
+        blocks.remove(0);
+    }
+    let title = title.trim();
+    if !title.is_empty()
+        && first_line_title(&document.to_string()).as_deref() == Some(title)
+        && let Some(blocks) = blocks(&mut document)
+    {
+        blocks.remove(0);
+    }
+    summary_has_content(&document.to_string(), "")
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum MenuAction {
     MeetingInfo,
@@ -2787,6 +2819,7 @@ impl NoteView {
             return Some(state);
         }
         let document = document?;
+        let (body_format, body) = (document.body_format.clone(), document.body.clone());
         // A clean editor opened before a generated revision landed reopens on it.
         let editor = match self.summary_editors.get(&document.id) {
             Some(summary)
@@ -2797,6 +2830,14 @@ impl NoteView {
             }
             _ => self.open_summary_editor(&session.summary.id, document, title, window, cx),
         };
+        // Render runs again when the editor's background load finishes, so a summary that fails
+        // to load, or is left before it loads, is never counted.
+        if editor.read(cx).is_loaded()
+            && crate::telemetry::first_summary_viewed_pending()
+            && summary_has_body(&body_format, &body, &session.summary.title)
+        {
+            crate::telemetry::track_first_summary_viewed(self.details.is_welcome != Some(false));
+        }
         Some(
             div()
                 .debug_selector(|| "summary-editor".into())
@@ -4191,6 +4232,9 @@ impl Render for NoteView {
                                         this.toggle_recording(cx)
                                     }
                                 }
+                                TranscriptEvent::OpenTranscriptionSettings => {
+                                    cx.emit(NoteEvent::Open(Route::settings("transcription")))
+                                }
                             }),
                             cx.observe(&transcript, |this, transcript, cx| {
                                 let view = transcript.read(cx);
@@ -4370,6 +4414,58 @@ impl Render for NoteView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_summary_with_only_its_heading_is_not_counted_as_viewed() {
+        let heading = |text: &str| {
+            json!({
+                "type": "heading",
+                "attrs": {"level": 1},
+                "content": [{"type": "text", "text": text}],
+            })
+        };
+        let paragraph =
+            json!({"type": "paragraph", "content": [{"type": "text", "text": "Shipped"}]});
+        let doc = |blocks: Vec<Value>| json!({"type": "doc", "content": blocks}).to_string();
+        for (body_format, body, viewed) in [
+            ("markdown", "# Standup".to_owned(), false),
+            ("markdown", "\n## Standup  \n\n".to_owned(), false),
+            ("markdown", "Standup\n=======".to_owned(), false),
+            ("markdown", "Standup".to_owned(), false),
+            ("markdown", "# Standup\n\n- Shipped".to_owned(), true),
+            ("markdown", "#hashtag only".to_owned(), true),
+            ("markdown", "  \n".to_owned(), false),
+            (
+                "prosemirror_json",
+                doc(vec![heading("Renamed since")]),
+                false,
+            ),
+            (
+                "prosemirror_json",
+                doc(vec![heading("Standup"), paragraph.clone()]),
+                true,
+            ),
+            ("prosemirror_json", doc(vec![paragraph]), true),
+            (
+                "prosemirror_json",
+                doc(vec![
+                    json!({"type": "paragraph", "content": [{"type": "text", "text": "Standup"}]}),
+                ]),
+                false,
+            ),
+            (
+                "prosemirror_json",
+                doc(vec![json!({"type": "paragraph"})]),
+                false,
+            ),
+        ] {
+            assert_eq!(
+                summary_has_body(body_format, &body, "Standup"),
+                viewed,
+                "{body}"
+            );
+        }
+    }
 
     #[test]
     fn note_tabs_follow_shipping_switcher_rules() {

@@ -73,6 +73,11 @@ pub fn failure_code_properties(
     ]
 }
 
+/// The setup step a recording made without transcription is waiting for.
+pub fn setup_reason(setup: Setup) -> &'static str {
+    setup_code_text(setup.message()).unwrap_or("unknown")
+}
+
 fn setup_code(error: &ServiceError) -> Option<&'static str> {
     match error {
         ServiceError::Failed(message) | ServiceError::Unsupported(message) => {

@@ -62,6 +62,15 @@ impl Setup {
         }
     }
 
+    /// A recording without transcription names its fix and says the audio is kept for it.
+    pub fn saved_audio_message(self, cx: &gpui::App) -> String {
+        crate::i18n::tf(
+            "{0} The audio is saved, so you can transcribe it after the meeting.",
+            &[("0", crate::i18n::t(self.message(), cx))],
+            cx,
+        )
+    }
+
     pub fn of(error: &ServiceError) -> Option<Self> {
         let ServiceError::Failed(message) = error else {
             return None;
@@ -116,7 +125,6 @@ pub type SecretResolver =
 pub struct ProviderServices {
     pub runtime: RuntimeHandle,
     pub api_url: String,
-    pub device_fingerprint: String,
     pub cloud: CloudResolver,
     pub local: LocalResolver,
     pub on_device: OnDeviceResolver,
@@ -125,13 +133,13 @@ pub struct ProviderServices {
     pub subscription_coordinator: super::subscription::CredentialCoordinator,
 }
 
+#[derive(Default)]
 pub struct Connection {
     pub provider: String,
     pub model: String,
     pub base_url: String,
     pub api_key: String,
     pub self_human_id: Option<String>,
-    pub device_fingerprint: String,
 }
 
 pub struct Preferences {
@@ -282,7 +290,6 @@ impl ProviderServices {
             base_url: String::new(),
             api_key: String::new(),
             self_human_id: None,
-            device_fingerprint: String::new(),
         };
         let local = stt && is_local(&connection.provider, &connection.model)
             || !stt && connection.provider == "local";
@@ -345,7 +352,6 @@ impl ProviderServices {
             connection.base_url = format!("{}/{}", self.api_url.trim_end_matches('/'), kind.key());
             connection.api_key = access.access_token;
             connection.self_human_id = Some(access.user_id);
-            connection.device_fingerprint = self.device_fingerprint.clone();
             connection.provider = "anarlog".into();
         } else {
             connection.base_url = config["base_url"]
@@ -409,15 +415,24 @@ impl ProviderServices {
 
     pub async fn capture(&self, session: SessionId) -> Result<CaptureConfig> {
         let preferences = preferences(&self.runtime).await?;
-        let connection = match self
+        let retention = Retention::from_setting(preferences.value("audio_retention"))?;
+        let (connection, setup) = match self
             .connection(&preferences, ProviderKind::Stt, false)
             .await
         {
-            Err(error) if Setup::of(&error).is_some() => self
-                .ready_on_device(&preferences, false)
-                .await
-                .ok_or(error)?,
-            connection => connection?,
+            Ok(connection) => (connection, None),
+            Err(error) => {
+                let Some(setup) = Setup::of(&error) else {
+                    return Err(error);
+                };
+                match self.ready_on_device(&preferences, false).await {
+                    Some(connection) => (connection, None),
+                    // Like 1.x, record the meeting anyway and transcribe its saved audio once
+                    // setup is fixed. With "Don't save audio" there would be nothing to transcribe.
+                    None if retention != Retention::Never => (Connection::default(), Some(setup)),
+                    None => return Err(error),
+                }
+            }
         };
         let (memo, participants, mut keywords) = self.session_hints(session.clone()).await?;
         let self_human_id = self
@@ -429,7 +444,6 @@ impl ProviderServices {
             .or(connection.self_human_id);
         keywords.extend(preferences.strings("personalization_dictionary_terms")?);
         normalize_keywords(&mut keywords);
-        let retention = Retention::from_setting(preferences.value("audio_retention"))?;
         let languages = preferences.languages()?;
         if connection.provider == "nvidia" && languages.len() > 1 {
             return Err(ServiceError::Unsupported(NVIDIA_ONE_LANGUAGE.into()));
@@ -447,7 +461,8 @@ impl ProviderServices {
             retain_audio: Some(retention != Retention::Never),
             languages,
             onboarding: false,
-            transcription_mode: if connection.provider == "local_file"
+            transcription_mode: if setup.is_some()
+                || connection.provider == "local_file"
                 || connection.model == "local-file"
             {
                 TranscriptionMode::Batch
@@ -471,7 +486,8 @@ impl ProviderServices {
             provider: connection.provider,
             retention,
             memo,
-            recovery: Some(self.recovery_resolver()),
+            recovery: setup.is_none().then(|| self.recovery_resolver()),
+            setup,
         })
     }
 
@@ -479,7 +495,11 @@ impl ProviderServices {
     /// whose chosen transcription needs setup still gets transcribed on this device. Repair
     /// later resolves the chosen provider again, so it can use that provider once it is set up.
     /// An engine counts only when the model and language it will run are already downloaded.
-    async fn ready_on_device(&self, preferences: &Preferences, batch: bool) -> Option<Connection> {
+    pub(crate) async fn ready_on_device(
+        &self,
+        preferences: &Preferences,
+        batch: bool,
+    ) -> Option<Connection> {
         let installed = (self.on_device)().await.installed_stt_models;
         // Capture start refuses a batch engine when the recording's audio isn't saved.
         let live_only = !batch
@@ -532,11 +552,12 @@ impl ProviderServices {
                         continue;
                     };
                     let downloaded = tokio::task::spawn_blocking(move || {
-                        anlg_transcribe_speechanalyzer::resolve_session_locale(&languages)
-                            .is_some_and(|locale| {
-                                anlg_transcribe_speechanalyzer::is_model_downloaded(&locale)
+                        anlg_transcribe_speechanalyzer::preferred_locales().is_ok_and(|preferred| {
+                            apple_speech_ready(&preferred, &languages, batch, |locale| {
+                                anlg_transcribe_speechanalyzer::is_model_downloaded(locale)
                                     .unwrap_or(false)
                             })
+                        })
                     })
                     .await
                     .unwrap_or(false);
@@ -672,6 +693,26 @@ pub(crate) fn is_local(provider: &str, model: &str) -> bool {
             || model.starts_with("am-")
             || model == "apple-speech"
             || model == "local-file"))
+}
+
+/// Whether Apple Speech has the meeting's language downloaded. A batch transcription must also
+/// have every requested language, as a chosen Apple Speech model must.
+pub(super) fn apple_speech_ready(
+    preferred: &[String],
+    languages: &[anlg_language::Language],
+    batch: bool,
+    downloaded: impl Fn(&str) -> bool,
+) -> bool {
+    let locale = |languages: &[anlg_language::Language]| {
+        anlg_transcribe_speechanalyzer::session_locale(preferred, languages)
+            .is_some_and(|locale| downloaded(&locale))
+    };
+    if batch && !languages.is_empty() {
+        return languages
+            .iter()
+            .all(|language| locale(std::slice::from_ref(language)));
+    }
+    locale(languages)
 }
 
 pub(crate) fn batch_provider(provider: &str, model: &str) -> Result<BatchProvider> {

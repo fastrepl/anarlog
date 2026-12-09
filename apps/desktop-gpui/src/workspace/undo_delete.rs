@@ -1935,7 +1935,6 @@ mod tests {
         let providers = ProviderServices {
             runtime: runtime.clone(),
             api_url: "http://127.0.0.1:1".into(),
-            device_fingerprint: "fixture-device".into(),
             cloud: Arc::new(|| {
                 Box::pin(async {
                     Ok(CloudAccess {
@@ -1978,6 +1977,7 @@ mod tests {
                         retention: Retention::Forever,
                         memo: String::new(),
                         recovery: Some(recovery),
+                        setup: None,
                     })
                 })
             })
