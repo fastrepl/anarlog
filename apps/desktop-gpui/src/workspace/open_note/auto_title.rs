@@ -18,7 +18,7 @@ use crate::meeting::{
 const MAX_CHARS: usize = 160;
 
 /// Names the summary's note from it while the note is untitled, returning the title it gave the
-/// note. `edited` reports whether the person changed the title or a
+/// note while the note still holds it. `edited` reports whether the person changed the title or a
 /// summary since the summary job started. The rename is conditional on the title and revision
 /// read before generating, so a title saved meanwhile wins.
 pub(super) async fn name_untitled(
@@ -61,8 +61,9 @@ pub(super) async fn name_untitled(
         Arc::new(|_| {}),
     )
     .await?;
-    let title =
-        parse(&reply).ok_or_else(|| failure("Title provider returned no content for a title."))?;
+    let title: Arc<str> = parse(&reply)
+        .ok_or_else(|| failure("Title provider returned no content for a title."))?
+        .into();
     if edited() {
         return Ok(None);
     }
@@ -72,11 +73,11 @@ pub(super) async fn name_untitled(
     let named = runtime
         .rename_session(RenameSession {
             base,
-            title: title.into(),
+            title: title.clone(),
         })?
         .receive()
         .await?;
-    Ok(Some(named.summary.title))
+    Ok((named.summary.title == title).then_some(title))
 }
 
 /// Reports a title that couldn't be generated or saved, once, like a failed summary, and returns
