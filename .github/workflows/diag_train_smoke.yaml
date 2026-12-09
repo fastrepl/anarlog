@@ -4,11 +4,25 @@ on:
 permissions:
   contents: read
 jobs:
-  smoke:
-    strategy:
-      fail-fast: false
-      matrix:
-        attempt: [1, 2, 3]
+  smoke1:
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/desktop_install_smoke.yaml
+    with:
+      run_id: "48277770767"
+      channel: stable
+      version: 2.0.12
+  smoke2:
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/desktop_install_smoke.yaml
+    with:
+      run_id: "48277770767"
+      channel: stable
+      version: 2.0.12
+  smoke3:
     permissions:
       actions: read
       contents: read
