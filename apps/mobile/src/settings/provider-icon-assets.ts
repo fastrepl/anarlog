@@ -119,6 +119,10 @@ const PROVIDER_ICONS: Record<string, { light: number; dark: number }> = {
     light: require("../../assets/providers/aquavoice-light.png"),
     dark: require("../../assets/providers/aquavoice-dark.png"),
   },
+  fishaudio: {
+    light: require("../../assets/providers/fishaudio-light.png"),
+    dark: require("../../assets/providers/fishaudio-dark.png"),
+  },
   anthropic: {
     light: require("../../assets/providers/anthropic-light.png"),
     dark: require("../../assets/providers/anthropic-dark.png"),

@@ -37,6 +37,7 @@ pub const PAGES: &[Page] = &[
         &[
             "Start Anarlog at login",
             "Automatically install updates",
+            "Update model lists",
             "Show app in Dock",
             "Show tray icon",
             "Language & Region",
@@ -279,9 +280,16 @@ pub const PAGES: &[Page] = &[
     page_entry(
         "developers",
         "Advanced",
-        "Developers",
+        "Integrations",
         "product/CodeIcon.svg",
         &[
+            "Connected apps",
+            "Calendars",
+            "CRM",
+            "Import notes",
+            "Imports",
+            "Automations",
+            "Developers",
             "CLI & MCP",
             "Anarlog CLI",
             "MCP server",
@@ -318,10 +326,13 @@ const ADVANCED: &[(&str, &[&str])] = &[(
     ],
 )];
 
-/// Release notes open from General's About section, and Invite friends and Insights from Account
-/// and billing, rather than the settings sidebar; Cmd-K still lists them.
+/// These open from General's About section, Account and billing, or Integrations rather than the
+/// settings sidebar; Cmd-K still lists them.
 pub fn in_sidebar(page: Page) -> bool {
-    !matches!(page.id, "changelog" | "referrals" | "insights")
+    !matches!(
+        page.id,
+        "changelog" | "referrals" | "insights" | "imports" | "crm" | "automations"
+    )
 }
 
 /// Labels of pages since merged into `page`, so Cmd-K still finds their new home.

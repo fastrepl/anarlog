@@ -412,7 +412,6 @@ mod tests {
     fn reveal_outside_tokio_selects_the_file_before_opening_its_parent() {
         use std::{
             io::BufRead,
-            os::unix::fs::PermissionsExt,
             path::{Path, PathBuf},
             process::Stdio,
             time::Duration,
@@ -446,12 +445,10 @@ mod tests {
         let file = directory.path().join("export.txt");
         std::fs::write(&file, "exported note").unwrap();
         let opener = directory.path().join("xdg-open");
-        std::fs::write(
+        crate::platform::process::write_test_script(
             &opener,
             "#!/bin/sh\nprintf '%s' \"$1\" > \"$ANLG_REVEAL_TEST_RESULT\"\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&opener, std::fs::Permissions::from_mode(0o700)).unwrap();
+        );
         let reveal = |bus: &str, expected: &str, file_manager: bool| {
             let result = directory.path().join("revealed");
             let _ = std::fs::remove_file(&result);

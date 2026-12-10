@@ -330,44 +330,14 @@ impl NativeServices {
                 Box::pin(async move {
                     let result = async {
                         runtime
-                            .service(move |_| async move {
-                                let soniqo_available =
-                                    anlg_local_model::SoniqoModel::ParakeetStreaming
-                                        .is_available_on_current_platform();
-                                let apple_speech_available = tokio::task::spawn_blocking(|| {
-                                    anlg_transcribe_speechanalyzer::AppleSpeechModel::Default
-                                        .is_available_on_current_platform()
-                                })
-                                .await
-                                .unwrap_or(false);
-                                let mut installed_stt_models = std::collections::BTreeSet::new();
-                                for model in ModelService::registry() {
-                                    if matches!(
-                                        model,
-                                        anlg_local_model::LocalModel::Soniqo(_)
-                                            | anlg_local_model::LocalModel::AppleSpeech(_)
-                                            | anlg_local_model::LocalModel::Whisper(_)
-                                    ) && models
-                                        .state(model.clone())
-                                        .await
-                                        .is_ok_and(|state| state.installed)
-                                    {
-                                        installed_stt_models.insert(model.cli_name().to_owned());
+                            .service(move |services| async move {
+                                tokio::select! {
+                                    biased;
+                                    _ = services.shutdown_requested.cancelled() => {
+                                        Err(ServiceError::Cancelled)
                                     }
+                                    status = on_device_status(models) => status,
                                 }
-                                let apple_foundation_unavailable =
-                                    match crate::meeting::foundation::availability().await {
-                                        crate::meeting::foundation::Availability::Available => None,
-                                        crate::meeting::foundation::Availability::Unavailable(
-                                            reason,
-                                        ) => Some(reason),
-                                    };
-                                Ok(crate::meeting::config::OnDeviceStatus {
-                                    soniqo_available,
-                                    apple_speech_available,
-                                    installed_stt_models,
-                                    apple_foundation_unavailable,
-                                })
                             })?
                             .receive()
                             .await
@@ -414,6 +384,43 @@ impl NativeServices {
             providers,
         })
     }
+}
+
+async fn on_device_status(
+    models: Arc<ModelService>,
+) -> Result<crate::meeting::config::OnDeviceStatus> {
+    let soniqo_available =
+        anlg_local_model::SoniqoModel::ParakeetStreaming.is_available_on_current_platform();
+    let apple_speech_available = tokio::task::spawn_blocking(|| {
+        anlg_transcribe_speechanalyzer::AppleSpeechModel::Default.is_available_on_current_platform()
+    })
+    .await
+    .unwrap_or(false);
+    let mut installed_stt_models = std::collections::BTreeSet::new();
+    for model in ModelService::registry() {
+        if matches!(
+            model,
+            anlg_local_model::LocalModel::Soniqo(_)
+                | anlg_local_model::LocalModel::AppleSpeech(_)
+                | anlg_local_model::LocalModel::Whisper(_)
+        ) && models
+            .state(model.clone())
+            .await
+            .is_ok_and(|state| state.installed)
+        {
+            installed_stt_models.insert(model.cli_name().to_owned());
+        }
+    }
+    let apple_foundation_unavailable = match crate::meeting::foundation::availability().await {
+        crate::meeting::foundation::Availability::Available => None,
+        crate::meeting::foundation::Availability::Unavailable(reason) => Some(reason),
+    };
+    Ok(crate::meeting::config::OnDeviceStatus {
+        soniqo_available,
+        apple_speech_available,
+        installed_stt_models,
+        apple_foundation_unavailable,
+    })
 }
 
 async fn config(runtime: &RuntimeHandle, storage: &Storage, api: &str) -> Result<CloudConfig> {
