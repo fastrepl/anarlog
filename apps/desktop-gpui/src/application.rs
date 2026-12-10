@@ -339,6 +339,7 @@ impl ApplicationView {
         subscriptions.push(lock::install(&runtime, window, cx));
         startup::install(&runtime, cx);
         subscriptions.push(cx.observe_global::<startup::StartupGate>(|_, cx| cx.notify()));
+        subscriptions.push(cx.observe_self(|this, cx| this.publish_ready_update(cx)));
         let recording_shortcut =
             crate::recording_shortcut::RecordingShortcut::install(runtime.clone(), cx);
         let dictation = match crate::dictation::Dictation::install(runtime.clone(), cx) {
@@ -388,13 +389,14 @@ impl ApplicationView {
                 Err(error) => this.status(&error.to_string(), cx),
             });
             let _ = this.update(cx, |_, cx| {
-                release_notes::open_after_update(pins_runtime.clone(), cx)
+                release_notes::offer_after_update(pins_runtime.clone(), cx)
             });
         })
         .detach();
         let startup_runtime = runtime.clone();
         let telemetry_store = shipping_store.clone();
         let editor_vault = storage.vault();
+        let pending_update = storage.pending_update();
         let tray_settings = match shipping_store.clone() {
             Some(store) => lifecycle::TraySettings::Shipping(store),
             None => lifecycle::TraySettings::File(profile.join("tray.json")),
@@ -764,7 +766,7 @@ impl ApplicationView {
             #[cfg(test)]
             host_effects,
             background_cancel: desktop_runtime::CancellationToken::new(),
-            lifecycle: lifecycle::Lifecycle::new(tray_settings),
+            lifecycle: lifecycle::Lifecycle::new(tray_settings, pending_update),
             toasts,
             capture_session: None,
             capture_setup: None,
@@ -2129,6 +2131,10 @@ impl ApplicationView {
                 ProductEvent::OpenSession(id) => this.leave_product(Route::Session(id.clone()), cx),
                 ProductEvent::Failed(error) => this.status(&error.to_string(), cx),
             }),
+            cx.subscribe(
+                &product,
+                |this, _, _: &crate::product::RestartToUpdate, cx| this.apply_update(false, cx),
+            ),
             cx.subscribe(&product, |this, _, event: &OpenWorkspaceSection, cx| {
                 let route = match event.0 {
                     "contacts" => Route::Contacts,
@@ -2200,8 +2206,16 @@ impl ApplicationView {
     }
 
     pub fn request_quit(&mut self, cx: &mut Context<Self>) {
+        self.request_quit_with(true, cx);
+    }
+
+    /// `install_update`: a downloaded automatic update installs first (`install_at_quit`).
+    fn request_quit_with(&mut self, install_update: bool, cx: &mut Context<Self>) {
         if !self.closing && !self.drained && self.recording_in_progress() {
             self.confirm_quit_while_recording(cx);
+            return;
+        }
+        if install_update && self.install_at_quit(cx) {
             return;
         }
         self.request_quit_inner(false, cx);

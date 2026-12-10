@@ -1,5 +1,6 @@
-//! Shipping's updater `maybe_emit_updated` and `useUpdaterEvents`: after an update, the next
-//! launch opens "What's new". The first launch only records the version.
+//! Shipping's updater `maybe_emit_updated`: after an update, the next launch shows a notice
+//! whose What's new opens the release notes, rather than opening them itself. The first launch
+//! only records the version.
 
 use std::sync::Arc;
 
@@ -13,13 +14,13 @@ use crate::workspace::{changelog, navigation::Route};
 
 const LAST_SEEN_KEY: &str = "gpui_last_seen_version";
 
-/// Whether to show the release notes: a different version was seen before.
+/// Whether to offer the release notes: a different version was seen before.
 pub fn updated(last_seen: Option<&str>, current: &str) -> bool {
     last_seen.is_some_and(|last| !last.is_empty() && last != current)
 }
 
 /// Records `current` as seen and returns the previously seen version. A channel run shares
-/// shipping's record in `store.json`, so the first launch after the update shows what's new.
+/// shipping's record in `store.json`, so the first launch after the update offers what's new.
 async fn record(
     runtime: &RuntimeHandle,
     shipping: Option<Arc<StoreJson>>,
@@ -68,8 +69,23 @@ pub(super) fn open_changelog_route(this: &mut ApplicationView, cx: &mut Context<
     }
 }
 
+/// The update notice's What's new, which leaves Settings, open or still queued, for the release
+/// notes. The notice stays while Settings or an open note holds them back.
+pub(super) fn open_whats_new(this: &mut ApplicationView, cx: &mut Context<ApplicationView>) {
+    if this.product.is_some() {
+        this.leave_product_to(Route::Changelog, true, cx);
+    } else {
+        this.pending_product = None;
+        open_changelog_route(this, cx);
+    }
+    if this.product.is_none() && this.workspace.read(cx).current_route() == Route::Changelog {
+        this.notifications.updated = None;
+        cx.notify();
+    }
+}
+
 /// Call once the runtime is ready.
-pub(super) fn open_after_update(runtime: RuntimeHandle, cx: &mut Context<ApplicationView>) {
+pub(super) fn offer_after_update(runtime: RuntimeHandle, cx: &mut Context<ApplicationView>) {
     let current = changelog::current_version();
     if current.is_empty() {
         return;
@@ -84,7 +100,10 @@ pub(super) fn open_after_update(runtime: RuntimeHandle, cx: &mut Context<Applica
             }
         };
         if updated(previous.as_deref(), current) {
-            let _ = this.update(cx, open_changelog_route);
+            let _ = this.update(cx, |this, cx| {
+                this.notifications.updated = Some(current);
+                cx.notify();
+            });
         }
     })
     .detach();

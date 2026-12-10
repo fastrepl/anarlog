@@ -5,6 +5,8 @@ pub enum Restart {
     App,
     /// A downloaded NSIS update, which replaces the install and then relaunches the app.
     Installer(std::path::PathBuf),
+    /// A downloaded NSIS update installed as the app quits, which leaves the app closed.
+    Install(std::path::PathBuf),
 }
 
 static RESTART: std::sync::Mutex<Option<Restart>> = std::sync::Mutex::new(None);
@@ -13,6 +15,14 @@ static LAUNCH: std::sync::OnceLock<(Option<std::path::PathBuf>, Vec<std::ffi::Os
 
 pub fn request_restart(restart: Restart) {
     *RESTART.lock().unwrap_or_else(|error| error.into_inner()) = Some(restart);
+}
+
+/// A relaunch or installer is already set to run once the app has quit.
+pub fn restart_requested() -> bool {
+    RESTART
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .is_some()
 }
 
 /// What a restart relaunches and with which arguments, recorded at launch before an update
@@ -87,6 +97,11 @@ pub fn run_requested_restart() -> std::io::Result<()> {
             }
             #[cfg(not(windows))]
             command.args(arguments);
+            command
+        }
+        Restart::Install(installer) => {
+            let mut command = super::process::command(installer);
+            command.args(crate::platform::updater::NSIS_INSTALL_ARGS);
             command
         }
     };

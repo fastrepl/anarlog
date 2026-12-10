@@ -131,6 +131,9 @@ pub struct ProviderServices {
     pub secret: SecretResolver,
     pub secret_write: super::subscription::SecretWriter,
     pub subscription_coordinator: super::subscription::CredentialCoordinator,
+    /// Google Antigravity's agent and sign-in; `None` in service graphs built without it, such
+    /// as tests, where choosing the provider fails instead.
+    pub antigravity: Option<desktop_antigravity::Antigravity>,
 }
 
 #[derive(Default)]
@@ -155,6 +158,13 @@ impl Preferences {
 
     pub fn text(&self, key: &str) -> String {
         self.value(key).as_str().unwrap_or_default().trim().into()
+    }
+
+    /// Whether an administrator's managed settings decide `key`.
+    pub fn managed(&self, key: &str) -> bool {
+        self.values
+            .get(key)
+            .is_some_and(|setting| setting.source == "Managed")
     }
 
     pub fn strings(&self, key: &str) -> Result<Vec<String>> {

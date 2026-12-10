@@ -496,6 +496,16 @@ pub const LLM: &[ProviderInfo] = &[
         built_in: false,
     },
     ProviderInfo {
+        id: "antigravity",
+        name: "Google Antigravity",
+        badge: Some("Subscription"),
+        base_url: "",
+        needs_base_url: false,
+        needs_api_key: false,
+        subscription: true,
+        built_in: false,
+    },
+    ProviderInfo {
         id: "openai",
         name: "OpenAI",
         badge: None,
