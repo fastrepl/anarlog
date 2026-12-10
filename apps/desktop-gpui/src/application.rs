@@ -2356,6 +2356,13 @@ impl ApplicationView {
                         }
                     }
                 }
+                // The workspace marks a stopped recording only on the native loop's next tick.
+                this.update(cx, |this, cx| {
+                    if let Some(services) = &this.services {
+                        this.meeting_host.tick(services, cx);
+                    }
+                })
+                .map_err(|_| ServiceError::Closed)?;
                 let runtime = this.update(cx, |this, cx| {
                     // The mounted editor's flush finished above; its dirty flag can lag that save.
                     let mounted = this.editor.as_ref().map(|editor| editor.read(cx).init.session_id.clone());
