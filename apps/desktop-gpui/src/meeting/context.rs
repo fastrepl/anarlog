@@ -307,6 +307,10 @@ async fn load_context_opt(
         parts: vec![Part::Text { text: prompt }],
     }];
     history.extend(content.history);
+    let mut dictionary_terms = settings
+        .strings("personalization_dictionary_terms")
+        .unwrap_or_default();
+    super::config::normalize_keywords(&mut dictionary_terms);
     let summary = SummaryContext {
         system: EnhanceSystem {
             language,
@@ -315,6 +319,7 @@ async fn load_context_opt(
             } else {
                 String::new()
             },
+            dictionary_terms,
         },
         user: EnhanceUser {
             session: content.session,

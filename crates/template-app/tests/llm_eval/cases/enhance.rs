@@ -15,6 +15,7 @@ pub fn structured_summary(samples: usize) -> Result<EvalCase, Failed> {
                 content: render(Template::EnhanceSystem(EnhanceSystem {
                     language: None,
                     format_override: String::new(),
+                    dictionary_terms: Vec::new(),
                 }))
                 .map_err(render_failed)?,
             },

@@ -7,6 +7,9 @@ common_derives! {
     pub struct EnhanceSystem {
         pub language: Option<String>,
         pub format_override: String,
+        /// The user's dictionary terms, so names the transcript mishears are spelled as the user spells them.
+        #[serde(default)]
+        pub dictionary_terms: Vec<String>,
     }
 }
 
@@ -46,12 +49,32 @@ pub fn render_enhance_system(input: &EnhanceSystem) -> Result<String, Error> {
     let system_template =
         env.template_from_str(include_str!("../assets/enhance.system.md.jinja"))?;
 
-    Ok(system_template.render(context! {
+    let system = system_template.render(context! {
         current_date => anlg_askama_utils::current_date_value(),
         language => anlg_askama_utils::language_name(input.language.as_deref()),
         format_requirements => format_requirements.trim(),
         default_format => normalized_override.is_empty(),
-    })?)
+    })?;
+
+    Ok(append_preferred_names(system, &input.dictionary_terms))
+}
+
+/// Appends the user's dictionary as a "Preferred Names" section, as the previous desktop
+/// app did (`appendPreferredNamesGuidance`), so mishearings in the transcript are corrected.
+fn append_preferred_names(system: String, terms: &[String]) -> String {
+    if terms.is_empty() {
+        return system;
+    }
+
+    let list = terms
+        .iter()
+        .map(|term| format!("- {term}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    format!(
+        "{system}\n\n# Preferred Names\n\nUse these names and terms exactly when they appear, even if the transcript or notes spell them differently. The transcript comes from speech recognition, which often mishears names, so also use them where a word or phrase sounds like one of these:\n{list}"
+    )
 }
 
 fn normalize_format_override(source: &str) -> String {
@@ -152,6 +175,7 @@ mod tests {
         let rendered = render_enhance_system(&EnhanceSystem {
             language: Some("ko".to_string()),
             format_override: String::new(),
+            dictionary_terms: Vec::new(),
         })
         .unwrap();
 
@@ -164,6 +188,7 @@ mod tests {
         let rendered = render_enhance_system(&EnhanceSystem {
             language: Some("ko".to_string()),
             format_override: "Write a concise narrative in {{ language }}.".to_string(),
+            dictionary_terms: Vec::new(),
         })
         .unwrap();
 
@@ -182,6 +207,7 @@ mod tests {
         let rendered = render_enhance_system(&EnhanceSystem {
             language: Some("en".to_string()),
             format_override: format.to_string(),
+            dictionary_terms: Vec::new(),
         })
         .unwrap();
         assert!(rendered.contains(format));
@@ -196,6 +222,7 @@ mod tests {
         let rendered = render_enhance_system(&EnhanceSystem {
             language: Some("en".to_string()),
             format_override: String::new(),
+            dictionary_terms: Vec::new(),
         })
         .unwrap();
         assert!(rendered.contains("bullet points for content"));
@@ -205,10 +232,30 @@ mod tests {
     }
 
     #[test]
+    fn test_dictionary_terms_append_preferred_names() {
+        let system = |dictionary_terms: Vec<String>| {
+            render_enhance_system(&EnhanceSystem {
+                language: Some("en".to_string()),
+                format_override: String::new(),
+                dictionary_terms,
+            })
+            .unwrap()
+        };
+
+        let rendered = system(vec!["Saoirse".to_string(), "Xiomara".to_string()]);
+        assert!(rendered.ends_with("sounds like one of these:\n- Saoirse\n- Xiomara"));
+        assert!(rendered.contains("\n\n# Preferred Names\n\nUse these names and terms exactly"));
+
+        assert_eq!(system(vec![]), system(Vec::new()));
+        assert!(!system(vec![]).contains("# Preferred Names"));
+    }
+
+    #[test]
     fn test_custom_format_rejects_unknown_variables() {
         let error = render_enhance_system(&EnhanceSystem {
             language: None,
             format_override: "Summarize {{ transcript }}.".to_string(),
+            dictionary_terms: Vec::new(),
         })
         .unwrap_err();
 
@@ -220,6 +267,7 @@ mod tests {
         let rendered = render_enhance_system(&EnhanceSystem {
             language: None,
             format_override: "Group by {{ \"{{\" }} customer_name }}.".to_string(),
+            dictionary_terms: Vec::new(),
         })
         .unwrap();
 
@@ -231,6 +279,7 @@ mod tests {
         let rendered = render_enhance_system(&EnhanceSystem {
             language: Some("ko".to_string()),
             format_override: "Summarize in {{ language|upper }}.".to_string(),
+            dictionary_terms: Vec::new(),
         })
         .unwrap();
 
@@ -259,6 +308,7 @@ For structure, formatting, tone, and emphasis, these instructions take precedenc
 
 End with next steps."#
                 .to_string(),
+            dictionary_terms: Vec::new(),
         })
         .unwrap();
 
